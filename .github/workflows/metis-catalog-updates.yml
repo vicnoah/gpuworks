@@ -20,8 +20,8 @@ jobs:
     env:
       # The GPUWorks revision packaged by metis-app/gpuworks/build-mpk.sh.
       APP_COMMIT: eaf8fc88eba2bc770c03e4c50988dacff3f38744
-      CATALOG_OUTPUT: ${{ runner.temp }}/catalog-output
-      UPSTREAM_SOURCE: ${{ runner.temp }}/gpuworks-upstream
+      CATALOG_OUTPUT: ${{ github.workspace }}/catalog-output
+      UPSTREAM_SOURCE: ${{ github.workspace }}/gpuworks-upstream
     steps:
       - uses: actions/checkout@v5
         with:
@@ -103,7 +103,7 @@ jobs:
         if: steps.source.outputs.changed == 'true'
         with:
           name: metis-catalog-${{ steps.source.outputs.head }}
-          path: ${{ runner.temp }}/catalog-output/
+          path: ${{ github.workspace }}/catalog-output/
           retention-days: 90
 
       - name: Publish downloadable packages
