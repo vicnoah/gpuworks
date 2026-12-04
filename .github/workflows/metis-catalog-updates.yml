@@ -1,0 +1,126 @@
+name: Metis inference catalog updates
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: metis-catalog-updates
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'vicnoah/gpuworks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # The GPUWorks revision packaged by metis-app/gpuworks/build-mpk.sh.
+      APP_COMMIT: eaf8fc88eba2bc770c03e4c50988dacff3f38744
+      CATALOG_OUTPUT: ${{ runner.temp }}/catalog-output
+      UPSTREAM_SOURCE: ${{ runner.temp }}/gpuworks-upstream
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Fetch upstream catalog and find previous package
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --single-branch --branch master \
+            https://github.com/flitai-io/gpuworks.git "$UPSTREAM_SOURCE"
+          head=$(git -C "$UPSTREAM_SOURCE" rev-parse HEAD)
+          latest_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r '[.[] | .tag_name | select(test("^metis-catalog-[0-9a-f]{40}$"))][0] // ""')
+          base=$APP_COMMIT
+          if [[ -n "$latest_tag" ]]; then
+            base=${latest_tag#metis-catalog-}
+          fi
+          git -C "$UPSTREAM_SOURCE" cat-file -e "$base^{commit}"
+          changed=false
+          if ! git -C "$UPSTREAM_SOURCE" diff --quiet "$base" "$head" -- \
+            internal/server/inferencecatalog/seed/catalog/models; then
+            changed=true
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        if: steps.source.outputs.changed == 'true'
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-python@v6
+        if: steps.source.outputs.changed == 'true'
+        with:
+          python-version: '3.13'
+
+      - name: Install YAML parser
+        if: steps.source.outputs.changed == 'true'
+        run: python3 -m pip install PyYAML==6.0.3
+
+      - name: Test catalog change detection
+        if: steps.source.outputs.changed == 'true'
+        run: python3 -m unittest discover -s scripts -p 'test_catalog_updates.py'
+
+      - name: Build catalog validators
+        if: steps.source.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$UPSTREAM_SOURCE/cmd/metis-catalog-pack"
+          cp scripts/catalog_pack/main.go "$UPSTREAM_SOURCE/cmd/metis-catalog-pack/main.go"
+          (cd "$UPSTREAM_SOURCE" && go build -o "$RUNNER_TEMP/catalog-pack-latest" ./cmd/metis-catalog-pack)
+          git -C "$UPSTREAM_SOURCE" worktree add --detach "$RUNNER_TEMP/gpuworks-current-app" "$APP_COMMIT"
+          mkdir -p "$RUNNER_TEMP/gpuworks-current-app/cmd/metis-catalog-pack"
+          cp scripts/catalog_pack/main.go "$RUNNER_TEMP/gpuworks-current-app/cmd/metis-catalog-pack/main.go"
+          (cd "$RUNNER_TEMP/gpuworks-current-app" && go build -o "$RUNNER_TEMP/catalog-pack-current" ./cmd/metis-catalog-pack)
+
+      - name: Generate changed model packages
+        if: steps.source.outputs.changed == 'true'
+        env:
+          BASE_COMMIT: ${{ steps.source.outputs.base }}
+        run: |
+          set -euo pipefail
+          published_at=$(git -C "$UPSTREAM_SOURCE" show -s --format=%cI HEAD)
+          python3 scripts/catalog_updates.py \
+            --source "$UPSTREAM_SOURCE" \
+            --base "$BASE_COMMIT" \
+            --app-commit "$APP_COMMIT" \
+            --packer "$RUNNER_TEMP/catalog-pack-latest" \
+            --compat-checker "$RUNNER_TEMP/catalog-pack-current" \
+            --published-at "$published_at" \
+            --output "$CATALOG_OUTPUT"
+          cat "$CATALOG_OUTPUT/README.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v5
+        if: steps.source.outputs.changed == 'true'
+        with:
+          name: metis-catalog-${{ steps.source.outputs.head }}
+          path: ${{ runner.temp }}/catalog-output/
+          retention-days: 90
+
+      - name: Publish downloadable packages
+        if: steps.source.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_COMMIT: ${{ steps.source.outputs.head }}
+        run: |
+          set -euo pipefail
+          tag="metis-catalog-$UPSTREAM_COMMIT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists"
+            exit 0
+          fi
+          mapfile -d '' assets < <(find "$CATALOG_OUTPUT" -type f -print0 | sort -z)
+          gh release create "$tag" "${assets[@]}" \
+            --target "$GITHUB_SHA" \
+            --title "GPUWorks 模型模板更新 ${UPSTREAM_COMMIT:0:12}" \
+            --notes-file "$CATALOG_OUTPUT/README.md" \
+            --prerelease --latest=false
