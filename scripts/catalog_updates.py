@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one import package per changed upstream model directory."""
+"""Build the complete official catalog and import packages for changed models."""
 
 import argparse
 import hashlib
@@ -115,17 +115,56 @@ def build_model(source: Path, model_id: str, includes: set[str], published_at: s
         return result
 
 
+def build_official_catalog(source: Path, published_at: str, packer: Path,
+                           checker: Path, output: Path) -> dict:
+    commit = git(source, "rev-parse", "HEAD").decode().strip()
+    name = f"official-full-{commit[:12]}.gpuworks-catalog.tar.gz"
+    with tempfile.TemporaryDirectory(prefix="catalog-official-") as temp_name:
+        root = Path(temp_name) / "catalog"
+        shutil.copytree(source / CATALOG, root, symlinks=True)
+        archive = Path(temp_name) / name
+        valid, reason = command(str(packer), "-source", str(root), "-out", str(archive),
+                                "-published-at", published_at)
+        if not valid:
+            raise RuntimeError(f"cannot build the complete official catalog: {reason}")
+        compatible, reason = command(str(checker), "-check-official", str(archive))
+        if not compatible:
+            raise RuntimeError(f"current app cannot read the official catalog: {reason}")
+        skipped = [{"model_id": item["ModelID"], "spec": item["Spec"],
+                    "reason": item["Reason"]} for item in (json.loads(reason) or [])]
+        manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+        destination = output / name
+        shutil.copyfile(archive, destination)
+        return {"package": name, "models": manifest["models"], "specs": manifest["specs"],
+                "skipped": skipped,
+                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+
+
 def write_report(output: Path, metadata: dict) -> None:
     labels = {"compatible": "可由当前应用导入", "requires_app_upgrade": "需要升级应用",
               "invalid_upstream": "上游包校验失败"}
+    official = metadata["official_catalog"]
     lines = ["# GPUWorks 模型模板更新", "",
              f"上游提交：`{metadata['upstream_commit']}`",
              f"比较起点：`{metadata['base_commit']}`",
              f"当前应用提交：`{metadata['app_commit']}`", "",
+             "## 完整官方目录包", "",
+             f"文件：`{official['package']}`（{official['models']} 个模型、{official['specs']} 个配置）", "",
+             "在“设置 → 版本与更新 → 上传官方目录包”使用。此入口会同步整套官方目录，",
+             "未包含在包内的旧官方模型会被移除；用户自定义模板会保留。",
+             "不要把单模型包上传到这个入口。", "",
+             "## 单模型增量包", "",
              "`packages/` 中的文件通过了当前应用版本的严格导入格式校验，可在“推理模板 → 导入模板”上传。",
              "`requires-app-upgrade/` 中的文件只通过最新上游版本校验，当前应用不能直接导入。",
-             "导入包会成为用户模板；本工作流不会更新正在运行的 GPUWorks，也不验证镜像或模型权重能否实际启动。", "",
+             "通过“导入模板”上传的模型会成为用户模板。本工作流不会更新正在运行的 GPUWorks，",
+             "也不验证镜像或模型权重能否实际启动。", "",
              "| 模型 | 状态 | 文件 |", "| --- | --- | --- |"]
+    if official["skipped"]:
+        skipped_lines = ["当前应用版本会跳过完整包中的以下配置，升级应用后可重新上传：", ""]
+        for item in official["skipped"]:
+            target = f"{item['model_id']}/{item['spec']}" if item["spec"] else item["model_id"]
+            skipped_lines.append(f"- `{target}`：{item['reason']}")
+        lines[lines.index("## 单模型增量包"):lines.index("## 单模型增量包")] = skipped_lines + [""]
     for item in metadata["models"]:
         lines.append(f"| `{item['model_id']}` | {labels[item['status']]} | `{item.get('package', '-')}` |")
         if len(item.get("includes", [])) > 1:
@@ -159,14 +198,18 @@ def main() -> None:
     roots, component_only = package_roots(updated, source_models)
     models = [build_model(source, model, dependencies(model, source_models), args.published_at,
                           args.packer, args.compat_checker, output) for model in roots]
+    official = build_official_catalog(source, args.published_at, args.packer,
+                                      args.compat_checker, output)
     metadata = {"changed": changed, "base_commit": args.base,
                 "upstream_commit": git(source, "rev-parse", "HEAD").decode().strip(),
                 "app_commit": args.app_commit, "published_at": args.published_at,
-                "models": models, "component_only": component_only, "removed_models": removed}
+                "official_catalog": official, "models": models,
+                "component_only": component_only, "removed_models": removed}
     (output / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
     write_report(output, metadata)
-    print(json.dumps({"changed": changed, "models": len(models), "removed": len(removed)}))
+    print(json.dumps({"changed": changed, "models": len(models), "removed": len(removed),
+                      "official_models": official["models"]}))
 
 
 if __name__ == "__main__":

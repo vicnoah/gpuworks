@@ -36,16 +36,34 @@ jobs:
           git clone --filter=blob:none --single-branch --branch master \
             https://github.com/flitai-io/gpuworks.git "$UPSTREAM_SOURCE"
           head=$(git -C "$UPSTREAM_SOURCE" rev-parse HEAD)
-          latest_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -r '[.[] | .tag_name | select(test("^metis-catalog-[0-9a-f]{40}$"))][0] // ""')
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          latest_tag=$(jq -r '[.[] | .tag_name | select(test("^metis-catalog-[0-9a-f]{40}$"))][0] // ""' <<< "$releases")
           base=$APP_COMMIT
           if [[ -n "$latest_tag" ]]; then
             base=${latest_tag#metis-catalog-}
+          fi
+          full_name="official-full-${head:0:12}.gpuworks-catalog.tar.gz"
+          missing_full=false
+          if [[ "$latest_tag" == "metis-catalog-$head" ]] &&
+             ! jq -e --arg tag "$latest_tag" --arg name "$full_name" \
+               '[.[] | select(.tag_name == $tag) | .assets[] | select(.name == $name)] | length > 0' \
+               <<< "$releases" >/dev/null; then
+            missing_full=true
+            previous_tag=$(jq -r --arg tag "$latest_tag" \
+              '[.[] | .tag_name | select(test("^metis-catalog-[0-9a-f]{40}$") and . != $tag)][0] // ""' \
+              <<< "$releases")
+            base=$APP_COMMIT
+            if [[ -n "$previous_tag" ]]; then
+              base=${previous_tag#metis-catalog-}
+            fi
           fi
           git -C "$UPSTREAM_SOURCE" cat-file -e "$base^{commit}"
           changed=false
           if ! git -C "$UPSTREAM_SOURCE" diff --quiet "$base" "$head" -- \
             internal/server/inferencecatalog/seed/catalog/models; then
+            changed=true
+          fi
+          if [[ "$missing_full" == true ]]; then
             changed=true
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -82,7 +100,7 @@ jobs:
           cp scripts/catalog_pack/main.go "$RUNNER_TEMP/gpuworks-current-app/cmd/metis-catalog-pack/main.go"
           (cd "$RUNNER_TEMP/gpuworks-current-app" && go build -o "$RUNNER_TEMP/catalog-pack-current" ./cmd/metis-catalog-pack)
 
-      - name: Generate changed model packages
+      - name: Generate official and changed model packages
         if: steps.source.outputs.changed == 'true'
         env:
           BASE_COMMIT: ${{ steps.source.outputs.base }}
@@ -114,11 +132,12 @@ jobs:
         run: |
           set -euo pipefail
           tag="metis-catalog-$UPSTREAM_COMMIT"
+          mapfile -d '' assets < <(find "$CATALOG_OUTPUT" -type f -print0 | sort -z)
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists"
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --notes-file "$CATALOG_OUTPUT/README.md"
             exit 0
           fi
-          mapfile -d '' assets < <(find "$CATALOG_OUTPUT" -type f -print0 | sort -z)
           gh release create "$tag" "${assets[@]}" \
             --target "$GITHUB_SHA" \
             --title "GPUWorks 模型模板更新 ${UPSTREAM_COMMIT:0:12}" \

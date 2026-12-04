@@ -1,8 +1,9 @@
-// catalog-pack builds and checks importable inference catalog archives using
-// the same parser and packer as the GPUWorks server.
+// catalog-pack builds and checks inference catalog archives using the same
+// parsers and packer as the GPUWorks server.
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,14 +19,21 @@ func main() {
 	out := flag.String("out", "", "output .tar.gz path")
 	publishedAt := flag.String("published-at", "", "RFC3339 publication time")
 	check := flag.String("check", "", "check an existing .tar.gz archive")
+	checkOfficial := flag.String("check-official", "", "check an official .tar.gz archive with the tolerant parser")
 	flag.Parse()
-	if err := run(*source, *out, *publishedAt, *check); err != nil {
+	if err := run(*source, *out, *publishedAt, *check, *checkOfficial); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(source, out, publishedAt, check string) error {
+func run(source, out, publishedAt, check, checkOfficial string) error {
+	if checkOfficial != "" {
+		if source != "" || out != "" || publishedAt != "" || check != "" {
+			return errors.New("-check-official cannot be combined with other options")
+		}
+		return checkOfficialArchive(checkOfficial)
+	}
 	if check != "" {
 		if source != "" || out != "" || publishedAt != "" {
 			return errors.New("-check cannot be combined with build options")
@@ -77,4 +85,17 @@ func checkArchive(path string) error {
 		return fmt.Errorf("invalid import package: %w", err)
 	}
 	return nil
+}
+
+func checkOfficialArchive(path string) error {
+	archive, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	_, skipped, err := inferencecatalog.ReadPackageArchiveTolerant(archive)
+	if err != nil {
+		return fmt.Errorf("invalid official package: %w", err)
+	}
+	return json.NewEncoder(os.Stdout).Encode(skipped)
 }
