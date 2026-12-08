@@ -98,6 +98,7 @@
     "running": "Some are still running or tearing down; stop or delete them first.",
     "row": "{{state}} · instances: {{count}}",
     "deleteWith": "Delete the node and these {{count}} deployments",
+    "agentUninstalled": "The agent is already uninstalled, so the node stays offline; deleting it again only removes its record.",
     "state": {
       "active": "running",
       "stopped": "stopped",
@@ -195,6 +196,11 @@
   },
   "rejects": {
     "summary": "{{count}} Agents cannot connect: their node credential does not match this server",
+    "line": "{{hosts}} · last {{last}}",
+    "hostSeparator": ", ",
+    "hostsMore": "{{hosts}} and others, {{count}} hosts",
+    "howTo": "How to fix",
+    "ignore": "Dismiss this notice",
     "causeHelp": "Usual causes: the node was removed or re-added while its old Agent kept running; a second Agent runs from another state directory on the host; the server was restored from a backup. Lists connections from the last 30 minutes.",
     "source": "{{host}} · credential {{prefix}}… · {{count}} attempts · first {{first}} · last {{last}}",
     "more": "{{count}} more not shown",
@@ -546,9 +552,30 @@
     "view": "Topology view",
     "legend": {
       "fast": "High-speed link",
+      "switch": "Through a PCIe switch",
       "other": "Other link",
       "selected": "Selected",
       "cardDescription": "GPU cards show the name, architecture, and health"
+    },
+    "spread": {
+      "numaGroup": "NUMA {{numa}}: GPU {{gpus}}",
+      "listSeparator": ", ",
+      "groupSeparator": " · ",
+      "crossTitle": "GPUs {{pairs}} talk across CPUs; for multi-GPU parallelism, pick cards on one NUMA node",
+      "crossHelp": "Traffic between these pairs goes over the link between the CPUs (SYS in nvidia-smi topo -m). Tensor parallelism over them can reach only a fraction of the concurrent throughput of cards under one CPU.",
+      "crossBadge": "Cross-CPU pairs {{count}}",
+      "sameBadge": "No cross-CPU links"
+    },
+    "matrix": {
+      "title": "Links between cards",
+      "tier": {
+        "fast": "High-speed link",
+        "switch": "Through a PCIe switch",
+        "host": "Through the CPU's PCIe host bridge",
+        "cross_cpu": "Across CPUs",
+        "self": "Same card",
+        "unknown": "Unknown"
+      }
     }
   },
   "terminalView": {
@@ -575,7 +602,8 @@
       "globalLimit": "too many terminal sessions on this platform",
       "containerUnsupported": "this node's agent does not support container terminals",
       "runveilUnavailable": "runveil container shell is unavailable on this agent"
-    }
+    },
+    "connectionLost": "The connection to the control plane was lost, so the terminal session ended. Reconnecting opens a new shell."
   },
   "labels": {
     "title": "Node labels",
@@ -600,11 +628,13 @@
     "title": "Scheduling on {{node}}",
     "current": "Scheduling:",
     "blocked": {
-      "title": "This node's runtime cannot use its accelerators",
-      "description": "{{reason}}\n\nEvery deployment placed here would fail when its container starts. The platform cordoned the node for this reason and will do so again on its next report unless the cause is fixed.",
+      "title": "This node's container runtime cannot run instances",
+      "description": "{{reason}}\n\nNo deployment placed here could start. The platform cordoned the node for this reason and will do so again on its next report unless the cause is fixed.",
       "reason": {
         "gpu_plugin_missing": "The container runtime {{runtime}} needs the vendor GPU plugin {{plugin}}, which is not installed, so a container cannot be given this node's accelerators.",
-        "gpu_runtime_unconfigured": "{{runtime}} has no GPU support configured, so a container cannot be given this node's accelerators. Point {{runtime}} at the vendor plugin (NVIDIA: nvidia-ctk runtime configure --runtime=docker, then restart Docker)."
+        "gpu_runtime_unconfigured": "{{runtime}} has no GPU support configured, so a container cannot be given this node's accelerators. Point {{runtime}} at the vendor plugin (NVIDIA: nvidia-ctk runtime configure --runtime=docker, then restart Docker).",
+        "runtime_unreachable": "The agent cannot reach its container runtime (on Kubernetes, the API server does not answer). It keeps asking and recovers on its own once the runtime answers.",
+        "runtime_setup_failed": "The agent's container runtime could not be set up; the agent log says why. The agent recovers on its own once it is fixed; missing Pod environment variables need the manifest reapplied."
       }
     },
     "recordon": {
@@ -1516,5 +1546,9 @@
     "copy": "Copy command",
     "copied": "Command copied",
     "manualCopyTitle": "Copy command"
+  },
+  "terminalPage": {
+    "title": "Terminal · {{label}} — {{product}}",
+    "loading": "Loading terminal…"
   }
 }

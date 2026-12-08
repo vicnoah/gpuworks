@@ -79,7 +79,7 @@ func (c *fakeClock) advance(d time.Duration) {
 }
 
 func newChecker(src Source, send *fakeSender) *Checker {
-	c := New(src, send)
+	c := New(src, send, nil)
 	c.now = send.clock.now
 	// One check at a time: they share the clock their replies advance.
 	c.concurrency = 1

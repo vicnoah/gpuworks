@@ -35,13 +35,16 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 				}
 				return nil
 			}
-			check := func(materialBatchItem) error { checks.Add(1); return fresh() }
+			// Files are accepted one by one and the group then takes one
+			// fresh grant, as the sender's group grant does (ADR 0115).
+			// That grant is this test's own call, not production code: the
+			// sequences below count it once. The real number of group grants
+			// is proven by TestNativeMaterialReceiptsShareOneGrantPerGroup
+			// and the warm33 case of the native receipt hint test.
+			check := func(materialBatchItem) error { checks.Add(1); return nil }
 			repair := func(item materialBatchItem) error {
 				repairs.Add(1)
-				if err := verifyRemoteMaterialReplica(ctx, f.client, f.server.URL, item.Digest, item.Bytes, f.memberID); err != nil {
-					return err
-				}
-				return fresh()
+				return verifyRemoteMaterialReplica(ctx, f.client, f.server.URL, item.Digest, item.Bytes, f.memberID)
 			}
 			var before func(context.Context) error
 			var active *materialEligibility
@@ -105,6 +108,9 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 			started := time.Now()
 			err = flushMaterialReceiptHintsWithYield(ctx, f.client, f.server.URL, f.memberID, items, check, repair, before)
 			elapsed := time.Since(started)
+			if err == nil {
+				err = fresh()
+			}
 			switch mode {
 			case "caller-cancel", "wrapped-deadline":
 				if err == nil || checks.Load() != 0 || repairs.Load() != 0 || yields.Load() != 1 || len(f.takeRequests()) != 0 {
@@ -121,15 +127,15 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 				if !stillPending || len(active.proofSlot) != 0 {
 					t.Fatal("scheduling budget canceled active proof or changed its slot")
 				}
-				if err != nil || checks.Load() != 2 || repairs.Load() != 0 || yields.Load() != 3 {
+				if err != nil || checks.Load() != 2 || repairs.Load() != 0 || yields.Load() != 2 {
 					t.Fatalf("budget result err%v checks%d repairs%d yields%d", err, checks.Load(), repairs.Load(), yields.Load())
 				}
 				if elapsed < materialReproofInterval-50*time.Millisecond || elapsed > materialReproofInterval+500*time.Millisecond {
 					t.Fatalf("same group restarted2s wait: %v", elapsed)
 				}
 				row, e := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-				if e != nil || row.MaterialGrantSequence != 4 {
-					t.Fatalf("real seed/hint+2 perfile grants%d err%v", row.MaterialGrantSequence, e)
+				if e != nil || row.MaterialGrantSequence != 3 {
+					t.Fatalf("real seed/hint+group grants%d err%v", row.MaterialGrantSequence, e)
 				}
 				assertCandidateRemoteSetReads(t, f.takeRequests(), map[string]int{items[0].Digest: 2, items[1].Digest: 2})
 			case "partial-bytes":
@@ -137,8 +143,8 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 					t.Fatalf("partial accepted prefix/skip repair: err%v checks%d repairs%d yields%d", err, checks.Load(), repairs.Load(), yields.Load())
 				}
 				row, e := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-				if e != nil || row.MaterialGrantSequence != 5 {
-					t.Fatalf("canonical partial+GET/perfile grants%d err%v", row.MaterialGrantSequence, e)
+				if e != nil || row.MaterialGrantSequence != 4 {
+					t.Fatalf("canonical partial+GET/group grants%d err%v", row.MaterialGrantSequence, e)
 				}
 				assertCandidateRemoteSetReads(t, f.takeRequests(), map[string]int{items[0].Digest: 2, items[1].Digest: 2})
 			case "no-yield":
@@ -146,7 +152,7 @@ func TestWarmHintBudgetAndFailureContracts(t *testing.T) {
 					t.Fatalf("no-yield compatibility: %v checks%d repairs%d yields%d", err, checks.Load(), repairs.Load(), yields.Load())
 				}
 				row, e := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-				if e != nil || row.MaterialGrantSequence != 3 {
+				if e != nil || row.MaterialGrantSequence != 2 {
 					t.Fatalf("no-yield actual grants%d err%v", row.MaterialGrantSequence, e)
 				}
 			}

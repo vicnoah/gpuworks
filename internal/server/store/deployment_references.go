@@ -46,7 +46,7 @@ func allIdle(refs []DeploymentReference) bool {
 // counted: rows that go together with the thing being deleted keep nothing.
 func deploymentReferences(tx *gorm.DB, where, counted func(*gorm.DB) *gorm.DB) ([]DeploymentReference, error) {
 	var deps []Deployment
-	if err := where(tx.Select("ID", "Name", "State", "CatalogSelectionSnapshot")).Order("id").Find(&deps).Error; err != nil {
+	if err := acrossTenants(tx).db.Scopes(where).Select("ID", "Name", "State", "CatalogSelectionSnapshot").Order("id").Find(&deps).Error; err != nil {
 		return nil, err
 	}
 	if len(deps) == 0 {
@@ -60,9 +60,9 @@ func deploymentReferences(tx *gorm.DB, where, counted func(*gorm.DB) *gorm.DB) (
 		DeploymentID uint
 		N            int
 	}
-	count := tx.Model(&Instance{}).Select("deployment_id, COUNT(*) AS n").Where("deployment_id IN ?", ids)
+	count := acrossTenants(tx).db.Model(&Instance{}).Select("deployment_id, COUNT(*) AS n").Where("deployment_id IN ?", ids)
 	if counted != nil {
-		count = counted(count)
+		count = count.Scopes(counted)
 	}
 	if err := count.Group("deployment_id").Scan(&counts).Error; err != nil {
 		return nil, err

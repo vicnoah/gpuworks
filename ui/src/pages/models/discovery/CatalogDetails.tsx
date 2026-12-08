@@ -1,3 +1,4 @@
+import { timeoutSignal } from "../../../abortSignals";
 import { specDisplayName } from "../../inferenceTemplateFlat";
 import DetailDrawer from "../../../components/detail/DetailDrawer";
 import { useEffect, useState } from "react";
@@ -15,7 +16,7 @@ import FavouriteIcon from "@hugeicons/core-free-icons/FavouriteIcon";
 import LicenseIcon from "@hugeicons/core-free-icons/LicenseIcon";
 import MarkdownContent from "../../../components/MarkdownContent";
 import { CatalogAvatar } from "./CatalogAvatar";
-import {catalogSignal, readHub, providers, purposeLabel, problem, repoUrl, type Provider, type HubModel} from "./hubs";
+import {readHub, providers, purposeLabel, problem, repoUrl, type Provider, type HubModel} from "./hubs";
 
 export default function CatalogDetails({
   source,
@@ -57,7 +58,7 @@ export default function CatalogDetails({
 
   useEffect(() => {
     const controller = new AbortController();
-    const signal = catalogSignal(controller.signal, 6000);
+    const signal = timeoutSignal(controller.signal, 6000);
     setError("");
     const cached = readmeCache?.get(readmeKey);
     setReadme(cached || "");

@@ -9,6 +9,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // PUT /settings/deployment bounds every deployment in the cluster: only an
@@ -16,7 +17,7 @@ import (
 // stored policy as it was, and an out-of-range value is refused before it is
 // stored (DeploymentPolicy would otherwise silently fall back to defaults).
 func TestPutSettingDeploymentPolicy(t *testing.T) {
-	st, err := store.Open("file:api_settings_deployment_policy?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_deployment_policy"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestPutSettingDeploymentPolicy(t *testing.T) {
 // that actually applies, so the settings card and the deploy form's
 // placeholder show the shipped default instead of an empty field.
 func TestGetSettingsServesTheEffectiveDeploymentPolicy(t *testing.T) {
-	st, err := store.Open("file:api_settings_deployment_effective?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_deployment_effective"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

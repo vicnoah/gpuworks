@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The commands are what an operator pastes: their text is the contract, so a
@@ -71,7 +72,7 @@ func TestGPUIsolationFixesFollowWhoseToolkitTheAgentFound(t *testing.T) {
 // The node page carries the notice an online node reported, as
 // literal wire JSON, and nothing for a node that did not; the list never does.
 func TestNodeAPICarriesTheGPUIsolationNoticeAsWireJSON(t *testing.T) {
-	st, err := store.Open("file:node_gpu_isolation_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "node_gpu_isolation_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

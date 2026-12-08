@@ -6,11 +6,13 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func templateModelOperationsDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +141,7 @@ func TestTemplateModelOperationsMigrationRollsBackWithItsMarker(t *testing.T) {
 }
 
 func TestTemplateModelOperationsMigrationSkipsADatabaseWithoutTheTables(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:template-model-operations-empty?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "template-model-operations-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

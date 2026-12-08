@@ -94,7 +94,7 @@ func TestPDMultiNodeUnitLaunchesLeaderAndFollowerTogether(t *testing.T) {
 
 func TestPDMultiNodeFollowerFailureRebuildsOnlyItsUnit(t *testing.T) {
 	f := newPDFixture(t, "pd_group_fail", prefillOneDecodeAcrossNodes)
-	f.ctrl.SetRetryPolicy(0, 3)
+	f.ctrl.Retries().Set(0, 3)
 	f.reconcile(t)
 	insts := f.reconcile(t)
 	prefill, leader, follower := pdByRole(insts)

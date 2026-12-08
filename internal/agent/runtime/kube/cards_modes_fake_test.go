@@ -76,7 +76,7 @@ func (s *fakeSched) admit(p *kubeapi.Pod) {
 	switch {
 	case limits[resACKMem] != "":
 		s.admitACK(p, limits)
-	case p.Spec.SchedulerName != "":
+	case p.Spec.SchedulerName != kubeapi.DefaultSchedulerName:
 		s.admitHAMi(p, limits)
 	case s.ack.on && limits[resNVIDIAGPU] != "":
 		// ACK's sharing mode advertises nvidia.com/gpu allocatable 0.
@@ -219,7 +219,7 @@ func (s *fakeSched) admitHAMi(p *kubeapi.Pod, limits map[string]string) {
 func (s *fakeSched) admitACK(p *kubeapi.Pod, limits map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p.Spec.SchedulerName != "" || p.Spec.NodeSelector[labelHostname] != s.node {
+	if p.Spec.SchedulerName != kubeapi.DefaultSchedulerName || p.Spec.NodeSelector[labelHostname] != s.node {
 		p.Status.Phase = "Pending"
 		return
 	}

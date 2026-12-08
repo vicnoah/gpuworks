@@ -60,7 +60,7 @@ func TestLiveInstancesAreEveryInstanceNotStopped(t *testing.T) {
 		proto.InstRunning: "up", proto.InstStarting: "starting", proto.InstStopped: "gone",
 		proto.InstFailed: "broke", proto.InstPendingRemoval: "leaving",
 	} {
-		if err := s.DB().Create(&Instance{UUID: uuid, DeploymentID: ids["alpha"], NodeID: node.ID, State: state, GPUIndexes: "[0]"}).Error; err != nil {
+		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: uuid, DeploymentID: ids["alpha"], NodeID: node.ID, State: state, GPUIndexes: "[0]"}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,6 +172,7 @@ func TestResidencyInputsOfDeployments(t *testing.T) {
 		{UUID: "b-0", DeploymentID: ids["beta"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", CreatedAt: now.Add(-time.Hour)},
 	} {
 		in := in
+		in.TenantID = DefaultTenantID
 		if err := s.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -243,7 +244,7 @@ func TestSharedDeploymentsIncludeResidentOnesOnOneCard(t *testing.T) {
 	}
 	place := func(uuid string, dep, node uint, gpus string, state string) {
 		t.Helper()
-		if err := s.DB().Create(&Instance{UUID: uuid, DeploymentID: dep, NodeID: node, GPUIndexes: gpus, State: state}).Error; err != nil {
+		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: uuid, DeploymentID: dep, NodeID: node, GPUIndexes: gpus, State: state}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

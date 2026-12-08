@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestBatchTablesMigration(t *testing.T) {
@@ -14,7 +16,7 @@ func TestBatchTablesMigration(t *testing.T) {
 		t.Fatalf("migration 187 is %q", m.Name)
 	}
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseOption } from "./helpers/zeronSelect.ts";
+import { chooseOption, openSelect } from "./helpers/zeronSelect.ts";
 import { openDrawer, renderPage } from "./helpers/imageAddDrawerHarness.tsx";
 import { communitySeries, json, nightlyVersion, zhImages } from "./helpers/imagesHarness.ts";
 import { pickNodes } from "./helpers/nodePicker.ts";
-import { selectOptions } from "./helpers/imageAddDrawerCases.ts";
 
-const { fireEvent, screen, waitFor, within } = await import("@testing-library/react");
+const { screen, waitFor, within } = await import("@testing-library/react");
 
 test("the engine list offers exactly what the server serves, labels and order included", async () => {
   const served = [{ name: "sglang", label: "SGLang" }, { name: "vllm", label: "vLLM (server label)" }];
@@ -14,8 +13,7 @@ test("the engine list offers exactly what the server serves, labels and order in
   await screen.findByRole("button", { name: "vLLM · CUDA" });
   const drawer = await openDrawer(user, "自定义镜像");
   const engine = within(drawer).getByRole("combobox", { name: zhImages.import.engine });
-  fireEvent.mouseDown(engine);
-  await waitFor(() => assert.deepEqual(selectOptions(), ["SGLang", "vLLM (server label)"]));
+  assert.deepEqual(await openSelect(engine), ["SGLang", "vLLM (server label)"]);
 });
 
 test("the engine list shows it is loading, and a failed read leaves it empty with the reason", async () => {
@@ -28,16 +26,17 @@ test("the engine list shows it is loading, and a failed read leaves it empty wit
   });
   await screen.findByRole("button", { name: "vLLM · CUDA" });
   const drawer = await openDrawer(user, "自定义镜像");
-  await waitFor(() => assert.ok(drawer.querySelector(".ant-select-arrow-loading"), "the engine select shows it is loading"));
+  const engine = within(drawer).getByRole("combobox", { name: zhImages.import.engine });
+  await waitFor(() => assert.equal(engine.getAttribute("aria-busy"), "true"));
   release?.();
 
   await within(drawer).findByText(zhImages.import.enginesFailed);
   assert.ok(within(drawer).getByText("engine dictionary unavailable"));
-  assert.equal(drawer.querySelector(".ant-select-arrow-loading") !== null, false, "loading stops on failure");
-  const engine = within(drawer).getByRole("combobox", { name: zhImages.import.engine });
-  fireEvent.mouseDown(engine);
-  await waitFor(() => assert.ok(document.querySelector(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-empty"), "the dropdown is empty"));
-  assert.deepEqual(selectOptions(), [], "no engine is made up when the dictionary cannot be read");
+  assert.equal(engine.getAttribute("aria-busy"), "false", "loading stops on failure");
+  engine.focus();
+  await user.keyboard("{ArrowDown}");
+  const choices = await screen.findByRole("listbox");
+  assert.deepEqual(within(choices).queryAllByRole("option"), [], "no engine is made up when the dictionary cannot be read");
 });
 
 test("a node runtime image is picked from its namespace, inspected and registered", async () => {

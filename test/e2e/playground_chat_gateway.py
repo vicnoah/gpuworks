@@ -30,6 +30,7 @@ import uuid
 from playwright.sync_api import expect, sync_playwright
 from local_browser_fixture import Artifacts, LocalServer, ROOT, digest, http
 from platform_token_read_revoke import button, check
+from playground_vector import check_embedding, check_rerank, check_vector_modes
 from playground_gateway_fixture import DEPLOYMENTS, MODELS, NODES, cleanup as cleanup_resources
 
 CONTRACT = "gpuworks/playground/chat-streaming-conversations"
@@ -73,12 +74,12 @@ def wait_online(base, token, node_uuid, agent):
     deadline = time.time() + 40
     while time.time() < deadline:
         status, node = http(base, "GET", NODES + f"/{node_uuid}", token=token)
-        if status == 200 and node.get("state") == "online":
+        if status == 200 and node.get("state") == "online" and len(node.get("gpus") or []) == 2:
             return node
         if agent.poll() is not None:
             raise AssertionError("the agent exited before the node came online")
         time.sleep(0.5)
-    raise AssertionError("the node never came online")
+    raise AssertionError("the node never reported its two fixture GPUs")
 
 
 def wait_api(page, server, dep_id, predicate, timeout=90, label="deployment"):
@@ -169,12 +170,6 @@ def stream_shape(text):
     return shape
 
 
-def auth_logout(locale):
-    """The logout control's label in this locale."""
-    data = json.loads((ROOT / "ui/src/i18n/locales" / locale / "common.json").read_text())
-    return data["header"]["logout"]
-
-
 def metric_value(page, label):
     """Read one reply metric value by its label.
 
@@ -208,7 +203,7 @@ def send_and_capture(page, composer, prompt, timeout=60000):
 #           → 从推理服务页进入 Playground → 真实 SSE 请求经网关到引擎并渲染回复
 #           → 刷新后对话仍在（IndexedDB）→ 新对话隔离，切换回旧对话内容正确
 #           → 删除部署、停止 agent、清理节点与模型
-def vector_operation(page, server, report, playground, served_name):
+def vector_operation(page, server, report, playground, served_name, sglang_name, locale):
     """20.1/20.2 for the non-chat operations this deployment actually declares.
 
     The Playground must dispatch each declared operation to its own renderer
@@ -220,57 +215,22 @@ def vector_operation(page, server, report, playground, served_name):
     # URL: opening an operation the model does not declare lists every
     # operation it does declare, and those links are built by the same route
     # function the deployment entry uses.
-    undeclared = (server.base + "/playground/audio?model=" + quote(served_name, safe=""))
-    for kind, operation, path, detail, mode in [
-            ("embedding", "openai.embeddings", "/api/v1/playground/v1/embeddings", "embedding", "vector"),
-            ("rerank", "openai.rerank", "/api/v1/playground/v1/rerank", "ranked", "vector")]:
-        page.goto(undeclared)
+    for kind, operation, model, dialect in [
+            ("embedding", "openai.embeddings", served_name, "vllm"),
+            ("rerank", "openai.rerank", served_name, "vllm"),
+            ("rerank", "openai.rerank", sglang_name, "sglang")]:
+        page.goto(server.base + "/playground/audio?model=" + quote(model, safe=""))
         expect(page.get_by_text(
-            playground["page"]["unsupportedModel"].replace("{{model}}", served_name),
+            playground["page"]["unsupportedModel"].replace("{{model}}", model),
             exact=True)).to_be_visible()
         page.get_by_role("link", name=operation, exact=True).click()
-        expect(page).to_have_url(re.compile(r"/playground/" + mode + r"\?" + r".*operation="
-                                            + re.escape(operation)))
-        if kind == "rerank":
-            page.get_by_text(text["rerank"], exact=True).first.click()
-        input_box = page.get_by_role("textbox").first
-        prompt = "GPU inference runs on accelerators " + kind
-        input_box.fill(prompt)
-        if kind == "rerank":
-            documents = page.get_by_role("textbox").nth(1)
-            documents.fill("GPU inference runs on accelerators.\nUnrelated text.")
-        with page.expect_response(lambda r: urlsplit(r.url).path == path
-                                  and r.request.method == "POST") as sent:
-            button(page, text["run"]).click()
-        response = sent.value
-        check(response.status == 200, f"{operation} HTTP {response.status}")
-        body = response.request.post_data_json
-        check(body.get("model") == served_name, f"{operation} wrong model: {body.get('model')}")
+        expect(page).to_have_url(re.compile(r"/playground/vector\?.*operation=" + re.escape(operation)))
+        report["last_step"] = f"vector-{kind}-{dialect}"
         if kind == "embedding":
-            check(body.get("input") == prompt, f"{operation} lost the input: {body}")
-            check("messages" not in body and "stream" not in body,
-                  f"{operation} reused the chat wire: {body}")
-            payload = response.json()
-            vectors = [entry.get("embedding") for entry in payload.get("data") or []]
-            check(len(vectors) == 1 and isinstance(vectors[0], list) and len(vectors[0]) >= 2
-                  and all(isinstance(value, float) for value in vectors[0]),
-                  f"{operation} returned no numeric embedding: {payload}")
+            verified = check_embedding(page, text, locale, model, reversed_batch=True)
         else:
-            check(body.get("query") == prompt, f"{operation} lost the query: {body}")
-            check(len(body.get("documents") or []) == 2, f"{operation} lost documents: {body}")
-            payload = response.json()
-            results = payload.get("results") or []
-            check([entry.get("index") for entry in results] == [0, 1]
-                  and all(isinstance(entry.get("relevance_score"), (int, float))
-                          and not isinstance(entry.get("relevance_score"), bool)
-                          for entry in results),
-                  f"{operation} returned no ranked results: {payload}")
-            scores = [float(entry["relevance_score"]) for entry in results]
-            check(scores == sorted(scores, reverse=True),
-                  f"{operation} results are not ordered by score: {scores}")
-        rows.append({"operation": operation, "renderer": kind, "method": "POST",
-                     "path": path, "status": response.status, "model": body.get("model"),
-                     "detail": detail})
+            verified = check_rerank(page, text, locale, model, dialect=dialect)
+        rows.append({"operation": operation, "renderer": kind, **verified["wire"][-1], "verified": verified})
     report["evidence"].append({"layer": "request", "operation_dispatch": rows,
                                "source": "each declared non-chat operation opened its own renderer and "
                                          "sent its own method/path/body; no chat wire reuse"})
@@ -723,7 +683,9 @@ def test_playground_chat(page, context, server, artifacts, report, locale,
     # and back in must show the same account's history again, and must not show
     # another account's, so the store is keyed by the signed-in user rather
     # than by the browser alone.
-    logout = page.get_by_role("button", name=auth_logout(locale))
+    header = json.loads((ROOT / "ui/src/i18n/locales" / locale / "common.json").read_text())["header"]
+    page.get_by_role("button", name=header["account"].replace("{{name}}", "admin"), exact=True).click()
+    logout = page.get_by_role("menuitem", name=header["logout"], exact=True)
     # Logging out legitimately makes the next session probe answer 401, which
     # is the same expected state as before the first login.
     authenticated = False
@@ -813,7 +775,12 @@ def test_playground_chat(page, context, server, artifacts, report, locale,
           f"browser errors: {page_errors}, {console_errors}")
     report["last_step"] = "browser-errors-clear"
 
-    vector_operation(page, server, report, playground, served_name)
+    vector_operation(page, server, report, playground, served_name, slow_deployment["served_name"], locale)
+    # Exercise the mode switch shared by the catalog and existing-deployment browser lanes.
+    report["last_step"] = "vector-mode-switch"
+    page.goto(server.base + "/playground/chat?operation=openai.chat&model=" + quote(served_name, safe=""))
+    verified_modes = check_vector_modes(page, served_name, locale)
+    report["evidence"].append({"layer": "ui", "vector_mode_switch": verified_modes})
     report["last_step"] = "playground-operation-dispatch"
     # A confirmation left open by an earlier step would make the next preview's
     # assertion see two dialogs, so clear any before starting.
@@ -1011,7 +978,7 @@ def create_fixtures(server, token, run_id, report, holder, agent_bin, artifacts,
         # content. The marker paragraph keeps the existing exact-text
         # assertions meaningful.
         "container_overrides": {"command_mode": "engine",
-                                "env": {"FAKE_ENGINE_RESPONSE_TEXT":
+                                "env": {"FAKE_ENGINE_REVERSE_EMBEDDINGS": "1", "FAKE_ENGINE_RESPONSE_TEXT":
                                         MARKER + "\n\n```html\n" + PREVIEW_HTML + "\n```"}}})
     check(status in (200, 201), f"deployment fixture HTTP {status} {deployment}")
     deployment["name"], deployment["served_name"] = dep_name, served_name
@@ -1020,10 +987,13 @@ def create_fixtures(server, token, run_id, report, holder, agent_bin, artifacts,
     # fixture streams one chunk and closes at once, so this second deployment
     # streams many deltas apart; the node advertises two GPUs so it can be
     # placed alongside the first.
+    # Keep the vLLM launch settings for the slow stream. The fake image uses the
+    # SGLang dialect for its rerank response and Prometheus metric names.
     slow_name = f"e2e-{run_id}-slow"
     status, slow = http(server.base, "POST", DEPLOYMENTS, token=token, body={
         "model_id": model["id"], "node_uuid": node["uuid"],
         "name": f"e2e-{run_id}-slow", "served_name": slow_name, "engine": "vllm",
+        "extra_args": "--dialect sglang",
         "image": IMAGE, "placement_mode": "manual",
         "container_overrides": {"command_mode": "engine", "env": {
             "FAKE_ENGINE_RESPONSE_TEXT": "slowmarker",
@@ -1079,9 +1049,9 @@ def main():
     INJECT["cleanup_timeout"] = args.inject_cleanup_timeout
     os.umask(0o077)
     check(shutil.which("docker") is not None, "docker is required for this lane")
-    check(subprocess.run(["docker", "image", "inspect", IMAGE],
-                         capture_output=True).returncode == 0,
-          f"{IMAGE} is missing; run make fake-engine-image")
+    image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE],
+                           capture_output=True, text=True)
+    check(image.returncode == 0, f"{IMAGE} is missing; run make fake-engine-image")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     artifacts = Artifacts(args.artifact_dir or ROOT / "secrets/e2e" / run_id)
     manifest_path = ROOT / "test/e2e/coverage/playground-chat-gateway.json"
@@ -1098,7 +1068,9 @@ def main():
         "coverage_manifest_sha256": digest(manifest_path),
         "test_sha256": digest(Path(__file__)),
         "helper_sha256": digest(ROOT / "test/e2e/local_browser_fixture.py"),
+        "vector_helper_sha256": digest(ROOT / "test/e2e/playground_vector.py"),
         "runtime_fixture_sha256": digest(ROOT / "test/e2e/playground_gateway_fixture.py"),
+        "fake_engine_image_id": image.stdout.strip(),
         "execution": "real Docker container running the audited fake-engine image; the Playground streams a real gateway request; GPU facts are injected only for scheduling",
         "runtime": "real engine SSE and gateway path; no real GPU compute, dGPU isolation or vendor driver",
         "not_covered": ["streaming cancellation and upstream termination",

@@ -26,6 +26,23 @@ import (
 //     by node, not by unit: another unit of the deployment running on the
 //     same node keeps the move from being read back, which leaves the
 //     placement as it is - the behaviour before this read-back existed.
+//
+// An undoing is read back the same way, as a returned move: the newest event
+// for its unit and rank is the revert, the placement still has the rank on
+// the node it went back to, and no instance of the deployment has run on that
+// node since. Its unit is then still to be recovered there, but only while
+// it would start as the undoing left it (returned_launch.go). A server that
+// has just started cannot tell that from the row: neither the row nor the
+// events say whether the deployment stopped and started again since, which
+// leaves its launch columns as they were. So an undoing is read back only
+// when the deployment's row has not been written at all since
+// (Deployment.UpdatedAt no later than the event; the undoing writes the row
+// before its event): after a restart, any write of the row ends the
+// recovery, also one that would not have ended it in memory. One the row
+// cannot vouch for is left out, and the unit's start on a held node is then
+// new scheduling, refused as it was before undoings were read back. From then
+// on the read-back undoing is compared like any other, with what the unit
+// starts with by the row as it was read.
 
 // failoverRestoreEvents bounds the events read per deployment: a deployment
 // has a move or a revert for each rank a lost node made it move, and a few
@@ -85,22 +102,35 @@ func (c *Controller) restoreFailovers(dep *store.Deployment, deployment *unitDep
 			continue
 		}
 		settled[key] = true
-		if ev.Code != EventNodeReplaced || have[key] {
+		if have[key] {
 			continue
 		}
-		from, to := p.NodeUUIDs[0], p.NodeUUIDs[1]
+		// A move's node UUIDs are [from, to]; its undoing's are [to, from].
+		from, to, returned := p.NodeUUIDs[0], p.NodeUUIDs[1], ev.Code == EventNodeReplaceReverted
+		at := to
+		if returned {
+			if dep.UpdatedAt.After(ev.CreatedAt) {
+				continue // the deployment may have stopped since: not a recovery
+			}
+			from, to = to, from
+			at = from
+		}
 		list := units[p.Role]
 		if index >= len(list) {
 			continue
 		}
 		ranks := list[index].Ranks()
-		if p.Rank < 0 || p.Rank >= len(ranks) || ranks[p.Rank].NodeUUID != to {
+		if p.Rank < 0 || p.Rank >= len(ranks) || ranks[p.Rank].NodeUUID != at {
 			continue
 		}
-		if c.ranOnSince(dep.ID, deployment, to, ev.CreatedAt) {
+		if c.ranOnSince(dep.ID, deployment, at, ev.CreatedAt) {
 			continue
 		}
-		moves = append(moves, failoverMove{Role: p.Role, Unit: index, Rank: p.Rank, From: from, To: to, MovedAt: ev.CreatedAt, unitAfter: list[index]})
+		move := failoverMove{Role: p.Role, Unit: index, Rank: p.Rank, From: from, To: to, MovedAt: ev.CreatedAt, unitAfter: list[index], returned: returned}
+		if returned {
+			move.undone = returnedLaunchOf(dep, list[index])
+		}
+		moves = append(moves, move)
 		added++
 	}
 	if added > 0 {

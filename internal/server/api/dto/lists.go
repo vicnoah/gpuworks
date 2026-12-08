@@ -278,6 +278,9 @@ type DashboardTasks struct {
 	// Benchmarks are the evaluation runs pending or running, of every user:
 	// evaluation runs are not owned per user.
 	Benchmarks int `json:"benchmarks"`
+	// BenchmarksQueued are the evaluation runs waiting in the queue, counted
+	// apart from those admitted (ADR 0124).
+	BenchmarksQueued int `json:"benchmarks_queued"`
 }
 
 // DashboardBatches counts the batches the caller may see: Active are in
@@ -303,6 +306,12 @@ type CapacityGroup struct {
 type ModelPage struct {
 	ListPage[ModelListItem]
 	Summary ModelListSummary `json:"summary"`
+	// BatchDeleteLimit is how many models POST /api/v1/models/batch-delete
+	// deletes at most.
+	BatchDeleteLimit int `json:"batch_delete_limit"`
+	// BatchDeleteFilterSelectable says the whole filter results (Total) can
+	// be deleted in one batch: some, and no more than BatchDeleteLimit.
+	BatchDeleteFilterSelectable bool `json:"batch_delete_filter_selectable"`
 }
 
 // ModelListItem is a model as a list row shows it: the model without its

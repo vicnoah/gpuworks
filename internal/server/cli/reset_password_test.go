@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/installcred"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestResetPasswordRejectsWeakInputBeforeDatabaseAccess(t *testing.T) {
@@ -90,7 +91,7 @@ func TestResetPasswordUsesTheDriversPersistentDSNPath(t *testing.T) {
 }
 
 func TestResetPasswordRejectsMemoryDSN(t *testing.T) {
-	for _, dsn := range []string{":memory:", "file:reset-memory?mode=memory&cache=shared"} {
+	for _, dsn := range []string{":memory:", memdb.DSN(t, "reset-memory")} {
 		if _, err := resetPasswordDB("", dsn); err == nil || !strings.Contains(err.Error(), "persistent") {
 			t.Errorf("memory database was accepted as a password-reset target: %v", err)
 		}
@@ -270,7 +271,7 @@ func TestResetPasswordRestoresTheLocalAdministratorFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.User{Username: "member", Role: "user", PasswordHash: hash}).Error; err != nil {
+	if err := st.DB().Create(&store.User{TenantID: store.DefaultTenantID, Username: "member", Role: "user", PasswordHash: hash}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DB().Exec(`UPDATE users SET local_admin = 0`).Error; err != nil {

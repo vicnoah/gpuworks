@@ -126,8 +126,8 @@ func catalogReferenceFixture(t *testing.T) *Store {
 	for _, row := range []any{
 		&InferenceModel{ID: 1, ModelID: "refs", PackageDigest: strings.Repeat("a", 64)},
 		&InferenceSpecRow{ID: 1, ModelID: 1, Source: "user", Name: "refs", Image: "image", WeightSources: "[]", GPUs: "{}"},
-		&Deployment{ID: 1, Name: "refs", CatalogSelectionSnapshot: "null"},
-		&Instance{ID: 1, UUID: "refs", DeploymentID: 1, DesiredStateJSON: "null"},
+		&Deployment{ID: 1, TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "refs", CatalogSelectionSnapshot: "null"},
+		&Instance{ID: 1, TenantID: DefaultTenantID, UUID: "refs", DeploymentID: 1, DesiredStateJSON: "null"},
 	} {
 		if err := st.DB().Create(row).Error; err != nil {
 			t.Fatal(err)

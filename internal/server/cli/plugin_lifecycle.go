@@ -160,10 +160,16 @@ func (o Options) openStoppedHost(p *pluginPaths) (h *extpkg.Host, st *store.Stor
 	if err := p.existing(); err != nil {
 		return nil, nil, nil, err
 	}
+	// A replicated database the files already refuse is refused before the
+	// lock, so nothing is created in its data directory (docs/adr/0107).
+	if err := store.CheckMaintenanceDatabase(p.db, o.servingBackend()); err != nil {
+		return nil, nil, nil, err
+	}
 	release, err := requireServerStopped(p.data)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	p.lockHeld = true
 	if h, st, err = o.openHost(p); err != nil {
 		release()
 		return nil, nil, nil, err

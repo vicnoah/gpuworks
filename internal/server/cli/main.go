@@ -11,7 +11,6 @@
 //	reset-password  change an admin password
 //	support-bundle  collect diagnostics without the server running
 //	migrate         apply database migrations and exit
-//	host-identity   write the host facts only root may read (run by systemd)
 //	plugin          install, verify, enable and uninstall plugin packages; import trust
 //	expose          publish this server through a Cloudflare quick tunnel
 //	version         print version
@@ -41,7 +40,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/experiencelaunch"
-	"gpuworks.ai/gpuworks/internal/server/expose"
+	"gpuworks.ai/gpuworks/internal/server/hostidentity"
 	"gpuworks.ai/gpuworks/internal/server/installcred"
 	"gpuworks.ai/gpuworks/internal/server/pluginexec"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
@@ -63,7 +62,7 @@ func Main(args []string, opt Options) int {
 var builtinCommands = []string{
 	"serve", "version", "-v", "--version", "database-migration", selfinstall.EditionCommand, selfinstall.ConsoleUpgradeProtocolCommand,
 	"install", "upgrade", "uninstall", "restart", "stop", "support-bundle",
-	"reset-password", "migrate", "plugin", "expose", hostIdentityCommand, experiencelaunch.Command, pluginexec.Command,
+	"reset-password", "migrate", "plugin", "expose", experiencelaunch.Command, pluginexec.Command,
 	"help", "-h", "--help",
 }
 
@@ -84,7 +83,7 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "serve":
 		if err := serve(log, rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
 			if !errors.Is(err, errServeLogged) {
-				log.Error("server exited", "err", err)
+				log.Error("server exited", failureAttrs(opt.coded(err))...)
 			}
 			return 1
 		}
@@ -99,12 +98,12 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		fmt.Println(selfinstall.ConsoleUpgradeProtocol)
 	case "install":
 		if err := installCommand(cmdContext(), rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("install failed", "err", err)
+			opt.logFailure(log, "install failed", err)
 			return 1
 		}
 	case "upgrade":
 		if err := upgradeCommand(cmdContext(), rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("upgrade failed", "err", err)
+			opt.logFailure(log, "upgrade failed", err)
 			return 1
 		}
 	case "uninstall":
@@ -124,17 +123,17 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		}
 	case "support-bundle":
 		if err := opt.supportBundle(cmdContext(), log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("support bundle failed", "err", err)
+			opt.logFailure(log, "support bundle failed", err)
 			return 1
 		}
 	case "reset-password":
 		if err := opt.resetPassword(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("reset password failed", "err", err)
+			opt.logFailure(log, "reset password failed", err)
 			return 1
 		}
 	case "migrate":
 		if err := opt.migrate(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("migration failed", "err", err)
+			opt.logFailure(log, "migration failed", err)
 			return 1
 		}
 	case "plugin":
@@ -144,19 +143,12 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 				fmt.Fprintln(stderr, err)
 				return 2
 			}
-			log.Error("plugin failed", "err", err, "code", codeText(err))
+			log.Error("plugin failed", "err", err, "code", codeText(opt.coded(err)))
 			return 1
 		}
 	case "expose":
 		if err := exposeCommand(cmdContext(), rest); err != nil && !errors.Is(err, flag.ErrHelp) {
 			log.Error("expose failed", "err", err)
-			return 1
-		}
-	case hostIdentityCommand:
-		// systemd runs this as root before every start (the host identity
-		// drop-in), never a person.
-		if err := runHostIdentity(rest, stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("host identity failed", "err", err)
 			return 1
 		}
 	case pluginexec.Command:
@@ -171,8 +163,13 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "help", "-h", "--help":
 		usageTo(stderr, opt.Commands)
 	default:
+		if sub == selfinstall.ServiceStoppedStepsCommand && len(opt.ServiceStoppedSteps) > 0 {
+			// Only a build with stopped-service steps answers it; for the
+			// others it is an unknown subcommand, as it always was.
+			return opt.stoppedStepsCommand(cmdContext(), rest, os.Stdout, stderr)
+		}
 		if c := opt.command(sub); c != nil {
-			return runExtra(*c, log, rest, stderr, opt.Extensions)
+			return runExtra(*c, log, rest, stderr, opt)
 		}
 		fmt.Fprintf(stderr, "unknown subcommand %q\n", sub)
 		usageTo(stderr, opt.Commands)
@@ -196,6 +193,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	fs.StringVar(&cfg.DataDir, "data", cfg.DataDir, "data directory")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "sqlite database path")
 	fs.StringVar(&cfg.TrustedProxies, "trusted-proxies", cfg.TrustedProxies, "comma-separated proxy IPs/CIDRs allowed to supply X-Forwarded-* headers")
+	fs.StringVar(&cfg.ProxyProtocolFrom, "proxy-protocol-from", cfg.ProxyProtocolFrom, "comma-separated IPs/CIDRs of TCP entries whose connections must begin with a PROXY protocol header")
 	fs.Int64Var(&cfg.ProxyMaxBodyBytes, "proxy-max-body-bytes", cfg.ProxyMaxBodyBytes, "max /v1 request body spooled to disk before routing (413 beyond)")
 	fs.BoolVar(&cfg.RecoveryEnabled, "recovery-enabled", cfg.RecoveryEnabled, "enable SSH out-of-band agent recovery")
 	fs.DurationVar(&cfg.RecoveryGracePeriod, "recovery-grace-period", cfg.RecoveryGracePeriod, "wait after disconnect before SSH recovery")
@@ -222,6 +220,11 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	if *supervise {
 		return superviseServe(log, *configPath, args)
 	}
+	// Read the host identity now, just after the unit's root steps made the
+	// copies, and keep it for the life of the process: whatever later
+	// happens to the copies cannot take the facts away from a running
+	// server (docs/adr/0092-host-identity-root-steps-run-system-tools.md).
+	hostidentity.Local()
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	legacy := readLegacyEnv()
@@ -274,7 +277,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	defer func() {
 		if err != nil {
 			err = explainFullDisk(err, cfg.DataDir)
-			log.Error("server exited", "err", err)
+			log.Error("server exited", failureAttrs(opt.coded(err))...)
 			err = fmt.Errorf("%w: %w", errServeLogged, err)
 		}
 	}()
@@ -318,7 +321,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	}
 	defer releaseLock()
 
-	pending, installLayout, err := guardConsoleUpgrade(cfg, log)
+	pending, installLayout, err := guardConsoleUpgrade(cfg, log, opt.startPolicy(cfg))
 	if err != nil {
 		return err
 	}
@@ -339,6 +342,12 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	}
 	return a.Run(ctx)
 }
+
+// CommandContext is the context install, upgrade and the other long
+// commands run under: cancelled on SIGINT and SIGTERM, after which those
+// signals have their default action again. A build's tests run its
+// install and upgrade under it to see what a Ctrl-C does.
+func CommandContext() context.Context { return cmdContext() }
 
 // cmdContext is cancelled on the signals that should interrupt a long command
 // (an install that is waiting for the service to come up, an upgrade that is
@@ -368,12 +377,12 @@ func (o Options) migrate(log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := o.openMaintenanceStore(cfg.DBPath, policy)
+	st, err := o.openMaintenanceStore(cfg.DBPath, policy, false)
 	if err != nil {
 		return fmt.Errorf("open migration database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", cfg.DBPath, err)
 	}
 	defer st.Close()
-	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st)
+	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st, log)
 	if err != nil {
 		return err
 	}
@@ -417,7 +426,7 @@ func (o Options) resetPassword(log *slog.Logger, args []string) error {
 	if err := auth.ValidatePassword(password); err != nil {
 		return err
 	}
-	dbPath, err := resetPasswordDB(dataDir, cfg.DBPath)
+	dbPath, err := resetPasswordDatabase(dataDir, cfg.DBPath, o.servingBackend().Replicated())
 	if err != nil {
 		return err
 	}
@@ -427,7 +436,7 @@ func (o Options) resetPassword(log *slog.Logger, args []string) error {
 	}
 	// Opening the existing database requires its owner's privileges. Policy
 	// validation above happens before touching any database or its permissions.
-	st, err := o.openMaintenanceStore(dbPath, policy)
+	st, err := o.openMaintenanceStore(dbPath, policy, false)
 	if err != nil {
 		return fmt.Errorf("open password database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", dbPath, err)
 	}
@@ -444,40 +453,6 @@ func (o Options) resetPassword(log *slog.Logger, args []string) error {
 		}
 	}
 	return nil
-}
-
-// resetPasswordDB is the database reset-password changes: --db when given,
-// otherwise gpuworks.db in the data dir resolved the way expose resolves it,
-// so `/opt/gpuworks/server/gpuworks reset-password` run from any directory
-// finds the installation's database. The database must already exist: SQLite
-// would otherwise create an empty one, or fail on a missing directory with a
-// misleading "out of memory (14)", and neither is what the operator meant.
-func resetPasswordDB(dataDir, dbPath string) (string, error) {
-	source := "--db"
-	if dbPath == "" {
-		var dir string
-		dir, source = expose.ResolveDataDir(dataDir)
-		dbPath = filepath.Join(dir, "gpuworks.db")
-	}
-	path, err := store.DatabaseFilePath(dbPath)
-	if err != nil {
-		return "", fmt.Errorf("identify password database: %w", err)
-	}
-	if path == "" {
-		return "", fmt.Errorf("reset-password requires an existing persistent database; pass --data with the server's data directory or --db with its gpuworks.db")
-	}
-	if path == dbPath {
-		if abs, err := filepath.Abs(path); err == nil {
-			dbPath, path = abs, abs
-		}
-	}
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("database %s (from %s) does not exist; pass --data with the server's data directory or --db with its gpuworks.db", path, source)
-		}
-		return "", err
-	}
-	return dbPath, nil
 }
 
 // defaultLogFile keeps the server log next to the data dir it belongs to, so
@@ -539,7 +514,8 @@ func usageTo(w io.Writer, extra []Command) {
 
 usage:
   gpuworks serve [--config server.yaml] [--addr :8800] [--data ./data]
-                 [--trusted-proxies CIDRS] [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
+                 [--trusted-proxies CIDRS] [--proxy-protocol-from CIDRS]
+                 [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
                  [--log-level info] [--stall-report-after 3s] [--supervise]
   gpuworks reset-password [--user admin] [--password NEW_PASSWORD] [--data DIR] [--db PATH]
   gpuworks migrate [--data ./data] [--db PATH]

@@ -3,9 +3,12 @@ package monitorapi
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
@@ -204,4 +207,60 @@ func TestSeriesAtAPickedEnd(t *testing.T) {
 	if again[0].Points[0][1] != 2 {
 		t.Fatal("the picked range leaked into the live cache")
 	}
+}
+
+// TestBuildSeriesLeavesOutSeriesWithNoPointInTheWindow covers a long-lived
+// server (GWKS-734): tsdb answers every series it still holds for the metric,
+// including those of deployments that stopped reporting before the window
+// began, each with no points. Grouping by deployment must not count those
+// toward MaxSeriesCount, or the browser refuses a request whose window holds
+// two deployments' data. A rate over a single in-window sample has no point
+// either and is left out the same way.
+func TestBuildSeriesLeavesOutSeriesWithNoPointInTheWindow(t *testing.T) {
+	store := newTestStore(t)
+	tooLarge := errors.New("too large")
+	svc := New(Deps{TSDB: store, Now: func() time.Time { return baseTime }, SeriesTooLarge: tooLarge})
+	const metric = "gpuworks_infer_e2e_seconds_count"
+	for i := 0; i < MaxSeriesCount+10; i++ {
+		labels := map[string]string{"deployment": strconv.Itoa(1000 + i), "instance": "gone-" + strconv.Itoa(i)}
+		writeSample(t, store, metric, labels, 5, baseTime.Add(-3*time.Hour))
+	}
+	for _, dep := range []string{"1", "2"} {
+		labels := map[string]string{"deployment": dep, "instance": "live-" + dep}
+		writeSample(t, store, metric, labels, 3, baseTime.Add(-2*time.Minute))
+		writeSample(t, store, metric, labels, 7, baseTime.Add(-time.Minute))
+	}
+	// One in-window sample: a value to sum, but no rate.
+	writeSample(t, store, metric, map[string]string{"deployment": "3", "instance": "live-3"}, 4, baseTime.Add(-time.Minute))
+
+	out, err := svc.buildSeries(context.Background(), metric, "deployment", "sum", time.Hour, 30*time.Second)
+	if err != nil {
+		t.Fatalf("buildSeries by deployment: %v", err)
+	}
+	if got := seriesLabelValues(out, "deployment"); got != "1,2,3" {
+		t.Fatalf("deployments = %s, want only the three with data in the window: %+v", got, out)
+	}
+	rate, err := svc.buildSeries(context.Background(), metric, "deployment", "rate", time.Hour, 30*time.Second)
+	if err != nil {
+		t.Fatalf("buildSeries rate by deployment: %v", err)
+	}
+	if got := seriesLabelValues(rate, "deployment"); got != "1,2" {
+		t.Fatalf("rate deployments = %s, want the two with two samples: %+v", got, rate)
+	}
+	for _, s := range rate {
+		if len(s.Points) == 0 {
+			t.Fatalf("rate series %+v has no point", s)
+		}
+	}
+	if _, err := svc.buildSeries(context.Background(), metric, "instance", "sum", time.Hour, 30*time.Second); err != nil {
+		t.Fatalf("buildSeries by instance: %v", err)
+	}
+}
+
+func seriesLabelValues(series []dto.MonitorSeries, label string) string {
+	values := make([]string, 0, len(series))
+	for _, s := range series {
+		values = append(values, s.Labels[label])
+	}
+	return strings.Join(values, ",")
 }

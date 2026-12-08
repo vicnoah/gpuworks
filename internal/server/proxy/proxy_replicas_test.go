@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Routing over several replicas: around the ones ordered to sleep, and among
@@ -20,7 +21,7 @@ import (
 // the other replica keeps serving; with both ordered the model is asleep. A
 // wake is routable only once the engine reports it awake.
 func TestSelectInstanceRoutesAroundAnInstanceOrderedToSleep(t *testing.T) {
-	st, err := store.Open("file:proxy_instance_sleep?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_instance_sleep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestSelectInstanceRoutesAroundAnInstanceOrderedToSleep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "replicated", Engine: "vllm", State: "active", Sleepable: true, Replicas: 2})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "replicated", Engine: "vllm", State: "active", Sleepable: true, Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestSelectInstanceRoutesAroundAnInstanceOrderedToSleep(t *testing.T) {
 // A route read before an order still leaves the ordered instance out: the
 // pick reads the chosen instance's intent, whatever the policy.
 func TestPickAwakePassesOverAnInstanceOrderedSinceTheRouteWasRead(t *testing.T) {
-	st, err := store.Open("file:proxy_pick_awake?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_pick_awake"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestPickAwakePassesOverAnInstanceOrderedSinceTheRouteWasRead(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: 1, NodeID: node.ID, ServedName: "pick-awake", Engine: "vllm", State: "active", Sleepable: true, Replicas: 2})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: 1, NodeID: node.ID, ServedName: "pick-awake", Engine: "vllm", State: "active", Sleepable: true, Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestPickAwakePassesOverAnInstanceOrderedSinceTheRouteWasRead(t *testing.T) 
 // generation is complete, and only to those: a replica with a follower not
 // running takes nothing while the other serves.
 func TestDistributedSelectionPicksAmongCompleteReplicas(t *testing.T) {
-	st, err := store.Open("file:proxy_distributed_replicas_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_distributed_replicas_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestDistributedSelectionPicksAmongCompleteReplicas(t *testing.T) {
 		online[name] = true
 	}
 	nodeIDs, _ := json.Marshal([]uint{nodes[0].ID, nodes[1].ID, nodes[2].ID, nodes[3].ID})
-	dep, err := st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(st, &store.Deployment{
 		ModelID: model.ID, NodeID: nodes[0].ID, NodeIDs: string(nodeIDs), ServedName: "qwen-replicas",
 		Engine: "vllm", State: "active", NNodes: 2, Replicas: 2,
 		Placement: `{"units":[{"node_uuid":"r-a","followers":[{"node_uuid":"r-b"}]},{"node_uuid":"r-c","followers":[{"node_uuid":"r-d"}]}]}`,
@@ -220,7 +221,7 @@ func TestDistributedSelectionPicksAmongCompleteReplicas(t *testing.T) {
 // a row from before a failed sleep was rolled back) does not take an awake
 // leader out of routing.
 func TestAMultiNodeReplicaIsAsleepOnlyWhenItsLeaderIs(t *testing.T) {
-	st, err := store.Open("file:proxy_leader_says_asleep?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_leader_says_asleep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestAMultiNodeReplicaIsAsleepOnlyWhenItsLeaderIs(t *testing.T) {
 	}
 	nodeA, _ := st.RegisterNode("leader-asleep-a", store.HashToken("a"), "leader-asleep-a")
 	nodeB, _ := st.RegisterNode("leader-asleep-b", store.HashToken("b"), "leader-asleep-b")
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), ServedName: "leader-asleep", Engine: "vllm", State: "active", Sleepable: true, NNodes: 2})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), ServedName: "leader-asleep", Engine: "vllm", State: "active", Sleepable: true, NNodes: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -128,7 +128,47 @@ jobs:
       - name: go test (shard ${{ matrix.shard }}/3)
         run: |
           packages=$(CGO_ENABLED=0 ./scripts/go_package_shard.sh ${{ matrix.shard }}/3 ./...)
-          CGO_ENABLED=0 go test -timeout 30m -coverprofile=coverage-core-${{ matrix.shard }}.out $packages
+          # tenantguard compiles in the store's tenant check (ADR 0094 decision 5).
+          CGO_ENABLED=0 go test -tags tenantguard -timeout 30m -coverprofile=coverage-core-${{ matrix.shard }}.out $packages
+      # Every other lane compiles the tenant check in (tenantguard); this test
+      # runs only without it and proves the tenant marks cost nothing there
+      # (ADR 0099 decision 2). The grep fails the step if it did not run.
+      - name: Tenant marks without the tenantguard tag
+        if: matrix.shard == 1
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v -run '^TestTenantMarksAreFreeWithoutTheTag$' ./internal/server/store/ | tee /dev/stderr | grep '^--- PASS: TestTenantMarksAreFreeWithoutTheTag' >/dev/null
+      # As in GitLab's core-test, which runs as root: the host identity
+      # drop-in's root steps run here as systemd runs them, and an
+      # unprivileged account checks its rights on the copies. The runner
+      # account builds the test binary, so root writes nothing into its Go
+      # caches; strict mode turns a skip (no root) into a failure. This
+      # machine's pid 1 is systemd and it is thrown away after the job, so
+      # the same step installs and uninstalls gpuworks.service under it
+      # (GPUWORKS_TEST_REAL_SYSTEMD, docs/adr/0113 verification); GitLab's
+      # container has no systemd and does not set it.
+      - name: Host identity drop-in as root
+        if: matrix.shard == 1
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/cli.test" ./internal/server/cli
+          cd internal/server/cli
+          sudo GPUWORKS_TEST_STRICT=1 GPUWORKS_TEST_REAL_SYSTEMD=1 "$RUNNER_TEMP/cli.test" -test.count=1 -test.run '^(TestHostIdentityDropInAsRoot|TestUninstallProductDropInsOnRealSystemd)$' -test.v
+      # A CLI rollback restores as root; killed before it hands the tree back,
+      # the service account finishes the restore (docs/adr/0108 decision 7).
+      - name: Interrupted root restore finished by the service account
+        if: matrix.shard == 1
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/selfinstall.test" ./internal/server/selfinstall
+          cd internal/server/selfinstall
+          sudo GPUWORKS_TEST_STRICT=1 "$RUNNER_TEMP/selfinstall.test" -test.count=1 -test.run '^TestInterruptedRootRestoreIsFinishedByTheServiceAccount$' -test.v
+      # A forwarded current data lane is judged by its leg to the forwarding
+      # member (docs/adr/0110 decision 10.6): real TCP legs in a private
+      # network namespace, cut with iptables, which needs root.
+      - name: Forwarded data lane judged on real TCP legs
+        if: matrix.shard == 1
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/hub.test" ./internal/server/hub
+          cd internal/server/hub
+          sudo GPUWORKS_TEST_STRICT=1 "$RUNNER_TEMP/hub.test" -test.count=1 -test.run '^(TestARelayedLaneOnAStalledAgentLinkIsJudgedByItsLegToTheForwardingMember|TestEachLegSignalKeepsARelayedLaneAlone|TestABusyLaneCutDuringAPingIsJudgedATimeoutAfterTheCut)$' -test.v
 
   # Everything else in the core gate that is not the unit suite, in one job:
   # each step takes seconds to a few minutes, and a job of its own per step
@@ -165,7 +205,7 @@ jobs:
           path: bin/seed-catalog/manifest.yaml
       - run: ./scripts/check_time_policy.sh
       - run: ./scripts/check_architecture.sh
-      - run: ./scripts/check_ci_yaml.sh
+      - run: make check-ci-yaml
       - run: CGO_ENABLED=0 go run ./scripts/artifactsindex
       - run: make test-e2e-coverage-check
       - run: CGO_ENABLED=0 go vet ./...
@@ -177,6 +217,10 @@ jobs:
       # Build-tag suites run in their own jobs; compile them here so a
       # refactor cannot silently break an opt-in lane.
       - run: make check-tagged-build
+      # Nothing here runs the clustered engine's tests (they need the database
+      # process); the probe that gates the ones needing the patched go-dqlite
+      # client runs without it, in seconds.
+      - run: make test-dqlite-client
 
   # Same shape as .docker-core in .gitlab-ci.yml: a per-job DinD daemon
   # exposed on a dedicated gpuworks-e2e socket (the real terminal cases refuse
@@ -244,12 +288,11 @@ jobs:
           exit 1
       # The fixtures expect their base images already present (the GitLab
       # lanes seed them from a host cache): `docker run -d` output is read as
-      # the container ID, so an in-test pull's progress lines corrupt it.
+      # the container ID, so an in-test pull's progress lines corrupt it. The
+      # script imports an image the runner's Docker already has and pulls the
+      # rest with a bounded retry; an image it cannot get fails the job.
       - name: Seed the fixture base images
-        run: |
-          for image in busybox:1.36 python:3.12 alpine:3.20 quay.io/libpod/registry:2.8.2; do
-            docker exec "$DIND" docker pull -q "$image"
-          done
+        run: ./scripts/ci_seed_dind_images.sh "$DIND" busybox:1.36 python:3.12 alpine:3.20 quay.io/libpod/registry:2.8.2
       # The full-disk L2 case fills a tmpfs mounted for it: the suite's
       # container may not create the user namespace it would mount one in.
       - name: make test-${{ matrix.suite }}

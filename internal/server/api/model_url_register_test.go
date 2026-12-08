@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // urlDirectoryFixture is a faithful Apache mod_autoindex file server: a
@@ -93,7 +94,7 @@ func urlModelDirectory(t *testing.T) string {
 
 func urlModelStore(t *testing.T, name string) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

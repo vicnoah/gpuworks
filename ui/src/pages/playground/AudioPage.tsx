@@ -1,3 +1,4 @@
+import { useExampleInput } from "./exampleInput";
 import UnsupportedModel from "./UnsupportedModel";
 import SleepNotice from "./SleepNotice";
 import InputsForm from "./InputsForm";
@@ -41,7 +42,7 @@ export default function AudioPage({ catalog }: { catalog: PlaygroundCatalog }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<unknown>();
   const [elapsedMS, setElapsedMS] = useState<number>();
-  const [speechText, setSpeechText] = useState("Hello from GPUWorks");
+  const [speechText, setSpeechText] = useExampleInput(operation?.example_input?.input, "Hello from GPUWorks");
   const [inputValues, setInputValues] = useState<Record<string, unknown>>({});
   const declaredInputValues = operation ? declaredValues(operation, inputValues) : {};
   const [rawRequest, setRawRequest] = useState<string>();

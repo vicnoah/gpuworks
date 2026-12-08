@@ -38,17 +38,19 @@ await i18n.use(initReactI18next).init({
 			tokenizerAutoNode: "本次使用目标机上的 tokenizer：{{path}}",
 			tokenizerAutoFetched: "本次已从目标机取回 tokenizer：{{path}}",
 			tokenizerAutoRepository: "本次使用模型仓库的 tokenizer：{{ref}}", unnamedRun: "未命名",
-			conflictTitle: "该目标上已有评测在运行",
+			conflictTitle: "与尚未结束的评测冲突",
 			conflictKind: {
 				load_origin: "发压点（{{origin}}）相同",
 				deployment: "目标部署（{{deployment}}）相同",
 				target_node: "目标节点（{{node}}）相同",
 				server_active: "服务端已有一项压测在发压",
 			},
-			conflictRun: "正在运行：评测 #{{id}}「{{name}}」",
-			conflictMore: "本次共检测到 {{count}} 项冲突",
-			conflictContinue: "仍然开始", conflictCancel: "取消",
+			conflictRun: "冲突的评测 #{{id}}「{{name}}」",
+			conflictRuns: "冲突的评测 #{{id}}「{{name}}」 · 冲突数 {{count}}",
+			conflictQueue: "排队（第 {{position}} 位 · 最多等 {{wait}}）", conflictStart: "仍然立即开始", conflictCancel: "取消",
+			queued: "已排队，第 {{position}} 位",
 		},
+		queue: { separator: "、", duration: { ms: "{{value}} 毫秒", seconds: "{{value}} 秒", minutes: "{{value}} 分钟", hours: "{{value}} 小时", days: "{{value}} 天" } },
 		agentic: {
 			meanInput: "平均输入长度", meanInputHelp: "帮助", recommended: "默认", summaryAria: "Agentic 负载摘要",
 			metric: { peakPrompt: "最大输入", context: "上下文", turns: "轮数" }, result: { designReuse: "复用率" },
@@ -70,6 +72,7 @@ const meta = {
 	agentic_defaults: { preset: "agentic-80k-v1", turns: 13, subsequent_turn_input_tokens: 753, output_tokens: 220, seed: 42, concurrency: [1, 2, 4, 8], sessions_per_point: { "1": 4 }, sessions_per_concurrency: 2, min_sessions_per_point: 4 },
 	dataset_profiles: {},
 	objectives: [{ value: "output_tps", label: { en: "Output", zh: "输出" } }],
+	queue_max_wait_s: 86400,
 } as unknown as BenchmarkMeta;
 
 const deployment = { id: 7, name: "托管部署", node_uuid: "node-1", model_id: 1, served_name: "served", engine: "vllm", desired_state: "active", runtime_state: "running", sleepable: false, replicas: 1, template_deviated: false, created_at: "2026-09-01T00:00:00Z", operations: [{ type: "openai.chat", endpoint: "/v1/chat/completions", renderer: "chat" }] } as unknown as import("../src/api.ts").Deployment;
@@ -83,6 +86,11 @@ let respond: () => Promise<BenchmarkRun> = async () => created;
 const notices: string[] = [];
 (await import("antd")).message.info = ((content: string) => {
 	notices.push(content);
+	return {} as never;
+}) as never;
+const successes: string[] = [];
+(await import("antd")).message.success = ((content: string) => {
+	successes.push(content);
 	return {} as never;
 }) as never;
 
@@ -119,16 +127,26 @@ afterEach(() => {
 	Modal.destroyAll();
 	document.body.querySelectorAll(".ant-modal-root, .ant-message").forEach((node) => node.remove());
 	notices.length = 0;
+	successes.length = 0;
 	calls.length = 0;
 	detailDeployment = deployment;
 	respond = async () => created;
 });
 
-// conflictDialog returns the confirmation dialog once it appears. It is told
-// apart from the wizard's own drawer by its action button.
+// conflictDialog returns the confirmation dialog's three actions once it
+// appears. It is told apart from the wizard's own drawer by its start-now
+// button; antd separates two Han characters in a button, so "取消" is "取 消".
 async function conflictDialog() {
-	const ok = await screen.findByRole("button", { name: "仍然开始" });
-	return { ok, text: (ok.closest(".ant-modal") as HTMLElement)?.textContent || "" };
+	const start = await screen.findByRole("button", { name: "仍然立即开始" });
+	const modal = start.closest(".ant-modal") as HTMLElement;
+	const buttons = [...modal.querySelectorAll("button")];
+	const queue = buttons.find((button) => /^排队/.test(button.textContent || ""));
+	const cancel = buttons.find((button) => /^取\s*消$/.test(button.textContent || ""));
+	assert.ok(queue && cancel, "the dialog offers to queue and to cancel");
+	// The dialog's body: the kind of conflict, then at most one line of helper
+	// text (docs/dev/ui.md "One helper line").
+	const helpers = [...modal.querySelectorAll(".ant-modal-confirm-content .text-fg-muted")].map((line) => line.textContent);
+	return { start, queue, cancel, buttons, helpers, text: modal.textContent || "" };
 }
 
 async function openWizard(createdRuns: BenchmarkRun[]) {
@@ -143,38 +161,65 @@ async function openWizard(createdRuns: BenchmarkRun[]) {
 	return { user, run: await screen.findByRole("button", { name: /^开\s*始$/ }) };
 }
 
-test("a conflicting create asks for confirmation and is retried with the override", async () => {
+test("a conflicting create offers to queue first and resends with the queue policy", async () => {
 	respond = async () => {
-		throw new APIError("BENCHMARK_RUN_CONFLICT", { run_id: 12, run_name: "既有评测", kind: "target_node", count: 2 }, "conflicts with running run 12", 409);
+		throw new APIError("BENCHMARK_RUN_CONFLICT", { run_id: 12, run_name: "既有评测", kind: "target_node", count: 2, queue_position: 3 }, "benchmark conflicts with run 12, which has not finished", 409);
 	};
 	const createdRuns: BenchmarkRun[] = [];
 	const { user, run } = await openWizard(createdRuns);
 	await user.click(run);
 
-	// The dialog names what overlaps and which run is already there, composed
-	// from the response params rather than from the server's message text.
+	// The dialog names what overlaps and which run holds it back, composed
+	// from the response params rather than from the server's message text,
+	// without saying that run is running: it may be queued itself. The run
+	// and the count of conflicts are one line of facts.
 	const dialog = await conflictDialog();
-	assert.match(dialog.text, /该目标上已有评测在运行/);
+	assert.match(dialog.text, /与尚未结束的评测冲突/);
 	assert.match(dialog.text, /目标节点（节点一）相同/);
-	assert.match(dialog.text, /正在运行：评测 #12「既有评测」/);
-	assert.match(dialog.text, /共检测到 2 项冲突/);
+	assert.deepEqual(dialog.helpers, ["冲突的评测 #12「既有评测」 · 冲突数 2"]);
+	assert.doesNotMatch(dialog.text, /运行中|正在运行/);
+	// How long a queued run may wait, from the server's meta, is on the queue
+	// button, not in a helper line.
 	assert.equal(createdRuns.length, 0, "a refused create must not report a run");
+	// Queueing is the primary action and names the place the server gave;
+	// starting now and cancelling are the others, in that order.
+	assert.equal(dialog.queue.textContent, "排队（第 3 位 · 最多等 1 天）");
+	assert.ok(dialog.queue.classList.contains("ant-btn-primary"), "queueing is the primary action");
+	assert.ok(!dialog.start.classList.contains("ant-btn-primary"));
+	assert.deepEqual(dialog.buttons.map((button) => button.textContent?.replace(/\s+/g, "")), ["取消", "仍然立即开始", "排队（第3位·最多等1天）"]);
 
-	// Confirming resends the same create with the override rather than
-	// reopening the wizard.
-	respond = async () => created;
-	await user.click(dialog.ok);
-	await until(() => createdRuns.length === 1, "the retried create to be accepted");
+	respond = async () => ({ ...created, state: "queued", queue: { position: 3, blockers: [{ run_id: 12, run_name: "既有评测", kind: "target_node" }], expires_at: "2026-12-05T08:00:00Z" } }) as BenchmarkRun;
+	await user.click(dialog.queue);
+	await until(() => createdRuns.length === 1, "the queued create to be accepted");
 	assert.equal(calls.length, 2);
-	assert.equal(calls[0].allow_conflict, undefined);
-	assert.equal(calls[1].allow_conflict, true);
+	assert.equal(calls[0].conflict_policy, undefined, "the first create lets a conflict be refused");
+	assert.equal(calls[1].conflict_policy, "queue");
+	assert.equal(calls[1].allow_conflict, undefined);
 	assert.equal(calls[1].tokenizer_source, "auto");
 	assert.equal(calls[1].tokenizer_ref, undefined);
+	assert.deepEqual(successes, ["已排队，第 3 位"]);
+});
+
+test("starting anyway resends with the start policy", async () => {
+	respond = async () => {
+		throw new APIError("BENCHMARK_RUN_CONFLICT", { run_id: 12, run_name: "既有评测", kind: "load_origin", count: 1, queue_position: 1 }, "benchmark conflicts with run 12, which has not finished", 409);
+	};
+	const createdRuns: BenchmarkRun[] = [];
+	const { user, run } = await openWizard(createdRuns);
+	await user.click(run);
+	const dialog = await conflictDialog();
+	assert.equal(dialog.queue.textContent, "排队（第 1 位 · 最多等 1 天）");
+	respond = async () => created;
+	await user.click(dialog.start);
+	await until(() => createdRuns.length === 1, "the started create to be accepted");
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].conflict_policy, "start");
+	assert.deepEqual(successes, ["评测已创建"]);
 });
 
 test("the server gate is a conflict too, and cancelling keeps the form", async () => {
 	respond = async () => {
-		throw new APIError("BENCHMARK_SERVER_ACTIVE", { run_id: 3, run_name: "" }, "a server benchmark is already running (run 3)", 409);
+		throw new APIError("BENCHMARK_SERVER_ACTIVE", { run_id: 3, run_name: "", queue_position: 1 }, "a server benchmark has not finished yet (run 3)", 409);
 	};
 	const createdRuns: BenchmarkRun[] = [];
 	const { user, run } = await openWizard(createdRuns);
@@ -182,8 +227,8 @@ test("the server gate is a conflict too, and cancelling keeps the form", async (
 
 	const dialog = await conflictDialog();
 	assert.match(dialog.text, /服务端已有一项压测在发压/);
-	assert.match(dialog.text, /正在运行：评测 #3「未命名」/);
-	await user.click(await screen.findByRole("button", { name: /取\s*消/ }));
+	assert.deepEqual(dialog.helpers, ["冲突的评测 #3「未命名」"]);
+	await user.click(dialog.cancel);
 	// Dismissing the dialog leaves the wizard exactly where it was: nothing is
 	// resent, and the form is still ready to submit.
 	await until(() => calls.length === 1, "the dismissed create to settle");
@@ -198,6 +243,21 @@ test("the server gate is a conflict too, and cancelling keeps the form", async (
 	assert.equal(start.hasAttribute("disabled"), false);
 });
 
+// Escape dismisses the dialog like cancel: nothing is resent.
+test("escape dismisses the conflict dialog without resending", async () => {
+	respond = async () => {
+		throw new APIError("BENCHMARK_RUN_CONFLICT", { run_id: 12, run_name: "既有评测", kind: "deployment", count: 1, queue_position: 1 }, "conflicts", 409);
+	};
+	const createdRuns: BenchmarkRun[] = [];
+	const { user, run } = await openWizard(createdRuns);
+	await user.click(run);
+	await conflictDialog();
+	await user.keyboard("{Escape}");
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(calls.length, 1);
+	assert.equal(createdRuns.length, 0);
+});
+
 test("a non-conflict failure stays an error and never opens the dialog", async () => {
 	respond = async () => {
 		throw new Error("target deployment is not active");
@@ -206,7 +266,7 @@ test("a non-conflict failure stays an error and never opens the dialog", async (
 	const { user, run } = await openWizard(createdRuns);
 	await user.click(run);
 	await until(() => calls.length === 1, "the create attempt");
-	assert.equal(screen.queryByRole("button", { name: "仍然开始" }), null);
+	assert.equal(screen.queryByRole("button", { name: "仍然立即开始" }), null);
 	assert.equal(createdRuns.length, 0);
 });
 

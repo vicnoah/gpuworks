@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The security settings wire: any signed-in user reads them, only an admin
@@ -15,7 +16,7 @@ import (
 // the fields it names, and the playground catalog carries the HTML preview
 // policy derived from them.
 func TestSecuritySettingsAPI(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +34,11 @@ func TestSecuritySettingsAPI(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec.Code, strings.TrimSpace(rec.Body.String())
 	}
-	// Both switches, in the DTO's field order, with open access off.
-	const off, on = `{"playground_preview_network":false,"inference_open_access":false}`,
-		`{"playground_preview_network":true,"inference_open_access":false}`
-	const openOn = `{"playground_preview_network":true,"inference_open_access":true}`
+	// Every switch, in the DTO's field order, with open access and container
+	// host access off.
+	const off, on = `{"playground_preview_network":false,"inference_open_access":false,"container_host_access":false}`,
+		`{"playground_preview_network":true,"inference_open_access":false,"container_host_access":false}`
+	const openOn = `{"playground_preview_network":true,"inference_open_access":true,"container_host_access":false}`
 	catalogPolicy := func() string {
 		t.Helper()
 		code, body := call(member, http.MethodGet, "/api/v1/playground/models", "")
@@ -91,11 +93,28 @@ func TestSecuritySettingsAPI(t *testing.T) {
 	if got := catalogPolicy(); got != `"html_preview":{"allow_network":true}` {
 		t.Fatalf("an open-access patch changed the preview policy: %s", got)
 	}
-	if code, body := call(admin, http.MethodPatch, "/api/v1/security/settings", `{"playground_preview_network":false}`); code != http.StatusOK || body != `{"playground_preview_network":false,"inference_open_access":true}` {
+	if code, body := call(admin, http.MethodPatch, "/api/v1/security/settings", `{"playground_preview_network":false}`); code != http.StatusOK || body != `{"playground_preview_network":false,"inference_open_access":true,"container_host_access":false}` {
 		t.Fatalf("preview-only patch = %d %s", code, body)
 	}
 	if got := catalogPolicy(); got != `"html_preview":{"allow_network":false}` {
 		t.Fatalf("preview-only patch did not apply: %s", got)
+	}
+	// Container host access (ADR 0129) is a switch of its own: a member
+	// cannot set it, and setting it leaves the other two alone.
+	if code, body := call(member, http.MethodPatch, "/api/v1/security/settings", `{"container_host_access":true}`); code != http.StatusForbidden || !strings.Contains(body, ErrorAdministratorRequired) {
+		t.Fatalf("member host access write = %d %s, want 403", code, body)
+	}
+	if st.SecurityPolicy().ContainerHostAccess {
+		t.Fatal("a member's refused write allowed container host access")
+	}
+	if code, body := call(admin, http.MethodPatch, "/api/v1/security/settings", `{"container_host_access":true}`); code != http.StatusOK || body != `{"playground_preview_network":false,"inference_open_access":true,"container_host_access":true}` {
+		t.Fatalf("host-access-only patch = %d %s", code, body)
+	}
+	if !st.SecurityPolicy().ContainerHostAccess {
+		t.Fatal("the admin's patch did not allow container host access")
+	}
+	if code, body := call(admin, http.MethodPatch, "/api/v1/security/settings", `{"container_host_access":false}`); code != http.StatusOK || body != `{"playground_preview_network":false,"inference_open_access":true,"container_host_access":false}` {
+		t.Fatalf("host access off = %d %s", code, body)
 	}
 	// Back to the state the rest of the test expects.
 	if code, body := call(admin, http.MethodPatch, "/api/v1/security/settings", `{"inference_open_access":false,"playground_preview_network":true}`); code != http.StatusOK || body != on {

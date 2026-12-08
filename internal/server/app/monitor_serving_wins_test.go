@@ -83,7 +83,7 @@ func TestServingReplicaWinsOnEverySurface(t *testing.T) {
 			if err := st.SetNodeState(node.UUID, store.NodeStateOnline); err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: "d", ServedName: "d", Engine: "vllm", NodeID: node.ID, Replicas: tc.replicas, NNodes: max(tc.nnodes, 1), State: store.DeployActive, Sleepable: true})
+			dep, err := createDeployment(st, &store.Deployment{Name: "d", ServedName: "d", Engine: "vllm", NodeID: node.ID, Replicas: tc.replicas, NNodes: max(tc.nnodes, 1), State: store.DeployActive, Sleepable: true})
 			if err != nil {
 				t.Fatal(err)
 			}

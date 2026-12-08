@@ -106,6 +106,12 @@ func UnitSuggestFactsOn(st *store.Store, nodes []store.Node, resolve func([]stor
 	// the storages only when a requirement names one.
 	facts := LoadNodeFacts(st, nil, nodes, reqs)
 	facts.Networks = resolved
+	// Read once per suggestion, which only an operator's choice or a
+	// placement makes (ADR 0019, 2026-12-02 amendment).
+	floor, err := LoadImageDriverFloor(st, dep.Image)
+	if err != nil {
+		return UnitSuggestFacts{}, err
+	}
 	// A rank this deployment already runs holds its cards in held; one it
 	// does not - a replica only listed so far, or any replica of a stopped
 	// deployment - takes them when it starts. Counting per node, not per
@@ -142,7 +148,7 @@ func UnitSuggestFactsOn(st *store.Store, nodes []store.Node, resolve func([]stor
 	return UnitSuggestFacts{
 		Nodes: nodes, Held: held, Claimed: claimed, Leaders: leaders, Files: files, Facts: facts,
 		Online: online, Requirements: reqs, Ranks: ranks, PerRank: perRank, PeerMemory: needsPeerMemory(dep),
-		UCXNetlinkAffects: ucxHang != nil && ucxNetlinkAffects(dep), UCXNetlinkHang: ucxHang,
+		UCXNetlinkAffects: ucxHang != nil && ucxNetlinkAffects(dep), UCXNetlinkHang: ucxHang, DriverFloor: floor,
 	}, nil
 }
 

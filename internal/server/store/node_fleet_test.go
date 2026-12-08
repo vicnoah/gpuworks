@@ -118,6 +118,9 @@ func TestNodeFleetChangeOfReadsOnlyItsTopic(t *testing.T) {
 	if c, ok := NodeFleetChangeOf(bus.Event{Topic: NodeFleetTopic, Key: "42", Reason: "facts"}); !ok || c != (NodeFleetChange{42, NodeFactsChanged}) {
 		t.Fatalf("facts event = %+v %v", c, ok)
 	}
+	if c, ok := NodeFleetChangeOf(bus.Event{Topic: NodeFleetTopic, Key: "42", Reason: "work"}); !ok || c != (NodeFleetChange{42, NodeWorkChanged}) {
+		t.Fatalf("work event = %+v %v", c, ok)
+	}
 }
 
 // NodeFleet reads every node's hold facts as the status reports left them,

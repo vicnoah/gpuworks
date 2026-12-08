@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -57,7 +58,7 @@ func TestStorageUsersBoundsReplicaReads(t *testing.T) {
 	}
 	deps := make([]Deployment, 101)
 	for i := range deps {
-		deps[i] = Deployment{Name: "service-" + strconv.Itoa(i), ServedName: "service-" + strconv.Itoa(i), ModelID: models[i].ID}
+		deps[i] = Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "service-" + strconv.Itoa(i), ServedName: "service-" + strconv.Itoa(i), ModelID: models[i].ID}
 	}
 	// This service has no instances and its model exists only on A.
 	deps[100].ModelID = models[1999].ID
@@ -68,11 +69,11 @@ func TestStorageUsersBoundsReplicaReads(t *testing.T) {
 	var reads [][]InstanceModelFile
 	var bUsers []uint
 	for i, dep := range deps[:100] {
-		instances = append(instances, &Instance{UUID: "reader-" + strconv.Itoa(i), DeploymentID: dep.ID, NodeID: nodes[i].ID, State: proto.InstStopped})
+		instances = append(instances, &Instance{TenantID: DefaultTenantID, UUID: "reader-" + strconv.Itoa(i), DeploymentID: dep.ID, NodeID: nodes[i].ID, State: proto.InstStopped})
 		reads = append(reads, []InstanceModelFile{{ModelID: dep.ModelID, ModelFileID: shared[2*i+1].ID, HostPath: "/mnt/B/" + models[i].Name}})
 		bUsers = append(bUsers, dep.ID)
 	}
-	if err := st.CreateInstances(instances, reads); err != nil {
+	if err := st.CreateInstances(context.Background(), instances, reads); err != nil {
 		t.Fatal(err)
 	}
 	for _, count := range []int{1, 1000} {

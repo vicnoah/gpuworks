@@ -20,10 +20,7 @@ import (
 // On one node the pins are a pool, not a reservation: each replica takes
 // TP×PP×DP cards from it, so one replica must fit (required ≤ pinned), and
 // a spare pinned card is allowed. How many replicas the pool holds is
-// GWKS-572's rule (PinnedReplicaShortfallOf). The user chose this over
-// requiring a whole number of replicas' worth on 2026-12-01: divisibility
-// did not keep cards from idling (four pins under tp 1 with one replica
-// passed it) and refused legitimate spare-card pins.
+// GWKS-572's rule (PinnedReplicaShortfallOf).
 //
 // Nothing is judged without pinned cards, without a stated TP (the degree
 // is then derived from the pins), or for a PD placement, whose roles carry

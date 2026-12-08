@@ -28,7 +28,7 @@ func (c *APIClient) PutActionResult(ctx context.Context, path string, payload, o
 // The ID must be fresh: ZStack rejects duplicate X-Job-UUID submissions.
 func (c *APIClient) PutActionWithJob(ctx context.Context, path string, payload any, jobID string, options ...ClientOption) error {
 	if !validJobID(jobID) {
-		return &APIError{Kind: ErrorRequest}
+		return &APIError{Kind: ErrorRequest, Unsent: true}
 	}
 	return c.putAction(ctx, path, payload, jobID, nil, options...)
 }
@@ -45,7 +45,7 @@ func (c *APIClient) putAction(ctx context.Context, path string, payload any, sub
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return &APIError{Kind: ErrorRequest}
+		return &APIError{Kind: ErrorRequest, Unsent: true}
 	}
 	ctx, cancel := context.WithTimeout(ctx, policy.operationTimeout)
 	defer cancel()
@@ -88,7 +88,7 @@ func (c *APIClient) putAction(ctx context.Context, path string, payload any, sub
 // WaitForJob resumes observation without submitting another mutation.
 func (c *APIClient) WaitForJob(ctx context.Context, jobID string, options ...ClientOption) error {
 	if !validJobID(jobID) {
-		return jobError(&APIError{Kind: ErrorRequest}, jobID)
+		return jobError(&APIError{Kind: ErrorRequest, Unsent: true}, jobID)
 	}
 	policy, err := c.policy.override(options)
 	if err != nil {

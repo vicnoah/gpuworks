@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // usageEndpoint is an SLS WebTracking fixture that keeps what it was sent.
@@ -90,7 +91,7 @@ type usageRig struct {
 
 func newUsageRig(t *testing.T) *usageRig {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestUsageReportBuildNamesOnlyWhatIsPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, m := range []store.Model{public, private, local} {
-		d := store.Deployment{Name: "secret-deployment-" + string(rune('a'+i)), ModelID: m.ID, Engine: "vllm", State: store.DeployActive, CreatedAt: day.Add(time.Hour)}
+		d := store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: "secret-deployment-" + string(rune('a'+i)), ModelID: m.ID, Engine: "vllm", State: store.DeployActive, CreatedAt: day.Add(time.Hour)}
 		if err := st.DB().Create(&d).Error; err != nil {
 			t.Fatal(err)
 		}

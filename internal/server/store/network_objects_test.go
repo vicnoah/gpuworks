@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNetworkCRUDAndAttachments(t *testing.T) {
@@ -149,7 +150,7 @@ func TestUpdateNodeStatusKeepsInventoryFromOlderAgents(t *testing.T) {
 }
 
 func TestNetworkObjectsMigrationAddsSchemaAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-objects-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-objects-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestNetworkObjectsMigrationAddsSchemaAndIsIdempotent(t *testing.T) {
 }
 
 func TestNetworkObjectsMigrationRollsBackWithItsMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-objects-migration-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-objects-migration-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestServingForwardStatus(t *testing.T) {
 }
 
 func TestServingForwardStatusMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:serving-forward-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "serving-forward-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestServingForwardStatusMigration(t *testing.T) {
 }
 
 func TestNetworkTypeRDMAMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-type-rdma-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-type-rdma-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ func TestRequireNormalizedLaunchConfigsDoesNotWriteLegacyRows(t *testing.T) {
 	if err := requireNormalizedLaunchConfigs(st); err != nil {
 		t.Fatalf("store without deployments failed the read-only check: %v", err)
 	}
-	created, err := st.CreateDeployment(legacyDeployment())
+	created, err := createDeployment(st, legacyDeployment())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,7 +50,7 @@ func TestMonitorPDReadyReplicasMatchRoleSummary(t *testing.T) {
 				followerNodeID = followerNode.ID
 				placement = strings.Replace(placement, `"decode":{"units":[{"node_uuid":"pd-node"}]}`, `"decode":{"units":[{"node_uuid":"pd-node","followers":[{"node_uuid":"pd-follower"}]}]}`, 1)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: "pd", Engine: "vllm", NodeID: node.ID, Replicas: 1, State: store.DeployActive, Placement: placement})
+			dep, err := createDeployment(st, &store.Deployment{Name: "pd", Engine: "vllm", NodeID: node.ID, Replicas: 1, State: store.DeployActive, Placement: placement})
 			if err != nil {
 				t.Fatal(err)
 			}

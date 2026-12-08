@@ -297,7 +297,7 @@ test("a list row failed from a download says it cannot be retried instead of not
 test("replica column labels ready versus desired for PD and ordinary rows, preserving unknown readiness", async () => {
   renderPage(fakeServer([
     { ...fleet[0], id: 101, name: "pd-ready", replicas: 2, ready_replicas: 2 },
-    { ...fleet[0], id: 102, name: "pd-partial", replicas: 3, ready_replicas: 1 },
+    { ...fleet[0], id: 102, name: "pd-partial", state: "partial", runtime_state: "running", replicas: 3, ready_replicas: 1 },
     { ...fleet[0], id: 103, name: "ordinary-pending", replicas: 1, ready_replicas: 0 },
     { ...fleet[0], id: 104, name: "unknown-readiness", replicas: 2, ready_replicas: undefined },
   ]).serve);
@@ -306,6 +306,7 @@ test("replica column labels ready versus desired for PD and ordinary rows, prese
   for (const [name, count] of [["pd-ready", "2/2"], ["pd-partial", "1/3"], ["ordinary-pending", "0/1"], ["unknown-readiness", "—/2"]]) {
     assert.ok(within(screen.getByText(name).closest("tr")!).getByRole("cell", { name: count }));
   }
+  assert.ok(within(screen.getByText("pd-partial").closest("tr")!).getByText(deploymentsLocale.detail.pd.state.partial));
 });
 
 // A sleeping deployment is not green, and the actions that would only get a

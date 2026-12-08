@@ -17,3 +17,7 @@
 不做的事：不新增持久化数据结构，不改协议 wire（`DataHello`/`SessionID`/`stale_session` 拒绝逻辑不变）；`file.large_read`（`OpenLargeFileRead`）维持它更严格的既有语义——要求已经 `attached`，`none` 与 `detached` 都直接拒绝，不等待，因为这个 stream 的契约本来就是「没有 lane 就没有这次抓取，调用方立刻走另一条路径」，多等 5 秒只会拖慢那条回退路径。
 
 后续：agent 上送的指标与日志批次也按本规则路由，见 [ADR 0064](0064-telemetry-stream-on-the-data-lane.md)。另，`server_dial` 节点在 agent 开启数据通道时同样由 server 拨入第二条通道，并非永久处于 `none` 态。
+
+另：数据通道被换下时（成员不再领导数据库、同一节点的会话被替换、同一会话的数据通道被替换），声明了 `datalane.retire` 的 agent 的旧通道不再关闭，改为退役，进行中的推理流跑完为止，见 [ADR 0096](0096-inference-streams-survive-a-session-move.md)。`none` 态不变。
+
+另：[ADR 0110](0110-session-migration.md) 实施后，会话结束时数据通道退役还是关闭，不再由各条结束路径各自决定，统一由会话的 `End(reason)` 按结束原因查表执行，晚于会话结束才挂上的数据通道也按同一张表处理。

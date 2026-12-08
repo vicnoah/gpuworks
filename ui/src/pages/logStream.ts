@@ -160,3 +160,63 @@ export function ansiToSegments(input: string): AnsiSegment[] {
   flush();
   return out;
 }
+
+/**
+ * ReplayOverlap drops, from a reopened live log stream, the lines the viewer
+ * already shows. The agent starts every stream with the container's last
+ * lines (a tail), so after a reconnect those arrive again; the part of the
+ * new stream that repeats the end of what is shown is the overlap. The
+ * longest overlap wins: identical lines in it cannot be told apart anyway.
+ *
+ * push takes each line of the new stream and returns the lines to show now
+ * (none while it may still be part of the overlap); flush ends the
+ * comparison (the replay burst went quiet) and returns what was held.
+ */
+export class ReplayOverlap {
+  private readonly shown: readonly string[];
+  private held: string[] = [];
+  // Start positions in shown where the held lines still match.
+  private candidates: number[] | null = null;
+  // Length of the longest overlap that reached the end of shown.
+  private matched = 0;
+  private done: boolean;
+
+  constructor(shown: readonly string[]) {
+    this.shown = shown;
+    this.done = shown.length === 0;
+  }
+
+  get comparing(): boolean {
+    return !this.done;
+  }
+
+  push(line: string): string[] {
+    if (this.done) return [line];
+    const n = this.held.length;
+    if (this.candidates === null) {
+      this.candidates = [];
+      for (let start = 0; start < this.shown.length; start++) if (this.shown[start] === line) this.candidates.push(start);
+    } else {
+      this.candidates = this.candidates.filter((start) => start + n < this.shown.length && this.shown[start + n] === line);
+    }
+    this.held.push(line);
+    for (const start of this.candidates) {
+      if (start + n + 1 === this.shown.length) this.matched = Math.max(this.matched, n + 1);
+    }
+    // Still open: a candidate that has not reached the end of shown yet.
+    const open = this.candidates.some((start) => start + n + 1 < this.shown.length);
+    return open ? [] : this.finish();
+  }
+
+  flush(): string[] {
+    return this.done ? [] : this.finish();
+  }
+
+  private finish(): string[] {
+    this.done = true;
+    const rest = this.held.slice(this.matched);
+    this.held = [];
+    this.candidates = [];
+    return rest;
+  }
+}

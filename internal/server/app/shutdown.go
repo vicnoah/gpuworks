@@ -11,6 +11,9 @@ import (
 // stopRun is the one stop/drain order for cancellation and listener failure.
 // App resources stay open after it; Close owns their final release.
 func (a *App) stopRun(lns []*trackingListener, waitRequests func(), workers *businessWorkers) {
+	// Before any connection closes: the agents' sessions end as stopping and
+	// leave their nodes' state for the next process (Hub.MarkStopping).
+	a.hub.MarkStopping()
 	a.proxy.StopHolding()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -101,7 +104,7 @@ func trackRunRequests(ctx context.Context, next http.Handler) (http.Handler, fun
 		admission.Lock()
 		if ctx.Err() != nil {
 			admission.Unlock()
-			http.Error(w, "server is stopping", http.StatusServiceUnavailable)
+			answerStopping(w)
 			return
 		}
 		work.Add(1)
@@ -114,4 +117,14 @@ func trackRunRequests(ctx context.Context, next http.Handler) (http.Handler, fun
 		defer admission.Unlock()
 		work.Wait()
 	}
+}
+
+// answerStopping refuses a request that arrives while the server stops. A
+// restart or another member serves soon, so it says when to ask again, as a
+// closed member does.
+func answerStopping(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(businessRefusalHeader, refusalStopping)
+	w.Header().Set("Retry-After", closedRetryAfter)
+	http.Error(w, "server is stopping", http.StatusServiceUnavailable)
 }

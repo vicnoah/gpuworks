@@ -39,7 +39,7 @@ func TestDesiredStateForNodeExcludesTerminalAndPendingRemovalInstances(t *testin
 		{uuid: "stopped", state: proto.InstStopped, want: false},
 		{uuid: "removing", state: "pending-removal", want: false},
 	} {
-		if _, err := s.CreateInstance(&Instance{UUID: tc.uuid, NodeID: node.ID, State: tc.state, DesiredStateJSON: makeSpec(tc.uuid)}); err != nil {
+		if _, err := s.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, s), UUID: tc.uuid, NodeID: node.ID, State: tc.state, DesiredStateJSON: makeSpec(tc.uuid)}); err != nil {
 			t.Fatalf("create %s: %v", tc.uuid, err)
 		}
 	}
@@ -95,7 +95,7 @@ func TestDesiredStateForNodeCarriesImageFactsAndRegistryLogins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateInstance(&Instance{UUID: "pull-candidates", NodeID: node.ID, State: proto.InstStarting, DesiredStateJSON: string(spec)}); err != nil {
+	if _, err := s.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, s), UUID: "pull-candidates", NodeID: node.ID, State: proto.InstStarting, DesiredStateJSON: string(spec)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PutSourceCredential(0, "harbor.corp.example", "ci", "pw"); err != nil {

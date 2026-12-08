@@ -92,7 +92,9 @@ const (
 // node-local daemon over ZMQ. Under PD it participates on prefill as a
 // kv_producer and pins the outer MultiConnector to vLLM's upstream
 // multi_connector module so vllm-ascend's AscendMultiConnector override does
-// not pass empty block tables on cold misses.
+// not pass empty block tables on cold misses. LMCache is not offered on Ascend
+// today (docs/adr/0069-kv-offload-backends.md, amendment of 2026-12-07); the pin
+// is harmless on NVIDIA and is kept for when an Ascend image ships lmcache.
 func lmcacheVLLMOffload(p Params) *kvContribution {
 	role := "kv_both"
 	var wrapper map[string]any

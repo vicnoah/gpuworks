@@ -191,9 +191,12 @@ func (h *Host) ProvideFeatures(src featuregate.Source) error {
 // LimitPlatform makes src the answer for how far the whole server is
 // available (api.PlatformLimiter): read-only refuses every change and keeps
 // serving reads and the data plane; locked serves reads as well and refuses
-// the data plane too. This module's own routes are served under either. At most one module limits the server;
-// without one it is never limited. src runs on every request and must
-// answer from a snapshot: one atomic load, no I/O, no lock, no allocation.
+// the data plane too. Full access with PlatformLimit.Growth (growth
+// refused, ADR 0131) refuses only the growth writes and serves everything
+// else. This module's own routes are served under any limit. At most one
+// module limits the server; without one it is never limited. src runs on
+// every request and must answer from a snapshot: one atomic load, no I/O,
+// no lock, no allocation.
 func (h *Host) LimitPlatform(src api.PlatformLimiter) error {
 	if h.reg.closed {
 		return ErrHostClosed
@@ -293,6 +296,27 @@ func (h *Host) NodeFleet(ctx context.Context) ([]store.NodeHoldFacts, error) {
 	return h.st.NodeFleet(ctx)
 }
 
+// NodeFleetWork is NodeFleet with each node's work (store.NodeWork,
+// store.NodeFleetWork): its active instances, those that hold a claim on its
+// cards, in every state but stopped and failed (a failed sleep or wake order
+// counts), and its recoverable instances, the failed replicas the controller
+// may still start again on that node (planning.RecoverableByNode), which a
+// hold does not stop. A holder places the nodes with active or recoverable
+// instances (store.NodeWork.Working) first: a held node with only
+// recoverable ones gets its replica back without new scheduling. It is one
+// read transaction on the read pool, for the same coalesced recomputes as
+// NodeFleet and never from inside a hook. The first call also has the
+// server announce, on store.NodeFleetTopic as store.NodeWorkChanged, every
+// node whose work goes from none to some or from some to none after it (at
+// most once per store.NodeWorkFloor, at least once per
+// store.NodeWorkMaxAge); subscribe before the first read, as for NodeFleet.
+func (h *Host) NodeFleetWork(ctx context.Context) ([]store.NodeWork, error) {
+	if err := h.reg.work.Arm(ctx); err != nil {
+		return nil, err
+	}
+	return h.st.NodeFleetWork(ctx, h.reg.recovery)
+}
+
 // CardFleet is every card's hold facts (store.CardHoldFacts), ordered by
 // node id and then card identity, read in one query on the read pool
 // (store.CardFleet). It is NodeFleet for a card holder that derives its
@@ -336,8 +360,8 @@ func (h *Host) NodeInventory(ctx context.Context, cursor uint, limit int) (store
 // machine, the board serial, the machine id and the root file system
 // UUID, each a 16-hex-digit HMAC-SHA256 keyed with salt plus the raw
 // value's last four characters, the zero part when unknown. On Linux the
-// two root-only values come from the file systemd has root write before
-// the server starts (hostidentity.RunFile). The facts are read once per
+// two root-only values come from the copies systemd has root make before
+// the server starts (hostidentity.Load). The facts are read once per
 // process. salt is 1 to 256 bytes, else store.ErrIdentitySalt.
 func (h *Host) HostIdentity(salt []byte) (hostidentity.Salted, error) {
 	if len(salt) == 0 || len(salt) > store.MaxIdentitySalt {

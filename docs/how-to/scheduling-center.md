@@ -442,7 +442,7 @@ curl --fail-with-body -sS "$API_URL/api/v1/scheduling/yield-policies" \
 | `SLEEP_ORDERED` | 下达休眠 | `level`、`mode`、`scope`、`role`、`instances`、`actor` |
 | `WAKE_ORDERED` | 唤醒让实例开始唤醒 | `instances`、`actor` |
 
-控制器在失败的副本被自动重建时记 `REPLICA_REBUILT`（参数 `replica`、`role`、`attempt`、`reason`、`node`、`node_uuids`），见[调度记录接口](../reference/api.md#调度记录)。
+控制器在失败的副本被自动重建时记 `REPLICA_REBUILT`（参数 `replica`、`role`、`attempt`、`reason`、`failure`、`node`、`node_uuids`；`failure` 是上一次尝试的结构化失败原因，时间线与调度记录按它的码显示，`reason` 是英文 fallback），见[调度记录接口](../reference/api.md#调度记录)。
 
 调度记录收录的事件在写入时还带 `node_uuids`：事件涉及的节点 UUID 列表，供调度记录的「节点」列使用。提到实例的事件（`instance`、`instances`，或挂在实例上的事件，如 `AUTO_SLEEP`、`AUTO_WAKE`、`YIELDED_FOR_WAKE`、`WAKE_WAITING`、`WAKE_WAIT_TIMEOUT`、`SLEEP_ORDERED`、`WAKE_ORDERED`、`REPLICA_RESTARTED`、`DEPLOYMENT_RESTARTED`、`UNIT_RETRY_EXHAUSTED`）记这些实例当时所在的节点；控制器的节点事件记它涉及的节点：`REPLICA_REBUILT` 记新一次尝试的 leader 所在节点，`NODE_REPLACED`、`NODE_REPLACE_REVERTED` 记迁出与迁入的节点，`NODE_REPLACE_NO_CANDIDATE` 记失联的节点，`UNIT_PLACED`、`NODE_DRAIN_MOVED` 记前后两次放置的全部节点，`UNIT_RETRIED`、`DEPLOYMENT_ROLLING_STALLED` 记失败尝试所在的节点。`DEPLOYMENT_UNSCHEDULABLE` 已有的 `node`（节点 UUID）不再重复。对整个部署下的指令（定时休眠、改副本数、滚动重启）不针对具体节点，不带这个参数。
 

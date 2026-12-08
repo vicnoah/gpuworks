@@ -208,6 +208,8 @@ func (n *NodeRuntime) OnStateSync(ctx context.Context, ds proto.DesiredState) {
 			// no per-instance report for a container no deployment refers to.
 			n.log.Warn("orphan container cleanup failed; leaked containers may remain", "driver", n.RuntimeDriverName(), "err", err)
 		}
+	} else {
+		n.runtimeChoice.answerWithoutRuntime(n.log, ds.Instances, nil, n.reportInstance)
 	}
 	if n.bench != nil {
 		n.bench.SetDesiredFull(ctx, ds.Benchmarks)
@@ -242,6 +244,8 @@ func (n *NodeRuntime) OnStateUpdate(ctx context.Context, su proto.StateUpdate) b
 		n.engine.ApplyUpdate(ctx, su.Instances, su.RemovedInstances)
 		n.engine.UpdateObservations(su.Observations)
 		n.engine.ReleaseManagedDirDeployments(su.ReleasedDirDeployments)
+	} else {
+		n.runtimeChoice.answerWithoutRuntime(n.log, su.Instances, su.RemovedInstances, n.reportInstance)
 	}
 	if n.bench != nil {
 		n.bench.ApplyUpdate(ctx, su.Benchmarks, su.RemovedBenchmarks)
@@ -293,6 +297,9 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 	if handle := n.imageWork().handler(method); handle != nil {
 		return handle(ctx, params)
 	}
+	if handle := n.storageWork().handler(method); handle != nil {
+		return handle(ctx, params)
+	}
 	switch method {
 	case proto.RPCDebugStart:
 		return n.rpcDebugStart(params)
@@ -308,8 +315,9 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 		ctx = withDoctorCardsInUse(ctx, func() (map[string]bool, bool) { return cardSet(n.cardsInUse()) })
 		ctx = withDoctorForeignCards(ctx, n.occupancy.foreign)
 		ctx = withDoctorRuntimeCheck(ctx, n.cardRuntimeCheck)
-		ctx = withDoctorAttempts(ctx, n.cardSmoke.Begin)
-		ctx = withDoctorOutcomes(ctx, n.cardSmoke.Record)
+		smoke := n.cardSmoke.Load().runnerOrNil()
+		ctx = withDoctorAttempts(ctx, smoke.Begin)
+		ctx = withDoctorOutcomes(ctx, smoke.Record)
 		ctx = withDoctorHeldFindings(ctx, n.applyHeldHardwareFindings)
 		return buildDoctorReportForNode(ctx, n.prober, n.doctorPathUsage(), n.stateDir, n.runtimeDriver()), nil
 	case proto.RPCNodeCardCheckDetail:
@@ -326,7 +334,7 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, fmt.Errorf("decode card recheck request: %w", err)
 		}
-		ctx, cancel := context.WithTimeout(ctx, cardRecheckBudget(n.cardSmoke))
+		ctx, cancel := context.WithTimeout(ctx, cardRecheckBudget(n.cardSmoke.Load().runnerOrNil()))
 		defer cancel()
 		return n.recheckCard(ctx, req.Ident)
 	case proto.RPCNodeSetAccelerator:
@@ -363,8 +371,8 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 		return n.rpcFSReadFile(params)
 	case proto.RPCFSStat:
 		return n.rpcFSStat(params)
-	case proto.RPCRegisterPath:
-		return n.rpcRegisterPath(ctx, params)
+	case proto.RPCModelInspectDir:
+		return n.rpcInspectModelDir(ctx, params)
 	case proto.RPCSourceProbe:
 		return n.rpcSourceProbe(ctx, params)
 	case proto.RPCModelDownloadStop:
@@ -375,22 +383,6 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 		return n.rpcModelEvict(ctx, params)
 	case proto.RPCCacheEvict:
 		return n.rpcCacheEvict(ctx, params)
-	case proto.RPCStorageProbe:
-		return n.rpcStorageProbe(ctx, params)
-	case proto.RPCStorageScan:
-		return n.rpcStorageScan(ctx, params)
-	case proto.RPCStoragePeers:
-		return n.rpcStoragePeers(params)
-	case proto.RPCStorageRemove:
-		return n.rpcStorageRemove(params)
-	case proto.RPCStorageFilesList:
-		return n.rpcStorageFilesList(ctx, params)
-	case proto.RPCStorageFilesMkdir:
-		return n.rpcStorageFilesMkdir(ctx, params)
-	case proto.RPCStorageFilesRename:
-		return n.rpcStorageFilesRename(ctx, params)
-	case proto.RPCStorageFilesDelete:
-		return n.rpcStorageFilesDelete(ctx, params)
 	case proto.RPCNetProbe:
 		return n.rpcNetProbe(ctx, params)
 	case proto.RPCNetBenchStart:
@@ -451,7 +443,7 @@ func (n *NodeRuntime) OnRPC(ctx context.Context, method string, params json.RawM
 	case proto.RPCPeerRelayWaitClosed:
 		return n.rpcPeerRelayWaitClosed(ctx, params)
 	case proto.RPCModelSyncListen:
-		return n.rpcModelSyncListen(params)
+		return n.rpcModelSyncListen(ctx, params)
 	case proto.RPCModelSyncSend:
 		return n.rpcModelSyncSend(ctx, params)
 	case proto.RPCModelSyncStop:

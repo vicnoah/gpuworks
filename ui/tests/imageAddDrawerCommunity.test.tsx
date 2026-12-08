@@ -48,7 +48,7 @@ test("community cards list every upstream tag, search narrows them, and the keyb
   assert.ok(within(drawer).getByText(zhImages.tag.upstreamGone));
   assert.ok(within(drawer).getByText(formatTime("2026-09-28T12:30:00Z")), "last_updated is shown");
 
-  const search = within(drawer).getByRole("textbox", { name: c.search });
+  const search = within(drawer).getByRole("searchbox", { name: c.search });
   await user.click(search);
   await user.keyboard("qwen38");
   await waitFor(() => assert.equal(within(drawer).queryByRole("button", { name: "nightly" }), null));

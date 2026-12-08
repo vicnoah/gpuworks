@@ -30,11 +30,21 @@ For agent-managed NFS mounts, the agent on the node must run as root, have an NF
    The kernel negotiates the remaining options; only allow-listed options are accepted.
 3. Choose which nodes use this storage: all nodes, by label (new nodes with the label mount it automatically), or one by one. When selecting nodes one by one, you can set a different mount point for a node,
    or select **Use an existing NFS mount** so the agent neither mounts nor unmounts it. For **NFS with local cache**, also fill in the **Cache configuration**: cache directory, default per-node limit, and node overrides. Then review the confirmation page. The limit is unlimited by default; it is neither a disk reservation nor a cluster-wide quota.
-4. Click **Trial mount** and check the read and write results. For agent-managed mounts, the agent temporarily mounts the storage on one node, reads the root directory, tests writing under `.gpuworks/`, and then unmounts it. With **Use an existing NFS mount**, it checks the existing directory directly. If it fails, check the client, network, permissions, or export path according to the reason. A successful trial on one node does not mean all nodes can use the storage.
+4. Click **Trial mount** and check the read and write results. For agent-managed mounts, the agent first checks the mount point, creating and unmounting nothing, with the same refusals the real mount makes before it mounts: a mount point that already holds another export fails with `source_mismatch`; for an agent running in a Pod, a mount point outside the directories it shares with its node, or one the node already has a mount on that the agent cannot see, fails with `not_shared_with_node`; then it temporarily mounts the storage on one node, reads the root directory, tests writing under `.gpuworks/`, and then unmounts it. With **Use an existing NFS mount**, it checks the existing directory directly. If it fails, check the client, network, permissions, or export path according to the reason. A successful trial on one node does not mean all nodes can use the storage.
 5. After saving, check **N/M online nodes ready** on the storage card, and inspect and address any nodes with problems. Nodes needed for deployment should be ready.
 
 If the trial mount succeeds but writing fails (for example, because of `root_squash`), the storage is saved as **Read-only (disabled)**:
 you can scan and import models and deploy from it, but you cannot download into it or delete from it.
+
+Changing the mount options affects only nodes that mount the storage afterwards; nodes that already have it mounted keep the options they mounted with and stay available. The **Nodes** tab of the storage details marks such a node by its name, and its **Mount options** row says which options the node mounted with and which ones the storage has now (check `mount_options` is `warn`, code `STORAGE_MOUNT_OPTIONS_OUTDATED`). When the node is offline, has not mounted the storage yet, or holds a mount this agent did not make with known options (mounted by hand or by an older agent), that row says why the options cannot be compared; local storage, mounted shared directories and nodes that **Use an existing NFS mount** have no such check.
+
+To give a node that already has the storage mounted the new options, an administrator clicks **Remount** in that row. The node first mounts the export with the new options in a scratch directory; only if that works does it take the old mount off, mount it with the new options and report at once. The server decides when the button can be clicked:
+
+- the options are outdated, or the node did not report the options it mounted with (a remount makes such a node comparable);
+- the node is online and its agent can remount (upgrade an older agent first);
+- no running instance on the node reads the storage.
+
+When a download, copy or transfer between nodes still uses the storage, the node refuses and says why, and the old mount is left alone. Instances and transfers that start during a remount wait for it (at most four mount timeouts, 80 seconds by default); one that waits longer fails with `STORAGE_REMOUNTING` and is retried. Downloads and copies do not wait: they queue (the model file shows as pending, noting that the storage is being remounted) and go on once the remount ends. If the trial mount or the unmount fails, the old mount stays usable; if the new mount fails after the old one came off, the storage shows as failed on that node and every storage check retries it with the new options, never the old ones. Only an administrator starts a remount; the platform never remounts by itself.
 
 ## Import an Existing Model Library
 
@@ -235,7 +245,7 @@ Images are not stored in storage; they reside in each node's container runtime. 
 - **The node model root directory** is now part of local storage. To switch disks, change the local storage path or add new local storage; it is no longer configured separately on the node.
 
 <!-- translation-source-sha256: 1883433ec089697a91004ce376497f3dd0e72d84e8ea90c1f08ab28ade8eae4f # Use Storage: Local Directories, NFS, and NFS With Local Cache -->
-<!-- translation-source-sha256: fc23ce8d5ed5237ef124f6a79ac0b504212441ae51b970ef1773fc64310cd0b5 ## Add NFS Storage -->
+<!-- translation-source-sha256: 3d0d937371a58d904751fa38ca03ea1f51a95c35bbc8ae15c87781ccfd5a7ecb ## Add NFS Storage -->
 <!-- translation-source-sha256: a9160f16b80a6cd23e0c4d59a8eab9ddfe4359f66dab1dcebbf3aef550121cf8 ## Import an Existing Model Library -->
 <!-- translation-source-sha256: 7e84339928f088068ae3629724f458d8778d821c3f1c7409d1d1a427cbb074a3 ### Recognized Formats, Task Types, and Import Boundaries -->
 <!-- translation-source-sha256: a9f079a18e435b3829016e5e8c8c9e0a8c84c3bf1552a3b85e873faf5cb21292 ## Select Storage for a Deployment -->

@@ -82,10 +82,19 @@ func (p *cardPool) externalHolderSet(ctx context.Context, v cardView, fresh bool
 			return none, err
 		}
 		for _, a := range allocs {
-			if kind, _ := accelerator.ClassifyKubeResource(a.Resource); kind == accelerator.KubeResourceOther || (a.Namespace == p.ns && strings.HasPrefix(a.Pod, holdPrefix)) {
+			// HAMi's card resource counts even where the classifier knows
+			// it not (kunlunxin.com/vxpu, hygon.com/hcunum).
+			kind, _ := accelerator.ClassifyKubeResource(a.Resource)
+			if (kind == accelerator.KubeResourceOther && !(v.mode == modeHAMi && a.Resource == v.resource)) || (a.Namespace == p.ns && strings.HasPrefix(a.Pod, holdPrefix)) {
 				continue
 			}
-			if card := p.cardOf(ctx, a.DeviceID, byIndex); card != "" {
+			card := ""
+			if v.mode == modeHAMi {
+				card = p.cardOfHAMiDevice(ctx, v.hami, a.DeviceID)
+			} else {
+				card = p.cardOf(ctx, a.DeviceID, byIndex)
+			}
+			if card != "" {
 				put(byCard, card, kubeapi.Pod{Metadata: kubeapi.ObjectMeta{Namespace: a.Namespace, Name: a.Pod}},
 					proto.CardProcess{Name: "Pod " + a.Namespace + "/" + a.Pod})
 			}
@@ -100,7 +109,7 @@ func (p *cardPool) externalHolderSet(ctx context.Context, v cardView, fresh bool
 		// The annotations say more than the kubelet: they replace its entry
 		// for the same pod.
 		if v.mode == modeHAMi {
-			p.hamiHolders(pods, booked)
+			p.hamiHolders(v.hami, pods, booked)
 		} else {
 			p.ackHolders(pods, byIndex, booked)
 		}

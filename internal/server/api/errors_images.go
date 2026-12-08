@@ -30,6 +30,7 @@ const (
 	ErrorUpdateSourcesUnavailable        = "UPDATE_SOURCES_UNAVAILABLE"
 	ErrorUpdateDownloadFailed            = "UPDATE_DOWNLOAD_FAILED"
 	ErrorUpdateNotPublished              = "UPDATE_NOT_PUBLISHED"
+	ErrorUpdateNoChannel                 = "UPDATE_NO_CHANNEL"
 	ErrorUpdateCatalogIncompatible       = "UPDATE_CATALOG_INCOMPATIBLE"
 	ErrorOfficialCatalogPackageRequired  = "OFFICIAL_CATALOG_PACKAGE_REQUIRED"
 	ErrorOfficialCatalogNeedsNewerServer = "OFFICIAL_CATALOG_NEEDS_NEWER_SERVER"

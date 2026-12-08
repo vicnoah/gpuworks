@@ -15,9 +15,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type parallelSummary struct {
@@ -57,7 +57,7 @@ func newParallelEvaluate(t *testing.T) (func(string) parallelEvaluation, uint) {
 // newParallelEvaluateWith lets a test add dependencies to the handler.
 func newParallelEvaluateWith(t *testing.T, extend func(*Deps)) (func(string) parallelEvaluation, uint, *store.Store) {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func newParallelEvaluateWith(t *testing.T, extend func(*Deps)) (func(string) par
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	deps := Deps{Store: st}
 	if extend != nil {
 		extend(&deps)
@@ -298,7 +298,7 @@ func TestDistributedRecommendationAndFixedCreateUnderContention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder, err := st.CreateDeployment(&store.Deployment{Name: "holder", ModelID: modelID, NodeID: n.ID, Engine: "vllm", State: store.DeployActive, Replicas: 1})
+	holder, err := createDeployment(st, &store.Deployment{Name: "holder", ModelID: modelID, NodeID: n.ID, Engine: "vllm", State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestDistributedRecommendationAndFixedCreateUnderContention(t *testing.T) {
 	create := func(body string) *httptest.ResponseRecorder {
 		h := apiHandlers{d: Deps{Store: st}}
 		w := httptest.NewRecorder()
-		h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		return w
 	}
 	checkCreated := func(w *httptest.ResponseRecorder, tp, pp int) {
@@ -381,7 +381,7 @@ func TestDistributedTemplateRecommendationRegistersNothingOnRefusedCreate(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		holder, err := st.CreateDeployment(&store.Deployment{Name: "holder", ModelID: heldModel, NodeID: n.ID, Engine: "vllm", State: store.DeployActive, Replicas: 1})
+		holder, err := createDeployment(st, &store.Deployment{Name: "holder", ModelID: heldModel, NodeID: n.ID, Engine: "vllm", State: store.DeployActive, Replicas: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +390,7 @@ func TestDistributedTemplateRecommendationRegistersNothingOnRefusedCreate(t *tes
 		}
 		h := apiHandlers{d: Deps{Store: st}}
 		w := httptest.NewRecorder()
-		h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body(id, ""))))
+		h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body(id, "")))))
 		if code, _ := errorBody(t, w.Body.String()); w.Code != http.StatusBadRequest || code != "DISTRIBUTED_PARALLELISM_UNAVAILABLE" {
 			t.Fatalf("create on a busy follower: %d %s", w.Code, w.Body.String())
 		}
@@ -435,7 +435,7 @@ func TestDistributedRecommendationKeepsNodeDefaultForUnsizedWeights(t *testing.T
 	}
 	h := apiHandlers{d: Deps{Store: st}}
 	w := httptest.NewRecorder()
-	h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create %d: %s", w.Code, w.Body.String())
 	}
@@ -471,7 +471,7 @@ func TestDistributedRecommendationFollowsManualCommandCheck(t *testing.T) {
 	h := apiHandlers{d: Deps{Store: st}}
 	created := func(placement string) string {
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body(command, placement))))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body(command, placement)))))
 		code, _ := errorBody(t, rec.Body.String())
 		return fmt.Sprint(rec.Code, " ", code)
 	}
@@ -484,7 +484,7 @@ func TestDistributedRecommendationFollowsManualCommandCheck(t *testing.T) {
 // replaced by the recommendation a blank one gets (GWKS-582/589); a fraction
 // is refused when the body is decoded, by the same path.
 func TestDistributedEvaluationRefusesAnUnusableDegreeByItsPath(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestDistributedEvaluationRefusesAnUnusableDegreeByItsPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	h := &apiHandlers{d: Deps{Store: st}}
 	for _, tc := range []struct {
 		placement, code, field string
@@ -570,7 +570,7 @@ func TestDistributedRecommendationReachesWholeThreeCardNodes(t *testing.T) {
 			t.Fatalf("%s: want TP%d PP%d on 3 cards per node, got %+v errors=%+v", tc.name, tc.tp, tc.pp, out.Parallelism, out.Errors)
 		}
 		w := httptest.NewRecorder()
-		h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		var dep struct{ ID uint }
 		if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &dep) != nil {
 			t.Fatalf("%s: create %d: %s", tc.name, w.Code, w.Body.String())
@@ -595,7 +595,7 @@ func TestDistributedRecommendationCreateCancelledIsNotInvalid(t *testing.T) {
 	body := fmt.Sprintf(`{"model_id":%d,"name":"cancelled","served_name":"cancelled","engine":"vllm","image":"example/vllm:test","nnodes":2,"node_uuids":["par-a","par-b"]}`, modelID)
 	h := apiHandlers{d: Deps{Store: st}}
 	w := httptest.NewRecorder()
-	h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)).WithContext(ctx))
+	h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)).WithContext(ctx)))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("cancelled create: %d %s", w.Code, w.Body.String())
 	}
@@ -676,7 +676,7 @@ func TestDistributedRecommendationLeavesIncompatibleImageToItsCheck(t *testing.T
 	}
 	h := apiHandlers{d: Deps{Store: st}}
 	w := httptest.NewRecorder()
-	h.createDeployment(w, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(w, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if code, _ := errorBody(t, w.Body.String()); w.Code != http.StatusBadRequest || code != messages.WarningImageOverrideIncompatible {
 		t.Fatalf("create %d: %s", w.Code, w.Body.String())
 	}

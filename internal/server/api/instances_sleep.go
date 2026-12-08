@@ -42,7 +42,7 @@ func (a *apiHandlers) sleepInstance(w http.ResponseWriter, r *http.Request) {
 	if !a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(members)}, writeReplicaOrderErr) {
 		return
 	}
-	a.sleepOrdered(r, dep.ID, level, mode, "replica", "", uuidsOf(members), wakes)
+	a.sleepOrdered(r, dep, level, mode, "replica", "", uuidsOf(members), wakes)
 	writeJSON(w, http.StatusOK, dto.SleepOrder{Status: "sleeping", Level: level, Mode: mode, Instances: uuidsOf(members), WakeOnRequest: wakes})
 }
 
@@ -81,7 +81,7 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 		writeWakeRefusal(w, refused)
 		return
 	}
-	a.wakeOrdered(r, dep.ID, uuidsOf(woken))
+	a.wakeOrdered(r, dep, uuidsOf(woken))
 	writeJSON(w, http.StatusOK, dto.WakeResult{Status: "waking", Instances: uuidsOf(members)})
 }
 
@@ -155,31 +155,46 @@ func wakeRefusalDTO(r planning.WakeRefusal) dto.WakeRefusal {
 // writeWakeRefusal answers a wake the GPUs cannot take with 409: the message
 // and params describe the first refusal, "refused" lists every one. A GPU a
 // process outside the platform holds is its own code: freeing it is not a
-// matter of stopping a deployment.
+// matter of stopping a deployment. held_by says what keeps the memory, so the
+// message names only who can free it: awake occupants, other sleepers, or
+// nobody (sleep.HeldBy). can_yield says whether yielding is offered: awake
+// occupants are on a short card (sleep.CanYield), never for a card held
+// outside the platform, which no yield frees. Whether they can sleep is
+// decided when yielding (WAKE_YIELD_BLOCKED); the console's offer follows it.
 func writeWakeRefusal(w http.ResponseWriter, refusals []planning.WakeRefusal) {
 	first := wakeRefusalDTO(refusals[0])
 	shortfalls := make([]map[string]any, 0, len(refusals[0].Verdict.Shortfalls))
+	sleepers := []string{}
 	for _, s := range refusals[0].Verdict.Shortfalls {
 		shortfalls = append(shortfalls, map[string]any{
-			"gpu_index": s.GPUIndex, "need_bytes": s.NeedBytes, "free_bytes": s.FreeBytes, "occupants": s.Occupants, "held_outside": s.HeldOutside,
+			"gpu_index": s.GPUIndex, "need_bytes": s.NeedBytes, "free_bytes": s.FreeBytes, "occupants": s.Occupants, "sleepers": s.Sleepers, "held_outside": s.HeldOutside,
 		})
+		if !s.HeldOutside {
+			sleepers = appendUnique(sleepers, s.Sleepers...)
+		}
 	}
+	heldBy := planning.WakeHeldBy(first.Occupants, sleepers)
 	all := make([]dto.WakeRefusal, 0, len(refusals))
 	for _, r := range refusals {
 		all = append(all, wakeRefusalDTO(r))
 	}
 	params := map[string]any{
 		"node": first.Node, "gpu_indexes": first.GPUIndexes, "shortfall_gib": first.ShortfallGiB,
-		"occupants": first.Occupants, "shortfalls": shortfalls, "refused": all,
+		"occupants": first.Occupants, "sleepers": sleepers, "held_by": heldBy, "can_yield": !first.HeldOutside && planning.WakeCanYield(heldBy), "shortfalls": shortfalls, "refused": all,
 	}
 	if first.HeldOutside {
 		writeProductError(w, http.StatusConflict, ErrorWakeGPUHeldOutside,
 			fmt.Sprintf("GPU %v on node %s is held by a process outside the platform; the sleeping instance stays asleep until it is gone", first.GPUIndexes, first.Node), params)
 		return
 	}
-	writeProductError(w, http.StatusConflict, ErrorWakeInsufficientGPUMemory,
-		fmt.Sprintf("GPU %v on node %s cannot take the sleeping instance back: %s GiB short; stop or sleep %s first", first.GPUIndexes, first.Node, first.ShortfallGiB, strings.Join(first.Occupants, ", ")),
-		params)
+	short := fmt.Sprintf("GPU %v on node %s cannot take the sleeping instance back: %s GiB short", first.GPUIndexes, first.Node, first.ShortfallGiB)
+	switch heldBy {
+	case planning.WakeHeldByOccupants:
+		short += fmt.Sprintf("; stop or sleep %s first", strings.Join(first.Occupants, ", "))
+	case planning.WakeHeldBySleepers:
+		short += fmt.Sprintf("; the sleeping deployments %s keep part of its memory, stopping them frees it", strings.Join(sleepers, ", "))
+	}
+	writeProductError(w, http.StatusConflict, ErrorWakeInsufficientGPUMemory, short, params)
 }
 
 // writeReplicaOrderErr answers an order that could not be written to a

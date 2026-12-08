@@ -59,6 +59,9 @@
 
 升级前已有的多机部署都是手动。部署详情的 `placement_mode` 给出当前方式；用 `PUT /api/v1/deployments/{id}/placement-mode` 可以在两者之间切换，不重启实例，见[部署模型](deploy-models.md#部署后调整)。
 
+手动写的节点也要同一 GPU 厂商：跨厂商时创建与评估返回 400 `DISTRIBUTED_VENDOR_MISMATCH`，修改副本列表返回 `REPLICA_UNIT_VENDOR_MISMATCH`。
+同一厂商、不同架构（例如 H20 与 RTX 3090）只在评估里给出 `DISTRIBUTED_ARCH_MIXED` 提醒，仍可创建；这样的组做张量并行已知会卡在引擎初始化，见[故障排查](troubleshooting.md#多机nccl-或-rdma-网络不通)。
+
 ### 创建时怎样挑节点
 
 平台为每个副本在满足下面条件的节点里挑 `nnodes` 台，一个副本内的节点必须同一张计算网络、同一种 GPU 架构：

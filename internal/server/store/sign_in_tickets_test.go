@@ -24,12 +24,10 @@ func signInTicketsDB(t *testing.T) *gorm.DB {
 	if err := migrateDB(db, []migration{migrationByName(t, "user_identities_and_disabled")}); err != nil {
 		t.Fatal(err)
 	}
-	if db.Migrator().HasIndex(&UserIdentity{}, "idx_user_identities_source") {
-		// Migration 252 runs AutoMigrate on today's entity; drop the index
-		// so the table has the shape 252 first gave it.
-		if err := db.Migrator().DropIndex(&UserIdentity{}, "idx_user_identities_source"); err != nil {
-			t.Fatal(err)
-		}
+	// Migration 252 creates the table in its own frozen shape
+	// (migration_account_shapes.go), without the per-source index.
+	if db.Migrator().HasIndex("user_identities", legacyIdentitySourceIndex) {
+		t.Fatalf("%s exists before migration 253", legacyIdentitySourceIndex)
 	}
 	return db
 }
@@ -55,8 +53,10 @@ func TestSignInTicketsMigrationAddsTheTableAndIndex(t *testing.T) {
 	if db.Migrator().HasColumn("sign_in_tickets", "created_at") {
 		t.Fatal("sign_in_tickets.created_at exists")
 	}
-	if !db.Migrator().HasIndex(&UserIdentity{}, "idx_user_identities_source") {
-		t.Fatal("idx_user_identities_source is missing")
+	// Migration 257 later replaces it with the index that leads with the
+	// tenant (migration_tenants_test.go).
+	if !db.Migrator().HasIndex("user_identities", legacyIdentitySourceIndex) {
+		t.Fatalf("%s is missing", legacyIdentitySourceIndex)
 	}
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatal(err)
@@ -83,8 +83,8 @@ func TestSignInTicketsMigrationRollsBackItsStepAndMarker(t *testing.T) {
 	if db.Migrator().HasTable("sign_in_tickets") {
 		t.Fatal("sign_in_tickets survived the rollback")
 	}
-	if db.Migrator().HasIndex(&UserIdentity{}, "idx_user_identities_source") {
-		t.Fatal("idx_user_identities_source survived the rollback")
+	if db.Migrator().HasIndex("user_identities", legacyIdentitySourceIndex) {
+		t.Fatalf("%s survived the rollback", legacyIdentitySourceIndex)
 	}
 	var markers int64
 	if err := db.Model(&SchemaMigration{}).Where("version = ?", m.Version).Count(&markers).Error; err != nil || markers != 0 {
@@ -323,15 +323,17 @@ func TestConcurrentExternalCreatesAreRefusedWithTypedErrors(t *testing.T) {
 // ErrUsernameTaken, not passed on raw.
 func TestTheUsernameIndexFailureIsATakenUsername(t *testing.T) {
 	st := openUserIdentitiesStore(t)
-	err := st.DB().Create(&User{Username: "admin", Role: "user"}).Error
+	err := st.DB().Create(&User{TenantID: DefaultTenantID, Username: "admin", Role: "user"}).Error
 	if err == nil {
 		t.Fatal("a second account named admin was written")
 	}
 	if got := identityWriteError(err); !errors.Is(got, ErrIdentityTaken) {
 		t.Fatalf("the index failure reads as %v", got)
 	}
-	err = st.DB().Transaction(func(tx *gorm.DB) error {
-		return createExternalUserRow(tx, &User{Username: "admin", Role: "user"})
+	// As CreateExternalUser calls it: inside the default tenant's handle.
+	tenant := st.InTenant(DefaultTenantID)
+	err = tenant.db().Transaction(func(tx *gorm.DB) error {
+		return createExternalUserRow(tx, &User{TenantID: DefaultTenantID, Username: "admin", Role: "user"})
 	})
 	if !errors.Is(err, ErrUsernameTaken) {
 		t.Fatalf("an account row meeting the username index = %v, want ErrUsernameTaken", err)

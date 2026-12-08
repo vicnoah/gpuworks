@@ -16,6 +16,8 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 	database, stop := openStatusPort(t)
 	t.Cleanup(stop)
 	root := writeStatusRaft(t, statusIdentity(7, database, 0), statusMembers(statusIdentity(7, database, 0)), map[string]string{"metadata1": "m", "0000000000000001-0000000000000001": "s"})
+	// A member whose clock verdict is closed answers readyz as in service.
+	skewed := clockSkewedForward(t).wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	for _, tc := range []struct {
 		name, business, reason string
 	}{
@@ -27,6 +29,9 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 		{"oversize", "not observed", "readyz response body exceeds 512 bytes"},
 		{"malformed", "invalid readiness response", "readyz response does not match the readiness contract"},
 		{"rejected", "member business service is not ready", ""},
+		{"clock-skew", "closed: clock differs from the leader's", ""},
+		// Another product's clock code is not the cluster's.
+		{"provider-clock-skew", "HTTP 503", ""},
 		{"ready", "open", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +53,14 @@ func TestStatusBusinessObservationExplainsUnconfirmedReadiness(t *testing.T) {
 					return
 				case "rejected":
 					http.Error(w, "member business service is not ready", http.StatusServiceUnavailable)
+					return
+				case "clock-skew":
+					skewed.ServeHTTP(w, r)
+					return
+				case "provider-clock-skew":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"code":"PROVIDER_CLOCK_SKEW","error":"the provider's clock differs"}`))
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")

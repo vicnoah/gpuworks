@@ -136,7 +136,7 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 			if _, err := st.InitializeClusterSeedAdmission(ctx, clusterID, f.keys[0], configs[0].Address); err != nil {
 				t.Fatal(err)
 			}
-			admin := store.User{Username: "grant-proof-admin", Role: "admin"}
+			admin := store.User{TenantID: store.DefaultTenantID, Username: "grant-proof-admin", Role: "admin"}
 			if err := st.DB().Create(&admin).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,14 @@ func newAliasBootstrapMaterialFixture(t *testing.T, ctx context.Context, hosts [
 		}
 		f.receivers = append(f.receivers, receiver)
 		handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
+		index := i
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			intercept := f.intercept
+			f.mu.Unlock()
+			if intercept != nil && intercept(index, w, r) {
+				return
+			}
 			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/installed") {
 				f.requests.Add(1)
 				f.mu.Lock()
@@ -270,7 +277,9 @@ func bootstrapNativeGrantSequences(t *testing.T, ctx context.Context, f *candida
 	return result
 }
 
-func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int, afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32) {
+// bootstrapNativeLeaderDial observes the database leader through member
+// index's persisted identity and returns a dial pinned to that leader.
+func bootstrapNativeLeaderDial(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int) (cluster.Member, string, func(context.Context, string) (net.Conn, error)) {
 	t.Helper()
 	bundle := f.bundles[index]
 	dir := filepath.Join(bundle.dataDir, enrollmentDirectory)
@@ -325,6 +334,13 @@ func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantF
 		}
 		return conn, err
 	}
+	return leader, leaderKey, pinned
+}
+
+func bootstrapNativeReader(t *testing.T, ctx context.Context, f *candidateGrantFixture, index int, afterHTTP func() error) (func(context.Context, store.ClusterIdentity, string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error), *atomic.Int32) {
+	t.Helper()
+	bundle := f.bundles[index]
+	leader, leaderKey, pinned := bootstrapNativeLeaderDial(t, ctx, f, index)
 	reads := &atomic.Int32{}
 	return func(ctx context.Context, expected store.ClusterIdentity, requesterKey string) (store.MaintenancePhaseState, []store.ClusterTransportMember, []store.MaterialManifestRecord, error) {
 		if expected.ClusterID != bundle.info.ClusterID || expected.CAFingerprint != bundle.info.CAFingerprint || expected.Protocol != bundle.info.Protocol || requesterKey != f.keys[index] {

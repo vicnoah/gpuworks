@@ -12,7 +12,16 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
+	"gpuworks.ai/gpuworks/internal/version"
 	"gpuworks.ai/gpuworks/pkg/extapi"
+)
+
+// tenancyMarker and accountStatesMarker are the core markers every migrated
+// database carries (migration 257, ADR 0094 decision 7.4; migration 261,
+// ADR 0100 decision 9).
+var (
+	tenancyMarker       = extapi.Marker{Name: TenancyMarker, Version: TenancyMarkerVersion, WrittenBy: version.Version}
+	accountStatesMarker = extapi.Marker{Name: AccountStatesMarker, Version: AccountStatesMarkerVersion, WrittenBy: version.Version}
 )
 
 var pluginTrustTables = []string{"plugin_trust_roots", "plugin_trust_revocations", "plugin_trust_serials", "plugin_floors", "plugin_markers"}
@@ -214,15 +223,16 @@ func TestPluginMarkers(t *testing.T) {
 		}
 	}
 	got, err := s.PluginMarkers()
-	want := []extapi.Marker{{Name: "plugin.acme_x.data", Version: 3, WrittenBy: "v27.1.0"}, {Name: "pstate.availability", Version: 1, WrittenBy: "v26.12.0"}}
+	want := []extapi.Marker{accountStatesMarker, {Name: "plugin.acme_x.data", Version: 3, WrittenBy: "v27.1.0"}, {Name: "pstate.availability", Version: 1, WrittenBy: "v26.12.0"}, tenancyMarker}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("markers = %v %v", got, err)
 	}
 	if err := s.DeletePluginMarker("plugin.acme_x.data"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.PluginMarkers(); len(got) != 1 {
-		t.Fatalf("after delete: %v", got)
+	left := append(want[:1:1], want[2:]...)
+	if got, err := s.PluginMarkers(); err != nil || !reflect.DeepEqual(got, left) {
+		t.Fatalf("after delete: %v %v, want %v", got, err, left)
 	}
 }
 
@@ -244,8 +254,8 @@ func TestReadPluginMarkersNeverWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadPluginMarkers(path)
-	if err != nil || len(got) != 1 || got[0].Version != 2 {
-		t.Fatalf("markers = %v %v", got, err)
+	if want := []extapi.Marker{accountStatesMarker, {Name: "pstate.node_holds", Version: 2, WrittenBy: "v27.0.0"}, tenancyMarker}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("markers = %v %v, want %v", got, err, want)
 	}
 	after, _ := os.ReadFile(path)
 	if string(before) != string(after) {
@@ -289,7 +299,7 @@ func TestPluginMarkersIncludePushedStateMarkers(t *testing.T) {
 	if _, err := s.WritePushedState(context.Background(), &pstate.Batch{Markers: []pstate.Marker{{Name: "pstate.banners", Version: 2, WrittenBy: "v27.4.0"}}}); err != nil {
 		t.Fatal(err)
 	}
-	want := []extapi.Marker{{Name: "plugin.acme_x.data", Version: 1, WrittenBy: "v27.0.0"}, {Name: "pstate.banners", Version: 2, WrittenBy: "v27.4.0"}}
+	want := []extapi.Marker{accountStatesMarker, {Name: "plugin.acme_x.data", Version: 1, WrittenBy: "v27.0.0"}, {Name: "pstate.banners", Version: 2, WrittenBy: "v27.4.0"}, tenancyMarker}
 	if got, err := s.PluginMarkers(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("online markers = %v %v", got, err)
 	}
@@ -307,8 +317,8 @@ func TestPluginMarkersIncludePushedStateMarkers(t *testing.T) {
 	if err := old.db.Migrator().DropTable(&pstate.Marker{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := old.PluginMarkers(); err != nil || len(got) != 0 {
-		t.Fatalf("pre-pushed-state markers = %v %v", got, err)
+	if got, err := old.PluginMarkers(); err != nil || !reflect.DeepEqual(got, []extapi.Marker{accountStatesMarker, tenancyMarker}) {
+		t.Fatalf("pre-pushed-state markers = %v %v, want the host's core markers only", got, err)
 	}
 	old.Close()
 }

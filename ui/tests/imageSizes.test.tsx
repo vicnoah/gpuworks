@@ -14,13 +14,11 @@ import { I18nextProvider } from "react-i18next";
 
 const { MemoryRouter } = await import("react-router-dom");
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
-const { message } = await import("antd");
 const { default: ImagesPage } = await import("../src/pages/ImagesPage.tsx");
 
 let restoreFetch = () => {};
 afterEach(() => {
   cleanup();
-  message.destroy();
   restoreFetch();
 });
 

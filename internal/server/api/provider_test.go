@@ -19,6 +19,7 @@ import (
 	_ "gpuworks.ai/gpuworks/internal/server/provider/all"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
@@ -213,7 +214,7 @@ func TestProviderKindsEndpointReturnsSchema(t *testing.T) {
 
 func TestAddProviderAcceptsEndpointAndExtra(t *testing.T) {
 	provider.Register(apiProviderTestDriver{})
-	st, err := store.Open("file:api_provider_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +268,7 @@ func TestAddProviderAcceptsEndpointAndExtra(t *testing.T) {
 }
 
 func TestListProvidersIncludesCountsAndTimestamps(t *testing.T) {
-	st, err := store.Open("file:api_provider_list_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_list_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +324,7 @@ func TestListProvidersIncludesCountsAndTimestamps(t *testing.T) {
 
 func TestUpdateProviderAcceptsEndpointAndExtra(t *testing.T) {
 	provider.Register(apiProviderTestDriver{})
-	st, err := store.Open("file:api_provider_update_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_update_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +394,7 @@ func TestUpdateProviderAcceptsEndpointAndExtra(t *testing.T) {
 
 func TestProviderPowerUnsupportedReturns501(t *testing.T) {
 	provider.Register(apiProviderTestDriver{})
-	st, err := store.Open("file:api_provider_power_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_power_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +424,7 @@ func TestProviderPowerUnsupportedReturns501(t *testing.T) {
 func TestInstallAgentOnInstanceServerDialUsesProviderToken(t *testing.T) {
 	drv := &apiInstallProviderDriver{}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_install_server_dial_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_install_server_dial_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +520,7 @@ func TestInstallAgentOnInstanceServerDialUsesProviderToken(t *testing.T) {
 }
 
 func TestProviderInstancesReturnsSSHConnections(t *testing.T) {
-	st, err := store.Open("file:api_provider_ssh_connections?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_ssh_connections"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +598,7 @@ func (d *apiRestartProviderDriver) InstallAgentWithReport(ctx context.Context, c
 func TestInstallAgentOnInstanceAsksBeforeRestartingTheInstance(t *testing.T) {
 	drv := &apiRestartProviderDriver{}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_install_restart_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_install_restart_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // syncBuffer is a concurrency-safe sink for captured slog output; the copy
@@ -47,7 +48,7 @@ func newObservedProxy(t *testing.T, upstream http.Handler, buf *syncBuffer) (*Pr
 	t.Helper()
 	upstreamServer := httptest.NewServer(upstream)
 	t.Cleanup(upstreamServer.Close)
-	st, err := store.Open("file:proxy_obs_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_obs_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func newObservedProxy(t *testing.T, upstream http.Handler, buf *syncBuffer) (*Pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "omni", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "omni", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

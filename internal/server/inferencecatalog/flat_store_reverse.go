@@ -39,6 +39,7 @@ func FromFlatStoreModel(row store.InferenceModel) (InferenceModel, error) {
 			Engine: stored.Engine, Image: stored.Image,
 			Weights: Weights{Quantization: stored.Quantization}, WeightBytes: stored.WeightBytes, RuntimeWeightBytes: stored.RuntimeWeightBytes,
 			PreStartScript: stored.PreStartScript, PDMode: stored.PDMode, ManualCommand: stored.ManualCommand, ShmBytes: stored.ShmBytes, MemlockUnlimited: stored.MemlockUnlimited, StartTimeoutSec: stored.StartTimeoutSec,
+			CPULimitMillis: stored.CPULimitMillis, MemoryLimitBytes: stored.MemoryLimitBytes,
 		}
 		sources, err := DecodeWeightSources(stored.WeightSources)
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -37,7 +38,7 @@ func (h *harness) stagedReports(out string) {
 	h.run.mu.Lock()
 	defer h.run.mu.Unlock()
 	h.run.output[h.installer.stagedBinary()+" version"] = out
-	h.run.output[h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand] = "1\n"
+	h.run.output[h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand] = strconv.Itoa(ConsoleUpgradeProtocol) + "\n"
 }
 
 // stagedPredatesConsoleUpgrades makes the staged binary a release from before

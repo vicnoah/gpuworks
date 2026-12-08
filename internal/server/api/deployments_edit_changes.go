@@ -3,10 +3,9 @@ package api
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -19,59 +18,9 @@ func keepEquivalentJSON(stored, edited string) string {
 	return edited
 }
 
-// keepStoredPlacement is keepEquivalentJSON for the placement column, judged
-// on what the stored placement means (planning.StoredPlacementDocument, the
-// draft's reading of it) rather than its text: a row an older server stored
-// with keys or values the document leaves out, sent back unchanged as its
-// draft, keeps its column and plans no change (GWKS-596).
-func keepStoredPlacement(stored, edited string) string {
-	if sameJSON(stored, edited) {
-		return stored
-	}
-	doc, err := planning.StoredPlacementDocument(stored)
-	if err == nil && sameJSON(jsonStr(doc), edited) {
-		return stored
-	}
-	return edited
-}
-
 // sameJSON compares two JSON documents (or their decoded values) by what
-// they say; an empty or null document is the same as none.
-func sameJSON(a, b any) bool {
-	return equalDecoded(normalizeJSON(a), normalizeJSON(b))
-}
-
-func normalizeJSON(value any) any {
-	var raw []byte
-	switch typed := value.(type) {
-	case string:
-		raw = []byte(strings.TrimSpace(typed))
-	case nil:
-		return nil
-	default:
-		var err error
-		if raw, err = json.Marshal(typed); err != nil {
-			return value
-		}
-	}
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return string(raw)
-	}
-	if object, ok := out.(map[string]any); ok && len(object) == 0 {
-		return nil
-	}
-	return out
-}
-
-func equalDecoded(a, b any) bool {
-	left, _ := json.Marshal(a)
-	right, _ := json.Marshal(b)
-	return string(left) == string(right)
-}
+// they say (deployment.SameJSON, the one comparison the edit uses).
+func sameJSON(a, b any) bool { return deployment.SameJSON(a, b) }
 
 // sameRequirementSets compares two requirement sets as sets.
 func sameRequirementSets(a, b map[string][]string) bool {
@@ -155,6 +104,14 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 	}
 	if dep.TokenizeDisabled != next.TokenizeDisabled {
 		add("tokenize_enabled", live, !dep.TokenizeDisabled, !next.TokenizeDisabled)
+	}
+	// A container limit applies when a container is created: the edit
+	// replaces the instances (ADR 0121 decision 11).
+	if dep.CPULimitMillis != next.CPULimitMillis {
+		add("container_resources.cpu_millis", restart, dep.CPULimitMillis, next.CPULimitMillis)
+	}
+	if dep.MemoryLimitBytes != next.MemoryLimitBytes {
+		add("container_resources.memory_bytes", restart, dep.MemoryLimitBytes, next.MemoryLimitBytes)
 	}
 	if dep.StartTimeoutSec != next.StartTimeoutSec {
 		add("start_timeout_sec", live, dep.StartTimeoutSec, next.StartTimeoutSec)

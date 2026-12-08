@@ -7,6 +7,12 @@ const (
 	ErrorPeerTransferQueryInvalid           = "PEER_TRANSFER_QUERY_INVALID"
 	// ErrorPeerTransferCanceled is carried by transfer_error_code on a canceled ledger row.
 	ErrorPeerTransferCanceled = "PEER_TRANSFER_CANCELED"
+	// ErrorPeerTransferInterrupted is carried by transfer_error_code on a
+	// peer copy whose coordinator ended without recording an outcome (the
+	// server stopped, or its leadership term ended), and whose source or
+	// target did not reconnect to the server that took the copy over. The
+	// row can be retried.
+	ErrorPeerTransferInterrupted = "PEER_TRANSFER_INTERRUPTED"
 	// ErrorPeerDirectConnectFailed is carried by transfer_error_code on a
 	// failed image copy whose source could not connect to the target and that
 	// was not relayed; message holds the dial error.

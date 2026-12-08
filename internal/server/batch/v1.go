@@ -13,11 +13,31 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-// Authenticate names the caller of a /v1 request from its API key; false
-// when the key is missing or invalid (the response has not been written).
-type Authenticate func(r *http.Request) (Owner, bool)
+// Authenticate names the caller of a /v1 request from its API key: the
+// owner its files and batches are kept under, and the claims of the key's
+// account (its role, tenant and the action restrictions in force), which
+// every route's action is checked against (V1RouteActions, ADR 0101
+// decision 2). The error is ErrInvalidAPIKey when the key is missing or
+// invalid, ErrUserDisabled when its account is disabled, and any other
+// error when the key could not be checked; the response has not been
+// written.
+type Authenticate func(r *http.Request) (Owner, auth.Claims, error)
+
+// ErrInvalidAPIKey is Authenticate's answer for a missing or invalid key.
+var ErrInvalidAPIKey = errors.New("invalid or missing API key")
+
+// ErrUserDisabled is Authenticate's answer for a valid key whose account is
+// disabled (ADR 0085 decision 7).
+var ErrUserDisabled = errors.New("the API key's account is disabled")
+
+// keyCheckRetryAfter is the Retry-After, in seconds, of a request whose key
+// could not be checked, as the gateway answers it.
+const keyCheckRetryAfter = "2"
 
 // V1Routes is the route inventory of the OpenAI-compatible handler, for the
 // test that pins it.
@@ -33,6 +53,22 @@ var V1Routes = []string{
 	"POST /v1/files",
 }
 
+// V1RouteActions is the action of every route of V1Routes (ADR 0101
+// decision 2): the writes submit a batch (a file is only a batch's input),
+// the rest read. Both are a member's: anyone holding a key submits, unlike
+// the console's batches.create.
+var V1RouteActions = map[string]auth.Action{
+	"DELETE /v1/files/{id}":        auth.ActionBatchesSubmit,
+	"GET /v1/batches":              auth.ActionBatchesRead,
+	"GET /v1/batches/{id}":         auth.ActionBatchesRead,
+	"GET /v1/files":                auth.ActionBatchesRead,
+	"GET /v1/files/{id}":           auth.ActionBatchesRead,
+	"GET /v1/files/{id}/content":   auth.ActionBatchesRead,
+	"POST /v1/batches":             auth.ActionBatchesSubmit,
+	"POST /v1/batches/{id}/cancel": auth.ActionBatchesSubmit,
+	"POST /v1/files":               auth.ActionBatchesSubmit,
+}
+
 // V1Handler serves /v1/files and /v1/batches. Every route authenticates with
 // auth first and answers in OpenAI's error shape.
 func (s *Service) V1Handler(auth Authenticate) http.Handler {
@@ -45,16 +81,40 @@ func (s *Service) V1Handler(auth Authenticate) http.Handler {
 		writeV1Error(w, &Error{Status: 405, Type: "invalid_request_error", Code: "method_not_allowed", Message: "Method not allowed"})
 	})
 	r.Use(h.authenticate)
-	r.Post("/v1/files", h.uploadFile)
-	r.Get("/v1/files", h.listFiles)
-	r.Get("/v1/files/{id}", h.getFile)
-	r.Get("/v1/files/{id}/content", h.fileContent)
-	r.Delete("/v1/files/{id}", h.deleteFile)
-	r.Post("/v1/batches", h.createBatch)
-	r.Get("/v1/batches", h.listBatches)
-	r.Get("/v1/batches/{id}", h.getBatch)
-	r.Post("/v1/batches/{id}/cancel", h.cancelBatch)
+	route := func(method, pattern string, fn http.HandlerFunc) {
+		r.Method(method, pattern, mayTake(V1RouteActions[method+" "+pattern], fn))
+	}
+	route(http.MethodPost, "/v1/files", h.uploadFile)
+	route(http.MethodGet, "/v1/files", h.listFiles)
+	route(http.MethodGet, "/v1/files/{id}", h.getFile)
+	route(http.MethodGet, "/v1/files/{id}/content", h.fileContent)
+	route(http.MethodDelete, "/v1/files/{id}", h.deleteFile)
+	route(http.MethodPost, "/v1/batches", h.createBatch)
+	route(http.MethodGet, "/v1/batches", h.listBatches)
+	route(http.MethodGet, "/v1/batches/{id}", h.getBatch)
+	route(http.MethodPost, "/v1/batches/{id}/cancel", h.cancelBatch)
 	return r
+}
+
+// mayTake serves next when the key's account may take act (auth.Claims.May:
+// its role ceiling and the action restrictions), and answers 403
+// ACTION_NOT_ALLOWED with the action otherwise, so a restricted account
+// cannot reach with its API key what it may not do in the console.
+// Without restrictions every key's account may: batches.read and
+// batches.submit are a member's actions of tenant scope.
+func mayTake(act auth.Action, next http.Handler) http.Handler {
+	if !act.Valid() {
+		panic("batch: a /v1 route without an action in V1RouteActions")
+	}
+	refusal := &Error{Status: http.StatusForbidden, Type: "permission_error", Code: messages.ErrorActionNotAllowed,
+		Message: "this API key's account may not take action " + act.Name(), Params: map[string]any{"action": act.Name()}}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if claims, _ := r.Context().Value(claimsKey{}).(auth.Claims); !claims.May(act) {
+			writeV1Error(w, refusal)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type v1 struct {
@@ -62,16 +122,31 @@ type v1 struct {
 	auth Authenticate
 }
 
-type ownerKey struct{}
+type (
+	ownerKey  struct{}
+	claimsKey struct{}
+)
 
 func (h *v1) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		owner, ok := h.auth(r)
-		if !ok {
+		owner, claims, err := h.auth(r)
+		if errors.Is(err, ErrInvalidAPIKey) {
 			writeV1Error(w, &Error{Status: 401, Type: "invalid_request_error", Code: "invalid_api_key", Message: "invalid or missing API key"})
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownerKey{}, owner)))
+		if errors.Is(err, ErrUserDisabled) {
+			writeV1Error(w, &Error{Status: 403, Type: "permission_error", Code: "user_disabled", Message: "this account is disabled; ask an administrator to enable it"})
+			return
+		}
+		if err != nil {
+			// Not a refused key: the store could not check it (the gateway
+			// logs why). The request is safe to send again.
+			w.Header().Set("Retry-After", keyCheckRetryAfter)
+			writeV1Error(w, &Error{Status: 503, Type: "server_error", Code: "service_unavailable", Message: "the API key could not be checked right now; send the request again"})
+			return
+		}
+		ctx := context.WithValue(context.WithValue(r.Context(), ownerKey{}, owner), claimsKey{}, claims)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -83,16 +158,17 @@ func (h *v1) owner(r *http.Request) Owner {
 // v1Error is OpenAI's error object, plus the line of an input file a
 // validation error is about.
 type v1Error struct {
-	Message string  `json:"message"`
-	Type    string  `json:"type"`
-	Param   *string `json:"param"`
-	Code    *string `json:"code"`
-	Line    int     `json:"line,omitempty"`
+	Message string         `json:"message"`
+	Type    string         `json:"type"`
+	Param   *string        `json:"param"`
+	Code    *string        `json:"code"`
+	Params  map[string]any `json:"params,omitempty"`
+	Line    int            `json:"line,omitempty"`
 }
 
 func writeV1Error(w http.ResponseWriter, e *Error) {
 	writeJSON(w, e.Status, map[string]v1Error{"error": {
-		Message: e.Message, Type: e.Type, Param: nonEmpty(e.Param), Code: nonEmpty(e.Code), Line: e.Line,
+		Message: e.Message, Type: e.Type, Param: nonEmpty(e.Param), Code: nonEmpty(e.Code), Params: e.Params, Line: e.Line,
 	}})
 }
 

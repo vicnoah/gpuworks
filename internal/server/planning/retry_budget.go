@@ -60,3 +60,21 @@ func portRefusal(inst store.Instance) bool {
 	failure := inst.Failure()
 	return failure != nil && failure.Code == proto.ErrorEnginePortRefused
 }
+
+// FailedStarting says a failure happened while its instance started: it has
+// a phase, and the phase is neither serving nor a sleep order. The startup
+// sleep prewarm reports the health check phase, so it counts as starting.
+func FailedStarting(failure proto.RuntimeFailure) bool {
+	return failure.Phase != "" && failure.Phase != proto.PhaseServing && failure.Phase != proto.PhaseSleep
+}
+
+// killedStartingAtLimit says a failed attempt was killed for memory while it
+// started, under a memory limit its launch snapshot states (ADR 0121,
+// amendment of 2026-12-06): the same model, launch and limit are killed at
+// the same point again, so a retry only delays the message to raise the
+// limit. A kill while serving or in a sleep order depends on load and is
+// retried as usual.
+func killedStartingAtLimit(inst *store.Instance) bool {
+	failure := inst.Failure()
+	return failure != nil && failure.Code == proto.ErrorContainerOOMKilled && FailedStarting(*failure) && inst.MemoryLimit() > 0
+}

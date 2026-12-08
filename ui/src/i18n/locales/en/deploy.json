@@ -1,4 +1,11 @@
 {
+  "containerLimitName": { "cpu": "CPU limit", "memory": "memory limit" },
+  "argvTextReason": {
+    "unterminated_quote": "a quote is never closed",
+    "trailing_escape": "the text ends with a backslash that escapes nothing",
+    "json_array_invalid": "text starting with [ must be a JSON array of strings",
+    "empty": "the command is empty"
+  },
   "noOperations": {
     "title": "This deployment will expose no inference API",
     "description": "The model declares no inference operation (chat, text completion, embeddings and so on): the deployment will not appear in the Playground and cannot be health checked. Set its operations on the Models page before deploying."
@@ -110,16 +117,19 @@
     "TEMPLATE_IMAGE_PINNED_BY_RUNTIME_PATCH": "This template patches the engine inside its container, pinned to its own image {{image}}. {{requested}} may fail the start; use {{image}} unless you know the patch applies to the other image.",
     "MANUAL_DRAFT_UNAVAILABLE": "The ranks of this deployment differ in something no platform variable carries (for example the RDMA devices of two nodes), so no single script can start them all and the command cannot be edited. Each rank's resolved launch is shown separately below.",
     "COMPUTE_NETWORK_FALLBACK": "Some of the selected nodes are on a compute network, but not all of them are on the same one, so this deployment runs over the management network. To avoid it, put every node on one compute network, or turn off compute traffic on the management network for those nodes.",
+    "DISTRIBUTED_ARCH_MIXED": "Node “{{node}}” (rank {{rank}}) has {{arch}} GPUs, rank 0 has {{expected_arch}}. Tensor parallelism across architectures hangs at engine startup. Use nodes of one architecture, or pipeline parallelism only.",
     "IMAGE_DIGEST_UNVERIFIED": "The selected image {{image}} is pinned to a digest. The node's actual local digest will be used; verify it on the confirmation page.",
     "IMAGE_CATALOG_NO_MATCH": "No enabled Image Catalog entry matches this node. The engine default image will be used.",
     "IMAGE_CATALOG_NO_MATCH_DOMESTIC": "No compatible Image Catalog entry matches this node for the domestic accelerator, so automatic fallback to latest is blocked. Import a matching image or specify a verified private image manually and retry.",
     "IMAGE_CATALOG_UNAVAILABLE": "The Image Catalog could not be read. The engine default image will be used.",
     "IMAGE_CATALOG_UNAVAILABLE_DOMESTIC": "The Image Catalog could not be read, so automatic image resolution for the domestic accelerator is blocked.",
-    "IMAGE_DRIVER_COMPATIBILITY": "The {{framework}} {{framework_version}} image has a {{level}} driver compatibility advisory: {{reason}}. Deployment may continue.",
+    "IMAGE_DRIVER_COMPATIBILITY": "The node's driver {{driver}} does not meet what the {{framework}} {{framework_version}} image asks for ({{driver_requirement}}). Deployment may continue.",
+    "IMAGE_DRIVER_UNVERIFIED": "Whether the node's driver suits the {{framework}} {{framework_version}} image cannot be confirmed. Deployment may continue.",
     "PLANNING_ENGINE_UNAVAILABLE": "Configuration for inference engine {{engine}} is unavailable: {{detail}}. Select another engine.",
     "PLANNING_GPU_ARCH_CAUTION": "GPU architecture note: {{detail}}. Verify the selected precision and image version.",
     "PLANNING_MODEL_WEIGHT_UNKNOWN": "The model weight size is unknown, so the current VRAM estimate is incomplete. Refresh the model metadata and try again.",
     "PLANNING_KV_BELOW_CONTEXT": "The estimated KV cache capacity is {{kv_tokens}} tokens, below the maximum context of {{max_model_len}}. Actual capacity depends on the attention architecture and inference engine, so the estimate may be inaccurate. You can lower the maximum context or continue with the current settings; the engine may fail to start.",
+    "PLANNING_GPUS_CROSS_CPU": "GPUs {{pairs}} talk across CPUs (SYS), which slows multi-GPU parallelism. Pick cards on one NUMA node, or a node whose cards all sit under one CPU.",
     "IMAGE_PARTITION_PROFILE_UNBUILT": "Image CANN {{framework_version}} × {{arch}} is not in the built dGPU asset matrix; the probe only verifies the node execution path, the image itself may still be incompatible.",
     "IMAGE_PARTITION_PROFILE_UNVERIFIED": "The dGPU assets for image CANN {{framework_version}} × {{arch}} have not been verified on real hardware yet.",
     "PD_CARD_NETWORK_UNREACHABLE": "$t(common:apiError.PD_CARD_NETWORK_BLOCKED)",
@@ -140,8 +150,11 @@
     "KUBE_ENGINE_PORTS_OUTSIDE": "Running instances hold ports outside the new engine port range {{range}}: {{instances}}. They keep their ports and keep running; only instances started later use the new range.",
     "PD_UCX_NETLINK_HANG": "The kernel of {{names}} makes UCX hang (its IPv6 route dump ends in a way UCX cannot read), and PD mode {{mode}} moves the KV with NIXL over Ethernet, so the engine will likely never finish starting. The deployment can still be created; turn IPv6 off on the node first (this disables IPv6 for the whole host); the commands are listed below.",
     "PD_UCX_NETLINK_HANG_RDMA": "The kernel of {{names}} makes UCX hang (its IPv6 route dump ends in a way UCX cannot read). On the RDMA network {{network}} UCX is held to RDMA transports and may not run that check, so this PD deployment is allowed; if its engine hangs while starting, turn IPv6 off on the node (this disables IPv6 for the whole host): {{fix}}",
-    "DOCKER_ARG_PRIVILEGED": "{{arg}} lets the container use every device on the node and change kernel settings, which gives it control of the node. Keep it only if the image needs it.",
-    "DOCKER_ARG_SHARED_PID": "{{arg}} lets the container see and end other instances' processes on the node. Keep it only if the image needs it."
+    "DOCKER_ARG_HOST_ACCESS": "{{arg}} gives the container access to the node itself ({{option}}): it can reach devices, processes or files outside the container. Keep it only if the image needs it.",
+    "MOUNT_HOST_PATH_HOST_ACCESS": "The mount of {{host_path}} gives the container the node's {{protected}}. Keep it only if the image needs it.",
+    "IMAGE_DRIVER_TOO_OLD": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs, so it cannot start there. Upgrade the node's driver to {{minimum_driver}} or newer, or choose another node.",
+    "CONTAINER_MEMORY_LIMIT_TIGHT": "The memory limit of {{limit_gib}} GiB leaves little room beyond what the engine writes in full. {{want_gib}} GiB also covers shared memory for NCCL and the engine process.",
+    "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED": "The CPU limit of {{limit_cores}} cores is below the {{required_cores}} the API server, DP, and GPU workers need. The engine will start but run slower."
   },
   "warningFeature": {
     "dgpu": "dynamic GPU (dGPU)",
@@ -153,6 +166,7 @@
     "storage_not_found": "Storage {{storage}}, which the deployment is limited to, no longer exists. Change the deployment’s storage node condition."
   },
   "schedule": {
+    "dgpu_startup_budget_exceeded": "Estimated startup needs {{required_gib}} GiB per GPU. The {{quota_gib}} GiB dGPU slice gives it a {{budget_gib}} GiB budget. Increase the available budget or choose a model that uses less memory.",
     "dgpu_startup_memory": "Deployment was refused at {{utilization}}: Decode graph capture needs more headroom in this {{quota_gib}} GiB dGPU slice. Use {{max_utilization}} or lower.",
     "runtime_unavailable": "The node has no available container runtime; install and start Docker (with NVIDIA Container Toolkit for NVIDIA GPUs). The built-in runveil needs a Linux node on x86_64 or arm64.",
     "serving_unavailable": "The node has no network that may carry serving traffic: it is on no serving network, and its management network may not carry serving. Allow serving on the node's management network, attach a serving network, or select another node.",
@@ -168,6 +182,7 @@
     "pd_unsupported_on_node": "PD disaggregation is not supported on {{vendor}} nodes. Select other nodes.",
     "kv_disk_unsupported_on_node": "{{vendor}} nodes have no KV disk tier. Turn off the KV disk tier or select another node.",
     "kv_backend_unsupported_on_node": "{{vendor}} nodes cannot run the selected KV offload backend. Choose another KV offload or select another node.",
+    "kv_disk_kernel_too_old": "The image's KV disk tier needs kernel {{min_kernel}} or later; this node runs {{kernel}}. Turn off the KV disk tier or select another node.",
     "storage_unavailable": "The storages that can serve this model are not ready on this node. Check the storages' node status or select another node.",
     "model_exceeds_cache_limit": "The model is larger than this node's cache limit for the storage. Raise the cache limit or use a storage that reads in place.",
     "cache_full_in_use": "This node's cache for the storage is full of models that are in use, so no room can be made. Raise the cache limit or stop the deployments that use those models.",
@@ -218,7 +233,8 @@
     "runtime_unreported": "{{vendor}} requires {{required}}; this node has not reported all required runtime facts.",
     "accelerator_feature_unsupported": "{{vendor}} does not support {{feature}}. Change the launch options or select another accelerator.",
     "accelerator_device_selection_required": "{{vendor}} requires an explicit GPU assignment before launch.",
-    "launch_features_unknown": "The launch command could not be inspected for {{vendor}}. Use a recognized engine entrypoint or structured launch parameters."
+    "launch_features_unknown": "The launch command could not be inspected for {{vendor}}. Use a recognized engine entrypoint or structured launch parameters.",
+    "image_driver_too_old": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the {{framework}} {{framework_version}} image {{image}} needs. Upgrade the driver to {{minimum_driver}} or newer, or choose another node."
   },
   "placementReason": {
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
@@ -1047,8 +1063,8 @@
   "containerOverrides": {
     "environment": "Environment Variables",
     "envUnset": "Remove variables",
-    "envUnsetHelp": "For example, remove HF_HUB_OFFLINE so a custom image can download. A value set above still applies.",
-    "envUnsetLine": "Variables the engine or template sets that this container must not have",
+    "envUnsetHelp": "For example, remove HF_HUB_OFFLINE so a custom image can download. A variable cannot be set and removed in the same configuration.",
+    "envUnsetLine": "Variables to remove from the deployment's launch environment",
     "environmentHelp": "One KEY/VALUE pair per row; blank rows are ignored",
     "invalidKey": "Invalid KEY format",
     "deleteEnvironmentAria": "Delete environment variable",
@@ -1151,7 +1167,9 @@
       "startAfter": "Start the deployment after saving",
       "conflict": "The deployment was changed by someone else",
       "conflictHelp": "Reload it to see the current configuration. Your own changes are kept.",
-      "reload": "Reload"
+      "reload": "Reload",
+      "outdated_one": "{{count}} instance still runs the earlier configuration. Rolling update or Restart all replaces every replica.",
+      "outdated_other": "{{count}} instances still run the earlier configuration. Rolling update or Restart all replaces every replica."
     },
     "applyNote": {
       "partition_change": "Turning dGPU on or off, or changing its partition backend, retires every old instance before the new ones start: the replicas cannot be replaced one at a time, and the service is interrupted until they are ready."
@@ -1240,5 +1258,15 @@
     "previous_generation_leaving": "Node {{node}} has the replica; it starts once the generation it replaces has left that node.",
     "pool_unreadable": "The deployment's candidate nodes could not be read; the platform tries again shortly. If this stays, check the server log.",
     "node_missing": "The node this replica names ({{node}}) is no longer part of the deployment's placement; pick another node under Adjust replicas."
+  },
+  "kvTier": {
+    "memory": "KV memory tier",
+    "disk": "KV disk tier"
+  },
+  "hmaSource": {
+    "user": "your arguments",
+    "template": "the inference template",
+    "pd": "PD for this model with recurrent layers",
+    "command": "the launch command"
   }
 }

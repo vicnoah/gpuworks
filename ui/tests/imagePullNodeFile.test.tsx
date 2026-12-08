@@ -1,12 +1,12 @@
 import { afterEach } from "node:test";
-import { cleanup, fireEvent, render, screen, waitFor, within, userEvent, installFetch, z, openNightly, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, message } from "./helpers/imagePullRequest.tsx";
+import { cleanup, render, screen, waitFor, within, userEvent, installFetch, z, openNightly, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, toast } from "./helpers/imagePullRequest.tsx";
 // What the image page sends when a node pulls an image, part three: the node archive dialog
 // and a node file import. The shared fixture is in helpers/imagePullRequest.tsx.
 
 let restoreFetch = () => {};
 afterEach(() => {
   cleanup();
-  message.destroy();
+  toast.dismiss();
   restoreFetch();
 });
 const renderPage = makeRenderPage((restore) => { restoreFetch = restore; });
@@ -93,8 +93,8 @@ test("the node archive dialog hides unstructured upstream error text", async () 
 test("a node file import sends the path to that node without changing the catalog", async () => {
   const { calls, user } = renderPage({ state: "absent" }, ACCEPTED);
   const { row } = await openNightly(user);
-  fireEvent.mouseDown(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
-  await user.click(await screen.findByText(z.nodeTable.localOption));
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await user.click(await screen.findByRole("option", { name: z.nodeTable.localOption }));
   await user.click(within(row).getByRole("button", { name: z.nodeTable.localAction }));
   const dialog = await screen.findByRole("dialog", { name: z.nodeTable.localDialog.title.replace("{{node}}", "gpu-03") });
   const start = within(dialog).getByRole("button", { name: z.nodeTable.localDialog.start }) as HTMLButtonElement;
@@ -113,7 +113,7 @@ test("a node file import sends the path to that node without changing the catalo
 test("replacing a present node image requires an absolute path and sends force", async () => {
   const { calls, user } = renderPage({ state: "present" }, ACCEPTED);
   const { row } = await openNightly(user);
-  await user.click(within(row).getByRole("button", { name: z.nodeTable.expand }));
+  await user.click(within(row).getByRole("button", { name: zhCommon.resourceTable.expandRow }));
   await user.click(await screen.findByRole("button", { name: z.nodeTable.localDialog.replace }));
   const dialog = within(await screen.findByRole("dialog", { name: z.nodeTable.localDialog.title.replace("{{node}}", "gpu-03") }));
   const input = dialog.getByRole("textbox", { name: z.nodeTable.localDialog.path });
@@ -149,8 +149,8 @@ test("a failed local import reopens the file dialog and keeps the server error v
 test("a failed node file import can switch explicitly to automatic pulling", async () => {
   const { calls, user } = renderPage({ state: "failed", source: "local" }, ACCEPTED);
   const { row } = await openNightly(user);
-  fireEvent.mouseDown(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
-  await user.click(await screen.findByText(z.nodeTable.sourceAuto));
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await user.click(await screen.findByRole("option", { name: z.nodeTable.sourceAuto }));
   await user.click(within(row).getByRole("button", { name: PULL }));
   await waitFor(() => assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync").length, 1));
   assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync")[0].body, "{}");

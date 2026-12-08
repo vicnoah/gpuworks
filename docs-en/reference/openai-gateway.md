@@ -15,6 +15,10 @@ The only exception is an explicit administrator switch: the `inference_open_acce
 
 The rule covers every `/v1` route, including `/v1/models`, `/v1/key`, `/v1/files`, `/v1/batches`, `/v1/tokenize`, and `/v1/detokenize`. The 401 code depends on the entry point: gateway routes return `INVALID_API_KEY` (`type` `authentication_error`; see [Errors](#错误)), while Files and Batches return the OpenAI-format `invalid_api_key`.
 
+When the key itself is valid but the account it belongs to is disabled, the answer is 403, not 401: code `USER_DISABLED` on gateway routes (`type` `permission_error`) and `user_disabled` on Files and Batches. Keep the key; it works again once an administrator enables the account (see [Accounts in the API reference](api.md#accounts账号与外部身份)). Only a request carrying the whole, correct key gets this code; a wrong key is still 401. Files and Batches also check the route's action for the account that owns the key: when an action restriction an extension pushed does not allow it, the answer is 403 `ACTION_NOT_ALLOWED` (`params.action` is `batches.read` or `batches.submit`; see [Route Actions in the API reference](api.md#路由的动作)).
+
+When a request presents a key but the server cannot read the key's record right now (for example, while the control-plane database changes leader), the key's validity cannot be decided, so the answer is not 401 but 503 with `Retry-After: 2`: code `SERVICE_UNAVAILABLE` on gateway routes and `service_unavailable` on Files and Batches. Keep the key and send the request again later; the cause is in the server log (`proxy could not check the API key`, one line per about 10 seconds of the same failure).
+
 `GET /v1/models` lists the served names the gateway can route right now (read from the gateway's event-driven route table, not the database): active deployments only, each served name once, in name order; a scoped key sees only the served names of deployments it may call. A deployment just created or stopped appears or disappears once the route table rebuilds: at most about 0.5 s after the deployment's event, and every 2 s regardless.
 
 ## Supported Operations
@@ -30,13 +34,13 @@ The rule covers every `/v1` route, including `/v1/models`, `/v1/key`, `/v1/files
 | image generation | /v1/images/generations | JSON or multipart |
 | image editing | /v1/images/edits | multipart; the source image must be uploaded as the `image` file field |
 | video generation | /v1/videos | JSON or multipart; supports async |
-| realtime | /v1/realtime | WebSocket |
+| realtime | /v1/realtime | WebSocket; the deployment is chosen by the query parameter `model`, and the same `model` in the client's `session.update` event is renamed to the engine's model name as well; when a rename is needed (the engine answers under an alias or the model mount path), the gateway drops the compression extension (`Sec-WebSocket-Extensions`) from the handshake it forwards, so that connection's frames are not compressed |
 | System One | /v1/systemone | JSON; a `state` and a set of typed questions (`noul` yes/no, `choice`, `score`; the model sets the per-request limits on questions and options, such as 16 questions for Intern-Decision and 64 for Laya), answered with a probability distribution per question and no generated text. The wire format is TypeSafe's System One API; usage records only `usage.input_tokens` |
 | batch (Files and Batches) | /v1/files, /v1/batches | JSON; file upload is multipart. Asynchronous batches, see [Batches](#批处理files-与-batches) |
 
 Each spec's API contract declares the operations and endpoints available for that deployment. The two entry points apply different checks:
 
-- The console Playground (`/api/v1/playground/v1/*`) enforces the contract and returns 404 for paths outside it.
+- The console Playground (`/api/v1/playground/v1/*`) enforces the contract and returns 404 for paths outside it. The exception is the [tokenization](#分词tokenize) routes `/v1/tokenize` and `/v1/detokenize`: they are not part of a contract, and the Playground serves them as public `/v1` does (a server-origin evaluation gets the engine's tokenizer through the Playground).
 - The public `/v1` entry point does not check the contract. It selects a replica by `model` and forwards the request. The engine itself responds to unsupported paths, usually with 404.
 
 Asynchronous video tasks also provide `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content`, and `DELETE /v1/videos/{id}`.
@@ -68,6 +72,8 @@ The `chat/completions`, `completions`, and `embeddings` requests in a batch take
 - `/tokenize` accepts `prompt`, or `messages` (with optional `add_generation_prompt`, which defaults to `true`, and `chat_template_kwargs`), plus `add_special_tokens` and `return_token_strs`. It returns `{"count", "max_model_len", "tokens", "token_strs"}`, with `token_strs` set to `null` when not requested.
 - `/detokenize` accepts `tokens` (an integer array) and returns `{"prompt": "..."}`.
 - Engine validation errors (400) and model-not-found errors (404, `{"error": {"message", "type": "NotFoundError", "param": "model", "code": 404}}`) are returned unchanged.
+
+The console Playground's `/api/v1/playground/v1/tokenize` and `/api/v1/playground/v1/detokenize` follow the same rules, and also honour the Playground's instance pinning header `X-GPUWorks-Instance`.
 
 Tokenization is not inference traffic: it does not count toward gateway request counts, duration metrics, or in-flight counts; create request records; update the deployment's latest request time; or export traces. Only POST is accepted. For other methods, the gateway returns 405 with `Allow: POST`. The root path `/tokenize` belongs to the console and is not handled by the gateway.
 
@@ -262,6 +268,7 @@ Every `/v1` response, including a request refused before forwarding, carries `X-
 | `code` | Status | `type` | `param` | Meaning |
 |---|---|---|---|---|
 | `INVALID_API_KEY` | 401 | `authentication_error` | — | The API key is missing or invalid |
+| `USER_DISABLED` | 403 | `permission_error` | — | The key is valid, but the account it belongs to is disabled; it works again once an administrator enables the account |
 | `MODEL_ACCESS_DENIED` | 403 | `permission_error` | `model` | This API key may not call the model (`params.model`) |
 | `MODEL_REQUIRED` | 400 | `invalid_request_error` | `model` | The request names no `model` |
 | `PRIORITY_CLASS_UNKNOWN` | 400 | `invalid_request_error` | — | The name in header `params.header` (`X-GPUWorks-Priority-Class`) is no priority class; refused under every key policy, without forwarding or waking a sleeping deployment |
@@ -290,6 +297,7 @@ Every `/v1` response, including a request refused before forwarding, carries `X-
 | `PD_PREFILL_UNAVAILABLE` | 503 | `server_error` | — | No prefill instance can take the request (`params.reason`); carries `Retry-After: 2` |
 | `WAKE_REQUEST_ENDED` | 503 | `server_error` | — | The client left while the model woke |
 | `SERVER_RESTARTING` | 503 | `server_error` | — | The server is stopping; carries `Retry-After: 10`; send again |
+| `SERVICE_UNAVAILABLE` | 503 | `server_error` | — | The request presented a key, but the server cannot read the key's record right now (for example, the control-plane database is changing leader), so it cannot check it; the key may be valid. Carries `Retry-After: 2`; send again. See [Authentication](#认证) |
 | `UPSTREAM_UNAVAILABLE` | 502 | `server_error` | — | The tunnel or connection to the engine failed (`params.detail`) |
 | `DATA_LANE_UNAVAILABLE` | 503 | `server_error` | — | The node's data lane disconnected and did not reconnect within 5 seconds; carries `Retry-After: 2`; retryable |
 | `INSTANCE_UNAVAILABLE` | 503 | `server_error` | — | The instance stopped or restarted under the request; carries `Retry-After: 2`; retryable |
@@ -312,6 +320,7 @@ The gateway does not emulate all OpenAI product APIs. For the exact capabilities
 | Status code | What to check |
 |---|---|
 | 401 `INVALID_API_KEY` | Check `Authorization: Bearer <key>` first. When no key is sent at all, confirm whether anonymous access is really wanted (see [Authentication](#认证)); `/v1` refuses every request without a key by default |
+| 403 `USER_DISABLED` | The key's account is disabled; ask an administrator to enable it under account management. Keep the key |
 | 404 `MODEL_NOT_FOUND` / `MODEL_ROUTE_NOT_EXPOSED` | Check the `model` name; for Playground, also check the contract |
 | 503 | Look up the `code` in [Errors](#错误): asleep, starting, node offline, or data lane reconnecting |
 | 502 `UPSTREAM_UNAVAILABLE` | Check tunnel and engine logs |
@@ -319,11 +328,11 @@ The gateway does not emulate all OpenAI product APIs. For the exact capabilities
 Streaming SSE and binary responses (such as WAV) are forwarded with their original content type without truncation.
 
 <!-- translation-source-sha256: 146ba1db59f6915d93d5c0497a63492d4efae6d2c61d64e6ba4f34e24120be14 # OpenAI-Compatible Gateway -->
-<!-- translation-source-sha256: 23afbdf6e1aaa11bba6e18766c8c87d5d70dfa4bca56f6e4f64a5226d7952cb9 ## Authentication -->
-<!-- translation-source-sha256: 389d4b5522a5bd3216a5041c7dac412010d158cc57bd4bb5ad5788145d664111 ## Supported Operations -->
+<!-- translation-source-sha256: 6b8ef64fe5976bc68fdc73bfc6bd26e7e4ae32d70a8dbedf9ab66a691ab31eb9 ## Authentication -->
+<!-- translation-source-sha256: b59a2230b66f0d92b0ed852698b861d987f0dc947a92f06be43e5b89863fc1c7 ## Supported Operations -->
 <!-- translation-source-sha256: 7bf01655b1c8196029d9b3ac65802f9f07b54314ee15dfcd83cb02319629c518 ## Replica Selection and Retries -->
 <!-- translation-source-sha256: 6acb770e47b044aaa2f5ae020be8de5399e18f1c1a2ca8766b6335625d6cff3b ## Batches (Files and Batches) -->
-<!-- translation-source-sha256: 475124ec8de50b9072b50ee962f92870520b5df325b80187af159d220745f2a7 ## Tokenization (tokenize) -->
+<!-- translation-source-sha256: b619448ad8fe85519dc34427635991a802d98aa0b481c30b3dbe531f0b3a0ad2 ## Tokenization (tokenize) -->
 <!-- translation-source-sha256: 6707b9b4bec6dd88b719c1d260bc22dba78d2352b88c2d96573d3dd3dea27d8b ## Request Priority -->
 <!-- translation-source-sha256: 26998c9ef1e302a2a4ddbd6f45429e1725c54581e43ba8378da32b4e5a24cfff ### Key Information -->
 <!-- translation-source-sha256: 6e97ae6f455ad45d0470eb7705c8eafdd48053c7e80c02db70da3b91a77f8373 ### Busy Rejection -->
@@ -334,6 +343,6 @@ Streaming SSE and binary responses (such as WAV) are forwarded with their origin
 <!-- translation-source-sha256: 9c37d4f05b6f03c9e6aff79e566c378a64251aaa8a9fdb9a0f2af24fb3a2745d ### Obtain Usage for Streaming Requests -->
 <!-- translation-source-sha256: b1aad95e9d7e77247af93d91aabebaafbbdcd7f28bfb207c6b8fec973a997271 ### Usage for Messages and Responses -->
 <!-- translation-source-sha256: 1e99cb203865e1dc47e85e652d668709bf98e039c55d60b02f03d99d54a77696 ### Source of Cache Hit Counts in PD Disaggregation Deployments -->
-<!-- translation-source-sha256: 91e2cd34ec29ed966358e42906ea32edcb8445a8acff7539df6b799cef27f86d ## Errors -->
+<!-- translation-source-sha256: 8599e4ec8ec12351fad7b72d308c5eb65734e928186996b7d2a1c903015b5138 ## Errors -->
 <!-- translation-source-sha256: 8ae89817b16c25868b3a33ebd10d60695c312cb82bf517b25aef2b73b85182c8 ## Playground -->
-<!-- translation-source-sha256: 9923f454eda93d5f4500f52ff744daba8ddd4870a4f1564e373d004af15c11b7 ## Differences and Troubleshooting -->
+<!-- translation-source-sha256: 426389e74226d77e3e03309ff7ed867e60f4d5fe2693af736bab00b6a6d88801 ## Differences and Troubleshooting -->

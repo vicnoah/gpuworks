@@ -46,7 +46,24 @@ type InferenceTemplate struct {
 	Source            string                    `json:"source"`
 	Unsupported       []InferenceUnsupported    `json:"unsupported,omitempty"`
 	Specs             []InferenceSpecDTO        `json:"specs"`
+	// MasterState says whether the model's own files are in place for the
+	// registered models its specs' weight sources offer, by the rule the
+	// deploy form's model choices show: TemplateMasterPresent,
+	// TemplateMasterAbsent or TemplateMasterUnregistered. Only the list sets
+	// it; the detail and the create answer leave it out.
+	MasterState string `json:"master_state,omitempty"`
 }
+
+// The values of InferenceTemplate.MasterState.
+const (
+	// TemplateMasterPresent: a registered model a spec's weight source offers
+	// has a ready copy on a node or in a shared storage.
+	TemplateMasterPresent = "present"
+	// TemplateMasterAbsent: such models are registered, none has a ready copy.
+	TemplateMasterAbsent = "absent"
+	// TemplateMasterUnregistered: no registered model serves any of them.
+	TemplateMasterUnregistered = "unregistered"
+)
 
 // InferencePDRoleShape is one role of a PD-only spec's layout: one
 // instance's TP and PP, the nodes it spans and the cards it takes on each,
@@ -83,6 +100,11 @@ type InferenceSpecDTO struct {
 	ShmBytes           int64          `json:"shm_bytes,omitempty"`         // the /dev/shm size the engine needs; omitted when the spec states none
 	MemlockUnlimited   bool           `json:"memlock_unlimited,omitempty"` // the engine needs unlimited locked memory; omitted when false
 	StartTimeoutSec    int            `json:"start_timeout_sec,omitempty"` // the instance start timeout the spec states; omitted when none
+	// CPULimitMillis and MemoryLimitBytes are the template layer of the
+	// container limits (ADR 0121): -1 no limit, a positive amount the limit;
+	// omitted when the spec states none and the site default applies.
+	CPULimitMillis   int64 `json:"cpu_limit_millis,omitempty"`
+	MemoryLimitBytes int64 `json:"memory_limit_bytes,omitempty"`
 	// DockerArgs are extra docker run options the spec's engine needs, applied
 	// before the deployment's own docker_args. Omitted when none.
 	DockerArgs     []string          `json:"docker_args,omitempty"`

@@ -11,12 +11,13 @@ const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@t
 const userEventModule = await import("@testing-library/user-event");
 const userEvent = userEventModule.default ?? userEventModule;
 const apiModule = await import("../src/api.ts");
+const { FeedbackHost, message: feedback } = await import("../src/ui-kit/feedback");
 const { APIError } = await import("../src/apiError.ts");
 const { ModelStorageFileDelete } = await import("../src/pages/models/ModelStorageFileDelete.tsx");
 
 const api = apiModule.api;
 const original = { deleteModelInStorage: api.deleteModelInStorage };
-afterEach(() => { cleanup(); Object.assign(api, original); });
+afterEach(() => { cleanup(); feedback.destroy(); Object.assign(api, original); });
 
 const fill = (template: string, values: Record<string, string | number>) => template.replace(/\{\{(\w+)\}\}/g, (_, key) => String(values[key]));
 const model = { id: 9, source: "modelscope", source_id: "Qwen/Qwen3-8B", name: "Qwen3-8B" };
@@ -25,7 +26,7 @@ function presence(over: Record<string, unknown> = {}) {
 }
 function renderDelete(p = presence(), onDone = () => {}) {
   const row = p as unknown as Record<string, any>;
-  return render(<I18nextProvider i18n={i18n}><ModelStorageFileDelete modelId={model.id} storageId={row.storage_id} storageName={row.storage_name} storageType={row.storage_type} writable={row.writable} cachedNodes={row.cached_nodes} onDone={onDone} /></I18nextProvider>);
+  return render(<I18nextProvider i18n={i18n}><FeedbackHost /><ModelStorageFileDelete modelId={model.id} storageId={row.storage_id} storageName={row.storage_name} storageType={row.storage_type} writable={row.writable} cachedNodes={row.cached_nodes} onDone={onDone} /></I18nextProvider>);
 }
 const sharedByOthers = () => new APIError("STORAGE_SHARED_BY_OTHER_CONTROL_PLANES", {
   storage: "archive",
@@ -38,7 +39,7 @@ test("the confirmation states what an nfs delete reaches and what an nfs_cache d
   const view = renderDelete();
   fireEvent.click(screen.getByRole("button", { name: models.action.deleteModelFiles }));
   assert.ok(within(await dialog()).getByText(fill(models.storageDelete.impactNfs, { storage: "archive" })));
-  assert.equal(within(await dialog()).queryByRole("checkbox"), null, "no force option until the server asks for it");
+  assert.ok(within(await dialog()).queryByRole("checkbox") === null, "no force option until the server asks for it");
   view.unmount();
 
   renderDelete(presence({ storage_name: "team-cache", storage_type: "nfs_cache", cached_nodes: 3 }));
@@ -54,7 +55,7 @@ test("a read-only storage offers no delete: the button is disabled and nothing i
   assert.equal(button.disabled, true);
   fireEvent.click(button);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(screen.queryByRole("dialog"), null);
+  assert.ok(screen.queryByRole("dialog") === null, "dialog is closed");
   assert.deepEqual(calls, []);
 });
 
@@ -68,6 +69,17 @@ test("a plain delete calls the API without force, then confirms and refreshes", 
   await waitFor(() => assert.equal(done, 1));
   assert.deepEqual(calls, [[9, 3, false]]);
   assert.ok(await screen.findByText(fill(models.storageDelete.deleted, { storage: "archive" })));
+});
+
+test("removing a shared registration warns when the directory was kept", async () => {
+  api.deleteModelInStorage = async () => ({ deleted: "Qwen/Qwen3-8B", size_bytes: 1, files_kept: true });
+  let done = 0;
+  renderDelete(presence(), () => { done++; });
+  fireEvent.click(screen.getByRole("button", { name: models.action.deleteModelFiles }));
+  fireEvent.click(within(await dialog()).getByRole("button", { name: models.storageDelete.confirm }));
+  const notice = await screen.findByText(models.files.filesKept);
+  assert.ok(notice.closest('[role="status"]')?.querySelector('[aria-label="warning"]') != null, "warning toast");
+  assert.equal(done, 1);
 });
 
 test("when other gpuworks use the storage the dialog lists them and force must be ticked before the retry", async () => {
@@ -113,7 +125,7 @@ test("any other error stays in the dialog as an alert and nothing is refreshed",
   const alert = await within(await dialog()).findByRole("alert");
   assert.ok(alert.textContent?.includes(common.apiError.MODEL_IN_USE));
   assert.equal(done, 0);
-  assert.equal(within(await dialog()).queryByRole("checkbox"), null, "an in-use refusal cannot be forced");
+  assert.ok(within(await dialog()).queryByRole("checkbox") === null, "an in-use refusal cannot be forced");
 });
 
 test("cancelling closes the dialog without deleting and a reopened dialog starts clean", async () => {
@@ -126,6 +138,6 @@ test("cancelling closes the dialog without deleting and a reopened dialog starts
   fireEvent.click(within(await dialog()).getByRole("button", { name: models.action.cancel }));
   fireEvent.click(screen.getByRole("button", { name: models.action.deleteModelFiles }));
   assert.ok(await within(await dialog()).findByRole("button", { name: new RegExp(`${models.storageDelete.confirm}$`) }), "back to the plain confirmation");
-  assert.equal(screen.queryByText(models.storageDelete.sharedTitle), null, "the warning of the earlier attempt is gone");
+  assert.ok(screen.queryByText(models.storageDelete.sharedTitle) === null, "the warning of the earlier attempt is gone");
   assert.equal(calls, 1);
 });

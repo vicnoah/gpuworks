@@ -3,7 +3,6 @@ package deploy
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -106,21 +105,21 @@ func TestEnumValuesAreMatchedCaseInsensitivelyAndCanonicalized(t *testing.T) {
 		t.Fatalf("a canonicalized enum must validate: %v", err)
 	}
 
-	// A spelling that is not an option in any case stays a passthrough token,
-	// and as a form field it is rejected rather than silently accepted.
+	// A spelling that is not an option in any case is not refused: the list
+	// is a suggestion list, so the name reaches the engine as written.
 	unknown, residual, err := ReverseArgs(EngineSGLang, []string{"--speculative-algorithm", "eagle9"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(unknown) != 0 || !reflect.DeepEqual(residual, []string{"--speculative-algorithm", "eagle9"}) {
+	if unknown["speculative_algorithm"] != "eagle9" || len(residual) != 0 {
 		t.Fatalf("params=%v residual=%v", unknown, residual)
 	}
-	bad, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: map[string]any{"speculative_algorithm": "eagle9"}})
+	passed, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: map[string]any{"speculative_algorithm": "eagle9"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateLaunchConfigForEngine(EngineSGLang, bad.Quick); err == nil {
-		t.Fatal("eagle9 is not an option and must not validate")
+	if err := ValidateLaunchConfigForEngine(EngineSGLang, passed.Quick); err != nil || passed.Quick.SpeculativeAlgorithm != "eagle9" {
+		t.Fatalf("eagle9 passes as written: algorithm=%q err=%v", passed.Quick.SpeculativeAlgorithm, err)
 	}
 }
 

@@ -237,10 +237,11 @@ func (n *NodeRuntime) cardsBusy() map[string]bool {
 // runtimeCheckPassedSince reports whether the runtime check passed on the
 // card after t.
 func (n *NodeRuntime) runtimeCheckPassedSince(ident string, t time.Time) bool {
-	if n.cardSmoke == nil {
+	smoke := n.cardSmoke.Load()
+	if smoke == nil {
 		return false
 	}
-	outcome, ok := n.cardSmoke.Outcomes()[ident]
+	outcome, ok := smoke.runner.Outcomes()[ident]
 	return ok && outcome.OK && outcome.At.After(t)
 }
 

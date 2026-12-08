@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // firstTunnelFailsHub refuses the first tunnel the gateway opens and dials
@@ -50,7 +51,7 @@ func TestGatewayRetriesBetweenHostReplicasThatAnswerUnderDifferentNames(t *testi
 	engine := &hostEngine{names: []string{hostModelPath, otherPath}}
 	upstream := httptest.NewServer(engine)
 	t.Cleanup(upstream.Close)
-	st, err := store.Open("file:proxy_host_engine_retry?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_host_engine_retry"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestGatewayRetriesBetweenHostReplicasThatAnswerUnderDifferentNames(t *testi
 		setRuntimeDriver(t, st, node.ID, proto.RuntimeDriverHost)
 		nodes = append(nodes, node)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "qwen", Engine: "vllm", State: "active", Replicas: 2})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "qwen", Engine: "vllm", State: "active", Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

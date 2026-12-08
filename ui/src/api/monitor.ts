@@ -122,6 +122,9 @@ export interface MonitorDeploymentSummary {
   engine: string;
   placement: MonitorPlacement;
   replicas: MonitorReplicaCount;
+  // no_ready_replica: the server's verdict that the deployment should be
+  // serving (replicas desired, not asleep or stopped) and none is ready.
+  no_ready_replica: boolean;
 }
 
 export interface MonitorAlignment {

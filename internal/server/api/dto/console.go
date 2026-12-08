@@ -3,7 +3,7 @@ package dto
 // ConsoleManifest is GET /api/v1/console/manifest: what the console shell
 // shows beyond its own pages. Every value is decided by the server; the
 // console renders it and computes nothing. A server that adds nothing answers
-// its edition and three empty arrays.
+// its edition, three empty arrays and the viewer's actions.
 type ConsoleManifest struct {
 	// Edition names the server build for display only.
 	Edition  string            `json:"edition"`
@@ -13,12 +13,19 @@ type ConsoleManifest struct {
 	// Platform is the limit on the whole server; absent while nothing is
 	// limited.
 	Platform *ConsolePlatform `json:"platform,omitempty"`
+	// Actions are the core actions ("deployments.create", ...) the viewer
+	// may take now, in the vocabulary's order: its role ceiling less the
+	// action restrictions extensions pushed (ADR 0101 decision 11). The
+	// console hides what is not listed and decides nothing itself.
+	Actions []string `json:"actions"`
 }
 
 // ConsolePlatform is a limit on the whole server.
 type ConsolePlatform struct {
-	// Access is read_only (pages show, changes are refused) or locked
-	// (pages show, changes and inference are refused).
+	// Access is growth_refused (pages and features work; new nodes,
+	// deployments and scale-ups, and starts and restarts that place
+	// instances anew, are refused), read_only (pages show, changes are
+	// refused) or locked (pages show, changes and inference are refused).
 	Access string `json:"access"`
 	// Link is the console page where an administrator lifts the limit
 	// (absent for anyone else), and

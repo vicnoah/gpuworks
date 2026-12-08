@@ -13,11 +13,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func gpuCandidatesFixture(t *testing.T, state, phase, policy string) (*store.Store, Input, *store.Deployment) {
 	t.Helper()
-	st, err := store.Open("file:choices_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "choices_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func gpuCandidatesFixture(t *testing.T, state, phase, policy string) (*store.Sto
 		t.Fatal(violation)
 	}
 	dep.SetPolicy(p)
-	dep, err = st.CreateDeployment(dep)
+	dep, err = createDeployment(st, dep)
 	if err != nil {
 		t.Fatal(err)
 	}

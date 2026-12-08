@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -107,13 +108,74 @@ func TestProfileClient(t *testing.T) {
 	if acme.Edition != "acme" || !reflect.DeepEqual(acme.Sources, []string{"https://acme.example"}) || !acme.Published || acme.HTTP != nil {
 		t.Fatalf("acme profile client = %+v", acme)
 	}
-	// An edition without sources of its own reads the built-in sources, where
-	// its edition is never published: every index there is refused.
-	bare := Profile{Edition: "acme"}.Client(nil)
-	if !reflect.DeepEqual(bare.Sources, DefaultSources) || bare.Edition != "acme" {
-		t.Fatalf("bare profile client = %+v", bare)
+	// The built-in sources come from the profile, never from an edition
+	// name (ADR 0070): only the zero profile reads as Community(), which
+	// lists them. Any other profile without Sources has no channel, even
+	// one that names the community edition.
+	community := Community().Client(nil)
+	if !reflect.DeepEqual(community.Sources, DefaultSources) || !community.HasChannel() || !community.Published {
+		t.Fatalf("Community() client = %+v", community)
+	}
+	for _, p := range []Profile{{Edition: EditionCommunity}, {Keys: testKeys()}, {Edition: "acme"}} {
+		if c := p.Client(nil); c.HasChannel() || len(c.Sources) != 0 || c.Published {
+			t.Fatalf("profile %+v without sources: client = %+v, want no channel", p, c)
+		}
+	}
+	if !zero.HasChannel() || !acme.HasChannel() || !(&Client{}).HasChannel() {
+		t.Fatal("a profile with sources, or the zero client, has no channel")
 	}
 }
+
+// An edition that publishes no online channel asks nobody: not the built-in
+// sources, where its indexes are never published, and so it never tells them
+// about the installation either. Every read fails with ErrNoChannel.
+func TestProfileClientOfAnEditionWithoutSourcesHasNoChannel(t *testing.T) {
+	community := newObjectStore(t)
+	publish(t, testIndex("release"), community)
+	publishNotices(t, Notices{Schema: NoticesSchema, PublishedAt: noticeNow, Notices: []Notice{testNotice("community-only")}}, community)
+	useDefaultSources(t, community)
+
+	client := Profile{Edition: "acme", Keys: testKeys()}.Client(nil)
+	if client.HasChannel() || client.Edition != "acme" || len(client.Sources) != 0 || client.Published {
+		t.Fatalf("client = %+v, want no channel", client)
+	}
+	ctx := context.Background()
+	if _, err := client.FetchIndexReporting(ctx, "release", sampleReport()); !errors.Is(err, ErrNoChannel) {
+		t.Fatalf("FetchIndexReporting err = %v, want ErrNoChannel", err)
+	}
+	if _, err := client.FetchIndex(ctx, "release"); !errors.Is(err, ErrNoChannel) {
+		t.Fatalf("FetchIndex err = %v, want ErrNoChannel", err)
+	}
+	if _, err := client.ProbeIndex(ctx, "release"); !errors.Is(err, ErrNoChannel) {
+		t.Fatalf("ProbeIndex err = %v, want ErrNoChannel", err)
+	}
+	if _, err := client.FetchNotices(ctx); !errors.Is(err, ErrNoChannel) {
+		t.Fatalf("FetchNotices err = %v, want ErrNoChannel", err)
+	}
+	var cache CheckCache
+	if _, err, _ := cache.Probe(ctx, client, "release", true, sampleReportFunc); !errors.Is(err, ErrNoChannel) {
+		t.Fatalf("CheckCache.Probe err = %v, want ErrNoChannel", err)
+	}
+	if reqs := community.requestLog(); len(reqs) != 0 {
+		t.Fatalf("an edition without a channel asked the built-in sources: %q", reqs)
+	}
+
+	// A mirror the operator names (gpuworks upgrade --source) is a channel:
+	// it carries the edition's tree and is read with its edition and keys.
+	mirror := newObjectStore(t)
+	publish(t, editionIndex("release", "acme"), mirror)
+	client.Sources, client.NoChannel = []string{mirror.URL()}, false
+	client.IndexTimeout = 2 * time.Second
+	fetched, err := client.FetchIndexReporting(ctx, "release", sampleReport())
+	if err != nil || fetched.Index.Edition != "acme" {
+		t.Fatalf("mirror fetch = %+v, %v", fetched, err)
+	}
+	if q := mirror.queryLog(); len(q) != 1 || q[0] != "" {
+		t.Fatalf("the mirror was told about the installation: %q", q)
+	}
+}
+
+func sampleReportFunc() url.Values { return sampleReport() }
 
 // A community index on an edition's profile is refused even though it is
 // signed by a key the profile trusts.

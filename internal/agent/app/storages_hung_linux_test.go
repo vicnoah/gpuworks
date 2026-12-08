@@ -134,12 +134,12 @@ func TestCallsIntoAHungShareStartNothingNew(t *testing.T) {
 	hb := proto.StorageHeartbeat{ControlPlaneID: "cp-a", ControlPlaneName: "team-a", Version: "v1", IntervalSeconds: 60}
 	begin := time.Now()
 	for i := 0; i < 30; i++ {
-		r.writeHeartbeat(2, shared, hb)
-		if _, err := r.rpcStorageScan(context.Background(), mustRaw(t, proto.StorageScanParams{StorageID: 2})); !errors.Is(err, storagemount.ErrUnresponsive) {
+		r.storageWork().writeHeartbeat(2, shared, hb)
+		if _, err := r.OnRPC(context.Background(), proto.RPCStorageScan, mustRaw(t, proto.StorageScanParams{StorageID: 2})); !errors.Is(err, storagemount.ErrUnresponsive) {
 			t.Fatalf("scan of a hung share = %v", err)
 		}
 		peers := mustRaw(t, proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", FreshSeconds: 300})
-		if _, err := r.rpcStoragePeers(peers); !errors.Is(err, storagemount.ErrUnresponsive) {
+		if _, err := r.OnRPC(context.Background(), proto.RPCStoragePeers, peers); !errors.Is(err, storagemount.ErrUnresponsive) {
 			t.Fatalf("peers of a hung share = %v", err)
 		}
 		if err := r.checkDownloadSpace(2, target, 1); err == nil || !strings.Contains(err.Error(), "did not answer") {
@@ -159,7 +159,7 @@ func TestCallsIntoAHungShareStartNothingNew(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		r.writeHeartbeat(2, shared, hb)
+		r.storageWork().writeHeartbeat(2, shared, hb)
 		if _, err := os.Stat(filepath.Join(shared, storagemount.MetaDirName, storagemount.ControlPlanesDirName, "cp-a.json")); err == nil {
 			break
 		}

@@ -28,7 +28,7 @@ func TestCtrlSendBoundsBlockedPeerAndClosesOnlyItsSession(t *testing.T) {
 	stalled.NodeUUID = "reconnected-node"
 	other.NodeUUID = stalled.NodeUUID
 	h.sessions[other.NodeUUID] = other
-	t.Cleanup(func() { _ = otherRight.Close(); other.Close() })
+	t.Cleanup(func() { _ = otherRight.Close(); other.End(endRevoked) })
 	done := make(chan error, 1)
 	go func() { done <- stalled.send(proto.TStateUpdate, 0, proto.StateUpdate{}) }()
 	select {
@@ -67,7 +67,7 @@ func TestNetworkRequestWaitsForInitialReplayAndReadsLatestSetting(t *testing.T) 
 		return err
 	}}
 	h.sessions[uuid] = s
-	t.Cleanup(s.markClosed)
+	t.Cleanup(func() { s.End(retireSessionClosed) })
 	setProxies(t, h.store, everyNode("http://first.invalid", ""))
 	for range 20 {
 		requester.RequestNetworkSync(uuid)

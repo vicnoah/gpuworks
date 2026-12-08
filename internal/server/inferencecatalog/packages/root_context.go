@@ -40,7 +40,7 @@ func PutRootContextWithProgress(ctx context.Context, root *os.Root, fsys fs.FS, 
 	if digest, err = inferencecatalog.PackageDigest(source); err != nil {
 		return
 	}
-	if _, statErr := root.Lstat(digest); statErr == nil {
+	if _, statErr := lstatPackageEntry(root, digest); statErr == nil {
 		var child *os.Root
 		var info fs.FileInfo
 		child, info, err = openPlainPackageRoot(root, digest)

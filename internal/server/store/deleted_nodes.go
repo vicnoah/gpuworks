@@ -10,6 +10,8 @@ import (
 // DeletedNode remembers a deleted node's display name for the statistics and
 // metric samples it leaves behind, which name nodes only by UUID; written in
 // the transaction that deletes the node.
+//
+// Ownership: platform.
 type DeletedNode struct {
 	UUID      string    `gorm:"primaryKey;size:64"`
 	Name      string    `gorm:"size:255"`

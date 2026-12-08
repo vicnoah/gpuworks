@@ -21,6 +21,9 @@ func (nvidiaLogicalBackend) SkipsBehaviorProbe() bool { return true }
 // allocation check and memory query; the agent rewrites it there.
 func (nvidiaLogicalBackend) LiveMemoryLimit() bool { return true }
 
+// HAMi-core returns the slice limit as total memory from cudaMemGetInfo.
+func (nvidiaLogicalBackend) ReportsSliceCapacity() bool { return true }
+
 // HAMi-core's shared cache carries each process's memory and SM utilization.
 func (nvidiaLogicalBackend) SliceUsage(int) (memory, compute bool) { return true, true }
 
@@ -43,6 +46,7 @@ var nvidiaVendor = vendorSpec{
 	pciID:          0x10de,
 	pci:            &pciVendor{classes: []uint32{pciClassVGA, pciClass3D}, drivers: []string{"nvidia"}},
 	arch:           nvidiaArch,
+	cardSpecs:      nvidiaCardSpecs,
 
 	runtimes:    []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
 	supports:    Features,

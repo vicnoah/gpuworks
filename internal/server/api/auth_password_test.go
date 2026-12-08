@@ -139,7 +139,7 @@ func TestChangePasswordAcceptsUsernameAndPreservesOtherAccountsSessions(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.User{Username: "zhangsan", PasswordHash: hash, Role: "user"}).Error; err != nil {
+	if err := st.DB().Create(&store.User{TenantID: store.DefaultTenantID, Username: "zhangsan", PasswordHash: hash, Role: "user"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]string{"username": "zhangsan", "password": testPassword})

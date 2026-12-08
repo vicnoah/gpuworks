@@ -5,10 +5,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestApplyImageNodeStatusFillsInstanceImageDigestSnapshot(t *testing.T) {
-	st, err := Open("file:store_image_digest_snapshot?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_digest_snapshot"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,12 +24,12 @@ func TestApplyImageNodeStatusFillsInstanceImageDigestSnapshot(t *testing.T) {
 	if _, err := st.UpsertImageNode(&ImageNode{ImageID: image.ID, NodeID: node.ID, State: ImageStatePulling}); err != nil {
 		t.Fatal(err)
 	}
-	instance, err := st.CreateInstance(&Instance{UUID: "rolling-instance", NodeID: node.ID, Image: image.ImageRef, State: proto.InstPending})
+	instance, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "rolling-instance", NodeID: node.ID, Image: image.ImageRef, State: proto.InstPending})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A failed attempt never ran the image that arrives later.
-	failed, err := st.CreateInstance(&Instance{UUID: "failed-attempt", NodeID: node.ID, Image: image.ImageRef, State: proto.InstFailed})
+	failed, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "failed-attempt", NodeID: node.ID, Image: image.ImageRef, State: proto.InstFailed})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,11 +32,11 @@ func smokeNode(t *testing.T, cards []proto.GPUInfo, fail map[string]error) *Node
 	check := hostCheck(t, "nvidia")
 	answering := check
 	answering.Try = func(_ context.Context, visible string) error { return fail[visible] }
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(answering),
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	return n
 }
 
@@ -81,12 +81,12 @@ func TestACardNeverCheckedKeepsItsVerdict(t *testing.T) {
 	n2 := newNodeRuntime(slog.New(slog.DiscardHandler), nil, t.TempDir(), "none",
 		&gpu.FixedProber{VendorName: "nvidia", GPUs: cardsOfOneHealthyNode()}, nil)
 	check := hostCheck(t, "nvidia")
-	n2.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n2.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards:       func(ctx context.Context) []cardsmoke.Card { return n2.smokeCards(ctx, check) },
 		Try:         func(context.Context, cardsmoke.Card) error { return nil },
 		Unavailable: func() string { return "python3 is not installed" },
-	})
-	n2.cardSmoke.RunOnce(context.Background())
+	})})
+	n2.cardSmoke.Load().runner.RunOnce(context.Background())
 	cards = cardsOfOneHealthyNode()
 	n2.CardHealthFindings(context.Background(), cards, true)
 	for _, card := range cards {
@@ -145,7 +145,7 @@ func TestASyntheticProberIsNeverChecked(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	n.startCardSmoke(ctx)
-	if n.cardSmoke != nil {
+	if n.cardSmoke.Load() != nil {
 		t.Fatal("a synthetic prober started a real runtime check")
 	}
 }
@@ -161,22 +161,22 @@ func TestACardServingAnInstanceIsNotChecked(t *testing.T) {
 
 	var asked []string
 	check := hostCheck(t, "nvidia")
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try: func(_ context.Context, card cardsmoke.Card) error {
 			asked = append(asked, card.Visible)
 			return nil
 		},
 		Busy: func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	if len(asked) != 1 || asked[0] != "GPU-3f" {
 		t.Fatalf("checked %v, want only the idle card", asked)
 	}
 
 	n.heldCards = func() engine.HeldCards { return engine.HeldCards{} }
 	asked = nil
-	n.cardSmoke.RunOnce(context.Background())
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	if len(asked) != 2 {
 		t.Fatalf("checked %v, want both cards once nothing of ours runs", asked)
 	}
@@ -214,7 +214,7 @@ func TestCardSmokeNeverStartsForSyntheticHardware(t *testing.T) {
 			&gpu.FixedProber{VendorName: tc.vendor, GPUs: cardsOfOneHealthyNode()}, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		n.startCardSmoke(ctx)
-		started := n.cardSmoke != nil
+		started := n.cardSmoke.Load() != nil
 		cancel()
 		if started != tc.want {
 			t.Errorf("%s: started = %v, want %v (%s)", tc.vendor, started, tc.want, tc.why)
@@ -235,11 +235,11 @@ func TestAscendHostRuntimeFailureDoesNotBlameTheFirstDie(t *testing.T) {
 		attempted = append(attempted, visible)
 		return &gpu.HostRuntimeUnavailableError{Reason: "the Ascend ACL runtime could not be used on this host: aclInit=100039"}
 	}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	reported := append([]proto.GPUInfo(nil), cards...)
 	n.CardHealthFindings(context.Background(), reported, true)
 
@@ -251,10 +251,10 @@ func TestAscendHostRuntimeFailureDoesNotBlameTheFirstDie(t *testing.T) {
 			t.Fatalf("card = %+v, want every die left to the vendor tool's verdict", card)
 		}
 	}
-	if got := n.cardSmoke.Skipped(); !strings.Contains(got, "aclInit=100039") {
+	if got := n.cardSmoke.Load().runner.Skipped(); !strings.Contains(got, "aclInit=100039") {
 		t.Fatalf("skipped = %q, want the reason no die could be checked", got)
 	}
-	if outcomes := n.cardSmoke.Outcomes(); len(outcomes) != 0 {
+	if outcomes := n.cardSmoke.Load().runner.Outcomes(); len(outcomes) != 0 {
 		t.Fatalf("outcomes = %+v, want nothing recorded against a die", outcomes)
 	}
 }
@@ -284,29 +284,28 @@ func TestAFailedInstanceMakesItsCardsAnswer(t *testing.T) {
 		}
 		return nil
 	}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:      cardSmokeAttempt(answering),
 		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
 		Interval: time.Hour,
-	})
-	n.cardSmokeCtx = context.Background()
+	}), ctx: context.Background()})
 
 	// The schedule leaves the held card alone, so nothing is known about it.
-	n.cardSmoke.RunOnce(context.Background())
-	if _, asked := n.cardSmoke.Outcomes()[bad]; asked {
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
+	if _, asked := n.cardSmoke.Load().runner.Outcomes()[bad]; asked {
 		t.Fatal("a round asked a card an instance holds")
 	}
 
 	n.reportInstance(proto.InstanceStatus{UUID: "inst-1", State: proto.InstFailed, Message: "container exited (code 1)"})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		outcome, ok := n.cardSmoke.Outcomes()[bad]
+		outcome, ok := n.cardSmoke.Load().runner.Outcomes()[bad]
 		if ok && !outcome.OK {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the card the instance failed on was never asked: %+v", n.cardSmoke.Outcomes())
+			t.Fatalf("the card the instance failed on was never asked: %+v", n.cardSmoke.Load().runner.Outcomes())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

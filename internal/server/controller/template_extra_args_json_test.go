@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // TestTemplateExtraArgsTextKeepsQuotedJSONValues pins the deploy-form contract
@@ -20,7 +21,7 @@ import (
 // vLLM rejected the launch with "cannot be converted to json.loads".
 func TestTemplateExtraArgsTextKeepsQuotedJSONValues(t *testing.T) {
 	fixtureName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_extra_args_json_"+fixtureName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_extra_args_json_"+fixtureName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestTemplateExtraArgsTextKeepsQuotedJSONValues(t *testing.T) {
 // an empty extra-args box must not erase the snapshot's template arguments.
 func TestTemplateExtraArgsEmptyTextLeavesTemplateLayerIntact(t *testing.T) {
 	fixtureName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_extra_args_empty_"+fixtureName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_extra_args_empty_"+fixtureName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

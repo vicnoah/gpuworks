@@ -37,12 +37,12 @@ func sharingRow(t *testing.T, body string, id uint) (map[string]any, bool) {
 // removal kept, its name in the deleted deployments.
 func (r *timelineRig) addGoneDeployment(name string, gone time.Duration, yieldsTo []time.Duration, to uint) uint {
 	r.t.Helper()
-	dep, err := r.st.CreateDeployment(presetDeployment(&store.Deployment{ModelID: 1, NodeID: r.node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, yieldpolicy.Anytime))
+	dep, err := createDeployment(r.st, presetDeployment(&store.Deployment{ModelID: 1, NodeID: r.node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, yieldpolicy.Anytime))
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	uuid := "inst-" + name
-	if err := r.st.DB().Create(&store.Instance{UUID: uuid, DeploymentID: dep.ID, NodeID: r.node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: r.t0}).Error; err != nil {
+	if err := r.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: uuid, DeploymentID: dep.ID, NodeID: r.node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: r.t0}).Error; err != nil {
 		r.t.Fatal(err)
 	}
 	r.event(uuid, dep.ID, "state", "INSTANCE_CREATED", 0, `{"state":"pending"}`)
@@ -74,7 +74,7 @@ func TestSharingStatsCountADeletedDeploymentsYields(t *testing.T) {
 	gone := r.addGoneDeployment("old-batch", 2*time.Hour, []time.Duration{30 * time.Minute, time.Hour}, r.shared.ID)
 	quiet := r.addGoneDeployment("quiet", time.Hour, nil, 0)
 	// One yield by a deployment that still exists, to compare with.
-	r.st.AddDeploymentEventCode(r.plain.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": r.shared.ID, "instances": []string{"inst-plain"}})
+	r.st.AddDeploymentEventCode(r.plain.TenantID, r.plain.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": r.shared.ID, "instances": []string{"inst-plain"}})
 
 	views := map[string]string{"fleet": "?sharing=1&hours=6", "node": "?node=" + r.node.UUID + "&hours=6"}
 	rows := map[string][2]map[string]any{}

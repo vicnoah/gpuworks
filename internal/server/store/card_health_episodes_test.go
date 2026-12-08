@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -25,14 +26,14 @@ func TestCardHealthEpisodesRoundTrip(t *testing.T) {
 	older := episodeOn(node.ID, "uuid:GPU-1", "runtime", base, &ended)
 	open := episodeOn(node.ID, "uuid:GPU-2", "pcie_link", base.Add(-time.Hour), nil)
 	newest := episodeOn(node.ID, "uuid:GPU-1", "vendor_health", base.Add(2*time.Hour), &ended)
-	if err := s.SaveCardHealthEpisodes([]*CardHealthEpisode{older, open, newest}); err != nil {
+	if err := s.SaveCardHealthEpisodes(context.Background(), []*CardHealthEpisode{older, open, newest}); err != nil {
 		t.Fatal(err)
 	}
 	if older.ID == 0 || open.ID == 0 || newest.ID == 0 {
 		t.Fatalf("ids not assigned: %d %d %d", older.ID, open.ID, newest.ID)
 	}
 	open.Count, open.Flapping, open.LatestEvidence = 42, true, "PCIe Link 0000:3f:00.0=x8 of x16"
-	if err := s.SaveCardHealthEpisodes([]*CardHealthEpisode{open}); err != nil {
+	if err := s.SaveCardHealthEpisodes(context.Background(), []*CardHealthEpisode{open}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -77,7 +78,7 @@ func TestDeleteCardHealthEpisodesEndedBefore(t *testing.T) {
 		rows = append(rows, episodeOn(node.ID, fmt.Sprintf("uuid:GPU-%d", i), "runtime", old, &end))
 	}
 	rows = append(rows, episodeOn(node.ID, "uuid:GPU-open", "runtime", old, nil))
-	if err := s.SaveCardHealthEpisodes(rows); err != nil {
+	if err := s.SaveCardHealthEpisodes(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
 	cutoff := old.Add(30 * 24 * time.Hour)
@@ -101,7 +102,7 @@ func TestADeletedNodesEpisodesGoWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := episodeOn(node.ID, "uuid:GPU-1", "runtime", time.Now().UTC(), nil)
-	if err := s.SaveCardHealthEpisodes([]*CardHealthEpisode{ep}); err != nil {
+	if err := s.SaveCardHealthEpisodes(context.Background(), []*CardHealthEpisode{ep}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteNode("n-gone"); err != nil {
@@ -109,7 +110,7 @@ func TestADeletedNodesEpisodesGoWithIt(t *testing.T) {
 	}
 	ep.Count = 9
 	late := episodeOn(node.ID, "uuid:GPU-2", "runtime", time.Now().UTC(), nil)
-	if err := s.SaveCardHealthEpisodes([]*CardHealthEpisode{ep, late}); err != nil {
+	if err := s.SaveCardHealthEpisodes(context.Background(), []*CardHealthEpisode{ep, late}); err != nil {
 		t.Fatal(err)
 	}
 	var n int64

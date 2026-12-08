@@ -85,7 +85,7 @@ func (a *apiHandlers) inspectRuntimeImage(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (a *apiHandlers) registerRuntimeImage(w http.ResponseWriter, r *http.Request, selection selectedNodeImage, inputs []imageInput) {
+func (a *apiHandlers) registerRuntimeImage(w http.ResponseWriter, r *http.Request, selection selectedNodeImage, inputs []imageInput, ignoredKeys []string) {
 	if len(inputs) != 1 || inputs[0].Source != "custom" || inputs[0].ImageRef != selection.Ref || selection.NodeUUID == "" || selection.Identity == "" {
 		writeProductError(w, http.StatusBadRequest, proto.ErrorLocalImageChanged, "select one tagged custom image on a node", nil)
 		return
@@ -143,7 +143,7 @@ func (a *apiHandlers) registerRuntimeImage(w http.ResponseWriter, r *http.Reques
 		writeLocalRegistrationError(w, in.ImageRef, store.ErrLocalImageCatalogConflict)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.NewList([]dto.ImageSeries{result}))
+	writeJSON(w, http.StatusOK, dto.NewImageImportResult([]dto.ImageSeries{result}, ignoredKeys))
 }
 
 func writeLocalRegistrationError(w http.ResponseWriter, ref string, err error) {

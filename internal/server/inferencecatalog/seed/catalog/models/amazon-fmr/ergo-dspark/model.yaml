@@ -1,0 +1,6 @@
+model_id: amazon-fmr/ergo-dspark
+source: upstream
+display_title: Ergo-dspark
+release_date: '2026-12-01'
+specs: []
+input_modalities: [text]

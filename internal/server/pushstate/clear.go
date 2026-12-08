@@ -19,16 +19,22 @@ func NotARestriction(owner, kind string) *messages.ProductError {
 
 func restrictKindList() string {
 	var out string
-	for _, k := range extapi.TableKinds() {
-		if extapi.ClassOf(k) != extapi.Restrict {
+	for _, k := range kindList {
+		if k.class != extapi.Restrict {
 			continue
 		}
 		if out != "" {
 			out += ", "
 		}
-		out += k
+		out += k.name
 	}
 	return out
+}
+
+// restricts reports whether kind is a restriction this build defines.
+func restricts(kind string) bool {
+	k := kindNamed(kind)
+	return k != nil && k.class == extapi.Restrict
 }
 
 // ClearTable removes owner's table of kind, a restriction, and every
@@ -41,20 +47,33 @@ func restrictKindList() string {
 // twice is harmless. A grant kind is refused with NotARestriction; a
 // persistence failure is returned as it is and changes nothing.
 func (s *State) ClearTable(ctx context.Context, owner, kind string) error {
-	if extapi.ClassOf(kind) != extapi.Restrict {
+	if !restricts(kind) {
 		return NotARestriction(owner, kind)
 	}
-	k := ownerKind{owner, kind}
-	return s.enqueue(ctx, &op{
-		clear: &pstate.OwnerKind{Owner: owner, Kind: kind},
-		build: func(*pstate.Batch) error { return nil },
-		after: func(_ pstate.Result, err error) {
-			if err != nil {
-				return
-			}
-			delete(s.parts, k)
-			for id, o := range s.overrides {
-				if o.Owner == owner && o.Kind == kind {
+	return s.clearOp(ctx, owner, kind)
+}
+
+// clearOp removes owner's tables of kinds and their overrides in one
+// commit.
+func (s *State) clearOp(ctx context.Context, owner string, kinds ...string) error {
+	return s.enqueue(ctx, s.clearingOp(owner, kinds))
+}
+
+// clearingOp is the op that removes owner's tables of kinds and their
+// overrides.
+func (s *State) clearingOp(owner string, kinds []string) *op {
+	o := &op{build: func(*pstate.Batch) error { return nil }}
+	for _, kind := range kinds {
+		o.clear = append(o.clear, pstate.OwnerKind{Owner: owner, Kind: kind})
+	}
+	o.after = func(_ pstate.Result, err error) {
+		if err != nil {
+			return
+		}
+		for _, kind := range kinds {
+			delete(s.parts, ownerKind{owner, kind})
+			for id, ov := range s.overrides {
+				if ov.Owner == owner && ov.Kind == kind {
 					delete(s.overrides, id)
 				}
 			}
@@ -63,6 +82,7 @@ func (s *State) ClearTable(ctx context.Context, owner, kind string) error {
 					delete(s.superseded, id)
 				}
 			}
-		},
-	})
+		}
+	}
+	return o
 }

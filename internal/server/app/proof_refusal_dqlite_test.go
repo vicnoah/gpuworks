@@ -81,9 +81,9 @@ func (m *refusalMember) mustProve(t *testing.T, ctx context.Context, what string
 // closes at the proof that gets the database's refusal, not when the proof
 // it holds runs out. Three real voters; the refusal is the real grant's.
 func TestNativeRevokedMemberClosesAtItsNextProof(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	member := f.refusalMember(t, 1, time.Now, nil)
 	member.mustProve(t, ctx, "initial proof")
 
@@ -163,9 +163,9 @@ func TestNativeRevokedMemberClosesAtItsNextProof(t *testing.T) {
 // two grants, the database refuses that member's key: the refusal names it,
 // and the proving member keeps the confirmation it holds.
 func TestNativeAnotherMembersRevocationMidProofKeepsTheMemberOpen(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	member := f.refusalMember(t, 0, time.Now, nil)
 	member.mustProve(t, ctx, "initial proof")
@@ -261,9 +261,9 @@ func TestNativeAnotherMembersRevocationMidProofKeepsTheMemberOpen(t *testing.T) 
 // cluster's state, not a verdict on the member: it keeps the confirmation it
 // holds, and proves again once the cluster serves.
 func TestNativeMaintenancePhaseDoesNotCloseAMemberAtOnce(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	member := f.refusalMember(t, 1, time.Now, nil)
 	member.mustProve(t, ctx, "initial proof")
 
@@ -313,9 +313,9 @@ func (f *candidateGrantFixture) leaderStore(t *testing.T, ctx context.Context) *
 // grant's; that the window has passed is forced by the test's clock and an
 // ended proof context.
 func TestNativeRefusalAfterTheProofWindowStillCloses(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	clock := &materialTestClock{now: time.Now()}
 	var late atomic.Bool
 	prove := func(proofCtx context.Context) (bool, CandidateProofMetrics, error) {

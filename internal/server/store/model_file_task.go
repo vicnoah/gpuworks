@@ -18,11 +18,13 @@ func (s *Store) ModelFileTask(mf *ModelFile, model *Model) (proto.ModelFileTask,
 
 // taskContext is what building tasks reads besides the row and its model:
 // the storages and this control plane's identity, read once for a whole
-// node's tasks rather than per row.
+// node's tasks rather than per row. identityErr is why the identity could not
+// be read; a task that needs it is then not built.
 type taskContext struct {
-	store      *Store
-	storages   map[uint]*Storage
-	identityID string
+	store       *Store
+	storages    map[uint]*Storage
+	identityID  string
+	identityErr error
 }
 
 func (c *taskContext) storage(id uint) (*Storage, error) {
@@ -44,9 +46,12 @@ func (c *taskContext) storage(id uint) (*Storage, error) {
 	return storage, err
 }
 
+// controlPlaneID is the identity's id, or "" when it could not be read
+// (identityErr); it is read again by the next task that needs it.
 func (c *taskContext) controlPlaneID() string {
 	if c.identityID == "" {
-		c.identityID = c.store.ControlPlaneIdentity().ID
+		identity, err := c.store.EnsureControlPlaneIdentity()
+		c.identityID, c.identityErr = identity.ID, err
 	}
 	return c.identityID
 }
@@ -93,7 +98,13 @@ func (s *Store) modelFileTask(mf *ModelFile, model *Model, ctx *taskContext) (pr
 		if mf.Ready() || mf.State == proto.MFMissing || mf.WriterNodeID == 0 {
 			return proto.ModelFileTask{}, false
 		}
-		task.Staging = proto.StagingRelPath(ctx.controlPlaneID(), mf.Path)
+		id := ctx.controlPlaneID()
+		if id == "" {
+			// Never a staging path without the identity: it would be shared
+			// with every other control plane writing to this storage.
+			return proto.ModelFileTask{}, false
+		}
+		task.Staging = proto.StagingRelPath(id, mf.Path)
 	}
 	if storage.Type == proto.StorageNFSCache && mf.NodeID != 0 {
 		task.Cache = true
@@ -200,6 +211,11 @@ func (s *Store) ModelFileTasksForNode(nodeID uint) ([]proto.ModelFileTask, error
 		if task, ok := s.modelFileTask(mf, model, ctx); ok {
 			tasks = append(tasks, task)
 		}
+	}
+	if ctx.identityErr != nil {
+		// A task left out for want of the identity must not read as one the
+		// node should drop: the whole list is refused and built again.
+		return nil, ctx.identityErr
 	}
 	return tasks, nil
 }

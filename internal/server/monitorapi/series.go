@@ -37,7 +37,7 @@ func (s *Service) buildSeries(ctx context.Context, metric, by, fn string, rng, s
 	if err != nil {
 		return nil, err
 	}
-	grouped := groupSeriesBy(series, by, fn)
+	grouped := withPoints(groupSeriesBy(withPoints(series), by, fn))
 
 	if len(grouped) > MaxSeriesCount {
 		return nil, s.tooLarge()
@@ -59,6 +59,24 @@ func (s *Service) buildSeries(ctx context.Context, metric, by, fn string, rng, s
 		out = append(out, dto.MonitorSeries{Labels: labels, Points: pointsFromTSDB(g.Points)})
 	}
 	return out, nil
+}
+
+// withPoints keeps the series that have at least one point. tsdb answers
+// every series it still holds for the metric, points in the window or not, so
+// on a long-lived server most of them are instances and deployments that
+// stopped reporting before the window began. Grouping those would answer one
+// empty series per departed deployment and count it toward MaxSeriesCount,
+// refusing a request whose window holds only a few deployments' data. It runs
+// again after grouping: a rate over a single in-window sample has no point.
+// It filters in place, reusing the slice's backing array.
+func withPoints(series []tsdb.Series) []tsdb.Series {
+	out := series[:0]
+	for _, s := range series {
+		if len(s.Points) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // tooLarge answers Deps.SeriesTooLarge, falling back to a local sentinel if

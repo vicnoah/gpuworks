@@ -17,38 +17,27 @@ import { api as platformAPI } from "../../api";
 import { usePlaygroundPriorityClasses } from "./priorityClasses";
 import ChatPane from "./ChatPane";
 import ConversationSidebar from "./ConversationSidebar";
+import { useConversationListCollapse } from "./useConversationListCollapse";
 import { isEmpty, MAX_COLUMNS, type ConversationMode } from "./conversations/model";
 import type { SendResult } from "./conversations/store";
 import { useConversations } from "./conversations/useConversations";
 import { HtmlPreviewProvider } from "./HtmlPreview";
-import { initialParameterState } from "./ParametersPanel";
+import { useExampleInput } from "./exampleInput";
+import { catalogParameters, chatRequestDefaults, modelSwitchParameters } from "./catalogParameters";
 import { HTTP1_STREAM_LIMIT, MULTIPLEXED_STREAM_LIMIT } from "./streamLimit";
 import type { Attachment, PlaygroundCatalog } from "./types";
 import { useTranslation } from "react-i18next";
 
-const COLLAPSED_KEY = "gpuworks.playground.sidebar-collapsed";
-
-// The list starts collapsed on narrow screens, where it would cover the chat.
-function readCollapsed(): boolean {
-  try {
-    const saved = localStorage.getItem(COLLAPSED_KEY);
-    if (saved) return saved === "1";
-  } catch {
-    // Blocked storage only loses the preference.
-  }
-  return typeof window !== "undefined" && window.innerWidth <= 768;
-}
 
 export default function ChatPage({ catalog, onCatalogChanged }: { catalog: PlaygroundCatalog; onCatalogChanged: () => void }) {
   const { t } = useTranslation("playground");
   const [store, state] = useConversations();
   const priorityClasses = usePlaygroundPriorityClasses();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [limited, setLimited] = useState<Extract<SendResult, { status: "limited" }>>();
   const [pendingMode, setPendingMode] = useState<ConversationMode>();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [collapsed, collapse] = useConversationListCollapse();
   // One follow state for the whole page: scrolling up in any column means
   // the user is reading, so every column stops jumping to the newest token.
   const [follow, setFollow] = useState(true);
@@ -60,6 +49,13 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
   const chatModels = useMemo(() => catalog.models.filter((model) => model.operations.some((operation) => operation.type === "openai.chat")), [catalog.models]);
   const current = state.conversations.find((conversation) => conversation.id === state.currentID);
   const firstModel = current?.columns[0]?.model;
+  // An empty conversation starts from the text its model declares a request
+  // needs (example_input.message, such as Unlimited-SVG's "<image> SVG:").
+  const exampleMessage = current && isEmpty(current)
+    ? chatModels.find((model) => model.id === firstModel)?.operations.find((operation) => operation.type === "openai.chat")?.example_input?.message
+    : undefined;
+  const [prompt, setPrompt] = useExampleInput(exampleMessage, "", current?.id);
+  const switchParameters = useMemo(() => modelSwitchParameters(chatModels, catalog.parameters, streamOptions), [chatModels, catalog.parameters, streamOptions]);
   const modelsAvailable = !!current?.columns.every((column) => chatModels.some((model) => model.id === column.model));
 
   useEffect(() => {
@@ -70,7 +66,8 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
     return () => { alive = false; };
   }, [store]);
   useEffect(() => {
-    store.ensureConversation({ model: queryModel || chatModels[0]?.id || "", parameters: initialParameterState(catalog.parameters, streamOptions) });
+    const model = queryModel || chatModels[0]?.id || "";
+    store.ensureConversation({ model, parameters: catalogParameters(catalog.parameters, streamOptions, chatRequestDefaults(chatModels.find((item) => item.id === model))) });
   }, [store, state.status, state.currentID, queryModel, chatModels, catalog.parameters, streamOptions]);
   // ?model= names the model to show (a link from a deployment); afterwards
   // the URL follows the first column of the open conversation.
@@ -78,7 +75,7 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
     if (state.status !== "ready" || !current) return;
     if (queryModel && queryModel !== handledModel.current) {
       handledModel.current = queryModel;
-      store.openModel(queryModel);
+      store.openModel(queryModel, switchParameters);
       return;
     }
     if (firstModel && firstModel !== queryModel) {
@@ -87,12 +84,8 @@ export default function ChatPage({ catalog, onCatalogChanged }: { catalog: Playg
       next.set("model", firstModel);
       setSearchParams(next, { replace: true });
     }
-  }, [state.status, current, firstModel, queryModel, searchParams, setSearchParams, store]);
+  }, [state.status, current, firstModel, queryModel, searchParams, setSearchParams, store, switchParameters]);
 
-  const collapse = (next: boolean) => {
-    setCollapsed(next);
-    try { localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0"); } catch { /* only the preference is lost */ }
-  };
   const supportsInput = (modality: string) => !!current?.columns.every((column) =>
     supportsChatInput(chatModels.find((model) => model.id === column.model), modality));
   const inputWarning = (modelID: string, modality: string) => {

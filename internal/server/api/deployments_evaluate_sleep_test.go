@@ -10,10 +10,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestEvaluateSleepDeclarationAgreesWithCreate(t *testing.T) {
-	st, err := store.Open("file:evaluate_sleep_declaration?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_sleep_declaration"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestEvaluateSleepDeclarationAgreesWithCreate(t *testing.T) {
 				t.Fatalf("sleep error=%+v", errors)
 			}
 			rec := httptest.NewRecorder()
-			h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			var created struct {
 				Code string `json:"code"`
 			}

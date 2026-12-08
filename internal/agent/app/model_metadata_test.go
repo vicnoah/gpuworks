@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-func TestRegisterPathMetadataWireAndErrors(t *testing.T) {
+func TestInspectModelDirMetadataWireAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeModel(t, dir, "weights")
 	readme := "---\npipeline_tag: text-ranking\n---\n"
@@ -20,8 +22,8 @@ func TestRegisterPathMetadataWireAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &NodeRuntime{}
-	raw := mustRaw(t, map[string]any{"path": dir, "inspect_metadata": true})
-	result, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, raw)
+	raw := mustRaw(t, map[string]any{"path": dir})
+	result, err := n.OnRPC(context.Background(), proto.RPCModelInspectDir, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestRegisterPathMetadataWireAndErrors(t *testing.T) {
 		t.Fatalf("metadata envelope=%s", body)
 	}
 	var report map[string]any
-	if err := json.Unmarshal(wire["metadata"], &report); err != nil {
+	if err := json.Unmarshal(wire["report"], &report); err != nil {
 		t.Fatal(err)
 	}
 	var want map[string]any
@@ -46,32 +48,22 @@ func TestRegisterPathMetadataWireAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(report, want) {
-		t.Fatalf("metadata wire=%s want=%s", wire["metadata"], expected)
-	}
-	// The optional extension leaves the legacy result unchanged.
-	legacy, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(legacy)
-	var old map[string]any
-	json.Unmarshal(b, &old)
-	if len(old) != 2 || old["metadata"] != nil {
-		t.Fatalf("legacy response=%s", b)
+		t.Fatalf("metadata wire=%s want=%s", wire["report"], expected)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := n.OnRPC(ctx, proto.RPCRegisterPath, raw); !errors.Is(err, context.Canceled) {
+	if _, err := n.OnRPC(ctx, proto.RPCModelInspectDir, raw); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation=%v", err)
 	}
-	if _, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": filepath.Join(dir, "missing"), "inspect_metadata": true})); err == nil {
+	if _, err := n.OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]any{"path": filepath.Join(dir, "missing")})); err == nil {
 		t.Fatal("missing directory accepted")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "unfinished.part"), []byte("part"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, raw); err == nil {
-		t.Fatal("unfinished directory accepted")
+	got := inspectModelDirRPC(t, dir)
+	if got.SizeBytes != 0 || !slices.Contains(got.Findings, modelmetadata.Finding{Check: modelmetadata.CheckUnfinishedDownload, Path: "unfinished.part"}) {
+		t.Fatalf("unfinished directory inspection=%+v", got)
 	}
 }
 
@@ -86,13 +78,45 @@ func TestStorageMetadataReconstructsComponentOwnership(t *testing.T) {
 	r.applyStorages([]proto.StorageTask{{ID: 2, Name: "models", Type: proto.StorageSharedDir, Path: root}})
 	<-r.storage.trigger
 	r.checkStorages(context.Background(), true)
-	raw := mustRaw(t, map[string]any{"path": filepath.Join(repo, "encoder"), "storage_id": 2, "inspect_metadata": true})
-	if _, err := r.OnRPC(context.Background(), proto.RPCRegisterPath, raw); err == nil {
-		t.Fatal("model component accepted as an independent registration")
+	raw := mustRaw(t, map[string]any{"path": filepath.Join(repo, "encoder"), "storage_id": 2})
+	result, err := r.OnRPC(context.Background(), proto.RPCModelInspectDir, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.(modelmetadata.DirInspection)
+	if got.Report.Recognized() || !slices.Contains(got.Findings, modelmetadata.Finding{Check: modelmetadata.CheckModelComponent}) {
+		t.Fatalf("storage inspection lost component ownership: %+v", got)
 	}
 	outside := t.TempDir()
 	writeModel(t, outside, "weights")
-	if _, err := r.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": outside, "storage_id": 2, "inspect_metadata": true})); err == nil {
+	if _, err := r.OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]any{"path": outside, "storage_id": 2})); err == nil {
 		t.Fatal("storage metadata parsing escaped mount")
+	}
+}
+
+// A directory that is gone is coded PATH_NOT_FOUND, locally and on a
+// storage, so the server drops a deleted model's record instead of refusing
+// for good; a directory that is there but escapes the mount is not.
+func TestInspectingAVanishedDirectoryIsPathNotFound(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if _, err := (&NodeRuntime{}).OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]string{"path": gone})); !errors.Is(err, proto.ErrPathNotFound) {
+		t.Fatalf("local inspection of a vanished directory: %v, want PATH_NOT_FOUND", err)
+	}
+	r := newStorageTestRuntime(t)
+	root := t.TempDir()
+	r.applyStorages([]proto.StorageTask{{ID: 2, Name: "models", Type: proto.StorageSharedDir, Path: root}})
+	<-r.storage.trigger
+	r.checkStorages(context.Background(), true)
+	_, err := r.OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]any{"path": filepath.Join(root, "gone"), "storage_id": 2}))
+	var coded *proto.RPCError
+	if !errors.As(err, &coded) || coded.Code != proto.ErrorPathNotFound || coded.Params["path"] != filepath.Join(root, "gone") {
+		t.Fatalf("storage inspection of a vanished directory: %v, want PATH_NOT_FOUND with its path", err)
+	}
+	outside := t.TempDir()
+	writeModel(t, outside, "weights")
+	for _, path := range []string{outside, filepath.Join(outside, "gone"), root} {
+		if _, err := r.OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]any{"path": path, "storage_id": 2})); err == nil || errors.Is(err, proto.ErrPathNotFound) {
+			t.Fatalf("inspection of %s, not under the mount: %v, want a refusal that is not PATH_NOT_FOUND", path, err)
+		}
 	}
 }

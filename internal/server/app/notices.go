@@ -53,8 +53,12 @@ type noticeService struct {
 var _ api.Notices = (*noticeService)(nil)
 
 // Refresh fetches the notices in the background unless they are fresh or a
-// fetch is already running.
+// fetch is already running. An edition that publishes no online channel has
+// no notices, and nobody is asked.
 func (n *noticeService) Refresh() {
+	if !n.client().HasChannel() {
+		return
+	}
 	n.mu.Lock()
 	ttl := noticesTTL
 	if n.failed {
@@ -91,8 +95,15 @@ func (n *noticeService) Run(ctx context.Context) {
 }
 
 func (n *noticeService) fetch(ctx context.Context) {
-	fetched, err := n.client().FetchNotices(ctx)
+	client := n.client()
 	now := n.now()
+	if !client.HasChannel() {
+		n.mu.Lock()
+		n.notices, n.fetchedAt, n.failed = nil, now, false
+		n.mu.Unlock()
+		return
+	}
+	fetched, err := client.FetchNotices(ctx)
 	n.mu.Lock()
 	n.fetchedAt, n.failed = now, err != nil
 	if err == nil {

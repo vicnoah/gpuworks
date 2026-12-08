@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -243,8 +242,8 @@ func (a *apiHandlers) cacheUploadedModelLogo(dataURL string) string {
 	if ext == "" {
 		return ""
 	}
-	name := fmt.Sprintf("%x%s", sha256.Sum256(body), ext)
-	if err := os.WriteFile(filepath.Join(a.d.ModelLogoDir, name), body, 0o644); err != nil {
+	name, err := storeModelLogo(a.d.ModelLogoDir, body, ext)
+	if err != nil {
 		return ""
 	}
 	return name
@@ -355,8 +354,8 @@ func (a *apiHandlers) cacheModelLogo(ctx context.Context, rawURL string) string 
 	if ext == "" {
 		return ""
 	}
-	name := fmt.Sprintf("%x%s", sha256.Sum256([]byte(parsedURL.String())), ext)
-	if err := os.WriteFile(filepath.Join(a.d.ModelLogoDir, name), body, 0o644); err != nil {
+	name, err := storeModelLogo(a.d.ModelLogoDir, body, ext)
+	if err != nil {
 		return ""
 	}
 	return name

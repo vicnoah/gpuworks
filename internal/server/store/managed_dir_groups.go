@@ -41,7 +41,7 @@ func (s *Store) ReleasedManagedDirGroups(groups []string) ([]string, error) {
 			ID        uint
 			CreatedAt time.Time
 		}
-		if err := s.db.Model(&Deployment{}).Select("id", "created_at").Where("id IN ?", ids[start:end]).Find(&rows).Error; err != nil {
+		if err := acrossTenants(s.db).db.Model(&Deployment{}).Select("id", "created_at").Where("id IN ?", ids[start:end]).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {

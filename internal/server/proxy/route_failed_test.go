@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSelectInstanceSaysDeploymentFailedWhenRetriesStopped(t *testing.T) {
@@ -33,7 +34,7 @@ func TestSelectInstanceSaysDeploymentFailedWhenRetriesStopped(t *testing.T) {
 		{name: "running engine with disconnected node beside a failed attempt", states: []string{proto.InstFailed, proto.InstRunning}, wantSub: "no live agent connection", still: true, offline: true, code: "MODEL_NODE_OFFLINE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:proxy_gave_up_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "proxy_gave_up_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +51,7 @@ func TestSelectInstanceSaysDeploymentFailedWhenRetriesStopped(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "failed-model", Engine: "vllm", State: "active"})
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "failed-model", Engine: "vllm", State: "active"})
 			if err != nil {
 				t.Fatal(err)
 			}

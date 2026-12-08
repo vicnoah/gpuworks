@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,7 +103,7 @@ func TestStorageDeleteIdentityFailure(t *testing.T) {
 				d.NodeSync = nodeSyncCallbacks{full: func(string) error { syncs++; return nil }}
 			})
 			m := f.model("only", f.target)
-			identity := f.st.ControlPlaneIdentity()
+			identity := controlPlaneIdentityOf(t, f.st)
 			failure := "injected identity " + operation + " failure"
 			if operation == "read" {
 				if err := f.st.DB().Callback().Query().Before("gorm:query").Register("test:identity-read", func(tx *gorm.DB) {
@@ -129,7 +130,7 @@ func TestStorageDeleteIdentityFailure(t *testing.T) {
 				if err := f.st.DB().Callback().Query().Remove("test:identity-read"); err != nil {
 					t.Fatal(err)
 				}
-				if got := f.st.ControlPlaneIdentity(); got != identity {
+				if got := controlPlaneIdentityOf(t, f.st); got != identity {
 					t.Errorf("failed identity read replaced persisted identity: %+v, want %+v", got, identity)
 				}
 			} else if raw, err := f.st.LookupSetting(store.SettingControlPlane); err != nil || raw != "" {
@@ -185,7 +186,7 @@ func TestStorageDeleteUsesPersistedIdentity(t *testing.T) {
 				t.Errorf("cleanup RPC attempts = %d, want one", calls)
 			}
 			if existing {
-				if got := f.st.ControlPlaneIdentity(); got != identity {
+				if got := controlPlaneIdentityOf(t, f.st); got != identity {
 					t.Errorf("delete changed identity: %+v, want %+v", got, identity)
 				}
 			}
@@ -237,40 +238,77 @@ func TestStorageControlPlanesPreservesQueryFailures(t *testing.T) {
 	}
 }
 
-func TestStorageControlPlanesKeepsBestEffortIdentity(t *testing.T) {
-	for _, operation := range []string{"read", "write"} {
-		t.Run(operation, func(t *testing.T) {
+// Listing a storage's control planes, and deleting a model's copy on a
+// shared storage, write this installation's heartbeat on the storage under
+// its identity. When the identity cannot be read, or is absent and cannot be
+// saved, the request fails and no node is asked: a heartbeat under an
+// identity made up for one request would show other control planes a phantom
+// installation, a different one on every such request. A lost database
+// connection is 503, which the entry retries on a member that can answer;
+// another database failure is 500. Neither is 409, which tells the client the
+// storage is in a conflicting state.
+func TestStoragePeersNeedTheInstallationsIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		delete bool
+		fail   string // "read lost", "read", "write"
+		status int
+	}{
+		{"list, connection lost", false, "read lost", http.StatusServiceUnavailable},
+		{"list, read fails", false, "read", http.StatusInternalServerError},
+		{"list, save fails", false, "write", http.StatusInternalServerError},
+		{"model copy delete, connection lost", true, "read lost", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			f := newStorageDeleteFixture(t, func(d *Deps) {
 				d.CallNode = func(_ context.Context, _ string, _ string, params any) (json.RawMessage, error) {
-					p := params.(proto.StoragePeersParams)
-					if p.Remove || p.ControlPlaneID == "" {
-						t.Fatalf("legacy query lost its identity: %+v", p)
-					}
 					calls++
 					return json.RawMessage(`{"peers":[]}`), nil
 				}
 			})
+			var m *store.Model
+			if tc.delete {
+				m = f.model("shared-copy", f.target)
+			}
 			if err := f.st.DeleteSetting(store.SettingControlPlane); err != nil {
 				t.Fatal(err)
 			}
-			if operation == "read" {
+			switch tc.fail {
+			case "read lost", "read":
+				injected := errors.New("injected identity read failure")
+				if tc.fail == "read lost" {
+					injected = fmt.Errorf("injected identity read failure: %w", driver.ErrBadConn)
+				}
 				if err := f.st.DB().Callback().Query().Before("gorm:query").Register(t.Name(), func(tx *gorm.DB) {
 					if tx.Statement.Table == "settings" {
-						tx.AddError(errors.New("injected identity read failure"))
+						tx.AddError(injected)
 					}
 				}); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+				t.Cleanup(func() { _ = f.st.DB().Callback().Query().Remove(t.Name()) })
+			case "write":
 				sql := fmt.Sprintf("CREATE TRIGGER reject_query_identity BEFORE INSERT ON settings WHEN NEW.key = '%s' BEGIN SELECT RAISE(ABORT, 'injected identity write failure'); END", store.SettingControlPlane)
 				if err := f.st.DB().Exec(sql).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
-			f.request(http.MethodGet, fmt.Sprintf("/api/v1/storages/%d/control-planes", f.target.ID), http.StatusOK)
-			if calls != 1 {
-				t.Fatalf("legacy query made %d RPC calls, want 1", calls)
+			var body []byte
+			if tc.delete {
+				body = f.request(http.MethodDelete, fmt.Sprintf("/api/v1/models/%d/storages/%d", m.ID, f.target.ID), tc.status)
+			} else {
+				body = f.request(http.MethodGet, fmt.Sprintf("/api/v1/storages/%d/control-planes", f.target.ID), tc.status)
+			}
+			if calls != 0 {
+				t.Fatalf("%d nodes were asked without the installation's identity", calls)
+			}
+			if !strings.Contains(string(body), "control plane identity") {
+				t.Fatalf("the refusal does not say why: %s", body)
+			}
+			if tc.delete {
+				_ = f.st.DB().Callback().Query().Remove(t.Name())
+				f.expectModel(m, true)
 			}
 		})
 	}
@@ -373,7 +411,7 @@ func TestStorageDeleteDatabaseFailureRollsBackAllRecords(t *testing.T) {
 			if err := f.st.DB().Create(&profiles).Error; err != nil {
 				t.Fatal(err)
 			}
-			dep, err := f.st.CreateDeployment(&store.Deployment{Name: "download-only", ServedName: "download-only",
+			dep, err := createDeployment(f.st, &store.Deployment{Name: "download-only", ServedName: "download-only",
 				ModelID: unrelated.ID, SaveToStorageID: f.target.ID})
 			if err != nil {
 				t.Fatal(err)

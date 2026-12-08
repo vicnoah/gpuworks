@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A multi-node deployment stored with a manual command that references no
@@ -16,7 +17,7 @@ import (
 // resolving it: every rank runs the command as written, now with the system
 // environment a rank needs.
 func TestStoredRankBlindManualCommandStillLaunches(t *testing.T) {
-	st, err := store.Open("file:manual-rank-blind?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "manual-rank-blind"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

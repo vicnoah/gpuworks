@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type rig struct {
@@ -22,7 +23,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestActivityAddsStoredHoursToTheMemory(t *testing.T) {
 func TestFlushWritesFinishedHoursOnce(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	dep, err := r.st.CreateDeployment(yieldDeployment("shared", yieldpolicy.TimeSlice))
+	dep, err := createDeployment(r.st, yieldDeployment("shared", yieldpolicy.TimeSlice))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,14 +195,14 @@ func TestReplayFillsTheMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := r.st.CreateDeployment(yieldDeployment("replayed", yieldpolicy.Anytime))
+	dep, err := createDeployment(r.st, yieldDeployment("replayed", yieldpolicy.Anytime))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.st.CreateInstance(&store.Instance{UUID: "r-1", DeploymentID: dep.ID, NodeID: node.ID, GPUIndexes: "[2]"}); err != nil {
 		t.Fatal(err)
 	}
-	r.st.AddDeploymentEventCode(dep.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": 42, "instances": []string{"r-1"}})
+	r.st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": 42, "instances": []string{"r-1"}})
 	read, dropped, err := r.svc.Replay(r.now)
 	if err != nil || read == 0 || dropped != 0 || !r.svc.Tracker.IsReady() {
 		t.Fatalf("replay = %d %d %v", read, dropped, err)

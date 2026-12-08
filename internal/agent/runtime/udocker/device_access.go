@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // DeviceAccessDiagnostics checks the identity that will execute udocker
@@ -124,7 +125,7 @@ func (d *Driver) GrantDeviceAccess(ctx context.Context, spec runtime.WorkloadSpe
 	if os.Geteuid() != 0 {
 		return "", fmt.Errorf("root is required to add %s to accelerator device group(s) %s", username, strings.Join(groups, ","))
 	}
-	slog.Info("runtime command", "runtime", "udocker", "args", []string{"usermod", "-aG", strings.Join(groups, ","), username})
+	slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"usermod", "-aG", strings.Join(groups, ","), username}))
 	if out, err := exec.CommandContext(ctx, "usermod", "-aG", strings.Join(groups, ","), username).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("add %s to accelerator device group(s) %s: %w: %s", username, strings.Join(groups, ","), err, strings.TrimSpace(string(out)))
 	}

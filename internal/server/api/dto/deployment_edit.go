@@ -64,6 +64,11 @@ type DeploymentEditPlan struct {
 	Changes []DeploymentChange `json:"changes"`
 	// Restart is whether any change takes a new launch.
 	Restart bool `json:"restart"`
+	// OutdatedInstances is how many of the deployment's instances run a
+	// configuration older than its own before the edit (ADR 0128). While it
+	// is above zero, an edit with no restart change still offers rolling or
+	// all to replace them; its default stays none. Omitted at zero.
+	OutdatedInstances int `json:"outdated_instances,omitempty"`
 	// ApplyOptions are the ways the edit may reach the instances, in the
 	// deployment's current state; DefaultApply is the one an edit that names
 	// none takes.

@@ -6,14 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/agent/modelscan"
-	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-func TestRegisterQuantizedCheckpointAndScan(t *testing.T) {
+func TestInspectQuantizedCheckpointAndScan(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "Qwen3.8-27B-w8a8")
 	if err := os.Mkdir(dir, 0755); err != nil {
@@ -39,16 +40,11 @@ func TestRegisterQuantizedCheckpointAndScan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n := &NodeRuntime{}
-	result, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": dir, "inspect_metadata": true}))
-	if err != nil {
-		t.Fatalf("reported model layout rejected: %v", err)
+	got := inspectModelDirRPC(t, dir)
+	if !got.Report.Recognized() || len(got.Report.Entries[0].Files) != 10 || got.SizeBytes <= 0 {
+		t.Fatalf("inspection=%+v", got)
 	}
-	got := result.(registerPathResult)
-	if got.Metadata == nil || len(got.Metadata.Entries) != 1 || len(got.Metadata.Entries[0].Files) != 10 || got.SizeBytes <= 0 {
-		t.Fatalf("registration=%+v", got)
-	}
-	entry := got.Metadata.Entries[0]
+	entry := got.Report.Entries[0]
 	if entry.Format != "transformers" || entry.Incomplete || len(entry.Tasks) != 1 || entry.Tasks[0] != "image-text-to-text" {
 		t.Fatalf("entry=%+v", entry)
 	}
@@ -60,13 +56,13 @@ func TestRegisterQuantizedCheckpointAndScan(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, missing)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": dir}))
-	if err == nil || !strings.Contains(err.Error(), missing) {
-		t.Fatalf("missing shard registration=%v", err)
+	got = inspectModelDirRPC(t, dir)
+	if got.Report.Recognized() || !slices.Contains(got.Findings, modelmetadata.Finding{Check: modelmetadata.CheckDeclaredFileMissing, Path: missing}) {
+		t.Fatalf("missing shard inspection=%+v", got)
 	}
 }
 
-func TestRegisterCheckpointKeepsMetadataFailure(t *testing.T) {
+func TestInspectCheckpointKeepsMetadataFailure(t *testing.T) {
 	for _, tc := range []struct{ name, index, body string }{
 		{"standard", "model.safetensors.index.json", `{"weight_map":`},
 		{"custom", "quant_model_weights.safetensors.index.json", `{"weight_map":`},
@@ -78,9 +74,11 @@ func TestRegisterCheckpointKeepsMetadataFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := (&NodeRuntime{}).OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir}))
-			if err == nil || !strings.Contains(err.Error(), tc.index) || !strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "rather than its parent") {
-				t.Fatalf("parse failure hidden: %v", err)
+			got := inspectModelDirRPC(t, dir)
+			if got.Report.Recognized() || !slices.ContainsFunc(got.Findings, func(f modelmetadata.Finding) bool {
+				return f.Check == "metadata_unreadable" && f.Path == tc.index && strings.Contains(f.Detail, "EOF")
+			}) || strings.Contains(modelmetadata.FindingsText(got.Findings), "rather than its parent") {
+				t.Fatalf("parse failure hidden: %+v", got.Findings)
 			}
 		})
 	}

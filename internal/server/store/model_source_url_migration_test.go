@@ -6,13 +6,15 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A model registered from an HTTP directory index has no way to reconstruct
 // that directory from any other column, so the column has to arrive on every
 // existing database, exactly once, without disturbing the rows already there.
 func TestModelSourceURLMigrationAddsTheColumnAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model_source_url_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model_source_url_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +87,7 @@ func TestModelSourceURLMigrationAddsTheColumnAndIsIdempotent(t *testing.T) {
 // way through must leave neither behind: a marker without the column would
 // make the next start skip a migration that never happened.
 func TestModelSourceURLMigrationRollsBackSchemaAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model_source_url_rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model_source_url_rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

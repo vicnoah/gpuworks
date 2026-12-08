@@ -3,8 +3,7 @@ package store
 import "gorm.io/gorm"
 
 // addUserIdentities creates user_identities and adds users.disabled_at
-// (ADR 0085). The baseline migration creates both from the current entities on
-// a new database, so there they already exist and only the marker is written.
+// (ADR 0085), in their shape before ADR 0094 (migration_account_shapes.go).
 // No row is backfilled: every existing user is enabled and no user has an
 // external identity yet.
 func addUserIdentities(db *gorm.DB) error {
@@ -16,5 +15,5 @@ func addUserIdentities(db *gorm.DB) error {
 			return err
 		}
 	}
-	return db.AutoMigrate(&UserIdentity{})
+	return db.AutoMigrate(&userIdentitiesV252{})
 }

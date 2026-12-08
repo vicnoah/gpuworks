@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { Tooltip } from "../components/ui/tooltip";
-import { PageLayout, PageContent, PageBody } from "../components/ui/page-layout";
+import { Spinner } from "../ui-kit/Spinner";
+import { Notice } from "../ui-kit/Notice";
 import { fromAntd } from "../ui-kit/antdIcon";
 import { message } from "../ui-kit/feedback";
 import { PlusOutlined } from "@ant-design/icons";
@@ -34,6 +35,7 @@ export default function BatchesPage({ pollMs = BATCH_POLL_MS }: { pollMs?: numbe
   const [searchParams, setSearchParams] = useSearchParams();
   const [status, setStatus] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [apiOpen, setApiOpen] = useState(false);
   const detailID = searchParams.get("detail");
   // The statuses to filter by are the server's; until they are read the filter offers none.
   const [statuses, setStatuses] = useState<BatchStatus[]>([]);
@@ -62,6 +64,8 @@ export default function BatchesPage({ pollMs = BATCH_POLL_MS }: { pollMs?: numbe
   }, []);
 
   const openDetail = (id: string) => {
+    setApiOpen(false);
+    setCreateOpen(false);
     const next = new URLSearchParams(searchParams);
     next.set("detail", id);
     setSearchParams(next);
@@ -105,39 +109,41 @@ export default function BatchesPage({ pollMs = BATCH_POLL_MS }: { pollMs?: numbe
     { key: "expires_at", title: t("columns.expiresAt"), width: 150, render: (_: unknown, batch) => formatTime(batch.expires_at) },
   ];
 
+  const openCreate = () => { setApiOpen(false); closeDetail(); setCreateOpen(true); };
+  const openAPI = () => { closeDetail(); setCreateOpen(false); setApiOpen(true); };
   const filtering = status.length > 0;
-  const createAction = <Button variant="primary" leadingIcon={fromAntd(PlusOutlined)} disabled={!isAdmin} onClick={() => setCreateOpen(true)}>{t("action.create")}</Button>;
+  const createAction = <Button variant="primary" leadingIcon={fromAntd(PlusOutlined)} disabled={!isAdmin} onClick={openCreate}>{t("action.create")}</Button>;
   // Only a non-admin gets a reason; an admin hovering the button sees no empty bubble.
   const createButton = isAdmin ? createAction : (
     <Tooltip content={t("action.createAdminOnly")}><span>{createAction}</span></Tooltip>
   );
 
   return (
-    <PageLayout gutter="none" className="h-auto gap-0">
-      <PageHeader title={t("page.title")} description={t("page.description")} extra={createButton} />
-      <PageContent><PageBody>
-      <BatchAPIUsage />
-      {/* The list sits in a bordered panel like the other list pages. */}
-      <div className="rounded-xl border border-border-subtle bg-surface-floating p-4">
+    <>
+      <PageHeader title={t("page.title")} description={t("page.description")} extra={<><Button variant="secondary" onClick={openAPI}>{t("api.action")}</Button>{createButton}</>} />
+      <div className="batch-list-panel">
       <ResourceTable<Batch>
         tableId={TABLE_ID}
         rowKey="id"
         columns={columns}
         data={rows}
         loading={list.loading}
-        error={list.error}
+        loadingRows={6}
+        error={!list.loading && !list.data ? list.error : null}
+        errorContent={<div className="batch-list-error"><Notice tone="danger" role="alert" title={t("list.loadFailed")} action={<Button variant="secondary" onClick={() => void list.refetch()}>{t("list.retry")}</Button>}>{t("list.loadFailedDescription")}</Notice></div>}
+        toolbarExtra={list.loading ? <Spinner label={t(list.data ? "list.updating" : "list.loading")} /> : list.data && list.error ? <span className="inline-flex items-center gap-2" role="status"><span className="text-fg-warning">{t("list.updateFailed")}</span><Button variant="ghost" size="sm" onClick={() => void list.refetch()}>{t("list.retry")}</Button></span> : undefined}
         onRefresh={() => void list.refetch()}
         updatedAt={list.updatedAt}
         pagination={list.pagination}
         onFiltersChange={(next) => setStatus(next.status ?? [])}
         emptyDescription={t(filtering ? "empty.filtered" : "empty.all")}
-        emptyAction={filtering || !isAdmin ? undefined : <Button variant="primary" onClick={() => setCreateOpen(true)}>{t("action.create")}</Button>}
+        emptyAction={filtering || !isAdmin ? undefined : <Button variant="primary" onClick={openCreate}>{t("action.create")}</Button>}
         onRow={(batch) => ({ className: "batch-row", onClick: () => openDetail(batch.id) })}
       />
       </div>
-      </PageBody></PageContent>
+      <BatchAPIUsage open={apiOpen && !detailID && !createOpen} onClose={() => setApiOpen(false)} />
       <BatchDetailDrawer id={detailID} canManage={isAdmin} pollMs={pollMs} onClose={closeDetail} onChanged={refresh} />
       <BatchCreateModal open={createOpen} onClose={() => setCreateOpen(false)} onCreated={created} />
-    </PageLayout>
+    </>
   );
 }

@@ -13,7 +13,7 @@ import (
 
 func scopeRigDeployment(t *testing.T, st *store.Store, name string) uint {
 	t.Helper()
-	dep, err := st.CreateDeployment(&store.Deployment{Name: name, ServedName: name + "-served"})
+	dep, err := createDeployment(st, &store.Deployment{Name: name, ServedName: name + "-served"})
 	if err != nil {
 		t.Fatal(err)
 	}

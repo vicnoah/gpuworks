@@ -2,7 +2,7 @@
 
 ## Current Capabilities
 
-P800 PCIe / KL3 uses vendor `kunlunxin` and framework `xre`. Validated runtimes are Docker and nerdctl on Linux amd64; runveil is not enabled. This combination supports whole-card TP (Tensor Parallelism), PP (Pipeline Parallelism) and engine DP (Data Parallelism). The image and model must support the chosen combination; cross-node deployments also require the communication prerequisites below. PD, partitions and sleep remain unavailable. Platform replicas, engine DP and cross-node TP are distinct topologies.
+P800 PCIe / KL3 uses vendor `kunlunxin` and framework `xre`. Validated runtimes are Docker and nerdctl on Linux amd64; runveil is not enabled. This combination supports whole-card TP (Tensor Parallelism), PP (Pipeline Parallelism) and engine DP (Data Parallelism). The image and model must support the chosen combination; cross-node deployments also require the communication prerequisites below. PD, partitions, sleep and CPU weight offload (`cpu_offload_gb`) remain unavailable. Platform replicas, engine DP and cross-node TP are distinct topologies.
 
 Reuse the host’s existing Docker daemon. Independent sockets/data roots do not isolate host networking. Do not launch another dockerd with `--bridge=none` in the same network namespace: it can remove the existing `docker0`. Image and inference testing does not require restarting Docker; offline probes use container-level `--network none`.
 
@@ -101,7 +101,7 @@ The hardware catalog displays `Kunlunxin P800 PCIe` and stores vendor `kunlunxin
 The 27B profile defaults to an 8192-token input/output budget and one concurrent sequence. Longer contexts require memory evaluation and validation. Both Hugging Face and ModelScope sources pin original, unquantized weights to a revision. The shared model retains its multimodal metadata; Playground reads serving launch arguments and offers only text input for a `--language-model-only` deployment, without changing other deployments of those weights.
 
 <!-- translation-source-sha256: 7086d2fdebb1ac9fdf605e47cfe21bfc1899c159a23d00276789151f152be7ba # Kunlun P800 Deployment -->
-<!-- translation-source-sha256: 6e8a70dfbe4674c74e2e92e6ef98df4f6b86d13bad164cba2d0aae2cff253e93 ## Current Capabilities -->
+<!-- translation-source-sha256: 7c94217e7c58d84cddbba35cd1d81faa3b0d15f6a20b5e528329a94d0b48f731 ## Current Capabilities -->
 <!-- translation-source-sha256: 9a84d94b8006309f8220bc9facb2018879aaa851281a051836fed19612e7a22b ## Images and Model Profiles -->
 <!-- translation-source-sha256: a241e31c521891471db7a989f7852f23a75fe0b0da56263727aa66459467d28c ## Single-Node PP and DP -->
 <!-- translation-source-sha256: ef1df9f88bf7eeb78e881146831659eb1cec0ef279ac448f16f7db01da788b26 ## Two-Node Communication Prerequisites -->

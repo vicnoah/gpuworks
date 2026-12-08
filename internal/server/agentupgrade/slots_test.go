@@ -290,7 +290,7 @@ func TestNodesOfOneDeploymentAreNeverInSlotsTogether(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: n2.ID, NodeIDs: fmt.Sprintf("[%d,%d]", n2.ID, n3.ID), NNodes: 2, ServedName: "stopped", Engine: "vllm", State: "stopped"}); err != nil {
+			if _, err := createDeployment(f.st, &store.Deployment{ModelID: model.ID, NodeID: n2.ID, NodeIDs: fmt.Sprintf("[%d,%d]", n2.ID, n3.ID), NNodes: 2, ServedName: "stopped", Engine: "vllm", State: "stopped"}); err != nil {
 				t.Fatal(err)
 			}
 		},

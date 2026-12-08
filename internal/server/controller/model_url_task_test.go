@@ -12,11 +12,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/sourceurl"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func modelTaskStore(t *testing.T, name string) (*store.Store, *store.Node, *modelSyncHub, *Controller) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

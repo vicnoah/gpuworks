@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func pendingKeys(c *Controller) []string {
@@ -29,7 +30,7 @@ func drainQueue(c *Controller) {
 // re-plan anything. Before this, one node downloading weights re-queued every
 // deployment in the cluster four times a second.
 func TestProgressNotificationsDoNotQueueReconciles(t *testing.T) {
-	st, err := store.Open("file:controller_progress_reason?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_progress_reason"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestProgressNotificationsDoNotQueueReconciles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: 1, NodeID: node.ID, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: 1, NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

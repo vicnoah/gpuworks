@@ -33,6 +33,41 @@ func TestPlacementOwnedQuickParamsAreRefusedOnRequestsOnly(t *testing.T) {
 	}
 }
 
+// The engine's name is the request's served_name: stated in quick_params it
+// is refused with the field it belongs to (GWKS-618), while a stored row
+// keeps the server's own record that the alias was left empty, and the
+// draft built from that row does not state it.
+func TestServedModelNameIsRefusedOnRequestsAndKeptOnStoredRows(t *testing.T) {
+	for _, value := range []any{"alias", ""} {
+		_, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: map[string]any{"served_model_name": value}})
+		var product *messages.ProductError
+		if !errors.As(err, &product) || product.Code() != messages.ErrorRequestFieldMisplaced ||
+			product.Params()["field"] != "quick_params.served_model_name" || product.Params()["use"] != "served_name" {
+			t.Fatalf("served_model_name=%q: err = %v, want %s naming served_name", value, err, messages.ErrorRequestFieldMisplaced)
+		}
+	}
+	stored := `{"max_model_len":4096,"served_model_name":""}`
+	out, _, err := NormalizeStoredLaunchConfig(StoredLaunchConfig{Engine: EngineSGLang, QuickParamsJSON: stored})
+	if err != nil || !containsKey(out.QuickParamsJSON, "served_model_name") {
+		t.Fatalf("stored row = %s err=%v, want the marker kept", out.QuickParamsJSON, err)
+	}
+	var base LaunchConfig
+	if err := json.Unmarshal([]byte(stored), &base); err != nil {
+		t.Fatal(err)
+	}
+	draft := RequestQuickParams(map[string]any{"max_model_len": 4096, "served_model_name": "", "tensor_parallel_size": 2})
+	if len(draft) != 1 || draft["max_model_len"] != 4096 {
+		t.Fatalf("draft quick_params = %v, want only max_model_len", draft)
+	}
+	edited, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: draft, Base: &base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Quick.ServedModelName == nil || *edited.Quick.ServedModelName != "" {
+		t.Fatalf("an edit from the draft lost the stored marker: %+v", edited.Quick.ServedModelName)
+	}
+}
+
 func containsKey(document, key string) bool {
 	return strings.Contains(document, `"`+key+`"`)
 }

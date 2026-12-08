@@ -1,0 +1,12 @@
+.image-typography {
+  --font-size-label: var(--font-size-body);
+  --line-height-label: var(--line-height-body);
+}
+
+.image-typography :is([data-slot="badge"], [data-slot="field-label"], [data-slot="field-error"], [data-slot="detail-list-label"]) {
+  font-weight: var(--font-weight-normal);
+}
+
+.image-typography [data-slot="dialog-header"] h2 {
+  font-weight: var(--font-weight-semibold);
+}

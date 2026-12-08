@@ -27,3 +27,7 @@ func unlockFile(*os.File) error { return nil }
 func processAlive(int) bool { return false }
 
 func signalProcess(int, string) error { return errUnsupportedPlatform }
+
+func ownLikeParent(*os.File, bool) error { return nil }
+
+func ownPathLikeParent(string) error { return nil }

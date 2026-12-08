@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A status report that leaves a settled row as it is does not rewrite it; a
@@ -13,7 +14,7 @@ import (
 // the stall watch sees it alive. Several images reconcile in one report, and
 // an unknown ref is skipped.
 func TestImagePresenceWritesOnlyWhatChanged(t *testing.T) {
-	st, err := Open("file:store_image_presence_changed?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_presence_changed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestImagePresenceWritesOnlyWhatChanged(t *testing.T) {
 // itself) becomes present without the failed attempt's source and reason; a
 // failed row the runtime still lacks keeps them, so the failure stays visible.
 func TestImagePresenceClearsAFailedTransferOnceTheImageArrives(t *testing.T) {
-	st, err := Open("file:store_image_presence_failed?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_presence_failed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestImagePresenceClearsAFailedTransferOnceTheImageArrives(t *testing.T) {
 }
 
 func TestRuntimeImageCopyOwnsStatusUntilCompletion(t *testing.T) {
-	s, err := Open("file:runtime_copy_status?mode=memory&cache=shared", bus.New())
+	s, err := Open(memdb.DSN(t, "runtime_copy_status"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

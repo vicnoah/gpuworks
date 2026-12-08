@@ -122,6 +122,8 @@ func completionNativeOwner(t *testing.T, db *Database, h *completionReplyHold) *
 }
 func TestNativeCompletionUsesOriginalBeginDeadline(t *testing.T) {
 	requireDatabaseHelper(t)
+	// The unmodified client reports a timed-out call as driver.ErrBadConn.
+	requirePatchedDqliteClient(t)
 	for _, statement := range []string{"COMMIT", "ROLLBACK"} {
 		t.Run(statement, func(t *testing.T) {
 			db := contentionDatabase(t)
@@ -233,6 +235,8 @@ func TestNativeCanceledCompletionDiscardsWithoutSendingSQL(t *testing.T) {
 
 func TestNativeCompletionCancellationWithoutDeadlineDiscardsWire(t *testing.T) {
 	requireDatabaseHelper(t)
+	// The unmodified client bounds a call only by a deadline.
+	requirePatchedDqliteClient(t)
 	db := contentionDatabase(t)
 	h := &completionReplyHold{entered: make(chan struct{}), release: make(chan struct{})}
 	var once sync.Once

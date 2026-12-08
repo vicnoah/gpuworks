@@ -52,7 +52,9 @@ func maintenancePolicyForDatabase(dsn string, layout selfinstall.Layout, policyF
 	if err != nil {
 		return securefile.Policy{}, false, err
 	}
-	if !sameResetPasswordFile(dbPath, filepath.Join(layout.DataDir, "gpuworks.db")) {
+	// Matched by data directory, not by the file: a replicated installation
+	// has no gpuworks.db, only the native directory beside its path.
+	if filepath.Base(dbPath) != "gpuworks.db" || !sameResetPasswordFile(filepath.Dir(dbPath), layout.DataDir) {
 		return securefile.Policy{}, false, nil
 	}
 	policy, err := policyFor(layout)

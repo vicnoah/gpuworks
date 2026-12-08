@@ -15,6 +15,7 @@ func TestSGLangSpeculativeAlgorithmReachesTheEngineInItsOwnSpelling(t *testing.T
 	for _, tc := range []struct{ written, want string }{
 		{"DSPARK", "DSPARK"}, {"NEXTN", "NEXTN"}, {"EAGLE", "EAGLE"},
 		{"dspark", "DSPARK"}, {"eagle3", "EAGLE3"}, {"Standalone", "STANDALONE"},
+		{"DFLASH", "DFLASH"}, {"dflash", "DFLASH"}, {"frozen_kv_mtp", "FROZEN_KV_MTP"}, {"UNO", "UNO"},
 	} {
 		raw, residual, err := ReverseArgs(EngineSGLang, []string{"--speculative-algorithm", tc.written})
 		if err != nil || len(residual) != 0 || raw["speculative_algorithm"] != tc.want {
@@ -40,14 +41,21 @@ func TestSGLangSpeculativeAlgorithmReachesTheEngineInItsOwnSpelling(t *testing.T
 	}
 
 	// vLLM's method names are not SGLang algorithms: SGLang calls MTP NEXTN and
-	// a separate draft model STANDALONE, and would refuse either name.
-	for _, name := range []string{"mtp", "draft_model"} {
-		out, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: map[string]any{"speculative_algorithm": name}})
+	// a separate draft model STANDALONE, so the typed configuration takes those
+	// names. Any other name is a suggestion list miss and passes as written.
+	for _, tc := range []struct{ written, want string }{
+		{"mtp", "NEXTN"}, {"draft_model", "STANDALONE"}, {"MY_PLUGIN_ALGO", "MY_PLUGIN_ALGO"},
+	} {
+		out, err := Materialize(MaterializeInput{Engine: EngineSGLang, Raw: map[string]any{"speculative_algorithm": tc.written}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ValidateLaunchConfigForEngine(EngineSGLang, out.Quick); err == nil {
-			t.Fatalf("SGLang accepted the vLLM method name %q", name)
+		if err := ValidateLaunchConfigForEngine(EngineSGLang, out.Quick); err != nil {
+			t.Fatalf("%s: %v", tc.written, err)
+		}
+		built := engine.Build(Params{ModelPath: "/model", APIPort: 30000, Quick: out.Quick})
+		if !argvHas(built.Entrypoint, "--speculative-algorithm", tc.want) {
+			t.Fatalf("%s: argv %v lacks --speculative-algorithm %s", tc.written, built.Entrypoint, tc.want)
 		}
 	}
 }

@@ -27,7 +27,7 @@ const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deployments: read("deployments"), deploy: read("deploy"), common: read("common") } },
+  resources: { en: { deployments: read("deployments"), deploy: read("deploy"), common: read("common"), acceleratorFeature: read("acceleratorFeature") } },
   defaultNS: "deployments",
   interpolation: { escapeValue: false },
 });
@@ -138,7 +138,7 @@ test("the candidate table pages and filters on the server, from the keyboard", a
   await within(modal).findByText("node gpu-1 does not satisfy pool ∈ {a, b}");
   assert.deepEqual(asked.at(-1), { status: "unmet", offset: 0, limit: 50 });
   // An accelerator refusal arrives as a code and is rendered in the reader's language.
-  const feature = i18n.t("common:acceleratorFeature.names.engine_sleep");
+  const feature = i18n.t("acceleratorFeature:names.engine_sleep");
   assert.notEqual(feature, "engine_sleep");
   assert.ok(within(modal).getByText(i18n.t("deploy:schedule.accelerator_feature_unsupported", { vendor: "AMD", feature })));
   assert.equal(within(modal).queryByText(/accelerator_feature_unsupported/), null);

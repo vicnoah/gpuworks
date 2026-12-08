@@ -1,8 +1,48 @@
 {
-  "schema_version": 4,
-  "catalog_version": "2026-11-27.ce83219c",
-  "sha256": "17015549b792f77da83808f9877d957d1409b3b7c649bbb1c1759f833aae4909",
+  "schema_version": 5,
+  "catalog_version": "2026-12-07.ec2a7805",
+  "sha256": "acdf3c228446414d048fba7e3943448f66fe637b38c1c201ef60164481ee78b8",
   "series": [
+    {
+      "name": "Basalt · CUDA",
+      "engine": "callable",
+      "purpose": "inference",
+      "framework": "cuda",
+      "versions": [
+        {
+          "name": "cuda13.0-basalt0.7.0-r1",
+          "image_ref": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1",
+          "engine_version": "0.7.0",
+          "framework_version": "13.0",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1"
+          ],
+          "registry_digest": "sha256:51fd9f521af10b970890524991d9e2fbb7e622668de7dae656082225d433341f",
+          "auto_select": "manual"
+        }
+      ]
+    },
+    {
+      "name": "Hyperflare · CUDA",
+      "engine": "callable",
+      "purpose": "inference",
+      "framework": "cuda",
+      "versions": [
+        {
+          "name": "cuda13.2-flare0.5.3-r1",
+          "image_ref": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1",
+          "engine_version": "0.5.3",
+          "framework_version": "13.2",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1"
+          ],
+          "registry_digest": "sha256:89be3f3037625f2fc1490fec65a1d1fe2e64749463f9720a80db6c76cb35f722",
+          "auto_select": "manual"
+        }
+      ]
+    },
     {
       "name": "MLX Audio · Metal",
       "engine": "callable",
@@ -263,6 +303,18 @@
             "quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5"
           ],
           "registry_digest": "sha256:19216f47d43e59068266bb4d6d0150f3dea74f202a97e2e3142eeca8240bde9d",
+          "auto_select": "manual"
+        },
+        {
+          "name": "cuda13.0-strata0.2.24-r3",
+          "image_ref": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3",
+          "engine_version": "0.2.24",
+          "framework_version": "13.0",
+          "arch": "amd64",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3"
+          ],
+          "registry_digest": "sha256:3022f2797c648c7c861a17f1457c13168850967749ca061f43b120ce5a0c778d",
           "auto_select": "manual"
         }
       ]
@@ -541,6 +593,20 @@
           "notes": "310P 的 0.30.0rc2 档。**不含 mooncake**：该型号没有对应的 NPU 传输后端。 该硬件没有 bf16 单元，部署规格必须钉 `--dtype float16`。 base 是否仍留着遮蔽真 triton 的空目录待构建时确认，先沿用 0.27.1rc1 档的 PURGE_STUB_PKGS 声明；若已修复，构建会因「声明过期」失败，届时删掉该项。\nrequires: engine, overlays\nmodel: 310p"
         },
         {
+          "name": "cann9.2-910b-vllm0.30.0-r1",
+          "image_ref": "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1",
+          "engine_version": "0.30.0",
+          "framework_version": "9.2",
+          "arch": "multi",
+          "registry_sources": [
+            "quay.io/gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1",
+            "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1"
+          ],
+          "registry_digest": "sha256:7ac8a84f7f8a5f4b0705a1d2eef2a216cf532441e808530390e51e9327caebdf",
+          "auto_select": "manual",
+          "notes": "910B 的 vllm 0.30.0 档（vllm-ascend 0.30.0 正式版），CANN 9.2，含 NPU 版 mooncake。\nmodel: 910b"
+        },
+        {
           "name": "cann9.2-910b-vllm0.30.0rc2-r1",
           "image_ref": "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0rc2-r1",
           "engine_version": "0.30.0rc2",
@@ -706,7 +772,12 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2"
           ],
           "auto_select": "manual",
-          "notes": "K100 等海光 DCU 的 vllm 档。**不含 omni**：厂商原件的 pip 清单是 vllm 0.18.1、 vllm-hcu 0.18.1、transformers 5.5.0、flash-attn、flash_mla，没有 vllm-omni； 海光的 omni 负载在推理目录里走厂商 custom:* 系列镜像，不依赖本档。 内置 vllm-hcu-apply-patches（推理目录的 pre_start_argv 依赖它）。 callable runtime 不烤进镜像：推理目录用 sha256 钉住同一资产并只读挂到同一路径。\nrequires: engine, hcu_patches, overlays, diffusion"
+          "notes": "KV 卸载（海光 K100_AI，2026-12-02 实测本档）：内存层不加 --disable-hybrid-kv-cache-manager 时引擎报 `Connector OffloadingConnector does not support HMA` 起不来，加上后对话正常、GPU→CPU 卸载计数增长；磁盘层报 `Unsupported spec type: TieringOffloadingSpec`（vllm-hcu 0.18.1 只注册 CPUOffloadingSpec）。 K100 等海光 DCU 的 vllm 档。**不含 omni**：厂商原件的 pip 清单是 vllm 0.18.1、 vllm-hcu 0.18.1、transformers 5.5.0、flash-attn、flash_mla，没有 vllm-omni； 海光的 omni 负载在推理目录里走厂商 custom:* 系列镜像，不依赖本档。 内置 vllm-hcu-apply-patches（推理目录的 pre_start_argv 依赖它）。 callable runtime 不烤进镜像：推理目录用 sha256 钉住同一资产并只读挂到同一路径。\nrequires: engine, hcu_patches, overlays, diffusion",
+          "kv_offload": {
+            "memory_tier": "supported",
+            "disk_tier": "unsupported",
+            "needs_hma_off": true
+          }
         },
         {
           "name": "dtk26.04-vllm0.21.0-r4",
@@ -718,7 +789,11 @@
             "quay.io/gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4",
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4"
           ],
-          "notes": "K100 等海光 DCU 的 vllm 0.21 档。r2 起应用 patches/vllm_dtk/001：base 自带海光构建的 mooncake-transfer-engine 0.3.10 与 vLLM 的 MooncakeConnector（PD 模式 vllm-mooncake 用它），但连接器 把拉取失败的请求当作已收到 KV，decode 照样回答、kv_load_failure_policy 不生效；补丁让失败的块上报给调度器。r3 起再应用 002、003：Qwen3.5/3.6/3.8 这类 GDN 混合模型做 PD 时，连接器原样只认全注意力（Mamba 层注册即断言失败、强制 HND 布局让混合模型算错），调度器遇到 多 KV 组的拉取失败直接让 EngineCore 崩；补丁让同 TP、PP=1 的混合模型按整页传 KV、prefill 只算 N-1、失败按策略处理（K100 实测 Qwen3.5-0.8B 与 hygon/Qwen3.8-27B-Channel-INT8-w8a8）。混合模型须带 `--no-disable-hybrid-kv-cache-manager`，平台对 vllm-mooncake 的混合模型自动加。r4 起再应用 004： 混合模型新分配的块要清零，调度器把块号随该步输出交给 worker 发清零 kernel，而 decode 在同一步发起远端 KV 拉取，二者无序，清零晚于写入时抹掉收到的 KV/状态（BW 实测把清零延后时 20/20 次输出错）；004 不清零 异步加载要写入的块（上游 vLLM 后来的 `_skip_zero_block_ids` 同理）。**不含 omni**：厂商原件（ubuntu22.04 / py3.10）的 pip 清单是 vllm 0.21.0、vllm-hcu 0.21.0（vllm 平台插件）、transformers 5.5.0、torch 2.10.0（dtk2604）， 没有 vllm-omni；海光的 omni 负载仍走厂商 custom:* 系列镜像。 内置 vllm-hcu-apply-patches（厂商 base 构建时已执行过一次，可重复执行；推理目录的 pre_start_argv 依赖它）。callable runtime 不烤进镜像：推理目录用 sha256 钉住同一资产并只读挂到同一路径。 注意：vllm-hcu 插件默认开启自定义量化 GEMM，compressed-tensors W8A8 INT8 在 K100 上输出全是 `!` （K100 真机实测）；INT8 spec 须设 `VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0`，BF16 不受影响。\nrequires: engine, hcu_patches, overlays, mooncake, mooncake_load_errors, mooncake_hybrid"
+          "notes": "KV 卸载（海光 K100_AI，2026-11-30 至 2026-12-02 实测本档）：内存层 在注册 KV cache 时断言失败（vllm-hcu 的 model runner 交给 OffloadingConnector 的 KV cache 不是 每层一个张量，`offloading/worker.py:99 assert isinstance(layer_kv_cache, torch.Tensor)`）； 磁盘层报 `Unsupported spec type: TieringOffloadingSpec`。两层都起不来。 K100 等海光 DCU 的 vllm 0.21 档。r2 起应用 patches/vllm_dtk/001：base 自带海光构建的 mooncake-transfer-engine 0.3.10 与 vLLM 的 MooncakeConnector（PD 模式 vllm-mooncake 用它），但连接器 把拉取失败的请求当作已收到 KV，decode 照样回答、kv_load_failure_policy 不生效；补丁让失败的块上报给调度器。r3 起再应用 002、003：Qwen3.5/3.6/3.8 这类 GDN 混合模型做 PD 时，连接器原样只认全注意力（Mamba 层注册即断言失败、强制 HND 布局让混合模型算错），调度器遇到 多 KV 组的拉取失败直接让 EngineCore 崩；补丁让同 TP、PP=1 的混合模型按整页传 KV、prefill 只算 N-1、失败按策略处理（K100 实测 Qwen3.5-0.8B 与 hygon/Qwen3.8-27B-Channel-INT8-w8a8）。混合模型须带 `--no-disable-hybrid-kv-cache-manager`，平台对 vllm-mooncake 的混合模型自动加。r4 起再应用 004： 混合模型新分配的块要清零，调度器把块号随该步输出交给 worker 发清零 kernel，而 decode 在同一步发起远端 KV 拉取，二者无序，清零晚于写入时抹掉收到的 KV/状态（BW 实测把清零延后时 20/20 次输出错）；004 不清零 异步加载要写入的块（上游 vLLM 后来的 `_skip_zero_block_ids` 同理）。**不含 omni**：厂商原件（ubuntu22.04 / py3.10）的 pip 清单是 vllm 0.21.0、vllm-hcu 0.21.0（vllm 平台插件）、transformers 5.5.0、torch 2.10.0（dtk2604）， 没有 vllm-omni；海光的 omni 负载仍走厂商 custom:* 系列镜像。 内置 vllm-hcu-apply-patches（厂商 base 构建时已执行过一次，可重复执行；推理目录的 pre_start_argv 依赖它）。callable runtime 不烤进镜像：推理目录用 sha256 钉住同一资产并只读挂到同一路径。 注意：vllm-hcu 插件默认开启自定义量化 GEMM，compressed-tensors W8A8 INT8 在 K100 上输出全是 `!` （K100 真机实测）；INT8 spec 须设 `VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM=0`，BF16 不受影响。\nrequires: engine, hcu_patches, overlays, mooncake, mooncake_load_errors, mooncake_hybrid",
+          "kv_offload": {
+            "memory_tier": "unsupported",
+            "disk_tier": "unsupported"
+          }
         }
       ]
     },
@@ -739,7 +814,10 @@
             "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2"
           ],
           "auto_select": "manual",
-          "notes": "PPU 的 vllm 档。omni、diffusion、mooncake 都来自 vanilla，所以本档同时能跑 omni 负载。本层只做：排障工具与 tini、清掉 vanilla 的 BASH_ENV 自启动 （每次 bash 启动都部署 cache bundle，拖慢健康检查）、把 vanilla 继承的 内网包源 env 改回公网源、运行期 env（VLLM_USE_V1=0 等）。\nrequires: engine, omni, mooncake, diffusion, overlays"
+          "notes": "KV 磁盘层（PPU ZW810E，宿主内核 4.19.90，2026-12-02 实测本档）： TieringOffloadingSpec 的 SharedOffloadRegion 调 madvise(MADV_POPULATE_WRITE)，本档 vLLM 没有 EINVAL 回退，内核低于 5.14 时引擎报 `OSError: [Errno 22] Invalid argument` 起不来；同一镜像在该 宿主上对 /dev/shm 映射调 madvise(23) 同样返回 EINVAL。内存层未实测，不声明。 PPU 的 vllm 档。omni、diffusion、mooncake 都来自 vanilla，所以本档同时能跑 omni 负载。本层只做：排障工具与 tini、清掉 vanilla 的 BASH_ENV 自启动 （每次 bash 启动都部署 cache bundle，拖慢健康检查）、把 vanilla 继承的 内网包源 env 改回公网源、运行期 env（VLLM_USE_V1=0 等）。\nrequires: engine, omni, mooncake, diffusion, overlays",
+          "kv_offload": {
+            "disk_min_kernel": "5.14"
+          }
         },
         {
           "name": "hggc13.0-vllm0.34.0-r1",

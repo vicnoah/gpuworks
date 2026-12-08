@@ -78,9 +78,11 @@ Rejections (the original quota remains unchanged):
 | `DGPU_QUOTA_NOT_EDITABLE` | Multi-node or PD deployments place each rank separately; their quotas cannot be changed here |
 | `DGPU_QUOTA_INVALID` | The limit is not a positive number |
 
+For a GPUWorks-managed NVIDIA vLLM launch with a known weight size, evaluation and creation compare estimated startup memory per GPU with the dGPU quota multiplied by the configured GPU memory utilization. A refusal reports the estimate, quota, and effective budget. Lowering utilization reduces the budget while the weights and startup overhead still need to fit. Explicit KV cache sizes, CPU weight offload, and custom launch commands retain the existing admission rules.
+
 The deployment timeline records “dGPU memory limit A → B” with the counts of instances updated immediately and those awaiting restart. When an instance exits because usage reaches its limit, the failure reason is
 `dGPU memory limit reached on GPU N: the engine needed X GiB, its limit is Y GiB`.
 
 <!-- translation-source-sha256: 0e22cc20e3de958312968368f2eaf8a7fa31c5cd0400e049731d93766c0e0457 # Enable and Troubleshoot dGPU -->
 <!-- translation-source-sha256: e35c0f7afb3c5d31efab3a4f42b4bdaf8f6f70d466917c2e2fd79dbd3c8a8ec5 ## Check Capabilities and Deploy -->
-<!-- translation-source-sha256: 54583a94289b3fac06569b63f90ff051ddb39ae8f74931d0bc21e505a0957a94 ## Adjust dGPU Quotas -->
+<!-- translation-source-sha256: 77459e6997e30868907847181b3df78abdd93a92b646a9c8612ce91b0a9cb076 ## Adjust dGPU Quotas -->

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // card is one probed NVIDIA card at a device index.
@@ -21,7 +22,7 @@ func card(index int, bdf string) proto.GPUInfo {
 
 func instanceRow(t *testing.T, s *Store, uuid string, nodeID uint, indexes []int, idents []string) {
 	t.Helper()
-	inst := &Instance{UUID: uuid, NodeID: nodeID, State: proto.InstRunning, GPUIndexes: jsonOf(t, indexes)}
+	inst := &Instance{TenantID: DefaultTenantID, UUID: uuid, NodeID: nodeID, State: proto.InstRunning, GPUIndexes: jsonOf(t, indexes)}
 	if len(idents) > 0 {
 		inst.GPUIdents = jsonOf(t, idents)
 	}
@@ -144,11 +145,11 @@ func TestCardIdentsForNeedsEveryCardIdentified(t *testing.T) {
 }
 
 func TestInstanceGPUIdentsMigrationBackfillsFromTheCurrentCards(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:instance-gpu-idents-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "instance-gpu-idents-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&SchemaMigration{}, &Node{}, &GPU{}, &Instance{}); err != nil {
+	if err := db.AutoMigrate(&SchemaMigration{}, &Node{}, &GPU{}, &instanceBeforeTenants{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("ALTER TABLE instances DROP COLUMN gpu_idents").Error; err != nil {

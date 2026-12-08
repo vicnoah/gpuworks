@@ -15,6 +15,10 @@ server 的 `/v1/*` 默认要求 API key 鉴权，规则见下文[认证](#认证
 
 这条规则覆盖全部 `/v1` 路由，包括 `/v1/models`、`/v1/key`、`/v1/files`、`/v1/batches`、`/v1/tokenize` 与 `/v1/detokenize`。401 的码按入口不同：网关路由返回 `INVALID_API_KEY`（`type` 为 `authentication_error`，见[错误](#错误)），Files 与 Batches 返回 OpenAI 格式的 `invalid_api_key`。
 
+key 本身有效、但它所属的账号已被停用时，返回 403 而不是 401：网关路由的码是 `USER_DISABLED`（`type` 为 `permission_error`），Files 与 Batches 是 `user_disabled`。key 不用换，由管理员重新启用账号后照常可用（见 [API 参考的账号](api.md#accounts账号与外部身份)）。只有带了完整、正确 key 的请求才会得到这个码；key 不对时仍是 401。Files 与 Batches 还按 key 所属账号检查路由的动作：扩展推的动作收紧不放行时回 403 `ACTION_NOT_ALLOWED`（`params.action` 为 `batches.read` 或 `batches.submit`，见 [API 参考的路由的动作](api.md#路由的动作)）。
+
+带了 key、但 server 此刻读不到 key 的记录（例如控制面数据库正在换 leader）时，不能判断 key 是否有效，不返回 401，而是返回 503，带 `Retry-After: 2`：网关路由的码是 `SERVICE_UNAVAILABLE`，Files 与 Batches 是 `service_unavailable`。key 不用换，稍后重发即可；原因记在 server 日志里（`proxy could not check the API key`，同一段故障约 10 秒记一行）。
+
 `GET /v1/models` 列出网关此刻能路由的服务名（来自网关按事件更新的路由表，不读数据库）：只含活跃部署，每个服务名一次，按名字排序；带范围的 key 只看到它能调用的部署的服务名。刚创建或刚停止的部署在路由表重建后出现或消失：部署事件后最多约 0.5 秒，没有事件时也每 2 秒刷新一次。
 
 ## 支持的操作
@@ -30,13 +34,13 @@ server 的 `/v1/*` 默认要求 API key 鉴权，规则见下文[认证](#认证
 | image generation | /v1/images/generations | JSON 或 multipart |
 | image editing | /v1/images/edits | multipart；必须以源图作为 `image` 文件字段 |
 | video generation | /v1/videos | JSON 或 multipart；可 async |
-| realtime | /v1/realtime | WebSocket |
+| realtime | /v1/realtime | WebSocket；按查询参数 `model` 选部署，客户端 `session.update` 事件里的同名 `model` 一并改成引擎的模型名；需要改名时（引擎用别名或模型挂载路径应答），网关转发握手时去掉压缩扩展（`Sec-WebSocket-Extensions`），这条连接的帧不压缩 |
 | System One | /v1/systemone | JSON；`state` 加一组带类型的问题（`noul` 是/否、`choice` 单选、`score` 打分；每次的问题数与选项数上限由模型决定，如 Intern-Decision 16 个问题、Laya 64 个），回每个问题的概率分布，不生成文本。线格式同 TypeSafe 的 System One API；用量只记 `usage.input_tokens` |
 | batch（Files 与 Batches） | /v1/files、/v1/batches | JSON；上传文件为 multipart。异步批处理，见[批处理](#批处理files-与-batches) |
 
 每个档位（spec）的 API contract（接口契约）声明该部署可用的操作和 endpoint（接口路径）。两个入口的检查范围不同：
 
-- 控制台试验场（`/api/v1/playground/v1/*`）按 contract 限定，不在其中的路径返回 404。
+- 控制台试验场（`/api/v1/playground/v1/*`）按 contract 限定，不在其中的路径返回 404。例外是[分词](#分词tokenize)的 `/v1/tokenize`、`/v1/detokenize`：它们不属于 contract，试验场与公网 `/v1` 一样提供（server 发压的评测经试验场取引擎的分词器）。
 - 公网 `/v1` 不做 contract 检查，只按 `model` 选副本并转发；引擎不支持的路径由引擎自己返回（通常是 404）。
 
 视频异步任务还提供 `GET /v1/videos/{id}`、`GET /v1/videos/{id}/content` 和 `DELETE /v1/videos/{id}`。
@@ -68,6 +72,8 @@ server 的 `/v1/*` 默认要求 API key 鉴权，规则见下文[认证](#认证
 - `/tokenize` 收 `prompt`，或 `messages`（可带 `add_generation_prompt`，缺省 `true`、`chat_template_kwargs`），另有 `add_special_tokens`、`return_token_strs`；回复 `{"count", "max_model_len", "tokens", "token_strs"}`，`token_strs` 不要时为 `null`。
 - `/detokenize` 收 `tokens`（整数数组），回复 `{"prompt": "..."}`。
 - 引擎的校验错误（400）与模型不存在（404，`{"error": {"message", "type": "NotFoundError", "param": "model", "code": 404}}`）原样返回。
+
+控制台试验场的 `/api/v1/playground/v1/tokenize`、`/api/v1/playground/v1/detokenize` 规则相同，另外遵守试验场的实例固定头 `X-GPUWorks-Instance`。
 
 分词不是推理流量：不计入网关的请求数、耗时与在途数，不留请求记录，不更新部署的最近请求时间，也不导出 trace。只接受 POST，其他方法网关回 405（带 `Allow: POST`）。根路径 `/tokenize` 归控制台，网关不接管。
 
@@ -262,6 +268,7 @@ PD 分离将输入提示词计算和后续生成交给不同实例。vLLM 顺序
 | `code` | 状态 | `type` | `param` | 含义 |
 |---|---|---|---|---|
 | `INVALID_API_KEY` | 401 | `authentication_error` | — | 缺少 API key 或 key 无效 |
+| `USER_DISABLED` | 403 | `permission_error` | — | key 有效，但它所属的账号已停用；管理员重新启用后照常可用 |
 | `MODEL_ACCESS_DENIED` | 403 | `permission_error` | `model` | 这个 API key 无权调用该模型（`params.model`） |
 | `MODEL_REQUIRED` | 400 | `invalid_request_error` | `model` | 请求没有指定 `model` |
 | `PRIORITY_CLASS_UNKNOWN` | 400 | `invalid_request_error` | — | 请求头 `params.header`（`X-GPUWorks-Priority-Class`）里的名称不是任何优先级类；令牌的每种策略都拒绝，不转发、不唤醒休眠的部署 |
@@ -290,6 +297,7 @@ PD 分离将输入提示词计算和后续生成交给不同实例。vLLM 顺序
 | `PD_PREFILL_UNAVAILABLE` | 503 | `server_error` | — | 没有 prefill 实例能接收请求（`params.reason`），带 `Retry-After: 2` |
 | `WAKE_REQUEST_ENDED` | 503 | `server_error` | — | 等待唤醒期间客户端断开 |
 | `SERVER_RESTARTING` | 503 | `server_error` | — | server 正在停止，带 `Retry-After: 10`，重发即可 |
+| `SERVICE_UNAVAILABLE` | 503 | `server_error` | — | 请求带了 key，但 server 此刻读不到 key 的记录（如控制面数据库正在换 leader），无法校验；key 可能有效，带 `Retry-After: 2`，重发即可，见[认证](#认证) |
 | `UPSTREAM_UNAVAILABLE` | 502 | `server_error` | — | 到引擎的隧道或连接失败（`params.detail`） |
 | `DATA_LANE_UNAVAILABLE` | 503 | `server_error` | — | 节点数据通道断开，5 秒内没重连，带 `Retry-After: 2`，可重试 |
 | `INSTANCE_UNAVAILABLE` | 503 | `server_error` | — | 实例在请求途中停止或重启，带 `Retry-After: 2`，可重试 |
@@ -312,6 +320,7 @@ PD 分离将输入提示词计算和后续生成交给不同实例。vLLM 顺序
 | 状态码 | 检查项 |
 |---|---|
 | 401 `INVALID_API_KEY` | 先检查 `Authorization: Bearer <key>`。完全不带 key 时，确认是否真的需要匿名访问（见[认证](#认证)）；`/v1` 默认拒绝一切不带 key 的请求 |
+| 403 `USER_DISABLED` | key 所属的账号已停用；请管理员在账号管理里重新启用，key 不用换 |
 | 404 `MODEL_NOT_FOUND` / `MODEL_ROUTE_NOT_EXPOSED` | 检查 `model` 名称；试验场还要看 contract |
 | 503 | 按 `code` 看[错误](#错误)：睡眠、启动中、节点离线或数据通道重连 |
 | 502 `UPSTREAM_UNAVAILABLE` | 查看 tunnel 和引擎日志 |

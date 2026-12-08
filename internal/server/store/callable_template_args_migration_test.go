@@ -8,6 +8,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A callable deployment created before the engine stopped appending
@@ -27,7 +29,7 @@ func TestCallableTemplateArgsMigration(t *testing.T) {
 		vllmDoc = `{"engine":"vllm","extra_args":["--enforce-eager"]}`
 	)
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}

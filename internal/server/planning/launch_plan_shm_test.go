@@ -7,13 +7,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The /dev/shm size a template states travels in the deployment's stored
 // snapshot, so the controller's launch and the form's preview both carry it,
 // and the deployment's own size still wins over it.
 func TestPlanLaunchTakesTheTemplateShmFromTheSnapshot(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch_template_shm?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch_template_shm"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestPlanLaunchTakesTheTemplateShmFromTheSnapshot(t *testing.T) {
 			controller.Source = LaunchSourceFromDeployment(dep)
 			preview := request
 			preview.Preview = true
-			preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides)
+			preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides, deploy.ResourceLayer{})
 			for name, req := range map[string]LaunchRequest{"controller": controller, "preview": preview} {
 				plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), req)
 				if err != nil {

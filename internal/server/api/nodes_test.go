@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNodeDTOIncludesGPUVendorAndArchID(t *testing.T) {
@@ -100,7 +101,7 @@ func TestNodeDTODerivesGPUArchitecture(t *testing.T) {
 }
 
 func TestCreateNodeEndpointReturnsPendingTokenAndInstallCommand(t *testing.T) {
-	st, err := store.Open("file:api_create_pending_node_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_pending_node_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestCreateNodeEndpointReturnsPendingTokenAndInstallCommand(t *testing.T) {
 // The console always sends the address its browser uses; the server never
 // guesses one, so a request without it is refused before any node exists.
 func TestCreateNodeRequiresTheServerURL(t *testing.T) {
-	st, err := store.Open("file:api_create_node_requires_url_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_requires_url_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestCreateNodeRequiresTheServerURL(t *testing.T) {
 }
 
 func TestCreateNodeServerDialPersistsAddressAndInstallCommand(t *testing.T) {
-	st, err := store.Open("file:api_create_node_serverdial_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_serverdial_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestCreateNodeServerDialPersistsAddressAndInstallCommand(t *testing.T) {
 }
 
 func TestCreateNodeServerDialRejectsAnInvalidListenAddress(t *testing.T) {
-	st, err := store.Open("file:api_create_node_serverdial_listen_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_serverdial_listen_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +245,7 @@ func TestCreateNodeServerDialRejectsAnInvalidListenAddress(t *testing.T) {
 }
 
 func TestCreateNodeServerDialRejectsInvalidAddress(t *testing.T) {
-	st, err := store.Open("file:api_create_node_serverdial_invalid_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_serverdial_invalid_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestCreateNodeServerDialRejectsInvalidAddress(t *testing.T) {
 }
 
 func TestCreateNodeServerDialRequiresAddress(t *testing.T) {
-	st, err := store.Open("file:api_create_node_serverdial_missing_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_serverdial_missing_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +294,7 @@ func TestCreateNodeServerDialRequiresAddress(t *testing.T) {
 }
 
 func TestCreateNodeRejectsInvalidServerURLBeforeCreatingPendingNode(t *testing.T) {
-	st, err := store.Open("file:api_create_node_invalid_url_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_node_invalid_url_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestCreateNodeRejectsInvalidServerURLBeforeCreatingPendingNode(t *testing.T
 }
 
 func TestRenameNodeEndpointDoesNotExposeToken(t *testing.T) {
-	st, err := store.Open("file:api_rename_node_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_rename_node_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func TestRenameNodeEndpointDoesNotExposeToken(t *testing.T) {
 }
 
 func TestGetNodeOnlyReturnsTokenToAdmin(t *testing.T) {
-	st, err := store.Open("file:api_node_token_acl_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_node_token_acl_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +465,7 @@ func TestNodeDoctorEndpoint(t *testing.T) {
 }
 
 func TestUpdateNodeRuntimeEndpoint(t *testing.T) {
-	st, err := store.Open("file:api_runtime_switch_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_runtime_switch_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +541,7 @@ func (upgradeStreams) OpenStorageDownload(context.Context, string, proto.StreamH
 }
 
 func TestUpgradeNodeEndpointPushesTheBinaryForTheNodeArch(t *testing.T) {
-	st, err := store.Open("file:api_upgrade_push_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_upgrade_push_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,7 +724,7 @@ func TestNodeDoctorEndpointMapsRPCError(t *testing.T) {
 }
 
 func TestDeleteNodeEndpoint(t *testing.T) {
-	st, err := store.Open("file:api_delete_node_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_node_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,7 +746,7 @@ func TestDeleteNodeEndpoint(t *testing.T) {
 }
 
 func TestDeleteNodeEndpointRejectsBusyNode(t *testing.T) {
-	st, err := store.Open("file:api_delete_busy_node_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_busy_node_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +754,7 @@ func TestDeleteNodeEndpointRejectsBusyNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateInstance(&store.Instance{UUID: "inst-busy", NodeID: n.ID, State: proto.InstRunning}); err != nil {
+	if _, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "inst-busy", NodeID: n.ID, State: proto.InstRunning}); err != nil {
 		t.Fatal(err)
 	}
 	h := apiHandlers{d: Deps{Store: st}}

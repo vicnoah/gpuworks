@@ -1,0 +1,121 @@
+model_id: funaudiollm/qwen-audio-3.1-jev-tiny
+source: upstream
+display_title: Qwen-Audio-3.1-Jev-Tiny
+parameter_count: 1.0B
+architecture: Qwen3_5TextModel + JevTinyAudioEncoder / System One decision head
+input_modalities: [text, audio]
+model_config: {kv_cache: false}
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+release_date: '2026-12-03'
+specs:
+- name: bf16-callable-nvidia
+  display_name_zh_cn: NVIDIA Ampere 及更新 · BF16
+  display_name_en: NVIDIA Ampere and newer · BF16
+  scenario: latency
+  engine: callable
+  image: gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1
+  - quay.io/gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny
+        revision: 63057b786f90c0faf5a98ffaa285e05c9bb76a5d
+    - modelscope:
+        repo_id: FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny
+        revision: 8d7102d37fed2fb99787bb2c8c889d76935c32fc
+  weight_bytes: 1884048818
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --adapter
+  - qwen_audio_jev_adapter
+  - --operation
+  - openai.chat
+  - --operation
+  - systemone.decide
+  - --max-concurrency
+  - '8'
+  - --request-timeout
+  - '120'
+  - --adapter-config
+  - '{"device":"cuda:0","dtype":"bfloat16","max_length":4096,"module_sha256":{"audio_jev.py":"cbed8a1e811d20019c44f572d5fc3340cc152213f93fb99bd29c3da4be60fb3b","configuration_jev.py":"872151f48b25d943287e93eaff0d7f079a2b5372fb40dbaa10866175995bca5a","modeling_jev.py":"a75f5069083c839f49b072272e16317b0c42fbd9da2c8fb0f866982234d5b7d7"}}'
+  env:
+    PYTHONPATH: /opt/gpuworks/runtime
+    PYTHONDONTWRITEBYTECODE: '1'
+    HF_HUB_OFFLINE: '1'
+  assets:
+  - file: assets/gpuworks-qwen-audio-jev-runtime.tar.gz
+    sha256: ac98bd25567ea0d4b805399b6255fff64585fc7a91ad88255e832ef4c47ef1c7
+    unpack_to: /opt/gpuworks/runtime
+  entrypoint:
+  - python3
+  - /opt/gpuworks/runtime/gpuworks_serve.py
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.count != 1:\n        return reject(\"runs on one GPU\")\n    if gpu.min_memory_gib < 6:\n        return reject(\"needs a GPU with at least 6 GiB\")\n    return accept(gpu_memory_mib_per_device=6144)\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+      example_input:
+        message: "这段音频里的乐器属于贝斯、吉他、键盘、长笛、弦乐，还是人声？"
+    - type: systemone.decide
+      endpoint: /v1/systemone
+      mode: sync
+      inputs:
+      - name: audios
+        kind: audio
+        encoding: data_url
+        required: true
+        multiple: true
+        max_items: 2
+        max_bytes: 20971520
+        formats:
+        - mime: audio/wav
+          extensions: [.wav, .wave]
+        label:
+          en: Audio clips
+          zh: 音频
+      - name: audio_roles
+        kind: select
+        multiple: true
+        max_items: 2
+        options: [input, reference, comparison]
+        defaults_by_count:
+        - [input]
+        - [reference, comparison]
+        label:
+          en: Audio roles
+          zh: 音频角色
+      example_input:
+        questions: |
+          {
+            "audio_content": {
+              "type": "choice",
+              "instructions": "What type of sound is primarily heard in audio_0?",
+              "criteria": {
+                "speech": "Clear human speech",
+                "music": "Musical instrument or singing",
+                "noise": "Background or environmental noise"
+              }
+            },
+            "speech_quality": {
+              "type": "score",
+              "instructions": "Rate the overall perceived speech quality of audio_0.",
+              "criteria": ["Very poor (1)", "Poor (2)", "Fair (3)", "Good (4)", "Excellent (5)"],
+              "score_values": [1, 2, 3, 4, 5]
+            }
+          }

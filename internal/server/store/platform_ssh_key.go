@@ -15,6 +15,8 @@ const platformSSHKeyID = 1
 // PlatformSSHKey is the server's own SSH key pair, used to log in to nodes
 // whose authorized_keys lists PublicKey. The private key is stored as a
 // secretbox ciphertext, like node SSH credentials.
+//
+// Ownership: platform.
 type PlatformSSHKey struct {
 	ID               uint   `gorm:"primaryKey"`
 	PrivateKeyCipher string `gorm:"size:8192"`

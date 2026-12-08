@@ -41,8 +41,13 @@ test("metrics appear and update while the reply streams, from continuous usage",
   await waitFor(() => assert.equal(metric("Token"), "4"));
   stream.frame({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 } });
   stream.end();
-  await screen.findByRole("button", { name: pane.copyReply });
+  const copy = await screen.findByRole("button", { name: pane.copyReply });
   assert.equal(metric("Token"), "4");
+  // The copy action ends the metrics row under the reply, so it stays next to
+  // a short reply instead of the far end of the model-name row.
+  const row = document.querySelector(".playground-metrics");
+  assert.ok(row?.lastElementChild?.contains(copy));
+  assert.equal(document.querySelector(".playground-message-meta button"), null);
 });
 
 test("without usage on every chunk the running count is marked as an estimate", async () => {

@@ -660,7 +660,7 @@ func TestStateFileLoading(t *testing.T) {
 	}
 	// An unreadable state file location (a directory) is also survivable.
 	m = e.manager(func(o *Options) { o.StateFile = dir })
-	m.recordMount(e.path("x"), "a:/b") // save fails (rename onto a directory) but must not panic
+	m.recordMount(e.path("x"), "a:/b", "") // save fails (rename onto a directory) but must not panic
 }
 
 func TestManagerDo(t *testing.T) {

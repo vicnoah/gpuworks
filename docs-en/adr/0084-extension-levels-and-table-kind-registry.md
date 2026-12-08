@@ -1,6 +1,6 @@
 # ADR 0084: Extension Levels and Criteria; Pushed Table Kinds Described by a Registry, and Compiled Modules Push the Same Tables as Plugin Packages
 
-Date: 2026-11-27 · Status: Proposed (adds to [ADR 0071](0071-installable-extensions.md) decisions 3 and 8; does not change the frozen `gwx/1` wire format)
+Date: 2026-11-27 · Status: Accepted, steps 1 and 2 implemented (adds to [ADR 0071](0071-installable-extensions.md) decisions 3 and 8; does not change the frozen `gwx/1` wire format)
 
 ## Background
 
@@ -43,7 +43,7 @@ Compiled modules (T1) and plugin packages (T2) also express the same thing in tw
 5. **Pushed table kinds are described by a registry.** Each kind has one descriptor in `pushstate`; the framework reads descriptors and no longer branches on kinds:
    - the kind name, the class (restriction, grant, display, opaque; ADR 0071 decision 8), whether it is privileged, and the row cap;
    - strict decoding and validation (wire schema to the core's canonical form, "typed persistence" in ADR 0071 decision 8);
-   - the merge rule (union, minimum, exclusive by key, everyone allows), implemented by the framework; a descriptor only picks one;
+   - the merge rule (union, minimum, exclusive by key, everyone allows): the descriptor names the rule it follows and implements its combine function with the merge helpers the framework provides; a test checks the named rule is one its class allows (a restriction only tightens);
    - the function that compiles the snapshot, and the hook that executes it;
    - the next step time when there is a timeline, and the degradation rule on disconnect (grant class).
 
@@ -69,16 +69,16 @@ Not applicable: this ADR is a mechanism and adds nothing extensible. The registr
 
 ## Implementation status
 
-Not implemented. Order:
+Steps 1 and 2 are implemented; 3 and 4 are not:
 
-1. The registry and the migration of the five existing kinds, with the `pushstate_kind_refs_outside_descriptors` budget; refactoring only, golden files unchanged.
-2. The in-process push entry of `app.Host`, with contract tests (`internal/testenv/extmodule`).
-3. Existing methods expressible as data become thin wrappers one by one, one commit each; decision-function methods are marked frozen in the docs.
-4. A line in `CLAUDE.md` under "文档与计划": an ADR that adds an extensible capability must have an "扩展等级" section.
+1. Implemented. `internal/server/pushstate` has one descriptor per kind (`tableKind`, each in its own `kind_<kind>.go`): the kind's name, class, what a push needs (by row, answered by the key's authority; a privileged table granted by the certificate; the namespace authority; the approved `push:<kind>`), the merge rule (union, minimum, exclusive by key, none), the ownership check of the rows, the entry count, the normal form, the per-entry difference, the typed rows and their read-back at boot, compilation, combination into the snapshot, the next-step instant, the down grace (grants), overrides and the uninstall impact. The merge rule is a label the descriptor names: the framework does not dispatch on it; each descriptor's combine function implements it with the framework's helpers (the first owner's entry, the tighter limit), and a test checks each descriptor's class against `extapi.ClassOf` and that its merge rule is one its class allows. The framework reads kinds only through the descriptors: the budget counts references to kind constants and table body types (`extapi.*V1`) outside the descriptor files, and the test `TestTheFrameworkNamesNoKindCode` rejects, by syntax tree, any reference outside them to a name they declare. The five existing kinds moved in with the wire format, persistence and behaviour unchanged, and the existing golden files and contract tests untouched. On the wire side (`pkg/extapi`), strict decoding, the row limits and the classes also come from one table of kinds, and `DecodeTable` no longer branches per kind. The `pushstate_kind_refs_outside_descriptors` budget is 0. "Every owner allows" is added with the first kind that needs it. The kind-to-tables map `internal/server/store` uses to delete a kind's rows stays in the store: a new kind adds its typed tables and a migration there anyway.
+2. Implemented. A compiled module declares in `Init`, with `Host.DeclarePushedState`, the kinds it pushes, the feature keys its availability rows answer for (`gate` `self` or `none`) and the codes its notices use; once every `Init` has run, `Host.PushState` pushes a whole table and `Host.WithdrawState` withdraws one, through the same decoding, checks, merge, persistence and enforcement as a plugin package's push (`pushstate.Module`). Its identity is the module name, under the project publisher; the kinds it declared stand for both the approved permissions and the certificate's grants, and a kind it did not declare is refused whatever the kind's push rule (`PLUGIN_STATE_NOT_PERMITTED`, availability included). A module that declares `attestations` is the authority of its own keys only, and its attestations are not relayed to the project publisher's packages. Tables that a package pushed before a module took its id (`PLUGIN_ID_TAKEN`): those of kinds the module declares are the module's, and its next push replaces them; those of other kinds are left out at boot (logged), stay stored, take effect again in a build without the module, and are deleted when that package is uninstalled. A module runs in the server's process and is never down, so its grants never narrow. The contract tests are in `internal/testenv/extmodule`; merging with a plugin package's rows needs a real plugin process, so that case is in `internal/testenv/extplugin`.
+3. Not implemented: existing methods expressible as data become thin wrappers one by one, one commit each; decision-function methods are marked frozen in the docs.
+4. Not implemented: a line in `CLAUDE.md` under "文档与计划": an ADR that adds an extensible capability must have an "扩展等级" section.
 
-<!-- translation-source-sha256: d916e562ce621552fbde500f599adca029657685782e9cb529b5a3956400d3f5 # ADR 0084: Extension Levels and Criteria; Pushed Table Kinds Described by a Registry, and Compiled Modules Push the Same Tables as Plugin Packages -->
+<!-- translation-source-sha256: a8de39168a2614656ff62a19ac497e09cd507e0e2e0fbea701211b4dbc0db730 # ADR 0084: Extension Levels and Criteria; Pushed Table Kinds Described by a Registry, and Compiled Modules Push the Same Tables as Plugin Packages -->
 <!-- translation-source-sha256: 7ed5284792c5426a692a11983dc57b9f5565fce3ee0e7f26b95e030e1b75cfbe ## Background -->
-<!-- translation-source-sha256: 15ea9c439ba805251621605eb4f64b9d943aa52ec64bbe314b5ce9e5795390d7 ## Decision -->
+<!-- translation-source-sha256: 09a19361a9978013b7bb37ba07c7b0a4d700ec97a148f8ba12cfbe91f59193ad ## Decision -->
 <!-- translation-source-sha256: 281313ddafa375dc6ee90cce339fa01b05733cdb2acc19e165a6b3a9c99f0928 ## Extension level of this ADR -->
 <!-- translation-source-sha256: d656f3ce2a2d900dfd722247fbd08840e4066a0c1d85993a49e1fdc3dbde3d48 ## Trade-offs -->
-<!-- translation-source-sha256: fbf3dbb0eea7a2c85c058a9974a32b00384a174afd546453ee4ffe46914d7c38 ## Implementation status -->
+<!-- translation-source-sha256: 8894818ecd462fc7c832aa61f665da99b5f88344be6d8e0b64863cbdfdc4d7b9 ## Implementation status -->

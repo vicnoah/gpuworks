@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelInferenceConfigMigrationBackfillsLegacyFieldsAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model-inference-config-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model-inference-config-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func newTimelineRig(t *testing.T) *timelineRig {
 		}
 	}
 	mk := func(name, level string) *store.Deployment {
-		dep, err := rig.st.CreateDeployment(presetDeployment(&store.Deployment{ModelID: 1, NodeID: node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, level))
+		dep, err := createDeployment(rig.st, presetDeployment(&store.Deployment{ModelID: 1, NodeID: node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, level))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +72,7 @@ func newTimelineRig(t *testing.T) *timelineRig {
 		{UUID: "inst-res", DeploymentID: r.res.ID, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", CreatedAt: r.t0.Add(-48 * time.Hour)},
 	} {
 		in := in
+		in.TenantID = store.DefaultTenantID
 		if err := rig.st.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -105,11 +106,11 @@ func TestSchedulingTimelineWire(t *testing.T) {
 	// It yielded once to the deployment sharing card 1 and was woken twice,
 	// each event naming its instance on this node, as the automation writes
 	// them.
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": r.plain.ID, "level": 2, "instances": []string{"inst-shared"}})
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "resume", "instances": []string{"inst-shared"}})
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "schedule", "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": r.plain.ID, "level": 2, "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "resume", "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "schedule", "instances": []string{"inst-shared"}})
 	// A neighbour on the page put to sleep for the shared deployment counts as yielded-to.
-	r.st.AddDeploymentEventCode(r.plain.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": r.shared.ID, "instances": []string{"inst-plain"}})
+	r.st.AddDeploymentEventCode(r.plain.TenantID, r.plain.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": r.shared.ID, "instances": []string{"inst-plain"}})
 	// The resident one: nothing recorded at all, so its row says awake.
 
 	status, body := r.get("?node=" + r.node.UUID)
@@ -336,6 +337,7 @@ func TestSharingStatsSayWhereEachDeploymentIs(t *testing.T) {
 		{UUID: "inst-shared-2", DeploymentID: r.shared.ID, NodeID: r.node.ID, State: proto.InstRunning, GPUIndexes: "[1]", CreatedAt: r.t0},
 	} {
 		in := in
+		in.TenantID = store.DefaultTenantID
 		if err := r.st.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)
 		}

@@ -124,6 +124,9 @@ type Proxy struct {
 	// openAccess caches the security switch that lets /v1 accept a request
 	// with no API key (open_access.go); the zero value reads as closed.
 	openAccess inferenceOpenAccessCache
+	// keyCheckLog rate-limits the log of keys the store could not check
+	// (key_check.go).
+	keyCheckLog keyCheckLog
 }
 
 // SetRequestSink wires where each forwarded request's record goes. It must
@@ -299,6 +302,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			if err := boundUpstreamError(resp); err != nil {
 				return err
 			}
+			wrapRealtimeModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context()))
 			if resp.StatusCode != http.StatusSwitchingProtocols && wrapReplyModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context())) && ob != nil {
 				ob.declaredLen = -1
 			}
@@ -481,11 +485,21 @@ func (p *Proxy) serveSelectedTarget(w http.ResponseWriter, r *http.Request, publ
 // authenticate checks the platform API key and names the caller: the key
 // and its owner, received now. A request without a key is refused unless an
 // administrator turned open access on (open_access.go), in which case the
-// caller is anonymous.
+// caller is anonymous. A missing or invalid key is answered 401, the key of
+// a disabled account 403 USER_DISABLED, and a key the store could not check
+// 503 with Retry-After.
 func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, bool) {
-	caller, identity, ok := p.identifyKey(r)
-	if !ok {
+	caller, identity, err := p.identifyKey(r)
+	switch {
+	case err == nil:
+		return caller, identity, true
+	case errors.Is(err, store.ErrUserDisabled):
+		writeAPIError(w, r, ErrorUserDisabled, nil)
+	case errors.Is(err, store.ErrInvalidAPIKey):
 		writeAPIError(w, r, ErrorInvalidAPIKey, nil)
+	default:
+		w.Header().Set("Retry-After", strconv.Itoa(keyCheckRetryAfterSeconds))
+		writeAPIError(w, r, ErrorServiceUnavailable, nil)
 	}
-	return caller, identity, ok
+	return caller, store.APIKeyIdentity{}, false
 }

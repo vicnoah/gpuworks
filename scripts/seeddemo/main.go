@@ -98,8 +98,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "qwen32b", ModelID: model.ID, NodeID: node.ID, ServedName: "qwen2.5-32b",
-		State: "active", Replicas: 1})
+	// Demo data lives in the default tenant; the deployment is owned by
+	// account 1, the administrator a demo server starts with.
+	dep, err := st.InTenant(store.DefaultTenantID).CreateDeploymentWithRequirements(&store.Deployment{Name: "qwen32b", ModelID: model.ID, NodeID: node.ID, ServedName: "qwen2.5-32b",
+		State: "active", Replicas: 1, OwnerAccountID: 1}, nil)
 	if err != nil {
 		log.Fatal(err)
 	}

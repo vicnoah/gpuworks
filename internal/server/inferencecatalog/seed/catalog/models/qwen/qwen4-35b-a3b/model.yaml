@@ -1,0 +1,3806 @@
+model_id: qwen/qwen4-35b-a3b
+source: upstream
+display_title: Qwen4-35B-A3B
+parameter_count: 35B (3B active) + 20B n-gram embedding
+architecture: moe
+input_modalities:
+- text
+- image
+- video
+context_length: 1048576
+release_date: '2026-12-03'
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+model_config: {model_type: qwen4_moe, num_hidden_layers: 40, hidden_size: 2048, num_attention_heads: 16, num_key_value_heads: 2, head_dim: 256, max_position_embeddings: 1048576, layer_types: [linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention, linear_attention, linear_attention, linear_attention, full_attention], vision_config: {patch_size: 16, max_position_embeddings: 2304}}
+specs:
+# The upstream vLLM recipe for one NVIDIA card (H200, B200/B300, RTX PRO
+# 6000): the FP8 checkpoint, NVFP4 KV cache, FP8 sparse-attention indexer
+# cache and three MTP draft tokens. vLLM keeps the 20B-parameter n-gram
+# embedding table in host RAM by default (about 19 GiB), so only 37.5 GiB of
+# the 56 GiB checkpoint lands on the card (measured on an RTX PRO 6000 96 GB).
+# No --max-model-len: the model's native 1M context leaves room for about
+# 5.7M KV tokens on a 96 GB card.
+- name: fp8-vllm-nvidia-tp1
+  display_name_zh_cn: Ada 及以上 · 单卡 ≥80 GB · FP8 · MTP
+  display_name_en: Ada+ · 1 GPU ≥80 GB · FP8 · MTP
+  scenario: balanced
+  engine: vllm
+  image: vllm/vllm-openai:qwen4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    # FP8 weights and the NVFP4 KV cache need Ada (sm89) or newer.
+    cc: '>=8.9'
+  args:
+  - --trust-remote-code
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - nvfp4
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 79:
+              return reject("needs a GPU with at least 80 GB")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Two 24 GB cards (RTX 4090), tensor parallel 2, same FP8 checkpoint and
+# NVFP4 KV cache, no MTP. Measured on 2x RTX 4090: 18.15 GiB of weights per
+# card with the n-gram table in host RAM. At the deployment default of 0.9
+# the engine exits with only 0.13 GiB of KV cache left, so the recipe raises
+# --gpu-memory-utilization to 0.95, drops the vision encoder
+# (--limit-mm-per-prompt with no images or videos) and caps the context at
+# 32K: 207,842 KV tokens, 6.3 concurrent 32K requests. The 62 GiB test
+# node used about 39 GiB of host RAM while serving (32 GiB of it shared
+# memory, which holds the n-gram table).
+- name: fp8-vllm-nvidia-24g-tp2
+  display_name_zh_cn: Ada 及以上 · 2 × 24 GB · FP8 · 32K 纯文本
+  display_name_en: Ada+ · 2 × 24 GB · FP8 · 32K text only
+  scenario: balanced
+  engine: vllm
+  image: vllm/vllm-openai:qwen4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    # FP8 weights and the NVFP4 KV cache need Ada (sm89) or newer.
+    cc: '>=8.9'
+  args:
+  - --trust-remote-code
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - nvfp4
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '16'
+  - --gpu-memory-utilization
+  - '0.95'
+  - --limit-mm-per-prompt
+  - '{"image":0,"video":0}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 GPUs of one node")
+          if gpu.min_memory_gib < 23:
+              return reject("needs two GPUs with at least 24 GB each")
+          return accept(gpu_memory_mib_per_device=20480, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# One 32 GB consumer Blackwell card (RTX 5090), the SGLang cookbook's RTX 5090
+# setting: RadixArk's NVFP4 checkpoint (NVFP4 routed experts, FP8 n-gram
+# table) with the n-gram table offloaded to host RAM (--ple-offload-embedding)
+# and a 32K token pool. Measured on an RTX 5090: 23.4 GB of weights on the
+# card, 30.4 GB in use while serving; the Mamba state cache caps it at 6
+# running requests. The first start compiles FlashInfer and TileLang kernels
+# and took about 19 minutes on a udocker node.
+- name: nvfp4-sglang-nvidia-rtx5090
+  display_name_zh_cn: RTX 5090 · NVFP4 · 32K · N-gram 表放内存
+  display_name_en: RTX 5090 · NVFP4 · 32K · n-gram table in host RAM
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    # NVFP4 experts on consumer and workstation Blackwell (sm120).
+    cc: '>=12.0'
+  args:
+  - --trust-remote-code
+  - --ple-offload-embedding
+  - --mem-fraction-static
+  - '0.90'
+  - --max-total-tokens
+  - '32768'
+  - --context-length
+  - '32768'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a GPU with at least 32 GB")
+          return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Two RTX 5090s, tensor parallel: each card holds half the NVFP4 weights
+# (about 11.7 GB) and half of each token's KV (about 9.5 KB), so a 1M-token
+# pool (about 9.5 GB per card) fits the native 1M context. Sized from the
+# one-card measurement.
+- name: nvfp4-sglang-nvidia-rtx5090-tp2
+  display_name_zh_cn: 2 × RTX 5090 · NVFP4 · 1M · N-gram 表放内存
+  display_name_en: 2 × RTX 5090 · NVFP4 · 1M · n-gram table in host RAM
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    # NVFP4 experts on consumer and workstation Blackwell (sm120).
+    cc: '>=12.0'
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ple-offload-embedding
+  - --mem-fraction-static
+  - '0.90'
+  - --max-total-tokens
+  - '1048576'
+  - --context-length
+  - '1048576'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs tensor parallel over exactly 2 GPUs on one node")
+          if gpu.min_memory_gib < 31:
+              return reject("needs GPUs with at least 32 GB")
+          return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# T-Head PPU ZW810E (96 GB), the SGLang cookbook's PPU setting with its
+# SAIL image (SGLang 0.5.23+qwen4, PPU SDK 2.2.1): BF16 weights, the FA3
+# attention backend, 128K context, tensor parallel over the cards given (one
+# or two). SGLang offloads the n-gram table to pinned host memory by default.
+# Measured on 810E: one card holds 66.7 GB of weights, a BF16 KV pool of
+# 394,112 tokens and up to 22 running requests; two cards hold 34 GB each,
+# 2.43M KV tokens and up to 148 requests. The image has no qwen4 tool-call
+# parser; `auto` resolves to Qwen4's format. The first start captures prefill
+# CUDA graphs for about 6.5 minutes (about 9 minutes to ready).
+- name: bf16-sglang-ppu-810e
+  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡
+  display_name_en: PPU 810E · BF16 · 1–2 cards
+  scenario: balanced
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same recipe on two cards with the native 1M context: tensor parallel 2
+# leaves a 2.43M-token BF16 KV pool (measured), so two full 1M requests fit.
+- name: bf16-sglang-ppu-810e-tp2-1m
+  display_name_zh_cn: PPU 810E · BF16 · 2 卡 · 1M 上下文
+  display_name_en: PPU 810E · BF16 · 2 cards · 1M context
+  scenario: balanced
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '1048576'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs tensor parallel over exactly 2 cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same recipe with MTP (NEXTN, 3 steps, 4 draft tokens). Measured on one
+# card: accept length 2.9 on GSM8K text and single-stream decoding about 1.7x
+# faster; the MTP state caps one card at 9 running requests and startup takes
+# about 12 minutes.
+- name: bf16-sglang-ppu-810e-mtp
+  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡 · MTP
+  display_name_en: PPU 810E · BF16 · 1–2 cards · MTP
+  scenario: latency
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - NEXTN
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# DFlash2 speculative decoding with RadixArk's block-diffusion draft
+# (5 layers, 395M parameters, block size 8; it reads hidden states of the
+# target's middle layers). Measured on one RTX PRO 6000 96 GB: accept length
+# 5.6-5.9 on GSM8K text; on real text 461 tok/s per user against 166
+# without speculation; GSM8K 97.73% (97.5% without). Capped at 8 running
+# requests, the card keeps a 1.14M-token KV pool for the native 1M context
+# (uncapped it holds 21 requests and 790K tokens; 59 without speculation),
+# so this suits per-user speed, not batch throughput. Startup takes about
+# 6 minutes.
+- name: nvfp4-sglang-nvidia-dflash2
+  display_name_zh_cn: Blackwell · 单卡 ≥80 GB · NVFP4 · DFlash2
+  display_name_en: Blackwell · 1 GPU ≥80 GB · NVFP4 · DFlash2
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    # NVFP4 experts need Blackwell tensor cores.
+    cc: '>=10.0'
+  args:
+  - --trust-remote-code
+  - --no-ple-offload-embedding
+  - --mem-fraction-static
+  - '0.88'
+  - --max-running-requests
+  - '8'
+  - --chunked-prefill-size
+  - '8192'
+  - --context-length
+  - '1048576'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  performance_tradeoffs:
+  - param: --max-running-requests
+    reason: memory_fit
+    detail_en: Each running request keeps DFlash's linear-attention state (5 slots); capping at 8 instead of the 21 the card would otherwise hold leaves a 1.14M-token KV pool, so one request can use the native 1M context.
+    detail_zh: 每个运行中的请求都要保留 DFlash 的线性注意力状态（5 个槽）；把并发上限压到 8（否则单卡约 21），KV 池才有 114 万 token，单个请求能用满原生 1M 上下文。
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 80:
+              return reject("needs a GPU with at least 80 GB")
+          return accept(gpu_memory_mib_per_device=61440, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# DFlash2 on one RTX 5090 (32 GB). Memory is tight: 0.90 of the card with
+# 4096-token prefill chunks runs out of memory on a 2048-token prompt, and
+# 0.88 leaves the linear-attention state cache too small for one request. With
+# 2048-token chunks and decode graphs for batch 1 only, one request runs at
+# about 500 tok/s (real text, TPOT 2 ms; accept length 5.45, GSM8K 98.5% on the
+# first 200 questions). One running request.
+- name: nvfp4-sglang-nvidia-rtx5090-dflash2
+  display_name_zh_cn: RTX 5090 · NVFP4 · 32K · DFlash2 · 单路
+  display_name_en: RTX 5090 · NVFP4 · 32K · DFlash2 · 1 request
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    cc: '>=12.0'
+  args:
+  - --trust-remote-code
+  - --ple-offload-embedding
+  - --mem-fraction-static
+  - '0.90'
+  - --chunked-prefill-size
+  - '2048'
+  - --max-running-requests
+  - '1'
+  - --cuda-graph-max-bs-decode
+  - '1'
+  - --max-total-tokens
+  - '32768'
+  - --context-length
+  - '32768'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  performance_tradeoffs:
+  - param: --max-running-requests
+    reason: memory_fit
+    detail_en: On 32 GB the NVFP4 weights, the draft and one request's linear-attention state (5 slots with DFlash) leave no room for a second request; the two-card recipe runs 8.
+    detail_zh: 32 GB 显存放下 NVFP4 权重、草稿模型和一个请求的线性注意力状态（DFlash 每个请求 5 个槽）后，放不下第二个请求；两卡档位可跑 8 路。
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a GPU with at least 32 GB")
+          return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# DFlash2 on two RTX 5090s, tensor parallel: half the weights and half of
+# each request's linear-attention state per card (about 0.65 GB with DFlash)
+# leave room for 8 running requests, 128K context and a 256K-token KV pool.
+# Sized from the one-card measurement.
+- name: nvfp4-sglang-nvidia-rtx5090-dflash2-tp2
+  display_name_zh_cn: 2 × RTX 5090 · NVFP4 · 128K · DFlash2
+  display_name_en: 2 × RTX 5090 · NVFP4 · 128K · DFlash2
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:qwen4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    cc: '>=12.0'
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --ple-offload-embedding
+  - --mem-fraction-static
+  - '0.90'
+  - --chunked-prefill-size
+  - '2048'
+  - --max-running-requests
+  - '8'
+  - --cuda-graph-max-bs-decode
+  - '8'
+  - --max-total-tokens
+  - '262144'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs tensor parallel over exactly 2 GPUs on one node")
+          if gpu.min_memory_gib < 31:
+              return reject("needs GPUs with at least 32 GB")
+          return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# DFlash2 on one PPU 810E. The SAIL image's SGLang (0.5.23+qwen4) lacks two
+# fixes from SGLang's qwen4 branch this needs, and pre_start_script
+# backports both before the engine starts: the Qwen4 model now hands the draft the target-layer
+# hidden states (without it, CUDA graph capture fails unpacking them), and
+# the sparse-attention pending index-key ring is sized from the draft-token
+# count instead of the compression ratio (without it, more than 4 draft
+# tokens per step are refused). Each edit must match the image text exactly
+# or the container exits before the engine starts; an already-patched or
+# fixed image skips them. Measured: accept length 5.65, single-stream about
+# 328 tok/s on real text (124 without speculation, about 210 with MTP), GSM8K
+# 97.65% (the same as without speculation), up to 7 running requests on one
+# card; startup takes about 20 minutes.
+- name: bf16-sglang-ppu-810e-dflash2
+  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡 · DFlash2
+  display_name_en: PPU 810E · BF16 · 1–2 cards · DFlash2
+  scenario: latency
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  pre_start_script: |
+    python3 - <<'PY'
+    # Wire DFlash/EAGLE3 aux hidden-state capture into the PPU SGLang build's Qwen4
+    # model (sglang 0.5.23 + qwen4): the layer never records the captured hidden
+    # state and the VL wrapper drops the aux list, so the speculative target fails
+    # with "too many values to unpack". Mirrors upstream sglang 0.5.24's qwen4_exp.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    else:
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        path = os.path.join(root, "srt/models/qwen4_exp.py")
+    src = open(path).read()
+    if 'kwargs.get("captured_last_layer_outputs")' in src:
+        print("qwen4 aux capture patch: already applied"); sys.exit(0)
+    def sub(old, new, count=1):
+        global src
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 aux capture patch: expected {count} match(es), found {n}: {old.splitlines()[0]!r}")
+        src = src.replace(old, new)
+    sub('''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+            try:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            finally:
+                self._ple_forward_batch = self._ple_batch = None
+    ''', '''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+            captured=None,
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+            else:
+                self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+                try:
+                    hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+                finally:
+                    self._ple_forward_batch = self._ple_batch = None
+            if captured is not None:
+                captured.capture(hidden_states)
+            return hidden_states
+    ''')
+    sub('''            hidden_states, forward_batch, kwargs.get("ple_batch")
+            )''', '''            hidden_states,
+                forward_batch,
+                kwargs.get("ple_batch"),
+                kwargs.get("captured_last_layer_outputs"),
+            )''', count=2)
+    sub('''        if not forward_batch.forward_mode.is_idle():
+                return hidden_states, hc_hidden_states''', '''        if not forward_batch.forward_mode.is_idle():
+                self.last_aux_hidden_states = aux_hidden_states
+                return hidden_states, hc_hidden_states''')
+    sub('''                input_ids,
+                    forward_batch,
+                )
+                return hidden_states
+            return model_output''', '''                input_ids,
+                    forward_batch,
+                )
+                if self.layers_to_capture:
+                    return hidden_states, self.last_aux_hidden_states
+                return hidden_states
+            return model_output''')
+    sub('''        if hc_hidden_states is not None and isinstance(output, LogitsProcessorOutput):''',
+        '''        if (
+                hc_hidden_states is not None
+                and not self.capture_aux_hidden_states
+                and isinstance(output, LogitsProcessorOutput)
+            ):''')
+    open(path, "w").write(src)
+    print("qwen4 aux capture patch: applied to", path)
+    PY
+    python3 - <<'PY'
+    # Let the PPU SGLang build's Qwen4 sparse attention (QSA) verify more than
+    # compress_ratio draft tokens per step: size the per-request pending index-key
+    # ring from --speculative-num-draft-tokens (compress_ratio + rows - 1, rounded
+    # up to a power of two) and address it by position % ring instead of
+    # position % compress_ratio. Mirrors upstream sglang 0.5.24's QSA ring.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        base = sys.argv[1]
+    else:
+        base = os.path.join(importlib.util.find_spec("sglang").submodule_search_locations[0], "srt")
+    def load(rel):
+        return open(os.path.join(base, rel)).read()
+    pool_rel = "mem_cache/qsa_kv_pool.py"
+    if "def qsa_pending_ring_size" in load(pool_rel):
+        print("qwen4 QSA ring patch: already applied"); sys.exit(0)
+    edits = {}
+    def sub(rel, old, new, count=1):
+        src = edits.get(rel) or load(rel)
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {count} match(es), found {n}: {old.strip().splitlines()[0]!r}")
+        edits[rel] = src.replace(old, new)
+    # Pool: ring sized from the largest verify window.
+    sub(pool_rel, "class QSATokenToKVPool(HybridLinearKVPool):", '''def qsa_pending_ring_size(compress_ratio: int, max_rows_per_request: int = 1) -> int:
+        span = int(compress_ratio) + max(int(max_rows_per_request), 1) - 1
+        return 1 << (span - 1).bit_length()
+
+
+    class QSATokenToKVPool(HybridLinearKVPool):''')
+    sub(pool_rel, "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n", "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n        qsa_max_rows_per_request: int = 1,\n")
+    sub(pool_rel, "        ring_slots = self.qsa_num_request_slots * self.qsa_compress_ratio\n", '''        self.qsa_ring_size = qsa_pending_ring_size(
+                self.qsa_compress_ratio, qsa_max_rows_per_request
+            )
+            ring_slots = self.qsa_num_request_slots * self.qsa_ring_size
+    ''')
+    sub(pool_rel, "            tensors,\n            self.qsa_compress_ratio,\n        )", "            tensors,\n            self.qsa_ring_size,\n        )")
+    sub("mem_cache/kv_cache_configurator.py", "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n            )",
+        "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n                qsa_max_rows_per_request=max_speculative_num_draft_tokens() or 1,\n            )")
+    # Slot arithmetic: position % ring.
+    md = "layers/attention/qsa/metadata.py"
+    sub(md, "    compress_ratio: int,\n    is_extend: bool,\n", "    compress_ratio: int,\n    ring_size: int,\n    is_extend: bool,\n")
+    sub(md, "    slots = requests * compress_ratio + positions % compress_ratio\n", "    slots = requests * ring_size + positions % ring_size\n")
+    sub(md, "        slots = torch.where(pending, slots, positions % compress_ratio)\n", "        slots = torch.where(pending, slots, positions % ring_size)\n")
+    sub(md, "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n) -> torch.Tensor:", "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n    ring_size: int,\n) -> torch.Tensor:")
+    sub(md, "    return requests[:, None] * compress_ratio + positions % compress_ratio\n", "    return requests[:, None] * ring_size + positions % ring_size\n")
+    gm = "layers/attention/qsa/graph_metadata.py"
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n")
+    sub(gm, "req * RATIO + (current % RATIO).to(tl.int64))", "req * RING + (current % RING).to(tl.int64))")
+    sub(gm, "            slot = req * RATIO + (member % RATIO).to(tl.int64)\n", "            slot = req * RING + (member % RING).to(tl.int64)\n")
+    sub(gm, "        RATIO=indexer.compress_ratio,\n", "        RATIO=indexer.compress_ratio,\n        RING=pool.qsa_ring_size,\n")
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):")
+    sub(gm, "                MAX_PAGES,\n                RATIO,\n                FULL_PAGE,\n", "                MAX_PAGES,\n                RATIO,\n                RING,\n                FULL_PAGE,\n")
+    sub(gm, "        pool.qsa_compress_ratio,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )", "        pool.qsa_compress_ratio,\n        pool.qsa_ring_size,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )")
+    sub(gm, "    buffers, req_to_token, row_stride, max_pages, ratio, full_page = args\n", "    buffers, req_to_token, row_stride, max_pages, ratio, ring, full_page = args\n")
+    sub(gm, "        max_pages,\n        ratio,\n        full_page,\n        num_warps=1,", "        max_pages,\n        ratio,\n        ring,\n        full_page,\n        num_warps=1,")
+    # Call sites pass the ring size next to the ratio.
+    def add_ring(rel, pool_exprs, expected):
+        src = edits.get(rel) or load(rel)
+        out, i, n = [], 0, 0
+        while True:
+            j = min((k for k in (src.find("build_pending_ring_slots(", i), src.find("build_group_ring_slots(", i)) if k >= 0), default=-1)
+            if j < 0:
+                break
+            line_start = src.rfind("\n", 0, j) + 1
+            if src[line_start:j].strip().startswith(("def", "import", "from")) or src[line_start:j].strip() == "":
+                if src[line_start:j].strip() == "" and src[j-1:j] != "(":
+                    pass
+            k = src.find("compress_ratio=", j)
+            close = src.find("\n", k)
+            call_head = src[line_start:j]
+            if "def " in call_head or k < 0 or k - j > 600:
+                out.append(src[i:j + 1]); i = j + 1; continue
+            val = src[k + len("compress_ratio="):close].rstrip(",")
+            indent = src[src.rfind("\n", 0, k) + 1:k]
+            out.append(src[i:close + 1] + f"{indent}ring_size={pool_exprs[val]},\n")
+            i = close + 1; n += 1
+        out.append(src[i:])
+        if n != expected:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {expected} ring call sites, found {n}")
+        edits[rel] = "".join(out)
+    add_ring("layers/attention/qsa/qsa_indexer.py", {"self.compress_ratio": "metadata.token_to_kv_pool.qsa_ring_size"}, 2)
+    be = "layers/attention/qwen_sparse_attn_backend.py"
+    add_ring(be, {"self.compress_ratio": "self.token_to_kv_pool.qsa_ring_size", "ratio": "pool.qsa_ring_size"}, 4)
+    sub(be, '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None or not forward_mode.is_target_verify():
+                return
+            if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                raise NotImplementedError(
+                    "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                )
+            draft_tokens = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            if draft_tokens > self.compress_ratio:
+                # The pending-group ring keys state by position % ratio; a verify
+                # window wider than the ratio would collide within one forward.
+                raise NotImplementedError(
+                    "Qwen QSA requires speculative_num_draft_tokens <= the QSA "
+                    f"compress ratio ({self.compress_ratio}): the pending "
+                    f"index-key ring holds one group; got {draft_tokens}"
+                )
+    ''', '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None:
+                return
+            if forward_mode.is_target_verify():
+                if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                    raise NotImplementedError(
+                        "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                    )
+                rows = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            elif forward_mode.is_draft_extend_v2():
+                rows = int(getattr(spec_info, "num_tokens_per_req", 0) or 0)
+            else:
+                return
+            ring_size = self.token_to_kv_pool.qsa_ring_size
+            # Ring must fit max uncompressed tokens (compress_ratio - 1) + draft rows.
+            if self.compress_ratio + rows - 1 > ring_size:
+                raise NotImplementedError(
+                    f"Qwen QSA {forward_mode.name} of {rows} rows per request needs "
+                    "a pending index-key ring of at least "
+                    f"{self.compress_ratio + rows - 1} slots, but it has {ring_size} "
+                    "(sized at startup from --speculative-num-draft-tokens)"
+                )
+    ''')
+    for rel, src in edits.items():
+        compile(src, rel, "exec")
+    for rel, src in edits.items():
+        open(os.path.join(base, rel), "w").write(src)
+    print("qwen4 QSA ring patch: applied to", ", ".join(sorted(edits)))
+    PY
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: Qwen/Qwen4-35B-A3B
+          revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+      - huggingface:
+          repo_id: Qwen/Qwen4-35B-A3B
+          revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+    weight_bytes: 113664855284
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# DFlash2 on a W8A8 INT8 checkpoint of Qwen4-35B-A3B: the routed experts in
+# 36 of the 40 layers are per-channel INT8 with dynamic per-token INT8
+# activations (compressed-tensors), everything else stays BF16. The SAIL
+# image runs them on its PPU INT8 MoE kernel; same two backported fixes as
+# the BF16 DFlash2 recipe. Measured on one card: single-stream 361 tok/s on
+# GSM8K (323 with BF16), accept length 5.65, GSM8K 97.42% (97.65% with BF16);
+# the weights take 39.8 GB instead of about 70 GB, so one card holds 23
+# running requests (7 with BF16) and about 1,750 tok/s with all GSM8K
+# questions in flight (930 with BF16).
+- name: w8a8-sglang-ppu-810e-dflash2
+  display_name_zh_cn: PPU 810E · W8A8 INT8 · 1–2 卡 · DFlash2
+  display_name_en: PPU 810E · W8A8 INT8 · 1–2 cards · DFlash2
+  scenario: latency
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Qwen4-35B-A3B-W8A8-INT8
+        revision: 85b221f352e9792eeeddb155bd6775474423a406
+  weight_bytes: 84776455888
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  pre_start_script: |
+    python3 - <<'PY'
+    # Wire DFlash/EAGLE3 aux hidden-state capture into the PPU SGLang build's Qwen4
+    # model (sglang 0.5.23 + qwen4): the layer never records the captured hidden
+    # state and the VL wrapper drops the aux list, so the speculative target fails
+    # with "too many values to unpack". Mirrors upstream sglang 0.5.24's qwen4_exp.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    else:
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        path = os.path.join(root, "srt/models/qwen4_exp.py")
+    src = open(path).read()
+    if 'kwargs.get("captured_last_layer_outputs")' in src:
+        print("qwen4 aux capture patch: already applied"); sys.exit(0)
+    def sub(old, new, count=1):
+        global src
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 aux capture patch: expected {count} match(es), found {n}: {old.splitlines()[0]!r}")
+        src = src.replace(old, new)
+    sub('''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+            try:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            finally:
+                self._ple_forward_batch = self._ple_batch = None
+    ''', '''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+            captured=None,
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+            else:
+                self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+                try:
+                    hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+                finally:
+                    self._ple_forward_batch = self._ple_batch = None
+            if captured is not None:
+                captured.capture(hidden_states)
+            return hidden_states
+    ''')
+    sub('''            hidden_states, forward_batch, kwargs.get("ple_batch")
+            )''', '''            hidden_states,
+                forward_batch,
+                kwargs.get("ple_batch"),
+                kwargs.get("captured_last_layer_outputs"),
+            )''', count=2)
+    sub('''        if not forward_batch.forward_mode.is_idle():
+                return hidden_states, hc_hidden_states''', '''        if not forward_batch.forward_mode.is_idle():
+                self.last_aux_hidden_states = aux_hidden_states
+                return hidden_states, hc_hidden_states''')
+    sub('''                input_ids,
+                    forward_batch,
+                )
+                return hidden_states
+            return model_output''', '''                input_ids,
+                    forward_batch,
+                )
+                if self.layers_to_capture:
+                    return hidden_states, self.last_aux_hidden_states
+                return hidden_states
+            return model_output''')
+    sub('''        if hc_hidden_states is not None and isinstance(output, LogitsProcessorOutput):''',
+        '''        if (
+                hc_hidden_states is not None
+                and not self.capture_aux_hidden_states
+                and isinstance(output, LogitsProcessorOutput)
+            ):''')
+    open(path, "w").write(src)
+    print("qwen4 aux capture patch: applied to", path)
+    PY
+    python3 - <<'PY'
+    # Let the PPU SGLang build's Qwen4 sparse attention (QSA) verify more than
+    # compress_ratio draft tokens per step: size the per-request pending index-key
+    # ring from --speculative-num-draft-tokens (compress_ratio + rows - 1, rounded
+    # up to a power of two) and address it by position % ring instead of
+    # position % compress_ratio. Mirrors upstream sglang 0.5.24's QSA ring.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        base = sys.argv[1]
+    else:
+        base = os.path.join(importlib.util.find_spec("sglang").submodule_search_locations[0], "srt")
+    def load(rel):
+        return open(os.path.join(base, rel)).read()
+    pool_rel = "mem_cache/qsa_kv_pool.py"
+    if "def qsa_pending_ring_size" in load(pool_rel):
+        print("qwen4 QSA ring patch: already applied"); sys.exit(0)
+    edits = {}
+    def sub(rel, old, new, count=1):
+        src = edits.get(rel) or load(rel)
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {count} match(es), found {n}: {old.strip().splitlines()[0]!r}")
+        edits[rel] = src.replace(old, new)
+    # Pool: ring sized from the largest verify window.
+    sub(pool_rel, "class QSATokenToKVPool(HybridLinearKVPool):", '''def qsa_pending_ring_size(compress_ratio: int, max_rows_per_request: int = 1) -> int:
+        span = int(compress_ratio) + max(int(max_rows_per_request), 1) - 1
+        return 1 << (span - 1).bit_length()
+
+
+    class QSATokenToKVPool(HybridLinearKVPool):''')
+    sub(pool_rel, "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n", "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n        qsa_max_rows_per_request: int = 1,\n")
+    sub(pool_rel, "        ring_slots = self.qsa_num_request_slots * self.qsa_compress_ratio\n", '''        self.qsa_ring_size = qsa_pending_ring_size(
+                self.qsa_compress_ratio, qsa_max_rows_per_request
+            )
+            ring_slots = self.qsa_num_request_slots * self.qsa_ring_size
+    ''')
+    sub(pool_rel, "            tensors,\n            self.qsa_compress_ratio,\n        )", "            tensors,\n            self.qsa_ring_size,\n        )")
+    sub("mem_cache/kv_cache_configurator.py", "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n            )",
+        "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n                qsa_max_rows_per_request=max_speculative_num_draft_tokens() or 1,\n            )")
+    # Slot arithmetic: position % ring.
+    md = "layers/attention/qsa/metadata.py"
+    sub(md, "    compress_ratio: int,\n    is_extend: bool,\n", "    compress_ratio: int,\n    ring_size: int,\n    is_extend: bool,\n")
+    sub(md, "    slots = requests * compress_ratio + positions % compress_ratio\n", "    slots = requests * ring_size + positions % ring_size\n")
+    sub(md, "        slots = torch.where(pending, slots, positions % compress_ratio)\n", "        slots = torch.where(pending, slots, positions % ring_size)\n")
+    sub(md, "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n) -> torch.Tensor:", "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n    ring_size: int,\n) -> torch.Tensor:")
+    sub(md, "    return requests[:, None] * compress_ratio + positions % compress_ratio\n", "    return requests[:, None] * ring_size + positions % ring_size\n")
+    gm = "layers/attention/qsa/graph_metadata.py"
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n")
+    sub(gm, "req * RATIO + (current % RATIO).to(tl.int64))", "req * RING + (current % RING).to(tl.int64))")
+    sub(gm, "            slot = req * RATIO + (member % RATIO).to(tl.int64)\n", "            slot = req * RING + (member % RING).to(tl.int64)\n")
+    sub(gm, "        RATIO=indexer.compress_ratio,\n", "        RATIO=indexer.compress_ratio,\n        RING=pool.qsa_ring_size,\n")
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):")
+    sub(gm, "                MAX_PAGES,\n                RATIO,\n                FULL_PAGE,\n", "                MAX_PAGES,\n                RATIO,\n                RING,\n                FULL_PAGE,\n")
+    sub(gm, "        pool.qsa_compress_ratio,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )", "        pool.qsa_compress_ratio,\n        pool.qsa_ring_size,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )")
+    sub(gm, "    buffers, req_to_token, row_stride, max_pages, ratio, full_page = args\n", "    buffers, req_to_token, row_stride, max_pages, ratio, ring, full_page = args\n")
+    sub(gm, "        max_pages,\n        ratio,\n        full_page,\n        num_warps=1,", "        max_pages,\n        ratio,\n        ring,\n        full_page,\n        num_warps=1,")
+    # Call sites pass the ring size next to the ratio.
+    def add_ring(rel, pool_exprs, expected):
+        src = edits.get(rel) or load(rel)
+        out, i, n = [], 0, 0
+        while True:
+            j = min((k for k in (src.find("build_pending_ring_slots(", i), src.find("build_group_ring_slots(", i)) if k >= 0), default=-1)
+            if j < 0:
+                break
+            line_start = src.rfind("\n", 0, j) + 1
+            if src[line_start:j].strip().startswith(("def", "import", "from")) or src[line_start:j].strip() == "":
+                if src[line_start:j].strip() == "" and src[j-1:j] != "(":
+                    pass
+            k = src.find("compress_ratio=", j)
+            close = src.find("\n", k)
+            call_head = src[line_start:j]
+            if "def " in call_head or k < 0 or k - j > 600:
+                out.append(src[i:j + 1]); i = j + 1; continue
+            val = src[k + len("compress_ratio="):close].rstrip(",")
+            indent = src[src.rfind("\n", 0, k) + 1:k]
+            out.append(src[i:close + 1] + f"{indent}ring_size={pool_exprs[val]},\n")
+            i = close + 1; n += 1
+        out.append(src[i:])
+        if n != expected:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {expected} ring call sites, found {n}")
+        edits[rel] = "".join(out)
+    add_ring("layers/attention/qsa/qsa_indexer.py", {"self.compress_ratio": "metadata.token_to_kv_pool.qsa_ring_size"}, 2)
+    be = "layers/attention/qwen_sparse_attn_backend.py"
+    add_ring(be, {"self.compress_ratio": "self.token_to_kv_pool.qsa_ring_size", "ratio": "pool.qsa_ring_size"}, 4)
+    sub(be, '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None or not forward_mode.is_target_verify():
+                return
+            if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                raise NotImplementedError(
+                    "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                )
+            draft_tokens = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            if draft_tokens > self.compress_ratio:
+                # The pending-group ring keys state by position % ratio; a verify
+                # window wider than the ratio would collide within one forward.
+                raise NotImplementedError(
+                    "Qwen QSA requires speculative_num_draft_tokens <= the QSA "
+                    f"compress ratio ({self.compress_ratio}): the pending "
+                    f"index-key ring holds one group; got {draft_tokens}"
+                )
+    ''', '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None:
+                return
+            if forward_mode.is_target_verify():
+                if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                    raise NotImplementedError(
+                        "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                    )
+                rows = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            elif forward_mode.is_draft_extend_v2():
+                rows = int(getattr(spec_info, "num_tokens_per_req", 0) or 0)
+            else:
+                return
+            ring_size = self.token_to_kv_pool.qsa_ring_size
+            # Ring must fit max uncompressed tokens (compress_ratio - 1) + draft rows.
+            if self.compress_ratio + rows - 1 > ring_size:
+                raise NotImplementedError(
+                    f"Qwen QSA {forward_mode.name} of {rows} rows per request needs "
+                    "a pending index-key ring of at least "
+                    f"{self.compress_ratio + rows - 1} slots, but it has {ring_size} "
+                    "(sized at startup from --speculative-num-draft-tokens)"
+                )
+    ''')
+    for rel, src in edits.items():
+        compile(src, rel, "exec")
+    for rel, src in edits.items():
+        open(os.path.join(base, rel), "w").write(src)
+    print("qwen4 QSA ring patch: applied to", ", ".join(sorted(edits)))
+    PY
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: w8a8
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-W8A8-INT8
+          revision: 85b221f352e9792eeeddb155bd6775474423a406
+    weight_bytes: 84776455888
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same on two cards with the native 1M context: each card holds half the
+# weights, the KV pool reaches about 2.95M tokens and the SGLang default of
+# 48 running requests applies. Measured (128K context):
+# single-stream 439 tok/s on GSM8K (peak 608), GSM8K 97.35%, about 2,500
+# tok/s with all GSM8K questions in flight.
+- name: w8a8-sglang-ppu-810e-dflash2-tp2-1m
+  display_name_zh_cn: PPU 810E · W8A8 INT8 · 2 卡 · 1M 上下文 · DFlash2
+  display_name_en: PPU 810E · W8A8 INT8 · 2 cards · 1M context · DFlash2
+  scenario: latency
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Qwen4-35B-A3B-W8A8-INT8
+        revision: 85b221f352e9792eeeddb155bd6775474423a406
+  weight_bytes: 84776455888
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '1048576'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  pre_start_script: |
+    python3 - <<'PY'
+    # Wire DFlash/EAGLE3 aux hidden-state capture into the PPU SGLang build's Qwen4
+    # model (sglang 0.5.23 + qwen4): the layer never records the captured hidden
+    # state and the VL wrapper drops the aux list, so the speculative target fails
+    # with "too many values to unpack". Mirrors upstream sglang 0.5.24's qwen4_exp.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    else:
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        path = os.path.join(root, "srt/models/qwen4_exp.py")
+    src = open(path).read()
+    if 'kwargs.get("captured_last_layer_outputs")' in src:
+        print("qwen4 aux capture patch: already applied"); sys.exit(0)
+    def sub(old, new, count=1):
+        global src
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 aux capture patch: expected {count} match(es), found {n}: {old.splitlines()[0]!r}")
+        src = src.replace(old, new)
+    sub('''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+            try:
+                return self.attn_boundary.prepare(hidden_states, forward_batch)
+            finally:
+                self._ple_forward_batch = self._ple_batch = None
+    ''', '''        ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
+            captured=None,
+        ) -> torch.Tensor:
+            # The read runs inside prepare and reaches the PLE batch through the
+            # layer for the duration of that call.
+            if self.ple is None:
+                hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+            else:
+                self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+                try:
+                    hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
+                finally:
+                    self._ple_forward_batch = self._ple_batch = None
+            if captured is not None:
+                captured.capture(hidden_states)
+            return hidden_states
+    ''')
+    sub('''            hidden_states, forward_batch, kwargs.get("ple_batch")
+            )''', '''            hidden_states,
+                forward_batch,
+                kwargs.get("ple_batch"),
+                kwargs.get("captured_last_layer_outputs"),
+            )''', count=2)
+    sub('''        if not forward_batch.forward_mode.is_idle():
+                return hidden_states, hc_hidden_states''', '''        if not forward_batch.forward_mode.is_idle():
+                self.last_aux_hidden_states = aux_hidden_states
+                return hidden_states, hc_hidden_states''')
+    sub('''                input_ids,
+                    forward_batch,
+                )
+                return hidden_states
+            return model_output''', '''                input_ids,
+                    forward_batch,
+                )
+                if self.layers_to_capture:
+                    return hidden_states, self.last_aux_hidden_states
+                return hidden_states
+            return model_output''')
+    sub('''        if hc_hidden_states is not None and isinstance(output, LogitsProcessorOutput):''',
+        '''        if (
+                hc_hidden_states is not None
+                and not self.capture_aux_hidden_states
+                and isinstance(output, LogitsProcessorOutput)
+            ):''')
+    open(path, "w").write(src)
+    print("qwen4 aux capture patch: applied to", path)
+    PY
+    python3 - <<'PY'
+    # Let the PPU SGLang build's Qwen4 sparse attention (QSA) verify more than
+    # compress_ratio draft tokens per step: size the per-request pending index-key
+    # ring from --speculative-num-draft-tokens (compress_ratio + rows - 1, rounded
+    # up to a power of two) and address it by position % ring instead of
+    # position % compress_ratio. Mirrors upstream sglang 0.5.24's QSA ring.
+    import importlib.util, os, sys
+    if len(sys.argv) > 1:
+        base = sys.argv[1]
+    else:
+        base = os.path.join(importlib.util.find_spec("sglang").submodule_search_locations[0], "srt")
+    def load(rel):
+        return open(os.path.join(base, rel)).read()
+    pool_rel = "mem_cache/qsa_kv_pool.py"
+    if "def qsa_pending_ring_size" in load(pool_rel):
+        print("qwen4 QSA ring patch: already applied"); sys.exit(0)
+    edits = {}
+    def sub(rel, old, new, count=1):
+        src = edits.get(rel) or load(rel)
+        n = src.count(old)
+        if n != count:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {count} match(es), found {n}: {old.strip().splitlines()[0]!r}")
+        edits[rel] = src.replace(old, new)
+    # Pool: ring sized from the largest verify window.
+    sub(pool_rel, "class QSATokenToKVPool(HybridLinearKVPool):", '''def qsa_pending_ring_size(compress_ratio: int, max_rows_per_request: int = 1) -> int:
+        span = int(compress_ratio) + max(int(max_rows_per_request), 1) - 1
+        return 1 << (span - 1).bit_length()
+
+
+    class QSATokenToKVPool(HybridLinearKVPool):''')
+    sub(pool_rel, "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n", "        qsa_indexer_dtype: torch.dtype = torch.bfloat16,\n        qsa_max_rows_per_request: int = 1,\n")
+    sub(pool_rel, "        ring_slots = self.qsa_num_request_slots * self.qsa_compress_ratio\n", '''        self.qsa_ring_size = qsa_pending_ring_size(
+                self.qsa_compress_ratio, qsa_max_rows_per_request
+            )
+            ring_slots = self.qsa_num_request_slots * self.qsa_ring_size
+    ''')
+    sub(pool_rel, "            tensors,\n            self.qsa_compress_ratio,\n        )", "            tensors,\n            self.qsa_ring_size,\n        )")
+    sub("mem_cache/kv_cache_configurator.py", "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n            )",
+        "                qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),\n                qsa_max_rows_per_request=max_speculative_num_draft_tokens() or 1,\n            )")
+    # Slot arithmetic: position % ring.
+    md = "layers/attention/qsa/metadata.py"
+    sub(md, "    compress_ratio: int,\n    is_extend: bool,\n", "    compress_ratio: int,\n    ring_size: int,\n    is_extend: bool,\n")
+    sub(md, "    slots = requests * compress_ratio + positions % compress_ratio\n", "    slots = requests * ring_size + positions % ring_size\n")
+    sub(md, "        slots = torch.where(pending, slots, positions % compress_ratio)\n", "        slots = torch.where(pending, slots, positions % ring_size)\n")
+    sub(md, "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n) -> torch.Tensor:", "    sequence_ids: torch.Tensor,\n    compress_ratio: int,\n    ring_size: int,\n) -> torch.Tensor:")
+    sub(md, "    return requests[:, None] * compress_ratio + positions % compress_ratio\n", "    return requests[:, None] * ring_size + positions % ring_size\n")
+    gm = "layers/attention/qsa/graph_metadata.py"
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,  # full-KV tokens per page\n")
+    sub(gm, "req * RATIO + (current % RATIO).to(tl.int64))", "req * RING + (current % RING).to(tl.int64))")
+    sub(gm, "            slot = req * RATIO + (member % RATIO).to(tl.int64)\n", "            slot = req * RING + (member % RING).to(tl.int64)\n")
+    sub(gm, "        RATIO=indexer.compress_ratio,\n", "        RATIO=indexer.compress_ratio,\n        RING=pool.qsa_ring_size,\n")
+    sub(gm, "    RATIO: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):", "    RATIO: tl.constexpr,\n    RING: tl.constexpr,\n    FULL_PAGE: tl.constexpr,\n):")
+    sub(gm, "                MAX_PAGES,\n                RATIO,\n                FULL_PAGE,\n", "                MAX_PAGES,\n                RATIO,\n                RING,\n                FULL_PAGE,\n")
+    sub(gm, "        pool.qsa_compress_ratio,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )", "        pool.qsa_compress_ratio,\n        pool.qsa_ring_size,\n        pool.qsa_compressed_page_size * pool.qsa_compress_ratio,\n    )")
+    sub(gm, "    buffers, req_to_token, row_stride, max_pages, ratio, full_page = args\n", "    buffers, req_to_token, row_stride, max_pages, ratio, ring, full_page = args\n")
+    sub(gm, "        max_pages,\n        ratio,\n        full_page,\n        num_warps=1,", "        max_pages,\n        ratio,\n        ring,\n        full_page,\n        num_warps=1,")
+    # Call sites pass the ring size next to the ratio.
+    def add_ring(rel, pool_exprs, expected):
+        src = edits.get(rel) or load(rel)
+        out, i, n = [], 0, 0
+        while True:
+            j = min((k for k in (src.find("build_pending_ring_slots(", i), src.find("build_group_ring_slots(", i)) if k >= 0), default=-1)
+            if j < 0:
+                break
+            line_start = src.rfind("\n", 0, j) + 1
+            if src[line_start:j].strip().startswith(("def", "import", "from")) or src[line_start:j].strip() == "":
+                if src[line_start:j].strip() == "" and src[j-1:j] != "(":
+                    pass
+            k = src.find("compress_ratio=", j)
+            close = src.find("\n", k)
+            call_head = src[line_start:j]
+            if "def " in call_head or k < 0 or k - j > 600:
+                out.append(src[i:j + 1]); i = j + 1; continue
+            val = src[k + len("compress_ratio="):close].rstrip(",")
+            indent = src[src.rfind("\n", 0, k) + 1:k]
+            out.append(src[i:close + 1] + f"{indent}ring_size={pool_exprs[val]},\n")
+            i = close + 1; n += 1
+        out.append(src[i:])
+        if n != expected:
+            sys.exit(f"qwen4 QSA ring patch: {rel}: expected {expected} ring call sites, found {n}")
+        edits[rel] = "".join(out)
+    add_ring("layers/attention/qsa/qsa_indexer.py", {"self.compress_ratio": "metadata.token_to_kv_pool.qsa_ring_size"}, 2)
+    be = "layers/attention/qwen_sparse_attn_backend.py"
+    add_ring(be, {"self.compress_ratio": "self.token_to_kv_pool.qsa_ring_size", "ratio": "pool.qsa_ring_size"}, 4)
+    sub(be, '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None or not forward_mode.is_target_verify():
+                return
+            if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                raise NotImplementedError(
+                    "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                )
+            draft_tokens = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            if draft_tokens > self.compress_ratio:
+                # The pending-group ring keys state by position % ratio; a verify
+                # window wider than the ratio would collide within one forward.
+                raise NotImplementedError(
+                    "Qwen QSA requires speculative_num_draft_tokens <= the QSA "
+                    f"compress ratio ({self.compress_ratio}): the pending "
+                    f"index-key ring holds one group; got {draft_tokens}"
+                )
+    ''', '''    def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+            if forward_mode is None:
+                return
+            if forward_mode.is_target_verify():
+                if int(getattr(spec_info, "topk", 1) or 1) != 1:
+                    raise NotImplementedError(
+                        "Qwen QSA target verification supports only speculative_eagle_topk=1"
+                    )
+                rows = int(getattr(spec_info, "draft_token_num", 0) or 0)
+            elif forward_mode.is_draft_extend_v2():
+                rows = int(getattr(spec_info, "num_tokens_per_req", 0) or 0)
+            else:
+                return
+            ring_size = self.token_to_kv_pool.qsa_ring_size
+            # Ring must fit max uncompressed tokens (compress_ratio - 1) + draft rows.
+            if self.compress_ratio + rows - 1 > ring_size:
+                raise NotImplementedError(
+                    f"Qwen QSA {forward_mode.name} of {rows} rows per request needs "
+                    "a pending index-key ring of at least "
+                    f"{self.compress_ratio + rows - 1} slots, but it has {ring_size} "
+                    "(sized at startup from --speculative-num-draft-tokens)"
+                )
+    ''')
+    for rel, src in edits.items():
+        compile(src, rel, "exec")
+    for rel, src in edits.items():
+        open(os.path.join(base, rel), "w").write(src)
+    print("qwen4 QSA ring patch: applied to", ", ".join(sorted(edits)))
+    PY
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: w8a8
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-W8A8-INT8
+          revision: 85b221f352e9792eeeddb155bd6775474423a406
+    weight_bytes: 84776455888
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs tensor parallel over exactly 2 cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+
+# Ascend 910B (Atlas 800I A2): the vendor 0-day recipe for Qwen4-35B-A3B on
+# vLLM-Ascend - the W4A8 checkpoint with the n-gram (PLE / Engram) table kept in
+# host memory, tensor parallel 2 over two 64 GiB cards of one node, and MTP with
+# three draft tokens. Measured on a 4x 910B2C node: GSM8K 5-shot 92.57% at 367.6
+# tok/s, 1M context at 3.19x concurrency, 153 s to /health on the outer image and
+# 11 min 56 s cold on the 0-day image.
+- name: w4a8-vllm-ascend-910b-tp2
+  display_name_zh_cn: 910B (A2) · W4A8 · 2 卡 · MTP
+  display_name_en: 910B (A2) · W4A8 · 2 cards · MTP
+  scenario: latency
+  engine: vllm
+  # The 0-day recipe image, pinned to its multi-architecture index digest so the
+  # same reference serves an arm64 A2 node and an x86_64 one.
+  image: quay.io/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  # The nju mirror serves the same index digest (verified with the registry v2 API);
+  # no other mirror was verified, so none is listed.
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+        revision: f754bbe11ea036bd9f7860334b657d924e908c58
+  # 48,891,416,680 bytes: the 14 safetensors shards and the config, tokenizer and
+  # quantization-description files of the pinned revision.
+  weight_bytes: 48891416680
+  # Measured on this image (two 910B4 cards, TP2): the cards hold the checkpoint
+  # without the n-gram table, which the recipe keeps in host memory
+  # (--engram-config cpu_offload), plus the MTP head: 14.13 GiB per card.
+  runtime_weight_bytes: 30343943946
+  gpus:
+    vendor: ascend
+    # 910B, 910B1, 910B2, 910B2C, 910B3, 910B4; the 32 GiB 910B4 is refused by the
+    # memory gate in the resolver below.
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  # The engine pins the offloaded n-gram table in host memory.
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  # Measured cold start on the 0-day image: 11 min 56 s on a 189-core node. This
+  # is the floor, not the wait: the env below states the engine's own deadline
+  # (VLLM_ENGINE_READY_TIMEOUT_S=36000), and the platform waits for that plus a
+  # 30 s probe margin (36030 s) unless a deployment overrides it, so a slower CPU
+  # with a cold compile cache does not fail a start that is still making progress.
+  start_timeout_sec: 10800
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --tensor-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-seqs
+  - '32'
+  - --max-num-batched-tokens
+  - '4096'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3}'
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":false}'
+  - --additional-config
+  - '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"enable_shared_expert_dp":true}'
+  # The W4A8 repository ships no chat template; without this every chat request
+  # is rejected with 400. The asset is the official Qwen4 template.
+  - --chat-template
+  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
+  # Delivered as one archive unpacked to a directory: a single-file mount is not
+  # reliable on udocker nodes.
+  assets:
+  - file: assets/qwen4-35b-a3b-chat-template.tar.gz
+    sha256: c6bfd00dfe01b8456401a0fe7c7615504059b1660c8bb104d3673875e8f0706d
+    size_bytes: 3099
+    unpack_to: /opt/gpuworks/qwen4-35b-a3b
+  env:
+    HCCL_BUFFSIZE: '1024'
+    HCCL_OP_EXPANSION_MODE: AIV
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_PROC_BIND: 'false'
+    OMP_NUM_THREADS: '1'
+    OPENBLAS_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs on exactly 2 NPUs of one node")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB")
+          # Scheduling reserves the card's nominal size times --gpu-memory-utilization
+          # (64 GiB * 0.90 = 59,008 MiB), so the request has to stay under that or the
+          # platform answers DEPLOYMENT_NEVER_FITS. Measured peak per card is higher
+          # (59,657 MiB on card 0, 59,601 MiB on card 1) because torch's reserved pool
+          # fragments; the engine still runs.
+          return accept(gpu_memory_mib_per_device=58900, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same Ascend recipe with the community DFlash2 draft (RadixArk) instead
+# of MTP. The 0-day image registers the dflash method but refuses it for this
+# model and gives the drafter no KV bank of its own, so the recipe overlays four
+# files of the pinned image - the upstream patches ported to it. (The fifth
+# patch of the outer-image set has no counterpart here: this image's indexer has
+# no ring capacity to widen.) Measured on the pinned digest with two 910B4
+# cards: the engine starts, answers chat requests, and vLLM's spec-decode
+# counters advance 7 draft tokens per step.
+- name: w4a8-vllm-ascend-910b-tp2-dflash2
+  display_name_zh_cn: 910B (A2) · W4A8 · 2 卡 · DFlash2
+  display_name_en: 910B (A2) · W4A8 · 2 cards · DFlash2
+  scenario: latency
+  engine: vllm
+  image: quay.io/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+        revision: f754bbe11ea036bd9f7860334b657d924e908c58
+  weight_bytes: 48891416680
+  # Measured on this image: 13.97 GiB of weights per card for the target plus the
+  # draft. planning counts the draft again from its component weight_bytes, so
+  # this states the target alone: 13.97 GiB less the draft's 0.37 GiB share.
+  runtime_weight_bytes: 29210072580
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  # The engine pins the offloaded n-gram table in host memory.
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  # The floor for the wait; the env below raises it to the engine's own deadline
+  # plus a 30 s probe margin (see the MTP tier above).
+  start_timeout_sec: 10800
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --tensor-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-seqs
+  - '32'
+  - --max-num-batched-tokens
+  - '4096'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --speculative-config
+  - '{"method":"dflash","model":"/draft","num_speculative_tokens":7}'
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":false}'
+  - --additional-config
+  - '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"enable_shared_expert_dp":true}'
+  # The W4A8 repository ships no chat template; without this every chat request
+  # is rejected with 400. The asset is the official Qwen4 template.
+  - --chat-template
+  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
+  # One archive, unpacked to a directory: the chat template, the four overlay
+  # files and the installer that puts them over the image's own sources. One
+  # single-file mount per overlay file would not survive udocker nodes, where
+  # only directory mounts are reliable. The installer checks every
+  # target against the digest the pinned image ships, so an image change fails
+  # the start instead of running a half-patched engine.
+  pre_start_argv:
+  - /bin/bash
+  - /opt/gpuworks/qwen4-35b-a3b/install.sh
+  assets:
+  - file: assets/qwen4-35b-a3b-dflash2-runtime.tar.gz
+    sha256: 2bce1ab6fa9b827492ad07fc385230c9934fb0c8b3f7970b15573a365a669b45
+    size_bytes: 66640
+    unpack_to: /opt/gpuworks/qwen4-35b-a3b
+  components:
+  - name: primary
+    role: primary
+    weights:
+      quantization: w4a8
+      sources:
+      - modelscope:
+          repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+          revision: f754bbe11ea036bd9f7860334b657d924e908c58
+    weight_bytes: 48891416680
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: c26c07b19f3df0b45ca6bdf92b43ed3b2a102dd5
+    weight_bytes: 790334473
+    mount_path: /draft
+  env:
+    HCCL_BUFFSIZE: '1024'
+    HCCL_OP_EXPANSION_MODE: AIV
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_PROC_BIND: 'false'
+    OMP_NUM_THREADS: '1'
+    OPENBLAS_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs on exactly 2 NPUs of one node")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB")
+          # Scheduling reserves the card's nominal size times --gpu-memory-utilization
+          # (64 GiB * 0.90 = 59,008 MiB), so the request has to stay under that or the
+          # platform answers DEPLOYMENT_NEVER_FITS. Measured peak per card is higher
+          # (59,649 MiB on card 0, 59,593 MiB on card 1) because torch's reserved pool
+          # fragments; the engine still runs.
+          return accept(gpu_memory_mib_per_device=58900, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Ascend 910C (Atlas A3): the vendor A3 recipe for Qwen4-35B-A3B on its A3
+# image - the W4A8 checkpoint with the n-gram (PLE / Engram) table in host
+# memory, tensor parallel 2 plus expert parallel over the two dies of one 910C
+# package, MTP with three draft tokens, at most 8 requests (the recipe's
+# value). The multi-node NIC and IP bindings of the published recipe are left
+# out. The A3 image answers chat requests with this checkpoint without an extra
+# chat template. Measured on one 910C (2 x 64 GiB dies, driver 26.0.rc3) on a
+# udocker node, mixed real-text prompts: 105.6 tok/s per user at concurrency 1
+# (TPOT P50 9.47 ms), 363 tok/s at 8, mean acceptance length 2.34 (2.88 on
+# GSM8K); GSM8K first 40 with thinking 38/40; 14.16 GiB per die on load.
+- name: w4a8-vllm-ascend-910c-tp2
+  display_name_zh_cn: 910C (A3) · W4A8 · 1 颗（2 die）· MTP
+  display_name_en: 910C (A3) · W4A8 · 1 package (2 dies) · MTP
+  scenario: latency
+  engine: vllm
+  # The A3 recipe image, pinned to its multi-architecture index digest (tag
+  # qwen4-35b-a3b-a3, 2026-12-05).
+  image: quay.io/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82
+  # The nju mirror serves the same index digest (verified with the registry v2 API).
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+        revision: 7c3c16e953919b82385bed9311a3c3c8db8e3e0c
+  # 48,891,416,680 bytes: the 32 files of the pinned revision.
+  weight_bytes: 48891416680
+  # Measured on this image: 14.16 GiB per die (checkpoint without the n-gram
+  # table, plus the MTP head).
+  runtime_weight_bytes: 30408368455
+  gpus:
+    vendor: ascend
+    # A 910C package exposes two 64 GiB dies; the recipe runs tensor parallel over
+    # the two dies of one package.
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  # The engine pins the offloaded n-gram table in host memory.
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  # Measured from deploy to running: about 14 minutes on a udocker node (model
+  # load 170 s, the rest compile and graph capture), about 5 minutes when the
+  # engine runs without PRoot. The env below states the engine's own deadline.
+  start_timeout_sec: 3600
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --limit-mm-per-prompt
+  - '{"image":{"count":1,"width":448,"height":448},"video":0}'
+  - --tensor-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --block-size
+  - '1024'
+  - --max-model-len
+  - '1048576'
+  - --max-num-seqs
+  - '8'
+  - --max-num-batched-tokens
+  - '8192'
+  - --gpu-memory-utilization
+  - '0.9'
+  - --enable-chunked-prefill
+  - --enable-prefix-caching
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":false}'
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,4,8,16,32,64]}'
+  - --additional-config
+  - '{"enable_shared_expert_dp":true,"multistream_overlap_shared_expert":true,"enable_fused_mc2":0,"ascend_compilation_config":{"enable_static_kernel":false,"enable_super_kernel":false}}'
+  env:
+    VLLM_USE_MODELSCOPE: 'True'
+    PYTHONHASHSEED: '0'
+    HCCL_BUFFSIZE: '768'
+    HCCL_BUFFSIZE_EP: '768'
+    ASCEND_ENABLE_USE_FABRIC_MEM: '1'
+    VLLM_USE_V2_MODEL_RUNNER: '1'
+    PYTORCH_NPU_ALLOC_CONF: pinned_mem_register:True
+    VLLM_ENGINE_READY_TIMEOUT_S: '2400'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs on the 2 dies of one 910C package")
+          if gpu.min_memory_gib < 60:
+              return reject("each die requires at least 64 GiB")
+          # Scheduling reserves the die's nominal size times --gpu-memory-utilization
+          # (64 GiB * 0.90 = 58,982 MiB); the request stays under that.
+          return accept(gpu_memory_mib_per_device=58900, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same A3 recipe without speculative decoding and with up to 32 requests:
+# the throughput tier. Measured on the same 910C, mixed real-text prompts: 48.3
+# tok/s per user at concurrency 1 (TPOT P50 20.7 ms), 693 tok/s at 32; GSM8K
+# full set with thinking 96.29% at 472 tok/s (concurrency 32); 13.18 GiB per die.
+- name: w4a8-vllm-ascend-910c-tp2-nospec
+  display_name_zh_cn: 910C (A3) · W4A8 · 1 颗（2 die）· 高吞吐
+  display_name_en: 910C (A3) · W4A8 · 1 package (2 dies) · throughput
+  scenario: throughput
+  engine: vllm
+  # The A3 recipe image, pinned to its multi-architecture index digest (tag
+  # qwen4-35b-a3b-a3, 2026-12-05).
+  image: quay.io/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82
+  # The nju mirror serves the same index digest (verified with the registry v2 API).
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:fd7cf649218cb648b44723623e84264495744a0e076cc737c76e16b25e8a4f82
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+        revision: 7c3c16e953919b82385bed9311a3c3c8db8e3e0c
+  # 48,891,416,680 bytes: the 32 files of the pinned revision.
+  weight_bytes: 48891416680
+  # Measured on this image: 13.18 GiB per die.
+  runtime_weight_bytes: 28303834481
+  gpus:
+    vendor: ascend
+    # A 910C package exposes two 64 GiB dies; the recipe runs tensor parallel over
+    # the two dies of one package.
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  # The engine pins the offloaded n-gram table in host memory.
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  # Measured from deploy to running: about 14 minutes on a udocker node (model
+  # load 170 s, the rest compile and graph capture), about 5 minutes when the
+  # engine runs without PRoot. The env below states the engine's own deadline.
+  start_timeout_sec: 3600
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --dtype
+  - bfloat16
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --limit-mm-per-prompt
+  - '{"image":{"count":1,"width":448,"height":448},"video":0}'
+  - --tensor-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --block-size
+  - '1024'
+  - --max-model-len
+  - '1048576'
+  - --max-num-seqs
+  - '32'
+  - --max-num-batched-tokens
+  - '8192'
+  - --gpu-memory-utilization
+  - '0.9'
+  - --enable-chunked-prefill
+  - --enable-prefix-caching
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":false}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,4,8,16,32]}'
+  - --additional-config
+  - '{"enable_shared_expert_dp":true,"multistream_overlap_shared_expert":true,"enable_fused_mc2":0,"ascend_compilation_config":{"enable_static_kernel":false,"enable_super_kernel":false}}'
+  env:
+    VLLM_USE_MODELSCOPE: 'True'
+    PYTHONHASHSEED: '0'
+    HCCL_BUFFSIZE: '768'
+    HCCL_BUFFSIZE_EP: '768'
+    ASCEND_ENABLE_USE_FABRIC_MEM: '1'
+    VLLM_USE_V2_MODEL_RUNNER: '1'
+    PYTORCH_NPU_ALLOC_CONF: pinned_mem_register:True
+    VLLM_ENGINE_READY_TIMEOUT_S: '2400'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1800'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs on the 2 dies of one 910C package")
+          if gpu.min_memory_gib < 60:
+              return reject("each die requires at least 64 GiB")
+          # Scheduling reserves the die's nominal size times --gpu-memory-utilization
+          # (64 GiB * 0.90 = 58,982 MiB); the request stays under that.
+          return accept(gpu_memory_mib_per_device=58900, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Two Hygon BW cards (64 GB each, gfx936), BF16, tensor parallel 2, on Hygon's
+# own SGLang 0.5.23 DTK 26.04.1 build. Measured on 2x BW 64 GB: 28 token/s
+# single stream, 329 token/s of output across 13 concurrent requests, GSM8K
+# 96% on the first 100 questions; about 9 minutes to start (weights 2.5 min,
+# CUDA graph capture the rest).
+#
+# Four things this recipe does that the engine does not do by itself:
+#
+#   - `. /opt/hyhal/env.sh` puts the host driver's userspace (bind-mounted at
+#     /opt/hyhal) ahead of the DTK copy inside the image. Without it HIP loads
+#     the image's own HSA runtime and reports no devices at all.
+#   - The pre-start patch teaches this build the released Qwen4 names and
+#     fixes three HCU gaps in it; it is exact-match and idempotent, so it
+#     stops doing anything once the image ships a build that has them.
+#   - No `--ple-offload-embedding`. Keeping the 20B n-gram table on the card
+#     costs 20.5 GB per card but is worth 10x: with the table in host memory
+#     every decode step reads it over PCIe, which breaks the decode CUDA graph
+#     and drops the engine to 2.7 token/s single stream (and 76 token/s of
+#     output at its best concurrency) instead of 28 / 329.
+#   - `--disable-custom-all-reduce`. The two cards are PCIe-attached with no
+#     XGMI, where this build's custom all-reduce takes 6.8 ms for a few KB
+#     (80 of them per decode step); RCCL takes 1.5 ms.
+#
+# The table on the card is why the context is 32K and not the model's native
+# 1M: 60 of each card's 64 GB holds weights and the table, and the 218,560
+# BF16 KV tokens left over are 6.7 concurrent 32K requests.
+- name: bf16-sglang-hygon-bw-tp2
+  display_name_zh_cn: 海光 BW · BF16 · 2 卡 · 32K
+  display_name_en: Hygon BW · BF16 · 2 cards · 32K
+  scenario: balanced
+  engine: sglang
+  image: harbor.sourcefind.cn:5443/company/dcu/sglang:0.5.23-dtk26041-hcu
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  - '0.93'
+  - --context-length
+  - '32768'
+  - --disable-custom-all-reduce
+  # Qwen4's 30 GDN layers keep 5 linear-attention state slots per request, and
+  # that cache — not the KV pool — is what caps concurrency: at float32 states
+  # two BW cards serve 13 requests at once, at bfloat16 they serve 25 for the
+  # same memory, which measured 305 -> 469 token/s of peak whole-node
+  # throughput with GSM8K unchanged (96% -> 99% over the first 100 questions).
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --enable-metrics
+  - --enable-cache-report
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    python3 - <<'GPUWORKS_QWEN4_PATCH'
+    #!/usr/bin/env python3
+    """The four edits Qwen4 needs in Hygon's SGLang 0.5.23 DTK build, in one file.
+
+    This is what the inference template's pre_start_script runs. Each edit is the
+    same one as its standalone script in this directory, which carries the full
+    explanation:
+
+    1. hygon-qwen4-moe-alias.py        - released qwen4_moe names -> this build's
+                                         pre-release qwen4_exp names
+    2. hygon-breakable-graph-signature.py - inspect.signature on the
+                                         breakable-CUDA-graph wrapper
+    3. hygon-qsa-decode-lds.py         - QSA decode Triton config vs gfx936's
+                                         64 KB of shared memory
+    4. hygon-qsa-relative-fallback.py  - keep the QSA indexer's relative path off
+                                         HCU TileLang
+
+    Every edit is exact-match and idempotent: it refuses to run unless its anchor
+    appears exactly once, and does nothing when already applied — so each one
+    stops doing anything as soon as the image ships a build that has the fix.
+    """
+    import importlib.util
+    import os
+    import sys
+
+    EDITS = []
+
+
+    def edit(path, marker, old, new):
+        EDITS.append((path, marker, old, new))
+
+
+    # 1. Released Qwen4 names.
+    edit(
+        "srt/utils/hf_transformers/common.py",
+        "GPUWORKS_QWEN4_MOE_ALIAS",
+        """# Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.""",
+        '''# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
+    # while this build carries the pre-release qwen4_exp names for the same model.
+    # Answer to the released names and rename the model as the config is built, so
+    # the places that match on the qwen4_exp names keep working.
+    # Own __init__ on purpose: transformers turns config subclasses into
+    # dataclasses, and one without its own __init__ gets a generated one that
+    # leaves the nested configs as dicts. (GPUWORKS_QWEN4_MOE_ALIAS)
+    class _Qwen4MoeConfigAlias(Qwen4ExpConfig):
+        model_type = "qwen4_moe"
+
+        def __init__(self, **kwargs):
+            kwargs = dict(kwargs)
+            for key, sub_model_type in (
+                ("text_config", "qwen4_exp_text"),
+                ("vision_config", "qwen4_exp"),
+            ):
+                sub = kwargs.get(key)
+                if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
+                    "qwen4_moe"
+                ):
+                    kwargs[key] = {**sub, "model_type": sub_model_type}
+            if kwargs.get("architectures") == ["Qwen4MoeForConditionalGeneration"]:
+                kwargs["architectures"] = ["Qwen4ExpForConditionalGeneration"]
+            super().__init__(**kwargs)
+            self.model_type = "qwen4_exp"
+
+
+    class _Qwen4ExpConfigAlias(_Qwen4MoeConfigAlias):
+        # get_config reloads the config through the registry entry for the
+        # model_type it ends up with, and that reload reads the file again.
+        model_type = "qwen4_exp"
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+
+    _CONFIG_REGISTRY["qwen4_moe"] = _Qwen4MoeConfigAlias
+    _CONFIG_REGISTRY["qwen4_exp"] = _Qwen4ExpConfigAlias
+
+    # Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.''',
+    )
+
+    # 2. inspect.signature on the breakable-CUDA-graph wrapper.
+    edit(
+        "srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py",
+        "GPUWORKS_GRAPH_CALLABLE_SIGNATURE",
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+    """,
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+
+        # inspect.signature() cannot read this callable object, and ModelRunner
+        # asks it whether the model's forward takes pp_proxy_tensors. Every call
+        # goes to the wrapped function, so report its signature.
+        # (GPUWORKS_GRAPH_CALLABLE_SIGNATURE)
+        @property
+        def __signature__(self):
+            import inspect as _inspect
+
+            return _inspect.signature(self._eager_call)
+    """,
+    )
+
+    # 3. QSA decode Triton config vs gfx936's 64 KB of shared memory.
+    edit(
+        "srt/layers/attention/qsa/sparse_attn.py",
+        "GPUWORKS_QSA_DECODE_LDS",
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        # (GPUWORKS_QSA_DECODE_LDS) The config table is measured on L20/H20. On
+        # gfx936, head_dim 256 with BF16 K/V at block_n 64 and 2 stages asks for
+        # 66 KB of shared memory and the card has 64 KB. Same measured fallback
+        # the two prefill paths in this file already apply.
+        kv_is_fp8 = k.element_size() == 1
+        device_arch = getattr(
+            torch.cuda.get_device_properties(q.device), "gcnArchName", ""
+        ).split(":", 1)[0]
+        if (
+            device_arch == "gfx936"
+            and head_dim == 256
+            and not kv_is_fp8
+            and block_n == 64
+            and stages == 2
+        ):
+            if total_q <= 64:
+                stages = 1
+            else:
+                block_n = 32
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+    )
+
+    # 4. Keep the QSA indexer's relative path off HCU TileLang.
+    edit(
+        "srt/layers/attention/qsa/mqa.py",
+        "GPUWORKS_QSA_RELATIVE_FALLBACK",
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        if q.is_cuda and HAS_TILELANG:
+            return tilelang_qsa_mqa_prefill_relative(
+                q, k, row_starts, row_ends, width, score_scale
+            )
+    ''',
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        # (GPUWORKS_QSA_RELATIVE_FALLBACK) Same shape as qsa_mqa_prefill and
+        # qsa_mqa_decode: HCU's TileLang cannot compile this kernel (Downcast from
+        # tirx.Sub to ir.IntImm), so take the torch path there, and treat a
+        # TileLang failure anywhere else as a fallback rather than a crash.
+        if q.is_cuda and HAS_TILELANG and not _is_hcu:
+            try:
+                return tilelang_qsa_mqa_prefill_relative(
+                    q, k, row_starts, row_ends, width, score_scale
+                )
+            except Exception as exc:
+                _warn_tilelang_fallback("prefill_relative", str(exc))
+    ''',
+    )
+
+
+    def main():
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        for rel, marker, old, new in EDITS:
+            path = os.path.join(root, rel)
+            src = open(path).read()
+            if marker in src:
+                print(f"qwen4 on hcu: {marker} already applied")
+                continue
+            if src.count(old) != 1:
+                sys.exit(
+                    f"qwen4 on hcu: {path}: expected one match for {marker}, "
+                    f"found {src.count(old)}"
+                )
+            open(path, "w").write(src.replace(old, new, 1))
+            print(f"qwen4 on hcu: applied {marker}")
+
+
+    if __name__ == "__main__":
+        main()
+    GPUWORKS_QWEN4_PATCH
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same two Hygon BW cards on the FP8 checkpoint: 29.9 GB of weights per
+# card instead of 35.2 GB, which leaves room for the model's 128K context and
+# a far larger batch. Measured on 2x BW 64 GB: 1,231,040 BF16 KV tokens, 74
+# concurrent requests, 576 token/s of output across 32 of them — 1.75x the
+# BF16 recipe's best — at 16 token/s single stream, where the BF16 recipe
+# gives 28. Pick this one for long context and throughput, the BF16 one for
+# single-stream latency. Everything else (the pre-start patch, the n-gram
+# table staying on the card, RCCL instead of the custom all-reduce) is the
+# same, and the memory fraction is 0.85 rather than 0.93 because CUDA-graph
+# capture runs out of memory above that here.
+- name: fp8-sglang-hygon-bw-tp2-128k
+  display_name_zh_cn: 海光 BW · FP8 · 2 卡 · 128K · 高并发
+  display_name_en: Hygon BW · FP8 · 2 cards · 128K · throughput
+  scenario: throughput
+  engine: sglang
+  image: harbor.sourcefind.cn:5443/company/dcu/sglang:0.5.23-dtk26041-hcu
+  weights:
+    quantization: fp8
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+  weight_bytes: 60183664954
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --disable-custom-all-reduce
+  - --enable-metrics
+  - --enable-cache-report
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    python3 - <<'GPUWORKS_QWEN4_PATCH'
+    #!/usr/bin/env python3
+    """The four edits Qwen4 needs in Hygon's SGLang 0.5.23 DTK build, in one file.
+
+    This is what the inference template's pre_start_script runs. Each edit is the
+    same one as its standalone script in this directory, which carries the full
+    explanation:
+
+    1. hygon-qwen4-moe-alias.py        - released qwen4_moe names -> this build's
+                                         pre-release qwen4_exp names
+    2. hygon-breakable-graph-signature.py - inspect.signature on the
+                                         breakable-CUDA-graph wrapper
+    3. hygon-qsa-decode-lds.py         - QSA decode Triton config vs gfx936's
+                                         64 KB of shared memory
+    4. hygon-qsa-relative-fallback.py  - keep the QSA indexer's relative path off
+                                         HCU TileLang
+
+    Every edit is exact-match and idempotent: it refuses to run unless its anchor
+    appears exactly once, and does nothing when already applied — so each one
+    stops doing anything as soon as the image ships a build that has the fix.
+    """
+    import importlib.util
+    import os
+    import sys
+
+    EDITS = []
+
+
+    def edit(path, marker, old, new):
+        EDITS.append((path, marker, old, new))
+
+
+    # 1. Released Qwen4 names.
+    edit(
+        "srt/utils/hf_transformers/common.py",
+        "GPUWORKS_QWEN4_MOE_ALIAS",
+        """# Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.""",
+        '''# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
+    # while this build carries the pre-release qwen4_exp names for the same model.
+    # Answer to the released names and rename the model as the config is built, so
+    # the places that match on the qwen4_exp names keep working.
+    # Own __init__ on purpose: transformers turns config subclasses into
+    # dataclasses, and one without its own __init__ gets a generated one that
+    # leaves the nested configs as dicts. (GPUWORKS_QWEN4_MOE_ALIAS)
+    class _Qwen4MoeConfigAlias(Qwen4ExpConfig):
+        model_type = "qwen4_moe"
+
+        def __init__(self, **kwargs):
+            kwargs = dict(kwargs)
+            for key, sub_model_type in (
+                ("text_config", "qwen4_exp_text"),
+                ("vision_config", "qwen4_exp"),
+            ):
+                sub = kwargs.get(key)
+                if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
+                    "qwen4_moe"
+                ):
+                    kwargs[key] = {**sub, "model_type": sub_model_type}
+            if kwargs.get("architectures") == ["Qwen4MoeForConditionalGeneration"]:
+                kwargs["architectures"] = ["Qwen4ExpForConditionalGeneration"]
+            super().__init__(**kwargs)
+            self.model_type = "qwen4_exp"
+
+
+    class _Qwen4ExpConfigAlias(_Qwen4MoeConfigAlias):
+        # get_config reloads the config through the registry entry for the
+        # model_type it ends up with, and that reload reads the file again.
+        model_type = "qwen4_exp"
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+
+    _CONFIG_REGISTRY["qwen4_moe"] = _Qwen4MoeConfigAlias
+    _CONFIG_REGISTRY["qwen4_exp"] = _Qwen4ExpConfigAlias
+
+    # Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.''',
+    )
+
+    # 2. inspect.signature on the breakable-CUDA-graph wrapper.
+    edit(
+        "srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py",
+        "GPUWORKS_GRAPH_CALLABLE_SIGNATURE",
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+    """,
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+
+        # inspect.signature() cannot read this callable object, and ModelRunner
+        # asks it whether the model's forward takes pp_proxy_tensors. Every call
+        # goes to the wrapped function, so report its signature.
+        # (GPUWORKS_GRAPH_CALLABLE_SIGNATURE)
+        @property
+        def __signature__(self):
+            import inspect as _inspect
+
+            return _inspect.signature(self._eager_call)
+    """,
+    )
+
+    # 3. QSA decode Triton config vs gfx936's 64 KB of shared memory.
+    edit(
+        "srt/layers/attention/qsa/sparse_attn.py",
+        "GPUWORKS_QSA_DECODE_LDS",
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        # (GPUWORKS_QSA_DECODE_LDS) The config table is measured on L20/H20. On
+        # gfx936, head_dim 256 with BF16 K/V at block_n 64 and 2 stages asks for
+        # 66 KB of shared memory and the card has 64 KB. Same measured fallback
+        # the two prefill paths in this file already apply.
+        kv_is_fp8 = k.element_size() == 1
+        device_arch = getattr(
+            torch.cuda.get_device_properties(q.device), "gcnArchName", ""
+        ).split(":", 1)[0]
+        if (
+            device_arch == "gfx936"
+            and head_dim == 256
+            and not kv_is_fp8
+            and block_n == 64
+            and stages == 2
+        ):
+            if total_q <= 64:
+                stages = 1
+            else:
+                block_n = 32
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+    )
+
+    # 4. Keep the QSA indexer's relative path off HCU TileLang.
+    edit(
+        "srt/layers/attention/qsa/mqa.py",
+        "GPUWORKS_QSA_RELATIVE_FALLBACK",
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        if q.is_cuda and HAS_TILELANG:
+            return tilelang_qsa_mqa_prefill_relative(
+                q, k, row_starts, row_ends, width, score_scale
+            )
+    ''',
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        # (GPUWORKS_QSA_RELATIVE_FALLBACK) Same shape as qsa_mqa_prefill and
+        # qsa_mqa_decode: HCU's TileLang cannot compile this kernel (Downcast from
+        # tirx.Sub to ir.IntImm), so take the torch path there, and treat a
+        # TileLang failure anywhere else as a fallback rather than a crash.
+        if q.is_cuda and HAS_TILELANG and not _is_hcu:
+            try:
+                return tilelang_qsa_mqa_prefill_relative(
+                    q, k, row_starts, row_ends, width, score_scale
+                )
+            except Exception as exc:
+                _warn_tilelang_fallback("prefill_relative", str(exc))
+    ''',
+    )
+
+
+    def main():
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        for rel, marker, old, new in EDITS:
+            path = os.path.join(root, rel)
+            src = open(path).read()
+            if marker in src:
+                print(f"qwen4 on hcu: {marker} already applied")
+                continue
+            if src.count(old) != 1:
+                sys.exit(
+                    f"qwen4 on hcu: {path}: expected one match for {marker}, "
+                    f"found {src.count(old)}"
+                )
+            open(path, "w").write(src.replace(old, new, 1))
+            print(f"qwen4 on hcu: applied {marker}")
+
+
+    if __name__ == "__main__":
+        main()
+    GPUWORKS_QWEN4_PATCH
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+
+# int8 is the fastest of the three recipes on two BW cards and the cheapest in
+# memory per served request. The checkpoint is compressed-tensors
+# `int-quantized`: int8 per-output-channel weights, int8 per-token dynamic
+# activations, and an ignore list that leaves lm_head, the embeddings, the PLE
+# n-gram table, the MoE gates and the hyper-connection mixers in BF16. int8
+# therefore shrinks the Linears and the experts but not the 20B-parameter
+# table, so the checkpoint is 74 GiB rather than FP8's 56 -- yet it needs only
+# 37 GB per card, which leaves 998,272 KV tokens and 118 concurrent requests.
+# Measured on two BW cards against the same GSM8K questions as the other two
+# recipes: 31 token/s on one stream (BF16 28, FP8 16) and 2,177 token/s for the
+# node at 118 concurrent requests (BF16 469, FP8 576), at 96% of GSM8K's first
+# 400 questions, which is what BF16 scores too. The node figure needs the fifth
+# pre-start edit: without it the same run peaks at 1,417 token/s, because
+# Qwen4's QSA decode scoring silently took SGLang's torch fallback instead of
+# Hygon's own kernel. 128K context also serves, but the larger
+# page tables cut the concurrency cap to 98 and need the graph batch capped,
+# which costs more throughput than the context is worth here -- the FP8 recipe
+# is the long-context one.
+- name: w8a8-sglang-hygon-bw-tp2
+  display_name_zh_cn: 海光 BW · W8A8 · 2 卡 · 32K · 高并发
+  display_name_en: Hygon BW · W8A8 · 2 cards · 32K · throughput
+  scenario: throughput
+  engine: sglang
+  image: harbor.sourcefind.cn:5443/company/dcu/sglang:0.5.23-dtk26041-hcu
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: Apsara-Stack/Qwen4-35B-A3B-INT8
+        revision: 79deecd3cf5e5dac4c8b2927de7deb41bf074d1d
+  weight_bytes: 79345886834
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  # Two points of headroom below the BF16 recipe's 0.93: the longer capture
+  # list below costs memory, and at 174 concurrent requests the MoE alignment
+  # kernels are still loaded on demand after serving starts, which needs free
+  # device memory or the engine dies with CUDA OOM mid-run.
+  - '0.88'
+  - --context-length
+  - '32768'
+  - --disable-custom-all-reduce
+  # The state cache and the KV pool come out of one budget, and the default
+  # split is wrong for this model: 996k KV tokens against 118 concurrent
+  # requests is 8,440 tokens per request, where real ones use a few hundred.
+  # At 3.0 the cap goes to 174 and peak whole-node throughput from about 2,450
+  # to 3,049 token/s at 160 concurrent requests, single stream unchanged (37)
+  # and GSM8K 98% over the first 200 questions. The cost is the KV pool, down
+  # to 443k tokens, i.e. 2,545 per request at the cap -- still ample for this
+  # 32K recipe, but the reason not to push the ratio higher (6.0 buys 5% more
+  # throughput for another halving).
+  - --mamba-full-memory-ratio
+  - '3.0'
+  # Raising the cap does nothing unless the capture list follows it: decode
+  # batches larger than the biggest captured one fall back to per-layer
+  # launches, and throughput at 600 concurrent requests measured 2.5x worse
+  # that way on four cards. The only sign in the log is "cuda graph: F".
+  - --cuda-graph-max-bs
+  - '192'
+  # See the BF16 recipe for why the state dtype sets the concurrency: here it
+  # takes the cap from 60 to 118 requests, and peak whole-node throughput from
+  # 898 to 1417 token/s, with GSM8K unchanged (96% -> 97%). The fifth pre-start
+  # edit then takes that peak to 2177 token/s by handing QSA decode scoring to
+  # Hygon's own kernel.
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --enable-metrics
+  - --enable-cache-report
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    python3 - <<'GPUWORKS_QWEN4_PATCH'
+    #!/usr/bin/env python3
+    """The five edits Qwen4 needs in Hygon's SGLang 0.5.23 DTK build, in one file.
+
+    This is what the inference template's pre_start_script runs. Each edit is the
+    same one as its standalone script in this directory, which carries the full
+    explanation:
+
+    1. hygon-qwen4-moe-alias.py        - released qwen4_moe names -> this build's
+                                         pre-release qwen4_exp names
+    2. hygon-breakable-graph-signature.py - inspect.signature on the
+                                         breakable-CUDA-graph wrapper
+    3. hygon-qsa-decode-lds.py         - QSA decode Triton config vs gfx936's
+                                         64 KB of shared memory
+    4. hygon-qsa-relative-fallback.py  - keep the QSA indexer's relative path off
+                                         HCU TileLang
+    5. qsa-boltops-decode.py           - let QSA decode reach Hygon's own boltops
+                                         scoring kernel instead of the torch one
+
+    Every edit is exact-match and idempotent: it refuses to run unless its anchor
+    appears exactly once, and does nothing when already applied — so each one
+    stops doing anything as soon as the image ships a build that has the fix.
+    """
+    import importlib.util
+    import os
+    import sys
+
+    EDITS = []
+
+
+    def edit(path, marker, old, new):
+        EDITS.append((path, marker, old, new))
+
+
+    # 1. Released Qwen4 names.
+    edit(
+        "srt/utils/hf_transformers/common.py",
+        "GPUWORKS_QWEN4_MOE_ALIAS",
+        """# Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.""",
+        '''# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
+    # while this build carries the pre-release qwen4_exp names for the same model.
+    # Answer to the released names and rename the model as the config is built, so
+    # the places that match on the qwen4_exp names keep working.
+    # Own __init__ on purpose: transformers turns config subclasses into
+    # dataclasses, and one without its own __init__ gets a generated one that
+    # leaves the nested configs as dicts. (GPUWORKS_QWEN4_MOE_ALIAS)
+    class _Qwen4MoeConfigAlias(Qwen4ExpConfig):
+        model_type = "qwen4_moe"
+
+        def __init__(self, **kwargs):
+            kwargs = dict(kwargs)
+            for key, sub_model_type in (
+                ("text_config", "qwen4_exp_text"),
+                ("vision_config", "qwen4_exp"),
+            ):
+                sub = kwargs.get(key)
+                if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
+                    "qwen4_moe"
+                ):
+                    kwargs[key] = {**sub, "model_type": sub_model_type}
+            if kwargs.get("architectures") == ["Qwen4MoeForConditionalGeneration"]:
+                kwargs["architectures"] = ["Qwen4ExpForConditionalGeneration"]
+            super().__init__(**kwargs)
+            self.model_type = "qwen4_exp"
+
+
+    class _Qwen4ExpConfigAlias(_Qwen4MoeConfigAlias):
+        # get_config reloads the config through the registry entry for the
+        # model_type it ends up with, and that reload reads the file again.
+        model_type = "qwen4_exp"
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+
+    _CONFIG_REGISTRY["qwen4_moe"] = _Qwen4MoeConfigAlias
+    _CONFIG_REGISTRY["qwen4_exp"] = _Qwen4ExpConfigAlias
+
+    # Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.''',
+    )
+
+    # 2. inspect.signature on the breakable-CUDA-graph wrapper.
+    edit(
+        "srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py",
+        "GPUWORKS_GRAPH_CALLABLE_SIGNATURE",
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+    """,
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+
+        # inspect.signature() cannot read this callable object, and ModelRunner
+        # asks it whether the model's forward takes pp_proxy_tensors. Every call
+        # goes to the wrapped function, so report its signature.
+        # (GPUWORKS_GRAPH_CALLABLE_SIGNATURE)
+        @property
+        def __signature__(self):
+            import inspect as _inspect
+
+            return _inspect.signature(self._eager_call)
+    """,
+    )
+
+    # 3. QSA decode Triton config vs gfx936's 64 KB of shared memory.
+    edit(
+        "srt/layers/attention/qsa/sparse_attn.py",
+        "GPUWORKS_QSA_DECODE_LDS",
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        # (GPUWORKS_QSA_DECODE_LDS) The config table is measured on L20/H20. On
+        # gfx936, head_dim 256 with BF16 K/V at block_n 64 and 2 stages asks for
+        # 66 KB of shared memory and the card has 64 KB. Same measured fallback
+        # the two prefill paths in this file already apply.
+        kv_is_fp8 = k.element_size() == 1
+        device_arch = getattr(
+            torch.cuda.get_device_properties(q.device), "gcnArchName", ""
+        ).split(":", 1)[0]
+        if (
+            device_arch == "gfx936"
+            and head_dim == 256
+            and not kv_is_fp8
+            and block_n == 64
+            and stages == 2
+        ):
+            if total_q <= 64:
+                stages = 1
+            else:
+                block_n = 32
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+    )
+
+    # 4. Keep the QSA indexer's relative path off HCU TileLang.
+    edit(
+        "srt/layers/attention/qsa/mqa.py",
+        "GPUWORKS_QSA_RELATIVE_FALLBACK",
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        if q.is_cuda and HAS_TILELANG:
+            return tilelang_qsa_mqa_prefill_relative(
+                q, k, row_starts, row_ends, width, score_scale
+            )
+    ''',
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        # (GPUWORKS_QSA_RELATIVE_FALLBACK) Same shape as qsa_mqa_prefill and
+        # qsa_mqa_decode: HCU's TileLang cannot compile this kernel (Downcast from
+        # tirx.Sub to ir.IntImm), so take the torch path there, and treat a
+        # TileLang failure anywhere else as a fallback rather than a crash.
+        if q.is_cuda and HAS_TILELANG and not _is_hcu:
+            try:
+                return tilelang_qsa_mqa_prefill_relative(
+                    q, k, row_starts, row_ends, width, score_scale
+                )
+            except Exception as exc:
+                _warn_tilelang_fallback("prefill_relative", str(exc))
+    ''',
+    )
+
+
+    # 5. Hygon's own QSA scoring kernel in decode.
+    edit(
+        "srt/layers/attention/qsa/qsa_indexer.py",
+        "GPUWORKS_QSA_BOLTOPS_DECODE",
+        """        use_fast_topk = (
+                q.is_cuda
+                and self.block_topk == 512
+                and not is_batch_invariant_mode_enabled()
+            )
+    """,
+        """        use_fast_topk = (
+                q.is_cuda
+                and self.block_topk == 512
+                and not is_batch_invariant_mode_enabled()
+                # (GPUWORKS_QSA_BOLTOPS_DECODE) On HCU this shortcut costs more
+                # than it saves. It passes min_scored_len=block_topk, and
+                # qsa_mqa_decode only tries Hygon's own boltops kernel when
+                # min_scored_len is 0, so every decode step of Qwen4's ten QSA
+                # layers scored with the torch fallback and boltops was never
+                # called. Opting out hands scoring to boltops and selection to
+                # the generic qsa_fast_topk: measured 1417 -> 2177 token/s of
+                # peak whole-node throughput on two BW cards, with GSM8K
+                # unchanged (96% over the first 400 questions).
+                and not _is_hcu
+            )
+    """,
+    )
+
+
+    def main():
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        for rel, marker, old, new in EDITS:
+            path = os.path.join(root, rel)
+            src = open(path).read()
+            if marker in src:
+                print(f"qwen4 on hcu: {marker} already applied")
+                continue
+            if src.count(old) != 1:
+                sys.exit(
+                    f"qwen4 on hcu: {path}: expected one match for {marker}, "
+                    f"found {src.count(old)}"
+                )
+            open(path, "w").write(src.replace(old, new, 1))
+            print(f"qwen4 on hcu: applied {marker}")
+
+
+    if __name__ == "__main__":
+        main()
+    GPUWORKS_QWEN4_PATCH
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: w8a8-sglang-hygon-bw-tp2-mtp
+  display_name_zh_cn: 海光 BW · W8A8 · 2 卡 · 32K · 低延迟
+  display_name_en: Hygon BW · W8A8 · 2 cards · 32K · low latency
+  scenario: latency
+  engine: sglang
+  image: harbor.sourcefind.cn:5443/company/dcu/sglang:0.5.23-dtk26041-hcu
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: Apsara-Stack/Qwen4-35B-A3B-INT8
+        revision: 79deecd3cf5e5dac4c8b2927de7deb41bf074d1d
+  weight_bytes: 79345886834
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --page-size
+  - '64'
+  - --mem-fraction-static
+  # The draft model and its own state cache come out of the same pool, and at
+  # 0.85 the engine cannot even create a hipBLAS handle
+  # (HIPBLAS_STATUS_ALLOC_FAILED). 0.78 leaves room for both.
+  - '0.78'
+  - --context-length
+  - '32768'
+  - --disable-custom-all-reduce
+  # See the BF16 recipe for why the state dtype sets the concurrency: here it
+  # takes the cap from 60 to 118 requests, and peak whole-node throughput from
+  # 898 to 1417 token/s, with GSM8K unchanged (96% -> 97%). The fifth pre-start
+  # edit then takes that peak to 2177 token/s by handing QSA decode scoring to
+  # Hygon's own kernel.
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --enable-metrics
+  - --enable-cache-report
+  # Qwen4's own MTP layer, three draft steps. Chain only: this build raises
+  # NotImplementedError for speculative_eagle_topk > 1 on Qwen4's sparse
+  # attention, and the four draft tokens are the most its index ring accepts.
+  # Measured against the throughput recipe on the same two cards: single
+  # stream 37 -> 63 token/s and 357 -> 1,283 token/s at 32 concurrent
+  # requests, GSM8K 97% over the first 200 questions. The trade is capacity:
+  # the draft model and its state cache take the concurrency cap from 118 to
+  # 34 and peak whole-node throughput from 2,177 to 1,283 token/s, so pick
+  # this recipe for interactive use and the throughput one for batch.
+  - --speculative-algorithm
+  - NEXTN
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    python3 - <<'GPUWORKS_QWEN4_PATCH'
+    #!/usr/bin/env python3
+    """The ten edits Qwen4 + MTP needs in Hygon's SGLang 0.5.23 DTK build.
+
+    This is what the inference template's pre_start_script runs. Each edit is the
+    same one as its standalone script in this directory, which carries the full
+    explanation:
+
+    1. hygon-qwen4-moe-alias.py        - released qwen4_moe names -> this build's
+                                         pre-release qwen4_exp names
+    2. hygon-breakable-graph-signature.py - inspect.signature on the
+                                         breakable-CUDA-graph wrapper
+    3. hygon-qsa-decode-lds.py         - QSA decode Triton config vs gfx936's
+                                         64 KB of shared memory
+    4. hygon-qsa-relative-fallback.py  - keep the QSA indexer's relative path off
+                                         HCU TileLang
+    5. qsa-boltops-decode.py           - let QSA decode reach Hygon's own boltops
+                                         scoring kernel instead of the torch one
+    6. hygon-tokenspeed-helper.py      - the helper this build's speculative
+                                         worker imports but never defines
+    7. hygon-kpool-circular-import.py  - circular import only the draft worker
+                                         reaches
+    8. hygon-mtp-qsa-profile.py        - give the MTP draft worker Qwen4's QSA
+                                         profile, as the multi-layer worker does
+    9. hygon-eagle-device-globals.py   - _is_npu / _is_musa read but not defined
+    10. mtp-draft-cuda-graphs.py       - stop skipping CUDA graph capture for the
+                                         MTP draft steps
+
+    Every edit is exact-match and idempotent: it refuses to run unless its anchor
+    appears exactly once, and does nothing when already applied — so each one
+    stops doing anything as soon as the image ships a build that has the fix.
+    """
+    import importlib.util
+    import os
+    import sys
+
+    EDITS = []
+
+
+    def edit(path, marker, old, new):
+        EDITS.append((path, marker, old, new))
+
+
+    # 1. Released Qwen4 names.
+    edit(
+        "srt/utils/hf_transformers/common.py",
+        "GPUWORKS_QWEN4_MOE_ALIAS",
+        """# Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.""",
+        '''# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
+    # while this build carries the pre-release qwen4_exp names for the same model.
+    # Answer to the released names and rename the model as the config is built, so
+    # the places that match on the qwen4_exp names keep working.
+    # Own __init__ on purpose: transformers turns config subclasses into
+    # dataclasses, and one without its own __init__ gets a generated one that
+    # leaves the nested configs as dicts. (GPUWORKS_QWEN4_MOE_ALIAS)
+    class _Qwen4MoeConfigAlias(Qwen4ExpConfig):
+        model_type = "qwen4_moe"
+
+        def __init__(self, **kwargs):
+            kwargs = dict(kwargs)
+            for key, sub_model_type in (
+                ("text_config", "qwen4_exp_text"),
+                ("vision_config", "qwen4_exp"),
+            ):
+                sub = kwargs.get(key)
+                if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
+                    "qwen4_moe"
+                ):
+                    kwargs[key] = {**sub, "model_type": sub_model_type}
+            if kwargs.get("architectures") == ["Qwen4MoeForConditionalGeneration"]:
+                kwargs["architectures"] = ["Qwen4ExpForConditionalGeneration"]
+            super().__init__(**kwargs)
+            self.model_type = "qwen4_exp"
+
+
+    class _Qwen4ExpConfigAlias(_Qwen4MoeConfigAlias):
+        # get_config reloads the config through the registry entry for the
+        # model_type it ends up with, and that reload reads the file again.
+        model_type = "qwen4_exp"
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+
+    _CONFIG_REGISTRY["qwen4_moe"] = _Qwen4MoeConfigAlias
+    _CONFIG_REGISTRY["qwen4_exp"] = _Qwen4ExpConfigAlias
+
+    # Bare register: `get_config` re-parses every registry entry through its own
+    # class, so AutoConfig need not resolve to it.''',
+    )
+
+    # 2. inspect.signature on the breakable-CUDA-graph wrapper.
+    edit(
+        "srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py",
+        "GPUWORKS_GRAPH_CALLABLE_SIGNATURE",
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+    """,
+        """    def __call__(self, *args, **kwargs):
+            return self._graph_call(*args, **kwargs)
+
+        # inspect.signature() cannot read this callable object, and ModelRunner
+        # asks it whether the model's forward takes pp_proxy_tensors. Every call
+        # goes to the wrapped function, so report its signature.
+        # (GPUWORKS_GRAPH_CALLABLE_SIGNATURE)
+        @property
+        def __signature__(self):
+            import inspect as _inspect
+
+            return _inspect.signature(self._eager_call)
+    """,
+    )
+
+    # 3. QSA decode Triton config vs gfx936's 64 KB of shared memory.
+    edit(
+        "srt/layers/attention/qsa/sparse_attn.py",
+        "GPUWORKS_QSA_DECODE_LDS",
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+        """    block_m = max(16, triton.next_power_of_2(group_size))
+        block_n, warps, stages = _get_best_config(total_q)
+        # (GPUWORKS_QSA_DECODE_LDS) The config table is measured on L20/H20. On
+        # gfx936, head_dim 256 with BF16 K/V at block_n 64 and 2 stages asks for
+        # 66 KB of shared memory and the card has 64 KB. Same measured fallback
+        # the two prefill paths in this file already apply.
+        kv_is_fp8 = k.element_size() == 1
+        device_arch = getattr(
+            torch.cuda.get_device_properties(q.device), "gcnArchName", ""
+        ).split(":", 1)[0]
+        if (
+            device_arch == "gfx936"
+            and head_dim == 256
+            and not kv_is_fp8
+            and block_n == 64
+            and stages == 2
+        ):
+            if total_q <= 64:
+                stages = 1
+            else:
+                block_n = 32
+        out = torch.empty_like(q)
+        _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+    """,
+    )
+
+    # 4. Keep the QSA indexer's relative path off HCU TileLang.
+    edit(
+        "srt/layers/attention/qsa/mqa.py",
+        "GPUWORKS_QSA_RELATIVE_FALLBACK",
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        if q.is_cuda and HAS_TILELANG:
+            return tilelang_qsa_mqa_prefill_relative(
+                q, k, row_starts, row_ends, width, score_scale
+            )
+    ''',
+        '''    """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+        # (GPUWORKS_QSA_RELATIVE_FALLBACK) Same shape as qsa_mqa_prefill and
+        # qsa_mqa_decode: HCU's TileLang cannot compile this kernel (Downcast from
+        # tirx.Sub to ir.IntImm), so take the torch path there, and treat a
+        # TileLang failure anywhere else as a fallback rather than a crash.
+        if q.is_cuda and HAS_TILELANG and not _is_hcu:
+            try:
+                return tilelang_qsa_mqa_prefill_relative(
+                    q, k, row_starts, row_ends, width, score_scale
+                )
+            except Exception as exc:
+                _warn_tilelang_fallback("prefill_relative", str(exc))
+    ''',
+    )
+
+
+    # 5. Hygon's own QSA scoring kernel in decode.
+    edit(
+        "srt/layers/attention/qsa/qsa_indexer.py",
+        "GPUWORKS_QSA_BOLTOPS_DECODE",
+        """        use_fast_topk = (
+                q.is_cuda
+                and self.block_topk == 512
+                and not is_batch_invariant_mode_enabled()
+            )
+    """,
+        """        use_fast_topk = (
+                q.is_cuda
+                and self.block_topk == 512
+                and not is_batch_invariant_mode_enabled()
+                # (GPUWORKS_QSA_BOLTOPS_DECODE) On HCU this shortcut costs more
+                # than it saves. It passes min_scored_len=block_topk, and
+                # qsa_mqa_decode only tries Hygon's own boltops kernel when
+                # min_scored_len is 0, so every decode step of Qwen4's ten QSA
+                # layers scored with the torch fallback and boltops was never
+                # called. Opting out hands scoring to boltops and selection to
+                # the generic qsa_fast_topk: measured 1417 -> 2177 token/s of
+                # peak whole-node throughput on two BW cards, with GSM8K
+                # unchanged (96% over the first 400 questions).
+                and not _is_hcu
+            )
+    """,
+    )
+
+
+    # 6. The helper this build's speculative worker imports but never defines.
+    edit(
+        "srt/utils/common.py",
+        "GPUWORKS_TOKENSPEED_HELPER",
+        """def is_nvidia_cublas_version_ge_12_9():""",
+        '''def is_tokenspeed_mla_available():
+        """
+        Check whether the TokenSpeed MLA kernels are usable.
+
+        This build imports this helper from sglang.srt.utils in
+        layers/attention/tokenspeed_mla_backend.py but never defines it; the
+        kernels are CUDA ones, so HCU reports them unavailable.
+        (GPUWORKS_TOKENSPEED_HELPER)
+        """
+        return importlib.util.find_spec("tokenspeed_mla") is not None and is_cuda()
+
+
+    def is_nvidia_cublas_version_ge_12_9():''',
+    )
+
+    # 7. A circular import only the draft worker reaches.
+    edit(
+        "srt/layers/attention/glm5_next/kpool/indexer.py",
+        "GPUWORKS_KPOOL_CIRCULAR_IMPORT",
+        """from sglang.srt.layers.attention.glm5_next.dsa_backend import TopkTransformMethod
+    """,
+        '''try:
+        from sglang.srt.layers.attention.glm5_next.dsa_backend import TopkTransformMethod
+    except ImportError:  # (GPUWORKS_KPOOL_CIRCULAR_IMPORT)
+        # dsa_backend imports kpool.planner at module level, so whoever imports
+        # dsa_backend first (the speculative worker does) arrives here while it
+        # is still initializing. Resolve the enum on first use instead.
+        class _LazyTopkTransformMethod:
+            def __getattr__(self, name):
+                from sglang.srt.layers.attention.glm5_next.dsa_backend import (
+                    TopkTransformMethod as _TopkTransformMethod,
+                )
+
+                return getattr(_TopkTransformMethod, name)
+
+        TopkTransformMethod = _LazyTopkTransformMethod()
+    ''',
+    )
+
+    # 8. Qwen4's MTP layer carries the same sparse attention as the target.
+    edit(
+        "srt/speculative/eagle_worker_v2.py",
+        "GPUWORKS_MTP_QSA_PROFILE",
+        """        draft_backend_factory = DraftBackendFactory(
+                self.draft_runner,
+                self.topk,
+                self.speculative_num_steps,
+                seed_dsa_topk_from_draft_extend=self.seed_dsa_topk_from_draft_extend,
+            )
+    """,
+        """        draft_backend_factory = DraftBackendFactory(
+                self.draft_runner,
+                self.topk,
+                self.speculative_num_steps,
+                seed_dsa_topk_from_draft_extend=self.seed_dsa_topk_from_draft_extend,
+                # (GPUWORKS_MTP_QSA_PROFILE) Qwen4's MTP layer carries the same
+                # sparse attention as the target, so the draft needs the QSA
+                # backend. The multi-layer worker passes this; this one did not,
+                # and the first draft forward then fails with "QSA backend did
+                # not provide indexer metadata". None for non-QSA models.
+                qsa_profile=parse_qsa_profile(self.draft_runner.model_config.hf_config),
+            )
+    """,
+    )
+
+    # 9. Device globals the sampler reads but this build never defines.
+    edit(
+        "srt/speculative/eagle_utils.py",
+        "GPUWORKS_EAGLE_DEVICE_GLOBALS",
+        """_is_hcu = is_hcu()
+    """,
+        '''_is_hcu = is_hcu()
+    # (GPUWORKS_EAGLE_DEVICE_GLOBALS) This build reads _is_npu (eagle_sample's
+    # greedy check) and _is_musa without defining them.
+    from sglang.srt import utils as _gpuworks_sgl_utils  # noqa: E402
+
+    _is_npu = bool(getattr(_gpuworks_sgl_utils, "is_npu", lambda: False)())
+    _is_musa = bool(getattr(_gpuworks_sgl_utils, "is_musa", lambda: False)())
+    ''',
+    )
+
+    # 10. Let the MTP draft steps be CUDA-graph captured.
+    edit(
+        "srt/speculative/eagle_worker_v2.py",
+        "GPUWORKS_MTP_DRAFT_GRAPHS",
+        """            skip_hcu_qwen4_exp_draft_graphs = "Qwen4ExpForCausalLMMTP" in draft_archs
+    """,
+        """            skip_hcu_qwen4_exp_draft_graphs = "Qwen4ExpForCausalLMMTP" in draft_archs
+            # (GPUWORKS_MTP_DRAFT_GRAPHS) This build skips CUDA graph capture
+            # for the MTP draft steps on HCU, because "HIP replay cannot keep
+            # the MTP Python chain or QSA extend indices numerically correct".
+            # The cost is the whole recipe: each of the three draft forwards
+            # then takes ~22 ms for a ONE-layer draft model against 40 layers
+            # in the target, turning a 27.6 ms step into 93.6 ms and making MTP
+            # slower than no speculation at all (36.2 -> 29.9 token/s single
+            # stream). Captured, the same run gives 63 token/s with the accept
+            # length unchanged (2.2-2.7) and GSM8K at 97% over 200 questions,
+            # so the warned-about divergence does not appear here. Revisit if
+            # a future build fixes the replay instead of disabling it.
+            skip_hcu_qwen4_exp_draft_graphs = False
+    """,
+    )
+
+
+    def main():
+        root = importlib.util.find_spec("sglang").submodule_search_locations[0]
+        for rel, marker, old, new in EDITS:
+            path = os.path.join(root, rel)
+            src = open(path).read()
+            if marker in src:
+                print(f"qwen4 on hcu: {marker} already applied")
+                continue
+            if src.count(old) != 1:
+                sys.exit(
+                    f"qwen4 on hcu: {path}: expected one match for {marker}, "
+                    f"found {src.count(old)}"
+                )
+            open(path, "w").write(src.replace(old, new, 1))
+            print(f"qwen4 on hcu: applied {marker}")
+
+
+    if __name__ == "__main__":
+        main()
+    GPUWORKS_QWEN4_PATCH
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          # Lower than the throughput recipe's reservation because this one
+          # runs at --mem-fraction-static 0.78 to leave room for the draft
+          # model: the engine takes about 0.78 of a 64 GB card, so a 54 GiB
+          # claim never fits and the scheduler rejects every node.
+          return accept(gpu_memory_mib_per_device=49152, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The vendor's own W4A8 recipe for two Hygon BW cards, on their vLLM 0.28.1
+# DTK 26.10 build, reproduced argument for argument from Hygon's deployment
+# note. Hygon measured it; we could not, because every prebuilt aiter kernel in
+# that image is a v6 code object (EI_ABIVERSION 4) while the driver on the BW
+# box we have (6.3.31-V1.5.3.beta) loads only v5, so each forward dies with
+# hipErrorNoBinaryForGpu -- see the README. It needs a node whose driver ships
+# with DTK 26.10; on the older driver use the SGLang int8 recipes below, which
+# are measured.
+#
+# Why W4A8 is a memory recipe and not a compute one on this card: of the 35B
+# parameters, 20B are the n-gram embedding table, which no scheme quantizes, so
+# int4 weights are 60 GiB against int8's 74 GiB, 19% less. Activations stay
+# int8, so the matrix multiplies take the same int8 path at the same speed; what
+# the 14 GiB buys is state cache and concurrency.
+- name: w4a8-vllm-hygon-bw-tp2
+  display_name_zh_cn: 海光 BW · W4A8 · 2 卡 · 128K · MTP（需 DTK 26.10 驱动）
+  display_name_en: Hygon BW · W4A8 · 2 cards · 128K · MTP (needs the DTK 26.10 driver)
+  scenario: latency
+  engine: vllm
+  image: harbor.sourcefind.cn:5443/company/dcu/vllm:0.28.1-ubuntu22.04-dtk2610-py3.12-moe936
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: manchaozhou/Qwen4-35B-A3B-W4A8
+        revision: a772f8eb1aa13aafb556c7da670984d9821e9e51
+  # 64,392,141,906 bytes: the 33 safetensors shards, the config and tokenizer
+  # files, and the tokenizer-compat directory the chat template comes from.
+  weight_bytes: 64392141906
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  # Text only: this build's vision tower is not part of the recipe.
+  - --language-model-only
+  - --tensor-parallel-size
+  - '${TP_SIZE}'
+  - --quantization
+  - slimquant_w4a8
+  - --attention-backend
+  - FLASH_ATTN
+  # Hygon's own fused-MoE kernels; the recipe is written for them.
+  - --moe-backend
+  - aiter
+  - --mamba-cache-mode
+  - align
+  # Qwen4's own MTP head, three draft tokens. This build warns that more than
+  # one token runs the same MTP layer repeatedly and lowers the accept rate,
+  # which matches what the int8 SGLang recipe measures here (2.2-2.7 accepted
+  # of 4 drafted).
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3}'
+  # The checkpoint's own tokenizer_config.json carries no chat template; the
+  # repository ships one in tokenizer-compat/, and without it every chat
+  # request is rejected.
+  - --chat-template
+  - ${MODEL_PATH}/tokenizer-compat/chat_template.jinja
+  - --enable-prefix-caching
+  - --gpu-memory-utilization
+  - '0.85'
+  # The vendor's recipe runs the model's native 1M context; 128K is what two
+  # 64 GB cards hold with room for the n-gram table and a useful batch.
+  - --max-model-len
+  - '131072'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '64'
+  - --generation-config
+  - vllm
+  - --default-chat-template-kwargs
+  - '{"enable_thinking":false}'
+  env:
+    # The V2 model runner is what the vendor measured.
+    VLLM_USE_V2_MODEL_RUNNER: '1'
+    # Sends Qwen4's sparse attention to Hygon's boltops kernels; without it this
+    # build looks for cutlass sparse ops it does not have. The SGLang recipes
+    # reach the same kernel through a pre-start patch.
+    VLLM_HCU_QSA_BACKEND: boltops
+  # /opt/dtk/env.sh completes the HIP environment: it puts the driver userspace
+  # (bind-mounted at /opt/hyhal) and dcc/gcvm/lib on the library path. Without
+  # the latter the image's comgr fails to load with "undefined symbol:
+  # gcvmClearOptions, version GCVM" and HIP then reports no devices at all.
+  pre_start_script: |
+    . /opt/dtk/env.sh
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          # Stay under the engine's own reservation: 0.85 of a 64 GB card is
+          # 55,692 MiB, so a larger claim would never be scheduled.
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same two Hygon BW cards and the same BF16 weights as the first recipe,
+# on BAAI's FlagOS stack instead of Hygon's SGLang: vLLM 0.32 with the
+# vllm-plugin-FL platform plugin, FlagGems 5.5.0 operators and FlagTree 0.7.1,
+# from the FlagRelease image built for this model and card. Measured on 2x BW
+# 64 GB against the same questions and the same 256-token caliber as the
+# SGLang recipes: 60.6 token/s single stream and 2,043 token/s of output
+# across 256 concurrent requests, where the BF16 SGLang recipe gives 28.8 and
+# 469 -- 2.1x the single stream and 4.4x the peak, with no quantization and no
+# speculative decoding. On the same stack GSM8K scores 95.22% over all 1,319
+# questions (measured on four cards, which the single-stream figure shows is
+# the same software path: TP4 gives 65.4 token/s against TP2's 60.6).
+#
+# It is the BF16 recipe to pick on this card. Two things differ from the
+# SGLang ones and explain the memory layout:
+#
+#   - The plugin keeps the 20B-parameter PLE n-gram table in pinned host
+#     memory (`EngramConfig(cpu_offload=True)`), so each card holds 34.2 GiB
+#     of weights instead of the SGLang recipes' 60, and 32K context still
+#     leaves 1,505,729 KV tokens (45.9 concurrent 32K requests). Unlike
+#     SGLang, moving the table onto the cards changes nothing here (measured:
+#     64.3 against 66.1 token/s single stream) and costs 9.5M KV tokens, so
+#     `--engram-config` stays alone. The table is pinned, which is what
+#     `memlock_unlimited` is for, and it needs about 40 GiB of host RAM.
+#   - `--max-num-seqs 256` rather than the 64 the weights' own README gives.
+#     At 64 the engine pins `Running` at 64 with the KV cache 5.5% used and
+#     the node stops at 1,244 token/s; 256 measured +98%. 512 only wins when
+#     the offered concurrency is also 512, and loses at 128 and 256.
+#
+# Three more things this recipe deliberately does not do, each measured:
+# no `--moe-backend` (the plugin takes the MoE layer over and the flag is
+# silently ignored: the log says `Using TritonExpertsFL MoE backend` whatever
+# is passed), no `--reasoning-parser qwen3` (it does not match Qwen4's format,
+# and with thinking on it returns 400 reasoning tokens with both
+# `reasoning_content` and `content` empty), and no speculative decoding (the
+# model's MTP head is a clear loss on this stack -- 66 to 43 token/s at one
+# draft token and to 23 at three -- and the cause is not located).
+- name: bf16-vllm-flagos-hygon-bw-tp2
+  display_name_zh_cn: 海光 BW · BF16 · FlagOS · 2 卡 · 32K
+  display_name_en: Hygon BW · BF16 · FlagOS · 2 cards · 32K
+  scenario: balanced
+  engine: vllm
+  image: harbor.baai.ac.cn/flagrelease-public/qwen4-35b-a3b-hygon001-gems5.5.0-tree0.7.1-cxnone-plugin0.0.0-gemsvllm0.3.0-vllm0.32.0-cp310-pt210-dtk2604-x64-6.4.0-v1.7.0c:202612041020
+  weights:
+    # FlagRelease's own copy of the BF16 checkpoint for this stack. Same
+    # weights as Qwen's release; the config.json names the released
+    # `qwen4_moe` architecture, which the pre-start patch below maps to the
+    # pre-release `qwen4_exp` names this build carries.
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: FlagRelease/Qwen4-35B-A3B-BF16-hygon-FlagOS
+        revision: 12d7b0f33c05148b4dc67cd875c687a6e93a992e
+    - huggingface:
+        repo_id: FlagRelease/Qwen4-35B-A3B-BF16-hygon-FlagOS
+        revision: c4317fc4eb821ac131112c1ea0e7571873df5663
+  weight_bytes: 113675707857
+  # 34.21 GiB per card x 2: the checkpoint less the PLE n-gram table, which
+  # this stack keeps in host memory.
+  runtime_weight_bytes: 73467436236
+  # The pinned PLE table: the engine page-locks about 40 GiB of host memory.
+  memlock_unlimited: true
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  # The plugin's renderer is chosen by tokenizer mode, not by model type.
+  - --tokenizer-mode
+  - qwen4
+  - --tensor-parallel-size
+  - '${TP_SIZE}'
+  - --distributed-executor-backend
+  - mp
+  - --max-model-len
+  - '32768'
+  - --max-num-seqs
+  - '256'
+  - --max-num-batched-tokens
+  - '8192'
+  - --gpu-memory-utilization
+  - '0.92'
+  # Weight loading and graph capture take about 7 minutes on this card, and
+  # the plugin's warmup runs inside the engine's own timeout.
+  - --distributed-timeout-seconds
+  - '1800'
+  # Capture up to the batch size this recipe serves; the default list stops at
+  # 64 and leaves every larger batch replaying eagerly.
+  - --compilation-config
+  - '{"cudagraph_capture_sizes":[1,2,4,8,16,32,64,128,256]}'
+  env:
+    # The FlagOS platform plugin and the FlagGems operator library: without
+    # these the image's vLLM runs as plain vLLM on HIP and the Qwen4 model
+    # classes this stack provides are not registered at all.
+    VLLM_PLUGINS: fl
+    USE_FLAGGEMS: '1'
+    GEMS_VENDOR: hygon
+    VLLM_USE_V2_MODEL_RUNNER: '1'
+    VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
+    AMDGCN_USE_BUFFER_OPS: '0'
+    FLAGGEMS_FLASHMLA_SPARSE_TLE: '0'
+    FLAGGEMS_ENABLE_OPLIST_PATH: /tmp/flaggems_enable_oplist.txt
+    # The MoE and attention tuning tables and the flash-attention build that
+    # the plugin's QSA path loads, both shipped inside this image.
+    VLLM_TUNED_CONFIG_FOLDER: /opt/vllm_moe_tuned
+    FL_HYGEN_FA_ROOT: /opt/fa_2.8.4_py310_dtk2604
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1800'
+    PYTHONUNBUFFERED: '1'
+    # The image is built for an 8-card node with InfiniBand: its own
+    # environment points RCCL at ib0 and a shca network plugin. Two
+    # PCIe-attached cards in one process group talk over the loopback
+    # interface instead, and the pre-start script unsets the plugin, HCA and
+    # topology variables the image sets.
+    NCCL_IB_DISABLE: '1'
+    NCCL_SOCKET_IFNAME: lo
+    GLOO_SOCKET_IFNAME: lo
+    VLLM_HOST_IP: 127.0.0.1
+    RCCL_MODEL_MATCHING_DISABLE: '1'
+  # /opt/hyhal/env.sh puts the host driver's userspace (bind-mounted at
+  # /opt/hyhal) ahead of the DTK copy inside the image, as in the SGLang
+  # recipes; without it HIP loads the image's own HSA runtime and reports no
+  # devices. The patch after it is exact-match and idempotent, so it stops
+  # doing anything once the image ships a build that knows the released names.
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+    unset NCCL_NET_PLUGIN NCCL_IB_HCA NCCL_TOPO_FILE
+    python3 - <<'GPUWORKS_QWEN4_FLAGOS_PATCH'
+    #!/usr/bin/env python3
+    """Teach this build the released Qwen4-35B-A3B config names.
+
+    The checkpoint's config.json says `model_type: qwen4_moe` and
+    `Qwen4MoeForConditionalGeneration`, while this image's transformers and
+    the FlagOS plugin carry the pre-release `qwen4_exp` names for the same
+    model, so the engine exits with "has model type qwen4_moe but Transformers
+    does not recognize this architecture". Register an alias config class that
+    answers to the released names and renames itself as it is built.
+
+    Exact-match and idempotent: it refuses to run unless its anchor appears
+    exactly once and does nothing once applied.
+    """
+    import importlib.util
+    import os
+    import sys
+
+    MARKER = "GPUWORKS_QWEN4_MOE_ALIAS"
+
+    ANCHOR = '''def get_config(
+        model: str | Path,
+        trust_remote_code: bool,'''
+
+    ADDITION = '''# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
+    # while this build carries the pre-release qwen4_exp names for the same model.
+    # Answer to the released names and rename the model as the config is built, so
+    # the places that match on the qwen4_exp names keep working.
+    # Own __init__ on purpose: transformers turns config subclasses into
+    # dataclasses, and one without its own __init__ gets a generated one that
+    # leaves the nested configs as dicts. (GPUWORKS_QWEN4_MOE_ALIAS)
+    def _gpuworks_register_qwen4_moe_alias() -> None:
+        from transformers import CONFIG_MAPPING
+
+        if "qwen4_moe" in CONFIG_MAPPING:
+            return
+        base = CONFIG_MAPPING["qwen4_exp"]
+
+        class _Qwen4MoeConfigAlias(base):  # type: ignore[valid-type,misc]
+            model_type = "qwen4_moe"
+
+            def __init__(self, **kwargs):
+                kwargs = dict(kwargs)
+                for key, sub_model_type in (
+                    ("text_config", "qwen4_exp_text"),
+                    ("vision_config", "qwen4_exp_vision"),
+                ):
+                    sub = kwargs.get(key)
+                    if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
+                        "qwen4_moe"
+                    ):
+                        kwargs[key] = {**sub, "model_type": sub_model_type}
+                architectures = kwargs.get("architectures")
+                if isinstance(architectures, list):
+                    kwargs["architectures"] = [
+                        name.replace("Qwen4Moe", "Qwen4Exp") for name in architectures
+                    ]
+                super().__init__(**kwargs)
+                self.model_type = "qwen4_exp"
+
+        CONFIG_MAPPING.register("qwen4_moe", _Qwen4MoeConfigAlias, exist_ok=True)
+
+
+    _gpuworks_register_qwen4_moe_alias()
+
+
+    '''
+
+
+    def main():
+        root = importlib.util.find_spec("vllm").submodule_search_locations[0]
+        path = os.path.join(root, "transformers_utils", "config.py")
+        src = open(path).read()
+        if MARKER in src:
+            print(f"qwen4 on flagos: {MARKER} already applied")
+            return
+        if src.count(ANCHOR) != 1:
+            sys.exit(
+                f"qwen4 on flagos: {path}: expected one match for {MARKER}, "
+                f"found {src.count(ANCHOR)}"
+            )
+        open(path, "w").write(src.replace(ANCHOR, ADDITION + ANCHOR, 1))
+        print(f"qwen4 on flagos: applied {MARKER}")
+
+
+    if __name__ == "__main__":
+        main()
+    GPUWORKS_QWEN4_FLAGOS_PATCH
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          # Stay under the engine's own reservation: 0.92 of a 64 GB card is
+          # 60,278 MiB, so a larger claim would never be scheduled.
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Basalt (https://github.com/jesdga95/basalt, MIT): a single-card engine for
+# Blackwell (sm_120) that serves Qwen4-35B-A3B from its own one-file pack:
+# calibrated NVFP4 routed experts, int8 dense projections and output head, FP8
+# hyper-connections, an IQ4_NL n-gram table, the vision tower and both drafters
+# (the model's MTP layer and RadixArk's DFlash 2, the default on one card).
+# Drafted tokens are verified: greedy output is bitwise the same with drafting
+# on or off. The image is the official 0.7.0 release archive on the CUDA 13.0
+# runtime (build/basalt-runner); the pack's ModelScope copy is an older format
+# that 0.7.0 does not read, so the weights come from Hugging Face only.
+#   --kv int8      the engine's recommended KV format;
+#   --ple-io ram   the n-gram table's rows from host RAM (about 11 GiB) instead
+#                  of reading them from the pack on disk, as upstream measures;
+#   --max-context  262144 (default 8192): KV cells come from one pool that grows
+#                  with each conversation, so the cap costs no memory up front.
+- name: nvfp4-basalt-nvidia-rtx5090
+  display_name_zh_cn: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
+  display_name_en: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: jesdga/Qwen4-35B-A3B-Basalt
+        revision: 6c7102b35b5ab96076652f771ad25fb6df8d5062
+  weight_bytes: 34386959675
+  gpus:
+    vendor: nvidia
+    cc: '12.0'
+  entrypoint:
+  - /opt/basalt/bin/basalt
+  - serve
+  args:
+  - ${GPUWORKS_MODEL_PATH}/Qwen4-35B-A3B-NVFP4.basalt
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --alias
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --kv
+  - int8
+  - --ple-io
+  - ram
+  - --max-context
+  - '262144'
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("Basalt serves Qwen4-35B-A3B on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a 32 GB card to keep every expert resident")
+          return accept(gpu_memory_mib_per_device=28672)
+  api:
+    # The pack carries its own tokenizer; benchmarks read the checkpoint's.
+    tokenizer_ref: hf://Qwen/Qwen4-35B-A3B@c06f0c19d9411aba77f8d5948f69ae825c7161cb
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # /metrics answers Prometheus text under basalt_* names when the scraper
+    # asks for text/plain (JSON for the server's own stats page otherwise).
+    metrics:
+      endpoint: /metrics
+      map:
+        basalt_requests_running: requests_running
+        basalt_requests_waiting: requests_waiting
+        basalt_requests_finished_total: requests_success_total
+        basalt_prompt_tokens_total: prompt_tokens_total
+        basalt_generation_tokens_total: generation_tokens_total
+        basalt_prefix_cache_query_tokens_total: kv_queries_total
+        basalt_prefix_cache_hit_tokens_total: kv_hits_total
+        basalt_draft_tokens_total: spec_draft_tokens_total
+        basalt_draft_tokens_accepted_total: spec_accepted_tokens_total
+        basalt_time_to_first_token_seconds: ttft_seconds
+        basalt_time_per_output_token_seconds: tpot_seconds
+        basalt_request_duration_seconds: e2e_seconds
+    # The last event of every reply carries llama.cpp-style timings beside
+    # usage: prompt_ms is the prompt's reading, predicted_ms the generation.
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}

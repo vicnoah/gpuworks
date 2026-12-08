@@ -1,12 +1,15 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -116,4 +119,81 @@ func (c *Controller) pushRemoveByNode(insts []store.Instance, removed []string) 
 		}
 	}
 	return nil
+}
+
+// unitNodes picks the node of every rank of a unit to launch: a pool
+// replica's from its candidate pool (pickPoolNode) unless it is recovered on
+// the node it failed on (recoverInPlace), any other rank's own node, or the
+// first of its candidates that may run it, which for a recovery (rec) may be
+// a node only a scheduling holder holds that the rank ran on (takesUnit). A node that no longer
+// satisfies the deployment's node requirements is rejected and recorded, and
+// the next candidate is tried, as is a held node when the recovery has the
+// rank on record on another candidate; a unit waits while a node it needs is
+// offline.
+func (c *Controller) unitNodes(ctx context.Context, dep *store.Deployment, deployment *unitDeployment, model *store.Model, unit planning.Unit, rec *replicaRecovery) ([]*store.Node, bool) {
+	if unit.Pool() {
+		if node, ok := c.recoverInPlace(ctx, deployment, model, rec); ok {
+			return []*store.Node{node}, true
+		}
+		node, ok := c.pickPoolNode(ctx, deployment, model)
+		if !ok {
+			return nil, false
+		}
+		return []*store.Node{node}, true
+	}
+	out := make([]*store.Node, 0, len(unit.Ranks))
+	for index, rank := range unit.Ranks {
+		var picked, refused *store.Node
+		rejected := false
+		for _, uuid := range rank.Nodes {
+			node := deployment.nodes[uuid]
+			if node == nil {
+				continue
+			}
+			if err := c.matchDeploymentRequirements(deployment, node); err != nil {
+				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"detail": err.Error()}})
+				rejected = true
+				continue
+			}
+			if !takesUnit(node, rec, index, rank.Nodes) {
+				if ran, ok := rec.rankNode(index); ok && ran != node.UUID {
+					// The rank ran on another candidate: that one may take it.
+					if refused == nil {
+						refused = node
+					}
+					continue
+				}
+				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": node.DisplayName()}})
+				return nil, false
+			}
+			if !c.hub.Online(node.UUID) {
+				c.log.Debug("deployment waiting: node offline", "dep", dep.ID, "node", node.UUID)
+				c.recordWaitingOnNode(dep, waitingStageNodeOffline, node.DisplayName())
+				return nil, false
+			}
+			// A rank named on a node whose driver the platform's image
+			// cannot start on waits with that node's driver, rather than
+			// pulling the image and failing there.
+			if refusal := c.hardDriverRefusal(deployment, node); refusal != nil {
+				c.recordUnschedulable(dep, *refusal)
+				return nil, false
+			}
+			picked = node
+			break
+		}
+		if picked == nil {
+			if refused != nil {
+				c.recordUnschedulable(dep, scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": refused.DisplayName()}})
+				return nil, false
+			}
+			// A candidate that failed the requirements was recorded as that;
+			// only nodes gone from the placement are missing.
+			if !rejected {
+				c.recordWaitingOnNode(dep, waitingStageNodeMissing, strings.Join(rank.Nodes, ", "))
+			}
+			return nil, false
+		}
+		out = append(out, picked)
+	}
+	return out, true
 }

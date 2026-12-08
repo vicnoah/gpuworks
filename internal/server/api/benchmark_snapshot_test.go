@@ -2,53 +2,18 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
-func TestRedactBenchmarkEnvBySensitiveKeySuffix(t *testing.T) {
-	got := redactBenchmarkEnv(map[string]string{
-		"HF_TOKEN":                       "hf-secret",
-		"HUGGING_FACE_HUB_TOKEN":         "hub-secret",
-		"OPENAI_API_KEY":                 "api-secret",
-		"AWS_SECRET_ACCESS_KEY":          "aws-secret",
-		"GOOGLE_APPLICATION_CREDENTIALS": "credentials-secret",
-		"VLLM_LOGGING_LEVEL":             "INFO",
-	})
-	for _, key := range []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS"} {
-		if got[key] != "<redacted>" {
-			t.Errorf("%s = %q, want redacted", key, got[key])
-		}
-	}
-	if got["VLLM_LOGGING_LEVEL"] != "INFO" {
-		t.Fatalf("non-sensitive env changed: %+v", got)
-	}
-}
-
-func TestBenchmarkTensorParallelFromArgv(t *testing.T) {
-	if got := benchmarkTensorParallel(deploy.EngineVLLM, []string{"serve", "model", "--tensor-parallel-size", "4"}, 2); got != 4 {
-		t.Fatalf("tp = %d, want 4", got)
-	}
-	if got := benchmarkTensorParallel(deploy.EngineVLLM, []string{"--tensor-parallel-size=8"}, 2); got != 8 {
-		t.Fatalf("tp = %d, want 8", got)
-	}
-	// The other spellings belong to the engine too: SGLang injects --tp-size.
-	if got := benchmarkTensorParallel(deploy.EngineSGLang, []string{"--tp-size", "4"}, 2); got != 4 {
-		t.Fatalf("sglang tp = %d, want 4", got)
-	}
-	// An engine with no TP flags of its own (a callable adapter owns its argv)
-	// reports the fallback rather than reading a spelling that is not its own.
-	if got := benchmarkTensorParallel(deploy.EngineCallable, []string{"--tensor-parallel-size", "4"}, 2); got != 2 {
-		t.Fatalf("callable tp = %d, want the fallback 2", got)
-	}
-}
-
 func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) {
-	st, err := store.Open("file:benchmark_snapshot_lifecycle?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_snapshot_lifecycle"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +32,7 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := st.CreateDeployment(&store.Deployment{Name: "snapshot deployment", ModelID: model.ID, ServedName: "served-snapshot", Engine: "vllm", Image: "fallback:image", State: "active"})
+	deployment, err := createDeployment(st, &store.Deployment{Name: "snapshot deployment", ModelID: model.ID, ServedName: "served-snapshot", Engine: "vllm", Image: "fallback:image", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +46,7 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 				"HF_TOKEN": "hf-secret", "HUGGING_FACE_HUB_TOKEN": "hub-secret", "LOG_LEVEL": "debug",
 			},
 			DockerArgs: []string{"--ipc=host"},
+			Resources:  &proto.ContainerResources{MemoryBytes: 64 << 30, MemorySource: proto.ContainerResourceSourceDeployment},
 		},
 		GPUIndexes: []int{2}, ModelPath: "/models/snapshot", APIPort: 31000,
 	})
@@ -95,11 +61,15 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 		t.Fatal(err)
 	}
 	handlers := &apiHandlers{d: Deps{Store: st}}
-	raw, err := handlers.benchmarkTargetSnapshot("instance", "instance", "http://127.0.0.1:31000", deployment.ServedName, node.UUID, 1, deployment, instance, []store.Instance{*instance})
+	raw, err := benchmarkSnapshotOf(handlers, "instance", "instance", "http://127.0.0.1:31000", deployment.ServedName, node.UUID, 1, deployment, instance, []store.Instance{*instance})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var snapshot benchmarkTargetSnapshot
+	// The resolved limits are recorded as launched, an unlimited CPU as none.
+	if want := `"container_limits":{"cpu_millis":0,"memory_bytes":68719476736,"cpu_source":"none","memory_source":"deployment"}`; !strings.Contains(raw, want) {
+		t.Fatalf("snapshot lacks %s:\n%s", want, raw)
+	}
+	var snapshot benchexec.Snapshot
 	if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -119,11 +89,11 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 		Name: "snapshot run", TargetKind: "instance", DeploymentID: deployment.ID,
 		InstanceUUID: instance.UUID, Model: deployment.ServedName, LoadOrigin: node.UUID,
 		TargetSnapshot: raw, State: "done",
-	})
+	}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dto := handlers.benchmarkDTO(run, false); dto.DeploymentDeleted || dto.InstanceDeleted {
+	if dto := handlers.benchmarkDTO(run, false, store.BenchmarkQueueView{}); dto.DeploymentDeleted || dto.InstanceDeleted {
 		t.Fatalf("live target marked deleted: %+v", dto)
 	}
 	if err := st.DeleteDeployment(deployment.ID); err != nil {
@@ -136,7 +106,7 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 	if persisted.TargetSnapshot != raw {
 		t.Fatalf("snapshot changed after target deletion:\n got %s\nwant %s", persisted.TargetSnapshot, raw)
 	}
-	dto := handlers.benchmarkDTO(persisted, false)
+	dto := handlers.benchmarkDTO(persisted, false, store.BenchmarkQueueView{})
 	if !dto.DeploymentDeleted || !dto.InstanceDeleted || string(dto.TargetSnapshot) != raw {
 		t.Fatalf("deleted target DTO = %+v", dto)
 	}

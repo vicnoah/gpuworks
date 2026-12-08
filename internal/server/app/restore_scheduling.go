@@ -30,7 +30,7 @@ func (a *App) ConfirmRestoredMemberIsolated() error {
 	return nil
 }
 
-// restoredSchedulingOpen is the gate runController consults. The lock covers
+// restoredSchedulingOpen is the gate runLeaderTerm consults. The lock covers
 // the read and the resume write, which happen on the controller goroutine
 // while an operator confirms isolation.
 func (a *App) restoredSchedulingOpen() bool {

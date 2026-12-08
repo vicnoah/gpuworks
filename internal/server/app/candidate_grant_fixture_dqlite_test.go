@@ -43,18 +43,41 @@ type candidateGrantFixture struct {
 	down   [3]atomic.Bool
 	mu     sync.Mutex
 	before func()
+	// intercept, when set, sees every request to a fixture's member
+	// endpoints first: index is the member, and an answer of true means it
+	// has handled the request.
+	intercept func(index int, w http.ResponseWriter, r *http.Request) bool
 }
 
 // The fixture owns actual authorized native voters and production mTLS batch
 // handlers. Its immutable inventory has no catalog or benchmark consumers and
 // needs only the installed shared master and one agent override.
-func newCandidateGrantFixture(t *testing.T, ctx context.Context) *candidateGrantFixture {
+//
+// It is built under the test's own context, with its own generous bound
+// (candidateGrantFixtureSetupTimeout), not under a test's budget: three real
+// database helpers forming a cluster take as long as the machine lets them,
+// and a test's budget is for the behavior it checks, so a test starts its
+// budget once the fixture is up.
+func newCandidateGrantFixture(t *testing.T) *candidateGrantFixture {
 	t.Helper()
-	return newCandidateGrantFixtureWithSourceID(t, ctx, 0)
+	return newCandidateGrantFixtureWithSourceID(t, 0)
 }
 
-func newCandidateGrantFixtureWithSourceID(t *testing.T, ctx context.Context, sourceID uint64) *candidateGrantFixture {
+// candidateGrantFixtureSetupTimeout bounds building the fixture, so a
+// cluster that never forms fails with the step it was in rather than at
+// go test -timeout. It is not a budget: the build took 24-44 s on a build
+// machine at load 55-61, and the build plus the first proof took past 60 s
+// at load 41-85, so ten minutes is far above any cluster that forms. Nothing
+// started here keeps the context: the database helpers run until their
+// Close, not until the context ends.
+const candidateGrantFixtureSetupTimeout = 10 * time.Minute
+
+func newCandidateGrantFixtureWithSourceID(t *testing.T, sourceID uint64) *candidateGrantFixture {
 	t.Helper()
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), candidateGrantFixtureSetupTimeout)
+	defer cancel()
+	defer func() { t.Logf("candidate grant fixture built in %s", time.Since(started).Round(time.Millisecond)) }()
 	f := &candidateGrantFixture{}
 	now := time.Now().UTC()
 	clusterID := strings.Repeat("a", 32)
@@ -151,7 +174,7 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, ctx context.Context, sou
 			if _, err := st.InitializeClusterSeedAdmission(ctx, clusterID, f.keys[0], configs[0].Address); err != nil {
 				t.Fatal(err)
 			}
-			admin := store.User{Username: "grant-proof-admin", Role: "admin"}
+			admin := store.User{TenantID: store.DefaultTenantID, Username: "grant-proof-admin", Role: "admin"}
 			if err := st.DB().Create(&admin).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +204,7 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, ctx context.Context, sou
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+			t.Fatalf("the three members did not all become voters within %s (members %+v, last error %v): %v", candidateGrantFixtureSetupTimeout, members, err, ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -214,6 +237,12 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, ctx context.Context, sou
 		handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			f.asked[i].Add(1)
+			f.mu.Lock()
+			intercept := f.intercept
+			f.mu.Unlock()
+			if intercept != nil && intercept(i, w, r) {
+				return
+			}
 			if f.down[i].Load() {
 				if hijacker, ok := w.(http.Hijacker); ok {
 					if conn, _, err := hijacker.Hijack(); err == nil {

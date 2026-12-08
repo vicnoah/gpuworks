@@ -12,12 +12,7 @@ type DeploymentOnNode struct {
 // per node, read in bulk and never per node: the nodes over their uuid
 // index; their instances, and the deployments whose node_id they are, over
 // the node indexes; and the stored node lists that can name a node other than
-// the deployment's own node_id. That condition misses nothing whatever the
-// list's encoding — a list of two or more nodes never equals
-// '[' || node_id || ']', and one that does names only node_id, already read —
-// and skips every single-node deployment, whose list create writes as exactly
-// `[node_id]`; NULL, the empty string, null and [] name nothing. The lists are decoded
-// here (Deployment.StoredNodeIDs), not in SQL. unreadable is the deployments
+// the deployment's own node_id (listsOtherNodes). unreadable is the deployments
 // whose list read does not decode: it names no node, and the caller says so.
 // Nodes not asked about are not returned.
 func (s *Store) DeploymentsOnNodes(uuids []string) (pairs []DeploymentOnNode, unreadable []uint, err error) {
@@ -26,7 +21,7 @@ func (s *Store) DeploymentsOnNodes(uuids []string) (pairs []DeploymentOnNode, un
 	}
 	db := s.reader()
 	var nodes []Node
-	if err := db.Select("id", "uuid").Where("uuid IN ?", uuids).Find(&nodes).Error; err != nil {
+	if err := acrossTenants(db).db.Select("id", "uuid").Where("uuid IN ?", uuids).Find(&nodes).Error; err != nil {
 		return nil, nil, err
 	}
 	if len(nodes) == 0 {
@@ -51,7 +46,7 @@ func (s *Store) DeploymentsOnNodes(uuids []string) (pairs []DeploymentOnNode, un
 		}
 	}
 	var placed []struct{ DeploymentID, NodeID uint }
-	if err := db.Raw(`SELECT deployment_id, node_id FROM instances WHERE node_id IN @ids
+	if err := acrossTenants(db).db.Raw(`SELECT deployment_id, node_id FROM instances WHERE node_id IN @ids
 UNION SELECT id, node_id FROM deployments WHERE node_id IN @ids`, map[string]any{"ids": ids}).Scan(&placed).Error; err != nil {
 		return nil, nil, err
 	}
@@ -62,8 +57,8 @@ UNION SELECT id, node_id FROM deployments WHERE node_id IN @ids`, map[string]any
 		ID      uint
 		NodeIDs string
 	}
-	if err := db.Model(&Deployment{}).Select("id", "node_ids").
-		Where("node_ids NOT IN ('', 'null', '[]') AND node_ids <> '[' || node_id || ']'").
+	if err := acrossTenants(db).db.Model(&Deployment{}).Select("id", "node_ids").
+		Where(listsOtherNodes).
 		Find(&listed).Error; err != nil {
 		return nil, nil, err
 	}

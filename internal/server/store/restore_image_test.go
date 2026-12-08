@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -38,13 +39,16 @@ func restoreImageFixture(t *testing.T) string {
 }
 
 // emptyRestoreTarget is a store on a database without any object, which is
-// what a new private database member is before an image is loaded.
+// what a new private database member is before an image is loaded. Like
+// every database the store opens, it is watched, so under the tenantguard
+// tag the tenant check is installed on it.
 func emptyRestoreTarget(t *testing.T) *Store {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "target.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	watchDatabase(db)
 	pool, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
@@ -238,4 +242,217 @@ func TestRevokeOtherClusterAdmissions(t *testing.T) {
 	if _, err := st.ClaimClusterInvitation(t.Context(), id.ClusterID, token, strings.Repeat("7", 64), "seed.example:9010"); err != nil {
 		t.Fatalf("a revoked member's address cannot be joined again: %v", err)
 	}
+}
+
+// admissionRow reads one admission, a tombstone included, which the
+// admission reads that answer members skip.
+func admissionRow(t *testing.T, st *Store, key string) ClusterAdmission {
+	t.Helper()
+	var row ClusterAdmission
+	if err := st.db.Where("key_fingerprint = ?", key).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// A backup taken on a member that joined by invitation restores that member
+// as the seed of the restored cluster: it starts without a join directory,
+// and the seed admission is what such a member qualifies with when it
+// restarts among members that joined it again (GWKS-683).
+func TestRevokeOtherClusterAdmissionsMakesAnInvitedMemberTheSeed(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	seed, invited, other := admissions[0], admissions[1], admissions[2]
+	if invited.InvitationHash == "" || seed.InvitationHash != "" {
+		t.Fatalf("fixture roles: seed %q invited %q", seed.InvitationHash, invited.InvitationHash)
+	}
+	if _, _, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, invited.KeyFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	kept := admissionRow(t, st, invited.KeyFingerprint)
+	if kept.InvitationHash != "" || kept.RevokedAt != nil || kept.Address != invited.Address {
+		t.Fatalf("restored member = %+v, want the live seed at its own address", kept)
+	}
+	previous := admissionRow(t, st, seed.KeyFingerprint)
+	if previous.RevokedAt == nil || previous.InvitationHash != invited.InvitationHash {
+		t.Fatalf("previous seed = %+v, want a tombstone holding invitation %s", previous, invited.InvitationHash)
+	}
+	if row := admissionRow(t, st, other.KeyFingerprint); row.RevokedAt == nil || row.InvitationHash != other.InvitationHash {
+		t.Fatalf("other member = %+v, want its own revoked invitation admission", row)
+	}
+	all, err := st.ClusterTransportAdmissions(t.Context(), id.ClusterID)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("transport admissions after the restore = %+v, %v; want one seed among three", all, err)
+	}
+	// The explicit offline seed operation recognizes the restored member.
+	if again, err := st.InitializeClusterSeedAdmission(t.Context(), id.ClusterID, invited.KeyFingerprint, invited.Address); err != nil || again.KeyFingerprint != invited.KeyFingerprint {
+		t.Fatalf("seed admission of the restored member = %+v, %v", again, err)
+	}
+	// Repeating the restore step changes nothing.
+	var before int64
+	if err := st.db.Raw("SELECT revision FROM cluster_authorizations WHERE id = 1").Scan(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if addresses, revoked, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, invited.KeyFingerprint); err != nil || len(addresses) != 0 || len(revoked) != 2 {
+		t.Fatalf("repeat = %v %v %v", addresses, revoked, err)
+	}
+	var after int64
+	if err := st.db.Raw("SELECT revision FROM cluster_authorizations WHERE id = 1").Scan(&after).Error; err != nil || after != before {
+		t.Fatalf("a repeated restore step moved the revision %d -> %d, %v", before, after, err)
+	}
+	if row := admissionRow(t, st, invited.KeyFingerprint); row.InvitationHash != "" {
+		t.Fatalf("a repeated restore step moved the seed: %+v", row)
+	}
+}
+
+// The original seed's backup keeps its own seed admission untouched.
+func TestRevokeOtherClusterAdmissionsKeepsTheSeed(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	if _, _, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, admissions[0].KeyFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	for _, admission := range admissions {
+		if row := admissionRow(t, st, admission.KeyFingerprint); row.InvitationHash != admission.InvitationHash {
+			t.Fatalf("admission %s invitation %q -> %q", admission.KeyFingerprint, admission.InvitationHash, row.InvitationHash)
+		}
+	}
+}
+
+// A seed removed before the backup leaves only its tombstone in the seed
+// slot; the restored invited member still takes it.
+func TestRevokeOtherClusterAdmissionsTakesARemovedSeedsSlot(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	if _, err := st.RevokeClusterAdmission(t.Context(), id.ClusterID, admissions[0].KeyFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	keep := admissions[2]
+	if _, _, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, keep.KeyFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if row := admissionRow(t, st, keep.KeyFingerprint); row.InvitationHash != "" || row.RevokedAt != nil {
+		t.Fatalf("restored member = %+v, want the live seed", row)
+	}
+	if row := admissionRow(t, st, admissions[0].KeyFingerprint); row.InvitationHash != keep.InvitationHash || row.RevokedAt == nil {
+		t.Fatalf("removed seed = %+v, want a tombstone holding invitation %s", row, keep.InvitationHash)
+	}
+	if _, err := st.ClusterTransportAdmissions(t.Context(), id.ClusterID); err != nil {
+		t.Fatalf("transport admissions: %v", err)
+	}
+}
+
+// GWKS-764: a restored member keeps only the index of the copies its archive
+// gave it, at its own paths, and no receipt or manifest pointer of the
+// members the image was taken among; the index and the revocation commit
+// together or not at all.
+func TestTakeRestoredImageReplacesTheMaterialIndex(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	keep := admissions[1].KeyFingerprint
+	digest, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	now := time.Now().UTC()
+	for _, row := range []any{
+		&MaterialReplica{Digest: digest, MemberID: 7, Path: "/previous-seed/material-replicas/aa/" + digest, RecordedAt: now},
+		&MaterialReplica{Digest: other, MemberID: 8, Path: "/other/material-replicas/bb/" + other, RecordedAt: now},
+		&MaterialRemoteReceipt{Digest: digest, MemberID: 8, Bytes: 3, RecordedAt: now},
+		&MaterialManifestRecord{SourceMemberID: 7, ClusterID: id.ClusterID, SourceKey: admissions[0].KeyFingerprint, Digest: digest, Bytes: 3, RecordedAt: now},
+	} {
+		if err := st.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	unchanged := func(t *testing.T, name string) {
+		t.Helper()
+		replicas, receipts, pointers := materialIndexCounts(t, st)
+		if replicas != 2 || receipts != 1 || pointers != 1 {
+			t.Fatalf("%s: a refused restore changed the index: %d replicas, %d receipts, %d pointers", name, replicas, receipts, pointers)
+		}
+		if admission, err := st.ClusterAdmissionForVerifiedKey(t.Context(), id.ClusterID, admissions[0].KeyFingerprint); err != nil || admission.RevokedAt != nil {
+			t.Fatalf("%s: a refused restore revoked the seed: %+v %v", name, admission, err)
+		}
+	}
+	want := "/restored/material-replicas/aa/" + digest
+	for name, call := range map[string]func() error{
+		"no member": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{Paths: map[string]string{digest: want}})
+			return err
+		},
+		"bad digest": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{"x": "/data/x"}})
+			return err
+		},
+		"relative path": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: "material-replicas/aa/" + digest}})
+			return err
+		},
+		"empty path": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: ""}})
+			return err
+		},
+		// Fails inside the transaction, after the index was replaced: the
+		// replacement must roll back with it.
+		"key without an admission": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, strings.Repeat("9", 64), RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}})
+			if !errors.Is(err, ErrClusterAdmissionRejected) {
+				t.Fatalf("a key without an admission: %v", err)
+			}
+			return err
+		},
+		"another cluster": func() error {
+			_, _, err := st.TakeRestoredImage(t.Context(), strings.Repeat("c", 32), keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}})
+			return err
+		},
+	} {
+		if err := call(); err == nil {
+			t.Fatalf("%s: restore accepted", name)
+		}
+		unchanged(t, name)
+	}
+	// Revoking alone leaves the material facts as they are.
+	if _, _, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, strings.Repeat("9", 64)); !errors.Is(err, ErrClusterAdmissionRejected) {
+		t.Fatal(err)
+	}
+	unchanged(t, "revocation alone")
+
+	if _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}}); err != nil {
+		t.Fatal(err)
+	}
+	var replicas []MaterialReplica
+	if err := st.db.Find(&replicas).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(replicas) != 1 || replicas[0].Digest != digest || replicas[0].MemberID != 7 || replicas[0].Path != want {
+		t.Fatalf("restored index = %+v, want only %s for member 7", replicas, want)
+	}
+	if _, receipts, pointers := materialIndexCounts(t, st); receipts != 0 || pointers != 0 {
+		t.Fatalf("restored image keeps %d receipts and %d pointers", receipts, pointers)
+	}
+	var previous ClusterAdmission
+	if err := st.db.Where("key_fingerprint = ?", admissions[0].KeyFingerprint).Take(&previous).Error; err != nil || previous.RevokedAt == nil {
+		t.Fatalf("the previous seed after the restore: %+v %v; want it revoked in the same transaction", previous, err)
+	}
+}
+
+// An archive with no copies leaves an empty index.
+func TestTakeRestoredImageWithNoCopies(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	if err := st.db.Create(&MaterialReplica{Digest: strings.Repeat("a", 64), MemberID: 7, Path: "/previous-seed/x", RecordedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, admissions[1].KeyFingerprint, RestoredMaterialIndex{MemberID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if left, _, _ := materialIndexCounts(t, st); left != 0 {
+		t.Fatalf("an archive with no copies left %d index rows", left)
+	}
+}
+
+func materialIndexCounts(t *testing.T, st *Store) (replicas, receipts, pointers int64) {
+	t.Helper()
+	for _, count := range []struct {
+		model any
+		n     *int64
+	}{{&MaterialReplica{}, &replicas}, {&MaterialRemoteReceipt{}, &receipts}, {&MaterialManifestRecord{}, &pointers}} {
+		if err := st.db.Model(count.model).Count(count.n).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return replicas, receipts, pointers
 }

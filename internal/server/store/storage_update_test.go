@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -20,7 +21,7 @@ func addStorageCacheReader(t *testing.T, f *storageFixture, state string, sleepL
 		t.Fatal(err)
 	}
 	inst := &Instance{UUID: "reader", DeploymentID: dep.ID, NodeID: f.n1.ID, State: state, SleepLevel: sleepLevel}
-	if err := f.st.CreateInstances([]*Instance{inst}, [][]InstanceModelFile{{{ModelID: f.model.ID, ModelFileID: file.ID, HostPath: file.Path}}}); err != nil {
+	if err := f.st.CreateInstances(context.Background(), []*Instance{inst}, [][]InstanceModelFile{{{ModelID: f.model.ID, ModelFileID: file.ID, HostPath: file.Path}}}); err != nil {
 		t.Fatal(err)
 	}
 	return inst

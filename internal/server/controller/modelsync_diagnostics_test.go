@@ -70,7 +70,7 @@ func TestModelSyncConfirmationTimeoutKeepsAttemptEndpoints(t *testing.T) {
 			}
 			// Later reported network changes must not overwrite this attempt's path.
 			reportManagementAddress(t, st, src.UUID, "198.51.100.1")
-			c.expireModelSyncConfirmation(key, run, mf, peerSource{node: src}, dst, netplan.StoragePath{SourceIP: "192.0.2.10", TargetIP: "192.0.2.20"})
+			c.expireModelSyncConfirmation(key, run, mf, peerSource{node: src}, dst, netplan.StoragePath{SourceIP: "192.0.2.10", TargetIP: "192.0.2.20"}, 0)
 			var record map[string]any
 			for _, line := range strings.Split(logs.String(), "\n") {
 				var item map[string]any

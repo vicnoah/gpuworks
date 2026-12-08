@@ -20,11 +20,23 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
+
+// mustTelemetry is the server's telemetry service over st, allowed to export
+// to loopback collectors.
+func mustTelemetry(t *testing.T, st *store.Store) *telemetryService {
+	t.Helper()
+	svc, err := newTelemetryWithPrivateHosts(st, func() []string { return []string{"127.0.0.1"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
 
 func telemetryTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +103,7 @@ func TestTelemetryServiceStoresAndAppliesTheSetting(t *testing.T) {
 		Headers: []store.TelemetryHeader{{Name: "Authorization", Value: "Bearer first"}}}); err != nil {
 		t.Fatal(err)
 	}
-	svc := newTelemetry(st, "127.0.0.1")
+	svc := mustTelemetry(t, st)
 	t.Cleanup(svc.exporter.Close)
 	got := svc.Export()
 	if !got.Status.Active || got.Status.TracesURL != sink.server.URL+"/v1/traces" || got.Status.SettingError != "" {
@@ -144,7 +156,7 @@ func TestTelemetryServiceStoresAndAppliesTheSetting(t *testing.T) {
 
 func TestTelemetryServiceRefusesWhatItCannotUse(t *testing.T) {
 	st := telemetryTestStore(t)
-	svc := newTelemetry(st, "127.0.0.1")
+	svc := mustTelemetry(t, st)
 	t.Cleanup(svc.exporter.Close)
 	for code, u := range map[string]dto.TelemetryExportUpdate{
 		api.ErrorTelemetryEndpointInvalid:     {Enabled: true, Endpoint: "collector:4318"},
@@ -180,7 +192,7 @@ func TestTelemetryServiceReportsAnUnusableStoredSetting(t *testing.T) {
 	if err := st.SetSetting(store.SettingTelemetryExport, `{"enabled":true,"endpoint":"http://c","headers":[{"name":"A","value_cipher":"garbage"}],"sample_ratio":1}`); err != nil {
 		t.Fatal(err)
 	}
-	svc := newTelemetry(st, "127.0.0.1")
+	svc := mustTelemetry(t, st)
 	t.Cleanup(svc.exporter.Close)
 	got := svc.Export()
 	if got.Status.Active || !strings.Contains(got.Status.SettingError, `"A"`) {
@@ -202,7 +214,7 @@ func TestTheRequestSinkFeedsBothTheStoreAndTheExporter(t *testing.T) {
 	if err := st.SetTelemetryExport(store.TelemetryExport{Enabled: true, Endpoint: sink.server.URL, SampleRatio: 1}); err != nil {
 		t.Fatal(err)
 	}
-	svc := newTelemetry(st, "127.0.0.1")
+	svc := mustTelemetry(t, st)
 	var stored []uxrecord.Request
 	var counted int
 	feed := requestSink(func(r uxrecord.Request) { stored = append(stored, r) }, func(uxrecord.Request) { counted++ }, svc.exporter)

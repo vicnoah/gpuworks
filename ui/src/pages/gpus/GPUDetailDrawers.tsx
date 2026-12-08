@@ -12,6 +12,7 @@ import DetailDrawer from "../../components/detail/DetailDrawer";
 import DetailSection from "../../components/detail/DetailSection";
 import CardHealthTab from "../../components/cardHealth/CardHealthTab";
 import GPUHealthTag from "../../components/GPUHealth";
+import GPUClockState from "../../components/GPUClockState";
 import GPUMemoryComposition from "../../components/GPUMemoryComposition";
 import PartitionCapability from "../../components/PartitionCapability";
 import TimeSeriesChart from "../../components/TimeSeriesChart";
@@ -173,6 +174,7 @@ function LoadTiles({ gpu }: { gpu: PhysicalGPU }) {
     { icon: <DatabaseOutlined />, label: t("metric.vram"), value: gpu.load.memory_used_bytes == null ? "-" : `${fmtGiB(gpu.load.memory_used_bytes)} / ${formatGPUCapacity(gpu, fmtGiB)}` },
     { icon: <FireOutlined />, label: t("metric.temperature"), value: gpu.load.temperature_c == null ? "-" : `${gpu.load.temperature_c.toFixed(0)} °C` },
     { icon: <ThunderboltOutlined />, label: t("metric.power"), value: gpu.load.power_watts == null ? "-" : `${gpu.load.power_watts.toFixed(0)} W` },
+    { icon: <DashboardOutlined />, label: t("metric.smClock"), value: <GPUClockState clocks={gpu.load.clocks} align="start" /> },
     { icon: <AppstoreOutlined />, label: t("metric.fan"), value: optionalPercent(gpu.load.fan_speed_pct) },
     { icon: <ThunderboltOutlined />, label: "PCIe RX / TX", value: `${fmtRate(gpu.load.pcie_rx_bytes_per_sec)} / ${fmtRate(gpu.load.pcie_tx_bytes_per_sec)}` },
   ];
@@ -190,6 +192,7 @@ function GPUHistory({ node, gpu }: { node: string; gpu: number }) {
     [t("metric.vramUsage"), "gpuworks_gpu_memory_used_bytes", "GiB", (value) => (value / GIB).toFixed(1)],
     [t("metric.temperature"), "gpuworks_gpu_temperature_celsius", "°C", (value) => value.toFixed(0)],
     [t("metric.power"), "gpuworks_gpu_power_watts", "W", (value) => value.toFixed(0)],
+    [t("metric.smClock"), "gpuworks_gpu_sm_clock_mhz", "MHz", (value) => value.toFixed(0)],
     [t("metric.fanSpeed"), "gpuworks_gpu_fan_speed_percent", "%", (value) => value.toFixed(0), undefined, PERCENT],
     ["PCIe RX", "gpuworks_gpu_pcie_rx_bytes_per_sec", "MiB/s", (value) => (value / 1024 ** 2).toFixed(1)],
     ["PCIe TX", "gpuworks_gpu_pcie_tx_bytes_per_sec", "MiB/s", (value) => (value / 1024 ** 2).toFixed(1)],

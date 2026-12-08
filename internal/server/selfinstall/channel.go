@@ -2,6 +2,7 @@ package selfinstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -33,6 +34,9 @@ func (i *Installer) channelSource(ctx context.Context, sources []string, channel
 		return upgradeSource{}, err
 	}
 	fetched, err := client.FetchIndex(ctx, channel)
+	if errors.Is(err, distribution.ErrNoChannel) {
+		return upgradeSource{}, fmt.Errorf("%w: upgrade from a release archive with --archive <file>, or name a mirror of the channel with --source <url>", err)
+	}
 	if err != nil {
 		return upgradeSource{}, err
 	}

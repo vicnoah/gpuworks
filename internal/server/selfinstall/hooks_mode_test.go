@@ -14,8 +14,10 @@ type unitDirHook struct {
 
 func (u *unitDirHook) Install(ctx context.Context, run Runner, layout Layout, _ string) error {
 	u.seen = append(u.seen, "install "+layout.UnitDir)
-	return WriteDropIn(ctx, run, layout, "probe", "[Service]\n")
+	return WriteDropIn(ctx, run, layout, u, "probe", "[Service]\n")
 }
+
+func (u *unitDirHook) DropIns() []string { return []string{"probe"} }
 
 func (u *unitDirHook) Uninstall(ctx context.Context, run Runner, layout Layout) error {
 	u.seen = append(u.seen, "uninstall "+layout.UnitDir)
@@ -84,9 +86,12 @@ func TestHooksSeeNoUnitDirOutsideSystemd(t *testing.T) {
 	})
 }
 
-// Under systemd an upgrade writes a hook's drop-in again, then reloads
-// systemd by writing the unit, then restarts: so a drop-in a newer build
-// adds is in force when the new binary starts.
+// Under systemd an upgrade writes the unit again and reloads systemd before
+// it stops the service, so the stop acts on today's unit; once stopped (and
+// the snapshot taken) it writes a hook's drop-in again, reloads systemd and
+// restarts: so a drop-in a newer build adds is in force when the new binary
+// starts, and a rollback puts back what the hooks replaced (ADR 0108
+// decision 2, amended 2026-12-04).
 func TestUpgradeWritesTheDropInBeforeReloadAndRestart(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")
@@ -101,7 +106,9 @@ func TestUpgradeWritesTheDropInBeforeReloadAndRestart(t *testing.T) {
 		t.Fatalf("hook saw %q", hook.seen)
 	}
 	path := h.layout.DropInPath("probe")
-	if !h.run.ranInOrder("sudo tee "+path, "sudo systemctl daemon-reload", "sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
+	unit := h.layout.UnitPath()
+	if !h.run.ranInOrder("sudo tee "+unit, "sudo systemctl daemon-reload", "sudo systemctl stop gpuworks",
+		"sudo tee "+path, "sudo systemctl daemon-reload", "sudo systemctl restart gpuworks") {
 		t.Fatalf("upgrade order: %v", h.run.executed())
 	}
 	if got, ok := h.run.writtenFile(path); !ok || got != "[Service]\n" {

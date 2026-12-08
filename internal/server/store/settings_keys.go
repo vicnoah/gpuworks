@@ -70,6 +70,14 @@ const (
 	// JSON value (store.StoragePolicy).
 	SettingStoragePolicy SettingKey = "storage_policy"
 
+	// SettingContainerResources holds the site default container CPU and
+	// memory limit per card as one JSON value (store.ContainerResourcePolicy).
+	SettingContainerResources SettingKey = "container_resources"
+
+	// SettingBenchmarkQueue holds how long a benchmark run may wait in the
+	// queue as one JSON value (store.BenchmarkQueuePolicy).
+	SettingBenchmarkQueue SettingKey = "benchmark_queue"
+
 	// SettingSecurityPolicy holds the platform-wide security switches as one
 	// JSON value (store.SecurityPolicy).
 	SettingSecurityPolicy SettingKey = "security"

@@ -13,9 +13,9 @@ import (
 )
 
 func TestNativeCandidateProofBracketsEachSourceWithFreshGrants(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	before := make([]store.ClusterAdmission, 3)
 	for i, key := range f.keys {
 		if err := f.stores[0].DB().WithContext(ctx).Where("key_fingerprint = ?", key).First(&before[i]).Error; err != nil {
@@ -47,9 +47,9 @@ func TestNativeCandidateProofBracketsEachSourceWithFreshGrants(t *testing.T) {
 // key set: a record whose source key has no admission, or whose admission was
 // revoked, would be rejected by the grant and block every proof round.
 func TestNativeCandidateProofSkipsSourceKeysWithoutLiveAdmission(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	ghost := strings.Repeat("e", 64)
 	revokedKey := strings.Repeat("d", 64)
@@ -95,10 +95,10 @@ func TestNativeCandidateProofSkipsSourceKeysWithoutLiveAdmission(t *testing.T) {
 }
 
 func TestNativeCandidateProofAcceptsHighBitSourceID(t *testing.T) {
+	const sourceID = uint64(1)<<63 | 42
+	f := newCandidateGrantFixtureWithSourceID(t, sourceID)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	const sourceID = uint64(1)<<63 | 42
-	f := newCandidateGrantFixtureWithSourceID(t, ctx, sourceID)
 	if f.databases[1].ID != sourceID || f.pointers[0].SourceMemberID >= 0 {
 		t.Fatal("fixture lost high-bit native source ID")
 	}

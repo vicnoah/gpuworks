@@ -22,7 +22,7 @@ var rpcRules = map[string]rule{
 	proto.RPCFSList:                    allowInDir,
 	proto.RPCFSReadFile:                allowInDir,
 	proto.RPCFSStat:                    allowInDir,
-	proto.RPCRegisterPath:              allowInDir,
+	proto.RPCModelInspectDir:           allowInDir,
 	proto.RPCPartitionReprobe:          allow,
 	proto.RPCModelCopyStop:             allow,
 	proto.RPCModelDownloadStop:         allow, // stops a task by key/attempt; no host filesystem or network access
@@ -87,6 +87,7 @@ var rpcRules = map[string]rule{
 	proto.RPCStorageScan:         refuse,
 	proto.RPCStoragePeers:        refuse,
 	proto.RPCStorageRemove:       refuse,
+	proto.RPCStorageRemount:      refuse, // unmounts and mounts on the real host
 	proto.RPCSourceProbe:         refuse,
 	// A simulated node is never a Kubernetes node: these reach the
 	// cluster's API server.
@@ -106,6 +107,8 @@ var streamRules = map[string]rule{
 	proto.StreamDiagnosticsRead: allow,
 	// The agent opens telemetry streams itself and never serves one.
 	proto.StreamTelemetry: refuse,
+	// The server retiring a data lane: it touches nothing of the host.
+	proto.StreamLaneRetire: allow,
 
 	proto.StreamPeerRelaySend:    refuse,
 	proto.StreamPeerRelayReceive: refuse,

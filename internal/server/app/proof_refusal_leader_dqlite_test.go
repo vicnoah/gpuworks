@@ -21,9 +21,9 @@ import (
 // election and the removal outlast the confirmation they hold; what is
 // required is that they serve again afterwards. Three real voters.
 func TestNativeRevokedLeaderClosesAndTheOthersKeepServing(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	leader, err := f.databases[0].Leader(ctx)
 	if err != nil {

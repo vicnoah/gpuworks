@@ -7,24 +7,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
-)
-
-// Benchmark entries, recorded in the target snapshot so a result says what
-// it measured (plan D9, R19).
-const (
-	// benchmarkEntryGateway measures the deployment the way clients reach it:
-	// the /v1 gateway, from the server, with its load balancing and, for a PD
-	// deployment, its two-stage handoff.
-	benchmarkEntryGateway = "gateway"
-	// benchmarkEntryInstance measures one instance directly from its node. On
-	// a PD deployment that is not an end-to-end result: a prefill instance
-	// answers like an ordinary engine and a decode instance computes the
-	// prefill itself.
-	benchmarkEntryInstance = "instance"
 )
 
 // managedBenchmarkTarget is where a benchmark of a managed deployment sends
@@ -99,7 +86,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 		if target.node == nil || (origin != "" && origin != "auto" && origin != target.node.UUID) {
 			return target, &benchmarkTargetError{http.StatusBadRequest, ErrorBenchmarkInstanceOrigin, "a single instance is measured from its own node"}
 		}
-		target.origin, target.entry, target.instanceUUID = target.node.UUID, benchmarkEntryInstance, instanceUUID
+		target.origin, target.entry, target.instanceUUID = target.node.UUID, benchexec.EntryInstance, instanceUUID
 		target.baseURL = fmt.Sprintf("http://127.0.0.1:%d", target.instance.APIPort)
 		target.numGPUs = instanceGPUCount(*target.instance)
 		return target, nil
@@ -119,7 +106,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 		if target.instance == nil {
 			return target, &benchmarkTargetError{http.StatusConflict, ErrorBenchmarkLeaderNotRunning, "no instance of the target deployment is awake and running on the load origin node"}
 		}
-		target.origin, target.entry, target.instanceUUID = origin, benchmarkEntryInstance, target.instance.UUID
+		target.origin, target.entry, target.instanceUUID = origin, benchexec.EntryInstance, target.instance.UUID
 		target.baseURL = fmt.Sprintf("http://127.0.0.1:%d", target.instance.APIPort)
 		return target, nil
 	}
@@ -150,7 +137,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 	if loopback == "" {
 		return target, &benchmarkTargetError{http.StatusServiceUnavailable, ErrorBenchmarkServerOriginUnavailable, "the server binds no port it can reach itself on"}
 	}
-	target.origin, target.entry, target.instanceUUID = "server", benchmarkEntryGateway, target.instance.UUID
+	target.origin, target.entry, target.instanceUUID = "server", benchexec.EntryGateway, target.instance.UUID
 	target.baseURL, target.apiKey = loopback+"/api/v1/playground", token
 	return target, nil
 }

@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // inventoryTestDriver models a vendor account: instances exist until a
@@ -107,7 +108,7 @@ func newInventoryFixture(t *testing.T, instances ...Instance) inventoryFixture {
 	t.Helper()
 	drv := newInventoryTestDriver("inventory-test-"+t.Name(), instances...)
 	Register(drv)
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

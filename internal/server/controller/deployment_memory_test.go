@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/placewait"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // waitedImage is the image row the tests' deployments wait for.
@@ -22,7 +23,7 @@ const waitedImage uint = 11
 // it starts again (node replacement's moves, a placement hint) once it is
 // gone. Each is written the way the controller writes it.
 func TestForgetDeploymentLeavesNoMemory(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func TestForgetDeploymentLeavesNoMemory(t *testing.T) {
 	c.now = func() time.Time { return now }
 	var deps []*store.Deployment
 	for _, name := range []string{"forgotten", "kept"} {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: name, NodeID: node.ID, State: store.DeployActive})
+		dep, err := createDeployment(st, &store.Deployment{Name: name, NodeID: node.ID, State: store.DeployActive})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +146,7 @@ func memoryOf(c *Controller, dep uint) map[string]bool {
 // takes place_on then) survives the passes over the stopped deployment and
 // goes with the deployment.
 func TestAStoppedDeploymentKeepsItsPlacementHint(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestAStoppedDeploymentKeepsItsPlacementHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "hinted", NodeID: node.ID, State: store.DeployStopped})
+	dep, err := createDeployment(st, &store.Deployment{Name: "hinted", NodeID: node.ID, State: store.DeployStopped})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestAStoppedDeploymentKeepsItsPlacementHint(t *testing.T) {
 // A deployment being deleted keeps its hint until its row is removed, and
 // the pass that removes the row drops the hint.
 func TestADeletedDeploymentDropsItsPlacementHintWithItsRow(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestADeletedDeploymentDropsItsPlacementHintWithItsRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "deleting", NodeID: node.ID, State: store.DeployDeleting})
+	dep, err := createDeployment(st, &store.Deployment{Name: "deleting", NodeID: node.ID, State: store.DeployDeleting})
 	if err != nil {
 		t.Fatal(err)
 	}

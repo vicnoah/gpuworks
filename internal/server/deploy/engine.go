@@ -331,6 +331,19 @@ func EngineByName(name string) (Engine, bool) {
 	return e, ok
 }
 
+// deviceMemoryStartupBudgetEngine sizes its default KV pool from the share of
+// visible device memory left over after loading weights and profiling startup.
+type deviceMemoryStartupBudgetEngine interface {
+	usesDeviceMemoryStartupBudget() bool
+}
+
+// UsesDeviceMemoryStartupBudget reports whether the engine has that contract.
+func UsesDeviceMemoryStartupBudget(name string) bool {
+	engine, _ := EngineByName(name)
+	sizer, ok := engine.(deviceMemoryStartupBudgetEngine)
+	return ok && sizer.usesDeviceMemoryStartupBudget()
+}
+
 func EngineNames() []string {
 	enginesMu.RLock()
 	defer enginesMu.RUnlock()

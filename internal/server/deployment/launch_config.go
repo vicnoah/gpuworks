@@ -39,7 +39,7 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	}
 	extra, err := deploy.ParseArgsText(req.ExtraArgs)
 	if err != nil {
-		return deploy.Materialized{}, wrapProductError(messages.ErrorExtraArgsInvalid, "extra_args cannot be parsed", map[string]any{"detail": err.Error()}, err)
+		return deploy.Materialized{}, wrapProductError(messages.ErrorExtraArgsInvalid, "extra_args cannot be parsed", deploy.ArgvTextParams(err), err)
 	}
 	if err := deploy.ValidateExtraArgsJSON(extra); err != nil {
 		return deploy.Materialized{}, err
@@ -73,15 +73,12 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 	if err != nil {
 		return deploy.Materialized{}, err
 	}
-	validationRequest := req
-	if base != nil {
-		edited, removed, err := deploy.EditedParams(engine, *quickBase, req.QuickParams, req.QuickParamsUnset)
-		if err != nil {
-			return deploy.Materialized{}, err
-		}
-		validationRequest = &dto.DeployRequest{QuickParams: edited, QuickParamsUnset: removed}
+	if quickBase == nil {
+		err = validateRequestedLaunchConfig(engine, req, extra)
+	} else {
+		err = ValidateEditedLaunchConfig(engine, req, extra, *quickBase, out.Quick)
 	}
-	if err := ValidateRequestedLaunchConfig(engine, validationRequest, extra); err != nil {
+	if err != nil {
 		return deploy.Materialized{}, err
 	}
 	return out, nil
@@ -116,7 +113,7 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 	return deploy.ResolveEffectiveCommand(overrides, selection.Entrypoint)
 }
 
-// ValidateRequestedLaunchConfig checks what this request stated - its form
+// validateRequestedLaunchConfig checks what this request stated - its form
 // fields and its extra_args, including the values lifted out of them - against
 // the parameter dictionary and the cross-field rules.
 //
@@ -127,12 +124,29 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 // gives catalog packages their own import-time check, which is where a spec the
 // dictionary cannot decode is rejected; making a curated recipe fail at deploy
 // time would only move that report to the worst possible moment.
-func ValidateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
+func validateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
 	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
 	if err := deploy.ValidateLaunchConfigForEngine(engine, stated.Quick); err != nil {
+		return fmt.Errorf("invalid quick_params: %w", err)
+	}
+	return nil
+}
+
+// ValidateEditedLaunchConfig is shared by edit evaluation and save. New
+// values are checked separately from the dependencies of the effective edit.
+func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []string, before, effective deploy.LaunchConfig) error {
+	edited, removed, err := deploy.EditedParams(engine, before, req.QuickParams, req.QuickParamsUnset)
+	if err != nil {
+		return err
+	}
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
+	if err != nil {
+		return err
+	}
+	if err := deploy.ValidateEditedLaunchConfig(engine, stated.Quick, before, effective); err != nil {
 		return fmt.Errorf("invalid quick_params: %w", err)
 	}
 	return nil
@@ -305,6 +319,18 @@ func DeployTargetCards(node *store.Node, placement any) []deploy.CardFacts {
 type editLaunchBase struct {
 	Quick deploy.LaunchConfig
 	Args  deploy.StoredLaunchConfig
+	// Stored is the row the edit starts from, which the rules an edit judges
+	// only when it changes their inputs compare against
+	// (CheckEditPinnedParallelism, CheckEditSleepHostBacking).
+	Stored *store.Deployment
+}
+
+// stored is the row an edit preview starts from; nil for a create preview.
+func (b *editLaunchBase) stored() *store.Deployment {
+	if b == nil {
+		return nil
+	}
+	return b.Stored
 }
 
 // evaluationLaunchBase keeps deployment_id's historical missing-ID behavior:
@@ -325,7 +351,7 @@ func (s *Service) evaluationLaunchBase(id uint) (*editLaunchBase, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &editLaunchBase{Quick: quick, Args: deploy.StoredLaunchConfig{Engine: stored.Engine, ExtraArgsText: stored.ExtraArgs}}, nil
+	return &editLaunchBase{Quick: quick, Args: deploy.StoredLaunchConfig{Engine: stored.Engine, ExtraArgsText: stored.ExtraArgs}, Stored: stored}, nil
 }
 
 // StoredLaunchConfig decodes the typed configuration used by both the edit

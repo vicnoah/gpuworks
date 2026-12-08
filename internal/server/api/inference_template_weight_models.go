@@ -50,11 +50,7 @@ func (a *apiHandlers) listTemplateWeightModels(w http.ResponseWriter, r *http.Re
 	serving := map[uint]bool{}
 	for _, source := range sources {
 		match := dto.TemplateWeightMatch{Provider: source.Provider, RepoID: source.RepoID, Revision: source.Revision, Subfolder: source.Subfolder}
-		for i := range candidates {
-			candidate := &candidates[i]
-			if !deployment.TemplateWeightOffersModel(source, candidate) {
-				continue
-			}
+		for _, candidate := range offeredWeightModels(source, candidates) {
 			serving[candidate.ID] = true
 			if match.ReuseModelID == 0 && strings.EqualFold(strings.TrimSpace(candidate.Source), strings.TrimSpace(source.Provider)) {
 				match.ReuseModelID = candidate.ID
@@ -76,4 +72,18 @@ func (a *apiHandlers) listTemplateWeightModels(w http.ResponseWriter, r *http.Re
 		out.Models = append(out.Models, dto.ModelListItem{Model: row, Presence: presence})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// offeredWeightModels is the registered models among candidates (newest
+// first, as store.ModelArtifactsBySourceIDs reads them) that the deploy form
+// offers for source: deployment.TemplateWeightOffersModel. The deploy form's
+// model choices and the template list's master state both read it.
+func offeredWeightModels(source inferencecatalog.WeightSource, candidates []store.Model) []*store.Model {
+	var offered []*store.Model
+	for i := range candidates {
+		if deployment.TemplateWeightOffersModel(source, &candidates[i]) {
+			offered = append(offered, &candidates[i])
+		}
+	}
+	return offered
 }

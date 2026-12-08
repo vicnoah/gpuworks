@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func existingNodeStore(t *testing.T, name string, sshHost string) *store.Store {
@@ -22,7 +23,7 @@ func existingNodeStore(t *testing.T, name string, sshHost string) *store.Store {
 
 func existingNodeStoreAt(t *testing.T, name string, sshHost string, sshPort int) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

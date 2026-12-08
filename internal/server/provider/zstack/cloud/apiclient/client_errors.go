@@ -24,9 +24,12 @@ const (
 
 // APIError preserves machine-readable failure information. OutcomeUnknown
 // means a submitted mutation may still have executed; it must not be replayed
-// merely because the caller stopped waiting. Remote descriptions are omitted.
+// merely because the caller stopped waiting. Unsent means this client refused
+// the request before sending it (a path, payload or job ID it cannot build
+// a request from): Cloud never saw it. Remote descriptions are omitted.
 type APIError struct {
 	Kind           ErrorKind
+	Unsent         bool
 	Phase          RequestPhase
 	ViaProxy       bool
 	AuthReason     AuthenticationReason

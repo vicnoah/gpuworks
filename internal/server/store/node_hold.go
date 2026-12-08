@@ -12,9 +12,14 @@ import (
 // A scheduling holder is an extension that owns part of the fleet's
 // availability: while it holds a node, the node is cordoned under the
 // holder's source (Node.SchedulingBy) and takes no new replica; what runs
-// there keeps running. Holds outrank the platform's own cordon and rank
-// below an operator's: an operator may still cordon or drain a held node,
-// but cannot make it schedulable while it is held (ErrNodeHeld).
+// there keeps running. Keeping it running includes recovering it in place:
+// a replica of the node whose instance fails or is lost is recreated on
+// the same node, within the cards it had (Node.RecoversReplicas). A new
+// replica, a new deployment, or a replica that would move from another
+// node is new scheduling and is refused. Holds outrank the platform's own
+// cordon and rank below an operator's: an operator may still cordon or
+// drain a held node, which then stops recovery too, but cannot make it
+// schedulable while it is held (ErrNodeHeld).
 //
 // A hold is not stored: it is the holder's answer for the node's current
 // facts, asked again on every status report and every scheduling change,
@@ -58,7 +63,9 @@ func (h NodeHold) ProductError() *messages.ProductError {
 	return messages.NewProductError(code, fallback, h.Params)
 }
 
-// SchedulingHolder holds nodes out of scheduling.
+// SchedulingHolder holds nodes out of scheduling: out of new scheduling,
+// never out of the in-place recovery of the replicas a held node runs
+// (Node.RecoversReplicas).
 type SchedulingHolder interface {
 	// Source names the holder; it is what Node.SchedulingBy records for a
 	// node it holds. Lower case letters, digits and _, at most 16, starting
@@ -148,4 +155,17 @@ func (s *Store) HoldOf(n *Node) NodeHold {
 // nobody, an operator or the platform.
 func isHolderSource(src SchedulingSource) bool {
 	return src != SchedulingBySelf && src != SchedulingByOperator && src != SchedulingByPlatform
+}
+
+// RecoversReplicas reports whether an existing replica's instance may be
+// recreated on the node it belongs to: the node takes replicas, or only a
+// scheduling holder holds it out of scheduling. A hold stops new scheduling,
+// never the recovery of what the node already runs, since nobody on site can
+// lift it. An operator's cordon or drain stops recovery as it stops new
+// replicas (an operator drains a node to empty it, and lifts a cordon when
+// they want work back), and so does the platform's cordon, whose reasons
+// (node_cordon.go) say that work started there would fail or that the node
+// is leaving.
+func (n *Node) RecoversReplicas() bool {
+	return n.Scheduling.TakesReplicas() || heldByHolder(n)
 }

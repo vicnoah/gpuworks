@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestFreshStoreHasOnlyTheAllNodesSyncGroupAndNoRules(t *testing.T) {
@@ -267,7 +268,7 @@ func TestSourceCredentialsEncryptAndKeepSecretOnEdit(t *testing.T) {
 }
 
 func TestPullSettingsCacheIsSharedAcrossReads(t *testing.T) {
-	s, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	s, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

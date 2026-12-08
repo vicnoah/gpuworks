@@ -5,10 +5,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNodeManagementRolesOffMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:node-management-roles-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "node-management-roles-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +38,7 @@ func TestNodeManagementRolesOffMigration(t *testing.T) {
 }
 
 func TestDropNodeDirectAddressMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-direct-address-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-direct-address-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

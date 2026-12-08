@@ -13,7 +13,7 @@ import {
 } from "antd";
 import PageHeader from "../components/PageHeader";
 import { HelpTip } from "../ui-kit/HelpTip";
-import { api } from "../api";
+import { api, unreadableSetting } from "../api";
 import { defaultTerminalSettings, type TerminalSettings } from "../terminal";
 import { useTranslation } from "react-i18next";
 import ServerListenCard from "./settings/ServerListenCard";
@@ -34,7 +34,7 @@ import DataRetentionCard, { DATA_RETENTION_ANCHOR } from "./settings/DataRetenti
 import PrioritySettingsCard, { PRIORITY_ANCHOR } from "./settings/PrioritySettingsCard";
 import AICard, { externalHost } from "./settings/AIConfigCard";
 import ExperienceCard, { EXPERIENCE_ANCHOR } from "./settings/ExperienceCard";
-import { consoleExtensions, isExtensionTab, mergeSettingsTabs, type ResolvedSettingsTab } from "../extensions";
+import { consoleExtensions, isExtensionTab, mergeSettingsCards, mergeSettingsTabs, type ResolvedSettingsCard, type ResolvedSettingsTab } from "../extensions";
 import { FeatureSlot, useExtensionAvailability, useViewerIsAdmin } from "../extensions/shell";
 
 const { Text } = Typography;
@@ -45,7 +45,8 @@ export { externalHost };
  * SETTINGS_TABS groups the settings cards. A tab is addressed by its key as
  * the URL fragment (/settings#access); a card's own fragment
  * (/settings#security) opens the tab holding it, so links into the page keep
- * working. Console extensions' tabs (ui/src/extensions) follow these.
+ * working. Console extensions' tabs (ui/src/extensions) follow these, and
+ * their cards follow a built-in tab's own cards, each under its own fragment.
  */
 type SettingsTab = { key: string; anchors: string[]; cards: (active: boolean) => ReactNode };
 const SETTINGS_TABS: SettingsTab[] = [
@@ -80,6 +81,20 @@ function tabLabel(t: (key: string) => string, tab: SettingsTab | ResolvedSetting
   return isExtensionTab(tab) ? t(tab.labelKey) : t(`page.tabs.${tab.key}`);
 }
 
+/** withExtensionCards adds the extensions' cards to the built-in tabs they name, with their fragments as the tab's anchors. */
+function withExtensionCards(base: readonly SettingsTab[], placed: ReadonlyMap<string, readonly ResolvedSettingsCard[]>): readonly SettingsTab[] {
+  if (placed.size === 0) return base;
+  return base.map((tab) => {
+    const cards = placed.get(tab.key);
+    if (!cards?.length) return tab;
+    return {
+      key: tab.key,
+      anchors: [...tab.anchors, ...cards.map((card) => card.key)],
+      cards: (active: boolean) => <>{tab.cards(active)}{cards.map(({ key, readOnly, extension: { component: Slot } }) => <div key={key} id={key}><Slot readOnly={readOnly} /></div>)}</>,
+    };
+  });
+}
+
 function tabCards(tab: SettingsTab | ResolvedSettingsTab, active: boolean) {
   if (!isExtensionTab(tab)) return tab.cards(active);
   return <FeatureSlot availability={tab.availability} component={tab.extension.component} locked={tab.extension.locked} />;
@@ -91,7 +106,11 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const availabilityOf = useExtensionAvailability();
   const isAdmin = useViewerIsAdmin();
-  const tabs = useMemo(() => mergeSettingsTabs(SETTINGS_TABS, consoleExtensions(), availabilityOf, isAdmin), [availabilityOf, isAdmin]);
+  const tabs = useMemo(() => {
+    const extensions = consoleExtensions();
+    const builtIn = withExtensionCards(SETTINGS_TABS, mergeSettingsCards(SETTINGS_TABS, extensions, availabilityOf, isAdmin));
+    return mergeSettingsTabs(builtIn, extensions, availabilityOf, isAdmin);
+  }, [availabilityOf, isAdmin]);
   const active = settingsTabFor(hash, tabs);
   // A card's fragment opens its tab; then bring the card into view once the
   // tab has rendered it (the browser's own jump ran against an empty page).
@@ -132,8 +151,11 @@ function TerminalCard() {
   useEffect(() => {
     api.settings()
       .then((settings) => {
-        const value = settings?.terminal as Partial<TerminalSettings> | undefined;
-        if (value) setCfg((current) => ({ ...current, ...value }));
+        // Only a stored policy object is laid over the defaults: a marker, a
+        // string or an array would add keys the server refuses on save.
+        const value: unknown = settings?.terminal;
+        if (typeof value !== "object" || value === null || Array.isArray(value) || unreadableSetting(value)) return;
+        setCfg((current) => ({ ...current, ...(value as Partial<TerminalSettings>) }));
       })
       .catch(() => {});
   }, []);

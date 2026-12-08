@@ -127,3 +127,34 @@ func TestHarnessReturnsItsEnginePortRangeWhenItsTestEnds(t *testing.T) {
 		}
 	}
 }
+
+// A test that assembles its own servers reserves a range the same way a
+// harness does: claimed for the machine while it runs, free of listeners,
+// and handed back, marker and process entry, when it ends.
+func TestReservedEnginePortsAreClaimedAndReturnedWithTheTest(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir()) // isolate marker ownership; real OS ports remain shared
+	var start, end int
+	t.Run("reserving", func(t *testing.T) {
+		start, end = ReserveEnginePorts(t)
+		if end-start+1 != testEnginePortRangeSize || (start-30000)%testEnginePortRangeSize != 0 {
+			t.Fatalf("range %d-%d is not one grid-aligned range", start, end)
+		}
+		if _, err := os.Stat(filepath.Join(os.TempDir(), fmt.Sprintf("gpuworks-testport-%d", start))); err != nil {
+			t.Fatalf("range %d is not claimed for the machine: %v", start, err)
+		}
+		if again, _ := chooseTestPortRange(); again == start {
+			t.Fatalf("range %d was handed out twice", start)
+		} else if again != 0 {
+			releasePortRange(again)
+		}
+	})
+	if _, err := os.Stat(filepath.Join(os.TempDir(), fmt.Sprintf("gpuworks-testport-%d", start))); !os.IsNotExist(err) {
+		t.Fatalf("range %d marker was not removed when the test ended: %v", start, err)
+	}
+	testPortRangeMu.Lock()
+	_, held := testPortRanges[start]
+	testPortRangeMu.Unlock()
+	if held {
+		t.Fatalf("range %d is still held by this process after the test ended", start)
+	}
+}

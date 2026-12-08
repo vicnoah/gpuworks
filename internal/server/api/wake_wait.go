@@ -65,7 +65,7 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 		return
 	}
 	result := dto.WakeWaitResult{Status: "waking", Woken: uuidsOf(woken), Waiting: []string{}, Yielded: []string{}, YieldedHeld: []string{}}
-	a.wakeOrdered(r, dep.ID, result.Woken)
+	a.wakeOrdered(r, dep, result.Woken)
 	if len(refused) == 0 {
 		writeJSON(w, http.StatusOK, result)
 		return
@@ -106,7 +106,7 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 				writeSleepRefusal(w, http.StatusConflict, refusal)
 				return
 			}
-			a.d.Store.AddDeploymentEventCode(target.Deployment.ID, store.EventKindAutomation, automation.EventYieldedForWake, map[string]any{
+			a.d.Store.AddDeploymentEventCode(target.Deployment.TenantID, target.Deployment.ID, store.EventKindAutomation, automation.EventYieldedForWake, map[string]any{
 				"deployment": dep.Name, "for_deployment": dep.ID, "instances": uuidsOf(target.Members), "level": level, "wake_on_request": wakes,
 			})
 			result.Yielded = appendUnique(result.Yielded, target.Deployment.Name)
@@ -122,7 +122,7 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	a.d.Store.AddDeploymentEventCode(dep.ID, store.EventKindAutomation, automation.EventWakeWaiting, map[string]any{"trigger": automation.TriggerOperator, "instances": result.Waiting, "yielded": result.Yielded})
+	a.d.Store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindAutomation, automation.EventWakeWaiting, map[string]any{"trigger": automation.TriggerOperator, "instances": result.Waiting, "yielded": result.Yielded})
 	result.Status = "waiting"
 	writeJSON(w, http.StatusAccepted, result)
 }

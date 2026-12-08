@@ -38,11 +38,15 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 		wantEnv                                                  map[string]string
 		wantMounts                                               []string
 		domesticState                                            bool
+		// ownCache is the NVIDIA HAMi-core cache: the container gets its own
+		// file bound at /gpuworks/cache/<uuid>.cache, never the directory
+		// holding every slice's cache, and the file goes with the instance.
+		ownCache bool
 	}{
 		{name: "nvidia", vendor: "nvidia", framework: "cuda", version: "12.4", model: "NVIDIA A100", archID: "sm_80", backend: accelerator.BackendNVIDIALogical,
-			wantEnv: map[string]string{"LD_PRELOAD": "/gpuworks/libvgpu.so", "CUDA_DEVICE_MEMORY_LIMIT_0": "8589934592"}, wantMounts: []string{"/gpuworks/libvgpu.so", "/gpuworks/cache"}},
+			wantEnv: map[string]string{"LD_PRELOAD": "/gpuworks/libvgpu.so", "CUDA_DEVICE_MEMORY_LIMIT_0": "8589934592"}, wantMounts: []string{"/gpuworks/libvgpu.so"}, ownCache: true},
 		{name: "ascend", vendor: "ascend", framework: "cann", version: "9.0.0", model: "Ascend 910B4", archID: "910B4", backend: accelerator.BackendAscendLogical,
-			files: []string{"libvruntime.so"}, wantEnv: map[string]string{"ENPU_DSMI_HOOK": "1"}, wantMounts: []string{"/opt/gpuworks/partition/libvruntime.so", "/etc/ld.so.preload", "/etc/enpu/vcann-rt/npu_info.config"}, domesticState: true},
+			files: []string{"libvruntime.so"}, wantEnv: map[string]string{"ENPU_DSMI_HOOK": "1", "LD_PRELOAD": accelerator.AscendLibraryTarget}, wantMounts: []string{"/opt/gpuworks/partition/libvruntime.so", "/etc/ld.so.preload", "/etc/enpu/vcann-rt/npu_info.config"}, domesticState: true},
 		{name: "ppu", vendor: "ppu", framework: "hggc", version: "13.0", model: "PPU-ZW810E", archID: "Beethoven", backend: accelerator.BackendPPULogical,
 			files: []string{"hggc_quota.so", "hgml_dlsym_hook.so"}, wantEnv: map[string]string{"NVIDIA_VISIBLE_DEVICES": "void", "HGGC_DEVICE_MEMORY_LIMIT_0": "8192", "LD_PRELOAD": "/opt/gpuworks/partition/hgml_dlsym_hook.so:/opt/gpuworks/partition/hggc_quota.so"}, wantMounts: []string{"/opt/gpuworks/partition/hggc_quota.so", "/opt/gpuworks/partition/hgml_dlsym_hook.so"}, domesticState: true},
 	}
@@ -80,10 +84,16 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 			// status is written by hand: any later report of the agent would
 			// replace it.
 			if tt.domesticState {
-				env.Eventually(t, 60*time.Second, func() bool {
+				if !env.EventuallyNoFail(60*time.Second, func() bool {
 					row, err := env.Store().NodeWithGPUs(node.UUID)
 					return err == nil && strings.Contains(row.PartitionProbes, `"status":"`+proto.PartitionProbePassed+`"`) && strings.Contains(row.PartitionProbes, tt.backend)
-				})
+				}) {
+					row, err := env.Store().NodeWithGPUs(node.UUID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Fatalf("%s probe did not pass: %s", tt.backend, row.PartitionProbes)
+				}
 				launches := driver.probeLaunches()
 				if len(launches) == 0 {
 					t.Fatal("the agent reported a passing probe without starting one")
@@ -136,7 +146,7 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", containerID).Run() })
 			var inspect struct {
 				Config struct{ Env []string }
-				Mounts []struct{ Destination string }
+				Mounts []struct{ Source, Destination string }
 			}
 			out, err := exec.Command("docker", "inspect", containerID).Output()
 			if err != nil {
@@ -144,7 +154,7 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 			}
 			var inspected []struct {
 				Config struct{ Env []string }
-				Mounts []struct{ Destination string }
+				Mounts []struct{ Source, Destination string }
 			}
 			if err := json.Unmarshal(out, &inspected); err != nil || len(inspected) != 1 {
 				t.Fatalf("inspect decode err=%v body=%s", err, out)
@@ -161,13 +171,29 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 					t.Fatalf("container env %s=%q want %q; env=%+v", key, envMap[key], want, envMap)
 				}
 			}
-			mounts := map[string]bool{}
+			mounts := map[string]string{}
 			for _, mount := range inspect.Mounts {
-				mounts[mount.Destination] = true
+				mounts[mount.Destination] = mount.Source
 			}
 			for _, target := range tt.wantMounts {
-				if !mounts[target] {
+				if _, ok := mounts[target]; !ok {
 					t.Fatalf("container mount %s missing: %+v", target, inspect.Mounts)
+				}
+			}
+			cachePath := filepath.Join(node.StateDir(), "dgpu-cache", instance.UUID+".cache")
+			if tt.ownCache {
+				cacheTarget := accelerator.DGPUCacheTarget + "/" + instance.UUID + ".cache"
+				if envMap[accelerator.DGPUEnvMemoryCache] != cacheTarget {
+					t.Fatalf("container env %s=%q want %q", accelerator.DGPUEnvMemoryCache, envMap[accelerator.DGPUEnvMemoryCache], cacheTarget)
+				}
+				if source, ok := mounts[cacheTarget]; !ok || source != cachePath {
+					t.Fatalf("container mount %s source=%q want %q: %+v", cacheTarget, source, cachePath, inspect.Mounts)
+				}
+				if source, ok := mounts[accelerator.DGPUCacheTarget]; ok {
+					t.Fatalf("container mounts the whole cache directory from %s: %+v", source, inspect.Mounts)
+				}
+				if info, err := os.Lstat(cachePath); err != nil || !info.Mode().IsRegular() {
+					t.Fatalf("instance cache before teardown: info=%v err=%v", info, err)
 				}
 			}
 			statePath := filepath.Join(node.StateDir(), "dgpu-runtime", "instances", instance.UUID)
@@ -184,8 +210,9 @@ func TestPartitionBackendsReachRealDockerAndCleanInstanceState(t *testing.T) {
 			env.Eventually(t, 30*time.Second, func() bool {
 				rows, _ := env.Store().ListInstances()
 				_, stateErr := os.Stat(statePath)
+				_, cacheErr := os.Lstat(cachePath)
 				_, dockerErr := exec.Command("docker", "inspect", containerID).CombinedOutput()
-				return len(rows) == 0 && (!tt.domesticState || os.IsNotExist(stateErr)) && dockerErr != nil
+				return len(rows) == 0 && (!tt.domesticState || os.IsNotExist(stateErr)) && (!tt.ownCache || os.IsNotExist(cacheErr)) && dockerErr != nil
 			})
 		})
 	}

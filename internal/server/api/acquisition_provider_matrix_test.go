@@ -96,7 +96,7 @@ func TestAcquisitionProviderDeploymentMatrix(t *testing.T) {
 					}
 					evaluated := call("/api/v1/evaluate", h.evaluate)
 					if useTemplate && len(sources.providers) == 0 {
-						for _, rec := range []*httptest.ResponseRecorder{evaluated, call("/api/v1/deployments", h.createDeployment)} {
+						for _, rec := range []*httptest.ResponseRecorder{evaluated, call("/api/v1/deployments", withDeploymentCaller(h.createDeployment))} {
 							if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "has no weight source") {
 								t.Fatalf("empty template sources: status=%d body=%s", rec.Code, rec.Body.String())
 							}
@@ -111,7 +111,7 @@ func TestAcquisitionProviderDeploymentMatrix(t *testing.T) {
 						if evaluated.Code != http.StatusOK || string(wire["ok"]) != "false" || !bytes.Contains(wire["errors"], []byte(`"field":"model_id"`)) {
 							t.Fatalf("missing model must be a field error: status=%d body=%s", evaluated.Code, evaluated.Body.String())
 						}
-						created := call("/api/v1/deployments", h.createDeployment)
+						created := call("/api/v1/deployments", withDeploymentCaller(h.createDeployment))
 						if created.Code != http.StatusBadRequest || !strings.Contains(created.Body.String(), "not found") {
 							t.Fatalf("missing model create: status=%d body=%s", created.Code, created.Body.String())
 						}
@@ -152,7 +152,7 @@ func TestAcquisitionProviderDeploymentMatrix(t *testing.T) {
 					}
 					body["model_source"] = choice
 					checkEvaluation(call("/api/v1/evaluate", h.evaluate))
-					created := call("/api/v1/deployments", h.createDeployment)
+					created := call("/api/v1/deployments", withDeploymentCaller(h.createDeployment))
 					if created.Code != http.StatusCreated {
 						t.Fatalf("create: status=%d body=%s", created.Code, created.Body.String())
 					}

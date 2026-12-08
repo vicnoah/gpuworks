@@ -27,6 +27,10 @@ func TestInferenceTemplateDeploymentRejectsInvalidGPUSelectionsBeforeAgentWorklo
 		// previewRejects is a request the evaluate preview refuses as invalid;
 		// otherwise it answers ok=false with the symbolic topology.
 		previewRejects bool
+		// wantCode is the code a create refusal answers and the evaluation
+		// puts on wantField, when it is the request's own field to fix and
+		// not DEPLOYMENT_NEVER_FITS.
+		wantCode, wantField string
 	}
 	cases := []rejectionCase{
 		{
@@ -69,6 +73,10 @@ func TestInferenceTemplateDeploymentRejectsInvalidGPUSelectionsBeforeAgentWorklo
 				{Model: "Hygon BW1000", Vendor: "hygon", VRAMMB: 65536, Healthy: &healthy},
 			},
 			placement: map[string]any{"gpus": []int{0}},
+			// The rule takes two cards or more and the request pins one: the
+			// count is the request's to change, on the field that states it
+			// (GWKS-488), not a node that can never fit.
+			wantCode: "PLACEMENT_GPU_COUNT_REJECTED", wantField: "placement.gpus",
 		},
 	}
 
@@ -151,11 +159,19 @@ func TestInferenceTemplateDeploymentRejectsInvalidGPUSelectionsBeforeAgentWorklo
 				var evaluated struct {
 					OK      bool     `json:"ok"`
 					Command []string `json:"command"`
+					Errors  []struct {
+						Field string `json:"field"`
+						Code  string `json:"code"`
+					} `json:"errors"`
 				}
 				if preview.StatusCode != http.StatusOK || json.Unmarshal(previewRaw, &evaluated) != nil || evaluated.OK {
 					t.Fatalf("preview status=%d body=%s", preview.StatusCode, previewRaw)
 				}
-				if command := strings.Join(evaluated.Command, " "); !strings.Contains(command, "$TP_SIZE") {
+				if fixture.wantCode != "" {
+					if len(evaluated.Errors) != 1 || evaluated.Errors[0].Code != fixture.wantCode || evaluated.Errors[0].Field != fixture.wantField {
+						t.Fatalf("preview errors = %+v, want %s on %s", evaluated.Errors, fixture.wantCode, fixture.wantField)
+					}
+				} else if command := strings.Join(evaluated.Command, " "); !strings.Contains(command, "$TP_SIZE") {
 					t.Fatalf("unschedulable preview lost symbolic topology: %v", evaluated.Command)
 				}
 			}
@@ -173,8 +189,12 @@ func TestInferenceTemplateDeploymentRejectsInvalidGPUSelectionsBeforeAgentWorklo
 			// create; one that only waits for device health is accepted so it
 			// can recover. The evaluate response exposes either synchronously,
 			// and neither path may send a partial workload to the agent.
-			if fixture.wantCreateStatus == http.StatusBadRequest && !fixture.previewRejects && !strings.Contains(string(raw), "DEPLOYMENT_NEVER_FITS") {
-				t.Fatalf("never-fitting create body=%s", raw)
+			wantCreateCode := fixture.wantCode
+			if wantCreateCode == "" {
+				wantCreateCode = "DEPLOYMENT_NEVER_FITS"
+			}
+			if fixture.wantCreateStatus == http.StatusBadRequest && !fixture.previewRejects && !strings.Contains(string(raw), `"code":"`+wantCreateCode+`"`) {
+				t.Fatalf("refused create body=%s, want %s", raw, wantCreateCode)
 			}
 			t.Logf("preview=%s create=%s", previewRaw, raw)
 			select {

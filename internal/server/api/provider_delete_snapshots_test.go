@@ -17,12 +17,13 @@ import (
 	cloudprovider "gpuworks.ai/gpuworks/internal/server/provider/zstack/cloud"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDeleteProviderRemovesCachedCloudHostsThroughHTTP(t *testing.T) {
 	for _, scenario := range []string{"success", "snapshot-delete-fails", "linked-node", "unreleased-lease"} {
 		t.Run(scenario, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

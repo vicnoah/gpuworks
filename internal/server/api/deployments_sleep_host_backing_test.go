@@ -10,8 +10,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const hostGiB = float64(1 << 30)
@@ -20,7 +20,7 @@ const hostGiB = float64(1 << 30)
 // model small enough to fit any share of it.
 func hostBackingFixture(t *testing.T, vendor, card string) (*apiHandlers, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func hostBackingFixture(t *testing.T, vendor, card string) (*apiHandlers, uint) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	model, err := st.UpsertModel(&store.Model{
 		Source: "huggingface", SourceID: "org/qwen", Revision: "main", Name: "org/qwen", WeightBytes: 2 << 30,
 		Meta: `{"model_type":"qwen3","num_hidden_layers":1,"hidden_size":256,"num_attention_heads":8,"num_key_value_heads":8,"max_position_embeddings":2048}`,
@@ -81,7 +81,7 @@ func TestEvaluateAndCreateRefuseSleepTheHostCannotBackOnHygon(t *testing.T) {
 	}
 
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	var refusal struct {
 		Code   string          `json:"code"`
 		Error  string          `json:"error"`
@@ -123,7 +123,7 @@ func TestSleepHostBackingRefusesNothingElse(t *testing.T) {
 				t.Fatalf("evaluate errors = %s", wire["errors"])
 			}
 			created := httptest.NewRecorder()
-			h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 			}
@@ -138,7 +138,7 @@ func TestSleepHostBackingDoesNotRefuseAnEditPreview(t *testing.T) {
 	h.d.MetricsLatest = metricsFor("host-node", 256*hostGiB, 7*hostGiB)
 	body := fmt.Sprintf(`{"name":"hy-sleep","model_id":%d,"node_uuid":"host-node","engine":"vllm","image":"example/vllm:test","sleepable":true,"quick_params":{"max_model_len":512}`, modelID)
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body+"}")))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body+"}"))))
 	var deployment struct {
 		ID uint `json:"id"`
 	}

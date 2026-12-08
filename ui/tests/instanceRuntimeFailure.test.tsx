@@ -94,3 +94,35 @@ test("the startup timeline's failed stage shows the event's coded reason", async
   assert.ok(rows.length >= 1);
   assert.equal(screen.queryByText("health check timed out: from=node"), null);
 });
+
+// A multi-node follower's running report carries no text of its own, only
+// the headless_up phase; the panel shows it localized, saying the container
+// is up and rank 0 decides the group (GWKS-615). Old agents' text still shows.
+test("a follower shows that its container is up, not that it is ready", async () => {
+  api.instanceEvents = async () => cursorPage([]);
+  globalThis.fetch = (async () => new Response("[]")) as typeof fetch;
+  const follower = { ...failed, uuid: "follower", state: "running", phase: "headless_up", message: "", runtime_failure: undefined, container_id: "c1" };
+  const english = renderPanel(follower);
+  assert.ok(screen.getByText("Container up; rank 0 decides when the group is ready"));
+  english.unmount();
+  await i18n.changeLanguage("zh");
+  const chinese = renderPanel(follower);
+  assert.ok(screen.getByText("容器已启动，整组是否就绪看 rank 0"));
+  chinese.unmount();
+  await i18n.changeLanguage("en");
+  const older = renderPanel({ ...follower, phase: "", message: "headless rank 1 ready" });
+  assert.ok(screen.getByText("headless rank 1 ready"));
+  older.unmount();
+  // A phase code this console does not know is not shown raw.
+  renderPanel({ ...follower, phase: "future_phase" });
+  assert.equal(screen.queryByText("future_phase"), null);
+});
+
+// A multi-node failure shows the other ranks' last lines after its own.
+test("a failed multi-node leader shows what the other ranks printed last", () => {
+  api.instanceEvents = async () => cursorPage([]);
+  globalThis.fetch = (async () => new Response("[]")) as typeof fetch;
+  renderPanel({ ...failed, runtime_failure: { code: "ENGINE_HEALTH_TIMEOUT", message: "health check timed out",
+    params: { phase: "health_check", evidence: ["vLLM is using nccl==2.31.2"], peers: [{ rank: 1, node: "gpu-b", evidence: ["world_size=2 rank=1", "SymmMemCommunicator: Device capability 8.6 not supported"] }] } } });
+  assert.ok(screen.getByText(/Last output: Rank 1 on gpu-b: world_size=2 rank=1 · SymmMemCommunicator: Device capability 8\.6 not supported$/));
+});

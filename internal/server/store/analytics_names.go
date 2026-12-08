@@ -19,7 +19,7 @@ func (s *Store) DeploymentNames(ids []uint) (map[uint]DeploymentName, error) {
 		return out, nil
 	}
 	var live []Deployment
-	if err := s.reader().Select("ID", "Name", "ServedName").Where("id IN ?", ids).Find(&live).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select("ID", "Name", "ServedName").Where("id IN ?", ids).Find(&live).Error; err != nil {
 		return nil, err
 	}
 	for _, d := range live {
@@ -81,14 +81,16 @@ func (s *Store) NodeNamesByUUID(uuids []string) (map[string]NodeName, error) {
 	return out, nil
 }
 
-// UserNames names the users of ids.
-func (s *Store) UserNames(ids []uint) (map[uint]string, error) {
+// UserNamesAcrossTenants names the users of ids, whatever their tenant: a
+// cross-tenant view, because usage records do not carry a tenant until step 2
+// of ADR 0094.
+func (s *Store) UserNamesAcrossTenants(ids []uint) (map[uint]string, error) {
 	out := make(map[uint]string, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var users []User
-	if err := s.reader().Select("ID", "Username").Where("id IN ?", ids).Find(&users).Error; err != nil {
+	if err := acrossTenants(s.reader()).users().Select("ID", "Username").Where("id IN ?", ids).Find(&users).Error; err != nil {
 		return nil, err
 	}
 	for _, u := range users {

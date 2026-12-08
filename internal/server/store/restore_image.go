@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
 // ErrRestoreImageSchema reports a database image this executable cannot
@@ -60,6 +63,26 @@ func ImageExtensionMigrationVersions(ctx context.Context, imagePath string) (map
 		versions[namespace] = append(versions[namespace], version)
 	}
 	return versions, rows.Err()
+}
+
+// OpenDatabaseImage reads a database image as a Store, the way a cluster
+// backup checks what the image names before archiving it: the file is opened
+// read-only and kept as it is, and no migration, seeding or recovery runs.
+// Only reads succeed. The caller closes the Store.
+func OpenDatabaseImage(ctx context.Context, imagePath string) (*Store, error) {
+	normal, err := openRestoreImage(ctx, imagePath)
+	if err != nil {
+		return nil, err
+	}
+	scheduling, err := openRestoreImage(ctx, imagePath)
+	if err != nil {
+		return nil, errors.Join(err, normal.Close())
+	}
+	st, err := OpenReplicated(ctx, normal, scheduling, bus.New(), RuntimeBackend{})
+	if err != nil {
+		return nil, errors.Join(err, normal.Close(), scheduling.Close())
+	}
+	return st, nil
 }
 
 func openRestoreImage(ctx context.Context, imagePath string) (*sql.DB, error) {
@@ -159,28 +182,63 @@ func (s *Store) RestoreDatabaseImage(ctx context.Context, imagePath string) erro
 // order: the restored member's first transport policy has to name them, since
 // a running member never adds a revocation to its own policy. key must hold
 // an admission that is not revoked.
+//
+// The restored member is the seed of the restored cluster: it starts without
+// a join directory, and an established member without one qualifies only
+// with the seed admission. When key was admitted by an invitation, its
+// admission takes the seed's empty invitation hash and the previous seed's
+// tombstone takes key's invitation hash, so the database still holds exactly
+// one seed and that invitation stays spent. The tombstone's hash only holds
+// the unique slot: it does not record which invitation that member used, so
+// nothing may read it as an audit fact.
 func (s *Store) RevokeOtherClusterAdmissions(ctx context.Context, clusterID, key string) (addresses, revokedKeys []string, err error) {
+	return s.takeRestoredImage(ctx, clusterID, key, nil)
+}
+
+// TakeRestoredImage makes a restored database the database of the one member
+// it was restored onto, in one transaction: it revokes the other admissions,
+// as RevokeOtherClusterAdmissions does, and replaces the image's material
+// index, receipts and manifest pointers with material, the copies this
+// member holds. It is for the private database of an offline restore only:
+// the material write shares the membership transaction, which the writer
+// guard does not check, because no member serves from that database yet.
+func (s *Store) TakeRestoredImage(ctx context.Context, clusterID, key string, material RestoredMaterialIndex) (addresses, revokedKeys []string, err error) {
+	return s.takeRestoredImage(ctx, clusterID, key, &material)
+}
+
+func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, material *RestoredMaterialIndex) (addresses, revokedKeys []string, err error) {
 	if !validClusterDigest(key, 32) {
 		return nil, nil, ErrClusterAdmissionRejected
+	}
+	var replicas []MaterialReplica
+	if material != nil {
+		if replicas, err = material.rows(time.Now().UTC()); err != nil {
+			return nil, nil, err
+		}
 	}
 	err = s.membershipWriteTransaction(ctx, func(tx *gorm.DB) error {
 		addresses, revokedKeys = nil, nil
 		if err := requireClusterIdentity(tx, clusterID); err != nil {
 			return err
 		}
+		if material != nil {
+			if err := replaceRestoredMaterialIndex(tx, replicas); err != nil {
+				return err
+			}
+		}
 		var admissions []ClusterAdmission
 		if err := tx.Order("key_fingerprint").Find(&admissions).Error; err != nil {
 			return err
 		}
-		kept := false
+		var kept *ClusterAdmission
 		now := tx.NowFunc().UTC()
-		for _, admission := range admissions {
+		for i, admission := range admissions {
 			switch {
 			case admission.RevokedAt != nil:
 				revokedKeys = append(revokedKeys, admission.KeyFingerprint)
 				continue
 			case admission.KeyFingerprint == key:
-				kept = true
+				kept = &admissions[i]
 				continue
 			}
 			result := tx.Model(&ClusterAdmission{}).Where("key_fingerprint = ? AND revoked_at IS NULL", admission.KeyFingerprint).UpdateColumn("revoked_at", now)
@@ -193,10 +251,14 @@ func (s *Store) RevokeOtherClusterAdmissions(ctx context.Context, clusterID, key
 			addresses = append(addresses, admission.Address)
 			revokedKeys = append(revokedKeys, admission.KeyFingerprint)
 		}
-		if !kept {
+		if kept == nil {
 			return fmt.Errorf("%w: the restoring member holds no admission in the image", ErrClusterAdmissionRejected)
 		}
-		if len(addresses) == 0 {
+		seeded, err := takeClusterSeedAdmission(tx, *kept)
+		if err != nil {
+			return err
+		}
+		if len(addresses) == 0 && !seeded {
 			return nil
 		}
 		return advanceClusterAuthorization(tx)
@@ -206,4 +268,97 @@ func (s *Store) RevokeOtherClusterAdmissions(ctx context.Context, clusterID, key
 	}
 	sort.Strings(addresses)
 	return addresses, revokedKeys, nil
+}
+
+// takeClusterSeedAdmission gives kept, an admission that is not revoked, the
+// seed's empty invitation hash. The previous seed, already revoked by the
+// caller, keeps a tombstone under kept's invitation hash. It reports whether
+// it changed anything; a kept seed is left as it is.
+func takeClusterSeedAdmission(tx *gorm.DB, kept ClusterAdmission) (bool, error) {
+	if kept.InvitationHash == "" {
+		return false, nil
+	}
+	var seed ClusterAdmission
+	err := tx.Where("invitation_hash = ?", "").First(&seed).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		seed = ClusterAdmission{}
+	case err != nil:
+		return false, err
+	case seed.RevokedAt == nil:
+		return false, ErrClusterAdmissionRejected
+	}
+	// The invitation hash is unique: the previous seed steps aside under a
+	// placeholder no digest can equal before it takes kept's hash.
+	const placeholder = "restore"
+	steps := []struct{ from, to, key string }{
+		{"", placeholder, seed.KeyFingerprint},
+		{kept.InvitationHash, "", kept.KeyFingerprint},
+		{placeholder, kept.InvitationHash, seed.KeyFingerprint},
+	}
+	for _, step := range steps {
+		if step.key == "" {
+			continue // No previous seed holds the slot.
+		}
+		result := tx.Model(&ClusterAdmission{}).Where("key_fingerprint = ? AND invitation_hash = ?", step.key, step.from).UpdateColumn("invitation_hash", step.to)
+		if result.Error != nil {
+			return false, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return false, ErrClusterAdmissionRejected
+		}
+	}
+	return true, nil
+}
+
+// RestoredMaterialIndex is the material a restored member holds: MemberID is
+// the member ID the restored database runs as, and Paths maps each digest it
+// holds a content-addressed copy of to that copy's absolute path. The caller
+// has verified those bytes.
+type RestoredMaterialIndex struct {
+	MemberID uint64
+	Paths    map[string]string
+}
+
+// rows validates the index and returns its rows in digest order.
+func (m RestoredMaterialIndex) rows(now time.Time) ([]MaterialReplica, error) {
+	if m.MemberID == 0 {
+		return nil, errors.New("restored material index requires a member")
+	}
+	digests := make([]string, 0, len(m.Paths))
+	for digest, path := range m.Paths {
+		if !materialDigest(digest) || path == "" || !filepath.IsAbs(path) {
+			return nil, errors.New("restored material index requires a digest and an absolute file")
+		}
+		digests = append(digests, digest)
+	}
+	sort.Strings(digests)
+	rows := make([]MaterialReplica, 0, len(digests))
+	for _, digest := range digests {
+		rows = append(rows, MaterialReplica{Digest: digest, MemberID: int64(m.MemberID), Path: m.Paths[digest], RecordedAt: now})
+	}
+	return rows, nil
+}
+
+// replaceRestoredMaterialIndex gives a restored database the material facts
+// of the member it now runs on. The image keeps the index rows, receipts and
+// manifest pointers of the members it was taken among, and the restored
+// member takes the previous seed's member ID. The seed's rows would name the
+// seed's data directory as this member's copies; a member that finds a row or
+// receipt for its peer only probes the bytes instead of sending them, so such
+// a row would never be rewritten and this member would refuse every manifest
+// that lists its digest. Every receipt attests bytes on a member that is now
+// revoked or on another disk, and every pointer is a publication by a member
+// that is revoked or held another key, so none is kept: the restored member
+// publishes again, as a new seed does.
+func replaceRestoredMaterialIndex(tx *gorm.DB, rows []MaterialReplica) error {
+	for _, table := range []any{&MaterialManifestRecord{}, &MaterialRemoteReceipt{}, &MaterialReplica{}} {
+		if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(table).Error; err != nil {
+			return err
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return tx.CreateInBatches(rows, 64).Error
 }

@@ -415,8 +415,8 @@ func TestAgentUpgradeEndpointAtomicallyReplacesBinary(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted || !bytes.Contains(body, []byte("upgrading")) {
 		t.Fatalf("upgrade endpoint status=%d body=%s", resp.StatusCode, body)
 	}
-	waitUpgradeConfirmed(t, agentBin)
 	waitUpgradeRunFromResponse(t, base, adminToken, body)
+	waitUpgradeConfirmed(t, agentBin)
 }
 
 // A server_dial agent cannot reach the server: its --server points at a port
@@ -502,20 +502,30 @@ func TestServerDialAgentUpgradesWithoutReachingTheServer(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("upgrade endpoint status=%d body=%s", resp.StatusCode, body)
 	}
-	waitUpgradeConfirmed(t, agentBin)
 	waitUpgradeRunFromResponse(t, base, adminToken, body)
+	waitUpgradeConfirmed(t, agentBin)
 	waitNode(t, base, adminToken, func(n processNode) bool { return n.UUID == created.Node.UUID && n.State == "online" })
 }
 
-// waitUpgradeConfirmed waits for the replaced binary to register: the
+// waitUpgradeConfirmed waits for the replaced binary to confirm itself: the
 // previous binary is kept as .old and the probation marker is gone, with no
 // rollback recorded.
+//
+// Call it only once the server has seen the target version register on a new
+// session. The installer renames the new binary into place before it writes
+// the marker, so until then "backup present, no marker" also describes the
+// moment between the rename and the marker write. The target binary only runs
+// after the marker is written, so once it has registered, a missing marker
+// means it was confirmed (a rollback also removes it, but moves .old back and
+// leaves a rolled-back note, both checked here).
 func waitUpgradeConfirmed(t *testing.T, agentBin string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
-		_, pendingErr := os.Stat(agentBin + ".upgrade-pending")
-		if st, err := os.Stat(agentBin + ".old"); err == nil && st.Size() > 0 && os.IsNotExist(pendingErr) {
+		if note, err := os.ReadFile(agentBin + ".upgrade-rolled-back"); err == nil {
+			t.Fatalf("upgrade rolled back: %s", note)
+		}
+		if _, err := os.Stat(agentBin + ".upgrade-pending"); os.IsNotExist(err) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)

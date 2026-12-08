@@ -11,13 +11,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The image catalog row is an acquisition record only (ADR 0031): a custom
 // image registered in the catalog contributes nothing to the launch, which the
 // engine, the template snapshot and the deployment's overrides fully decide.
 func TestDeploymentLaunchIsDecidedWithoutTheImageCatalogRow(t *testing.T) {
-	st, err := store.Open("file:controller_explicit_launch?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_explicit_launch"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestLaunchModesAtScheduling(t *testing.T) {
 		{name: "manual", overrides: `{"command_mode":"manual","cmd_display":"vllm serve /model --port 30000","shm_bytes":8589934592}`, wantMode: "manual", wantEntry: "/bin/sh", wantShm: 8 << 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:launch_modes_"+strings.ReplaceAll(tc.name, " ", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "launch_modes_"+strings.ReplaceAll(tc.name, " ", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

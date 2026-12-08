@@ -752,9 +752,7 @@ specs:
   display_name_en: 910B (A2) · W4A8 · 8 cards · Engram offload · 1M context
   scenario: balanced
   engine: vllm
-  image: quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
-  image_sources:
-  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
+  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1
   weights:
     quantization: w4a8
     sources:
@@ -837,13 +835,13 @@ specs:
   display_name_en: DGX Spark (GB10) ×4 · FP8 · pico TP4 · RoCE switch
   scenario: balanced
   engine: callable
-  image: gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7
+  image: gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
   weights:
     quantization: fp8
     sources:
-    # pico-dgx-ds4 v2.0 (MIT) pre-converted per rank: rank<r>/ holds that rank's
+    # pico-dgx-ds4 (MIT) pre-converted per rank: rank<r>/ holds that rank's
     # weight file, Engram shards, tokenizer and gate weights (~128 GB each).
     - modelscope:
         repo_id: gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4
@@ -920,18 +918,110 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp8-pico-nvidia-gb10-tp4-max-speed
+  display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · pico TP4 · 交换机组网 · 极速档（有损）
+  display_name_en: DGX Spark (GB10) ×4 · FP8 · pico TP4 · RoCE switch · max-speed (lossy)
+  scenario: throughput
+  engine: callable
+  image: gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
+  weights:
+    quantization: fp8
+    sources:
+    # pico-dgx-ds4 (MIT) pre-converted per rank: rank<r>/ holds that rank's
+    # weight file, Engram shards, tokenizer and gate weights (~128 GB each).
+    - modelscope:
+        repo_id: gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4
+        revision: 11e0d612ce01d0b1053460eecf9425c182513046
+        subfolder: rank${GPUWORKS_NODE_RANK}
+  weight_bytes: 128416123105
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])GB10([^A-Za-z0-9]|$)
+  memlock_unlimited: true
+  # The engine reads its Engram shards with io_uring (O_DIRECT, no fallback);
+  # Docker's default seccomp profile refuses io_uring_setup.
+  docker_args:
+  - --security-opt
+  - seccomp=unconfined
+  start_timeout_sec: 3600
+  dirs:
+  - name: pico-state
+    mount_path: /state
+    limit_bytes: 68719476736
+  entrypoint:
+  - /opt/pico/picolaunch
+  args:
+  - --rank
+  - ${GPUWORKS_NODE_RANK}
+  - --nnodes
+  - ${GPUWORKS_NNODES}
+  - --peers
+  - ${GPUWORKS_PEERS_FILE}
+  - --model
+  - ${GPUWORKS_MODEL_PATH}
+  - --state
+  - /state
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --metrics-port
+  - ${GPUWORKS_METRICS_PORT}
+  # spark-max's max-speed profile: FP4 decode weights, pruned experts and a
+  # relaxed draft gate. Faster at every concurrency, and no longer exact.
+  - --profile
+  - max-speed
+  placement:
+    language: starlark
+    resolver: |
+      # pico-dgx-ds4 is a TP4 recipe over a RoCE network: one GB10 per node and
+      # four nodes. Each rank loads its 77.7 GB weight file and keeps its Engram
+      # shards in the same unified memory, about 95 GiB in all.
+      def resolve(gpu):
+          if gpu.count != 1:
+              return reject("pico-dgx-ds4 runs one rank per DGX Spark (1 GB10 per node)")
+          return accept(gpu_memory_mib_per_device=97280, variables={"TP_SIZE": 1, "SP_DEGREE": 1})
+  api:
+    # The per-rank weights repo has no root tokenizer and the front end has no
+    # /v1/tokenize, so benchmarks take the tokenizer from the model's own repo.
+    tokenizer_ref: ms://deepseek-ai/DeepSeek-V4.1-Flash-1017@888b859d15cc1ad368caf0e4899573d330212e30
+    health_endpoint: /health
+    # The launcher exports engine metrics (dsfront's admin status and the
+    # engine's session-store and draft counters) on a second local port.
+    metrics:
+      port: separate
+      map:
+        pico_requests_running: requests_running
+        pico_requests_waiting: requests_waiting
+        pico_session_store_usage_ratio: gpu_cache_usage_percent
+        pico_spec_drafts_verified_total: spec_draft_tokens_total
+        pico_spec_drafts_accepted_total: spec_accepted_tokens_total
+        pico_prompt_tokens_total: prompt_tokens_total
+        pico_generation_tokens_total: generation_tokens_total
+        pico_prefix_cache_queries_total: kv_queries_total
+        pico_prompt_cached_tokens_total: kv_hits_total
+        pico_requests_completed_total: requests_success_total
+        pico_time_to_first_token_seconds: ttft_seconds
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp8-pico-nvidia-gb10-tp4-ring
   display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · pico TP4 · 环形组网（无交换机）
   display_name_en: DGX Spark (GB10) ×4 · FP8 · pico TP4 · switchless ring
   scenario: balanced
   engine: callable
-  image: gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7
+  image: gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1
   weights:
     quantization: fp8
     sources:
-    # pico-dgx-ds4 v2.0 (MIT) pre-converted per rank: rank<r>/ holds that rank's
+    # pico-dgx-ds4 (MIT) pre-converted per rank: rank<r>/ holds that rank's
     # weight file, Engram shards, tokenizer and gate weights (~128 GB each).
     - modelscope:
         repo_id: gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4
@@ -1010,5 +1100,130 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Hyperflare (NVIDIA/hyperflare-inference): the native Flare server replays a
+# runtime core prepared ahead of time (weights, compiled SM120 kernels and
+# captured CUDA graphs) and needs no Python. The core is Local Inference Lab's
+# published 4 x RTX PRO 6000 package (Hugging Face branch gb202, pinned to its
+# commit): TP4, 64 request slots, DSpark with seven draft tokens, 16K prefill
+# chunks, 1M context per request, text and images.
+- name: fp4-flare-nvidia-rtx-pro-6000-tp4
+  display_name_zh_cn: RTX PRO 6000 · 4 卡 · Hyperflare · 投机解码
+  display_name_en: RTX PRO 6000 · 4 GPUs · Hyperflare · Speculative
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1
+  weights:
+    quantization: fp4
+    sources:
+    - huggingface:
+        # The head of branch gb202. The publisher squashes the branch history
+        # when it rewrites blobs ("Squash historical blobs on gb202 (HEAD
+        # unchanged)", 2026-12-04, which retired the earlier head 92cba9e4 with
+        # the same files); a retired commit no longer resolves, so re-pin to
+        # the new head after checking the file list is unchanged.
+        repo_id: local-inference-lab/DeepSeek-V4.1-Flash-1017-FLARE
+        revision: 5be30b9757b6603d50cf859eeb54f6b7d49a9ea6
+  # The whole pinned commit of branch gb202 (201 files): the signed core
+  # (model.safetensors), its per-rank weights and graphs, the 188.8 GiB Engram
+  # tables and publisher.json.
+  weight_bytes: 518571749543
+  # What the four ranks hold on the GPUs (Flare: "Allocate model memory.
+  # 306.1 GiB GPU", 2026-12-04); the Engram tables stay in host memory.
+  runtime_weight_bytes: 328672372326
+  gpus:
+    vendor: nvidia
+    cc: '>=12.0'
+    # RTX PRO 6000 Blackwell (Workstation / Max-Q / Server Edition). The core is
+    # sized for 96 GB cards; the 84 GB RTX 6000D is not matched.
+    name: (^|[^A-Za-z0-9])RTX[ _-]?PRO[ _-]?6000([^A-Za-z0-9]|$)
+  # Flare pins host buffers for transfers (the package's own docker run uses
+  # --ulimit memlock=-1:-1).
+  memlock_unlimited: true
+  start_timeout_sec: 1800
+  entrypoint:
+  - /usr/local/bin/flare
+  - run
+  # Flare checks the core's signatures on every start. The two "dangerously"
+  # flags are its unattended first-use approval: they accept exactly this
+  # publisher key (Local Inference Lab, Inc.) and namespace, and with them the
+  # model's MIT license; a core signed by any other key is refused.
+  # --bypass-performance-check: Flare refuses to start TP4 on PCIe hosts whose
+  # NVIDIA driver does not enable relaxed ordering and forced P2P
+  # (`flare doctor`); rented machines rarely allow changing that, and the
+  # measured speeds in the README are on such a host. Without --gpus Flare
+  # takes the four GPUs the platform assigned.
+  args:
+  - ${GPUWORKS_MODEL_PATH}/model.safetensors
+  - --publisher-keys
+  - ${GPUWORKS_MODEL_PATH}/publisher.json
+  - --dangerously-approve-key
+  - 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1
+  - --dangerously-accept-publisher
+  - local-inference-lab
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --served-model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --bypass-performance-check
+  # The package's documented serving settings, written out.
+  - --max-concurrency
+  - '64'
+  - --mtp-draft-tokens
+  - '7'
+  - --mtp-adaptive-verification
+  - --mtp-max-verification-token-budget
+  - '256'
+  - --mtp-adaptive-verification-alpha
+  - '1.0'
+  - --scheduler-policy
+  - balanced
+  - --kv-cache-limit
+  - memory
+  # Engram tables (188.8 GiB) in host RAM, read once at start: faster than
+  # the disk tables and needs no io_uring. With the 64 GiB prefix cache the
+  # server uses about 260 GiB of host memory.
+  - --embedding-table-storage
+  - ram
+  - --prefix-cache-memory
+  - 64G
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # The core is prepared for tensor parallel 4: one rank per GPU, one node.
+          if gpu.count != 4 or gpu.nnodes != 1:
+              return reject("this core runs on exactly 4 GPUs of one node")
+          # Each rank loads 77.5 GiB (weights, graphs, workspaces); the KV pool takes the rest.
+          if gpu.min_memory_gib < 90:
+              return reject("each GPU needs 96 GB (RTX PRO 6000 Blackwell)")
+          return accept(gpu_memory_mib_per_device=81920)
+  api:
+    # The core carries its tokenizer inside model.safetensors; benchmarks take
+    # the tokenizer from the model's own repository at the revision the recipe
+    # prepares from.
+    tokenizer_ref: hf://deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e1088993b9b82de08f59de5be5a34e42170
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # Helios' Prometheus text (helios/src/server/metrics.rs, Flare v0.5.3).
+    metrics:
+      map:
+        flare_active_requests: requests_running
+        flare_pending_requests: requests_waiting
+        flare_requests_completed_total: requests_success_total
+        flare_prefill_tokens_total: prompt_tokens_local_compute_total
+        flare_generated_tokens_total: generation_tokens_total
+        flare_total_kv_tokens: kv_capacity_tokens
+        flare_free_kv_tokens: kv_free_tokens
+        flare_verification_draft_tokens_total: spec_draft_tokens_total
+        flare_accepted_draft_tokens_total: spec_accepted_tokens_total
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

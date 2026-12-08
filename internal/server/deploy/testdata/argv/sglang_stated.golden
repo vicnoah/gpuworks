@@ -32,7 +32,7 @@
   "--enable-cache-report",
   "--disable-cuda-graph",
   "--speculative-algorithm",
-  "STANDALONE",
+  "example",
   "--speculative-draft-model-path",
   "example",
   "--speculative-num-steps",

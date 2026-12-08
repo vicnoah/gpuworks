@@ -14,13 +14,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // benchmarkLoadRouter serves the benchmark API with an agent "agent-1"
 // advertising caps; its models probe answers like a real endpoint.
 func benchmarkLoadRouter(t *testing.T, name string, caps []string) (http.Handler, *store.Store, string) {
 	t.Helper()
-	st, err := store.Open("file:benchmark_load_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_load_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestCreateBenchmarkGatesArrivalAndWarmupOnAgentCapability(t *testing.T) {
 
 func TestBenchmarkDetailExposesPointRequestRate(t *testing.T) {
 	h, st, token := benchmarkLoadRouter(t, "detail_rate", nil)
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "rates", LoadOrigin: "server", Mode: "grid", Search: `{"request_rates":[2.5]}`})
+	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "rates", LoadOrigin: "server", Mode: "grid", Search: `{"request_rates":[2.5]}`}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

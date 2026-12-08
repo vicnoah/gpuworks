@@ -50,7 +50,7 @@ func (i *Installer) validateUninstall(paths []string, purge bool) error {
 		if err := i.validateUninstallUnit(unit); err != nil {
 			return err
 		}
-		if err := CheckUninstallServiceOverrides(i.layout.UnitPath()); err != nil {
+		if err := CheckUninstallServiceOverrides(i.layout.UnitPath(), i.standaloneDropIns(), i.systemdSearchPaths...); err != nil {
 			return err
 		}
 	}

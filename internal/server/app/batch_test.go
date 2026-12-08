@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type scriptedSender struct {
@@ -34,7 +35,7 @@ func (s *scriptedSender) Send(_ context.Context, owner batch.Owner, path string,
 
 func batchStack(t *testing.T, send batch.Sender) (*batch.Service, *store.Store) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

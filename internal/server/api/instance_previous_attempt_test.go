@@ -22,7 +22,7 @@ func TestPreviousAttemptWireAfterRetryExhaustion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "exhausted", ServedName: "exhausted", State: store.DeployActive, NodeID: node.ID, Replicas: 2})
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "exhausted", ServedName: "exhausted", State: store.DeployActive, NodeID: node.ID, Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

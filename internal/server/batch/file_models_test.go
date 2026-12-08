@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // countedModels answers like the platform's lookup (a name it does not list is
@@ -262,7 +264,7 @@ func TestV1BatchRefusesAFileOfUnservedModels(t *testing.T) {
 	r := newRig(t, Config{Models: newCountedModels(servedModels)}, echo)
 	r.start()
 	v.rig = r
-	v.h = r.svc.V1Handler(func(*http.Request) (Owner, bool) { return testOwner, true })
+	v.h = r.svc.V1Handler(func(*http.Request) (Owner, auth.Claims, error) { return testOwner, auth.Claims{}, nil })
 	create := func(content string) *httptest.ResponseRecorder {
 		file := v.uploadBatchFile("k", content)["id"].(string)
 		return v.do("k", "POST", "/v1/batches", "application/json", strings.NewReader(fmt.Sprintf(`{"input_file_id":%q,"endpoint":"/v1/chat/completions","completion_window":"24h"}`, file)))

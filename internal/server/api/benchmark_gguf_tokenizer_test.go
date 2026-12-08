@@ -53,16 +53,32 @@ func TestBenchmarkGGUFTokenizerNodeCopyPrecedesDeclaration(t *testing.T) {
 }
 
 func TestBenchmarkGGUFTokenizerRejectsUnrelatedOrInvalidDeclarations(t *testing.T) {
-	for _, mismatch := range []string{"snapshot revision", "catalog weight revision", "spec name", "catalog unpinned tokenizer", "deviated runtime"} {
+	for _, mismatch := range []string{"snapshot revision", "catalog weight revision", "spec name", "catalog unpinned tokenizer"} {
 		t.Run(mismatch, func(t *testing.T) {
 			testBenchmarkGGUFTokenizerViaAPI(t, ggufTokenizerCase{source: "auto", mismatch: mismatch})
 		})
 	}
 }
 
+// The tokenizer belongs to the weights: a deployment whose arguments or image
+// were changed after it was created from the template (a deviated deployment,
+// for example a Strata profile given --parallel 4) still mounts the declared
+// artifact, so the declaration still names its tokenizer.
+func TestBenchmarkGGUFTokenizerFollowsTheWeightsOfADeviatedDeployment(t *testing.T) {
+	for _, tc := range []ggufTokenizerCase{
+		{source: "auto", deviated: true},
+		{source: "auto", deviated: true, frozen: true},
+		{source: "auto", deviated: true, image: "quay.io/example/strata:custom"},
+	} {
+		t.Run(fmt.Sprintf("frozen=%v image=%q", tc.frozen, tc.image), func(t *testing.T) {
+			testBenchmarkGGUFTokenizerViaAPI(t, tc)
+		})
+	}
+}
+
 type ggufTokenizerCase struct {
-	source, reference, mismatch     string
-	frozen, removeCatalog, nodeCopy bool
+	source, reference, mismatch, image        string
+	frozen, removeCatalog, nodeCopy, deviated bool
 }
 
 func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
@@ -149,12 +165,16 @@ func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
 		path := f.placeTokenizer(t, "/opt/gpuworks/models/strata-gguf")
 		f.file[path] = []byte(`{"model":{"vocab":{"hello":0,"world":1,"test":2}}}`)
 	}
-	dep, err := f.admission.store.CreateDeployment(&store.Deployment{
+	image := spec.Image
+	if tc.image != "" {
+		image = tc.image
+	}
+	dep, err := createDeployment(f.admission.store, &store.Deployment{
 		Name: "strata-gguf", ModelID: model.ID, Engine: "callable",
 		ServedName: ggufTokenizerWeightRepo + "-xold", State: "active",
 		TemplateID: template.ID, TemplateSpecName: selection.SpecName, TemplateSpecSource: spec.Source,
-		Image: spec.Image, CatalogSelectionSnapshot: string(snapshot),
-		TemplateDeviated: tc.mismatch == "deviated runtime",
+		Image: image, CatalogSelectionSnapshot: string(snapshot),
+		TemplateDeviated: tc.deviated,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +260,7 @@ func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
 	d := f.admission.handlers.d
 	d.Server = StaticServerSettings{Loopback: "http://" + server.Listener.Addr().String()}
 	d.PlaygroundV1, d.ProxyV1 = gateway.PlaygroundHandler(d.AISecretbox), gateway.Handler()
-	server.Config.Handler = Router(d)
+	server.Config.Handler = Router(withBenchmarkTerm(t, d))
 	server.Start()
 	t.Cleanup(server.Close)
 	client := server.Client()

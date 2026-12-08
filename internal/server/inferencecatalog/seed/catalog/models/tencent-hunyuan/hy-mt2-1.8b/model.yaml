@@ -12,7 +12,7 @@ specs:
   display_name_en: K100 / BW · BF16
   scenario: balanced
   engine: vllm
-  image: harbor.sourcefind.cn:5443/dcu/admin/base/custom:vllm-ubuntu22.04-dtk26.04-hunyuan-v3-0507
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4
   weights:
     quantization: bf16
     sources:

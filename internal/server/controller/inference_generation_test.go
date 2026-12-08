@@ -21,7 +21,7 @@ func (h *generationInferenceHandler) BeforeCreate(ctx context.Context, req provi
 		return err
 	}
 	if req.NodeUUID == h.rejectNode {
-		return errors.New("reservation rejected")
+		return provider.ReservationRefused(errors.New("reservation rejected"))
 	}
 	return nil
 }

@@ -10,7 +10,9 @@ import (
 )
 
 // CreateManagementSession creates a revocable credential after verifying that
-// the password snapshot used at login still matches the account in storage.
+// the password snapshot used at login still matches the account in storage
+// and that the account may hold a session now: ErrUserDisabled, or an
+// AccountLockedError, when it may not.
 func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duration) (string, *ManagementSession, error) {
 	if user == nil {
 		return "", nil, ErrNotFound
@@ -23,12 +25,19 @@ func (s *Store) CreateManagementSession(user *User, idleTTL, maxTTL time.Duratio
 		return "", nil, errors.New("could not generate management session credential")
 	}
 	var session ManagementSession
+	// A session does not record its tenant until step 3 of ADR 0094, so it is
+	// made only for an account its later reads can find.
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var current User
-		if err := tx.Where("id = ? AND password_hash = ?", user.ID, user.PasswordHash).First(&current).Error; err != nil {
+		if err := credentialOwners(tx).Where("id = ? AND password_hash = ?", user.ID, user.PasswordHash).First(&current).Error; err != nil {
 			return sessionLookupError(err)
 		}
 		now := time.Now().UTC()
+		// The account as it is now: disabled or locked since the sign-in
+		// checked it, it gets no session (ADR 0100 decision 7).
+		if err := AccountRefusalWithLock(&current, AccountUseManagementSession, now); err != nil {
+			return err
+		}
 		if err := tx.Where("expires_at <= ? OR absolute_expires_at <= ?", now, now).Delete(&ManagementSession{}).Error; err != nil {
 			return err
 		}
@@ -70,14 +79,16 @@ func managementSessionByHash(db *gorm.DB, hash string, now time.Time) (*User, *M
 	if err := db.Where("token_hash = ? AND expires_at > ? AND absolute_expires_at > ?", hash, now, now).First(&session).Error; err != nil {
 		return nil, nil, sessionLookupError(err)
 	}
+	// A session does not record its tenant until step 3 of ADR 0094.
 	var user User
-	if err := db.First(&user, session.UserID).Error; err != nil {
+	if err := credentialOwners(db).First(&user, session.UserID).Error; err != nil {
 		return nil, nil, sessionLookupError(err)
 	}
-	// Disabling deletes the sessions in the same transaction, so this covers
-	// a session read in another process before that write reached it.
-	if user.DisabledAt != nil {
-		return nil, nil, ErrUserDisabled
+	// Disabling and locking delete the sessions in the same transaction, so
+	// this covers a session read in another process before that write
+	// reached it, and a lock written outside the store.
+	if err := AccountRefusal(&user, AccountUseManagementSession, now); err != nil {
+		return nil, nil, err
 	}
 	return &user, &session, nil
 }

@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The index is built once per catalog version: asked again with nothing
 // changed it is not rebuilt, and adding, updating or deleting a spec rebuilds
 // it from the new rows.
 func TestWeightRepoIndexRebuildsOnlyWhenTheCatalogChanges(t *testing.T) {
-	st, err := Open("file:weight_repo_index?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "weight_repo_index"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

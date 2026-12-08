@@ -36,7 +36,7 @@ func TestCreateDeploymentRefusesAServedNameInUse(t *testing.T) {
 		}
 		body := fmt.Sprintf(`{"name":%q,%s"model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","quick_params":{}}`, name, servedField, modelID)
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		return rec
 	}
 	if rec := create("first", "qwen3-0.6b-ab12"); rec.Code != http.StatusCreated {
@@ -45,14 +45,15 @@ func TestCreateDeploymentRefusesAServedNameInUse(t *testing.T) {
 	if rec := create("by-model-name", ""); rec.Code != http.StatusCreated {
 		t.Fatalf("create under the model's name = %d %s", rec.Code, rec.Body)
 	}
-	first, err := st.DeploymentByServedName("qwen3-0.6b-ab12")
-	if err != nil {
-		t.Fatal(err)
+	newestServing := func(name string) *store.Deployment {
+		t.Helper()
+		serving, err := st.DeploymentsByServedName(name)
+		if err != nil || len(serving) == 0 {
+			t.Fatalf("deployments serving %q = %v, %v", name, serving, err)
+		}
+		return &serving[0]
 	}
-	byModel, err := st.DeploymentByServedName(model.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first, byModel := newestServing("qwen3-0.6b-ab12"), newestServing(model.Name)
 
 	for _, tc := range []struct {
 		served string
@@ -80,11 +81,11 @@ func TestCreateDeploymentRefusesAServedNameInUse(t *testing.T) {
 // serves under is refused with the code.
 func TestCloneDeploymentTakesAFreeServedName(t *testing.T) {
 	st := urlModelStore(t, "clone_served_name_in_use")
-	original, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "original", ServedName: "gemma"}, nil)
+	original, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "original", ServedName: "gemma"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "taken", ServedName: "taken"}, nil); err != nil {
+	if _, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "taken", ServedName: "taken"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	clone := func(body string) *httptest.ResponseRecorder {
@@ -93,7 +94,7 @@ func TestCloneDeploymentTakesAFreeServedName(t *testing.T) {
 		rctx.URLParams.Add("id", strconv.FormatUint(uint64(original.ID), 10))
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
 		rec := httptest.NewRecorder()
-		(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, req)
+		(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, asDeploymentCaller(req))
 		return rec
 	}
 	shape := regexp.MustCompile(`^gemma-[a-z0-9]{4}$`)

@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/test/ocifixture"
 )
 
@@ -114,7 +115,7 @@ func (h *archiveURLHub) fetch() imagecatalog.FetchRequest {
 }
 
 func TestPullImageFromURLSendsTheArchiveAndRecordsTheURLSource(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_image_load_url_test?mode=memory&cache=shared", nil)
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_load_url_test"), nil)
 
 	row, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, h.fetch())
 	if err != nil {
@@ -152,7 +153,7 @@ func TestPullImageFromURLSendsTheArchiveAndRecordsTheURLSource(t *testing.T) {
 }
 
 func TestPullImageFromURLMarksTheRowFailedWhenTheAgentRefuses(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_image_load_url_refused_test?mode=memory&cache=shared", func(proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_load_url_refused_test"), func(proto.Envelope) string {
 		return `{"error":"unknown rpc method: image.load_url"}`
 	})
 
@@ -170,7 +171,7 @@ func TestPullImageFromURLMarksTheRowFailedWhenTheAgentRefuses(t *testing.T) {
 }
 
 func TestPullImageFromURLRefusesUnusableAddresses(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_image_load_url_invalid_test?mode=memory&cache=shared", nil)
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_load_url_invalid_test"), nil)
 
 	if _, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID,
 		imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceURL, ArchiveURL: "ftp://mirror.example/img.tar"}); err == nil ||
@@ -188,7 +189,7 @@ func TestPullImageFromURLRefusesUnusableAddresses(t *testing.T) {
 }
 
 func TestPullImageFromURLLeavesAnImageAlreadyPresentAlone(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_image_load_url_present_test?mode=memory&cache=shared", nil)
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_load_url_present_test"), nil)
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{
 		ImageVersionID: h.image.ID, ImageID: h.image.ID, NodeID: h.node.ID,
 		State: store.ImageStatePresent, Source: imagecatalog.FetchSourceURL,
@@ -214,7 +215,7 @@ func TestPullImageFromURLLeavesAnImageAlreadyPresentAlone(t *testing.T) {
 func TestPullImageFromURLNeverIssuesARegistryPull(t *testing.T) {
 	var mu sync.Mutex
 	var methods []string
-	h := newArchiveURLHub(t, "file:hub_image_load_url_no_pull_test?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_load_url_no_pull_test"), func(env proto.Envelope) string {
 		var req struct {
 			Method string `json:"method"`
 		}

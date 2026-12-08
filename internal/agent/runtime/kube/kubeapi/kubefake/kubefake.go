@@ -429,6 +429,10 @@ func (s *Server) servePods(w http.ResponseWriter, r *http.Request, ns string, re
 			s.status(w, 422, "Invalid", fmt.Sprintf("Pod %q is invalid: spec.containers: Required value", p.Metadata.Name))
 			return
 		}
+		// The API server's defaulting, which runs before admission.
+		if p.Spec.SchedulerName == "" {
+			p.Spec.SchedulerName = kubeapi.DefaultSchedulerName
+		}
 		s.mu.Lock()
 		admission := s.Admission
 		s.mu.Unlock()

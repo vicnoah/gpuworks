@@ -547,6 +547,7 @@ func snapshotTemplateSelection(selection templateSelection, image string) deploy
 		RuntimeAssets: selection.Assets, Entrypoint: selection.Entrypoint,
 		Placement: selection.Placement, APIContract: selection.APIContract,
 		Components: selection.Components, RankWeights: selection.RankWeights, PDMode: selection.Spec.PDMode, ShmBytes: selection.Spec.ShmBytes, MemlockUnlimited: selection.Spec.MemlockUnlimited, StartTimeoutSec: selection.Spec.StartTimeoutSec, DockerArgs: selection.DockerArgs, Dirs: selection.Dirs, ImageSources: templateImageSources(selection, image),
+		CPULimitMillis: selection.Spec.CPULimitMillis, MemoryLimitBytes: selection.Spec.MemoryLimitBytes,
 		DeviatedFields: selection.Diff, MatchedBy: selection.MatchedBy,
 		ImageDigestWarning: strings.Contains(strings.ToLower(image), "@sha256:"),
 	}

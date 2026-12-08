@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -195,7 +196,10 @@ func TestTokenizerWrappedTransportFailuresKeepDownloadClassification(t *testing.
 // A run whose reference names the target's tokenizer builds its prompts from
 // the target's /v1/detokenize; when the target does not serve it, the
 // fallback the reference names is loaded, and without a fallback the run
-// stops before any inference.
+// stops before any inference. The target is the gateway: it serves the two
+// endpoints under /v1 when the deployment has them on, and never at the root,
+// where only a vLLM reached directly serves them; so a target with them off
+// is asked at both places and answers 404 at both.
 func TestEngineTokenizerReferenceUsesTheTargetThenItsFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -209,9 +213,14 @@ func TestEngineTokenizerReferenceUsesTheTargetThenItsFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tokenize, inference atomic.Int32
+			var asked sync.Map
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/tokenize", "/detokenize":
+					asked.Store(r.URL.Path, true)
+					http.Error(w, `{"error":{"message":"not found"}}`, http.StatusNotFound)
 				case "/v1/tokenize", "/v1/detokenize":
+					asked.Store(r.URL.Path, true)
 					tokenize.Add(1)
 					if !tc.serve {
 						http.Error(w, "tokenize is turned off", http.StatusNotFound)
@@ -256,6 +265,10 @@ func TestEngineTokenizerReferenceUsesTheTargetThenItsFallback(t *testing.T) {
 			}
 			if tokenize.Load() == 0 {
 				t.Fatal("the target's tokenizer was not asked")
+			}
+			_, askedRoot := asked.Load("/tokenize")
+			if _, askedV1 := asked.Load("/v1/tokenize"); !askedV1 || askedRoot == tc.serve {
+				t.Fatalf("asked /v1/tokenize=%v /tokenize=%v; want /v1 always and the root only when /v1 is not served", askedV1, askedRoot)
 			}
 			if !tc.ok && !strings.Contains(err.Error(), "choose another tokenizer source") {
 				t.Fatalf("err = %v", err)

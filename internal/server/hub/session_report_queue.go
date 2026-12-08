@@ -11,13 +11,19 @@ import (
 // writes, so a node with many instances never holds the store's writer long.
 const sessionReportBatchMax = 256
 
-// reportJob is one ordered report: a progress-only instance report
-// (store.InstanceProgressOnly), which the worker batches, or any other report
-// as the function that applies it.
+// reportJob is one ordered report: a batchable instance report
+// (store.InstanceBatchable: progress-only or observation-only), which the
+// worker batches, or any other report as the function that applies it.
 type reportJob struct {
 	instance string // the instance the report is about, if any
 	progress *proto.InstanceStatus
 	run      func()
+}
+
+// replaceable reports whether the job is a progress-only report, the only
+// kind a newer report of the same instance may replace while it waits.
+func (j *reportJob) replaceable() bool {
+	return j.progress != nil && store.InstanceProgressOnly(*j.progress)
 }
 
 // reportQueue is a session's ordered worker queue. Reports apply in receipt
@@ -33,6 +39,9 @@ type reportJob struct {
 // at the older one's position, is what the store would have ended with; nothing
 // else the session reported in between depends on it. A report of any other
 // shape for that instance ends the run, so transitions are never merged away.
+// An observation-only report (store.InstanceObservationOnly) is batched but
+// never replaced and replaces nothing: it ends the run, and since it names no
+// state or phase it leaves the instance's newest state and phase as they were.
 type reportQueue struct {
 	mu         sync.Mutex
 	cond       *sync.Cond
@@ -59,7 +68,7 @@ func statePhase(st *proto.InstanceStatus) string { return st.State + "\x00" + st
 func (q *reportQueue) push(job *reportJob, abandon func() bool) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if job.progress != nil {
+	if job.replaceable() {
 		if pending := q.byInstance[job.instance]; pending != nil &&
 			pending.progress.State == job.progress.State && pending.progress.Phase == job.progress.Phase {
 			pending.progress = job.progress
@@ -75,12 +84,15 @@ func (q *reportQueue) push(job *reportJob, abandon func() bool) bool {
 	q.jobs = append(q.jobs, job)
 	if job.instance != "" {
 		delete(q.byInstance, job.instance)
-		if job.progress != nil {
+		switch {
+		case job.replaceable():
 			if q.last[job.instance] == statePhase(job.progress) {
 				q.byInstance[job.instance] = job
 			}
 			q.last[job.instance] = statePhase(job.progress)
-		} else {
+		case job.progress != nil:
+			// An observation names no state or phase: the newest stays.
+		default:
 			delete(q.last, job.instance) // its state and phase are the full path's to judge
 		}
 	}
@@ -122,7 +134,7 @@ func (q *reportQueue) wake() {
 }
 
 // runReports is the session's ordered worker: each run of consecutive
-// progress reports is one store transaction, everything else applies alone.
+// batchable reports is one store transaction, everything else applies alone.
 func (s *Session) runReports(q *reportQueue) {
 	defer close(q.done)
 	for {
@@ -175,7 +187,7 @@ func (s *Session) applyInstanceProgress(batch []proto.InstanceStatus) {
 // submitInstanceStatus queues an instance report on the ordered worker.
 func (s *Session) submitInstanceStatus(st proto.InstanceStatus) {
 	job := &reportJob{instance: st.UUID, run: func() { s.applyInstanceReport(st) }}
-	if store.InstanceProgressOnly(st) {
+	if store.InstanceBatchable(st) {
 		job = &reportJob{instance: st.UUID, progress: &st}
 	}
 	s.pushReport(job)

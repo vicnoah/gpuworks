@@ -108,7 +108,7 @@ func TestDiagnosticTokenizerFileSetRejections(t *testing.T) {
 func TestDiagnosticCompositeDoesNotIncludeOtherFormatFailures(t *testing.T) {
 	files := map[string]string{"config.json": `{"model_type":"bert"}`, "modules.json": `[{"path":"encoder","type":"sentence_transformers.models.Transformer"}]`, "encoder/config.json": `{"model_type":"bert"}`, "encoder/model.safetensors": "weights"}
 	r, err := Parse(context.Background(), Input{}, memory(files))
-	if err != nil || r.ValidateSingleEntry() != nil {
+	if err != nil || !r.Recognized() {
 		t.Fatalf("valid composite rejected: %+v %v", r, err)
 	}
 	for _, issue := range r.Issues {

@@ -70,7 +70,7 @@ func (r *timelineRig) seedRange() {
 	yield(2*time.Hour + 45*time.Minute)
 	ev("inst-late", r.plain.ID, "state", "INSTANCE_CREATED", 2*time.Hour+45*time.Minute, `{"state":"pending"}`)
 	ev("inst-gone", r.plain.ID, store.EventKindResidency, store.EventInstanceRemoved, 2*time.Hour+45*time.Minute, fmt.Sprintf(`{"node_id":%d,"gpus":[1]}`, r.node.ID))
-	late := store.Instance{UUID: "inst-late", DeploymentID: r.plain.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0.Add(2*time.Hour + 45*time.Minute)}
+	late := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-late", DeploymentID: r.plain.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0.Add(2*time.Hour + 45*time.Minute)}
 	if err := r.st.DB().Create(&late).Error; err != nil {
 		r.t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestTimelinePastRangesAreKept(t *testing.T) {
 	}
 	// A change since (an instance that held card 0 from +1h) changes what a
 	// fresh read says; the kept answer does not.
-	since := store.Instance{UUID: "inst-since", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0.Add(time.Hour)}
+	since := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-since", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0.Add(time.Hour)}
 	if err := r.st.DB().Create(&since).Error; err != nil {
 		t.Fatal(err)
 	}

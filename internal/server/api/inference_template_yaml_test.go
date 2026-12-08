@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 	"gpuworks.ai/gpuworks/pkg/modelconfig"
 )
@@ -109,13 +110,28 @@ func fullTemplateCatalog(asset []byte) inferencecatalog.FlatCatalog {
 		MemlockUnlimited: true,
 		StartTimeoutSec:  5400,
 		DockerArgs:       []string{"--cap-add=SYS_PTRACE", "--security-opt=seccomp=unconfined"},
+		CPULimitMillis:   16_000,
+		MemoryLimitBytes: 512 << 30,
 		Dirs:             []deploy.ManagedDir{{Name: "session-state", MountPath: "/state", LimitBytes: 400 << 30, Retain: deploy.ManagedDirRetainDeployment}},
 	}
 	scripted := inferencecatalog.InferenceSpec{
 		Name: "scripted", Engine: "vllm", Image: "gpuworks/vllm:test", Weights: weights(fullTemplateID),
 		GPUs:           inferencecatalog.GPUSelector{Vendor: "ascend"},
 		PreStartScript: "set -e\necho preparing\n  indented line\n",
-		API: &inferencecatalog.APIContract{Operations: []inferenceapi.Operation{{Type: inferenceapi.OperationChat}, {Type: inferenceapi.OperationImageEdit, MaxReferenceImages: 4}},
+		// -1 is "no limit", apart from 0 (the site default): the round trip
+		// must keep the sentinel.
+		CPULimitMillis: -1, MemoryLimitBytes: -1,
+		API: &inferencecatalog.APIContract{Operations: []inferenceapi.Operation{
+			{Type: inferenceapi.OperationChat},
+			{Type: inferenceapi.OperationImageEdit, MaxReferenceImages: 4},
+			{
+				Type: inferenceapi.OperationDecide,
+				Inputs: []inferenceapi.InputField{
+					{Name: "audios", Kind: "audio", Encoding: "data_url", Required: true, Multiple: true, MaxItems: 2, MaxBytes: 20971520, Formats: []inferenceapi.MediaFormat{{MIME: "audio/wav", Extensions: []string{".wav"}}}},
+					{Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 2, Options: []string{"input", "reference", "comparison"}, DefaultsByCount: [][]string{{"input"}, {"reference", "comparison"}}},
+				},
+			},
+		},
 			Metrics:      &inferenceapi.Metrics{Format: "json", Map: inferenceapi.MetricMap{"totals.output_tokens": {To: "generation_tokens_total"}}},
 			RequestStats: inferenceapi.MetricMap{"timings.prompt_ms": {To: "prefill_seconds", Scale: 0.001}}},
 	}
@@ -304,7 +320,7 @@ func TestInferenceTemplateYAMLRoundTripsEveryFieldThroughImport(t *testing.T) {
 	text := response.Body.String()
 	for _, want := range []string{
 		"tokenizer_ref: ms://Acme/Tokenizer@0123456789abcdef0123456789abcdef01234567",
-		"runtime_weight_bytes: 70000000000", "pd_mode: vllm-nixl", "shm_bytes: 429496729600", "memlock_unlimited: true", "start_timeout_sec: 5400", "docker_args:", "--cap-add=SYS_PTRACE", "kv_bytes_per_token:", "model_config:", "unsupported:",
+		"runtime_weight_bytes: 70000000000", "pd_mode: vllm-nixl", "shm_bytes: 429496729600", "memlock_unlimited: true", "start_timeout_sec: 5400", "docker_args:", "--cap-add=SYS_PTRACE", "cpu_limit_millis: 16000", "memory_limit_bytes: 549755813888", "cpu_limit_millis: -1", "memory_limit_bytes: -1", "kv_bytes_per_token:", "model_config:", "unsupported:",
 		"arch_id: sm_90", "readme_zh_cn: README.zh-CN.md", "resolver: |", "pre_start_script: |", "request_defaults:", "format: json",
 	} {
 		if !strings.Contains(text, want) {
@@ -468,7 +484,7 @@ func TestInferenceTemplateYAMLRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

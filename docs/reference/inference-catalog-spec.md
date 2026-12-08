@@ -55,6 +55,7 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
     shm_bytes: 429496729600   # 可选：引擎需要的 /dev/shm 字节数（这里是 400 GiB）
     memlock_unlimited: true   # 可选：容器不限锁定内存（--ulimit memlock=-1:-1）
     start_timeout_sec: 5400   # 可选：实例启动超时（秒），首次启动很长的配方用
+    memory_limit_bytes: 549755813888   # 可选：容器内存上限（这里是 512 GiB）；cpu_limit_millis 同理
     docker_args: [--cap-add=SYS_PTRACE]   # 可选：引擎需要的额外 docker run 选项
     gpus:
       vendor: nvidia          # 必填
@@ -116,8 +117,9 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `weight_bytes` / `runtime_weight_bytes` | 非负；后者 ≤ 前者 | 调度与估算输入 |
 | `shm_bytes` | 可选整数，字节；> 0 且 ≤ 16 TiB（`1<<44`），否则报稳定错误码 `CATALOG_SHM_BYTES_INVALID`；显式写 `0` 等同于不写 | 引擎自己需要的容器 `/dev/shm` 大小，例如把大块查表数据放在共享内存里的引擎。部署不填共享内存大小时，容器得到「引擎基线 + CPU 内存层」与它之间较大的一个；部署自己填的值优先。详见 [容器 `/dev/shm` 大小](deployment-launch-sources.md#devshm-大小) |
 | `memlock_unlimited` | 可选布尔，缺省 `false`；写成非布尔值（数字、字符串等）会被拒绝 | 为 `true` 时该部署的容器带 `--ulimit memlock=-1:-1`（只对这个容器取消锁定内存上限），给要锁页大块主机内存的引擎用（例如 DeepInfer 用 `cudaHostRegister` 锁住约 197 GB）。部署自己的 `docker_args` 已写 `memlock` 时以部署为准，不重复追加；与主机 RDMA 网络注入的 `memlock` 合并为一条。详见 [锁定内存](deployment-launch-sources.md#锁定内存memlock) |
+| `cpu_limit_millis` / `memory_limit_bytes` | 可选整数，毫核 / 字节；`0` 或不写表示沿用站点默认，`-1` 表示不限，小于 `-1` 报稳定错误码 `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID` | 容器 CPU 上限（CFS 配额，不是绑核）与内存硬上限的模板层；部署自己的值优先。内存上限须容纳引擎整块写入的 CPU 内存层与 CPU 卸载。详见 [容器 CPU 与内存上限](deployment-launch-sources.md#容器-cpu-与内存上限) |
 | `start_timeout_sec` | 可选整数，秒；60–86400（与部署自己的 `start_timeout_sec` 同界），否则报稳定错误码 `CATALOG_START_TIMEOUT_INVALID`；显式写 `0` 等同于不写 | 该档位实例的启动健康检查预算，给首次启动要转换权重、预热缓存、耗时数十分钟的配方用。它是启动等待上限的模板一步（来源 `template`）：集群默认 → 模板 → 引擎等待上限抬高 → 部署的 `start_timeout_sec`，顺序与规则见 [启动等待上限](deployment-launch-sources.md#启动等待上限)。随档位快照保存，之后改模板不影响已有部署 |
-| `docker_args` | 可选字符串数组；每项 trim 后非空；校验与部署自己的 `container_overrides.docker_args` 完全一致（`deploy.ValidateDockerArgs`）：拒绝 `--name、`--network`、`--gpus`、`--shm-size`、`-e`、`-v`、`--mount`、`--entrypoint` 等平台已管的选项，`--ipc=host` 与本 spec 自己的 `shm_bytes` 同时出现也拒绝；`--privileged`、`--pid` 不拒绝，部署评估时给出警告 | 引擎需要的额外 `docker run` 选项（例如 `--cap-add=SYS_PTRACE`），是部署 `docker_args` 的模板层：先套用模板的，再套用部署自己的，最后是平台追加的（RDMA、memlock）。部署自己若没写 `--ipc=host` 但模板写了，部署自己的 `shm_bytes` 会被拒绝而不是静默失效，因为那个大小不会生效。详见 [docker run 参数的三层顺序](deployment-launch-sources.md#docker-run-参数的三层顺序) |
+| `docker_args` | 可选字符串数组；每项 trim 后非空；校验与部署自己的 `container_overrides.docker_args` 完全一致（`deploy.ValidateDockerArgs`）：拒绝 `--name、`--network`、`--gpus`、`--shm-size`、`-e`、`-v`、`--mount`、`--entrypoint` 等平台已管的选项与 `--cpus`、`-m`/`--memory` 等 CPU 与内存上限选项（改写 `cpu_limit_millis`、`memory_limit_bytes`），`--ipc=host` 与本 spec 自己的 `shm_bytes` 同时出现也拒绝；取得宿主访问的项（`--privileged`、`--pid`、`--cap-add=SYS_PTRACE` 等，见[取得宿主访问的项](deployment-launch-sources.md#取得宿主访问的项)）在模板层不拒绝（模板只有平台管理员能写），部署评估时逐项警告 | 引擎需要的额外 `docker run` 选项（例如 `--cap-add=SYS_PTRACE`），是部署 `docker_args` 的模板层：先套用模板的，再套用部署自己的，最后是平台追加的（RDMA、memlock）。部署自己若没写 `--ipc=host` 但模板写了，部署自己的 `shm_bytes` 会被拒绝而不是静默失效，因为那个大小不会生效。详见 [docker run 参数的三层顺序](deployment-launch-sources.md#docker-run-参数的三层顺序) |
 | `dirs[]` | 可选，至多 8 项；`name` 为 1–32 个小写字母、数字或 `-`（首尾不为 `-`），spec 内唯一；`mount_path` 为容器绝对路径、规整、不是 `/`，与 spec 的其他容器路径不重叠（[一个容器路径空间](#模板与平台的分工)）；`limit_bytes` 为字节数，> 0 且 ≤ 64 TiB（`1<<46`）；`retain` 只能是 `deployment`，缺省时导入写回 | 平台为部署在它运行的每个节点上保留的可写主机目录，见 [dirs：托管的可写目录](#dirs托管的可写目录) |
 | `gpus` | 必填 | 见下 |
 | `args` | 字符串数组 | 进入引擎命令行，支持 `${VAR}` [变量展开](#变量展开)；部署时按参数字典拆分（见下） |
@@ -150,10 +152,10 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 
 大小写与别名不算解不出来：`--dtype half`
 与 `--speculative-algorithm eagle3` 都接受，入库时归一成字典的写法（`float16`、`EAGLE3`）。
-字典按引擎采用引擎自己的拼写：SGLang 的投机算法是大写的 `EAGLE`/`EAGLE3`/`NEXTN`/`DSPARK`/
-`NGRAM`/`STANDALONE`（其模型 hook 在归一化前就按大写比较），是封闭列表；vLLM 是小写的方法名，
-且和 tool call parser 一样只是建议列表（含 `dflash`、`dspark`），列表外的方法原样传给引擎，镜像里的
-vLLM 是否支持由部署者确认；KV 精度两边
+字典按引擎采用引擎自己的拼写：SGLang 的投机算法是大写的 `EAGLE`/`EAGLE3`/`NEXTN`/`DFLASH`/`DSPARK`/`UNO`/
+`FROZEN_KV_MTP`/`NGRAM`/`STANDALONE`（其模型 hook 在归一化前就按大写比较，大小写不同的已知名字会换成这个写法，
+vLLM 的 `mtp`、`draft_model` 换成 `NEXTN`、`STANDALONE`）；vLLM 是小写的方法名（含 `dflash`、`dspark`）。
+两边都和 tool call parser 一样只是建议列表，列表外的名字原样传给引擎，镜像里的引擎是否支持由部署者确认；KV 精度两边
 各自列全上游的取值（vLLM 的 `CacheDType`、SGLang 的 `--kv-cache-dtype` choices）。
 
 同名但不同词表：`--quantization` 是引擎的量化方法（如 `modelslim`），`weights.quantization`
@@ -166,10 +168,11 @@ vLLM 是否支持由部署者确认；KV 精度两边
 厂商引擎构建的硬性要求同样逐 spec 写进 `args`，平台不按 vendor 注入。例：海光 DTK 的 SGLang
 构建，其 flash-attention 内核只接受 64 token 的分页 KV 块；SGLang 默认的 `--page-size 1`
 能完成加载、graph 捕获并通过 `/health`，却在第一次 `forward_extend` 报
-`Paged KV cache block size must be 64` 并 VMFault，且容器进程不退出。DCU 上不写
-`--attention-backend` 也会自动选 fa3，所以每个 hygon（或 DTK 镜像）的 sglang spec 都必须恰好
-带一个 `--page-size 64`；`internal/server/inferencecatalog/seed/hygon_sglang_test.go` 对内置目录
-按 spec 全量校验。用户在部署表单显式给的 `--page-size` 优先于模板，启动命令里该 flag 仍只出现一次。
+`Paged KV cache block size must be 64` 并 VMFault，且容器进程不退出。使用 fa3 的海光档位需写
+`--page-size 64`，包括镜像自动选择 fa3 的情况。K100 上的 DeepSeek V4 Flash 专用镜像
+选择 `dsv4` 后端，使用 256 token 的 KV 页，对应档位写 `--attention-backend dsv4 --page-size 256`。
+`internal/server/inferencecatalog/seed/hygon_sglang_test.go` 按后端检查每个海光档位恰好指定一次页大小。
+用户在部署表单显式给的 `--page-size` 优先于模板。
 
 ### weights.sources：紧凑单键形式
 
@@ -400,7 +403,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 - **一种变量写法**：文档与示例一律写带前缀的 `${GPUWORKS_X}`；不带前缀的旧写法在模板字段里作为别名同样展开，手写手工命令只认带前缀的。
 - **一套单位**：spec 里的大小一律是字节（`*_bytes`），时长一律是秒（`*_sec`），容器路径一律是绝对、规整的路径（`mount_path`、`unpack_to`）。
 - **一个容器路径空间**：表中所有挂载（主权重、组件、资产、dirs、KV 磁盘层、部署挂载、计算网络文件）与平台目录 `/gpuworks` 两两不能指向同一路径或互相嵌套，规则只有一条（`proto.ContainerPathsOverlap`）。模板自己的路径（主模型挂载点、组件 `mount_path`、资产 `unpack_to`、dir 的 `mount_path`）在导入时互查，冲突报 `CATALOG_MOUNT_PATH_CONFLICT`（参数带两边的字段与路径；多个资产可以展开到同一目录）；连同部署自己的挂载与平台的挂载，在部署评估、创建与每次启动时再查一遍，同一目标报 `MOUNT_TARGET_DUPLICATE`，嵌套报 `MOUNT_TARGET_NESTED`，落在 `/gpuworks` 上报 `MOUNT_TARGET_RESERVED`（部署按原样重启时保留创建时已有的挂载，除非它会盖住这次的 peers 文件）。
-- **agent 能力**：只有节点上的 agent 能提供的设施各有一个能力名；用到它的启动只放到宣告该能力的节点上，旧 agent 的节点以调度原因 `agent_capability_missing`（参数 `capability`、`node`）拒绝，部署等待升级或改选节点，而不是起一个缺了模板声明的容器。声明 `dirs` 需要 `mount.managed_dirs`；在启动字段里引用 `${GPUWORKS_PEERS_FILE}` 需要 `launch.peers_file`，没有引用它的多机启动在旧 agent 上照常启动、只是没有 peers 文件与对应的环境变量。
+- **agent 能力**：只有节点上的 agent 能提供的设施各有一个能力名；用到它的启动只放到宣告该能力的节点上，旧 agent 的节点以调度原因 `agent_capability_missing`（参数 `capability`、`node`）拒绝，部署等待升级或改选节点，而不是起一个缺了模板声明的容器。声明 `dirs` 需要 `mount.managed_dirs`；在启动字段里引用 `${GPUWORKS_PEERS_FILE}` 需要 `launch.peers_file`，没有引用它的多机启动在旧 agent 上照常启动、只是没有 peers 文件与对应的环境变量。带容器 CPU 或内存上限的启动需要 `launch.resource_limits`：docker、nerdctl 与 Kubernetes 运行时能执行上限，docker 与 nerdctl 还要 cgroup 有内存上限与 CPU 配额（rootless 运行时需委派 cpu 与 memory 控制器）。当前版本的 agent 不能执行时不宣告这项能力，而是在 hello 的 `resource_limits_unavailable` 里给出原因码：`RESOURCE_LIMITS_RUNTIME_UNSUPPORTED`（运行时本身没有容器上限，如 runveil、宿主机进程）或 `RESOURCE_LIMITS_CGROUP_UNAVAILABLE`（缺少 cgroup 控制器，或探测没有应答）；能力与原因只在连接时上报，运行时状态变化要等 agent 重连才更新。agent 自己也会在拉取镜像之前拒绝它执行不了的上限，以同一个原因码启动失败，绝不去掉上限照常启动。
 
 ## entrypoint：入口覆盖的唯一声明处
 
@@ -594,7 +597,7 @@ api:
     - {name: seconds, kind: number}
     - {name: size, kind: select, options: [640x360, 1280x720]}
     - {name: input_reference, kind: image, encoding: data_url}
-    example_input:                # 可选：文本主输入（prompt / input / query）的可用示例值
+    example_input:                # 可选：主输入的可用示例值（prompt / input / query；chat 为 message；decide 为 state / questions）
       prompt: "A sunrise over mountains"
 ```
 
@@ -607,11 +610,13 @@ api:
 `openai.video.generate` 在 `/v1/videos` 上必须 `async`、在 `/v1/videos/sync`
 上必须 `sync`；`openai.audio.speech` 除 `/v1/audio/speech` 外还可声明 `/v1/audio/generate`
 （vllm-omni 给 Stable Audio 这类文生音频模型的路由，请求与响应形状相同，它们的
-`/v1/audio/speech` 不认片段时长）。`inputs` 的 `name` 不得用保留字 `model`。
+`/v1/audio/speech` 不认片段时长）。`inputs` 的 `name` 不得用保留字 `model` 或本操作的主输入名。`kind` 取 `text`、`number`、`select`、`json`、`audio`、`image`、`file`；媒体类（`audio` / `image` / `file`）必须指定 `encoding`（`data_url` 或 `multipart`），还可选填 `max_bytes`（单文件字节上限）与 `formats`（`[{mime, extensions[]}]`，限制浏览器选择器并将空/别名 MIME 归一到声明的规范 `mime`）。`audio`、`image`、`file`、`select` 可设 `multiple: true` 表示数组字段，并可选配 `max_items`（正整数条数上限）；多值 `select` 还可用 `defaults_by_count`（按条目数 `1..N` 给出每项默认值的二维数组，与 `default` 互斥，如单段默认 `[input]`、双段默认 `[reference, comparison]`）。
 
 `example_input` 给需要特定格式的模型（如 `pfnet/plamo-2-translate` 的标签提示词）提供一个能直接跑通的值：
-模板页「调用方法」的 curl / Python 示例和试验场的初始输入用它代替通用示例，按原样保留（多行、结尾换行都不改）。
-它只影响示例和初始值，从不改写实际请求；键只能是该操作的文本主输入，值不能为空。示例同时带上 `request_defaults`。
+模板页「调用方法」的 curl / Python 示例和试验场各页面的初始输入用它代替通用示例，按原样保留（多行、结尾换行都不改）。
+它只影响示例和初始值，从不改写实际请求；键只能是该操作的文本主输入，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+
+`request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 
@@ -634,7 +639,7 @@ api:
 仅接受 `hf://org/repo@<40位十六进制提交>` 或 `ms://org/repo@<40位十六进制提交>`；不能填任意 URL、文件路径或可变分支。
 自动来源仍优先尝试推理服务分词接口和节点已有的词表；缺少节点词表时使用此声明，未声明才使用权重仓库。手动指定的来源不受影响。
 
-新部署将声明保存到快照，已有快照的声明优先。已偏离模板的部署不会自动采用模板声明，包括快照中的声明。旧快照缺少声明时，只有当前模板的模型、档位及来源、引擎、镜像，以及实际权重的提供方、仓库、版本和子目录全部匹配，才采用当前模板补充的声明。旧客户端未传来源且引用为空的托管评测也会采用同一声明；不会按模型名称或 README 猜测 Tokenizer 仓库。
+新部署将声明保存到快照，已有快照的声明优先。Tokenizer 跟随权重：只要部署实际挂载的权重仍是创建时所选档位声明的提供方、仓库、版本和子目录，即使之后改过启动参数、镜像等配置（部署已偏离模板），也采用该声明。旧快照缺少声明时，同样只在当前模板的模型、档位及来源，以及实际权重的提供方、仓库、版本和子目录全部匹配时，才采用当前模板补充的声明。旧客户端未传来源且引用为空的托管评测也会采用同一声明；不会按模型名称或 README 猜测 Tokenizer 仓库。
 
 ### api.metrics：引擎指标映射
 

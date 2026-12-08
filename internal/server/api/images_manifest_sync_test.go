@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/manifest"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const upstreamManifest = `{"schema_version":3,"catalog_version":"2026-10-09.abcdef12","series":[{"name":"vLLM · CUDA","engine":"vllm","purpose":"inference","framework":"cuda","versions":[` +
@@ -32,7 +33,7 @@ type imageManifestRun struct {
 
 func newImageManifestRun(t *testing.T) *imageManifestRun {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestImageDTOWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.store.DB().Create(&store.Deployment{Name: "pinned", State: "running", Image: image.ImageRef}).Error; err != nil {
+	if err := run.store.DB().Create(&store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: "pinned", State: "running", Image: image.ImageRef}).Error; err != nil {
 		t.Fatal(err)
 	}
 	withDigest, err := run.store.RegisterNode("node-a", store.HashToken("a"), "a")
@@ -379,12 +380,21 @@ func TestChannelUsesSelectionAwareCatalogForStatusAndSync(t *testing.T) {
 }
 
 func TestUploadLegacyProjectionLeavesActiveCatalogUntouched(t *testing.T) {
+	for name, project := range map[string]func([]byte) ([]byte, error){"schema 3": manifest.LegacyCatalog, "schema 4": manifest.SelectionCatalog} {
+		t.Run(name, func(t *testing.T) { uploadLegacyProjection(t, project) })
+	}
+}
+
+// A projection for older servers leaves out what they cannot read: applied
+// here it would drop the selection policy or the KV offload declarations
+// (ADR 0098), so it is refused and the upload is pointed at the full one.
+func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) {
 	run := newImageManifestRun(t)
 	if err := run.store.RecordImageCatalogImport("before", false); err != nil {
 		t.Fatal(err)
 	}
 	before := run.versionCount()
-	body, err := manifest.LegacyCatalog(imagecatalog.SeedJSON())
+	body, err := project(imagecatalog.SeedJSON())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +406,7 @@ func TestUploadLegacyProjectionLeavesActiveCatalogUntouched(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v4.path" {
+	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v5.path" {
 		t.Fatalf("rejection %d: %s", rec.Code, rec.Body.String())
 	}
 	state, err := run.store.OfficialCatalogState()

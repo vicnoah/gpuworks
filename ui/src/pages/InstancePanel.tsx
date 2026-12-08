@@ -35,26 +35,16 @@ import type { DistRank } from "./instanceGroups";
 import { shortImageID } from "./instanceImage";
 import { storageTypeLabel } from "../storageDisplay";
 
-function phaseLabel(phase: string | undefined, t: TFunction): string {
-  switch (phase) {
-    case "image_verify":
-    case "image_pull":
-    case "image_pull_retry":
-    case "image_extract":
-    case "container_unpack":
-    case "container_prepare":
-    case "container_gpu_setup":
-    case "container_exec_setup":
-    case "container_fixup":
-    case "container_start":
-    case "container_launch":
-    case "health_check":
-    case "optimizing":
-      return t(`instance.phase.${phase}`);
-    default: return phase || t("instance.phase.default");
-  }
-}
+// knownPhases are the instance phases with a label of their own.
+const knownPhases = new Set(["image_verify", "image_pull", "image_pull_retry", "image_extract", "container_unpack", "container_prepare",
+  "container_gpu_setup", "container_exec_setup", "container_fixup", "container_start", "container_launch", "health_check", "optimizing", "headless_up"]);
 
+// phaseLabel names a phase in the reader's language. A code this console
+// does not know (a newer agent's) is not shown raw: it reads as the generic
+// label.
+function phaseLabel(phase: string | undefined, t: TFunction): string {
+  return phase && knownPhases.has(phase) ? t(`instance.phase.${phase}`) : t("instance.phase.default");
+}
 
 type ReadyModel = { name: string; node?: string };
 
@@ -64,7 +54,11 @@ export default function InstancePanel({ inst, readyModel, sleepable, params, ran
   const { t } = useTranslation("deployments");
   const { t: tCommon } = useTranslation(["common", "ai"]);
   const ChevronDown = useIcon("chevron-down");
-  const messageText = (inst.runtime_failure ? runtimeFailureText(tCommon, inst.runtime_failure) : inst.message)?.trim();
+  // A report with no message of its own says what it is by its phase: a
+  // multi-node follower's running report is "headless_up". A phase this
+  // console does not know reads as the instance's state.
+  const reportedPhase = inst.phase && knownPhases.has(inst.phase) ? phaseLabel(inst.phase, t) : inst.phase ? stateLabel(inst.state, tCommon).text : "";
+  const messageText = (inst.runtime_failure ? runtimeFailureText(tCommon, inst.runtime_failure) : inst.message?.trim() || reportedPhase)?.trim();
   const diagnosis = inst.state === "failed" && (
     <AIAssistant task="instance.diagnose"
       subject={{ kind: "instance", uuid: inst.uuid, label: inst.uuid.slice(0, 8) }}
@@ -128,6 +122,7 @@ export default function InstancePanel({ inst, readyModel, sleepable, params, ran
                   <Space size={4} wrap>
                     <Badge status={s.status} text={s.text} />
                     {previousAttempt && <span>{t("instance.previousAttempt")}</span>}
+                    {inst.launch_config_outdated && <Tag color="orange">{t("instance.outdatedConfig")}</Tag>}
                     {inst.role && (
                       <Tag color="geekblue">
                         {t(`detail.pd.roleLabel.${inst.role}`, { defaultValue: inst.role })}

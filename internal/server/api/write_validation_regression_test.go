@@ -104,7 +104,7 @@ func TestCloneDeploymentBoundsDerivedServedName(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := urlModelStore(t, "clone_served_"+t.Name())
-			original, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "original", ServedName: tc.served}, nil)
+			original, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "original", ServedName: tc.served}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +112,7 @@ func TestCloneDeploymentBoundsDerivedServedName(t *testing.T) {
 			rctx.URLParams.Add("id", strconv.FormatUint(uint64(original.ID), 10))
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.override)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
 			rec := httptest.NewRecorder()
-			(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, req)
+			(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, asDeploymentCaller(req))
 			if rec.Code != tc.status {
 				t.Fatalf("clone status=%d want=%d body=%s", rec.Code, tc.status, rec.Body.String())
 			}
@@ -170,7 +170,7 @@ func TestCreateDeploymentBoundsFallbackServedNameBeforeAcquisition(t *testing.T)
 			body, _ := json.Marshal(map[string]any{"name": "valid-deployment", "model_id": model.ID, "node_uuid": node.UUID,
 				"engine": "vllm", "image": "vllm/vllm-openai:latest", "served_name": tc.served, "model_source": map[string]any{"storage_id": storage.ID}})
 			rec := httptest.NewRecorder()
-			h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(body))))
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(body)))))
 			if rec.Code != tc.status {
 				t.Fatalf("create status=%d want=%d response bytes=%d; acquisition syncs=%d", rec.Code, tc.status, rec.Body.Len(), syncs)
 			}

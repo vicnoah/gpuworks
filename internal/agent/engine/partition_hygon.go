@@ -243,7 +243,8 @@ func (h hygonPartitionInjector) apply(e *Engine, ctx context.Context, ws *agentr
 	if info, err := os.Stat(lockPath); err != nil || !info.Mode().IsRegular() {
 		return false, "Hygon virtual-device lock unavailable: " + lockPath
 	}
-	e.seedImageLibraryPath(ctx, ws)
+	// Hygon can use its configured driver paths when image defaults are unavailable.
+	_ = e.seedImageLoaderEnv(ctx, ws, accelerator.EnvLDLibraryPath)
 	snapshot := filepath.Join(instanceDir, filepath.Base(hostConfig))
 	var mounts []agentruntime.Mount
 	if e.driver.Name() == "udocker" {

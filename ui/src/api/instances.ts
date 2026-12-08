@@ -125,6 +125,9 @@ export interface Instance {
   replica?: { role?: string; index: number };
   // A retained failed attempt superseded by a later failure or a filled replica.
   previous_attempt?: boolean;
+  // launch_config_outdated: the instance still runs the configuration from
+  // before the deployment's last launch change, until it is replaced.
+  launch_config_outdated?: boolean;
   can_sleep_alone?: boolean;
   can_wake_alone?: boolean;
   // A rank of a multi-node replica: rank 0 leads and serves, the rest are
@@ -278,6 +281,8 @@ export interface InstanceLaunchFacts {
 export interface InstanceEvent {
   /** Pagination cursor: pass the last entry's id back as `before`. */
   id: number;
+  /** The instance the entry belongs to; absent on an entry for the deployment itself. */
+  instance_uuid?: string;
   kind: string;
   code?: string;
   params?: Record<string, unknown>;

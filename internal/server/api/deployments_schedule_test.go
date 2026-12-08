@@ -24,7 +24,7 @@ func newScheduleRig(t *testing.T) *scheduleRig {
 	t.Cleanup(func() { _ = rig.st.Close() })
 	create := func(dep *store.Deployment) *store.Deployment {
 		dep.State = store.DeployActive
-		created, err := rig.st.CreateDeployment(dep)
+		created, err := createDeployment(rig.st, dep)
 		if err != nil {
 			t.Fatal(err)
 		}

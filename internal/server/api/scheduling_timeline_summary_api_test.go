@@ -21,7 +21,7 @@ import (
 // deployment.
 func (r *timelineRig) seedSwaps() *store.Deployment {
 	other := r.res
-	b := store.Instance{UUID: "inst-b", DeploymentID: other.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0}
+	b := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-b", DeploymentID: other.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: r.t0}
 	if err := r.st.DB().Create(&b).Error; err != nil {
 		r.t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestTimelineQuickWindowsAreKeptBriefly(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Something lands on card 0 after the first read.
-	late := store.Instance{UUID: "inst-late", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Minute)}
+	late := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-late", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Minute)}
 	if err := r.st.DB().Create(&late).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestSchedulingTimelineRouteSharesQuickWindowReads(t *testing.T) {
 	r := newTimelineRig(t)
 	query := "?node=" + r.node.UUID + "&window=1h"
 	_, first := r.get(query)
-	late := store.Instance{UUID: "inst-late", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: time.Now().UTC().Add(-30 * time.Minute)}
+	late := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-late", DeploymentID: r.res.ID, NodeID: r.node.ID, State: "running", GPUIndexes: "[0]", CreatedAt: time.Now().UTC().Add(-30 * time.Minute)}
 	if err := r.st.DB().Create(&late).Error; err != nil {
 		t.Fatal(err)
 	}

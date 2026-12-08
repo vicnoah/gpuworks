@@ -136,10 +136,12 @@ func (a *App) flushRequestSinks() {
 // openRequestSinks registers ownership as each long-lived sink is opened, so
 // New's deferred Close also handles partial construction failures.
 func (a *App) openRequestSinks(readPrivateHosts func() []string) error {
-	a.telemetry = newTelemetryWithPrivateHosts(a.store, readPrivateHosts)
-	a.proxy.SetTraceSampler(a.telemetry.exporter.Sample)
 	var err error
-	a.ops, err = newOpsStats(a.cfg.DataDir, a.cfg.MetricsRetention, a.store, a.obs, a.log)
+	if a.telemetry, err = newTelemetryWithPrivateHosts(a.store, readPrivateHosts); err != nil {
+		return err
+	}
+	a.proxy.SetTraceSampler(a.telemetry.exporter.Sample)
+	a.ops, err = newOpsStats(a.cfg.DataDir, a.cfg.MetricsRetention, a.cfg.statisticsSince(), a.store, a.obs, a.log)
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,7 @@ func pdAutoUCXBody(modelID uint) string {
 
 func createAuto(h *apiHandlers, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	return rec
 }
 

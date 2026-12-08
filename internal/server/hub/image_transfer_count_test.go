@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A relay through the server records its progress only while the row is
@@ -18,7 +19,7 @@ func TestRelayedImageKeepsItsWholeCountWhenTheLoadReportComesFirst(t *testing.T)
 	previous := imageTransferConfirmWait
 	imageTransferConfirmWait = 50 * time.Millisecond
 	defer func() { imageTransferConfirmWait = previous }()
-	h := newRelayHub(t, "file:image_relay_count?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "image_relay_count"), "/image.tar")
 	const size, sampled = int64(8 << 20), int64(5 << 20)
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: h.image.ID, NodeID: h.node.ID, State: store.ImageStateSyncing, Source: "url-relay", TransferID: "relay"}); err != nil {
 		t.Fatal(err)

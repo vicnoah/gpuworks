@@ -161,7 +161,11 @@ func (r *evaluateState) loadEligible(requests func(*store.Node) map[int]planning
 	if r.eligibleLoaded {
 		return
 	}
-	r.resp.EligibleNodes, r.resp.PoolPartitionCapability, r.fleet = r.s.evaluateEligibleNodes(r.selection, r.pool, r.poolErr, IsAutomaticPlacement(r.req) && r.req.NNodes <= 1, requests)
+	// The floor of the image the draft runs, read once per evaluation; a
+	// catalog that cannot be read judges no driver here, and the node's own
+	// image check still refuses the platform's image below its floor.
+	floor, _ := planning.LoadImageDriverFloor(r.s.d.Store, r.resp.Image)
+	r.resp.EligibleNodes, r.resp.PoolPartitionCapability, r.fleet = r.s.evaluateEligibleNodes(r.selection, r.pool, r.poolErr, IsAutomaticPlacement(r.req) && r.req.NNodes <= 1, requests, floor)
 	r.eligibleLoaded = true
 }
 

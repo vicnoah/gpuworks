@@ -149,7 +149,7 @@ func TestAnAutomaticReplicaWaitsForItsOwnLeavingInstances(t *testing.T) {
 	}
 	deployment.insts = insts
 	slot := planning.UnitSlot{Unit: deployment.units[0]}
-	moved, err := f.c.autoPlaceUnit(t.Context(), deployment, f.model, slot)
+	moved, err := f.c.autoPlaceUnit(t.Context(), deployment, f.model, slot, nil)
 	if err != nil || moved {
 		t.Fatalf("moved=%v err=%v, want the unit kept while its own instance leaves", moved, err)
 	}

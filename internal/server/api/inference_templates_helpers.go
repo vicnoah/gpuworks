@@ -19,9 +19,13 @@ func sortedKeys(values map[string]struct{}) []string {
 	return result
 }
 
-func inferenceTemplateETag(models []store.InferenceModel, query string) string {
+// inferenceTemplateETag covers the page's master states as well as the
+// catalog: a model's files landing in place changes the answer while the
+// catalog stays the same.
+func inferenceTemplateETag(models []store.InferenceModel, query string, masterStates map[uint]string) string {
 	data, _ := json.Marshal(models)
-	digest := sha256.Sum256(append(data, query...))
+	states, _ := json.Marshal(masterStates)
+	digest := sha256.Sum256(append(append(data, query...), states...))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
 }
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
@@ -20,20 +22,65 @@ import (
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
+// healthCountWait bounds the node count /healthz reads. The probe reports a
+// live process; a database that stalls must not keep it, or a drain that
+// waits on it, from finishing.
+var healthCountWait = time.Second
+
 func (a *apiHandlers) health(w http.ResponseWriter, r *http.Request) {
-	nodes, _ := a.d.Store.CountNodes()
-	sessions := 0
-	if a.d.SessionCount != nil {
-		sessions = a.d.SessionCount()
+	nodes, sessions, counted := a.healthCounts(r)
+	if !counted {
+		// No count is better than a false one: the answer is liveness alone,
+		// as a control-plane member whose business is closed gives it.
+		WriteLiveness(w)
+		return
 	}
-	writeJSON(w, http.StatusOK, dto.Health{
-		Status:   "ok",
-		Version:  version.Version,
-		Edition:  version.Edition,
-		Nodes:    nodes,
-		Sessions: sessions,
-	})
+	writeJSON(w, http.StatusOK, dto.Health{Liveness: Liveness(), Nodes: nodes, Sessions: sessions})
 }
+
+// managementHealth is the authenticated /api/v1/healthz: the public health
+// and, on a control-plane cluster member, the member's own answers, built
+// here from their values so the answer is the same however it is encoded.
+func (a *apiHandlers) managementHealth(w http.ResponseWriter, r *http.Request) {
+	if a.d.Health.MemberAnswers == nil {
+		a.health(w, r)
+		return
+	}
+	health := dto.MemberHealth{Liveness: Liveness(), MemberAnswers: a.d.Health.MemberAnswers(r.Context())}
+	if nodes, sessions, counted := a.healthCounts(r); counted {
+		health.Nodes, health.Sessions = &nodes, &sessions
+	}
+	// The answers change with the member's state; no cache may keep them.
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, health)
+}
+
+// healthCounts reads the node count, bounded by healthCountWait and the
+// request, and the agent connections; counted is false when the nodes could
+// not be counted.
+func (a *apiHandlers) healthCounts(r *http.Request) (nodes, sessions int, counted bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), healthCountWait)
+	defer cancel()
+	nodes, err := a.d.Store.CountNodesContext(ctx)
+	if err != nil {
+		return 0, 0, false
+	}
+	if a.d.Health.SessionCount != nil {
+		sessions = a.d.Health.SessionCount()
+	}
+	return nodes, sessions, true
+}
+
+// Liveness is what /healthz says of a live process whatever the state of its
+// business: status ok, and the build's version and edition.
+func Liveness() dto.Liveness {
+	return dto.Liveness{Status: "ok", Version: version.Version, Edition: version.Edition}
+}
+
+// WriteLiveness answers /healthz with Liveness alone, for a handler in front
+// of the router while the business service is closed (a control-plane
+// member's business gate).
+func WriteLiveness(w http.ResponseWriter) { writeJSON(w, http.StatusOK, Liveness()) }
 
 func (a *apiHandlers) createNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -197,7 +244,7 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := a.nodeView(n)
-	if claims, ok := a.claimsFromRequest(r); ok && claims.Role == "admin" {
+	if claims, ok := a.claimsFromRequest(r); ok && claims.May(auth.ActionNodesAccess) {
 		view = a.nodeViewWithToken(n)
 	}
 	views := []dto.Node{view}
@@ -205,6 +252,7 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 	a.fillNodeGPUIsolation(views)
 	a.fillNodeUCXNetlinkHang(views)
 	a.fillNodeAgentServerURL(views)
+	a.fillNodeContainerResourceLimits(views)
 	writeJSON(w, http.StatusOK, views[0])
 }
 
@@ -220,7 +268,7 @@ const nodeDoctorTimeout = 2 * time.Minute
 func (a *apiHandlers) nodeDoctor(w http.ResponseWriter, r *http.Request) {
 	if a.d.NodeDoctor != nil {
 		claims, ok := a.claimsFromRequest(r)
-		out, err := a.d.NodeDoctor.Diagnose(r.Context(), chi.URLParam(r, "uuid"), ok && claims.Role == "admin")
+		out, err := a.d.NodeDoctor.Diagnose(r.Context(), chi.URLParam(r, "uuid"), ok && claims.May(auth.ActionNodesAccess))
 		if err != nil {
 			status := http.StatusConflict
 			if errors.Is(err, store.ErrNotFound) {

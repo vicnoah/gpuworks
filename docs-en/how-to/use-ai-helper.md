@@ -83,6 +83,7 @@ For connecting or offline nodes, or questions about connection failures, the ass
 After the answer completes, time to first text, total duration, call counts, and tokens show the cost of this analysis. The server's `ai answer` logs also record these values.
 One analysis allows at most 10 rounds and 30 tool calls. If evidence remains insufficient when the query limit is reached, do not treat the conclusion as verified.
 Each user can process up to 2 questions simultaneously. If `AI_ASK_BUSY` appears, wait for one to finish, then submit again.
+An analysis has no overall time limit: as long as the AI service keeps sending content (reasoning included), a slow analysis runs to the end, and you can click **Stop** at any time. When the AI service sends nothing for 5 minutes in a row, the answer is given up with `AI_UPSTREAM_STALLED`.
 
 ## Boundaries
 
@@ -105,6 +106,6 @@ Receiving an answer or passing platform checks does not mean the failure is fixe
 <!-- translation-source-sha256: 30a67958a117cd6da38c6de29b9eec4de7769dfbd619ee4132e46be83619980d # Use the AI Assistant -->
 <!-- translation-source-sha256: b4d260a961d79ab106a80b197ba463888fe78efef0bcf36132bb1f30988f67e2 ## Entry Points: Start With a Click, No Prompt Required -->
 <!-- translation-source-sha256: 44d601ee4ec3fc722c889a9a1a4601b7bb75971dd4272ebbe4fc4aa72af70570 ## Two Parts: Platform Checks and AI Analysis -->
-<!-- translation-source-sha256: 73df501e997f3c4cadc285232140acf50a8cb920539a48121ad65a7d970eae12 ## How AI Analysis Works -->
+<!-- translation-source-sha256: 072d4e8d096ef0ef815c052617f76b2e9527f17af8b3aa56236d18c2057bcb96 ## How AI Analysis Works -->
 <!-- translation-source-sha256: 001c5c4e6a39baec474fecaa569493244af534031bb875336212c0a9db0eba2e ## Boundaries -->
 <!-- translation-source-sha256: e8383f41a6a5aa3f79485bb79d9d9a5f0b34ccb5819c8e8e18fc531b875271ca ## Evaluate the Analysis -->

@@ -6,12 +6,13 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func modelEvictionStore(t *testing.T, suffix string) *store.Store {
 	t.Helper()
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name() + "_" + suffix)
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

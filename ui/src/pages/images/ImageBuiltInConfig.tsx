@@ -1,9 +1,8 @@
-import { Card, Space, Tag, Typography } from "antd";
+import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { Badge } from "../../components/ui/badge";
 import { useTranslation } from "react-i18next";
 import type { ImageCatalogEntry, ImageInspection } from "../../api";
 import { HelpTip } from "../../ui-kit/HelpTip";
-
-const { Text } = Typography;
 
 type Props = {
   version: ImageCatalogEntry;
@@ -17,38 +16,39 @@ export default function ImageBuiltInConfig({ version, inspection, nodeName }: Pr
   const { t } = useTranslation("images");
   const inspected = inspection?.result;
   return (
-    <Card size="small" title={t("detail.builtInTitle")}>
-      <Space direction="vertical" size={4} style={{ width: "100%" }}>
+    <Card className="mt-3">
+      <CardHeader><CardTitle className="text-body font-semibold">{t("detail.builtInTitle")}</CardTitle></CardHeader>
+      <CardContent className="grid min-w-0 gap-1.5 text-body [overflow-wrap:anywhere]">
         {version.driver_requirement && (
-          <Text>{t("detail.driverRequirement", { value: version.driver_requirement })}</Text>
+          <p>{t("detail.driverRequirement", { value: version.driver_requirement })}</p>
         )}
         {inspection && inspected ? (
           <>
-            <Text type="secondary">{t("detail.builtInFrom", { node: nodeName(inspection.nodeUUID) })}</Text>
-            <Text>
-              ENTRYPOINT: <Text code>{inspected.entrypoint?.length ? JSON.stringify(inspected.entrypoint) : t("detail.builtInNone")}</Text>
-            </Text>
-            <Text>
-              CMD: <Text code>{inspected.cmd?.length ? JSON.stringify(inspected.cmd) : t("detail.builtInNone")}</Text>
-            </Text>
+            <p className="text-fg-muted">{t("detail.builtInFrom", { node: nodeName(inspection.nodeUUID) })}</p>
+            <p>
+              ENTRYPOINT: <code>{inspected.entrypoint?.length ? JSON.stringify(inspected.entrypoint) : t("detail.builtInNone")}</code>
+            </p>
+            <p>
+              CMD: <code>{inspected.cmd?.length ? JSON.stringify(inspected.cmd) : t("detail.builtInNone")}</code>
+            </p>
             {Object.keys(inspected.env || {}).length > 0 && (
-              <Text>
+              <p>
                 ENV:{" "}
                 {Object.entries(inspected.env || {}).map(([key, value]) => (
-                  <Tag key={key} style={{ wordBreak: "break-all" }}>{key}={value}</Tag>
+                  <Badge key={key} size="sm" status="neutral" className="h-auto whitespace-normal">{key}={value}</Badge>
                 ))}
-              </Text>
+              </p>
             )}
             {(inspected.volumes?.length || 0) > 0 && (
-              <Text>
-                VOLUME: <Text code>{(inspected.volumes || []).join(" ")}</Text>
-              </Text>
+              <p>
+                VOLUME: <code>{(inspected.volumes || []).join(" ")}</code>
+              </p>
             )}
           </>
         ) : (
-          <Text type="secondary">{t("detail.builtInHint")} <HelpTip content={t("detail.builtInHelp")} /></Text>
+          <p className="text-fg-muted">{t("detail.builtInHint")} <HelpTip content={t("detail.builtInHelp")} /></p>
         )}
-      </Space>
+      </CardContent>
     </Card>
   );
 }

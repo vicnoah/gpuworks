@@ -36,6 +36,8 @@ func (vLLMEngine) SplitCommand(launch ResolvedLaunch) ([]string, []string) {
 	return launch.Entrypoint, launch.Argv
 }
 
+func (vLLMEngine) usesDeviceMemoryStartupBudget() bool { return true }
+
 func (vLLMEngine) Profile() Profile {
 	dict := vLLMParamDict()
 	return Profile{
@@ -302,6 +304,7 @@ func BuildVLLM(p Params) ResolvedLaunch {
 		env[key] = value
 	}
 
+	vllmImageHMAOff(b, p, templateArgs)
 	argv := append(append(b.args(), templateArgs...), p.ExtraArgs...)
 
 	return ResolvedLaunch{

@@ -1,7 +1,7 @@
 {
   "page": {
     "title": "批处理任务",
-    "description": "以批处理优先级离线运行大批量请求：上传 JSONL 文件，跟踪进度并下载结果",
+    "description": "上传 JSONL 文件，跟踪批处理进度并下载结果",
     "loadFailed": "无法加载批处理任务",
     "detailLoadFailed": "无法加载该批处理任务"
   },
@@ -221,6 +221,20 @@
       "poll": "3. 查询进度与状态",
       "download": "4. 下载结果文件",
       "sdk": "或用 OpenAI Python SDK"
-    }
+    },
+    "action": "API 调用",
+    "drawerTitle": "通过 API 调用",
+    "summary": "兼容 OpenAI Batch API，使用 API 令牌调用。",
+    "tokenLink": "API 令牌",
+    "examples": "调用示例",
+    "copy": "复制{{step}}示例"
+  },
+  "list": {
+    "loading": "正在加载任务",
+    "updating": "正在更新",
+    "loadFailed": "无法加载批处理任务",
+    "loadFailedDescription": "暂时无法获取任务列表，请重新加载。",
+    "retry": "重新加载",
+    "updateFailed": "更新失败，当前显示上次加载的数据"
   }
 }

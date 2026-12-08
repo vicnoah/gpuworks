@@ -8,13 +8,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A node-side transfer only moves while the agent reports. When those reports
 // stop — agent restarted, network gone, runtime hung — the row has to become
 // retryable instead of staying "in progress" with a frozen progress bar.
 func TestWatchDirectImageTransferAbandonsASilentTransfer(t *testing.T) {
-	st, err := store.Open("file:hub_direct_watch_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_direct_watch_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestWatchDirectImageTransferAbandonsASilentTransfer(t *testing.T) {
 // A transfer that keeps reporting is left alone: the watchdog must never fail
 // a download that is simply slow.
 func TestWatchDirectImageTransferLeavesAReportingTransferAlone(t *testing.T) {
-	st, err := store.Open("file:hub_direct_watch_live_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_direct_watch_live_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestWatchDirectImageTransferLeavesAReportingTransferAlone(t *testing.T) {
 // not call that dead; a retry is still allowed, because a pull that has been
 // quiet that long is not something to keep other work waiting for.
 func TestWatchDirectImageTransferLeavesAQuietRegistryPull(t *testing.T) {
-	st, err := store.Open("file:hub_direct_watch_pull_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_direct_watch_pull_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestWatchDirectImageTransferLeavesAQuietRegistryPull(t *testing.T) {
 // frozenDownloadRow is a node download of a known size, part of the way in.
 func frozenDownloadRow(t *testing.T, name string, transferred int64) (*store.Store, *store.ImageNode) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

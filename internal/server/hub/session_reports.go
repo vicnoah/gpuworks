@@ -56,9 +56,10 @@ func (s *Session) fenceReports() {
 }
 
 // submitReport queues job on the session's ordered worker. Only the read loop
-// submits, so jobs run in receipt order. A job offered after the session closed
-// may be dropped; applyCurrent would refuse it anyway. ctrlLoop drains before
-// it marks the session closed, so a normal disconnect drops nothing.
+// submits, so jobs run in receipt order. A job offered after the session ended
+// may be dropped; applyCurrent would refuse it anyway. ctrlLoop ends the
+// session only once it stops reading, and drains what it queued before, so a
+// normal disconnect drops nothing.
 func (s *Session) submitReport(job func()) { s.pushReport(&reportJob{run: job}) }
 
 func (s *Session) pushReport(job *reportJob) {
@@ -178,7 +179,7 @@ func (s *Session) handleBenchmarkStatus(raw json.RawMessage) {
 // and metrics sinks and retires a finished run from the agent's desired state.
 func (s *Session) benchmarkStatusApplied(st proto.BenchmarkStatus) {
 	if (len(st.DetailChunk) > 0 || st.DetailFinal) && s.hub.onBenchmarkDetail != nil {
-		s.hub.onBenchmarkDetail(s.NodeUUID, st)
+		s.hub.onBenchmarkDetail.Handle(s.NodeUUID, st)
 	}
 	if len(st.Sample) > 0 && s.hub.onMetrics != nil {
 		var sample metrics.ProcessSample
@@ -189,6 +190,9 @@ func (s *Session) benchmarkStatusApplied(st proto.BenchmarkStatus) {
 		}
 	}
 	if st.State == "done" || st.State == "failed" || st.State == "canceled" {
+		if s.hub.onBenchmarkDetail != nil {
+			s.hub.onBenchmarkDetail.RunEnded(s.NodeUUID, st.ID)
+		}
 		_ = s.PushUpdate(proto.StateUpdate{RemovedBenchmarks: []uint{st.ID}})
 	}
 }

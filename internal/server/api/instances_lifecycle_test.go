@@ -32,11 +32,11 @@ func replicaFixture(t *testing.T) (*apiHandlers, *store.Store, *store.Deployment
 	h, st, _ := createPDForOps(t)
 	nodeA, _ := st.NodeByUUID("pd-a")
 	nodeB, _ := st.NodeByUUID("pd-b")
-	plain, err := st.CreateDeployment(&store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: nodeA.ID, Replicas: 2})
+	plain, err := createDeployment(st, &store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: nodeA.ID, Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	multi, err := st.CreateDeployment(&store.Deployment{Name: "multi", ServedName: "multi", State: "active", NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), NNodes: 2, Replicas: 1, Placement: `{"tp":2,"pp":1}`})
+	multi, err := createDeployment(st, &store.Deployment{Name: "multi", ServedName: "multi", State: "active", NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), NNodes: 2, Replicas: 1, Placement: `{"tp":2,"pp":1}`})
 	if err != nil {
 		t.Fatal(err)
 	}

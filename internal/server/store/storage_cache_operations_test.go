@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestCacheOperationGenerationClearOwnershipAndRecovery(t *testing.T) {
@@ -59,7 +60,7 @@ func TestCacheOperationGenerationClearOwnershipAndRecovery(t *testing.T) {
 }
 
 func TestCacheOperationMigrationTransactionalAndIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

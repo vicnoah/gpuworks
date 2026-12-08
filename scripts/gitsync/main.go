@@ -10,9 +10,12 @@
 // as a long-lived service (scripts/gitsync/gitsync.service). Configuration
 // comes from the environment:
 //
-//	GITSYNC_GITLAB_URL           https clone URL, no credentials in it
-//	GITSYNC_GITLAB_USER          default oauth2 (a project or personal access token)
-//	GITSYNC_GITLAB_TOKEN
+//	GITSYNC_GITLAB_URL           clone URL: ssh://git@host:port/group/repo.git, or
+//	                             http(s) with no credentials in it
+//	GITSYNC_GITLAB_SSH_KEY       for an ssh:// URL: the private key file
+//	GITSYNC_GITLAB_KNOWN_HOSTS   for an ssh:// URL: the server's host keys (ssh-keyscan)
+//	GITSYNC_GITLAB_USER          for http(s): default oauth2 (a project or personal access token)
+//	GITSYNC_GITLAB_TOKEN         for http(s)
 //	GITSYNC_GITHUB_URL           https://github.com/<owner>/<repo>.git
 //	GITSYNC_GITHUB_APP_ID        with GITSYNC_GITHUB_APP_KEY_FILE: push as a GitHub App
 //	GITSYNC_GITHUB_APP_KEY_FILE  the App's PEM private key
@@ -81,12 +84,18 @@ func newSyncer(cache string, patterns []string, dryRun bool, logf func(string, .
 		return nil, errors.New("set GITSYNC_GITLAB_URL and GITSYNC_GITHUB_URL")
 	}
 	for _, raw := range []string{gitlabURL, githubURL} {
-		if u, err := url.Parse(raw); err != nil || u.User != nil {
-			return nil, fmt.Errorf("%q: give the URL without credentials; tokens come from the environment", redact(raw))
+		if err := checkRemoteURL(raw); err != nil {
+			return nil, err
 		}
 	}
 	gitlab := remote{Name: "gitlab", URL: gitlabURL}
-	if token := os.Getenv("GITSYNC_GITLAB_TOKEN"); token != "" {
+	if isSSHURL(gitlabURL) {
+		command, err := sshCommand(os.Getenv("GITSYNC_GITLAB_SSH_KEY"), os.Getenv("GITSYNC_GITLAB_KNOWN_HOSTS"))
+		if err != nil {
+			return nil, fmt.Errorf("gitlab: %w", err)
+		}
+		gitlab.SSHCommand = command
+	} else if token := os.Getenv("GITSYNC_GITLAB_TOKEN"); token != "" {
 		user := os.Getenv("GITSYNC_GITLAB_USER")
 		if user == "" {
 			user = "oauth2"

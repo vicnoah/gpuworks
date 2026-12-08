@@ -44,7 +44,7 @@ func TestInstanceStatusDoesNotHoldReadLoopOrHubLockAcrossStoreWrite(t *testing.T
 	if err := st.DB().Create(&node).Error; err != nil {
 		t.Fatal(err)
 	}
-	inst, err := st.CreateInstance(&store.Instance{UUID: "report-inst", NodeID: node.ID, State: proto.InstStarting})
+	inst, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "report-inst", NodeID: node.ID, State: proto.InstStarting})
 	if err != nil {
 		t.Fatal(err)
 	}

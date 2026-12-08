@@ -42,19 +42,12 @@ func (s *Store) NodeUUIDsOfInstances(uuids []string) ([]string, error) {
 		return nil, nil
 	}
 	var out []string
-	err := s.reader().Table("instances").Distinct("nodes.uuid").
+	err := acrossTenants(s.reader()).db.Table("instances").Distinct("nodes.uuid").
 		Joins("JOIN nodes ON nodes.id = instances.node_id").
 		Where("instances.uuid IN ?", uuids).Pluck("nodes.uuid", &out).Error
 	sort.Strings(out)
 	return out, err
 }
-
-// eventNodeRefsQuery is EventNodeRefs' one read: the nodes by UUID, then
-// the instances' nodes.
-const eventNodeRefsQuery = `SELECT '' AS instance, uuid, name, hostname FROM nodes WHERE uuid IN (?)
-UNION ALL
-SELECT instances.uuid AS instance, nodes.uuid, nodes.name, nodes.hostname
-FROM instances JOIN nodes ON nodes.id = instances.node_id WHERE instances.uuid IN (?)`
 
 // EventNodeRefs resolves the nodes a page of scheduling history names, in one
 // query whatever the page holds: the nodes of nodeUUIDs by UUID, and the
@@ -79,7 +72,9 @@ func (s *Store) EventNodeRefs(nodeUUIDs, instanceUUIDs []string) (byUUID, byInst
 		Name     string
 		Hostname string
 	}
-	err = s.reader().Raw(eventNodeRefsQuery, none(nodeUUIDs), none(instanceUUIDs)).Scan(&rows).Error
+	// The nodes by UUID, then the instances' nodes: the fleet's history
+	// names instances of every tenant (ADR 0099 decision 6).
+	err = acrossTenants(s.reader()).db.Raw(eventNodeRefsQuery, none(nodeUUIDs), none(instanceUUIDs)).Scan(&rows).Error
 	if err != nil {
 		return nil, nil, err
 	}

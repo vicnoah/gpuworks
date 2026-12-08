@@ -31,7 +31,7 @@ func TestStorageDeleteModelReferenceWithoutInstances(t *testing.T) {
 			used := f.model("used-second", f.target)
 			var users []uint
 			for _, name := range []string{"first-service", "second-service"} {
-				dep, err := f.st.CreateDeployment(&store.Deployment{
+				dep, err := createDeployment(f.st, &store.Deployment{
 					Name: name, ServedName: name, ModelID: used.ID, State: state, SaveToStorageID: f.target.ID,
 				})
 				if err != nil {
@@ -87,7 +87,7 @@ func TestStorageDeleteModelReferenceWithOtherSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := f.st.CreateDeployment(&store.Deployment{
+			dep, err := createDeployment(f.st, &store.Deployment{
 				Name: "no-instance", ServedName: "no-instance", ModelID: m.ID, State: store.DeployActive,
 			})
 			if err != nil {
@@ -150,11 +150,11 @@ func TestStorageDeleteOtherCopyDoesNotOverrideExplicitReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "reader", ServedName: "reader", ModelID: m.ID})
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "reader", ServedName: "reader", ModelID: m.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.CreateInstances([]*store.Instance{{UUID: "stopped-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}},
+	if err := f.st.CreateInstances(context.Background(), []*store.Instance{{UUID: "stopped-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}},
 		[][]store.InstanceModelFile{{{ModelID: m.ID, ModelFileID: file.ID, HostPath: filepath.Join(f.target.Path, file.Path)}}}); err != nil {
 		t.Fatal(err)
 	}

@@ -6,11 +6,13 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceSpecImageSourcesMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +85,7 @@ func TestInferenceSpecImageSourcesMigration(t *testing.T) {
 // A database that predates the catalog tables is not this migration's business:
 // the table does not exist yet, and the full schema creates the column with it.
 func TestInferenceSpecImageSourcesMigrationSkipsMissingTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:spec-image-sources-no-table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "spec-image-sources-no-table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

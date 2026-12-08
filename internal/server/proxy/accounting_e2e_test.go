@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // End-to-end proxy request accounting tests, driven through the HTTP
@@ -43,7 +44,7 @@ func newAccountingProxyFor(t *testing.T, upstream http.Handler, shape *store.Dep
 	t.Helper()
 	upstreamServer := httptest.NewServer(upstream)
 	t.Cleanup(upstreamServer.Close)
-	st, err := store.Open("file:proxy_acct_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func newAccountingProxyFor(t *testing.T, upstream http.Handler, shape *store.Dep
 		t.Fatal(err)
 	}
 	shape.ModelID, shape.NodeID, shape.ServedName, shape.State = model.ID, node.ID, "omni", "active"
-	dep, err := st.CreateDeployment(shape)
+	dep, err := createDeployment(st, shape)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestProxyAccountingUnknownModelCountedUnderDeploymentZero(t *testing.T) {
 }
 
 func TestProxyAccountingAsleepInstanceCountedAsAsleep503(t *testing.T) {
-	st, err := store.Open("file:proxy_acct_asleep?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_asleep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestProxyAccountingAsleepInstanceCountedAsAsleep503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "sleepy", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "sleepy", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +352,7 @@ func (dataLaneUnavailableHub) Online(string) bool       { return true }
 func (dataLaneUnavailableHub) Reconnecting(string) bool { return false }
 
 func TestProxyAccountingUpstreamConnectionErrorCountedAs5xx(t *testing.T) {
-	st, err := store.Open("file:proxy_acct_dialerr?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_dialerr"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +369,7 @@ func TestProxyAccountingUpstreamConnectionErrorCountedAs5xx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "dial", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "dial", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +414,7 @@ func TestProxyAccountingUpstreamConnectionErrorCountedAs5xx(t *testing.T) {
 // transport has no candidate to switch to; TestRetryTransportRetriesDataLaneUnavailableUsingFailoverPolicy
 // in retry_transport_test.go covers the multi-replica case where it does.
 func TestProxyDataLaneUnavailableReturns503WithRetryAfter(t *testing.T) {
-	st, err := store.Open("file:proxy_acct_datalane_unavailable?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_datalane_unavailable"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +431,7 @@ func TestProxyDataLaneUnavailableReturns503WithRetryAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "lane", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "lane", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +566,7 @@ func TestProxyAccountingRewriteModelFailureCountedForResolvedDeployment(t *testi
 // 5's second bypass: the Playground handler's contract check runs after
 // deployment resolution but before Dispatch.
 func TestProxyAccountingContractMismatchCountedForResolvedDeployment(t *testing.T) {
-	st, err := store.Open("file:proxy_acct_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestProxyAccountingContractMismatchCountedForResolvedDeployment(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -96,6 +96,7 @@ func main() {
 		ReasoningText:                        os.Getenv("FAKE_ENGINE_REASONING_TEXT"),
 		Logf:                                 logf,
 		Dialect:                              dialect,
+		ReverseEmbeddings:                    os.Getenv("FAKE_ENGINE_REVERSE_EMBEDDINGS") == "1",
 		MetricsObservationsPerScrape:         envInt("FAKE_ENGINE_METRICS_OBSERVATIONS_PER_SCRAPE", 1),
 		MetricsTTFTSeconds:                   envFloat("FAKE_ENGINE_METRICS_TTFT_SECONDS", 0.05),
 		MetricsTPOTSeconds:                   envFloat("FAKE_ENGINE_METRICS_TPOT_SECONDS", 0.02),

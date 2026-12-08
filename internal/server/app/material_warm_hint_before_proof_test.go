@@ -77,20 +77,20 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 	yielded := make(chan struct{}, 1)
 	workErr := make(chan error, 1)
 	var checks, repairs atomic.Int32
-	// Each per-file check takes a fresh durable transport grant, as the warm
-	// verification of a real member does.
-	freshGrant := func(ctx context.Context) error {
+	// The verified group then takes one fresh durable transport grant, as
+	// the group grant of a real member does (ADR 0115). That grant is this
+	// test's own call, not production code; the real number of group grants
+	// is proven by TestNativeMaterialReceiptsShareOneGrantPerGroup and the
+	// warm33 case of the native receipt hint test.
+	groupGrant := func(ctx context.Context) error {
 		_, _, err := st.GrantClusterTransportAdmissions(ctx, expected, f.senderKey)
 		return err
 	}
 	go func() {
 		defer close(workerDone)
-		workErr <- flushMaterialReceiptHintsWithYield(ctx, f.client, f.server.URL, f.memberID, items,
+		err := flushMaterialReceiptHintsWithYield(ctx, f.client, f.server.URL, f.memberID, items,
 			func(materialBatchItem) error {
 				checks.Add(1)
-				if err := freshGrant(ctx); err != nil {
-					return errors.New("fresh per-file grant denied")
-				}
 				return nil
 			},
 			func(materialBatchItem) error {
@@ -104,6 +104,10 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 				}
 				return (&App{memberState: memberState{materialEligibility: e}}).yieldWarmMaterialBatch(waitCtx)
 			})
+		if err == nil && groupGrant(ctx) != nil {
+			err = errors.New("fresh group grant denied")
+		}
+		workErr <- err
 	}()
 	t.Cleanup(func() { cancel(); releaseProof(); e.Stop(); <-proofDone; <-workerDone })
 	select {
@@ -123,14 +127,14 @@ func TestWarmHintYieldsBeforeGrantBearingHTTP(t *testing.T) {
 		t.Fatalf("real proof bytes/grant failed: %v", err)
 	}
 	if err := <-workErr; err != nil {
-		t.Fatalf("warm verified bytes/fresh checks failed: %v", err)
+		t.Fatalf("warm verified bytes/group grant failed: %v", err)
 	}
 	if checks.Load() != 2 || repairs.Load() != 0 {
-		t.Fatalf("fresh per-file checks%d repairs%d", checks.Load(), repairs.Load())
+		t.Fatalf("verified file checks%d repairs%d", checks.Load(), repairs.Load())
 	}
 	after, err := st.ClusterAdmissionForVerifiedKey(ctx, f.clusterID, f.senderKey)
-	if err != nil || after.MaterialGrantSequence != 5 {
-		t.Fatalf("durable seed+proof+hint+2 per-file grants: %d %v", after.MaterialGrantSequence, err)
+	if err != nil || after.MaterialGrantSequence != 4 {
+		t.Fatalf("durable seed+proof+hint+group grants: %d %v", after.MaterialGrantSequence, err)
 	}
 	expectedReads := map[string]int{items[0].Digest: 3, items[1].Digest: 3}
 	assertCandidateRemoteSetReads(t, f.takeRequests(), expectedReads)

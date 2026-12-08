@@ -5,8 +5,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 // serveMetrics answers /metrics on a loopback port with one in-flight gauge and
@@ -72,5 +75,44 @@ func TestScrapePortPrefersTheMetricsPort(t *testing.T) {
 		if got := tc.in.scrapePort(); got != tc.want {
 			t.Errorf("%+v scrapes %d, want %d", tc.in, got, tc.want)
 		}
+	}
+}
+
+// An endpoint that negotiates its format the way Strata 0.2's /metrics does
+// (JSON unless the Accept header names text/plain or openmetrics) answers the
+// Prometheus text a prometheus declaration parses, and the JSON a json one does.
+func TestInferSamplesAsksForTheDeclaredFormat(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accept := r.Header.Get("Accept")
+		if strings.Contains(accept, "text/plain") || strings.Contains(accept, "openmetrics") {
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+			_, _ = w.Write([]byte("# TYPE vllm:num_requests_running gauge\nvllm:num_requests_running{model_name=\"m\"} 3\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"live":{"state":"generating","running":5}}`))
+	})}
+	go srv.Serve(listener)
+	t.Cleanup(func() { _ = srv.Close() })
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	text := New("node-1", nil, func() []RunningInstance {
+		return []RunningInstance{{UUID: "inst-1", APIPort: port, Engine: "callable",
+			MetricMap: map[string]string{"vllm:num_requests_running": "gpuworks_infer_requests_running"}}}
+	}, nil, slog.Default())
+	if samples := text.inferSamples(context.Background(), 123); len(samples) != 1 || samples[0].Value != 3 {
+		t.Fatalf("prometheus declaration: samples=%+v", samples)
+	}
+
+	jsonDecl := New("node-1", nil, func() []RunningInstance {
+		return []RunningInstance{{UUID: "inst-2", APIPort: port, Engine: "callable",
+			Observation: &proto.InstanceObservation{MetricFormat: "json", MetricRules: []proto.MetricRule{{Source: "live.running", Series: "gpuworks_infer_requests_running"}}}}}
+	}, nil, slog.Default())
+	if samples := jsonDecl.inferSamples(context.Background(), 123); len(samples) != 1 || samples[0].Value != 5 {
+		t.Fatalf("json declaration: samples=%+v", samples)
 	}
 }

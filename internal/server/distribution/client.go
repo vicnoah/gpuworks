@@ -23,6 +23,11 @@ const (
 // another source had already won.
 var ErrNotAwaited = errors.New("not needed: another source answered first")
 
+// ErrNoChannel is what every read of a client with no channel fails with:
+// the edition publishes no online channel (Profile.Client), so there is no
+// source to ask.
+var ErrNoChannel = errors.New("this edition publishes no online update channel")
+
 // Client reads a channel from a set of sources. The zero value uses the
 // default sources, the built-in keys and a client with bounded connect and
 // header timeouts that honours the proxy environment.
@@ -36,6 +41,11 @@ type Client struct {
 	// the built-in ones. Sources an operator chose (--source, a mirror) leave
 	// it false.
 	Published bool
+	// NoChannel marks the client of an edition that publishes no online
+	// channel (Profile.Client): no source is asked, every read fails with
+	// ErrNoChannel, and Sources is never filled with DefaultSources. A
+	// mirror the operator names sets Sources and clears it.
+	NoChannel bool
 	Keys      Keys
 	HTTP      *http.Client
 	// IndexTimeout bounds one source's index request.
@@ -94,6 +104,9 @@ const (
 	// ReasonUnreachable: no source answered with an index or with "not
 	// found" — network, proxy, DNS, timeouts or server errors.
 	ReasonUnreachable = "unreachable"
+	// ReasonNoChannel: the edition publishes no online channel (ErrNoChannel),
+	// so no source was asked.
+	ReasonNoChannel = "no_channel"
 )
 
 // Reason says why no source served an index. One "not found" is enough for
@@ -262,7 +275,14 @@ func (c *Client) signedFrom(ctx context.Context, source, path, query string) ([]
 	return payload, keyID, nil
 }
 
+// HasChannel reports whether the client reads an online channel at all; see
+// NoChannel.
+func (c *Client) HasChannel() bool { return !c.NoChannel }
+
 func (c *Client) sources() ([]string, error) {
+	if c.NoChannel {
+		return nil, fmt.Errorf("%s edition: %w", NormalizeEdition(c.Edition), ErrNoChannel)
+	}
 	raw := c.Sources
 	if len(raw) == 0 {
 		raw = DefaultSources

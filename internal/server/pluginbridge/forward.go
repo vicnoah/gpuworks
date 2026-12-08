@@ -20,9 +20,11 @@ type Caller struct {
 	Kind     string
 	UserID   uint64
 	Username string
-	// Role is the user's core role; admin makes the principal a platform
-	// administrator.
+	// Role is the user's core role.
 	Role string
+	// PlatformAdmin is whether the user is a platform administrator, as
+	// the core's role ceiling says (ADR 0101 decision 3).
+	PlatformAdmin bool
 	// LocalAdmin is the effective break-glass flag; the principal carries
 	// it only for an administrator's session.
 	LocalAdmin bool
@@ -76,7 +78,7 @@ func principalFor(r *Route, c Caller) (*extapi.Principal, string) {
 	p := &extapi.Principal{Kind: c.Kind, RequestID: requestID(c.RequestID), RouteAction: r.Decl.Action, Route: r.Decl.Pattern}
 	if c.Kind != extapi.PrincipalPublic {
 		p.UserID, p.Username, p.Roles = c.UserID, c.Username, []string{c.Role}
-		p.PlatformAdmin = c.Role == "admin"
+		p.PlatformAdmin = c.PlatformAdmin
 		p.LocalAdmin = c.LocalAdmin && p.PlatformAdmin && c.Kind == extapi.PrincipalSession
 		if c.Kind == extapi.PrincipalToken {
 			p.APIKeyID = c.APIKeyID

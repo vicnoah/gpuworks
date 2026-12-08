@@ -9,12 +9,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A template holds the options to its engine. Without one the other engines'
 // images follow the target engine's and say which engine they select.
 func TestDeploymentImageOptionsMarkAnotherEnginesImages(t *testing.T) {
-	st, err := store.Open("file:deployment_image_options_engine_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_image_options_engine_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

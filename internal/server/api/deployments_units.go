@@ -107,7 +107,7 @@ func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
 	if nodes, err := a.d.Store.NodeUUIDsOfInstances(uuidsOf(attempts)); err == nil && len(nodes) > 0 {
 		params[store.EventParamNodeUUIDs] = nodes
 	}
-	a.operatorEvent(r, dep.ID, store.EventUnitRetried, params)
+	a.operatorEvent(r, dep, store.EventUnitRetried, params)
 	updated, err := a.d.Store.GetDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -121,18 +121,22 @@ func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
 type replicaAttempts struct {
 	count       int
 	lastFailure string
-	exhausted   bool
+	// lastRuntimeFailure is the newest attempt's coded reason, nil for a row
+	// without one.
+	lastRuntimeFailure *dto.ProductMessage
+	exhausted          bool
 }
 
 // spentAttempts reads a replica's failed attempts: how many there are, the
-// newest one's message, and whether the controller gave up on the replica
+// newest one's coded reason and message, and whether the controller gave up on the replica
 // (it has no instance and its newest attempt carries the give-up record).
 func spentAttempts(rows deployment.Rows, slot planning.UnitSlot, attempts []store.Instance) replicaAttempts {
 	if len(attempts) == 0 {
 		return replicaAttempts{}
 	}
 	newest := planning.NewestAttempt(attempts)
-	return replicaAttempts{count: len(attempts), lastFailure: newest.Message, exhausted: slot.Inst == nil && rows.RetryExhausted(newest.UUID)}
+	return replicaAttempts{count: len(attempts), lastFailure: newest.Message, lastRuntimeFailure: instanceRuntimeFailure(&newest),
+		exhausted: slot.Inst == nil && rows.RetryExhausted(newest.UUID)}
 }
 
 // ordinaryRetryExhausted finds the replica of an ordinary deployment that
@@ -143,7 +147,7 @@ func ordinaryRetryExhausted(rows deployment.Rows, view replicaView) *dto.Deploym
 	for _, slot := range view.Match.Slots {
 		spent := spentAttempts(rows, slot, view.Match.Failed[slot.Key])
 		if spent.exhausted {
-			return &dto.DeploymentRetryExhausted{Index: slot.Unit.Index, FailedAttempts: spent.count, LastFailure: spent.lastFailure}
+			return &dto.DeploymentRetryExhausted{Index: slot.Unit.Index, FailedAttempts: spent.count, LastFailure: spent.lastFailure, LastRuntimeFailure: spent.lastRuntimeFailure}
 		}
 	}
 	return nil

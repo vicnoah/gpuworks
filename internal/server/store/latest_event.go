@@ -14,7 +14,7 @@ func (s *Store) LatestDeploymentEvent(deploymentID uint, codes []string) (Instan
 		return InstanceEvent{}, false, nil
 	}
 	var ev InstanceEvent
-	err := s.reader().Where("deployment_id = ? AND code IN ?", deploymentID, codes).
+	err := acrossTenants(s.reader()).db.Where("deployment_id = ? AND code IN ?", deploymentID, codes).
 		Order("id DESC").First(&ev).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return InstanceEvent{}, false, nil
@@ -30,7 +30,7 @@ func (s *Store) DeploymentEventsByCode(deploymentID uint, codes []string, limit 
 		return nil, nil
 	}
 	var evs []InstanceEvent
-	err := s.reader().Where("deployment_id = ? AND code IN ?", deploymentID, codes).
+	err := acrossTenants(s.reader()).db.Where("deployment_id = ? AND code IN ?", deploymentID, codes).
 		Order("id DESC").Limit(limit).Find(&evs).Error
 	return evs, err
 }

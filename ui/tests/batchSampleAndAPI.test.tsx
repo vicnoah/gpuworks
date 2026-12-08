@@ -48,7 +48,7 @@ function mountPage() {
     <I18nextProvider i18n={i18n}><FeedbackHost />
       <ConfigProvider theme={{ token: { motion: false } }}>
         <MemoryRouter initialEntries={["/batches"]}>
-          <Routes><Route path="/batches" element={<BatchesPage />} /></Routes>
+          <Routes><Route path="/batches" element={<BatchesPage />} /><Route path="/apikeys" element={<h1>API token destination</h1>} /></Routes>
         </MemoryRouter>
       </ConfigProvider>
     </I18nextProvider>,
@@ -259,11 +259,31 @@ test("download the sample hands the browser a .jsonl file", async () => {
 
 test("the page says batches are an OpenAI-compatible API and shows the calls", async () => {
   const user = mountPage();
-  const header = await screen.findByRole("button", { name: new RegExp(b.api.title.replace(/[()/]/g, ".")) });
+  const header = await screen.findByRole("button", { name: b.api.action });
+  assert.ok(!screen.queryByText(b.api.steps.upload), "examples do not take up list space before help is requested");
   await user.click(header);
-  await waitFor(() => assert.ok(screen.getByText(b.api.steps.upload)));
-  const link = screen.getByRole("link", { name: b.api.keys }) as HTMLAnchorElement;
+  const dialog = await screen.findByRole("dialog", { name: b.api.drawerTitle });
+  await within(dialog).findByText(b.api.steps.upload);
+  assert.equal(within(dialog).getAllByRole("region").length, 4);
+  assert.ok(!within(dialog).queryByText(b.api.steps.sdk));
+  const link = within(dialog).getByRole("link", { name: b.api.tokenLink }) as HTMLAnchorElement;
   assert.equal(link.getAttribute("href"), "/apikeys");
+  assert.equal(link.querySelector("svg")?.getAttribute("aria-hidden"), "true");
+  const upload = batchAPISteps(window.location.origin)[0];
+  await user.click(within(dialog).getByRole("button", { name: b.api.copy.replace("{{step}}", b.api.steps.upload) }));
+  assert.equal(await navigator.clipboard.readText(), upload.code);
+  within(dialog).getByRole("tab", { name: "cURL" }).focus();
+  await user.keyboard("{ArrowRight}{Enter}");
+  await within(dialog).findByText(b.api.steps.sdk);
+  assert.ok(!within(dialog).queryByText(b.api.steps.upload));
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+  await waitFor(() => assert.ok(document.activeElement === header, "closing returns keyboard focus to the help entry"));
+  await user.click(header);
+  assert.equal((await screen.findByRole("tab", { name: "Python SDK" })).getAttribute("aria-selected"), "true");
+  await user.click(screen.getByRole("link", { name: b.api.tokenLink }));
+  await screen.findByRole("heading", { name: "API token destination" });
+  assert.ok(!screen.queryByRole("dialog"));
   const steps = batchAPISteps("http://gw.example");
   assert.deepEqual(steps.map((s) => s.key), ["upload", "create", "poll", "download", "sdk"]);
   assert.ok(steps[0].code.includes("http://gw.example/v1/files") && steps[0].code.includes("purpose=batch"));

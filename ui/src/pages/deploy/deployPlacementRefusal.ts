@@ -29,6 +29,7 @@ const EligibilityCodes = new Set([
   "runtime_unreported",
   "accelerator_feature_unsupported",
   "accelerator_device_selection_required",
+  "image_driver_too_old",
 ]);
 
 type Candidate = NonNullable<EvaluateResponse["candidates"]>[number];

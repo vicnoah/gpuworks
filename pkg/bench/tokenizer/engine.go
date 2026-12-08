@@ -14,7 +14,8 @@ import (
 )
 
 // EngineRef is the tokenizer reference that names the target's own
-// tokenizer, reached through its /v1/tokenize and /v1/detokenize. What
+// tokenizer, reached through its tokenize and detokenize endpoints
+// (enginePrefixes says where they are looked for). What
 // follows the prefix, when anything does, is the reference to load instead
 // when the endpoint does not answer them.
 const EngineRef = "engine:"
@@ -30,13 +31,22 @@ func IsEngineRef(ref string) (fallback string, ok bool) {
 
 // ErrEngineTokenize is an endpoint that does not serve tokenization: it is
 // not vLLM or SGLang, or a platform deployment with tokenize turned off.
-var ErrEngineTokenize = errors.New("the endpoint does not serve /v1/tokenize and /v1/detokenize")
+var ErrEngineTokenize = errors.New("the endpoint serves neither /v1/tokenize nor /tokenize")
+
+// enginePrefixes are where the tokenize and detokenize endpoints are looked
+// for under the base URL, in order: under /v1, where the platform's gateway
+// serves them (and SGLang too), then at the root, the only place vLLM serves
+// them (an instance reached directly, or an external vLLM endpoint).
+var enginePrefixes = []string{"/v1", ""}
 
 // Engine is how the target's tokenizer is reached.
 type Engine struct {
 	HTTP            *http.Client
 	BaseURL, APIKey string
 	Model           string
+	// prefix is where the endpoints were found (one of enginePrefixes);
+	// LoadEngine sets it with the first answer.
+	prefix string
 }
 
 const (
@@ -62,7 +72,7 @@ func LoadEngine(ctx context.Context, e Engine, seed int64) (*Tokenizer, error) {
 	if e.HTTP == nil {
 		e.HTTP = http.DefaultClient
 	}
-	newline, err := e.tokenize(ctx, "\n")
+	newline, err := e.locate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -141,18 +151,33 @@ func (e Engine) vocabularySize(ctx context.Context) (int, error) {
 // past the vocabulary.
 var errTokenRefused = errors.New("token id refused")
 
-func (e Engine) tokenize(ctx context.Context, prompt string) ([]int, error) {
-	var out struct {
-		Tokens []int `json:"tokens"`
+// locate finds where the endpoint serves tokenize by tokenizing a newline
+// under each of enginePrefixes, keeps the first that answers in e.prefix,
+// and returns the newline's tokens. A path the endpoint does not have
+// answers 404 or 405 and the next is tried; any other refusal is the
+// endpoint's answer and ends the search.
+func (e *Engine) locate(ctx context.Context) ([]int, error) {
+	var tried []string
+	for _, prefix := range enginePrefixes {
+		var out struct {
+			Tokens []int `json:"tokens"`
+		}
+		path := prefix + "/tokenize"
+		status, err := e.post(ctx, path, map[string]any{"model": e.Model, "prompt": "\n", "add_special_tokens": false}, &out)
+		if err != nil {
+			return nil, err
+		}
+		switch status {
+		case http.StatusOK:
+			e.prefix = prefix
+			return out.Tokens, nil
+		case http.StatusNotFound, http.StatusMethodNotAllowed:
+			tried = append(tried, fmt.Sprintf("%s answered HTTP %d", path, status))
+		default:
+			return nil, fmt.Errorf("%w: %s answered HTTP %d", ErrEngineTokenize, path, status)
+		}
 	}
-	status, err := e.post(ctx, "/v1/tokenize", map[string]any{"model": e.Model, "prompt": prompt, "add_special_tokens": false}, &out)
-	if err != nil {
-		return nil, err
-	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("%w: /v1/tokenize answered HTTP %d", ErrEngineTokenize, status)
-	}
-	return out.Tokens, nil
+	return nil, fmt.Errorf("%w: %s", ErrEngineTokenize, strings.Join(tried, ", "))
 }
 
 // detokenize decodes ids. vLLM answers {"prompt": text}; SGLang {"text": text}.
@@ -161,13 +186,14 @@ func (e Engine) detokenize(ctx context.Context, ids []int) (string, error) {
 		Prompt *string `json:"prompt"`
 		Text   *string `json:"text"`
 	}
-	status, err := e.post(ctx, "/v1/detokenize", map[string]any{"model": e.Model, "tokens": ids}, &out)
+	path := e.prefix + "/detokenize"
+	status, err := e.post(ctx, path, map[string]any{"model": e.Model, "tokens": ids}, &out)
 	if err != nil {
 		return "", err
 	}
 	switch {
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
-		return "", fmt.Errorf("%w: /v1/detokenize answered HTTP %d", ErrEngineTokenize, status)
+		return "", fmt.Errorf("%w: %s answered HTTP %d", ErrEngineTokenize, path, status)
 	case status >= 400 && status < 500, status == http.StatusInternalServerError:
 		// vLLM refuses an id past the vocabulary with 400; SGLang's decode
 		// raises and answers 500. Id 0 must decode, so an engine that answers
@@ -175,13 +201,13 @@ func (e Engine) detokenize(ctx context.Context, ids []int) (string, error) {
 		// vocabulary.
 		return "", errTokenRefused
 	case status != http.StatusOK:
-		return "", fmt.Errorf("/v1/detokenize answered HTTP %d", status)
+		return "", fmt.Errorf("%s answered HTTP %d", path, status)
 	case out.Prompt != nil:
 		return *out.Prompt, nil
 	case out.Text != nil:
 		return *out.Text, nil
 	}
-	return "", fmt.Errorf("/v1/detokenize answered without text")
+	return "", fmt.Errorf("%s answered without text", path)
 }
 
 // post sends body and decodes a 200 answer into out, returning the status.

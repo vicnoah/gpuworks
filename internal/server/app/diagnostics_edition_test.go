@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -17,7 +18,7 @@ func TestDiagnosticsSnapshotNamesTheEdition(t *testing.T) {
 	saved := version.Edition
 	t.Cleanup(func() { version.Edition = saved })
 	version.Edition = "oem-x"
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

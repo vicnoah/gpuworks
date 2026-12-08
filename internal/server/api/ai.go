@@ -269,7 +269,10 @@ func writeAIEvent(w http.ResponseWriter, ev aihelper.Event, withImages bool) {
 			FirstTextMS: res.FirstTextMS, TotalMS: res.TotalMS})
 	case aihelper.EventError:
 		out := dto.AIStreamError{Error: ev.Err.Error()}
-		if withImages && aihelper.ImageRefused(ev.Err) {
+		switch {
+		case errors.Is(ev.Err, aihelper.ErrStreamStalled):
+			out.Code = ErrorAIUpstreamStalled
+		case withImages && aihelper.ImageRefused(ev.Err):
 			out.Code = ErrorAIImageRejected
 		}
 		writeSSE(w, "error", out)

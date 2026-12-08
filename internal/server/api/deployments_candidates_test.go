@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // candidatesFixture is five nodes for a deployment that requires nvidia and
@@ -25,7 +26,7 @@ import (
 // ascend, one without the label.
 func candidatesFixture(t *testing.T) (*apiHandlers, *store.Store, *store.Deployment) {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,16 +68,16 @@ func candidatesFixture(t *testing.T) (*apiHandlers, *store.Store, *store.Deploym
 	if _, err := st.UpsertModelFile(&store.ModelFile{ModelID: model.ID, NodeID: room.ID, State: proto.MFPresent, Path: "/m"}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "candidates", ModelID: model.ID, NodeID: room.ID, Engine: "vllm", Replicas: 2, Placement: `{"tp":1}`},
+	dep, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "candidates", ModelID: model.ID, NodeID: room.ID, Engine: "vllm", Replicas: 2, Placement: `{"tp":1}`},
 		map[string][]string{"gpuworks.ai/vendor": {"nvidia"}, "pool": {"a"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := st.CreateDeployment(&store.Deployment{Name: "other", ModelID: model.ID, NodeID: busy.ID, Engine: "vllm"})
+	other, err := createDeployment(st, &store.Deployment{Name: "other", ModelID: model.ID, NodeID: busy.ID, Engine: "vllm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{UUID: "other-1", DeploymentID: other.ID, NodeID: busy.ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "other-1", DeploymentID: other.ID, NodeID: busy.ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	return &apiHandlers{d: Deps{Store: st, Online: func(uuid string) bool { return online[uuid] }}}, st, dep
@@ -165,7 +166,7 @@ func TestDeploymentCandidatesPagesAndFilters(t *testing.T) {
 // whose replicas all run says nothing.
 func TestDeploymentPlacementStatus(t *testing.T) {
 	h, st, dep := candidatesFixture(t)
-	st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{
+	st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{
 		"scheduler": map[string]any{"code": "pool_no_fit", "params": map[string]any{"candidates": 2, "tried": 2,
 			"closest": []map[string]any{{"node": "n-busy", "name": "n-busy", "reason": map[string]any{"code": "no_free_gpu"}}}}},
 	})
@@ -176,7 +177,7 @@ func TestDeploymentPlacementStatus(t *testing.T) {
 	}
 	room, _ := st.NodeByUUID("n-room")
 	for i := 0; i < 2; i++ {
-		if err := st.DB().Create(&store.Instance{UUID: fmt.Sprintf("r-%d", i), DeploymentID: dep.ID, NodeID: room.ID, State: proto.InstRunning}).Error; err != nil {
+		if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("r-%d", i), DeploymentID: dep.ID, NodeID: room.ID, State: proto.InstRunning}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

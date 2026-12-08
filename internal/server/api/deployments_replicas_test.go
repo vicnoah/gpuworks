@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -163,7 +164,7 @@ func TestScaleReplicasChecksTheNodesTheListNames(t *testing.T) {
 	nodeB, _ := st.NodeByUUID("pd-b")
 	// TP 4 over two ranks puts two GPUs on each rank's node; pd-a and pd-b
 	// have two each, so one replica fits and a second leads onto a full node.
-	wide, err := st.CreateDeployment(&store.Deployment{Name: "wide", ServedName: "wide", State: "active", NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), NNodes: 2, Replicas: 1, Placement: `{"tp":4,"pp":1}`})
+	wide, err := createDeployment(st, &store.Deployment{Name: "wide", ServedName: "wide", State: "active", NodeID: nodeA.ID, NodeIDs: fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID), NNodes: 2, Replicas: 1, Placement: `{"tp":4,"pp":1}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,5 +233,40 @@ func TestScaleReplicasPlaceOnRefusals(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	if rec.Code != http.StatusConflict || body.Code != ErrorReplicasPlaceOnRefused || body.Params["reason"] != "offline" {
 		t.Fatalf("offline node = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A replica the list adds or moves cannot span GPU vendors: PUT replicas is
+// a manual node list as much as create's (GWKS-590, ADR 0057 2026-12-02
+// revision). A replica the deployment already lists is kept as it is.
+func TestScaleReplicasRefusesAReplicaAcrossVendors(t *testing.T) {
+	h, st, _, multi := replicaFixture(t)
+	launchConfigNode(t, st, "pd-ascend")
+	status := nodeStatusTwoGPUs("pd-ascend", 2)
+	status.Sys.GPUVendor, status.Sys.Framework, status.Sys.FrameworkVersion = "ascend", "cann", "8.0"
+	for i := range status.GPUs {
+		status.GPUs[i] = proto.GPUInfo{Index: i, Name: "Ascend910B4", Vendor: "ascend", ArchID: "910B4", MemoryTotalBytes: 64 << 30, Healthy: true}
+	}
+	if err := st.UpdateNodeStatus("pd-ascend", status); err != nil {
+		t.Fatal(err)
+	}
+	added := `{"units":[{"node_uuid":"pd-a","followers":[{"node_uuid":"pd-b"}]},{"node_uuid":"pd-ascend","followers":[{"node_uuid":"pd-a"}]}]}`
+	rec := pdOpsRequest(h.scaleReplicas, http.MethodPut, multi.ID, added)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("a cross-vendor replica = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{`"code":"` + messages.ErrorReplicaUnitVendorMismatch + `"`, `"replica":2`, `"rank":1`, `"node":"pd-a"`, `"vendor":"nvidia"`, `"expected_vendor":"ascend"`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Fatalf("refusal lacks %s: %s", key, rec.Body.String())
+		}
+	}
+	if dep := mustDeployment(t, st, multi.ID); dep.Replicas != 1 {
+		t.Fatalf("a refused list changed replicas to %d", dep.Replicas)
+	}
+	// The listed replica stays acceptable, and a second one of one vendor
+	// is added.
+	two := `{"units":[{"node_uuid":"pd-a","followers":[{"node_uuid":"pd-b"}]},{"node_uuid":"pd-b","followers":[{"node_uuid":"pd-a"}]}]}`
+	if rec := pdOpsRequest(h.scaleReplicas, http.MethodPut, multi.ID, two); rec.Code != http.StatusOK {
+		t.Fatalf("one vendor = %d %s", rec.Code, rec.Body.String())
 	}
 }

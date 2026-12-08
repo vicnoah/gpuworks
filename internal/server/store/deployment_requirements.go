@@ -35,6 +35,8 @@ func PlacementStrategies() []PlacementStrategy {
 // deployments name this node or this network" a query on (key, value) - what
 // deleting a network or draining a node has to ask - rather than a scan of
 // every deployment's placement document.
+//
+// Ownership: tenant, from Deployment.
 type DeploymentNodeRequirement struct {
 	DeploymentID uint   `gorm:"primaryKey;autoIncrement:false"`
 	Key          string `gorm:"primaryKey;size:128;index:idx_deployment_node_requirements_key_value,priority:1"`
@@ -67,80 +69,6 @@ type templateInferenceConfig struct {
 	inputModalities string
 }
 
-// CreateDeploymentWithRequirements persists a new deployment and its node
-// requirements in one transaction, so no reader ever sees the deployment
-// without the requirements that bound where it may run. The requirements are
-// validated and normalized here (nodelabel.NormalizeRequirements); rules that
-// need more than the requirements themselves are the caller's.
-func (s *Store) CreateDeploymentWithRequirements(d *Deployment, reqs nodelabel.Requirements) (*Deployment, error) {
-	return s.createDeploymentWithRequirements(d, reqs, nil)
-}
-
-// CreateDeploymentFromTemplate checks a freshly resolved spec before inserting
-// the deployment that pins it. A nonzero modelID also initializes the model's
-// template contract in the same transaction. Cloning a deployment instead
-// copies its frozen snapshot through CreateDeploymentWithRequirements.
-func (s *Store) CreateDeploymentFromTemplate(d *Deployment, reqs nodelabel.Requirements, modelID uint, operations, inputModalities string) (*Deployment, error) {
-	return s.createDeploymentWithRequirements(d, reqs, &templateInferenceConfig{
-		modelID: modelID, operations: operations, inputModalities: inputModalities,
-	})
-}
-
-func (s *Store) createDeploymentWithRequirements(d *Deployment, reqs nodelabel.Requirements, config *templateInferenceConfig) (*Deployment, error) {
-	normalized, err := nodelabel.NormalizeRequirements(reqs)
-	if err != nil {
-		return nil, err
-	}
-	if d.State == "" {
-		d.State = DeployActive
-	}
-	if d.PlacementStrategy == "" {
-		d.PlacementStrategy = PlacementSpread
-	}
-	modelChanged := false
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := servedNameFree(tx, d.ServedName); err != nil {
-			return err
-		}
-		if config != nil && d.TemplateID != 0 {
-			var count int64
-			err := tx.Model(&InferenceSpecRow{}).
-				Joins("JOIN inference_models ON inference_models.id = inference_specs.model_id").
-				Where("inference_specs.model_id = ? AND inference_specs.source = ? AND inference_specs.name = ?", d.TemplateID, d.TemplateSpecSource, d.TemplateSpecName).
-				Count(&count).Error
-			if err != nil {
-				return err
-			}
-			if count == 0 {
-				return ErrDeploymentTemplateSelectionGone
-			}
-		}
-		if err := tx.Create(d).Error; err != nil {
-			return err
-		}
-		rows := requirementRows(d.ID, normalized)
-		if len(rows) > 0 {
-			if err := tx.Create(&rows).Error; err != nil {
-				return err
-			}
-		}
-		if config == nil || config.modelID == 0 {
-			return nil
-		}
-		var err error
-		modelChanged, err = updateModelInferenceConfig(tx, config.modelID, config.operations, config.inputModalities, true)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	if modelChanged {
-		s.Bus.PublishChange("model", uintKey(config.modelID), "inference_config")
-	}
-	s.Bus.PublishChange("deployment", uintKey(d.ID), "created")
-	return d, nil
-}
-
 // ServedNameInUseError refuses a new deployment whose served name another
 // deployment already answers under. The gateway routes by served name, so two
 // deployments sharing one would silently split or take over each other's
@@ -154,25 +82,6 @@ type ServedNameInUseError struct {
 
 func (e *ServedNameInUseError) Error() string {
 	return fmt.Sprintf("served name %q is already used by deployment %s (id %d)", e.ServedName, e.HolderName, e.HolderID)
-}
-
-// servedNameFree reports whether no deployment holds name. A stopped
-// deployment keeps its name, since starting it again routes it under that
-// name; one being deleted gives its name up, so a deployment can be
-// recreated under the name of the one it replaces.
-func servedNameFree(tx *gorm.DB, name string) error {
-	if name == "" {
-		return nil
-	}
-	var holder Deployment
-	err := tx.Select("id", "name").Where("served_name = ? AND desired_state <> ?", name, string(DeployDeleting)).Order("id").Limit(1).Find(&holder).Error
-	if err != nil {
-		return err
-	}
-	if holder.ID != 0 {
-		return &ServedNameInUseError{ServedName: name, HolderID: holder.ID, HolderName: holder.Name}
-	}
-	return nil
 }
 
 // SetDeploymentRequirements replaces a deployment's node requirements and its
@@ -191,21 +100,25 @@ func (s *Store) SetDeploymentRequirements(id uint, reqs nodelabel.Requirements, 
 		strategy = PlacementSpread
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&Deployment{}).Where("id = ?", id).Update("placement_strategy", strategy)
+		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("placement_strategy", strategy)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		if err := tx.Where("deployment_id = ?", id).Delete(&DeploymentNodeRequirement{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Delete(&DeploymentNodeRequirement{}).Error; err != nil {
 			return err
 		}
 		rows := requirementRows(id, normalized)
 		if len(rows) == 0 {
 			return nil
 		}
-		return tx.Create(&rows).Error
+		tenant, err := deploymentTenant(tx, id)
+		if err != nil {
+			return err
+		}
+		return markTenant(tx, tenant).Create(&rows).Error
 	})
 	if err != nil {
 		return err
@@ -238,7 +151,7 @@ func (s *Store) DeploymentRequirementsFor(ids []uint) (map[uint]nodelabel.Requir
 		return out, nil
 	}
 	var rows []DeploymentNodeRequirement
-	if err := s.reader().Where("deployment_id IN ?", ids).
+	if err := acrossTenants(s.reader()).db.Where("deployment_id IN ?", ids).
 		Order("deployment_id, key, value").Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -255,7 +168,7 @@ func (s *Store) DeploymentRequirementsFor(ids []uint) (map[uint]nodelabel.Requir
 // value for key, in id order.
 func (s *Store) DeploymentsRequiring(key, value string) ([]uint, error) {
 	var ids []uint
-	err := s.reader().Model(&DeploymentNodeRequirement{}).
+	err := acrossTenants(s.reader()).db.Model(&DeploymentNodeRequirement{}).
 		Where("key = ? AND value = ?", key, value).
 		Distinct().Order("deployment_id").Pluck("deployment_id", &ids).Error
 	return ids, err

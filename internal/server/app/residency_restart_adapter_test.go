@@ -90,12 +90,12 @@ func TestResidencyAdapterPreemptedReadsTheResumeListBack(t *testing.T) {
 		t.Fatalf("resume list after a schedule's sleep = %+v", got)
 	}
 	preempt(other.ID, dep.ID)
-	st.AddDeploymentEventCode(other.ID, store.EventKindLifecycle, store.EventSleepOrdered, map[string]any{"level": 1, "actor": "admin"})
+	st.AddDeploymentEventCode(other.TenantID, other.ID, store.EventKindLifecycle, store.EventSleepOrdered, map[string]any{"level": 1, "actor": "admin"})
 	if got := list(); len(got) != 0 {
 		t.Fatalf("resume list after an operator's sleep = %+v", got)
 	}
 	preempt(other.ID, dep.ID)
-	st.AddDeploymentEventCode(other.ID, store.EventKindLifecycle, store.EventWakeOrdered, map[string]any{"instances": []string{"batch-1"}})
+	st.AddDeploymentEventCode(other.TenantID, other.ID, store.EventKindLifecycle, store.EventWakeOrdered, map[string]any{"instances": []string{"batch-1"}})
 	if got := list(); len(got) != 0 {
 		t.Fatalf("resume list after an operator's wake = %+v", got)
 	}

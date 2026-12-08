@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestStoppedHubDoesNotAdvanceImageWatchesAndCanReenter(t *testing.T) {
@@ -53,7 +54,7 @@ func TestStoppedHubDoesNotAdvanceImageWatchesAndCanReenter(t *testing.T) {
 }
 
 func TestStopSessionsCancelsDetachedArchiveRelay(t *testing.T) {
-	h := newRelayHub(t, "file:image_epoch_relay?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "image_epoch_relay"), "/image.tar")
 	defer h.hub.StopSessions()
 	entered, cancelled := make(chan struct{}), make(chan struct{})
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +103,7 @@ func TestStoppedHubCancelsArchiveConfirmationWithoutLateFailure(t *testing.T) {
 	previous := imageTransferConfirmWait
 	imageTransferConfirmWait = 80 * time.Millisecond
 	defer func() { imageTransferConfirmWait = previous }()
-	h := newRelayHub(t, "file:image_epoch_confirmation?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "image_epoch_confirmation"), "/image.tar")
 	defer h.hub.StopSessions()
 	row, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceURL, ArchiveURL: h.url, Relay: true})
 	if err != nil {
@@ -180,9 +181,12 @@ func TestStopSessionsJoinsDirectImageCopyAndPreservesOperatorCancel(t *testing.T
 	}
 	cancel()
 	h.StopSessions()
+	// The ended epoch joined the copy and wrote nothing: the row is left for
+	// the server that holds the target's session next, with no driver here
+	// (ADR 0127 decision 6).
 	final, err := h.store.ImageNode(image.ID, target.ID)
-	if err != nil || final.State != store.ImageStateFailed || final.LastTransferID != first.TransferID {
-		t.Fatalf("direct copy still owns the attempt after stop: %+v %v", final, err)
+	if err != nil || final.State != store.ImageStateSyncing || final.TransferID != first.TransferID || h.ownsImageSync(first.TransferID) {
+		t.Fatalf("direct copy still owns the attempt after stop, or wrote an outcome: %+v %v", final, err)
 	}
 	h.StartSessions()
 	second, err := h.SyncImageFrom(context.Background(), image.ID, target.UUID, source.UUID)
@@ -207,7 +211,7 @@ func TestStopSessionsJoinsDirectImageCopyAndPreservesOperatorCancel(t *testing.T
 
 func TestStoppedHubCannotAdvanceLegacyImagePullFallback(t *testing.T) {
 	requests := make(chan proto.ImagePullParams, 8)
-	h := newArchiveURLHub(t, "file:image_epoch_fallback?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "image_epoch_fallback"), func(env proto.Envelope) string {
 		var request struct {
 			Method string                `json:"method"`
 			Params proto.ImagePullParams `json:"params"`

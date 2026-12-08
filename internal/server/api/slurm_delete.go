@@ -19,7 +19,8 @@ import (
 // with_offline_nodes=true deletes the entry together with them, provided none
 // is online, none has instances and no deployment names one
 // (SLURM_CLUSTER_NODES_ONLINE, SLURM_CLUSTER_NODES_HAVE_INSTANCES,
-// SLURM_CLUSTER_NODES_IN_USE); the entry's DTO says the first two beforehand.
+// SLURM_CLUSTER_NODES_IN_USE); the entry's DTO says which beforehand
+// (delete_with_nodes_blocker).
 func (a *apiHandlers) deleteSlurmCluster(w http.ResponseWriter, r *http.Request) {
 	withNodes := false
 	if values, present := r.URL.Query()["with_offline_nodes"]; present {

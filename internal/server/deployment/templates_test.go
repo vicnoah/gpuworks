@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func deploymentFlatFixture() store.InferenceModel {
@@ -65,7 +66,7 @@ func TestApplyCurrentModelAPIContractOverridesTemplateContract(t *testing.T) {
 }
 
 func TestFlatTemplateWeightSourcePrefersReachableNodeCopy(t *testing.T) {
-	st, err := store.Open("file:flat_deployment_weight_source?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_deployment_weight_source"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestFlatTemplateWeightSourcePrefersReachableNodeCopy(t *testing.T) {
 }
 
 func TestFlatTemplateSubfolderReusesCompleteRepositoryOnTargetNode(t *testing.T) {
-	st, err := store.Open("file:flat_deployment_whole_repo_reuse?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_deployment_whole_repo_reuse"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestFlatTemplateSubfolderReusesCompleteRepositoryOnTargetNode(t *testing.T)
 }
 
 func TestTemplateWeightModelReusesEquivalentCrossSourceArtifact(t *testing.T) {
-	st, err := store.Open("file:template_cross_source_reuse?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_cross_source_reuse"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestTemplateWeightModelReusesEquivalentCrossSourceArtifact(t *testing.T) {
 }
 
 func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
-	st, err := store.Open("file:template_target_node_reuse?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_target_node_reuse"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestDeploymentPrefersReadyEquivalentArtifactOnTargetNode(t *testing.T) {
 }
 
 func TestFlatTemplateSelectionSnapshotAndModelRegistration(t *testing.T) {
-	st, err := store.Open("file:flat_deployment_selection?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_deployment_selection"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +210,7 @@ func TestFlatTemplateSelectionSnapshotAndModelRegistration(t *testing.T) {
 // still be able to deploy the template with that model: the template's revision
 // is a preference, and the deployment records the identity actually used.
 func TestTemplateExplicitModelKeepsUnpinnedRegistrationOfTheSameRepository(t *testing.T) {
-	st, err := store.Open("file:template_explicit_model_revision?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_explicit_model_revision"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func TestTemplateExplicitModelKeepsUnpinnedRegistrationOfTheSameRepository(t *te
 // A different repository is a different model: the template must still refuse
 // it rather than deploying weights the user did not ask for.
 func TestTemplateExplicitModelFromAnotherRepositoryStillConflicts(t *testing.T) {
-	st, err := store.Open("file:template_explicit_model_other_repo?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_explicit_model_other_repo"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestTemplateExplicitModelFromAnotherRepositoryStillConflicts(t *testing.T) 
 // A separately published quantization is its own repository. Matching by
 // repository id must not let Acme/Deploy stand in for Acme/Deploy-FP8.
 func TestTemplateQuantizedRepositoryIsNotInterchangeableWithTheBaseModel(t *testing.T) {
-	st, err := store.Open("file:template_quantized_repo_identity?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_quantized_repo_identity"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +315,7 @@ func TestTemplateQuantizedRepositoryIsNotInterchangeableWithTheBaseModel(t *test
 // model registered from one of them must satisfy the spec even while another
 // provider's source is the selected one.
 func TestTemplateAcceptsAModelDeclaredByAnotherProviderRepository(t *testing.T) {
-	st, err := store.Open("file:template_cross_provider_repo_ids?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_cross_provider_repo_ids"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestTemplateAcceptsAModelDeclaredByAnotherProviderRepository(t *testing.T) 
 }
 
 func TestFlatTemplateSelectionRejectsUnsupportedGPUWithReason(t *testing.T) {
-	st, err := store.Open("file:flat_deployment_unsupported?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_deployment_unsupported"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +405,7 @@ func TestFlatTemplateDiffNormalizesGeneratedDefaults(t *testing.T) {
 }
 
 func TestFlatTemplateAutomaticSelectionIsNotDeviated(t *testing.T) {
-	st, err := store.Open("file:template_auto_no_drift?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_auto_no_drift"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +427,7 @@ func TestFlatTemplateAutomaticSelectionIsNotDeviated(t *testing.T) {
 
 func TestFlatTemplatePreservesExplicitImageOverride(t *testing.T) {
 	fixture := deploymentFlatFixture()
-	st, err := store.Open("file:flat_template_explicit_image?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_template_explicit_image"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +481,7 @@ func TestFlatTemplateUnknownPinnedImageKeepsEngineCommandMode(t *testing.T) {
 }
 
 func TestFlatTemplateComponentsBecomeImmutableModelBindings(t *testing.T) {
-	st, err := store.Open("file:flat_deployment_components?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_deployment_components"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

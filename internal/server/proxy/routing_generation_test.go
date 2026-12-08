@@ -16,13 +16,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // newSleepableRoute is a store with one sleepable vLLM deployment served as
 // "model" and its one running instance, and a gateway in front of it.
 func newSleepableRoute(t *testing.T, name string) (*Proxy, *store.Store, uint, string) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func newSleepableRoute(t *testing.T, name string) (*Proxy, *store.Store, uint, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active", Sleepable: true})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active", Sleepable: true})
 	if err != nil {
 		t.Fatal(err)
 	}

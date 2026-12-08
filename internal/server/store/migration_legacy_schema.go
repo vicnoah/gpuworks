@@ -33,7 +33,7 @@ func migrateInferenceSpecSourceIdentity(db *gorm.DB) error {
 	if err := backfillInferenceSpecOwnership(db); err != nil {
 		return err
 	}
-	if err := db.AutoMigrate(&InferenceSpecRow{}, &Deployment{}); err != nil {
+	if err := db.AutoMigrate(&InferenceSpecRow{}, &deploymentBeforeTenants{}); err != nil {
 		return err
 	}
 	return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_inference_spec_identity ON inference_specs(model_id, source, name)").Error

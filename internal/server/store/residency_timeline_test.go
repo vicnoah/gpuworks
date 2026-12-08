@@ -104,7 +104,7 @@ func seedResidency(t *testing.T) (*Store, *Node, map[string]uint) {
 	}
 	ids := map[string]uint{}
 	for _, name := range []string{"alpha", "beta"} {
-		dep, err := s.CreateDeployment(withPolicy(&Deployment{ModelID: 1, NodeID: node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: DeployActive}, yieldpolicy.TimeSlice))
+		dep, err := s.CreateDeployment(withPolicy(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: 1, NodeID: node.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: DeployActive}, yieldpolicy.TimeSlice))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,8 +127,8 @@ func TestResidencyInputsDeriveALiveAndAReplacedInstance(t *testing.T) {
 	// alpha-old held card 0 and was replaced by alpha-new at -3h; beta holds
 	// card 1 and sleeps at -2h.
 	for _, in := range []Instance{
-		{UUID: "alpha-new", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-3)},
-		{UUID: "beta-0", DeploymentID: ids["beta"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 1, CreatedAt: rel(-20)},
+		{TenantID: DefaultTenantID, UUID: "alpha-new", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-3)},
+		{TenantID: DefaultTenantID, UUID: "beta-0", DeploymentID: ids["beta"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 1, CreatedAt: rel(-20)},
 	} {
 		in := in
 		if err := s.DB().Create(&in).Error; err != nil {
@@ -193,14 +193,14 @@ func sameWords(a, b string) bool {
 
 func TestDeletingAnInstanceRecordsWhereItSat(t *testing.T) {
 	s, node, ids := seedResidency(t)
-	if err := s.DB().Create(&Instance{UUID: "gone", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstStopped, GPUIndexes: "[0,1]",
+	if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "gone", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstStopped, GPUIndexes: "[0,1]",
 		// Old startup observations must not be copied into removal events.
 		DesiredStateJSON: `{"launch":{"startup_estimate":{"weight_bytes":1073741824,"environment_key":"legacy-cohort"}}}`,
 		Measured:         `{"StartupSeconds":100,"ModelLoadingSeconds":50}`,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Create(&Instance{UUID: "never-placed", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstPending}).Error; err != nil {
+	if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "never-placed", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstPending}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, uuid := range []string{"gone", "never-placed"} {
@@ -232,8 +232,8 @@ func TestResidencyFollowerTakesItsLeadersSleep(t *testing.T) {
 	s, node, ids := seedResidency(t)
 	now := time.Now().UTC()
 	for _, in := range []Instance{
-		{UUID: "lead", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", DistGroup: "g", DistAttempt: 1, NNodes: 2, CreatedAt: now.Add(-3 * time.Hour)},
-		{UUID: "follow", DeploymentID: ids["alpha"], NodeID: node.ID + 1, State: proto.InstRunning, GPUIndexes: "[0]", DistGroup: "g", DistAttempt: 1, Headless: true, NNodes: 2, CreatedAt: now.Add(-3 * time.Hour)},
+		{TenantID: DefaultTenantID, UUID: "lead", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", DistGroup: "g", DistAttempt: 1, NNodes: 2, CreatedAt: now.Add(-3 * time.Hour)},
+		{TenantID: DefaultTenantID, UUID: "follow", DeploymentID: ids["alpha"], NodeID: node.ID + 1, State: proto.InstRunning, GPUIndexes: "[0]", DistGroup: "g", DistAttempt: 1, Headless: true, NNodes: 2, CreatedAt: now.Add(-3 * time.Hour)},
 	} {
 		in := in
 		if err := s.DB().Create(&in).Error; err != nil {
@@ -275,7 +275,7 @@ func TestSchedulingActivityReplayCountsSwitches(t *testing.T) {
 	putEvent(t, s, "", b, EventKindAutomation, "YIELDED_FOR_WAKE", now.Add(-30*time.Minute), `{"deployment":"alpha","instances":["b-1"],"level":1}`)
 	// gamma, deleted since, yielded to alpha twice: alpha's yielded-to counts
 	// them though the one that gave way is gone, and gamma keeps its count.
-	gone, err := s.CreateDeployment(withPolicy(&Deployment{ModelID: 1, Name: "gamma", ServedName: "gamma", Engine: "vllm", Sleepable: true, State: DeployActive}, yieldpolicy.Anytime))
+	gone, err := s.CreateDeployment(withPolicy(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: 1, Name: "gamma", ServedName: "gamma", Engine: "vllm", Sleepable: true, State: DeployActive}, yieldpolicy.Anytime))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestResidencyQueryPlans(t *testing.T) {
 func TestResidencyPriorLevelSkipsARolledBackOrder(t *testing.T) {
 	s, node, ids := seedResidency(t)
 	now := time.Now().UTC()
-	if err := s.DB().Create(&Instance{UUID: "napper", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)}).Error; err != nil {
+	if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "napper", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	putEvent(t, s, "napper", ids["alpha"], "state", instanceEventStatusUpdated, now.Add(-29*time.Hour), `{"state":"running","phase":""}`)
@@ -425,7 +425,7 @@ func TestResidencyPriorEventsAcrossBatches(t *testing.T) {
 	n := residencyEventChunk + 7
 	for i := 0; i < n; i++ {
 		uuid := fmt.Sprintf("many-%03d", i)
-		if err := s.DB().Create(&Instance{UUID: uuid, DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)}).Error; err != nil {
+		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: uuid, DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)}).Error; err != nil {
 			t.Fatal(err)
 		}
 		putEvent(t, s, uuid, ids["alpha"], "state", instanceEventStatusUpdated, now.Add(-29*time.Hour), `{"state":"running","phase":""}`)

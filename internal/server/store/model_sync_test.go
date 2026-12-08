@@ -8,10 +8,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelSyncStatusRejectsStaleTransfersAndRegressions(t *testing.T) {
-	st, err := Open("file:store_model_sync_status?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_model_sync_status"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestModelSyncTimeoutAcceptsLaterFailure(t *testing.T) {
 }
 
 func TestExplicitAcquisitionChoiceClearsPeerTransferIdentity(t *testing.T) {
-	st, err := Open("file:store_model_sync_choice?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_model_sync_choice"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestRegisteredModelMayRegressOnlyOnExplicitAbsentInventory(t *testing.T) {
 }
 
 func TestModelFileAcquisitionMigration(t *testing.T) {
-	st, err := Open("file:store_model_sync_migration?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_model_sync_migration"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestModelFileAcquisitionMigration(t *testing.T) {
 }
 
 func TestEvictModelFileRejectsActiveDeploymentAndIsIdempotent(t *testing.T) {
-	st, err := Open("file:evict_model_file?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "evict_model_file"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestEvictModelFileRejectsActiveDeploymentAndIsIdempotent(t *testing.T) {
 	if _, err := st.UpsertModelFile(&ModelFile{ModelID: model.ID, NodeID: node.ID, State: proto.MFPresent, SizeBytes: 100, Downloaded: 80, Path: "evict"}); err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := st.CreateDeployment(&Deployment{ModelID: model.ID, NodeID: node.ID, State: "active"})
+	deployment, err := st.CreateDeployment(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +253,7 @@ func TestEvictModelFileRejectsActiveDeploymentAndIsIdempotent(t *testing.T) {
 }
 
 func TestEvictModelFileRejectsDistributedDeploymentParticipant(t *testing.T) {
-	st, err := Open("file:evict_model_file_dist?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "evict_model_file_dist"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func TestEvictModelFileRejectsDistributedDeploymentParticipant(t *testing.T) {
 	if _, err := st.UpsertModelFile(&ModelFile{ModelID: model.ID, NodeID: worker.ID, State: proto.MFPresent, SizeBytes: 200, Downloaded: 180, Path: "evict"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDeployment(&Deployment{ModelID: model.ID, NodeID: leader.ID, NodeIDs: "[" + fmt.Sprint(leader.ID) + "," + fmt.Sprint(worker.ID) + "]", State: "active"}); err != nil {
+	if _, err := st.CreateDeployment(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: leader.ID, NodeIDs: "[" + fmt.Sprint(leader.ID) + "," + fmt.Sprint(worker.ID) + "]", State: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.CheckModelFileEviction(FileRef{ModelID: model.ID, NodeID: worker.ID}); !errors.Is(err, ErrReferenced) {
@@ -275,7 +276,7 @@ func TestEvictModelFileRejectsDistributedDeploymentParticipant(t *testing.T) {
 }
 
 func TestEvictModelFileFailsClosedOnMalformedDistributedNodes(t *testing.T) {
-	st, err := Open("file:evict_model_file_malformed?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "evict_model_file_malformed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +287,7 @@ func TestEvictModelFileFailsClosedOnMalformedDistributedNodes(t *testing.T) {
 	if _, err := st.UpsertModelFile(&ModelFile{ModelID: model.ID, NodeID: worker.ID, State: proto.MFPresent, Path: "evict"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDeployment(&Deployment{ModelID: model.ID, NodeID: leader.ID, NodeIDs: "not-json", State: "active"}); err != nil {
+	if _, err := st.CreateDeployment(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: leader.ID, NodeIDs: "not-json", State: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.CheckModelFileEviction(FileRef{ModelID: model.ID, NodeID: worker.ID}); !errors.Is(err, ErrReferenced) {
@@ -334,7 +335,7 @@ func TestDesiredStateCarriesTheDirectoryOfAURLModel(t *testing.T) {
 // model files that replica uses are still referenced. Once the replica has
 // stopped they are not, and a node the pool merely could use never is.
 func TestEvictModelFileRejectsWhereAPoolReplicaRuns(t *testing.T) {
-	st, err := Open("file:evict_model_file_pool?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "evict_model_file_pool"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,11 +349,11 @@ func TestEvictModelFileRejectsWhereAPoolReplicaRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dep, err := st.CreateDeployment(&Deployment{ModelID: model.ID, NodeID: created.ID, NodeIDs: "[" + fmt.Sprint(created.ID) + "]", State: "active"})
+	dep, err := st.CreateDeployment(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: created.ID, NodeIDs: "[" + fmt.Sprint(created.ID) + "]", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	replica := Instance{UUID: "pool-replica", DeploymentID: dep.ID, NodeID: ran.ID, State: proto.InstRunning}
+	replica := Instance{TenantID: DefaultTenantID, UUID: "pool-replica", DeploymentID: dep.ID, NodeID: ran.ID, State: proto.InstRunning}
 	if err := st.DB().Create(&replica).Error; err != nil {
 		t.Fatal(err)
 	}

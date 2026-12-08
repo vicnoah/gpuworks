@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestProviderEditReadUsesNonSecretSchema(t *testing.T) {
@@ -32,7 +33,7 @@ func TestProviderEditReadUsesNonSecretSchema(t *testing.T) {
 		{"zstack", "https://proxy.example.test/zstack", "public-id", map[string]string{}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +88,7 @@ func readProviderForEdit(h *apiHandlers, id uint) *httptest.ResponseRecorder {
 }
 
 func TestProviderEditReadFailuresDoNotDiscloseCredentials(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestProviderEditReadUpdateRoundTripRetainsSecretAndOverrides(t *testing.T) 
 		_, _ = w.Write([]byte(`[]`))
 	}))
 	defer upstream.Close()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

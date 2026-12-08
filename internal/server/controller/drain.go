@@ -9,14 +9,11 @@ import (
 
 // DrainProbe reports how much work an instance still holds at the gateway:
 // requests it answers and, for a prefill instance, KV it keeps for a decoder
-// that has not pulled it yet. The app wires the gateway in; without one,
-// draining waits only for the minimum below.
+// that has not pulled it yet. The app wires the gateway in
+// (SetInstanceViews); without one, draining waits only for the minimum below.
 type DrainProbe interface {
 	InFlight(instanceUUID string) int
 }
-
-// SetDrainProbe wires the gateway's view of in-flight work.
-func (c *Controller) SetDrainProbe(probe DrainProbe) { c.drainProbe = probe }
 
 // Draining bounds. The gateway stops routing new work to a draining instance
 // as soon as its route table rebuilds; drainMin covers that rebuild. drainMax
@@ -37,7 +34,7 @@ func (c *Controller) drainedUnits(depID uint, draining []store.Instance) []store
 	for i := range draining {
 		uuids[i] = draining[i].UUID
 	}
-	busy := func(uuid string) bool { return c.drainProbe != nil && c.drainProbe.InFlight(uuid) > 0 }
+	busy := func(uuid string) bool { return c.views.drain != nil && c.views.drain.InFlight(uuid) > 0 }
 	done, waiting := c.drainClocks.advance(depID, uuids, c.now(), busy)
 	var ready []store.Instance
 	for i := range draining {

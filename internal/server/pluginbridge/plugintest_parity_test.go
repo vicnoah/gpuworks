@@ -142,7 +142,7 @@ func TestServerSignedRoutesVerifyInThePlugin(t *testing.T) {
 	}
 	decl := extapi.RouteDecl{Method: http.MethodPost, Pattern: "/jobs", Action: "acme_backup.jobs_create", Access: extapi.RouteAdminSession, Feature: "acme.backup"}
 	r := &Route{Plugin: "acme_backup", Version: "1.0.0", Decl: decl, Timeout: 60 * time.Second, manifest: cfg.ManifestSHA256}
-	caller := Caller{Kind: extapi.PrincipalSession, UserID: 7, Username: "ada", Role: "admin", LocalAdmin: true,
+	caller := Caller{Kind: extapi.PrincipalSession, UserID: 7, Username: "ada", Role: "admin", PlatformAdmin: true, LocalAdmin: true,
 		RequestID: strings.Repeat("r", 4096), Access: extapi.AccessReadOnly}
 	req, err := http.NewRequest(http.MethodPost, "http://gwx-plugin:80"+extapi.PathRoutePrefix+"/jobs", nil)
 	if err != nil {

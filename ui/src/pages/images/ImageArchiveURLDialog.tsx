@@ -1,24 +1,15 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Descriptions,
-  Input,
-  Modal,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-} from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type ImageArchivePreview, type ImageCatalogEntry } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
 import { OutboundHostAccess, useOutboundHostAccess } from "../../components/OutboundHostAccess";
 import ArchiveURLResolveAlert from "./ArchiveURLResolveAlert";
-import { bytes } from "./ImagePageHelpers";
-
-const { Text } = Typography;
+import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
+import { HelpTip } from "../../ui-kit/HelpTip";
+import { Notice } from "../../ui-kit/Notice";
+import { ArchiveAddressField, ArchivePreviewDetails } from "./ImageArchiveURLImport";
 
 type Props = {
   open: boolean;
@@ -67,6 +58,8 @@ export default function ImageArchiveURLDialog({
   const [resolveError, setResolveError] = useState<Error | null>(null);
   const [startError, setStartError] = useState<Error | null>(null);
 
+  const pending = useRef<AbortController | null>(null);
+
   const resolve = async (address: string, authorize = true) => {
     const trimmed = address.trim();
     if (!trimmed) {
@@ -74,16 +67,22 @@ export default function ImageArchiveURLDialog({
       setPreview(null);
       return;
     }
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
     setResolving(true);
     setResolveError(null);
     try {
       if (authorize) await access.authorize();
-      setPreview(await api.previewImageArchiveURL(trimmed));
+      if (request.signal.aborted) return;
+      const result = await api.previewImageArchiveURL(trimmed, request.signal);
+      if (!request.signal.aborted) setPreview(result);
     } catch (e) {
+      if (request.signal.aborted) return;
       setPreview(null);
       setResolveError(e instanceof APIError ? e : new Error(t("import.url.failed")));
     } finally {
-      setResolving(false);
+      if (!request.signal.aborted) setResolving(false);
     }
   };
 
@@ -100,6 +99,7 @@ export default function ImageArchiveURLDialog({
     setResolving(false);
     setStarting(false);
     if (initialURL.trim()) void resolve(initialURL, false);
+    return () => pending.current?.abort();
   }, [open, initialURL]);
 
   const errorMessage = (error: Error, fallback: string) => error instanceof APIError
@@ -132,97 +132,53 @@ export default function ImageArchiveURLDialog({
   };
 
   return (
-    <Modal
-      open={open}
-      title={t("nodeTable.archiveDialog.title", {
-        ref: version?.image_ref ?? "",
-        node: nodeLabel,
-      })}
-      onCancel={onCancel}
-      okText={t("nodeTable.pull")}
-      cancelText={t("common.cancel")}
-      confirmLoading={starting}
-      okButtonProps={{ disabled: !url.trim() || resolving || mismatch }}
-      onOk={() => void submit()}
-      destroyOnHidden
-    >
-      <Space direction="vertical" size={12} style={{ width: "100%" }}>
-        <Text type="secondary">{t("nodeTable.archiveDialog.description")}</Text>
-        <Space.Compact style={{ width: "100%" }}>
-          <Input
-            id="node-archive-url"
-            name="node_archive_url"
-            aria-label={t("import.url.label")}
-            placeholder="https://containerimages.example/runner.tar"
-            value={url}
-            onChange={(event) => {
-              setUrl(event.target.value);
+    <Dialog open={open} onOpenChange={(next, details) => {
+      if (next) return;
+      if (starting) details.cancel();
+      else onCancel();
+    }}>
+      <DialogContent size="lg" className="image-typography flex max-h-[calc(100dvh-2rem)] flex-col" nestedBackdrop closeButtonLabel={tCommon("actions.close")} closeButtonDisabled={starting}>
+        <DialogHeader className="shrink-0">
+          <DialogTitle className="break-words">{t("nodeTable.archiveDialog.title", { ref: version?.image_ref ?? "", node: nodeLabel })}</DialogTitle>
+          <DialogDescription>{t("nodeTable.archiveDialog.description")}</DialogDescription>
+        </DialogHeader>
+        <div data-slot="dialog-body" className="min-h-0 space-y-3 overflow-y-auto">
+          <ArchiveAddressField id="node-archive-url" name="node_archive_url" url={url} loading={resolving}
+            disabled={starting} onResolve={() => void resolve(url)} onChange={(value) => {
+              pending.current?.abort();
+              setResolving(false);
+              setUrl(value);
               setPreview(null);
               setResolveError(null);
               setStartError(null);
-            }}
-            onPressEnter={() => void resolve(url)}
-          />
-          <Button loading={resolving} onClick={() => void resolve(url)}>
-            {t("import.url.resolve")}
-          </Button>
-        </Space.Compact>
-        <OutboundHostAccess access={access} />
-        {!declared && url.trim() ? (
-          <Text type="secondary">
-            {t("nodeTable.archiveDialog.recordNote", { ref: version?.image_ref ?? "" })}
-          </Text>
-        ) : null}
-        {preview ? (
-          <Descriptions size="small" column={1} bordered>
-            <Descriptions.Item label={t("import.url.size")}>
-              {bytes(preview.size_bytes)}
-            </Descriptions.Item>
-            <Descriptions.Item label={t("import.url.tags")}>
-              {tags.length ? (
-                <Space wrap>
-                  {tags.map((tag) => (
-                    <Tag key={tag} color={tag === version?.image_ref ? "green" : "blue"}>
-                      {tag}
-                    </Tag>
-                  ))}
-                </Space>
-              ) : (
-                <Text type="secondary">{t("import.url.tagsUnknown")}</Text>
-              )}
-            </Descriptions.Item>
-          </Descriptions>
-        ) : null}
-        {mismatch ? (
-          <Alert
-            type="error"
-            showIcon
-            message={t("nodeTable.archiveDialog.mismatch")}
-            description={t("nodeTable.archiveDialog.mismatchDetail", {
-              ref: version?.image_ref ?? "",
-              tags: tags.join("、"),
-            })}
-          />
-        ) : null}
-        {!mismatch && preview && !preview.previewable ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={t("nodeTable.archiveDialog.unverified")}
-            description={t("import.url.notPreviewable")}
-          />
-        ) : null}
-        {!mismatch && !preview && resolveError ? (
-          <ArchiveURLResolveAlert error={resolveError} fallback={t("import.url.failed")} />
-        ) : null}
-        {startError ? <Alert type="error" showIcon message={errorMessage(startError, t("action.pullFailed"))}
-          description={startError instanceof APIError ? `HTTP ${startError.status} · ${startError.code}` : undefined} /> : null}
-        <Tooltip title={t("nodeTable.relayHelp")}>
-          <Checkbox checked={relay} onChange={(event) => setRelay(event.target.checked)}>
-            {t("nodeTable.relay")}
-          </Checkbox>
-        </Tooltip>
-      </Space>
-    </Modal>
+            }} />
+          <OutboundHostAccess access={access} />
+          {!declared && url.trim() && <p className="text-body text-fg-muted">{t("nodeTable.archiveDialog.recordNote", { ref: version?.image_ref ?? "" })}</p>}
+          {preview && <ArchivePreviewDetails preview={preview} expectedRef={version?.image_ref} />}
+          {mismatch && <Notice tone="danger" role="alert" title={t("nodeTable.archiveDialog.mismatch")}>
+            {t("nodeTable.archiveDialog.mismatchDetail", { ref: version?.image_ref ?? "", tags: tags.join("、") })}
+          </Notice>}
+          {!mismatch && preview && !preview.previewable && <Notice tone="warning" title={t("nodeTable.archiveDialog.unverified")}>
+            {t("import.url.notPreviewable")}
+          </Notice>}
+          {!preview && resolveError && <ArchiveURLResolveAlert error={resolveError} fallback={t("import.url.failed")} />}
+          {startError && <Notice tone="danger" role="alert" title={errorMessage(startError, t("action.pullFailed"))}>
+            {startError instanceof APIError ? `HTTP ${startError.status} · ${startError.code}` : undefined}
+          </Notice>}
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2">
+              <Checkbox checked={relay} disabled={starting} onCheckedChange={(checked) => setRelay(checked === true)} />
+              {t("nodeTable.relay")}
+            </label>
+            <HelpTip content={t("nodeTable.relayHelp")} />
+          </div>
+        </div>
+        <DialogFooter className="shrink-0">
+          <Button type="button" disabled={starting} onClick={onCancel}>{t("common.cancel")}</Button>
+          <Button type="button" variant="primary" loading={starting} aria-busy={starting} disabled={!url.trim() || resolving || mismatch}
+            onClick={() => void submit()}>{t("nodeTable.pull")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

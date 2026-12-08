@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/kube/kubeapi"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/kube/podresources"
 )
@@ -402,19 +401,20 @@ func podAlloc(ns, pod, resource, id string) podresources.Allocation {
 	return podresources.Allocation{Namespace: ns, Pod: pod, Container: "main", Resource: resource, DeviceID: id}
 }
 
-// HAMi on Ascend: the shape follows HAMi's documented registration and
-// annotations (huawei.com/<model>: 1 with no memory is a whole card, the
-// card named by hami.io/use-<model>-uuid) and is checked against fixtures
-// only; it has not been run on hardware.
+// HAMi on Ascend: hami.io/node-register-<model> (pkg/device/ascend/
+// device.go:105-125); huawei.com/<model>: 1 with no memory is a whole card,
+// named by hami.io/use-<model>-uuid. Not run on hardware. Here the probe's
+// UUIDs are HAMi's names, so the card is matched by name; the other ways of
+// matching are in cards_hami_vendors_test.go.
 func TestHAMiAscendHoldPodAndWholeCardCheck(t *testing.T) {
 	cards := map[int]string{0: "Ascend910B4-0", 1: "Ascend910B4-1"}
 	r := newRigFor(t, "huawei.com/Ascend910B4", cards, nil)
 	r.srv.SetCapacity(testNode, "huawei.com/Ascend910B4", "32", "32")
-	r.srv.SetNodeAnnotation(testNode, "hami.io/node-ascend-register",
+	r.srv.SetNodeAnnotation(testNode, "hami.io/node-register-Ascend910B4",
 		`[{"id":"Ascend910B4-0","count":16,"devmem":32768,"devcore":100,"type":"Ascend910B4","health":true},`+
 			`{"id":"Ascend910B4-1","count":16,"devmem":32768,"devcore":100,"type":"Ascend910B4","health":true}]`)
 	v, err := r.d.cards.refresh(context.Background())
-	if err != nil || v.mode != modeHAMi || v.resource != "huawei.com/Ascend910B4" || v.hami.vendor != accelerator.VendorAscend {
+	if err != nil || v.mode != modeHAMi || v.resource != "huawei.com/Ascend910B4" || v.hami.vendor != hamiAscend {
 		t.Fatalf("view = %+v, %v", v, err)
 	}
 	pod := r.d.cards.hamiHoldPod(v, "gpuworks-hold-x", "Ascend910B4-1", false)

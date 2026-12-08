@@ -7,16 +7,18 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/lifecycle"
 	"gpuworks.ai/gpuworks/internal/server/sleep"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // residueFixture is one 48 GiB card on one node and a sleepable deployment of
 // a model of the given size and dtype, its one instance on the card.
 func residueFixture(t *testing.T, weightBytes int64, dtype string) (*store.Store, *store.Node, *store.Deployment) {
 	t.Helper()
-	st, err := store.Open("file:planning_residue_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_residue_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +35,7 @@ func residueFixture(t *testing.T, weightBytes int64, dtype string) (*store.Store
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "residue", ModelID: model.ID, NodeID: node.ID, ServedName: "residue", Engine: "vllm", Sleepable: true, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "residue", ModelID: model.ID, NodeID: node.ID, ServedName: "residue", Engine: "vllm", Sleepable: true, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +173,32 @@ func TestL1SleepIsRefusedWhenTheHostCannotHoldTheWeights(t *testing.T) {
 	}
 }
 
+// The host check counts the weights the instance's launch was resolved with
+// (here a template component brings 40 GiB of model weights to 56 GiB), the
+// same figure the memory limit check and the skipped prewarm use; the
+// model's size stands in for a row without a record, and a host that holds
+// the model alone but not the launch's total is refused.
+func TestL1HostCheckCountsTheLaunchWeights(t *testing.T) {
+	st, node, dep := residueFixture(t, 40<<30, "bfloat16")
+	host := func(string) (int64, int64, bool) { return 52 << 30, 64 << 30, true }
+	insts, err := st.InstancesForDeployment(dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal := L1HostMemoryRefusal(st, dep, insts, host); refusal != nil {
+		t.Fatalf("40 GiB of model weights onto 52 GiB free (4 GiB headroom) refused without a record: %+v", refusal)
+	}
+	record := ScheduleRecord{Breakdown: estimate.Breakdown{WeightBytes: 56 << 30}}.Encode()
+	if err := st.DB().Model(&store.Instance{}).Where("uuid = ?", "residue-1").Update("schedule_expl", record).Error; err != nil {
+		t.Fatal(err)
+	}
+	insts, _ = st.InstancesForDeployment(dep.ID)
+	refusal := L1HostMemoryRefusal(st, dep, insts, host)
+	if refusal == nil || refusal.Code != sleep.CodeHostMemoryInsufficient || refusal.Params["need_gib"] != "56.0" || refusal.Params["node"] != node.DisplayName() {
+		t.Fatalf("56 GiB launched onto 52 GiB free = %+v", refusal)
+	}
+}
+
 // A failed sleep transition holds its whole card until the agent confirms
 // the engine gone; that confirmation (a stopped report) ends its sleep phase
 // while the failed row stays as the unit's spent attempt, and the card is
@@ -204,7 +232,7 @@ func TestAFailedSleepReleasesItsCardOnceTheEngineIsGone(t *testing.T) {
 func TestConcurrentWakesUnderTheLifecycleLockAdmitOnlyOne(t *testing.T) {
 	st, node, dep := residueFixture(t, 16<<30, "bfloat16")
 	// A second sleepable deployment on the same card.
-	other, err := st.CreateDeployment(&store.Deployment{Name: "other", ModelID: dep.ModelID, NodeID: node.ID, ServedName: "other", Engine: "vllm", Sleepable: true, State: store.DeployActive})
+	other, err := createDeployment(st, &store.Deployment{Name: "other", ModelID: dep.ModelID, NodeID: node.ID, ServedName: "other", Engine: "vllm", Sleepable: true, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

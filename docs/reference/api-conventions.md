@@ -124,10 +124,12 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 
 ## 请求体
 
-管理 API 的写接口（`POST`、`PUT`、`PATCH`）的 JSON 请求体按同一套规则读：
+管理 API 的写接口（`POST`、`PUT`、`PATCH`）的 JSON 请求体按同一套规则读（取舍与理由见 [ADR 0114](../adr/0114-management-request-body-contract.md)）：
 
 - 请求体是一个 JSON 值，不超过接口的上限（通用上限 1 MiB）。不是合法 JSON、拼接了多个值，或者接口要求请求体却没给，
-  回 400 `FIELD_INVALID`，`params.field` 为 `body`；超过上限回 413，码相同。
+  回 400 `FIELD_INVALID`，`params.field` 为 `body`；超过上限回 413，码相同。个别接口对这种请求体回自己的码
+  （例如开关类接口的 `EXPERIENCE_INVALID`、`USAGE_REPORT_INVALID`），以 [API 参考](api.md) 中该接口的说明为准；
+  字段层面的问题（未知键、类型不对、重复键）仍按下面的码回答。
 - **不接受未知字段**：请求里有接口没有声明的键，回 400 `REQUEST_FIELD_UNKNOWN`，`params.field` 是这个键在请求体里的路径，
   对象键用 `.` 连接，数组元素写成 `[i]`，例如 `deployment.wake_on_request`、`roles.prefill.units[0].node`。
   键名大小写不敏感，和解码时一样。不会静默丢掉，也不会当成请求体不是 JSON。一个请求里有多个未知字段时，
@@ -141,7 +143,8 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
   `placement.pd.roles.decode.replicas` 同样带完整路径。
 - 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`、`container_overrides`），
   里面的键由接口按自己的规则判断。放错地方的键回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，
-  `params.use` 是应写的字段，例如 `quick_params.tensor_parallel_size` 应写成 `placement.tp`。
+  `params.use` 指出应使用的字段，例如 `quick_params.tensor_parallel_size` 应写成 `placement.tp`，`quick_params.served_model_name` 应写成 `served_name`。
+  如果该操作有专用接口，`params.use` 可以给出 HTTP 方法和路径，例如 `PUT /api/v1/deployments/{id}/yield-policy`。
 - **只读字段不回写**：响应里的字段不一定能出现在请求里。`id`、`created_at`、派生的状态（如部署的 `sleep_wakes_on_request`、
   `sleep_held`）等不属于任何写请求，原样回写会被当作未知字段拒收。按「读出 → 修改 → 写回」设计的接口，
   读接口返回的就是写请求的形状，可以原样回写：例如部署编辑用 `GET /deployments/{id}/draft` 的 `deployment` 作为
@@ -199,6 +202,7 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 | `401` | `INVALID_CREDENTIALS` | 登录的用户名或密码错误，核对凭据 |
 | `401` | `AUTHENTICATION_REQUIRED` | 管理凭据缺失、无效或已过期，重新登录或更换有效平台令牌 |
 | `403` | `ADMINISTRATOR_REQUIRED` | 操作需要管理员角色，使用有权限的账户 |
+| `403` | `ACTION_NOT_ALLOWED` | 动作（`params.action`，扩展的动作另有 `params.extension`）不在调用方的角色上限之内（与是否管理员无关），或被扩展推的动作收紧拒绝；见[路由的动作](api.md#路由的动作)。只有默认租户、也没有收紧时不会出现 |
 | `403` | `PLATFORM_TOKEN_READ_ONLY` / `PLATFORM_TOKEN_NOT_ALLOWED` | 只读平台令牌不能写入，或此接口只允许登录会话；按接口要求更换凭据 |
 | `403` | `MANAGEMENT_ORIGIN_REJECTED` | 管理请求的来源校验失败，检查浏览器入口与反向代理配置 |
 | `404` / `405` | 具体码，或通用码 `NOT_FOUND` / `METHOD_NOT_ALLOWED` | 资源或路由不存在 / HTTP 方法不支持，核对地址、资源 ID 和方法 |
@@ -211,7 +215,7 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 上述约定针对管理 API，推理网关的错误格式见 [OpenAI 兼容网关](openai-gateway.md)。错误码定义见
 `internal/server/api/errors.go`、`errors_<领域>.go`（如镜像目录与更新来源的 `errors_images.go`）与 `internal/server/messages`（通用码在 `messages/http.go`），具体接口还可能返回业务错误码。
 
-集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。
+集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503）。成员续期证书的成员路由被拒绝时回 `CLUSTER_CERTIFICATE_RENEWAL_REFUSED`（403，成员已被吊销或接纳记录与出示的证书不符，重试无用，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。不是 leader 的成员时钟与 leader 相差超过 30 秒时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_CLOCK_SKEW`，带 `Retry-After`，参数 `offset_ms`、`limit_ms`；请求没有被处理，偏差回到 5 秒以内后成员自行恢复（见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 12）。
 
 控制面集群的成员在不能提交写入时返回 503（代码 `SERVICE_UNAVAILABLE`）：写入只有持有数据库 leader 的成员能提交而本成员不是，或本成员的业务写入已关闭。此时没有任何内容被提交，集群入口可以把请求改发给别的成员。尚未开放业务的成员对业务路径返回 503，正文是纯文本 `member business service is not ready`，不是 JSON。
 

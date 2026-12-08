@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // midRequestFailConn is a tunnel stream that opens fine and takes the whole
@@ -73,7 +74,7 @@ func (midRequestFailHub) Reconnecting(string) bool { return false }
 // replica to switch to, so the status the client gets is the classification.
 func newMidRequestProxy(t *testing.T, name string, hub Tunneler) (*Proxy, string) {
 	t.Helper()
-	st, err := store.Open("file:proxy_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func newMidRequestProxy(t *testing.T, name string, hub Tunneler) (*Proxy, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,9 +9,9 @@ import (
 
 // NodeScheduling is whether a node takes new replicas. It is the
 // operator's to set, with one exception: a node whose container runtime
-// cannot give a container its accelerators is cordoned by the platform,
-// because every deployment on it would fail at container start while its
-// cards look perfectly fine (Node.RuntimeGPUBlocked). The operator can
+// cannot run instances - it cannot give a container the accelerators, or
+// never came up - is cordoned by the platform, because no deployment on it
+// could start while its cards look perfectly fine (Node.RuntimeGPUBlocked). The operator can
 // still turn scheduling back on — they are shown why it was turned off and
 // may know better — and the platform will cordon it again on the next
 // report while the cause remains. Once a report shows the cause gone, the

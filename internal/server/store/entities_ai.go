@@ -16,6 +16,8 @@ import "time"
 // connection (Open sets SetMaxOpenConns(1)) is what makes the read-then-write in
 // those transactions safe on SQLite; the index is the backstop that does not
 // depend on it.
+//
+// Ownership: platform.
 type AIConfig struct {
 	ID        uint   `gorm:"primaryKey"`
 	Name      string `gorm:"size:64"`

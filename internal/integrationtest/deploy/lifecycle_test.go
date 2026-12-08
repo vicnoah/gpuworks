@@ -38,7 +38,13 @@ func (d *switchableDriver) Run(ctx context.Context, spec runtime.WorkloadSpec) (
 // two-replica deployment created through the public API.
 func lifecycleEnv(t *testing.T, driver runtime.Driver) (*testenv.Env, *testenv.APIClient, uint) {
 	t.Helper()
-	env := testenv.New(t)
+	return lifecycleEnvIn(t, testenv.New(t), driver)
+}
+
+// lifecycleEnvIn is lifecycleEnv in env, such as one that can restart its
+// server (testenv.NewOnDisk).
+func lifecycleEnvIn(t *testing.T, env *testenv.Env, driver runtime.Driver) (*testenv.Env, *testenv.APIClient, uint) {
+	t.Helper()
 	env.AddNode("lifecycle-node", testenv.WithGPUs(2, testenv.GPUSpec{Model: "A100", VRAMMB: 24576}), testenv.WithDriver(driver))
 	env.WaitNodeOnline(t, "lifecycle-node")
 	nodes, err := env.Store().ListNodes()

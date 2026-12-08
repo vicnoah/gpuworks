@@ -24,7 +24,7 @@ func TestUninstallSystemdOverridesAllSearchPathsAndPrefixes(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(dir, "override.conf"), []byte("[Service]\nExecStart=/other/service\n"), 0o644); err != nil {
 						t.Fatal(err)
 					}
-					if err := CheckUninstallServiceOverrides(filepath.Join(roots[0], unit), roots...); err == nil {
+					if err := CheckUninstallServiceOverrides(filepath.Join(roots[0], unit), nil, roots...); err == nil {
 						t.Fatal("effective systemd override accepted")
 					}
 				})
@@ -59,7 +59,7 @@ func TestUninstallSystemdOverridesAdjacentAndUnsafeDirectories(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := CheckUninstallServiceOverrides(path, filepath.Join(root, "run")); err == nil {
+			if err := CheckUninstallServiceOverrides(path, nil, filepath.Join(root, "run")); err == nil {
 				t.Fatal("unsafe override path accepted")
 			}
 		})
@@ -77,7 +77,7 @@ func TestUninstallSystemdOverridesIgnoresUnrelatedAndNonConfigFiles(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if err := CheckUninstallServiceOverrides(filepath.Join(root, "gpuworks.service"), root); err != nil {
+	if err := CheckUninstallServiceOverrides(filepath.Join(root, "gpuworks.service"), nil, root); err != nil {
 		t.Fatal(err)
 	}
 }

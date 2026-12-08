@@ -47,6 +47,10 @@ type DriverInfo struct {
 	// HoldsImages: it keeps container images of its own, which a node that
 	// switched to another runtime can still copy from.
 	HoldsImages bool
+	// ResourceLimits: its containers can be held to CPU and memory limits
+	// (ADR 0121). A driver that can also says, through ResourceLimitProber,
+	// whether this host's cgroups let it.
+	ResourceLimits bool
 	// Note is appended to the driver's name in the log line that says
 	// automatic detection chose it.
 	Note string
@@ -65,8 +69,8 @@ var drivers = []DriverInfo{
 			return ""
 		},
 	},
-	{Name: DriverDocker, View: ViewGranted, HoldsImages: true},
-	{Name: DriverNerdctl, View: ViewGranted, HoldsImages: true, Note: "no docker daemon"},
+	{Name: DriverDocker, View: ViewGranted, HoldsImages: true, ResourceLimits: true},
+	{Name: DriverNerdctl, View: ViewGranted, HoldsImages: true, ResourceLimits: true, Note: "no docker daemon"},
 	{
 		// runveil is PRoot on Linux ptrace, which macOS lacks.
 		Name: DriverUdocker, View: ViewHost, HoldsImages: true, Note: "no docker daemon",
@@ -79,7 +83,7 @@ var drivers = []DriverInfo{
 	},
 	// Never detected automatically: an agent is a Kubernetes node's because
 	// it was deployed as one.
-	{Name: DriverKube, View: ViewGranted},
+	{Name: DriverKube, View: ViewGranted, ResourceLimits: true},
 }
 
 // Drivers lists every runtime driver. Automatic detection tries them in

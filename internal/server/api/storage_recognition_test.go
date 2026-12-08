@@ -69,23 +69,19 @@ func TestStorageImportReparsesMetadataAndKeepsEntryDirectoryIdentity(t *testing.
 		if failRPC {
 			return nil, errors.New("storage unavailable")
 		}
-		if uuid != node.UUID || method != proto.RPCRegisterPath {
+		if uuid != node.UUID || method != proto.RPCModelInspectDir {
 			t.Fatalf("unexpected RPC: %s %s", uuid, method)
 		}
 		p := params.(map[string]any)
-		if p["inspect_metadata"] != true || p["storage_id"] != shared.ID {
+		if len(p) != 2 || p["storage_id"] != shared.ID {
 			t.Fatalf("metadata parsing not scoped to storage: %v", p)
 		}
 		dir := p["path"].(string)
-		report, err := modelscan.ParseMetadataWithin(ctx, root, dir)
+		in, err := modelscan.InspectDir(ctx, root, dir)
 		if err != nil {
 			return nil, err
 		}
-		size, err := modelscan.ValidateModelDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(registerPathResponse{Path: dir, SizeBytes: size, Metadata: &report})
+		return json.Marshal(in)
 	}}}
 	page := proto.StorageScanResult{Candidates: []proto.StorageScanCandidate{{RelPath: "org/model/a", Source: "local", SourceID: "org/model/a", Format: "transformers", Tasks: []string{"text-ranking"}}}, Complete: true}
 	annotated := h.annotateScan(shared, node, page)
@@ -170,17 +166,18 @@ func TestMetadataReportSeedsSingleModelPreview(t *testing.T) {
 		ConfigRaw: `{"architectures":["BertModel"]}`, Tasks: []string{"feature-extraction"},
 	}
 	h := apiHandlers{d: Deps{Store: st, CallNode: func(_ context.Context, _, method string, params any) (json.RawMessage, error) {
-		if method != proto.RPCRegisterPath || params.(map[string]any)["inspect_metadata"] != true {
+		p := params.(map[string]any)
+		if method != proto.RPCModelInspectDir || len(p) != 1 || p["path"] != "/model" {
 			t.Fatalf("unexpected metadata fetch: %s", method)
 		}
-		return json.Marshal(registerPathResponse{Path: "/model", SizeBytes: 123, Metadata: &report})
+		return inspectionAnswer(t, "/model", 123, report), nil
 	}}}
-	preview, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/model")
+	preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict)
 	if err != nil || len(preview.Operations) != 1 || preview.Operations[0].Type != "openai.embeddings" {
 		t.Fatalf("preview=%+v err=%v", preview, err)
 	}
 	report.Tasks = nil
-	preview, err = h.buildLocalModelPreview(context.Background(), node.UUID, "/model")
+	preview, _, err = h.buildLocalModelPreview(context.Background(), node.UUID, "/model", admitStrict)
 	if err != nil || len(preview.Operations) != 0 {
 		t.Fatalf("unknown defaulted to chat: %+v %v", preview, err)
 	}

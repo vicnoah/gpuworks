@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -18,13 +17,6 @@ import (
 // The fixture contains only the selected node's structured refusal, not a
 // second implementation of GPU predicate matching.
 func TestAMDHardwareRefusalMatchesUIFixture(t *testing.T) {
-	// The shared fixture changes the process-wide default image. Restore it
-	// so this AMD case cannot change later vendors' image warning contracts.
-	profile, err := deploy.ProfileForEngine("vllm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { deploy.SetDefaultImage("vllm", profile.DefaultImage) })
 	h, templateID := evaluateFixtureWorld(t)
 	catalog, err := h.d.Store.InferenceModelByModelID("acme/fixture")
 	if err != nil {

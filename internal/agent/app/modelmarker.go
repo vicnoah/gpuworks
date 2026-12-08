@@ -143,7 +143,8 @@ func isModelPresent(dir string) bool {
 		if name == "config.json" {
 			hasConfig = true
 		}
-		if filepath.Ext(name) == ".safetensors" || filepath.Ext(name) == ".gguf" || filepath.Ext(name) == ".bin" || filepath.Ext(name) == ".pt" {
+		switch filepath.Ext(name) {
+		case ".safetensors", ".gguf", ".bin", ".pt", ".strata":
 			hasWeights = true
 		}
 		return nil

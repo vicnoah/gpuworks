@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPlatformTokenLifecycle(t *testing.T) {
@@ -32,9 +33,9 @@ func TestPlatformTokenLifecycle(t *testing.T) {
 	if !strings.HasPrefix(full, "gwp_") || len(full) != 47 || row.Prefix != full[:12] || strings.Contains(row.Hash, full) || row.Hash == "" {
 		t.Fatalf("token %q row %+v", full, row)
 	}
-	got, user, ok := s.VerifyPlatformToken(full)
-	if !ok || got.ID != row.ID || got.Scope != PlatformTokenRead || user.Username != "admin" || got.LastUsedAt == nil {
-		t.Fatalf("verify = %+v %+v %v", got, user, ok)
+	got, user, err := s.VerifyPlatformToken(full)
+	if err != nil || got.ID != row.ID || got.Scope != PlatformTokenRead || user.Username != "admin" || got.LastUsedAt == nil {
+		t.Fatalf("verify = %+v %+v %v", got, user, err)
 	}
 	// last_used_at is written at most once a minute.
 	first := *got.LastUsedAt
@@ -43,8 +44,8 @@ func TestPlatformTokenLifecycle(t *testing.T) {
 		t.Fatalf("last used moved within the minute: %v -> %v", first, again.LastUsedAt)
 	}
 	for _, bad := range []string{"", "gw-" + full[4:], full + "x", full[:len(full)-1]} {
-		if _, _, ok := s.VerifyPlatformToken(bad); ok {
-			t.Fatalf("%q verified", bad)
+		if tok, user, err := s.VerifyPlatformToken(bad); !errors.Is(err, ErrInvalidPlatformToken) || tok != nil || user != nil {
+			t.Fatalf("%q = %+v %+v %v, want ErrInvalidPlatformToken", bad, tok, user, err)
 		}
 	}
 
@@ -53,8 +54,8 @@ func TestPlatformTokenLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.VerifyPlatformToken(expired); ok {
-		t.Fatal("an expired token verified")
+	if _, _, err := s.VerifyPlatformToken(expired); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("an expired token = %v, want ErrInvalidPlatformToken", err)
 	}
 	rows, err := s.ListPlatformTokens(admin.ID)
 	if err != nil || len(rows) != 2 || rows[0].Name != "old" {
@@ -69,15 +70,15 @@ func TestPlatformTokenLifecycle(t *testing.T) {
 	if _, err := s.DeletePlatformToken(admin.ID, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.VerifyPlatformToken(full); ok {
-		t.Fatal("a revoked token verified")
+	if _, _, err := s.VerifyPlatformToken(full); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("a revoked token = %v, want ErrInvalidPlatformToken", err)
 	}
 
 	// A token acts with its user as they are: a role changed or a user
 	// deleted outside the store is picked up once the cached check lapses.
 	full, _, _ = s.CreatePlatformToken(admin.ID, "role", PlatformTokenWrite, nil)
-	if _, user, ok := s.VerifyPlatformToken(full); !ok || user.Role != "admin" {
-		t.Fatalf("before the role change: %+v %v", user, ok)
+	if _, user, err := s.VerifyPlatformToken(full); err != nil || user.Role != "admin" {
+		t.Fatalf("before the role change: %+v %v", user, err)
 	}
 	if err := s.db.Model(&User{}).Where("id = ?", admin.ID).Update("role", "user").Error; err != nil {
 		t.Fatal(err)
@@ -86,15 +87,15 @@ func TestPlatformTokenLifecycle(t *testing.T) {
 		t.Fatalf("a cached check re-read the user: %+v", user)
 	}
 	s.platformTokens.forget(auth.HashPlatformToken(full))
-	if _, user, ok := s.VerifyPlatformToken(full); !ok || user.Role != "user" {
-		t.Fatalf("after the role change: %+v %v", user, ok)
+	if _, user, err := s.VerifyPlatformToken(full); err != nil || user.Role != "user" {
+		t.Fatalf("after the role change: %+v %v", user, err)
 	}
 	if err := s.db.Delete(&User{}, admin.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.platformTokens.forget(auth.HashPlatformToken(full))
-	if _, _, ok := s.VerifyPlatformToken(full); ok {
-		t.Fatal("a deleted user's token verified")
+	if _, _, err := s.VerifyPlatformToken(full); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("a deleted user's token = %v, want ErrInvalidPlatformToken", err)
 	}
 }
 
@@ -115,14 +116,14 @@ func TestPlatformTokenRevokeRacingAVerifyIsNotCached(t *testing.T) {
 	if _, ok := s.platformTokens.lookup(hash, time.Now()); ok {
 		t.Fatal("a read that raced the revoke was cached")
 	}
-	if _, _, ok := s.VerifyPlatformToken(full); ok {
-		t.Fatal("a revoked token verified")
+	if _, _, err := s.VerifyPlatformToken(full); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("a revoked token = %v, want ErrInvalidPlatformToken", err)
 	}
 }
 
 func TestPlatformTokensMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,11 +8,12 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceSpecStartTimeoutMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +79,7 @@ func TestInferenceSpecStartTimeoutMigration(t *testing.T) {
 // start_timeout_sec is stored on the spec row, read back unchanged, and kept
 // when an import of a user spec rewrites the model's other specs.
 func TestInferenceSpecStartTimeoutRoundTrip(t *testing.T) {
-	st, err := Open("file:inference_spec_start_timeout_round_trip?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "inference_spec_start_timeout_round_trip"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

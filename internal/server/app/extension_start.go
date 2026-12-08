@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/accounts"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/holdpass"
+	"gpuworks.ai/gpuworks/internal/server/leaderterm"
+	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/pushstate"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/version"
@@ -34,13 +38,18 @@ type extensionSet struct {
 	// answers are what each module tells the other cluster members that
 	// ask it, by module name.
 	answers map[string]MemberAnswerer
+	// files are where each module keeps the files other members stream to
+	// it, by module name (member_files.go).
+	files map[string]MemberFileReceiver
 	// platform limits the whole server, registered by platformBy.
 	platform   api.PlatformLimiter
 	platformBy string
 	holders    int
 	holds      *holdpass.Runner
-	services   []func(context.Context)
-	closed     bool
+	// services are the modules' background loops and the set's own, each
+	// with its placement among cluster members.
+	services []leaderterm.Worker
+	closed   bool
 	// plugins is the plugin administration of the built-in plugins module.
 	plugins api.PluginAdmin
 	// routes serves the installed plugin packages' routes.
@@ -52,6 +61,22 @@ type extensionSet struct {
 	// (api.ExtensionDeps.Finish); Host.CompleteSignIn and RefuseSignIn use
 	// it while serving requests.
 	finish api.SignInFinisher
+	// work announces the nodes whose work went between none and some, once
+	// a module reads Host.NodeFleetWork.
+	work *store.NodeWorkWatch
+	// pushers are the modules that declared pushed state, by name
+	// (Host.DeclarePushedState); state is pushed state, which the plugins
+	// module opens after every other module's Init. pushers is written
+	// only during Init; state is read by modules' goroutines while it is
+	// set, so it is an atomic pointer.
+	pushers map[string]*modulePusher
+	state   atomic.Pointer[pushstate.State]
+	// recovery counts the failed instances the controller may still recover
+	// in place (planning.RecoverableByNode, with the controller's own retry
+	// budget) and the ranks node replacement moved off a node and may put
+	// back (Retries.ReturnedRanks), for Host.NodeFleetWork and the work watch
+	// alike, so both count a deployment again only when its rows moved.
+	recovery *store.RecoveryCounts
 }
 
 // holdPassFloor is the least time between two passes of the scheduling
@@ -86,12 +111,24 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 	}()
 	set := &extensionSet{holds: holdpass.NewScoped(applySchedulingHolds(a.store), a.log.With("component", "scheduling_holds"), holdPassFloor),
 		accounts: accounts.NewRegistry(accountStore{a.store}, cfg.AuthExternalProvision, a.log.With("component", "accounts"))}
+	set.recovery = store.NewRecoveryCounts(store.RecoveryRule{Count: planning.RecoverableByNode, Attempts: a.ctrl.Retries().MaxAttempts, Returned: a.ctrl.Retries().ReturnedRanks}, store.NodeWorkMaxAge)
+	set.work = store.NewNodeWorkWatch(a.store, a.log.With("component", "node_work"), store.NodeWorkFloor, store.NodeWorkMaxAge, set.recovery)
+	set.services = append(set.services, leaderterm.Every("extension_node_work",
+		"announces node work to the modules of this process, which may run on any member; it only reads the store", set.work.Run))
 	section := serverconfig.File{Extensions: cfg.Sections}
 	plugins := &pluginsModule{cfg: cfg, st: a.store}
 	for _, m := range append(slices.Clip(cfg.Extensions.Modules), Module(plugins)) {
 		name := m.Name()
 		if svc, ok := m.(Service); ok {
-			set.services = append(set.services, moduleService(a, name, svc))
+			worker := moduleService(a, name, svc)
+			if _, err := leaderterm.NewPlan(worker); err != nil {
+				return fmt.Errorf("extension %s: service: %w", name, err)
+			}
+			set.services = append(set.services, worker)
+		} else if _, runs := m.(interface{ Run(context.Context) error }); runs {
+			// A module written before services declared a placement would
+			// otherwise stop being run, silently.
+			return fmt.Errorf("extension %s: service: it has Run but no Placement; declare where it runs (app.OnLeader, or app.OnEveryMember with the reason)", name)
 		}
 		starter, ok := m.(Initializer)
 		if !ok {
@@ -120,7 +157,14 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			return fmt.Errorf("apply extension scheduling holds: %w", err)
 		}
 		a.log.Info("applied extension scheduling holds", "held", len(held), "released", len(released))
-		set.services = append(set.services, set.holds.Run)
+		// A pass writes the holds into the replicated store.
+		// Each term begins with a pass over the whole fleet: the holds were
+		// last applied by whichever member led before.
+		holds := set.holds
+		set.services = append(set.services, leaderterm.Leader("extension_scheduling_holds", func(ctx context.Context) {
+			holds.Request()
+			holds.Run(ctx)
+		}))
 	}
 	if deps.Extensions, err = set.apiDeps(); err != nil {
 		return err
@@ -152,18 +196,26 @@ func (set *extensionSet) apiDeps() (api.ExtensionDeps, error) {
 	if err != nil {
 		return api.ExtensionDeps{}, err
 	}
-	return api.ExtensionDeps{Extensions: set.apis, Features: gate, Banners: set.banners, Edition: version.Edition, Plugins: set.plugins,
-		Platform: set.platform, PlatformOwner: set.platformBy}, nil
+	deps := api.ExtensionDeps{Extensions: set.apis, Features: gate, Banners: set.banners, Edition: version.Edition, Plugins: set.plugins,
+		Platform: set.platform, PlatformOwner: set.platformBy}
+	// Pushed state answers the action restrictions the modules push, and
+	// learns which actions the compiled extensions' routes take.
+	if state := set.state.Load(); state != nil {
+		deps.Restrictions, deps.RouteActions = state.ActionRestrictions, state.SetExtensionActions
+	}
+	return deps, nil
 }
 
-// moduleService runs a module's Service on Run's context and logs an error it
-// stops with while the server is still running.
-func moduleService(a *App, name string, svc Service) func(context.Context) {
-	return func(ctx context.Context) {
+// moduleService is a module's Service as a worker in its declared placement:
+// it runs on its worker context and logs an error it stops with while that
+// context is still live.
+func moduleService(a *App, name string, svc Service) leaderterm.Worker {
+	where, reason := svc.Placement()
+	return leaderterm.Worker{Name: "extension_" + name, Placement: where, Reason: reason, Run: func(ctx context.Context) {
 		if err := svc.Run(ctx); err != nil && ctx.Err() == nil {
 			a.log.Error("extension service stopped", "module", name, "err", err)
 		}
-	}
+	}}
 }
 
 // signInRedeemer is the API's view of the sign-in tickets: the store's

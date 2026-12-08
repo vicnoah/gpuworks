@@ -2,6 +2,7 @@ package storagemount
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -35,15 +36,39 @@ func (c *stuckClock) advance(d time.Duration) {
 const sinceText = "no answer since 2026-11-17T09:50:27Z"
 
 // stuckNFS mounts an export through the manager and then hangs its statfs,
-// as a hard NFS mount whose server went away does. The returned function
+// as a hard NFS mount whose server went away does, with the agent's own
+// statfs on it already timed out and still blocked: the checks that follow
+// find the storage's key taken and are told at once. The returned function
 // lets the calls blocked so far return; the test's cleanup calls it too.
 func stuckNFS(t *testing.T, e *env, mut ...func(*Options)) (*Manager, *stuckClock, Spec, func()) {
+	t.Helper()
+	m, clock, sp, unblock := hangingNFS(t, e, mut...)
+	// The blocked statfs times out after 10ms rather than the call time
+	// limit, so no test waits it out.
+	if err := m.g.run(t.Context(), storageKey(sp.ID), 10*time.Millisecond, func() error {
+		_, err := m.o.Statfs(sp.Path)
+		return err
+	}); !errors.Is(err, ErrUnresponsive) {
+		t.Fatalf("statfs on the hung mount = %v", err)
+	}
+	return m, clock, sp, unblock
+}
+
+// hangingNFS is stuckNFS before any call has blocked: the next check's own
+// statfs is the one that hangs, and it waits out the call time limit.
+//
+// The limit is the production one, not newEnv's 300ms: the calls that do
+// answer (the new mount's checks after a forced unmount, the write probe)
+// are real file operations, and a busy CI machine took longer than 300ms
+// over one of them.
+func hangingNFS(t *testing.T, e *env, mut ...func(*Options)) (*Manager, *stuckClock, Spec, func()) {
 	t.Helper()
 	clock := newStuckClock()
 	e.h.exports["nas:/m"] = fakeExport{}
 	m := e.manager(append([]func(*Options){func(o *Options) {
 		o.Now = clock.Now
 		o.StuckRemountAfter = 3 * time.Minute
+		o.CallTimeout = 2 * time.Second
 	}}, mut...)...)
 	sp := e.nfsSpec(1, "m", "nas:/m")
 	wantState(t, one(t, m, sp), StateReady, "")
@@ -70,7 +95,7 @@ func forcedUmounts(h *fakeHost) int {
 // the first call is still blocked.
 func TestStuckMountIsForcedOffAndMountedAgainWhileItsCallNeverReturns(t *testing.T) {
 	e := newEnv(t)
-	m, clock, sp, _ := stuckNFS(t, e)
+	m, clock, sp, _ := hangingNFS(t, e)
 	// The forced unmount takes the filesystem away; calls made after it reach
 	// the new mount, while the one blocked before stays blocked.
 	e.h.forced = func(path string) { e.sf.letThrough(path) }
@@ -168,7 +193,7 @@ func TestStuckMountTheAgentDidNotCreateIsNeverForcedOff(t *testing.T) {
 	for _, existing := range []bool{true, false} {
 		e := newEnv(t)
 		clock := newStuckClock()
-		m := e.manager(func(o *Options) { o.Now = clock.Now })
+		m := e.manager(func(o *Options) { o.Now = clock.Now; o.CallTimeout = 2 * time.Second })
 		sp := e.nfsSpec(1, "m", "nas:/m")
 		sp.Existing = existing
 		if err := os.MkdirAll(sp.Path, 0o755); err != nil {
@@ -295,7 +320,7 @@ func TestStuckCacheOrLocalDirectoryIsReportedOnly(t *testing.T) {
 	e := newEnv(t)
 	clock := newStuckClock()
 	e.h.exports["nas:/m"] = fakeExport{}
-	m := e.manager(func(o *Options) { o.Now = clock.Now })
+	m := e.manager(func(o *Options) { o.Now = clock.Now; o.CallTimeout = 2 * time.Second })
 	sp := e.nfsSpec(1, "m", "nas:/m")
 	sp.Type, sp.CachePath = TypeNFSCache, e.path("cache")
 	local := Spec{ID: 2, Type: TypeLocal, Path: e.path("local")}

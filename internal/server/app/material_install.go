@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -102,20 +102,18 @@ func checkMaterialConsumerReferences(ctx context.Context, st *store.Store, recei
 		return err
 	}
 	for _, run := range runs {
-		if strings.HasPrefix(run.TokenizerRef, "hf://") || strings.HasPrefix(run.TokenizerRef, "ms://") {
+		// The same scope as the inventory: only a reference shaped like a
+		// tokenizer a server keeps is material, and it keeps every check
+		// below (ADR 0095, addendum of 2026-12-05).
+		file, named := benchrun.TokenizerFileRef(run.TokenizerRef)
+		if !named || !benchrun.ManagedTokenizerRef(file, run.LoadOrigin) {
 			continue
 		}
-		if parsed, err := url.Parse(run.TokenizerRef); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
-			continue
+		path := file
+		if name, ok := benchrun.ArtifactTokenizerName(file); ok {
+			path = name
 		}
-		ref := run.TokenizerRef
-		if strings.HasPrefix(ref, "artifact://") {
-			ref = strings.TrimPrefix(ref, "artifact://")
-			if !strings.HasPrefix(ref, "tokenizer-") || !strings.HasSuffix(ref, ".json") {
-				return errors.New("invalid uploaded tokenizer reference")
-			}
-		}
-		if err := check(ref, MaterialBenchmarkInput); err != nil {
+		if err := check(path, MaterialBenchmarkInput); err != nil {
 			return err
 		}
 	}

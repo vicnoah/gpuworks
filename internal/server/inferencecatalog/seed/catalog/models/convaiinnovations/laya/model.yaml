@@ -54,7 +54,7 @@ specs:
     HF_HUB_OFFLINE: '1'
   assets:
   - file: assets/gpuworks-laya-runtime.tar.gz
-    sha256: 2fa9e4443d882eb5c02c9244a37d94c730826eb1e900a6dc4254e549cb4bf730
+    sha256: d506e36d8cf0b023649ab5b9e5fd3104a507f439da6bc87001765b190c95c97a
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3

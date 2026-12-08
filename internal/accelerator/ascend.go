@@ -76,8 +76,11 @@ var ascendVendor = vendorSpec{
 	arch:        func(archID, _ string) Arch { return Arch{ID: archID, Family: ascendFamily(archID)} },
 	cardNetwork: &ascendCardNetwork,
 
-	runtimes:        []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
-	supports:        Features,
+	runtimes: []string{RuntimeDocker, RuntimeNerdctl, RuntimeUdocker, RuntimeKube},
+	// Every feature but CPU weight offload: vllm-ascend refuses
+	// --cpu-offload-gb when the weights load (GWKS-817, vllm-ascend in
+	// cann9.2-910b-vllm0.32.0rc1-r1).
+	supports:        []Feature{FeatureEngineSleep, FeatureMultiNode, FeaturePD, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache},
 	partition:       ascendLogicalBackend{},
 	gpuPlugins:      map[string]string{RuntimeDocker: PluginAscendDockerRuntime},
 	assetBundles:    true,

@@ -19,7 +19,7 @@ func networkTestSession(t *testing.T, h *Hub, caps []string, send func(string, u
 	h.mu.Lock()
 	h.sessions[uuid] = s
 	h.mu.Unlock()
-	t.Cleanup(s.markClosed)
+	t.Cleanup(func() { s.End(retireSessionClosed) })
 	return s
 }
 
@@ -176,7 +176,7 @@ func TestNetworkRequestReadsAfterFullReplayAndStopsWhenClosed(t *testing.T) {
 	if data.Network == nil || data.Network.HTTPProxy != "http://after-replay.invalid" {
 		t.Fatalf("stale policy after replay: %s", env.D)
 	}
-	s.markClosed()
+	s.End(retireSessionClosed)
 	for range 10 {
 		h.RequestNetworkSync(s.NodeUUID)
 	}
@@ -197,7 +197,7 @@ func TestNetworkRequestClosedDuringInitialReplayNeverSends(t *testing.T) {
 			s := &Session{hub: h, NodeUUID: uuid, closed: make(chan struct{}), initialPushDone: make(chan struct{}), caps: caps, sendFn: func(kind string, id uint64, data any) error { sent <- proto.Envelope{T: kind}; return nil }}
 			h.sessions[uuid] = s
 			h.RequestNetworkSync(uuid)
-			s.markClosed()
+			s.End(retireSessionClosed)
 			close(s.initialPushDone)
 			select {
 			case <-sent:

@@ -68,7 +68,7 @@ specs:
   display_name_en: MI300X / MI325X / MI350X / MI355X · FP8 · 8 GPUs · Speculative
   scenario: balanced
   engine: vllm
-  image: vllm/vllm-openai-rocm:v0.29.0
+  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
   weights:
     quantization: fp8
     sources:

@@ -34,7 +34,7 @@ func TestGPUAllocationCountsPartitionFleet(t *testing.T) {
 	if err := rig.st.UpdateNodeStatus(node.UUID, proto.NodeStatus{GPUs: cards}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := rig.st.CreateDeployment(&store.Deployment{Name: "allocation-counts", NodeID: node.ID, State: "active"})
+	dep, err := createDeployment(rig.st, &store.Deployment{Name: "allocation-counts", NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

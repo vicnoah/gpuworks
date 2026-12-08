@@ -179,8 +179,7 @@ function ServiceMonitorPageContent() {
           <AsOfCaption asOf={layoutData.as_of} stale={layoutData.stale} />
           <PickedRangeNote />
 
-          {layoutData.deployment.replicas.ready === 0 && layoutData.deployment.replicas.desired > 0 &&
-            (layoutData.replicas.length === 0 || layoutData.replicas.some((replica) => replica.state !== "asleep" && replica.state !== "stopped")) && (
+          {layoutData.deployment.no_ready_replica && (
             <Alert
               type="warning"
               showIcon

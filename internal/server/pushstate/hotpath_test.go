@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/fleetcap"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -13,9 +14,10 @@ import (
 )
 
 // hotState is a State with every kind pushed at a realistic size: 1000
-// nodes placed for capacity, 2000 explicit holds, 200 feature rows.
+// nodes placed for capacity, 2000 explicit holds, 200 feature rows, and a
+// compiled module's table of holds beside the plugins'.
 func hotState(t testing.TB) *harness {
-	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z")).load()
+	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z"), withModules(holdMod, gatekeeper)).load()
 	nodes := make([]fleetcap.Node, 1000)
 	for i := range nodes {
 		nodes[i] = fleetcap.Node{ID: uint(i + 1), Cards: 8}
@@ -38,6 +40,8 @@ func hotState(t testing.TB) *harness {
 	}
 	holds.WriteString(`}}`)
 	h.push2(pusherOf(acmeOps, "push:node_holds"), extapi.KindNodeHolds, 1, holds.String())
+	h.push2(holdMod.Pusher(), extapi.KindNodeHolds, 1, `{"nodes":{"4001":{"code":"HOLDMOD_HELD","params":{"ticket":"M"}},"4002":{"code":"HOLDMOD_HELD"}}}`)
+	h.push2(gatekeeper.Pusher(), extapi.KindActionRestrictions, 1, manyRestrictions(3000))
 	h.selectNow()
 	return h
 }
@@ -52,6 +56,7 @@ func hookCases(s *State) map[string]func() {
 		hold    Hold
 		banners []Banner
 		refusal *messages.ProductError
+		allowed bool
 	)
 	return map[string]func(){
 		"Availability, full":             func() { av = s.Availability("acme.backup") },
@@ -62,12 +67,19 @@ func hookCases(s *State) map[string]func() {
 		"Hold, kept node":                func() { hold = s.Hold(5, 8) },
 		"Hold, capacity-held node":       func() { hold = s.Hold(950, 8) },
 		"Hold, explicit hold":            func() { hold = s.Hold(3000, 8) },
+		"Hold, a module's hold":          func() { hold = s.Hold(4001, 8) },
 		"Hold, unplaced node":            func() { hold = s.Hold(5000, 8) },
 		"Hold, node whose cards changed": func() { hold = s.Hold(7, 16) },
 		"Banners, admin":                 func() { banners = s.Banners(true) },
 		"Banners, member":                func() { banners = s.Banners(false) },
+		// The management API's per request read: the snapshot, then the
+		// lookups of a restricted account and of one without a row.
+		"ActionRestrictions, restricted account": func() { allowed = s.ActionRestrictions().Allows(1, 1500, auth.ActionDeploymentsRead) },
+		"ActionRestrictions, unrestricted account": func() {
+			allowed = s.ActionRestrictions().AllowsExtension(1, 900000, "acme_reports", "acme_reports.read")
+		},
 		// Keeps the sinks used without measuring anything.
-		"": func() { _, _, _, _ = av, hold, banners, refusal },
+		"": func() { _, _, _, _, _ = av, hold, banners, refusal, allowed },
 	}
 }
 
@@ -82,7 +94,10 @@ func TestHooksDoNotAllocate(t *testing.T) {
 			t.Errorf("%s: %v allocations per call", name, n)
 		}
 	}
-	if s.Availability("acme.backup").Access != featuregate.Full || !s.Hold(950, 8).held() || !s.Hold(3000, 8).held() || s.Hold(5, 8).held() || s.GuardNode(900, 0) == nil {
+	if r := s.ActionRestrictions(); !r.Allows(1, 1500, auth.ActionDeploymentsRead) || r.Allows(1, 1500, auth.ActionDeploymentsCreate) {
+		t.Fatal("the hot state's restrictions are not what the test measures")
+	}
+	if s.Availability("acme.backup").Access != featuregate.Full || !s.Hold(950, 8).held() || !s.Hold(3000, 8).held() || s.Hold(4001, 8).Code != "HOLDMOD_HELD" || s.Hold(5, 8).held() || s.GuardNode(900, 0) == nil {
 		t.Fatal("the hot state is not what the test measures")
 	}
 }

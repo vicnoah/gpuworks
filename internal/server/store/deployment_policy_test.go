@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func openPolicyStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,8 @@ import (
 // shared storage's single row) and the host path the container mounts. "Is
 // this model file in use" is answered from these rows, never from a
 // deployment's storage: a deployment reads whichever copy each node has.
+//
+// Ownership: tenant, from Instance.
 type InstanceModelFile struct {
 	ID          uint   `gorm:"primaryKey"`
 	InstanceID  uint   `gorm:"index"`
@@ -32,7 +34,7 @@ func (s *Store) InstanceModelFiles(instanceIDs []uint) (map[uint][]InstanceModel
 		return out, nil
 	}
 	var rows []InstanceModelFile
-	if err := s.reader().Where("instance_id IN ?", instanceIDs).Order("id asc").Find(&rows).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Where("instance_id IN ?", instanceIDs).Order("id asc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -44,7 +46,7 @@ func (s *Store) InstanceModelFiles(instanceIDs []uint) (map[uint][]InstanceModel
 // liveReads selects the rows of instances that still hold their files, joined
 // with the model file each reads.
 func liveReads(db *gorm.DB) *gorm.DB {
-	return db.Table("instance_model_files").
+	return acrossTenants(db).db.Table("instance_model_files").
 		Joins("JOIN instances ON instances.id = instance_model_files.instance_id").
 		Joins("JOIN model_files ON model_files.id = instance_model_files.model_file_id").
 		Where("instances.state NOT IN ?", endedInstanceStates)
@@ -98,7 +100,7 @@ func (s *Store) DeploymentsReadingFiles(storageID uint) (map[uint][]uint, error)
 // model files, which is what "least recently used" orders node caches by.
 func (s *Store) touchInstanceModelFiles(inst *Instance) {
 	var ids []uint
-	if err := s.db.Model(&InstanceModelFile{}).Where("instance_id = ?", inst.ID).Pluck("model_file_id", &ids).Error; err != nil {
+	if err := acrossTenants(s.db).db.Model(&InstanceModelFile{}).Where("instance_id = ?", inst.ID).Pluck("model_file_id", &ids).Error; err != nil {
 		return
 	}
 	now := time.Now().UTC()

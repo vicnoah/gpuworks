@@ -4,6 +4,8 @@ import "time"
 
 // ClusterIdentity is explicitly initialized once, never synthesized by reads.
 // The CA fingerprint binds invitations to the authenticated cluster transport.
+//
+// Ownership: platform.
 type ClusterIdentity struct {
 	ID            uint   `gorm:"primaryKey;autoIncrement:false;check:cluster_identity_singleton,id = 1"`
 	ClusterID     string `gorm:"size:32;not null;uniqueIndex"`
@@ -14,6 +16,8 @@ type ClusterIdentity struct {
 
 // ClusterInvitation contains no bearer secret. Consumption and the associated
 // admission are committed together; old records remain to reject replay.
+//
+// Ownership: platform.
 type ClusterInvitation struct {
 	TokenHash string `gorm:"primaryKey;size:64"`
 	ClusterID string `gorm:"size:32;not null;index"`
@@ -29,9 +33,13 @@ type ClusterInvitation struct {
 // ClusterAdmission records permission, not the live Raft role or readiness.
 // A caller must verify possession of the bound public key before resuming.
 // Revocation is retained; writing this row alone does not revoke transport TLS.
+//
+// Ownership: platform.
 type ClusterAdmission struct {
 	KeyFingerprint string `gorm:"primaryKey;size:64"`
-	// Empty only for the unique seed admitted by an explicit offline operation.
+	// Empty only for the unique seed: the member admitted by the explicit
+	// offline seed operation, or the member a cluster backup was restored onto
+	// (RevokeOtherClusterAdmissions).
 	InvitationHash string `gorm:"size:64;not null;uniqueIndex"`
 	Address        string `gorm:"size:255;not null;uniqueIndex:idx_cluster_admission_address,where:revoked_at IS NULL"`
 	// Empty until the member proves its key and publishes a public HTTPS
@@ -47,6 +55,8 @@ type ClusterAdmission struct {
 // ActionGrantRosterRecord retains each replicated roster revision. A database
 // row is not an agent trust anchor; agents must pin and authenticate the roster
 // independently before using its members to verify action grants.
+//
+// Ownership: platform.
 type ActionGrantRosterRecord struct {
 	ClusterID      string `gorm:"primaryKey;size:32;not null"`
 	Revision       int64  `gorm:"primaryKey;not null;check:action_grant_roster_revision,revision > 0"`
@@ -57,6 +67,8 @@ type ActionGrantRosterRecord struct {
 // ActionGrantRosterMemberRecord stores the exact Ed25519 verification key for
 // a member in one roster revision. A transport certificate fingerprint alone
 // cannot reconstruct these bytes.
+//
+// Ownership: platform.
 type ActionGrantRosterMemberRecord struct {
 	ClusterID string `gorm:"primaryKey;size:32;not null"`
 	Revision  int64  `gorm:"primaryKey;not null"`
@@ -72,6 +84,8 @@ type ActionGrantRosterMemberRecord struct {
 // ActionGrantReservation records one majority-committed issuer decision.
 // The maximum old-authority expiry is derived by MAX(not_after_unix_ms) for a
 // scheduling generation; no separately mutable lease counter is needed.
+//
+// Ownership: platform.
 type ActionGrantReservation struct {
 	GrantID              string `gorm:"primaryKey;size:128"`
 	ClusterID            string `gorm:"size:32;not null"`
@@ -92,6 +106,8 @@ type ActionGrantReservation struct {
 // ActionDrainBarrier records that all reservations from prior generations
 // expired and their bound agent sessions reported no unfinished calls. One
 // row per cluster makes the hot reservation path a single replicated lookup.
+//
+// Ownership: platform.
 type ActionDrainBarrier struct {
 	ClusterID         string `gorm:"primaryKey;size:32"`
 	ThroughGeneration uint64 `gorm:"not null"`
@@ -100,6 +116,8 @@ type ActionDrainBarrier struct {
 
 // ActionRosterDrainBarrier records the old roster revisions whose grants
 // expired and whose bound agent ledgers reported no unfinished calls.
+//
+// Ownership: platform.
 type ActionRosterDrainBarrier struct {
 	ClusterID       string `gorm:"primaryKey;size:32"`
 	ThroughRevision uint64 `gorm:"not null"`

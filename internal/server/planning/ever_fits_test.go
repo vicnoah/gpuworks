@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
@@ -22,7 +23,7 @@ import (
 // models cost two plans and are refused with the first shape's reason; one
 // big node among them fits. Nodes the requirements exclude are not counted.
 func TestEverFitsPlansOneNodePerHardwareShape(t *testing.T) {
-	st, err := store.Open("file:planning_ever_fits?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_ever_fits"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestEverFitsPlansOneNodePerHardwareShape(t *testing.T) {
 }
 
 func TestEverFitsSkipsUnsupportedAMDRuntimeAndTriesDocker(t *testing.T) {
-	st, err := store.Open("file:planning_amd_runtime?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_amd_runtime"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestEverFitsSkipsUnsupportedAMDRuntimeAndTriesDocker(t *testing.T) {
 }
 
 func TestEverFitsRequiresEveryDataParallelReplicaCard(t *testing.T) {
-	st, err := store.Open("file:ever_fits_dp?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "ever_fits_dp"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestEverFitsRequiresEveryDataParallelReplicaCard(t *testing.T) {
 // whichever node is listed first. When no shape fits, the resolve error is
 // still what the request is refused with.
 func TestEverFitsUnresolvableShapeDoesNotVetoThePool(t *testing.T) {
-	st, err := store.Open("file:ever_fits_unresolvable?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "ever_fits_unresolvable"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestEverFitsUnresolvableShapeDoesNotVetoThePool(t *testing.T) {
 // a memory-limited deployment fits on the ready node of a pool even when an
 // otherwise identical node without the backend is listed first.
 func TestEverFitsTellsDGPUReadyNodesApart(t *testing.T) {
-	st, err := store.Open("file:ever_fits_dgpu_shape?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "ever_fits_dgpu_shape"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestEverFitsTellsDGPUReadyNodesApart(t *testing.T) {
 // launch cannot be resolved is a rejected placement when another shape fits,
 // and is left out when none does, where the error may be the request's own.
 func TestNeverFittingAnswersEachNodeOncePerShape(t *testing.T) {
-	st, err := store.Open("file:planning_never_fitting?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_never_fitting"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +380,7 @@ func TestNeverFittingAnswersEachNodeOncePerShape(t *testing.T) {
 // come: a model larger than one cap is refused on exactly the nodes with that
 // cap, at one plan per cap.
 func TestNeverFittingAnswersANodeByItsOwnStorage(t *testing.T) {
-	st, err := store.Open("file:planning_never_fitting_storage?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_never_fitting_storage"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +419,7 @@ func TestNeverFittingAnswersANodeByItsOwnStorage(t *testing.T) {
 // However many kinds of node a fleet has, one answer costs at most
 // NeverFittingBudget plans; the nodes of the kinds not asked stay on offer.
 func TestNeverFittingAsksNoMoreKindsThanItsBudget(t *testing.T) {
-	st, err := store.Open("file:planning_never_fitting_budget?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_never_fitting_budget"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -164,7 +164,7 @@ test("every vLLM-only dictionary choice stays off SGLang requests and is restore
   assert.equal((screen.getByRole("spinbutton", { name: label("cpu_offload_gb") }) as HTMLInputElement).value, "6");
 });
 
-for (const [key, value] of [["kv_cache_dtype", "fp8"], ["speculative_algorithm", "mtp"]] as const) {
+for (const [key, value] of [["kv_cache_dtype", "fp8"]] as const) {
   test(`the explicit ${key}=${value} survives until SGLang reports its closed-enum field error`, async () => {
     open({ ...sharedChoices, [key]: value }, { keys: [key] });
     await settled("vllm");
@@ -178,6 +178,18 @@ for (const [key, value] of [["kv_cache_dtype", "fp8"], ["speculative_algorithm",
     await waitFor(() => assert.ok(document.querySelector(".ant-form-item-explain-error"), "the refusal is visible beside the rendered field"));
   });
 }
+
+test("the explicit speculative_algorithm=mtp survives the switch to SGLang without a refusal", async () => {
+  // SGLang's algorithm list is suggestions like the parsers: the value stays
+  // as chosen and the server maps vLLM's method name to SGLang's spelling.
+  open({ ...sharedChoices, speculative_algorithm: "mtp" }, { keys: ["speculative_algorithm"] });
+  await settled("vllm");
+  assert.equal(quick(await confirm()).speculative_algorithm, "mtp");
+  fireEvent.click(screen.getByRole("button", { name: "Use SGLang" }));
+  await settled("sglang");
+  assert.equal(quick(requests.at(-1)!).speculative_algorithm, "mtp", "the UI neither deletes nor guesses another engine's equivalent");
+  assert.deepEqual(JSON.parse(screen.getByTestId("errors").textContent!), []);
+});
 
 test("open parser plugin names typed into the real controls survive the engine switch", async () => {
   const choices = { reasoning_parser: "acme_reasoning_v2", tool_call_parser: "acme_tools_v2" };

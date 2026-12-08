@@ -200,7 +200,7 @@ func deploymentState(d *store.Deployment, state string, insts []store.Instance) 
 		return batch.ModelFailed
 	case "stopped", deployment.StateDeleting:
 		return batch.ModelStopped
-	default: // pending, pulling, starting
+	default: // pending, pulling, starting, or PD partial while a required role is unavailable
 		return batch.ModelStarting
 	}
 }

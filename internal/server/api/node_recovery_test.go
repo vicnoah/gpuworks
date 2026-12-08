@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/recovery"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type recoveryTriggerStub struct {
@@ -55,7 +56,7 @@ func (s *recoveryTriggerStub) Trigger(_ context.Context, uuid string) (recovery.
 }
 
 func TestNodeSSHAPIIsWriteOnlyForSecretMaterial(t *testing.T) {
-	st, err := store.Open("file:node_ssh_api?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "node_ssh_api"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

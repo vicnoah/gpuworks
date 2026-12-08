@@ -6,9 +6,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // eligibleNodeFixture seeds the five-node world the eligibility cases need:
@@ -16,7 +16,7 @@ import (
 // old for the template predicate, and one whose labels disagree.
 func eligibleNodeFixture(t *testing.T) (*Service, uint) {
 	t.Helper()
-	st, err := store.Open("file:eligible_nodes_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "eligible_nodes_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func eligibleNodeFixture(t *testing.T) (*Service, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return New(Deps{Store: st}), template.ID
 }
 
@@ -88,7 +88,7 @@ func TestEvaluateEligibleNodesFilterAMDFeatureRequirements(t *testing.T) {
 	features := []accelerator.Feature{accelerator.FeatureMultiNode, accelerator.FeaturePD, accelerator.FeatureDataParallel}
 	nodes, _, _ := h.evaluateEligibleNodes(templateSelection{}, nil, nil, true, func(node *store.Node) map[int]planning.TargetCardRequest {
 		return eligibleRequestsForTest(node, planning.TargetRequest{Features: features, CommandKnown: true})
-	})
+	}, nil)
 	byUUID := make(map[string]struct {
 		eligible bool
 		reasons  map[string]bool
@@ -121,7 +121,7 @@ func TestEvaluateEligibleNodesSkipsAMDFeatureWorkWithoutOwnedAMD(t *testing.T) {
 	h.evaluateEligibleNodes(templateSelection{}, nil, nil, true, func(node *store.Node) map[int]planning.TargetCardRequest {
 		called = true
 		return eligibleRequestsForTest(node, planning.TargetRequest{Features: []accelerator.Feature{accelerator.FeatureMultiNode}, CommandKnown: true})
-	})
+	}, nil)
 	if !called {
 		t.Fatal("resolved launch features were not evaluated for owned cards")
 	}

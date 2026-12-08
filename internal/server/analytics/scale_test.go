@@ -284,7 +284,7 @@ func seedInventory(t *testing.T, st *store.Store, sc scale) inventory {
 	inv := inventory{models: []string{"NVIDIA H100 80GB HBM3", "NVIDIA A100-SXM4-80GB", "NVIDIA L40S", "NVIDIA GeForce RTX 4090"}}
 	db := st.DB()
 	for i := range sc.deployments {
-		d, err := st.CreateDeployment(&store.Deployment{Name: fmt.Sprintf("dep-%03d", i), ServedName: fmt.Sprintf("org/model-%03d", i), State: store.DeployActive})
+		d, err := createDeployment(st, &store.Deployment{Name: fmt.Sprintf("dep-%03d", i), ServedName: fmt.Sprintf("org/model-%03d", i), State: store.DeployActive})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -121,7 +121,9 @@ func uninstallExposeUnitOwned(path string, layout selfinstall.Layout) (bool, err
 		}
 	}
 	if len(commands) == 1 && commands[0] == want {
-		if err := selfinstall.CheckUninstallServiceOverrides(path); err != nil {
+		// The product writes no drop-in for this unit: every one is an
+		// override.
+		if err := selfinstall.CheckUninstallServiceOverrides(path, nil); err != nil {
 			return false, err
 		}
 		return true, nil

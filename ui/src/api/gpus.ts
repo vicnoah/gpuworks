@@ -77,10 +77,19 @@ export interface PartitionCapability {
 }
 
 // --- GPU topology ---------------------------------------------------------
+/** How a link performs, decided by the server (topoparse.Tier). */
+export type TopoTier = "fast" | "switch" | "host" | "cross_cpu" | "self" | "unknown";
 export interface TopoLink {
   raw: string;
   class: number;
   nvlink_bonds: number;
+  tier: TopoTier;
+}
+/** How the node's cards sit on its CPUs, as the server reads the matrix. */
+export interface TopoSpread {
+  numa: { numa: number; gpus: number[] }[];
+  /** Card pairs whose link crosses CPUs (SYS); empty when none does. */
+  cross_cpu_pairs: [number, number][];
 }
 export interface TopoGPU {
   index: number;
@@ -93,6 +102,7 @@ export interface Topology {
   fast_cliques: number[][] | null;
   nvlink_cliques: number[][] | null;
   numa_groups: Record<string, number[]> | null; // numa node -> gpu indexes
+  spread?: TopoSpread;
 }
 export interface TopoHighlight {
   gpus: number[];
@@ -111,6 +121,15 @@ export interface GPUOccupant {
   sm_limit_pct?: number;
 }
 
+/** A card's SM clock and what holds it back, decoded by the server. */
+export interface GPUClocks {
+  sm_mhz: number | null;
+  sm_max_mhz: number | null;
+  /** Most severe first; null when the card does not report its reasons. */
+  limits: { code: string; level: "info" | "warning" }[] | null;
+  /** ok, info (normal under load) or warning (degraded); "" when unknown. */
+  level: "" | "ok" | "info" | "warning";
+}
 export interface GPULoad {
   utilization_pct?: number;
   memory_used_bytes?: number;
@@ -119,6 +138,7 @@ export interface GPULoad {
   fan_speed_pct?: number;
   pcie_rx_bytes_per_sec?: number;
   pcie_tx_bytes_per_sec?: number;
+  clocks?: GPUClocks;
   updated_at?: string;
 }
 

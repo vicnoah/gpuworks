@@ -42,7 +42,7 @@ type CandidateProofMetrics struct {
 // The ordinary checker and its returned error remain the readiness authority.
 func checkCandidateMaterialConsumerReferences(ctx context.Context, st *store.Store, receiver *materialReceiver, manifest materialManifest) error {
 	err := checkMaterialConsumerReferences(ctx, st, receiver, manifest)
-	recordCandidateProofFailure(ctx, "consumer_references", err)
+	recordCandidateProofFailure(ctx, proofStageConsumerReferences, err)
 	return err
 }
 
@@ -50,27 +50,17 @@ func checkCandidateMaterialConsumerReferences(ctx context.Context, st *store.Sto
 // preserving the receiver verifier's exact manifest and error.
 func verifyCandidateReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, receiver *materialReceiver, expected store.ClusterIdentity, pointer store.MaterialManifestRecord) (materialManifest, error) {
 	manifest, err := verifyReceivedMaterialManifestBytes(ctx, st, receiver, expected, pointer)
-	recordCandidateProofFailure(ctx, "received_manifest", err)
+	recordCandidateProofFailure(ctx, proofStageReceivedManifest, err)
 	return manifest, err
 }
 
 // recordCandidateProofFailure retains only the first failure's fixed stage and
 // bounded error class. The caller remains responsible for the original error.
-func recordCandidateProofFailure(ctx context.Context, stage string, err error) {
+func recordCandidateProofFailure(ctx context.Context, stage candidateProofFailureStage, err error) {
 	if err == nil {
 		return
 	}
-	recorder, ok := ctx.Value(candidateProofMetricsKey{}).(*candidateProofRecorder)
-	if !ok || recorder == nil {
-		return
-	}
-	class := closedMemberErrorClass(err)
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	if recorder.metrics.FailureStage == "" {
-		recorder.metrics.FailureStage = stage
-		recorder.metrics.FailureClass = class
-	}
+	recordCandidateProofStage(ctx, stage, err)
 }
 
 type candidateProofMetricsKey struct{}

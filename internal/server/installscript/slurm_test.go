@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // slurmAgentStub is the agent binary of a Slurm node's install: configure
@@ -51,21 +50,6 @@ func slurmHost(t *testing.T, accounts ...string) *linuxHost {
 esac`)
 	stub("chown", `echo "chown $*" >> "$CALLS"`)
 	return h
-}
-
-func (h *linuxHost) waitForCall(line string) {
-	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		calls := h.read(h.calls)
-		if strings.Contains(calls, line+"\n") {
-			return
-		}
-		if time.Now().After(deadline) {
-			h.t.Fatalf("agent did not record %q:\n%s", line, calls)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // The health check installs an agent with the cluster entry's enrollment
@@ -145,7 +129,7 @@ func TestScriptKeepRecognisesASlurmNodesUnit(t *testing.T) {
 				t.Fatalf("install = %v\n%s", err, out)
 			}
 			if !tc.systemd {
-				h.waitForCall("agent run --state " + h.stateDir)
+				h.requireCall("agent run --state " + h.stateDir)
 			}
 			if wrote := strings.Contains(h.read(h.calls), "tee /etc/systemd/system/gpuworks-agent.service"); wrote != tc.systemd {
 				t.Fatalf("wrote the unit = %v, want %v\n%s", wrote, tc.systemd, out)
@@ -229,7 +213,7 @@ exit 0
 	if err != nil {
 		t.Fatalf("install = %v\n%s", err, out)
 	}
-	h.waitForCall("run-env token=unset node=unset")
+	h.requireCall("run-env token=unset node=unset")
 	restart := h.read(filepath.Join(h.stateDir, "agent-restart.sh"))
 	if !strings.Contains(restart, "unset GPUWORKS_SLURM_ENROLL_TOKEN GPUWORKS_SLURM_NODE") || strings.Contains(restart, "enroll-token") {
 		t.Fatalf("restart script:\n%s", restart)

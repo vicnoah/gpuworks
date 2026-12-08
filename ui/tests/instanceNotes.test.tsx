@@ -37,3 +37,17 @@ test("unknown memory and several notes each render; an unknown code shows its co
   assert.ok(screen.getByText("SOME_FUTURE_NOTE"));
   assert.equal(screen.getAllByRole("status").length, 2);
 });
+
+// A replica on a node whose runtime never came up says so, naming the node,
+// whether it waits in pending or may still run there unseen.
+test("an instance on a node without its runtime says the node cannot start, check or remove it", () => {
+  show([
+    { code: "INSTANCE_NODE_RUNTIME_UNREACHABLE", params: { node: "kube-gpu-node" } },
+    { code: "INSTANCE_NODE_RUNTIME_SETUP_FAILED", params: { node: "broken" } },
+  ]);
+  assert.ok(text.INSTANCE_NODE_RUNTIME_UNREACHABLE, "copy for the unreachable runtime");
+  assert.ok(text.INSTANCE_NODE_RUNTIME_SETUP_FAILED, "copy for the runtime that could not be set up");
+  assert.ok(screen.getByText(text.INSTANCE_NODE_RUNTIME_UNREACHABLE.replace("{{node}}", "kube-gpu-node")));
+  assert.ok(screen.getByText(text.INSTANCE_NODE_RUNTIME_SETUP_FAILED.replace("{{node}}", "broken")));
+  assert.equal(screen.queryByText("INSTANCE_NODE_RUNTIME_UNREACHABLE"), null, "the raw code is not shown");
+});

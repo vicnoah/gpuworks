@@ -34,9 +34,11 @@ const (
 
 // Platform cordon reasons, as a client renders them in its own language.
 const (
-	// CordonRuntimeGPUBlocked: the container runtime cannot give a
-	// container this node's accelerators, so every deployment placed here
-	// would fail at container start while the cards look perfectly fine.
+	// CordonRuntimeGPUBlocked: the node's container runtime cannot run
+	// instances (Node.RuntimeGPUBlocked): it cannot give a container the
+	// node's accelerators, or it never came up at all (ADR 0097). Every
+	// deployment placed here would fail or wait while the cards look
+	// perfectly fine.
 	CordonRuntimeGPUBlocked = "runtime_gpu_blocked"
 	// CordonCardNeedsHostReboot: a card reports a fault whose recovery, as
 	// its vendor states it, is a host reboot or a power cycle. Nothing the

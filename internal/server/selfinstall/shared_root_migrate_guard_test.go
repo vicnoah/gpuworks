@@ -69,7 +69,7 @@ func TestLegacySharedRootOwnedByTheServiceAccountMigrates(t *testing.T) {
 		t.Run(map[int]string{0: "root", 1000: "sudo"}[euid], func(t *testing.T) {
 			h, root := withLegacySharedRoot(t)
 			h.installer.deps.Euid = func() int { return euid }
-			h.binaries["sudo"] = euid != 0
+			h.binaries[SudoProgram] = euid != 0
 			chowned := false
 			chmod := h.run.on
 			h.run.on = func(cmd Command) {

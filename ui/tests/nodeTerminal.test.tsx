@@ -27,7 +27,8 @@ Object.defineProperty(dom.window, "cancelAnimationFrame", { value: globalThis.ca
 const context = new Proxy({}, { get: (_target, key) => key === "measureText" ? () => ({ width: 8 }) : () => undefined });
 dom.window.HTMLCanvasElement.prototype.getContext = () => context as CanvasRenderingContext2D;
 
-const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
+const userEvent = (await import("@testing-library/user-event")).default;
 const NodeTerminal = (await import("../src/components/NodeTerminal.tsx")).default;
 const originalFetch = globalThis.fetch;
 const originalWebSocket = globalThis.WebSocket;
@@ -223,4 +224,145 @@ for (const language of ["en", "zh"] as const) {
       assert.deepEqual(requests, ["/api/v1/nodes/owned-host/terminal/settings", "/api/v1/auth/me"]);
     });
   }
+}
+
+// A terminal whose session the cluster ended (GWKS-769). The decision of
+// 2026-12-05: the terminal does not reconnect by itself (a reconnect opens a
+// new shell); the page states the cause and offers Reconnect beside it.
+class ServerSocket {
+  static OPEN = 1;
+  static CONNECTING = 0;
+  static all: ServerSocket[] = [];
+  readyState = ServerSocket.CONNECTING;
+  binaryType = "blob";
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((event: { wasClean: boolean }) => void) | null = null;
+  closed = false;
+  constructor(readonly url: string) {
+    ServerSocket.all.push(this);
+    queueMicrotask(() => { if (!this.closed) { this.readyState = ServerSocket.OPEN; this.onopen?.(); } });
+  }
+  send() {}
+  close() { this.closed = true; this.readyState = 3; }
+  // The server's exit message, then its normal close.
+  exit(message: Record<string, unknown>) {
+    this.onmessage?.({ data: JSON.stringify(message) });
+    this.readyState = 3;
+    this.onclose?.({ wasClean: true });
+  }
+  // The connection breaks with no message (a member restart, the network).
+  drop() {
+    this.readyState = 3;
+    this.onerror?.();
+    this.onclose?.({ wasClean: false });
+  }
+}
+
+function admitTerminal() {
+  ServerSocket.all = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/terminal/settings")) return new Response(JSON.stringify(allowedPreflight), { status: 200, headers: { "Content-Type": "application/json" } });
+    assert.equal(url, "/api/v1/auth/me", "unexpected fixture API");
+    return new Response(JSON.stringify({ username: "admin", role: "admin" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  globalThis.WebSocket = ServerSocket as unknown as typeof WebSocket;
+}
+
+const agentCut = {
+  type: "exit", code: -1,
+  cause: { code: "TERMINAL_AGENT_DISCONNECTED", message: "the connection to the node was interrupted, so the terminal session ended; reconnecting opens a new shell" },
+};
+
+const accessUnchecked = {
+  type: "exit", code: -1,
+  cause: { code: "TERMINAL_ACCESS_UNCHECKED", message: "the server could not confirm your access to this terminal, so the session ended; reconnect once the service answers again" },
+};
+
+const accessEnded = {
+  type: "exit", code: -1,
+  cause: { code: "TERMINAL_ACCESS_ENDED", message: "your sign-in or permission no longer allows this terminal, so the session ended; sign in again or ask an administrator for terminal access" },
+};
+
+for (const language of ["en", "zh"] as const) {
+  test(`${language}: an agent cut ends the session with its cause stated, and one Reconnect by keyboard opens a new one`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].exit(agentCut);
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_AGENT_DISCONNECTED), true);
+    assert.equal(alert.textContent?.includes(agentCut.cause.message), false, "the English fallback must not replace the localized cause");
+    assert.ok(screen.getByText(view.status.exited, { exact: true }));
+    const buttons = screen.getAllByRole("button", { name: view.reconnect });
+    assert.equal(buttons.length, 1, "one Reconnect, beside the cause");
+    assert.ok(alert.contains(buttons[0]));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(ServerSocket.all.length, 1, "the terminal does not reconnect by itself");
+    buttons[0].focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByText(view.status.open, { exact: true });
+    assert.equal(ServerSocket.all.length, 2);
+    assert.equal(screen.queryByRole("alert"), null, "the cause goes once the new session is open");
+  });
+
+  test(`${language}: a revoked sign-in states that access ended, not that the connection was lost`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].exit(accessEnded);
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_ACCESS_ENDED), true, `alert: ${alert.textContent}`);
+    assert.equal(alert.textContent?.includes(view.connectionLost), false, "a revocation never reads as a lost connection");
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_AGENT_DISCONNECTED), false);
+    assert.equal(alert.textContent?.includes(accessEnded.cause.message), false, "the English fallback must not replace the localized cause");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(ServerSocket.all.length, 1, "the terminal does not reconnect by itself");
+  });
+
+  test(`${language}: an access check the server could not answer says so, not that access was revoked`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].exit(accessUnchecked);
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_ACCESS_UNCHECKED), true, `alert: ${alert.textContent}`);
+    assert.equal(alert.textContent?.includes(locale.common.apiError.TERMINAL_ACCESS_ENDED), false);
+    assert.ok(within(alert).getByRole("button", { name: view.reconnect }));
+  });
+
+  test(`${language}: a dropped connection states that the connection to the control plane was lost`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].drop();
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent?.includes(view.connectionLost), true, `alert: ${alert.textContent}`);
+    assert.equal(screen.queryByText("Connection interrupted"), null, "no untranslated transport text");
+    assert.ok(screen.getByText(view.status.exited, { exact: true }));
+    const reconnect = screen.getByRole("button", { name: view.reconnect });
+    assert.ok(alert.contains(reconnect));
+  });
+
+  test(`${language}: the shell's own exit states no cause and keeps Reconnect in the bar`, async () => {
+    const { i18n, locale } = await createI18n(["nodes", "common"], language);
+    admitTerminal();
+    render(<I18nextProvider i18n={i18n}><NodeTerminal nodeUUID="owned-host" /></I18nextProvider>);
+    const view = locale.nodes.terminalView;
+    await screen.findByText(view.status.open, { exact: true });
+    ServerSocket.all[0].exit({ type: "exit", code: 0 });
+    await screen.findByText(view.status.exited, { exact: true });
+    assert.equal(screen.queryByRole("alert"), null);
+    assert.equal(screen.getAllByRole("button", { name: view.reconnect }).length, 1);
+  });
 }

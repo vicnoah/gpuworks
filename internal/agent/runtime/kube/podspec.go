@@ -53,7 +53,13 @@ type podOptions struct {
 // dockerTranslation is what a workload's docker-style arguments amount to
 // in a pod.
 type dockerTranslation struct {
-	Env          map[string]string
+	Env map[string]string
+	// GPUs is the card selection --gpus makes (NVIDIA_VISIBLE_DEVICES) and
+	// GPUsGiven whether there is one. Only the grant passes --gpus (the
+	// server refuses it in a deployment's own arguments), so the selection
+	// is the platform's and the pod's environment cannot widen it.
+	GPUs         string
+	GPUsGiven    bool
 	RuntimeClass string // from --runtime; "nvidia" means the node's NVIDIA class
 	Privileged   bool
 	Devices      []string // --device values, handed over by the device plugin
@@ -89,16 +95,20 @@ func translateDockerArgs(args []string) (dockerTranslation, error) {
 			i++
 			val = args[i]
 		}
+		// An environment value is the variable's, quotes included, as
+		// docker run -e passes it; other values lose the quotes their
+		// option's own syntax allows (--gpus '"device=1,3"').
+		raw := val
 		val = strings.Trim(val, `"'`)
 		switch opt {
 		case "--gpus":
 			// The NVIDIA runtime class does what --gpus does in docker: the
 			// selected host devices, renumbered from zero in the container.
+			t.GPUs, t.GPUsGiven = val, true
 			if devices, ok := strings.CutPrefix(val, "device="); ok {
-				t.Env["NVIDIA_VISIBLE_DEVICES"] = devices
-			} else {
-				t.Env["NVIDIA_VISIBLE_DEVICES"] = val
+				t.GPUs = devices
 			}
+			t.Env["NVIDIA_VISIBLE_DEVICES"] = t.GPUs
 			if t.RuntimeClass == "" {
 				t.RuntimeClass = "nvidia"
 			}
@@ -143,7 +153,7 @@ func translateDockerArgs(args []string) (dockerTranslation, error) {
 			}
 			t.Volumes = append(t.Volumes, runtime.Mount{Source: parts[0], Target: parts[1], ReadOnly: len(parts) == 3 && parts[2] == "ro"})
 		case "-e", "--env":
-			k, v, _ := strings.Cut(val, "=")
+			k, v, _ := strings.Cut(raw, "=")
 			t.Env[k] = v
 		default:
 			return t, fmt.Errorf("docker option %s has no Kubernetes equivalent", opt)
@@ -215,7 +225,13 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 	for k, v := range spec.Env {
 		env[k] = v
 	}
-	if v, ok := tr.Env["NVIDIA_VISIBLE_DEVICES"]; ok && o.NVIDIAVisible != nil && env["NVIDIA_VISIBLE_DEVICES"] == v {
+	// The grant's cards are set last, as docker appends the --gpus selection
+	// after the container's own variables: a value the workload states does
+	// not widen them. One that selects no card only narrows, and is kept.
+	if own := env["NVIDIA_VISIBLE_DEVICES"]; tr.GPUsGiven && own != "void" && own != "none" {
+		env["NVIDIA_VISIBLE_DEVICES"] = tr.GPUs
+	}
+	if v := env["NVIDIA_VISIBLE_DEVICES"]; tr.GPUsGiven && o.NVIDIAVisible != nil && v == tr.GPUs {
 		q, err := o.NVIDIAVisible(v)
 		if err != nil {
 			return kubeapi.Pod{}, err
@@ -240,7 +256,7 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 	c := kubeapi.Container{
 		Name: ContainerName, Image: spec.Image, ImagePullPolicy: "IfNotPresent",
 		Command: spec.Entrypoint, Args: spec.Cmd,
-		Resources: &kubeapi.Resources{Requests: map[string]string{"cpu": "500m", "memory": "1Gi"}},
+		Resources: &kubeapi.Resources{Requests: platformRequests()},
 	}
 	if len(tr.Devices) > 0 && !tr.Privileged {
 		c.Resources.Limits = map[string]string{}
@@ -248,6 +264,7 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 			c.Resources.Requests[r], c.Resources.Limits[r] = n, n
 		}
 	}
+	applyResourceLimits(c.Resources, spec.Resources)
 	for _, k := range keys {
 		c.Env = append(c.Env, kubeapi.EnvVar{Name: k, Value: env[k]})
 	}

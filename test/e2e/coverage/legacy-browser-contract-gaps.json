@@ -35,7 +35,6 @@
       "lane": "local-real-server-agent-external-engine-fixture",
       "existing_evidence_scope": "Admission UI walkthrough; does not establish complete benchmark or performance coverage",
       "missing": [
-        "FAIL_TEST: REPO resolves to repo/test, so the default test/bin binaries differ from standard make build outputs in repo/bin; source-inspected, not executed",
         "MISSING: deterministic active-request barrier, exact conflicting run identity and cancellation/completion evidence instead of fixed-delay overlap",
         "MISSING: faithful upstream path/model/body/stream validation, rejected invalid requests, terminal SSE and usage; current handler accepts every POST",
         "MISSING: preserve failed DB/agent scene with owned ledger and bounded reclamation; current finally removes state on failure",

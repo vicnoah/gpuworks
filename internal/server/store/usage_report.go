@@ -113,24 +113,24 @@ var usageLifecycleCodes = []string{instanceEventCreated, instanceEventStateChang
 func (s *Store) UsageFacts(since, until, now time.Time) (UsageFacts, error) {
 	var out UsageFacts
 	db := s.reader()
-	if err := db.Raw(`SELECT n.agent_version, n.os, n.kernel, n.arch, n.gpu_vendor, n.gpu_driver, n.framework,
+	if err := acrossTenants(db).db.Raw(`SELECT n.agent_version, n.os, n.kernel, n.arch, n.gpu_vendor, n.gpu_driver, n.framework,
 		n.framework_version, n.runtime_driver, n.connect_mode, n.state,
 		(n.install_dir <> '' AND EXISTS (SELECT 1 FROM node_ssh_credential c WHERE c.node_id = n.id)) AS ssh,
 		EXISTS (SELECT 1 FROM provider_instances p WHERE p.node_id = n.id) AS cloud
 		FROM nodes n ORDER BY n.id`).Scan(&out.Nodes).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT name, ownership, health_code, COUNT(*) AS count FROM gpus
+	if err := acrossTenants(db).db.Raw(`SELECT name, ownership, health_code, COUNT(*) AS count FROM gpus
 		GROUP BY name, ownership, health_code`).Scan(&out.Cards).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT kind AS name, COUNT(*) AS count FROM providers GROUP BY kind`).Scan(&out.Providers).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT kind AS name, COUNT(*) AS count FROM providers GROUP BY kind`).Scan(&out.Providers).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT type AS name, COUNT(*) AS count FROM storages GROUP BY type`).Scan(&out.Storages).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT type AS name, COUNT(*) AS count FROM storages GROUP BY type`).Scan(&out.Storages).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT d.id, d.engine, d.desired_state AS state, d.n_nodes, d.sleepable, d.partition_backend,
+	if err := acrossTenants(db).db.Raw(`SELECT d.id, d.engine, d.desired_state AS state, d.n_nodes, d.sleepable, d.partition_backend,
 		d.template_spec_source AS template_source, COALESCE(im.model_id, '') AS template_model,
 		COALESCE(m.source, '') AS model_source, COALESCE(m.source_id, '') AS model_source_id, d.created_at
 		FROM deployments d
@@ -138,17 +138,17 @@ func (s *Store) UsageFacts(since, until, now time.Time) (UsageFacts, error) {
 		LEFT JOIN models m ON m.id = d.model_id`).Scan(&out.Deployments).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT COUNT(DISTINCT deployment_id) FROM instances WHERE role <> ''`).Scan(&out.PDDeployments).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT COUNT(DISTINCT deployment_id) FROM instances WHERE role <> ''`).Scan(&out.PDDeployments).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT state AS name, COUNT(*) AS count FROM instances GROUP BY state`).Scan(&out.InstanceStates).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT state AS name, COUNT(*) AS count FROM instances GROUP BY state`).Scan(&out.InstanceStates).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT host FROM source_credentials WHERE host IN ?`, []string{"huggingface.co", "modelscope.cn"}).
+	if err := acrossTenants(db).db.Raw(`SELECT host FROM source_credentials WHERE host IN ?`, []string{"huggingface.co", "modelscope.cn"}).
 		Scan(&out.TokenHosts).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT code AS name, COUNT(*) AS count FROM instance_events
+	if err := acrossTenants(db).db.Raw(`SELECT code AS name, COUNT(*) AS count FROM instance_events
 		WHERE created_at >= ? AND created_at < ? GROUP BY code`, since, until).Scan(&out.Events).Error; err != nil {
 		return UsageFacts{}, err
 	}
@@ -157,14 +157,14 @@ func (s *Store) UsageFacts(since, until, now time.Time) (UsageFacts, error) {
 		return UsageFacts{}, err
 	}
 	out.Lifecycle = lifecycle
-	if err := db.Raw(`SELECT acquisition, state, size_bytes FROM model_files
+	if err := acrossTenants(db).db.Raw(`SELECT acquisition, state, size_bytes FROM model_files
 		WHERE created_at >= ? AND created_at < ?`, since, until).Scan(&out.ModelFiles).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT COUNT(*) FROM model_files WHERE state = ?`, proto.MFFailed).Scan(&out.ModelFilesFailed).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT COUNT(*) FROM model_files WHERE state = ?`, proto.MFFailed).Scan(&out.ModelFilesFailed).Error; err != nil {
 		return UsageFacts{}, err
 	}
-	if err := db.Raw(`SELECT COUNT(*) FROM image_nodes WHERE state = ?`, ImageStateFailed).Scan(&out.ImagesFailed).Error; err != nil {
+	if err := acrossTenants(db).db.Raw(`SELECT COUNT(*) FROM image_nodes WHERE state = ?`, ImageStateFailed).Scan(&out.ImagesFailed).Error; err != nil {
 		return UsageFacts{}, err
 	}
 	var runs []struct {
@@ -172,7 +172,7 @@ func (s *Store) UsageFacts(since, until, now time.Time) (UsageFacts, error) {
 		Dataset string
 		State   string
 	}
-	if err := db.Raw(`SELECT mode, dataset, state FROM benchmark_runs
+	if err := acrossTenants(db).db.Raw(`SELECT mode, dataset, state FROM benchmark_runs
 		WHERE created_at >= ? AND created_at < ?`, since, until).Scan(&runs).Error; err != nil {
 		return UsageFacts{}, err
 	}
@@ -192,7 +192,7 @@ func (s *Store) UsageFacts(since, until, now time.Time) (UsageFacts, error) {
 // usageLifecycle reads instance creations and reached states from the
 // timeline by its created_at index, decoding only the state each carries.
 func (s *Store) usageLifecycle(since, until time.Time) ([]UsageInstanceEvent, error) {
-	rows, err := s.reader().Raw(`SELECT instance_uuid, code, data, created_at FROM instance_events
+	rows, err := acrossTenants(s.reader()).db.Raw(`SELECT instance_uuid, code, data, created_at FROM instance_events
 		WHERE created_at >= ? AND created_at < ? AND code IN ?`, since, until, usageLifecycleCodes).Rows()
 	if err != nil {
 		return nil, err

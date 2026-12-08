@@ -109,3 +109,29 @@ Kubernetes 上的厂商由 `accelerator.RunsOnKube` 决定，加入 AMD 与昆�
 原因：引擎端口段、RuntimeClass 与空闲归还写在 manifest 里时，改一次要重新应用并让 DaemonSet 滚动，agent 重启；而它们是 server 已经知道的条目设置。软隔离让 HAMi 一类的集群也能接入，而不是在 CDI 模式下整个节点不可用。
 
 后果：没有新增持久化事实；agent 与 server 之间多一条控制消息 `kube.settings`（老 agent 忽略它，非 Kubernetes 节点也忽略）；节点状态上报多一个可选字段 `NVIDIAIsolation`。
+
+## 修订（2026-12-07）：HAMi 下按厂商借卡，借到后核对容器里的设备节点
+
+第 7 条只为 NVIDIA 与昇腾写了 HAMi 的借法，昇腾的那份还认错了登记注解（HAMi 的昇腾写 `hami.io/node-register-<型号>`，不是 `hami.io/node-<词>-register`），所以真实的昇腾 HAMi 节点从未走到 HAMi 的借法；海光、AMD、昆仑芯在 HAMi 下全部拒绝，卡报为外部占用。本修订按 HAMi 源码（v2.4.1–v2.11.1 与 master，含海光、昇腾、AMD 的 device plugin）与各厂商的官方文档补齐，并给不是按 UUID 对上的卡加一道物理核对。
+
+1. **认出 HAMi 与厂商。** 节点注解 `hami.io/node-<词>-register` 与 `hami.io/node-register-<词>` 两种写法都认（昇腾与昆仑芯 vXPU 用后一种），由词定厂商：`nvidia` 是 NVIDIA；`dcu`、`hcu` 等含 `cu` 的词是海光（HAMi 2.11 起海光的前缀可配，默认 `hcu`，老集群用 `dcu`）；`Ascend` 开头的是昇腾，词即 HAMi 的型号名（`commonWord`）；`xpu` 是昆仑芯 vXPU；`amd` 是 AMD。其他词（寒武纪、沐曦等）不借并写明原因；一个节点上有两种登记仍然拒绝。
+2. **每家一行规格**（`internal/agent/runtime/kube/cards_hami_vendors.go`），整卡请求一律经 HAMi 的调度器、按卡指定、不写 `nodeName`：
+
+   | 厂商 | 卡资源 | 整卡请求 | 指定卡的注解 | 分配注解 | 分配里的算力 |
+   |---|---|---|---|---|---|
+   | NVIDIA | `nvidia.com/gpu` | 1 张，`gpucores` 100，显存 100%（被准入拒绝时改写整卡的 MiB） | `nvidia.com/use-gpuuuid` | `hami.io/vgpu-devices-allocated` | 百分比，须为 100 |
+   | 海光 | `hygon.com/<词>num` | 1 张，`hygon.com/<词>cores` 100，不写显存 | `hygon.com/use-gpuuuid` | `hami.io/<词>-devices-allocated` | 百分比，须为 100 |
+   | 昇腾 | `huawei.com/<型号>` | 1 张，不写显存（HAMi 把不写显存读作整卡显存的 100%） | `hami.io/use-<型号>-uuid` | `hami.io/<型号>-devices-allocated` | 不核对 |
+   | 昆仑芯 vXPU | `kunlunxin.com/vxpu` | 1 张，不写显存 | `hami.io/use-xpu-uuid` 与 `baidu.com/use-gpuuuid` | `hami.io/xpu-devices-allocated` | 不核对 |
+   | AMD | `amd.com/gpu` | 1 张，不写显存与算力 | `amd.com/use-gpu-uuid` | `hami.io/amd-devices-allocated` | CU 个数，须等于登记的 `devcore` |
+
+   海光总写算力 100：HAMi 2.11 起默认 0，海光的插件只在算力 100% 且显存是整卡时直通整卡，否则建 vHCU。整卡一律以分配的显存等于登记的整卡显存为准。
+3. **HAMi 的卡名对到平台的卡。** 名字与平台的卡 UUID 相同（NVIDIA）就直接对上；否则按 HAMi 登记的序号：JSON 的 `index`（为 0 时 HAMi 省略不写）、9 段格式的第 8 段；登记格式本身不带序号（7 段格式）或序号对不成一一对应时，取卡名末尾的 `-<n>`（海光插件 v1.0.6 及以前的 `DCU-0`，昇腾插件 v1.1.0 以前的 `Ascend910B3-0`）。序号对到平台探测的卡号；节点上只有一张卡、HAMi 也只登记一张健康卡时直接对上。对不成一一对应（数量不同、序号缺失或重复）时整个节点不借，原因写明。不健康的卡按同样的办法对照，只用来显示上面的外部占用，不借。昆仑芯 vXPU 的卡名 HAMi 文档称为 BusID，插件不开源；HAMi 自己的分配注解以 `:` 分隔设备，卡名不可能是带冒号的 PCI 地址，所以按登记序号对照并走第 4 条的核对。
+4. **不是按名字对上的卡，借到后核对物理卡。** 占位 Pod 运行、分配注解核对是整卡之后，agent 经节点的 containerd 在占位容器里列出字符设备的设备号，与宿主机上每张卡独有的设备节点（实例注入用的同一份设备清单）比对：容器里的逐卡设备节点必须恰好属于要借的那张卡。不是就删掉占位 Pod，这张卡借卡失败、不重试，原因写明容器里实际是哪张卡。两边编号不一致时，没有这一步 HAMi 的账上记的是 A 卡、平台的实例却跑在 B 卡上，B 卡随后会被 HAMi 分给别的 Pod。名字对上的卡（NVIDIA）与只有一张卡的节点（此时没有哪张卡独有的设备节点可比）不做这一步。agent 重启后接手的、按序号对上的占位 Pod 同样核对一次，设备节点不是这张卡的就不算平台持有、当作残留删掉；读不到容器时保留这张卡，因为收回它会让 HAMi 把实例可能正在用的卡分给别人。每个容器只读一次，之后按容器 ID 沿用结果；读失败的过一分钟再试，每次读最多等 15 秒。
+5. **外部占用按同一张对照表换成平台的卡**，其他 Pod 的分配显示显存与算力（AMD 显示 CU 个数）。节点因第 6 条的情形暂时不能经 HAMi 借卡时，此前借卡留下的占位 Pod 也按这张表换成平台的卡（登记还在就按登记，登记没了或读不了就按 agent 上次见到的对照表），作为旧模式下持有的卡处理：有实例在用就保留，不会因为按 HAMi 的卡名找不到实例而被提前归还。
+6. **仍不借的情形，原因写明：** 昇腾 910C 超节点（HAMi 把 1 张的请求改成一对 die）；只开 ENPU 的昇腾节点（`hami.io/enpu: "true"`）；AMD 的硬分区（登记的 `mode` 为 `spx`、`dpx`、`qpx`、`cpx`）；登记的份数之和与节点上的资源数不一致（海光的 hcu 插件在有 vHCU 时缩减份数，昇腾插件 v1.0.0 每张登记 1 份）。HAMi 不写登记注解的组合（昆仑芯整卡 `kunlunxin.com/xpu`、HAMi 2.10 以前的 AMD、HAMi 2.3 的昇腾）认不出是 HAMi 在管，沿用普通插件的借法，而 HAMi 的准入拒绝写了 `nodeName` 的占位 Pod：借卡失败，错误里原样带着 HAMi 准入的回答（"pod has node assigned"），不留下占位 Pod。agent 不按这句话把节点改报为由 HAMi 管理：仓库只在登记过的外部系统适配器里按错误文本分类（ADR 0067），而 HAMi 的准入除了这句话没有可判断的结构化信息。
+7. **PPU 不在本修订内。** HAMi 不支持 PPU；阿里的 kGPU 方案另议。
+
+验证：NVIDIA 仍是 HAMi 2.11 真机核对过的形态；海光、昇腾、昆仑芯 vXPU 与 AMD 的夹具照 HAMi 与插件源码里的格式写（每个夹具注明版本），没有上真机。第 4 条的物理核对就是为此设的：编号假设在某个现场不成立时，借卡失败并说明原因，而不是两边用同一张卡。
+
+后果：没有新增持久化事实，agent 与 server 之间的消息不变；agent 多一次在占位容器里的 exec（经节点 containerd，与对实例容器的 exec 相同，不需要新的 RBAC）。第 7 条里“昇腾的 HAMi 只按 HAMi 文档的形态用夹具验证过”由本条取代：此前的夹具认错了登记注解与卡名。

@@ -13,14 +13,14 @@ import (
 // none is configured. Strict runs treat the missing binary as a failure.
 func requireDatabaseHelper(t testing.TB) {
 	t.Helper()
-	path := os.Getenv(helperBinaryEnv)
+	path := os.Getenv(HelperBinaryEnv)
 	if info, err := os.Stat(path); path != "" && err == nil && info.Mode().IsRegular() {
 		return
 	}
 	if os.Getenv("GPUWORKS_TEST_STRICT") == "1" {
-		t.Fatalf("%s must name the %s executable", helperBinaryEnv, helperBinaryName)
+		t.Fatalf("%s must name the %s executable", HelperBinaryEnv, helperBinaryName)
 	}
-	t.Skipf("%s does not name the %s executable", helperBinaryEnv, helperBinaryName)
+	t.Skipf("%s does not name the %s executable", HelperBinaryEnv, helperBinaryName)
 }
 
 // lastRaftEntryIndex reads the last entry of a stopped raft directory through

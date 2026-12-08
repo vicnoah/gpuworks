@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"sync"
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 )
 
 // businessWorkers are the loops that run beside the business handlers of one
@@ -23,64 +26,130 @@ type businessWorkers struct {
 	stopped       sync.Once
 }
 
+// businessWorkerPlan is every background loop of a business generation with
+// its placement among the members of a cluster (ADR 0109 decision 2, the
+// worker placement amendment). A loop is started only from here: the
+// leader-only ones run in this member's leadership terms (runLeaderTerm), the
+// others for the whole generation. TestBusinessWorkersStartOnlyFromThePlan
+// fails when startBusinessWorkers starts a loop of its own.
+func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
+	workers := []leaderterm.Worker{
+		// Reconcile deployments into instances and dispatch Agent upgrades.
+		leaderterm.Leader("controller", func(ctx context.Context) { a.agentUpgrades.RunBeside(ctx, a.ctrl.Run) }),
+		// Flip stale-online nodes to offline as a safety net, by the leader's
+		// clock.
+		leaderterm.Leader("stale_nodes", a.staleLoop),
+		// Bound the deployment event timeline.
+		leaderterm.Leader("event_retention", a.eventRetentionLoop),
+		// Remove Kubernetes and Slurm nodes that left their cluster.
+		leaderterm.Leader("cluster_nodes", a.clusterNodeLoop),
+		// Reconnect nodes that listen for reverse server_dial sessions.
+		leaderterm.Leader("server_dial_redial", func(ctx context.Context) {
+			a.hub.RunServerDialReconnect(ctx, a.cfg.ServerDialReconnectInterval)
+		}),
+		// The independent SSH path after ordinary reconnects exhaust.
+		leaderterm.Leader("ssh_recovery", a.recovery.Run),
+		// Verify each PD prefill instance's KV handoff once.
+		leaderterm.Leader("pd_verifier", func(ctx context.Context) { runPDVerifier(ctx, a.store, a.proxy, a.obs.TSDB()) }),
+		// Schedules, auto sleep, waiting wakes and the residency arbiter.
+		leaderterm.Leader("automation", a.runAutomation),
+		leaderterm.Leader("health_checks", a.health.Run),
+		leaderterm.Leader("card_health", a.cards.run),
+		leaderterm.Leader("usage_report", a.usage.Run),
+		leaderterm.Leader("notices", a.notices.Run),
+		// The batches in progress, resumed from their checkpoints.
+		leaderterm.Leader("batches", a.runBatches),
+		// Benchmark admission and server-origin execution (ADR 0124).
+		leaderterm.Leader("benchmarks", a.benchmarks.RunTerm),
+		leaderterm.Every("node_queues", "persists the reports of the agent sessions this member holds; a member without sessions has none queued",
+			func(ctx context.Context) { a.hub.RunNodeQueues(ctx) }),
+	}
+	if a.obs != nil {
+		workers = append(workers,
+			leaderterm.Every("ops_statistics", "keeps this member's own stats.db (flushes, roll-ups, retention) and adds the token usage of the requests this member served, each member its own increments; the replicated roll-up and retention are usage_rollup's", a.ops.run),
+			leaderterm.Every("ops_scheduling_replay", "rebuilds this member's in-memory scheduling activity from the event log", a.ops.replayScheduling),
+			// The server's own error-level slog records become searchable
+			// server-source logs instead of living only in the process's
+			// rotated file.
+			leaderterm.Every("self_logs", "keeps this member's own server log, which no other member holds", func(ctx context.Context) { a.obs.RunSelfLogs(ctx, a.selfLog) }),
+			// The replicated token usage's day roll-ups, retention and the
+			// one-off fill from the request log: one member writes them.
+			leaderterm.Leader("usage_rollup", a.ops.runUsageMaintenance),
+			leaderterm.Leader("usage_backfill", a.ops.backfill),
+		)
+	}
+	if a.telemetry != nil {
+		// The telemetry export following its replicated setting.
+		workers = append(workers, leaderterm.Every("telemetry_follow", "applies the replicated telemetry export setting to this member's own exporter, which exports the requests this member served", a.telemetry.run))
+	}
+	if a.ext != nil {
+		workers = append(workers, a.ext.services...)
+	}
+	return leaderterm.NewPlan(workers...)
+}
+
+// runAutomation runs the scheduling automation for one leadership term, on a
+// new evaluator: its idle clocks start with the term.
+func (a *App) runAutomation(ctx context.Context) {
+	runAutomation(ctx, a.store, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.log)
+}
+
+// runBatches executes the batches in progress for one leadership term and
+// waits for their executors when it ends; the next term resumes them from
+// their checkpoints. A start that fails (the database is often busy right
+// after a leader change) is tried again within the term, from 2 s doubling
+// up to a minute.
+func (a *App) runBatches(ctx context.Context) {
+	for wait := 2 * time.Second; ; wait = min(2*wait, time.Minute) {
+		err := a.batches.Start(ctx)
+		if err == nil {
+			break
+		}
+		a.log.Warn("batch executor not started; retried", "err", err, "in", wait)
+		select {
+		case <-ctx.Done():
+			a.batches.Wait()
+			return
+		case <-time.After(wait):
+		}
+	}
+	<-ctx.Done()
+	a.batches.Wait()
+}
+
 // startBusinessWorkers starts the loops on ctx. They stop when ctx ends;
 // stop waits for them.
 func (a *App) startBusinessWorkers(ctx context.Context) *businessWorkers {
-	// bg tracks every loop started below that runs on the shared ctx; see
-	// backgroundGroup in shutdown.go (proxyAcct/RunMetrics track their own).
 	w := &businessWorkers{app: a}
-	goBG := w.bg.start
-
-	// Background: flip stale-online nodes to offline as a safety net.
-	goBG(func() { a.staleLoop(ctx) })
-	goBG(func() { a.eventRetentionLoop(ctx) }) // Background: bound the deployment event timeline.
-	goBG(func() { a.clusterNodeLoop(ctx) })    // Background: remove Kubernetes and Slurm nodes that left their cluster.
-	// Background: reconnect nodes that listen for reverse server_dial sessions.
-	goBG(func() { a.hub.RunServerDialReconnect(ctx, a.cfg.ServerDialReconnectInterval) })
-	goBG(func() { a.hub.RunNodeQueues(ctx) }) // persist reports queued off the read loops
-	// Background: the independent SSH path after ordinary reconnects exhaust.
-	goBG(func() { a.recovery.Run(ctx) })
-	// Background: reconcile deployments → instances, and dispatch Agent
-	// upgrades, both only on the scheduling leader.
-	goBG(func() { a.runController(ctx) })
-	// Background: verify each PD prefill instance's KV handoff once.
-	goBG(func() { runPDVerifier(ctx, a.store, a.proxy, a.obs.TSDB()) })
-	// Background: schedules, waiting wakes, residency.
-	waits, orders := a.ctrl.PlacementWaits(), a.ctrl.Orders()
-	goBG(func() {
-		runAutomation(ctx, a.store, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, waits, orders, a.log)
-	}) // Background: schedules, waiting wakes, residency.
-	for _, run := range a.services() {
-		goBG(func() { run(ctx) }) // Background: health checks, card records, usage report, notices, extension services.
+	plan, err := a.businessWorkerPlan()
+	if err != nil {
+		// assembleBusiness refuses such a plan, so this is not reached; no
+		// worker runs without a placement.
+		a.log.Error("background workers not started", "err", err)
 	}
-	// Background: the batches in progress, resumed from their checkpoints.
-	if err := a.batches.Start(ctx); err != nil {
-		a.log.Error("batch executor not started", "err", err)
-	} else {
-		goBG(func() { <-ctx.Done(); a.batches.Wait() })
+	for _, worker := range plan.EveryMember() {
+		w.bg.start(func() { worker.Run(ctx) })
 	}
-	// Background: prune metrics/logs beyond the retention window
-	// (--metrics-retention, default 72h).
-	//
-	// RunMetrics deliberately runs on its OWN context (metricsCtx),
-	// never the shared shutdown ctx: the proxy accountant's final flush (see
-	// acctDone below) is only enqueued into the metrics ingest queue partway
-	// through the accountant's OWN ctx.Done handling, which takes up to
-	// proxy.finalFlushWaitTimeout. If RunMetrics reacted to the same
-	// ctx, it would very likely have already drained whatever was queued at
-	// that instant and returned - with nothing left running to ever pick up
-	// the accountant's later enqueue, silently dropping it. Keeping it on a
+	leaders := plan.LeaderOnly()
+	w.bg.start(func() { a.runLeaderTerm(ctx, leaders) })
+	// Metrics and log ingest and the proxy accounting run on every member
+	// (each keeps this member's own data), each on its OWN context, never the
+	// shared shutdown ctx: the proxy accountant's final flush (see acctDone
+	// below) is only enqueued into the metrics ingest queue partway through
+	// the accountant's OWN ctx.Done handling, which takes up to
+	// proxy.finalFlushWaitTimeout. If RunMetrics reacted to the same ctx, it
+	// would very likely have already drained whatever was queued at that
+	// instant and returned - with nothing left running to ever pick up the
+	// accountant's later enqueue, silently dropping it. Keeping it on a
 	// separate context lets Run stop it explicitly, after stopProxyAccounting
 	// confirms the accountant (and therefore its final enqueue) is done - see
-	// stopMetricsIngest.
+	// stopMetricsIngest. RunMetrics also prunes metrics and logs beyond the
+	// retention window (--metrics-retention, default 72h).
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	logsCtx, logsCancel := context.WithCancel(context.Background())
 	metricsDone := make(chan struct{})
 	logsDone := make(chan struct{})
 	if a.obs != nil {
-		goBG(func() { a.ops.run(ctx) })
-		goBG(func() { a.ops.backfill(ctx) })
-		goBG(func() { a.ops.replayScheduling(ctx) })
 		go func() {
 			defer close(logsDone)
 			a.obs.RunLogs(logsCtx)
@@ -89,10 +158,6 @@ func (a *App) startBusinessWorkers(ctx context.Context) *businessWorkers {
 			defer close(metricsDone)
 			a.obs.RunMetrics(metricsCtx)
 		}()
-		// Background: the server's own error-level slog records become
-		// searchable server-source logs instead of living only in the
-		// process's rotated file.
-		goBG(func() { a.obs.RunSelfLogs(ctx, a.selfLog) })
 	} else {
 		close(metricsDone)
 		close(logsDone)

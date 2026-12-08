@@ -109,7 +109,10 @@ func (s *Store) DeleteUserInferenceTemplate(modelID string) error {
 }
 
 // An empty specName checks every deployment that pins the template.
-func refusePinnedInferenceTemplate(query *gorm.DB, modelID uint, specName string) error {
+func refusePinnedInferenceTemplate(tx *gorm.DB, modelID uint, specName string) error {
+	// The references of a platform catalog row are every tenant's (ADR
+	// 0099 decision 7).
+	query := acrossTenants(tx).db
 	if specName != "" {
 		query = query.Where("template_spec_source = ? AND template_spec_name = ?", "user", specName)
 	}

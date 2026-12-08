@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDropInstanceInjectedArgsMigrationRemovesColumnIdempotently(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-injected-args-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-injected-args-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +48,7 @@ func TestDropInstanceInjectedArgsMigrationRemovesColumnIdempotently(t *testing.T
 }
 
 func TestDropInstanceInjectedArgsRollsBackSchemaAndMarkerOnFailure(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-injected-args-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-injected-args-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

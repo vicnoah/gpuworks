@@ -36,12 +36,12 @@ func (a *apiHandlers) retryModelCache(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if a.d.Preparation == nil {
+	if a.d.ModelTransfers == nil {
 		writeProductError(w, http.StatusConflict, ErrorModelCacheRetryBlocked, "cache copy retry is not available", nil)
 		return
 	}
 	var blocked *planning.CacheRetryBlocked
-	switch err := a.d.Preparation.RetryCacheCopy(r.Context(), ref); {
+	switch err := a.d.ModelTransfers.RetryCacheCopy(r.Context(), ref); {
 	case err == nil:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending"})
 	case errors.As(err, &blocked):

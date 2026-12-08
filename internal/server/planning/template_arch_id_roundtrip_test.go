@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImportedArchIDSelectorReachesPlannerGPUValidation(t *testing.T) {
@@ -38,7 +39,7 @@ func TestImportedArchIDSelectorReachesPlannerGPUValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:planning_arch_id_import_roundtrip?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_arch_id_import_roundtrip"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

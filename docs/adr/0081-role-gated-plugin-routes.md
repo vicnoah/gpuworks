@@ -1,6 +1,6 @@
 # ADR 0081: 插件路由按角色授权：路由声明 `access: role`，角色与动作由推送表授予
 
-日期：2026-11-22 · 状态：已接受，尚未实施（补充 [ADR 0071](0071-installable-extensions.md) 决策 8、9、11）
+日期：2026-11-22 · 状态：已接受，尚未实施（补充 [ADR 0071](0071-installable-extensions.md) 决策 8、9、11）；决策 1、5、6、9 与实施顺序第 1 步由提议中的 [ADR 0101](0101-action-authorization.md) 修订（拒绝码统一为 `ACTION_NOT_ALLOWED`，「管理员」指平台管理员）
 
 ## 背景
 

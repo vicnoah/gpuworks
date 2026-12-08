@@ -46,10 +46,10 @@ func seedResidencyRange(t *testing.T) (s *Store, node *Node, now time.Time, rel 
 	rel = func(h float64) time.Time { return now.Add(time.Duration(h * float64(time.Hour))) }
 	dep := ids["alpha"]
 	for _, in := range []Instance{
-		{UUID: "through", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-20)},
-		{UUID: "straddler", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 2, CreatedAt: rel(-30)},
-		{UUID: "inside", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", CreatedAt: rel(-6)},
-		{UUID: "late", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-2)},
+		{TenantID: DefaultTenantID, UUID: "through", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-20)},
+		{TenantID: DefaultTenantID, UUID: "straddler", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 2, CreatedAt: rel(-30)},
+		{TenantID: DefaultTenantID, UUID: "inside", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[1]", CreatedAt: rel(-6)},
+		{TenantID: DefaultTenantID, UUID: "late", DeploymentID: dep, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: rel(-2)},
 	} {
 		in := in
 		if err := s.DB().Create(&in).Error; err != nil {

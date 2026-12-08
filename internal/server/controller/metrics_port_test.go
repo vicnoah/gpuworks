@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A template that declares api.metrics.port: separate has a second port
@@ -52,7 +53,7 @@ func TestMetricsOnTheAPIPortReservesOnePort(t *testing.T) {
 // A node's next allocation steers clear of a reserved metrics port: an
 // instance that still holds it counts as using it.
 func TestAMetricsPortIsHeldLikeAnyOtherReservedPort(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestAMetricsPortIsHeldLikeAnyOtherReservedPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{UUID: "held", NodeID: node.ID, State: proto.InstRunning, Ports: jsonInts([]int{30000, 30001}), APIPort: 30000}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "held", NodeID: node.ID, State: proto.InstRunning, Ports: jsonInts([]int{30000, 30001}), APIPort: 30000}).Error; err != nil {
 		t.Fatal(err)
 	}
 	c := New(st, &distributedTestHub{online: map[string]bool{}, updates: map[string][]proto.StateUpdate{}}, nil)

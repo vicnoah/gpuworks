@@ -1,16 +1,18 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A replica generation is written whole or not at all: a rank that fails to
 // insert takes the ranks before it with it, and nothing is announced. A clean
 // write announces every rank after the commit.
 func TestCreateInstancesWritesAGenerationWholeOrNotAtAll(t *testing.T) {
-	st, err := Open("file:store_create_instances_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_create_instances_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +32,7 @@ func TestCreateInstancesWritesAGenerationWholeOrNotAtAll(t *testing.T) {
 	t.Cleanup(sub.Close)
 
 	reads := [][]InstanceModelFile{{{ModelID: 1, ModelFileID: 7, HostPath: "/opt/gpuworks/models/m"}}, {{ModelID: 1, ModelFileID: 7, HostPath: "/opt/gpuworks/models/m"}}}
-	err = st.CreateInstances([]*Instance{
+	err = st.CreateInstances(context.Background(), []*Instance{
 		{UUID: "leader", DeploymentID: dep.ID, NodeID: node.ID},
 		{UUID: "taken", DeploymentID: dep.ID, NodeID: node.ID},
 	}, reads)
@@ -59,7 +61,7 @@ func TestCreateInstancesWritesAGenerationWholeOrNotAtAll(t *testing.T) {
 	default:
 	}
 
-	if err := st.CreateInstances([]*Instance{
+	if err := st.CreateInstances(context.Background(), []*Instance{
 		{UUID: "leader", DeploymentID: dep.ID, NodeID: node.ID},
 		{UUID: "follower", DeploymentID: dep.ID, NodeID: node.ID},
 	}, reads); err != nil {

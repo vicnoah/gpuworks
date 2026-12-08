@@ -24,7 +24,7 @@ func TestADownloadsRetryReachesTheModelPageAndThePreparation(t *testing.T) {
 	if _, err := st.UpsertModelFile(file); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "retrying", ModelID: model.ID, NodeID: node.ID})
+	dep, err := createDeployment(st, &store.Deployment{Name: "retrying", ModelID: model.ID, NodeID: node.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

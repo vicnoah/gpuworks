@@ -91,6 +91,9 @@ func (s *Store) bindClusterMembership(bound ClusterIdentity, live func(context.C
 	s.grantClusterMembership = func(ctx context.Context, expected ClusterIdentity, key string) (uint64, []ClusterTransportMember, error) {
 		return grant(ctx, expected, []string{key})
 	}
+	s.verifiedMaterialReceipts = func(ctx context.Context, expected ClusterIdentity, key string, peer ClusterTransportMember, rows []MaterialRemoteReceipt) ([]ClusterTransportMember, error) {
+		return s.observeAndRecordVerifiedMaterialReceipts(ctx, bound, live, expected, key, peer, rows)
+	}
 }
 
 // observeAndGrantClusterMembership increments every named admission between
@@ -116,34 +119,49 @@ func (s *Store) observeAndGrantClusterMembership(ctx context.Context, bound Clus
 	if err := rejectClusterTransportGrantKeys(keys); err != nil {
 		return 0, nil, err
 	}
+	err := repeatInterruptedClusterGrant(ctx, started, &phase, func(observeLimit func() time.Duration) error {
+		var err error
+		revision, members, err = s.attemptClusterMembershipGrant(ctx, bound, live, keys, observeLimit, &phase, &liveBefore, &transportGrant, &liveAfter)
+		return err
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	phase = "complete"
+	return revision, members, nil
+}
+
+// repeatInterruptedClusterGrant runs one grant attempt until it succeeds,
+// returns a verdict, or the caller's budget ends. Only an interrupted
+// database-leader attempt is repeated, and always as a complete
+// observe-grant-observe sequence: nothing from a partial or unknown-commit
+// attempt is returned. The admission sequence only increases, so a grant
+// that did commit before its interruption is harmless. An interrupted
+// observation is repeated only inside the bounded window, which keeps a
+// partitioned member's refusal short. The attempt names the stage it failed
+// in through phase.
+func repeatInterruptedClusterGrant(ctx context.Context, started time.Time, phase *string, attempt func(observeLimit func() time.Duration) error) error {
 	var lastErr error
 	observeLimit := func() time.Duration { return clusterMembershipObserveTimeout }
 	for {
 		if err := ctx.Err(); err != nil {
 			if lastErr != nil {
-				return 0, nil, lastErr
+				return lastErr
 			}
-			return 0, nil, err
+			return err
 		}
-		revision, members, err := s.attemptClusterMembershipGrant(ctx, bound, live, keys, observeLimit, &phase, &liveBefore, &transportGrant, &liveAfter)
+		err := attempt(observeLimit)
 		if err == nil {
-			phase = "complete"
-			return revision, members, nil
+			return nil
 		}
-		// Only an interrupted database-leader attempt is repeated, and always
-		// as a complete observe-grant-observe sequence: nothing from a partial
-		// or unknown-commit attempt is returned. The admission sequence only
-		// increases, so a grant that did commit before its interruption is
-		// harmless. An interrupted observation is repeated only inside the
-		// bounded window, which keeps a partitioned member's refusal short.
 		if !GrantInterrupted.Unanswered(err) || ctx.Err() != nil {
-			return 0, nil, err
+			return err
 		}
-		if (phase == "live_before" || phase == "live_after") && !errors.Is(err, errClusterMembershipChanged) {
+		if (*phase == "live_before" || *phase == "live_after") && !errors.Is(err, errClusterMembershipChanged) {
 			window := clusterMembershipRetryWindow()
 			remaining := window - time.Since(started)
 			if remaining <= 0 {
-				return 0, nil, err
+				return err
 			}
 			// From here on an observation also ends with the window, so a
 			// member that never finds a leader refuses at the window and not
@@ -157,7 +175,7 @@ func (s *Store) observeAndGrantClusterMembership(ctx context.Context, bound Clus
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return 0, nil, lastErr
+			return lastErr
 		case <-timer.C:
 		}
 	}

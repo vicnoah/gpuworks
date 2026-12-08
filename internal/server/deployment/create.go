@@ -18,6 +18,25 @@ import (
 // ValidateReplicaShape gives evaluation and create the same replica and rank
 // contract before either path can register a model or acquire an image.
 func ValidateReplicaShape(req *dto.DeployRequest) error {
+	return validateReplicaShape(req, 0)
+}
+
+// ValidateEditedReplicaShape is ValidateReplicaShape for an edit of stored. A
+// new multi-node deployment has one replica, and more are listed on PUT
+// /deployments/{id}/replicas, so a multi-node deployment may have several;
+// an edit leaves that count as it is (the draft locks it) and is judged with
+// it, not refused for it (GWKS-680). Any other count is the create's rule.
+func ValidateEditedReplicaShape(req *dto.DeployRequest, stored *store.Deployment) error {
+	kept := 0
+	if stored != nil && stored.NNodes > 1 {
+		kept = max(stored.Replicas, 1)
+	}
+	return validateReplicaShape(req, kept)
+}
+
+// validateReplicaShape is the replica contract; kept is the replica count a
+// stored multi-node deployment already has, 0 for a new one.
+func validateReplicaShape(req *dto.DeployRequest, kept int) error {
 	req.RoutingPolicy = deploy.NormalizeRoutingPolicy(req.RoutingPolicy)
 	if !deploy.ValidRoutingPolicy(req.RoutingPolicy) {
 		return productError(messages.ErrorRoutingPolicyInvalid, "routing_policy is invalid", map[string]any{"routing_policy": req.RoutingPolicy})
@@ -34,7 +53,7 @@ func ValidateReplicaShape(req *dto.DeployRequest) error {
 	if req.Replicas > planning.MaxReplicas {
 		return productError(messages.ErrorReplicasTooMany, fmt.Sprintf("replicas must be at most %d", planning.MaxReplicas), map[string]any{"maximum": planning.MaxReplicas})
 	}
-	if req.NNodes > 1 && req.Replicas != 1 {
+	if req.NNodes > 1 && req.Replicas != 1 && req.Replicas != kept {
 		return productError(messages.ErrorDistributedReplicaCount, "distributed deployments support exactly one replica", map[string]any{"required": 1})
 	}
 	return nil
@@ -69,14 +88,17 @@ type CreatedDeployment struct {
 // earlier), the server picks again instead of refusing with
 // AUTOMATIC_PLACEMENT_STALE: there is no client choice to report as stale. A
 // create that names its node keeps the conflict.
-func (s *Service) Create(ctx context.Context, req dto.DeployRequest) (*CreatedDeployment, error) {
+func (s *Service) Create(ctx context.Context, caller Caller, req dto.DeployRequest) (*CreatedDeployment, error) {
+	if err := caller.check(); err != nil {
+		return nil, err
+	}
 	if !leavesNodeToServer(&req) {
-		return s.createOnce(ctx, req)
+		return s.createOnce(ctx, caller, req)
 	}
 	for attempt := 1; ; attempt++ {
 		// Each attempt starts from the request as it was sent: an attempt
 		// normalizes and fills in the request it works on.
-		created, err := s.createOnce(ctx, cloneRequest(req))
+		created, err := s.createOnce(ctx, caller, cloneRequest(req))
 		if attempt >= AutomaticPickAttempts || !pickWentStale(err) {
 			return created, err
 		}
@@ -111,8 +133,8 @@ func CreateRowError(err error) error {
 
 // createOnce is one attempt at Create: its steps in order, the first error
 // ending it. No deployment row is written before persist.
-func (s *Service) createOnce(ctx context.Context, req dto.DeployRequest) (*CreatedDeployment, error) {
-	c := &createState{s: s, ctx: ctx, req: &req}
+func (s *Service) createOnce(ctx context.Context, caller Caller, req dto.DeployRequest) (*CreatedDeployment, error) {
+	c := &createState{s: s, ctx: ctx, caller: caller, req: &req}
 	for _, step := range []func() error{
 		c.checkRequest,
 		c.resolveTemplate,
@@ -136,9 +158,10 @@ func (s *Service) createOnce(ctx context.Context, req dto.DeployRequest) (*Creat
 // so far have settled about the request. The request itself is rewritten as
 // it is normalized (its units, node, ranks, image and partition backend).
 type createState struct {
-	s   *Service
-	ctx context.Context
-	req *dto.DeployRequest
+	s      *Service
+	ctx    context.Context
+	caller Caller
+	req    *dto.DeployRequest
 
 	unitsAuto    bool
 	pdReq        *pdRequest
@@ -232,16 +255,22 @@ func (c *createState) persist() error {
 		PriorityScheduling:      c.priorityScheduling,
 		VRAMLimitBytes:          int64(c.req.VRAMLimitGiB * (1 << 30)),
 		StartTimeoutSec:         c.req.StartTimeoutSec,
+		CPULimitMillis:          RequestResourceLayer(c.req).CPUMillis,
+		MemoryLimitBytes:        RequestResourceLayer(c.req).MemoryBytes,
 		PartitionBackend:        c.req.PartitionBackend,
 		Replicas:                c.req.Replicas,
 		RoutingPolicy:           c.req.RoutingPolicy,
 		State:                   store.DeployActive,
 	}
 	dep.SetPolicy(c.yieldPolicy)
+	// The deployment is the caller's tenant's, owned by the caller's
+	// account (ADR 0099 decision 3).
+	dep.OwnerAccountID = c.caller.Account
+	tenant := c.s.d.Store.InTenant(c.caller.Tenant)
 	if c.selection.Model == nil {
-		c.created, err = c.s.d.Store.CreateDeploymentWithRequirements(dep, c.reqs)
+		c.created, err = tenant.CreateDeploymentWithRequirements(dep, c.reqs)
 	} else {
-		c.created, err = c.s.d.Store.CreateDeploymentFromTemplate(dep, c.reqs, c.templateConfig.modelID, c.templateConfig.operations, c.templateConfig.inputModalities)
+		c.created, err = tenant.CreateDeploymentFromTemplate(dep, c.reqs, c.templateConfig.modelID, c.templateConfig.operations, c.templateConfig.inputModalities)
 	}
 	if err != nil {
 		return CreateRowError(err)
@@ -260,7 +289,7 @@ func (c *createState) startDownloads() error {
 			return err
 		}
 	}
-	if err := c.s.startComponentDownloads(c.componentPlans, c.targets, c.created.ID); err != nil {
+	if err := c.s.startComponentDownloads(c.componentPlans, c.targets, c.created); err != nil {
 		_ = c.s.d.Store.DeleteDeployment(c.created.ID)
 		return err
 	}

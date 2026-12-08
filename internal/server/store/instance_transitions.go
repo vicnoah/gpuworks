@@ -35,13 +35,13 @@ func transitionInstances(tx *gorm.DB, depID uint, uuids []string, from []string,
 		return nil, nil
 	}
 	var rows []Instance
-	if err := tx.Where("deployment_id = ? AND uuid IN ? AND state IN ?", depID, uuids, from).Find(&rows).Error; err != nil {
+	if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ? AND state IN ?", depID, uuids, from).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) != len(uuids) {
 		return nil, ErrStateChanged
 	}
-	result := tx.Model(&Instance{}).Where("deployment_id = ? AND uuid IN ? AND state IN ?", depID, uuids, from).
+	result := acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id = ? AND uuid IN ? AND state IN ?", depID, uuids, from).
 		Updates(map[string]any{"state": to, "message": message, "runtime_failure": ""})
 	if result.Error != nil {
 		return nil, result.Error
@@ -85,7 +85,7 @@ func (s *Store) TransitionInstances(depID uint, uuids []string, from []string, t
 // unchanged state otherwise (deleting). The condition is part of the write,
 // so a deletion that lands first is never undone.
 func (s *Store) StartDeployment(id uint) (DeploymentState, error) {
-	result := s.db.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployStopped)).Update("desired_state", string(DeployActive))
+	result := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployStopped)).Update("desired_state", string(DeployActive))
 	if result.Error != nil {
 		return "", result.Error
 	}
@@ -127,7 +127,7 @@ func (s *Store) RestartDeploymentNow(id uint) (int, error) {
 // restartDeploymentNowTx is RestartDeploymentNow inside tx, for the writes
 // that restart a deployment as part of a larger change (an edit).
 func restartDeploymentNowTx(tx *gorm.DB, id uint) ([]Instance, error) {
-	result := tx.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployActive)).Update("restart_requested_at", nil)
+	result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployActive)).Update("restart_requested_at", nil)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -135,7 +135,7 @@ func restartDeploymentNowTx(tx *gorm.DB, id uint) ([]Instance, error) {
 		return nil, ErrStateChanged
 	}
 	var uuids []string
-	if err := tx.Model(&Instance{}).Where("deployment_id = ? AND state NOT IN ?", id, []string{proto.InstStopped, proto.InstRemoving, proto.InstPendingRemoval}).Pluck("uuid", &uuids).Error; err != nil {
+	if err := acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id = ? AND state NOT IN ?", id, []string{proto.InstStopped, proto.InstRemoving, proto.InstPendingRemoval}).Pluck("uuid", &uuids).Error; err != nil {
 		return nil, err
 	}
 	from := append(ReplicaFillingStates(), proto.InstFailed, proto.InstDraining)
@@ -165,7 +165,7 @@ func (s *Store) RequestRollingRestart(id uint, at time.Time) error {
 
 // requestRollingRestartTx is RequestRollingRestart inside tx.
 func requestRollingRestartTx(tx *gorm.DB, id uint, at time.Time) ([]Instance, error) {
-	result := tx.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployActive)).Update("restart_requested_at", at)
+	result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND desired_state = ?", id, string(DeployActive)).Update("restart_requested_at", at)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -173,7 +173,7 @@ func requestRollingRestartTx(tx *gorm.DB, id uint, at time.Time) ([]Instance, er
 		return nil, ErrStateChanged
 	}
 	var failed []string
-	if err := tx.Model(&Instance{}).Where("deployment_id = ? AND state = ?", id, proto.InstFailed).Pluck("uuid", &failed).Error; err != nil {
+	if err := acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id = ? AND state = ?", id, proto.InstFailed).Pluck("uuid", &failed).Error; err != nil {
 		return nil, err
 	}
 	return transitionInstances(tx, id, failed, []string{proto.InstFailed}, proto.InstRemoving, deploymentRestartMessage)

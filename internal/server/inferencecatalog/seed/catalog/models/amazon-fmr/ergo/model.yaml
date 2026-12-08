@@ -1,0 +1,218 @@
+model_id: amazon-fmr/ergo
+source: upstream
+display_title: Amazon Ergo
+parameter_count: 1.1T (55B active)
+architecture: moe
+context_length: 1048576
+release_date: '2026-12-01'
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+kv_bytes_per_token:
+  vllm: 96573
+model_config: {model_type: ergo, num_hidden_layers: 64, hidden_size: 8192, num_attention_heads: 64, num_key_value_heads: 8, head_dim: 128, max_position_embeddings: 1048576, sliding_window: 512, layer_types: [sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention]}
+specs:
+- name: mxfp4-vllm-nvidia-h200-tp8
+  display_name_zh_cn: H200 · MXFP4 · 8 卡 · TP8
+  display_name_en: H200 · MXFP4 · 8 GPUs · TP8
+  scenario: balanced
+  engine: vllm
+  image: vllm/vllm-openai:amazon-fmr-ergo
+  weights:
+    quantization: mxfp4
+    sources:
+    - huggingface:
+        repo_id: Amazon-FMR/Ergo
+        revision: 5700ec7df58ec686f71aff5705e640c03aa530f9
+    - modelscope:
+        repo_id: Amazon-FMR/Ergo
+        revision: b523c0383b626efdfae9bbf689e7894fc345cebf
+  weight_bytes: 626100593969
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])H200([^A-Za-z0-9]|$)
+  args:
+  # The upstream 8x H200 flags (Marlin MXFP4 experts over all eight cards,
+  # BF16 KV cache, DSpark drafting) on one tensor-parallel-8 engine instead
+  # of the recipe's two TP4 replicas: measured on 8x H200 it prefills a
+  # 227K-token prompt in 25.4 s against 31.0 s and decodes faster up to 16
+  # streams; the dp2-tp4 recipe keeps the lead at 64 streams. The platform
+  # passes the tensor-parallel size from the placement.
+  - --enable-expert-parallel
+  - --moe-backend
+  - marlin
+  - --all2all-backend
+  - allgather_reducescatter
+  - --attention-backend
+  - FLASHINFER
+  - --max-model-len
+  - '1048576'
+  - --override-generation-config
+  - '{"max_new_tokens": 131072}'
+  - --max-num-seqs
+  - '64'
+  - --enable-prefix-caching
+  - --async-scheduling
+  - --speculative-config
+  - '{"method":"dspark","model":"/models/draft","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+  - --draft-kv-pool
+  - --reasoning-parser
+  - ergo
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - ergo
+  - --tool-strict-level
+  - function
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    NCCL_CUMEM_ENABLE: '1'
+    VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp4
+      sources:
+      - huggingface:
+          repo_id: Amazon-FMR/Ergo
+          revision: 5700ec7df58ec686f71aff5705e640c03aa530f9
+      - modelscope:
+          repo_id: Amazon-FMR/Ergo
+          revision: b523c0383b626efdfae9bbf689e7894fc345cebf
+    weight_bytes: 626100593969
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: amazon-fmr/ergo-dspark
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: Amazon-FMR/Ergo-dspark
+          revision: dd6ea892381880c614a3b6167efb37ebd6dc781f
+      - modelscope:
+          repo_id: Amazon-FMR/Ergo-dspark
+          revision: 0809dfb736669cdec5afb2f2b097f7249950b46b
+    weight_bytes: 6476239357
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe runs on exactly 8 GPUs of one node")
+          # Measured on 8x H200 at vLLM's 0.9 share of 140.4 GiB: 76.2 GiB of
+          # weights per card and 81.3 GiB before the KV cache, which took the
+          # remaining 45.1 GiB (4.01M tokens, 3.8 requests of 1M).
+          return accept(gpu_memory_mib_per_device=83968, variables={"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: mxfp4-vllm-nvidia-h200-dp2-tp4
+  display_name_zh_cn: H200 · MXFP4 · 8 卡 · DP2 × TP4
+  display_name_en: H200 · MXFP4 · 8 GPUs · DP2 × TP4
+  scenario: throughput
+  engine: vllm
+  image: vllm/vllm-openai:amazon-fmr-ergo
+  weights:
+    quantization: mxfp4
+    sources:
+    - huggingface:
+        repo_id: Amazon-FMR/Ergo
+        revision: 5700ec7df58ec686f71aff5705e640c03aa530f9
+    - modelscope:
+        repo_id: Amazon-FMR/Ergo
+        revision: b523c0383b626efdfae9bbf689e7894fc345cebf
+  weight_bytes: 626100593969
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])H200([^A-Za-z0-9]|$)
+  args:
+  # The upstream recipe's 8x H200 preset (h200_dep2_tp4): two data-parallel
+  # replicas of tensor parallel 4, experts sharded over all eight cards on
+  # Marlin MXFP4 kernels, BF16 KV cache and DSpark drafting. Upstream fronts
+  # the two replicas with vllm-router on two ports; vLLM's internal load
+  # balancer serves both behind one port here. The platform passes the
+  # tensor-parallel size from the placement.
+  - --data-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --moe-backend
+  - marlin
+  - --all2all-backend
+  - allgather_reducescatter
+  - --attention-backend
+  - FLASHINFER
+  - --max-model-len
+  - '1048576'
+  - --override-generation-config
+  - '{"max_new_tokens": 131072}'
+  - --max-num-seqs
+  - '32'
+  - --enable-prefix-caching
+  - --async-scheduling
+  - --speculative-config
+  - '{"method":"dspark","model":"/models/draft","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+  - --draft-kv-pool
+  - --reasoning-parser
+  - ergo
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - ergo
+  - --tool-strict-level
+  - function
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    NCCL_CUMEM_ENABLE: '1'
+    VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: mxfp4
+      sources:
+      - huggingface:
+          repo_id: Amazon-FMR/Ergo
+          revision: 5700ec7df58ec686f71aff5705e640c03aa530f9
+      - modelscope:
+          repo_id: Amazon-FMR/Ergo
+          revision: b523c0383b626efdfae9bbf689e7894fc345cebf
+    weight_bytes: 626100593969
+    mount_path: /models/target
+  - name: draft
+    role: speculative_draft
+    model_id: amazon-fmr/ergo-dspark
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: Amazon-FMR/Ergo-dspark
+          revision: dd6ea892381880c614a3b6167efb37ebd6dc781f
+      - modelscope:
+          repo_id: Amazon-FMR/Ergo-dspark
+          revision: 0809dfb736669cdec5afb2f2b097f7249950b46b
+    weight_bytes: 6476239357
+    mount_path: /models/draft
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe runs on exactly 8 GPUs of one node")
+          # Expert parallelism spreads the routed experts over all eight
+          # cards, so a card holds 82.4 GiB of weights (measured on 8x H200),
+          # not the checkpoint over the tensor-parallel size of 4. Before the
+          # KV cache a card used 89.6 GiB; the remaining 36.8 GiB held 1.46M
+          # tokens per replica (1.4 requests of 1M).
+          return accept(gpu_memory_mib_per_device=92160, variables={"GPU_COUNT": 8, "TP_SIZE": 4, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+input_modalities: [text]

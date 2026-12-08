@@ -646,11 +646,11 @@ func TestMonitorSeriesNamesLiveAndDeletedNodesAndDeployments(t *testing.T) {
 	if err := st.DeleteNode("node-gone"); err != nil {
 		t.Fatal(err)
 	}
-	live, err := st.CreateDeployment(&store.Deployment{Name: "live-svc", ServedName: "org/live", State: store.DeployActive})
+	live, err := createDeployment(st, &store.Deployment{Name: "live-svc", ServedName: "org/live", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gone, err := st.CreateDeployment(&store.Deployment{Name: "gone-svc", ServedName: "org/gone", State: store.DeployActive})
+	gone, err := createDeployment(st, &store.Deployment{Name: "gone-svc", ServedName: "org/gone", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +687,7 @@ func TestMonitorSeriesNamesLiveAndDeletedNodesAndDeployments(t *testing.T) {
 // a link to it reads as what it was; one never known stays a plain 404.
 func TestMonitorDeploymentDeletedIs404WithItsNames(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
-	gone, err := st.CreateDeployment(&store.Deployment{Name: "gone-svc", ServedName: "org/gone", State: store.DeployActive})
+	gone, err := createDeployment(st, &store.Deployment{Name: "gone-svc", ServedName: "org/gone", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

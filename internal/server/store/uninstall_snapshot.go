@@ -18,6 +18,11 @@ import (
 // never an empty or stale inventory. No schema or journal settings are changed.
 const maxUninstallSnapshotFileBytes = 256 << 20
 
+// uninstallSnapshotCopied runs between the copy of the database and WAL and
+// the second read that compares them. A test changes the database there, the
+// one moment a change must make the snapshot unknown; nil in production.
+var uninstallSnapshotCopied func()
+
 func uninstallSnapshot(ctx context.Context, source string) (path string, cleanup func(), err error) {
 	if err := checkUninstallRollbackJournal(source); err != nil {
 		return "", nil, err
@@ -35,6 +40,9 @@ func uninstallSnapshot(ctx context.Context, source string) (path string, cleanup
 			cleanup()
 			return "", nil, err
 		}
+	}
+	if uninstallSnapshotCopied != nil {
+		uninstallSnapshotCopied()
 	}
 	for idx, suffix := range []string{"", "-wal"} {
 		current, readErr := copyUninstallInventoryFile(ctx, source+suffix, "")

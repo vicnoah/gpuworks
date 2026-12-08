@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const clusterArchiveURL = "https://containerimages.example/gpustack_runner--gpu3.tar"
@@ -48,7 +49,7 @@ func storedSources(t *testing.T, st *Store, id uint) []string {
 // can reach it on. The catalog cannot know that an operator has the runner as
 // an HTTP archive, and without this the image cannot be fetched on any node.
 func TestOfficialImageAcceptsAClusterArchiveAddress(t *testing.T) {
-	st, official := officialImageForArchiveSources(t, "file:official_archive_address?mode=memory&cache=shared")
+	st, official := officialImageForArchiveSources(t, memdb.DSN(t, "official_archive_address"))
 	encoded, err := json.Marshal([]string{clusterArchiveURL})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +70,7 @@ func TestOfficialImageAcceptsAClusterArchiveAddress(t *testing.T) {
 // survive it — otherwise the next manifest sync silently breaks every node
 // that fetches this image from the archive.
 func TestCatalogReimportKeepsAClusterArchiveAddress(t *testing.T) {
-	st, official := officialImageForArchiveSources(t, "file:catalog_reimport_archive_address?mode=memory&cache=shared")
+	st, official := officialImageForArchiveSources(t, memdb.DSN(t, "catalog_reimport_archive_address"))
 	encoded, err := json.Marshal([]string{"quay.io/gpustack/runner:cann8.5-910b-vllm0.18.0", clusterArchiveURL})
 	if err != nil {
 		t.Fatal(err)

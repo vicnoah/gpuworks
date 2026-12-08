@@ -36,12 +36,20 @@ const DockerHub = "registry-1.docker.io"
 // ParseRef splits an image name using docker's reference convention: the first
 // component is a registry host only when it contains a dot or a colon, or is
 // "localhost"; a bare single-component Docker Hub name gets "library/".
+//
+// A digest reference may keep a tag in front of the digest
+// (repo:tag@sha256:...). The digest alone names the content, as in docker, so
+// the tag is dropped: the image is fetched by digest and stored under it,
+// exactly like repo@sha256:....
 func ParseRef(image string) Ref {
 	ref := Ref{Registry: DockerHub, Tag: "latest"}
 	rest := image
-	if i := strings.Index(rest, "@"); i >= 0 { // repo@sha256:...
+	if i := strings.Index(rest, "@"); i >= 0 { // repo[:tag]@sha256:...
 		ref.Tag = rest[i+1:]
 		rest = rest[:i]
+		if j := strings.LastIndex(rest, ":"); j >= 0 && !strings.Contains(rest[j+1:], "/") {
+			rest = rest[:j]
+		}
 	} else if i := strings.LastIndex(rest, ":"); i >= 0 && !strings.Contains(rest[i+1:], "/") {
 		ref.Tag = rest[i+1:]
 		rest = rest[:i]

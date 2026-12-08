@@ -17,6 +17,8 @@ import (
 // built-in classes are seeded by migration; their values are fixed. Exactly
 // one class is the default: the class of a request whose key names none, or
 // that has no key.
+//
+// Ownership: platform.
 type PriorityClass struct {
 	ID          uint   `gorm:"primaryKey"`
 	Name        string `gorm:"uniqueIndex;size:32;not null"`

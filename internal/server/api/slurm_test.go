@@ -472,7 +472,7 @@ func holdInstance(t *testing.T, st *store.Store, slurmNode, state string) {
 	if err := st.DB().Where("slurm_node = ?", slurmNode).First(&n).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{UUID: "inst-" + slurmNode, NodeID: n.ID, State: state}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-" + slurmNode, NodeID: n.ID, State: state}).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -638,7 +638,7 @@ func TestDeleteSlurmClusterRefusesNodesADeploymentNames(t *testing.T) {
 	if err := rig.st.DB().Model(&store.Node{}).Where("slurm_cluster_id > 0").Update("state", store.NodeStateOffline).Error; err != nil {
 		t.Fatal(err)
 	}
-	dep, err := rig.st.CreateDeployment(&store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: named.ID, NodeIDs: fmt.Sprintf("[%d]", named.ID), State: store.DeployStopped})
+	dep, err := createDeployment(rig.st, &store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: named.ID, NodeIDs: fmt.Sprintf("[%d]", named.ID), State: store.DeployStopped})
 	if err != nil {
 		t.Fatal(err)
 	}

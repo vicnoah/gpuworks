@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/outbound"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestArchiveRelayHonorsRuntimePrivatePermissionChanges(t *testing.T) {
-	h := newRelayHub(t, "file:relay_runtime_policy?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "relay_runtime_policy"), "/image.tar")
 	var hosts []string
 	h.hub.SetOutboundPrivateHostsReader(func() []string { return hosts })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

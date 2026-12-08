@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 
 	"github.com/go-chi/chi/v5"
 
@@ -29,7 +30,7 @@ func flatAPIFixture(modelID, specName string) store.InferenceModel {
 }
 
 func TestInferenceTemplateIndexIncludesProfileGPUContracts(t *testing.T) {
-	st, err := store.Open("file:template_index_profiles?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_index_profiles"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestInferenceTemplateIndexIncludesProfileGPUContracts(t *testing.T) {
 }
 
 func TestInferenceTemplateIndexPreservesSameNameSources(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestInferenceTemplateIndexPreservesSameNameSources(t *testing.T) {
 }
 
 func TestInferenceTemplateListPaginatesFiltersAndSupportsETag(t *testing.T) {
-	st, err := store.Open("file:flat_api_list?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_list"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestInferenceTemplateListPaginatesFiltersAndSupportsETag(t *testing.T) {
 }
 
 func TestInferenceTemplateListFiltersByArchID(t *testing.T) {
-	st, err := store.Open("file:flat_api_arch_filter?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_arch_filter"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestInferenceTemplateListFiltersByArchID(t *testing.T) {
 }
 
 func TestInferenceTemplateHardwareFilterValidatesComputeCapability(t *testing.T) {
-	st, err := store.Open("file:flat_api_filter?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_filter"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestListTemplateChipsUsesStaticPlanningCatalog(t *testing.T) {
 }
 
 func TestInferenceTemplateImportUsesFlatYAMLAndRejectsLegacyShape(t *testing.T) {
-	st, err := store.Open("file:flat_api_import?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_import"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestInferenceTemplateImportUsesFlatYAMLAndRejectsLegacyShape(t *testing.T) 
 }
 
 func TestInferenceTemplateImportAddsSameNamedUserSpecBesideBuiltIn(t *testing.T) {
-	st, err := store.Open("file:flat_api_source_import?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_source_import"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +295,7 @@ func TestInferenceTemplateImportAddsSameNamedUserSpecBesideBuiltIn(t *testing.T)
 }
 
 func TestInferenceTemplateModelIDSplatCloneAndDetectedChips(t *testing.T) {
-	st, err := store.Open("file:flat_api_custom?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_custom"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +342,7 @@ func TestInferenceTemplateModelIDSplatCloneAndDetectedChips(t *testing.T) {
 }
 
 func TestInferenceTemplateImportBackfillsWeightBytesUsingDeclaredSourceOrder(t *testing.T) {
-	st, err := store.Open("file:flat_api_weight_backfill?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_weight_backfill"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +383,7 @@ func TestInferenceTemplateImportBackfillsWeightBytesUsingDeclaredSourceOrder(t *
 }
 
 func TestInferenceTemplateSchemaServesEditorDictionary(t *testing.T) {
-	st, err := store.Open("file:flat_api_schema?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_schema"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

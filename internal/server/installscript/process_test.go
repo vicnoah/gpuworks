@@ -56,7 +56,7 @@ func TestScriptStartsARealServerDialAgentFromItsConfiguration(t *testing.T) {
 		t.Fatalf("no pid file: %v\n%s", err, out)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(pidData)))
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) })
+	t.Cleanup(func() { stopAgent(t, pid) })
 
 	conf, err := agentconf.Load(dir)
 	if err != nil {
@@ -86,5 +86,24 @@ func TestScriptStartsARealServerDialAgentFromItsConfiguration(t *testing.T) {
 	}
 	if got, want := strings.ReplaceAll(strings.TrimRight(string(cmdline), "\x00"), "\x00", " "), filepath.Join(dir, "gpuworks-agent")+" run --state "+dir; got != want {
 		t.Fatalf("agent command line = %q, want %q", got, want)
+	}
+}
+
+// stopAgent stops the agent an install started and returns once it has
+// exited, so it no longer writes its log into a directory the test is about
+// to remove. An exited agent's command line reads empty, a zombie's too.
+// It reads /proc, so it serves Linux only, where these tests run: elsewhere
+// it returns at once without waiting.
+func stopAgent(t *testing.T, pid int) {
+	t.Helper()
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if data, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); len(data) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent %d did not exit after SIGTERM", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

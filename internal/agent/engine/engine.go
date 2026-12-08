@@ -53,6 +53,9 @@ type Engine struct {
 	// startStall configures the watch for a start that makes no progress
 	// (start_stall.go); the zero value uses its constants.
 	startStall startStall
+	// resourceLimits is whether the current runtime can enforce a launch's
+	// container limits (resource_limits.go).
+	resourceLimits resourceLimitsVerdict
 
 	mu          sync.Mutex
 	assetMu     sync.Mutex // serializes content-addressed cache publication
@@ -121,6 +124,9 @@ type Engine struct {
 	// a start; nil on nodes whose cards are the platform's (card_lease.go).
 	cardLeaser CardLeaser
 	canRebind  func() bool
+	// enterStorage waits out a remount of a storage before a new container
+	// binds it (storage_gate.go); nil passes at once.
+	enterStorage EnterStorage
 }
 
 // WithNetworkConfig injects the node's network configuration reader. Its URL
@@ -210,6 +216,7 @@ func NewWithProber(driver runtime.Driver, report Reporter, log *slog.Logger, sta
 // reason instead of stopped, and the deployment delete path can retry the
 // removal it is waiting on.
 func (e *Engine) teardown(ctx context.Context, uuid string) bool {
+	ended := e.endedContainerID(uuid)
 	if err := e.reclaimInstance(ctx, uuid); err != nil {
 		e.log.Error("instance teardown pending; resources may still be held", "uuid", uuid, "err", err)
 		e.reportCleanupPending(uuid, proto.RuntimeFailure{
@@ -219,7 +226,7 @@ func (e *Engine) teardown(ctx context.Context, uuid string) bool {
 		}, "teardown pending: "+err.Error(), nil)
 		return false
 	}
-	e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped})
+	e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped, ContainerID: ended})
 	e.log.Info("instance torn down", "uuid", uuid)
 	return true
 }
@@ -252,12 +259,13 @@ func (e *Engine) failAfterContainer(ctx context.Context, spec proto.InstanceDesi
 	if len(measured) > 0 {
 		observation = measured[0]
 	}
+	ended := e.endedContainerID(spec.UUID)
 	if err := e.reclaimInstance(ctx, spec.UUID); err != nil {
 		e.log.Error("failed instance cleanup pending", "uuid", spec.UUID, "err", err)
 		e.reportCleanupPending(spec.UUID, failure, message+"; cleanup pending: "+err.Error(), observation)
 		return
 	}
-	e.reportFailed(spec.UUID, failure, message, failedStatus{Measured: observation})
+	e.reportFailed(spec.UUID, failure, message, failedStatus{ContainerID: ended, Measured: observation})
 }
 
 // removeContainer stops and deletes the instance's container, reporting the
@@ -426,6 +434,7 @@ func toWorkloadSpec(spec proto.InstanceDesiredState, name string) runtime.Worklo
 		ShmBytes:    spec.ShmBytes,
 		Ports:       spec.Ports,
 		DockerArgs:  spec.DockerArgs,
+		Resources:   workloadResources(spec.Resources),
 	}
 	for _, m := range spec.Mounts {
 		ws.Mounts = append(ws.Mounts, runtime.Mount{Source: m.Source, Volume: m.Volume, Target: m.Target, ReadOnly: m.ReadOnly})

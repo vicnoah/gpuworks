@@ -107,7 +107,7 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 	// the fleet's 700: 1000 switching deployments.
 	extra := make([]store.Deployment, activityDeployments-scaleDeploys)
 	for i := range extra {
-		extra[i] = store.Deployment{Name: fmt.Sprintf("sw-%03d", i), ServedName: fmt.Sprintf("sw-%03d", i), ModelID: 1, Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1}
+		extra[i] = store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: fmt.Sprintf("sw-%03d", i), ServedName: fmt.Sprintf("sw-%03d", i), ModelID: 1, Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1}
 		presetDeployment(&extra[i], yieldpolicy.Anytime)
 	}
 	if err := db.CreateInBatches(&extra, 200).Error; err != nil {
@@ -119,7 +119,7 @@ func TestSchedulingActivityAtFleetScale(t *testing.T) {
 	}
 	extraInsts := make([]store.Instance, len(extra))
 	for i := range extra {
-		extraInsts[i] = store.Instance{UUID: fmt.Sprintf("sw-inst-%03d", i), DeploymentID: extra[i].ID, NodeID: nodes[(i*13)%len(nodes)].ID,
+		extraInsts[i] = store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("sw-inst-%03d", i), DeploymentID: extra[i].ID, NodeID: nodes[(i*13)%len(nodes)].ID,
 			State: proto.InstRunning, GPUIndexes: fmt.Sprintf("[%d]", i%scaleCards), NNodes: 1, CreatedAt: end.Add(-48 * time.Hour)}
 	}
 	if err := db.CreateInBatches(&extraInsts, 500).Error; err != nil {

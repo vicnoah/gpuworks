@@ -236,20 +236,20 @@ func acquisitionComponents(plans []componentPlan) []dto.AcquisitionComponent {
 // storage that does not hold it yet, the one write through a writer node, owned
 // by the deployment, and records on its timeline where the component goes and
 // which node writes it, so the write into shared storage is never silent.
-func (s *Service) startComponentDownloads(plans []componentPlan, targets []*store.Node, deploymentID uint) error {
+func (s *Service) startComponentDownloads(plans []componentPlan, targets []*store.Node, dep *store.Deployment) error {
 	nodes := uniqueNodes(targets)
 	for _, plan := range plans {
 		if plan.plan != ComponentPlanSharedDownload || plan.storage == nil || s.storageHoldsModel(plan.storage, plan.model, nodes) {
 			continue
 		}
-		writer, err := s.StartSharedDownloadOn(plan.model, plan.storage, "", deploymentID)
+		writer, err := s.StartSharedDownloadOn(plan.model, plan.storage, "", dep.ID)
 		if err != nil {
 			return err
 		}
 		if writer == nil {
 			continue
 		}
-		s.d.Store.AddDeploymentEventCode(deploymentID, store.EventKindLifecycle, store.EventDeploymentComponentDownload, map[string]any{
+		s.d.Store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindLifecycle, store.EventDeploymentComponentDownload, map[string]any{
 			"component": plan.binding.Name, "model": plan.model.DisplayName(), "bytes": acquisitionComponents([]componentPlan{plan})[0].SizeBytes,
 			"storage": plan.storage.Name, "node": writer.DisplayName(), "follows_primary": plan.followsPrimary,
 		})

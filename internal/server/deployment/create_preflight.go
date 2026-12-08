@@ -21,6 +21,7 @@ type launchPreflight struct {
 	componentMounts []proto.MountSpec
 	placement       planning.Placement
 	input           deploy.ResolveLaunchInput
+	imageKV         imageKVResolver
 }
 
 // prepareLaunchPreflight assembles the preflight from a normalized request and
@@ -58,6 +59,8 @@ func (s *Service) prepareLaunchPreflight(eng deploy.Engine, req *dto.DeployReque
 		params.Host = deploy.RuntimeBindHost(profileNode.RuntimeDriver)
 		params.RuntimeDriver = profileNode.RuntimeDriver
 	}
+	out.imageKV = func(image string) deploy.ImageKVOffload { return planning.ImageKVOffloadOf(s.d.Store, image) }
+	params.ImageKV = out.imageKV(req.Image)
 	pdReq.preflight(&params)
 	out.input = deploy.ResolveLaunchInput{
 		StartTimeoutSec: req.StartTimeoutSec, DefaultStartTimeoutSec: s.d.Store.DeploymentPolicy().StartTimeoutSec, TemplateStartTimeoutSec: selection.startTimeoutSec(),
@@ -75,7 +78,7 @@ func (s *Service) prepareLaunchPreflight(eng deploy.Engine, req *dto.DeployReque
 // run resolves the preflight on profileNode and every distributed or PD rank
 // node, each with the image imageFor resolves for it.
 func (p launchPreflight) run(req *dto.DeployRequest, selection templateSelection, profileNode *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver) error {
-	return preflightCreateRuntimes(p.input, req.ContainerOverrides, selection.Components, p.modelMount, profileNode, distNodes, pdReq, imageFor)
+	return preflightCreateRuntimes(p.input, req.ContainerOverrides, selection.Components, p.modelMount, profileNode, distNodes, pdReq, imageFor, p.imageKV)
 }
 
 // evaluateLaunchPreflight runs the create's launch preflight on an evaluated

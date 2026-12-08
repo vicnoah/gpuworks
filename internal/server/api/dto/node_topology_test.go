@@ -2,6 +2,7 @@ package dto
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/pkg/topoparse"
@@ -29,9 +30,11 @@ func TestParseNodeTopologyAnswersStoredTopologyInSnakeCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"gpus":[{"index":0,"cpu_affinity":"0-23","numa_node":0},{"index":1,"cpu_affinity":"24-47","numa_node":1}],` +
-		`"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0},{"raw":"NV12","class":6,"nvlink_bonds":12}],` +
-		`[{"raw":"NV12","class":6,"nvlink_bonds":12},{"raw":"X","class":7,"nvlink_bonds":0}]],` +
-		`"fast_cliques":[[0,1]],"nvlink_cliques":[[0,1]],"numa_groups":{"0":[0],"1":[1]}}`
+		`"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0,"tier":"self"},{"raw":"NV12","class":6,"nvlink_bonds":12,"tier":"fast"}],` +
+		`[{"raw":"NV12","class":6,"nvlink_bonds":12,"tier":"fast"},{"raw":"X","class":7,"nvlink_bonds":0,"tier":"self"}]],` +
+		`"fast_cliques":[[0,1]],"nvlink_cliques":[[0,1]],"numa_groups":{"0":[0],"1":[1]},` +
+		// NVLink between the sockets: two NUMA nodes, but no pair crosses CPUs.
+		`"spread":{"numa":[{"numa":0,"gpus":[0]},{"numa":1,"gpus":[1]}],"cross_cpu_pairs":[]}}`
 	if string(raw) != want {
 		t.Fatalf("topology wire JSON\n got %s\nwant %s", raw, want)
 	}
@@ -46,8 +49,8 @@ func TestParseNodeTopologyBackfillsFastCliquesFromOldRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"gpus":[{"index":0,"cpu_affinity":"","numa_node":-1}],"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0}]],` +
-		`"fast_cliques":[[0,1],[2,3]],"nvlink_cliques":[[0,1],[2,3]],"numa_groups":null}`
+	want := `{"gpus":[{"index":0,"cpu_affinity":"","numa_node":-1}],"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0,"tier":"self"}]],` +
+		`"fast_cliques":[[0,1],[2,3]],"nvlink_cliques":[[0,1],[2,3]],"numa_groups":null,"spread":{"numa":[],"cross_cpu_pairs":[]}}`
 	if string(raw) != want {
 		t.Fatalf("old topology wire JSON\n got %s\nwant %s", raw, want)
 	}
@@ -58,8 +61,43 @@ func TestParseNodeTopologyEmptyMatrixIsEmptyArrays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"gpus":[],"matrix":[],"fast_cliques":null,"nvlink_cliques":null,"numa_groups":null}` {
+	if string(raw) != `{"gpus":[],"matrix":[],"fast_cliques":null,"nvlink_cliques":null,"numa_groups":null,"spread":{"numa":[],"cross_cpu_pairs":[]}}` {
 		t.Fatalf("empty topology = %s", raw)
+	}
+}
+
+// TestParseNodeTopologyNamesCrossCPUPairs: three PCIe cards on one socket
+// and the fourth on the other, the layout that cut tensor-parallel
+// throughput to a third on a 4-card RTX PRO 6000 host.
+func TestParseNodeTopologyNamesCrossCPUPairs(t *testing.T) {
+	cell := func(raw string, class topoparse.LinkClass) topoparse.Link {
+		return topoparse.Link{Raw: raw, Class: class}
+	}
+	x, pix, node, sys := cell("X", topoparse.LinkSelf), cell("PIX", topoparse.LinkPIX), cell("NODE", topoparse.LinkNODE), cell("SYS", topoparse.LinkSYS)
+	stored, err := json.Marshal(topoparse.Topology{
+		GPUs: []topoparse.GPU{{Index: 0, NUMANode: 0}, {Index: 1, NUMANode: 0}, {Index: 2, NUMANode: 0}, {Index: 3, NUMANode: 1}},
+		Matrix: [][]topoparse.Link{
+			{x, pix, node, sys},
+			{pix, x, node, sys},
+			{node, node, x, sys},
+			{sys, sys, sys, x},
+		},
+		NUMAGroups: map[int][]int{0: {0, 1, 2}, 1: {3}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topo := ParseNodeTopology(string(stored))
+	raw, err := json.Marshal(topo.Spread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"numa":[{"numa":0,"gpus":[0,1,2]},{"numa":1,"gpus":[3]}],"cross_cpu_pairs":[[0,3],[1,3],[2,3]]}`; string(raw) != want {
+		t.Fatalf("spread\n got %s\nwant %s", raw, want)
+	}
+	tiers := []string{topo.Matrix[0][1].Tier, topo.Matrix[0][2].Tier, topo.Matrix[0][3].Tier, topo.Matrix[3][3].Tier}
+	if want := []string{"switch", "host", "cross_cpu", "self"}; strings.Join(tiers, ",") != strings.Join(want, ",") {
+		t.Fatalf("tiers = %v, want %v", tiers, want)
 	}
 }
 

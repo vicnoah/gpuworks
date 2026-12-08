@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -149,8 +150,8 @@ func (r batchRepo) Unfinished() ([]batch.Batch, error) {
 
 func (r batchRepo) Start(id string, at time.Time) (bool, error) { return r.st.StartBatch(id, at) }
 
-func (r batchRepo) SaveProgress(id string, p batch.Progress) error {
-	return r.st.SaveBatchProgress(id, store.BatchProgress{Completed: p.Completed, Failed: p.Failed, Offset: p.Offset})
+func (r batchRepo) SaveProgress(ctx context.Context, id string, p batch.Progress) error {
+	return r.st.SaveBatchProgress(ctx, id, store.BatchProgress{Completed: p.Completed, Failed: p.Failed, Offset: p.Offset})
 }
 
 func (r batchRepo) RequestCancel(id string, at time.Time) (batch.Batch, error) {
@@ -167,6 +168,10 @@ func (r batchRepo) RequestCancel(id string, at time.Time) (batch.Batch, error) {
 
 func (r batchRepo) BeginFinalize(id string, at time.Time) error {
 	return r.st.BeginBatchFinalize(id, at)
+}
+
+func (r batchRepo) Hold(id, code, message string) error {
+	return batchErr(r.st.HoldBatch(id, code, message))
 }
 
 func (r batchRepo) Finish(id string, f batch.Finish) error {

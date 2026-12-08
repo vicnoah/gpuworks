@@ -94,7 +94,9 @@ func (w World) Deployment(t *testing.T, name string, limit int64) *store.Deploym
 	if limit > 0 {
 		dep.PartitionBackend = accelerator.BackendNVIDIALogical
 	}
-	created, err := w.Store.CreateDeployment(dep)
+	// Allocation fixtures are the default tenant's, owned by account 1.
+	dep.OwnerAccountID = 1
+	created, err := w.Store.InTenant(store.DefaultTenantID).CreateDeploymentWithRequirements(dep, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

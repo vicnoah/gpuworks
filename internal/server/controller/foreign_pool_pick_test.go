@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A pool replica goes to a node where it fits on a card free of processes
@@ -25,13 +26,13 @@ func TestPoolPlacementPrefersANodeWithACleanCard(t *testing.T) {
 		{"only the shared node", false, "shared"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:foreign_pool_pick_"+string(rune('a'+i))+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "foreign_pool_pick_"+string(rune('a'+i))), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = st.Close() })
 			model, err := st.UpsertModel(&store.Model{
-				Source: "huggingface", SourceID: "fixture/pool-pick", Revision: "main", Name: "pool-pick", WeightBytes: 15 << 30,
+				Source: "huggingface", SourceID: "fixture/pool-pick", Revision: "main", Name: "pool-pick", WeightBytes: 8 << 30,
 				Meta: `{"model_type":"qwen3","num_hidden_layers":1,"hidden_size":256,"num_attention_heads":8,"num_key_value_heads":8,"max_position_embeddings":2048}`,
 			})
 			if err != nil {

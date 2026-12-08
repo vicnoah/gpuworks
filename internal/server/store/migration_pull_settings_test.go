@@ -269,7 +269,7 @@ func TestDropAcquisitionChoicesKeepsTheRestOfTheSnapshot(t *testing.T) {
 	without := `{"image":"gpuworks/y:1","spec_id":"t"}`
 	broken := `{"acquisition":`
 	for i, snapshot := range []string{with, without, broken} {
-		if err := db.Create(&Deployment{Name: "d" + string(rune('a'+i)), CatalogSelectionSnapshot: snapshot}).Error; err != nil {
+		if err := db.Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "d" + string(rune('a'+i)), CatalogSelectionSnapshot: snapshot}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -290,7 +290,7 @@ func TestDropAcquisitionChoicesKeepsTheRestOfTheSnapshot(t *testing.T) {
 	// Rollback: an injected failure leaves the choices in place.
 	db2 := openPullMigrationDB(t)
 	_ = db2.AutoMigrate(&Deployment{})
-	db2.Create(&Deployment{Name: "x", CatalogSelectionSnapshot: with})
+	db2.Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "x", CatalogSelectionSnapshot: with})
 	want := errors.New("injected")
 	failure := migration{Version: m.Version, Name: m.Name, Apply: func(tx *gorm.DB) error {
 		if err := m.Apply(tx); err != nil {

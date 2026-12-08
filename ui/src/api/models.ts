@@ -1,4 +1,4 @@
-import type { ModelFetchRetry, ModelStoragePresence } from "../storageTypes";
+import type { ModelDirFinding, ModelFetchRetry, ModelStoragePresence } from "../storageTypes";
 import type { ProductMessage } from "../apiError";
 import type { InferenceAPIOperation } from "../inferenceApi";
 import type { ListPage } from "./http";
@@ -71,6 +71,12 @@ export interface Model {
   metadata_notice?: ProductMessage;
 }
 
+/** POST /models/local's answer (dto.RegisteredModel): the model, and what a
+ * forced registration went past. */
+export interface RegisteredModel extends Model {
+  registration_findings?: ModelDirFinding[];
+}
+
 export interface LocalModelPreview {
   node_uuid: string;
   path: string;
@@ -86,6 +92,8 @@ export interface LocalModelPreview {
   config_raw?: string;
   readme?: string;
   readme_truncated?: boolean;
+  /** Set when source_id is the directory name and one catalog repository has that name (params.repo). */
+  source_id_hint?: ProductMessage;
 }
 
 export interface URLModelPreview {
@@ -140,4 +148,28 @@ export interface WeightSourceProbe {
 /** One page of GET /models?page=…, with the summary of every model. */
 export interface ModelPage extends ListPage<ModelListItem> {
   summary: { registered: number; ready_files: number; sources: number; weight_gib: number };
+  /** How many models POST /models/batch-delete deletes at most. */
+  batch_delete_limit: number;
+  /** Whether the whole filter results can be deleted in one batch (the server compares total with the limit). */
+  batch_delete_filter_selectable: boolean;
 }
+
+/** GET /models's filters, as POST /models/batch-delete reads them. */
+export interface ModelListFilter { q?: string; source?: string[]; operation?: string[]; source_id?: string[] }
+
+/** The scope of a batch deletion: the selected or current page's ids, or the current filter results with the count the user confirmed. */
+export type ModelBatchDeleteRequest = ({ ids: number[] } | { filter: ModelListFilter; expected_total: number }) & { delete_stopped_deployments?: boolean };
+
+/** One model's outcome; a failed one carries the code and params DELETE /models/{id} refuses it with. */
+export interface ModelBatchDeleteItem {
+  id: number;
+  name?: string;
+  status: "deleted" | "not_found" | "failed";
+  code?: string;
+  params?: Record<string, unknown>;
+  /** The English fallback of code. */
+  message?: string;
+  deleted_deployments?: { id: number; name: string }[];
+}
+
+export interface ModelBatchDeleteResult { total: number; deleted: number; not_found: number; failed: number; items: ModelBatchDeleteItem[] }

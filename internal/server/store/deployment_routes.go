@@ -13,7 +13,7 @@ import (
 // DeploymentIDs lists every deployment's id, without loading the rows.
 func (s *Store) DeploymentIDs() ([]uint, error) {
 	var ids []uint
-	err := s.reader().Model(&Deployment{}).Order("id").Pluck("id", &ids).Error
+	err := acrossTenants(s.reader()).db.Model(&Deployment{}).Order("id").Pluck("id", &ids).Error
 	return ids, err
 }
 
@@ -39,7 +39,7 @@ func (s *Store) DeploymentIDsOnNodes(uuids []string) (ids []uint, unknown bool, 
 	for uuid := range wanted {
 		keys = append(keys, uuid)
 	}
-	if err := s.reader().Model(&Node{}).Select("id", "uuid").Where("uuid IN ?", keys).Scan(&nodes).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&Node{}).Select("id", "uuid").Where("uuid IN ?", keys).Scan(&nodes).Error; err != nil {
 		return nil, false, err
 	}
 	nodeIDs := make([]uint, 0, len(nodes))
@@ -48,7 +48,7 @@ func (s *Store) DeploymentIDsOnNodes(uuids []string) (ids []uint, unknown bool, 
 		nodeIDs = append(nodeIDs, n.ID)
 	}
 	if len(nodeIDs) > 0 {
-		if err := s.reader().Model(&Instance{}).Distinct("deployment_id").Where("node_id IN ?", sortedUnique(nodeIDs)).
+		if err := acrossTenants(s.reader()).db.Model(&Instance{}).Distinct("deployment_id").Where("node_id IN ?", sortedUnique(nodeIDs)).
 			Order("deployment_id").Pluck("deployment_id", &ids).Error; err != nil {
 			return nil, false, err
 		}
@@ -63,7 +63,7 @@ func (s *Store) InstanceRefs(uuid string) (deploymentID, nodeID uint, err error)
 		DeploymentID uint
 		NodeID       uint
 	}
-	err = s.reader().Model(&Instance{}).Select("deployment_id", "node_id").Where("uuid = ?", uuid).Take(&row).Error
+	err = acrossTenants(s.reader()).db.Model(&Instance{}).Select("deployment_id", "node_id").Where("uuid = ?", uuid).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, 0, ErrNotFound
 	}

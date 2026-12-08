@@ -6,10 +6,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceMeasurementsRemainLocal(t *testing.T) {
-	s, err := Open("file:store_profile_test?mode=memory&cache=shared", bus.New())
+	s, err := Open(memdb.DSN(t, "store_profile_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

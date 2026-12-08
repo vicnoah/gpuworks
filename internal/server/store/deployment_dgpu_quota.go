@@ -24,7 +24,7 @@ const EventDeploymentDGPUQuotaChanged = "DEPLOYMENT_DGPU_QUOTA_CHANGED"
 func (s *Store) SetDeploymentDGPUQuota(id uint, vramLimitBytes int64, live []string) error {
 	var rewritten []string
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&Deployment{}).Where("id = ?", id).Update("VRAMLimitBytes", vramLimitBytes)
+		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("VRAMLimitBytes", vramLimitBytes)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -35,7 +35,7 @@ func (s *Store) SetDeploymentDGPUQuota(id uint, vramLimitBytes int64, live []str
 			return nil
 		}
 		var insts []Instance
-		if err := tx.Where("deployment_id = ? AND uuid IN ?", id, live).Find(&insts).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", id, live).Find(&insts).Error; err != nil {
 			return err
 		}
 		for i := range insts {

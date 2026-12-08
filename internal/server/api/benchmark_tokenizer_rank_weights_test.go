@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A rank-scoped deployment's snapshot and catalog keep the template's
@@ -15,7 +16,7 @@ import (
 // deployment's, from the frozen snapshot and from the catalog fallback alike;
 // another subfolder of the repository is still not.
 func TestRankScopedDeploymentKeepsItsDeclaredTokenizer(t *testing.T) {
-	st, err := store.Open("file:api_rank_scoped_tokenizer?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_rank_scoped_tokenizer"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

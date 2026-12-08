@@ -40,6 +40,8 @@ import {
 } from "./ModelsPageParts";
 import { ModelCopyModal } from "./models/ModelCopyModal";
 import ModelInUseDialog, { modelReferences, type ModelReference } from "./models/ModelInUseDialog";
+import ModelBatchDelete from "./models/ModelBatchDelete";
+import { useIsAdmin } from "../components/useIsAdmin";
 import { APIError } from "../apiError";
 import { ModelPresenceSummary } from "./models/ModelPresenceSummary";
 import { RegisterModal } from "./models/RegisterModelModal";
@@ -83,6 +85,7 @@ export default function ModelsPage() {
     pageSize: storedPageSize(MODEL_TABLE_ID, 20),
     intervalMs: 30000,
   });
+  const isAdmin = useIsAdmin();
   const detailID = Number(searchParams.get("detail"));
   const openID = Number.isInteger(detailID) && detailID > 0 ? detailID : 0;
   const detail = usePolling<Model | null>(() => (openID ? api.model(openID) : Promise.resolve(null)), openID ? 15000 : 0, [openID]);
@@ -211,6 +214,12 @@ export default function ModelsPage() {
     next.delete("detail");
     setSearchParams(next, { replace: true });
   };
+
+  // The batch scope is this page's checked rows or the whole filter results
+  // (the list view's only); another page, order, filter or view starts it again.
+  const [selectedIDs, setSelectedIDs] = useState<number[]>([]);
+  const [allFiltered, setAllFiltered] = useState(false);
+  useEffect(() => { setSelectedIDs([]); setAllFiltered(false); }, [search, source, modelOperation, sort, view, pagination.current, pagination.pageSize]);
 
   const changeView = (value: string | number) => {
     const next = value === "list" ? "list" : "grid";
@@ -443,7 +452,24 @@ export default function ModelsPage() {
             sort={sort}
             onSortChange={setSort}
             toolbar={filterBar}
-            toolbarExtra={refreshButton}
+            toolbarExtra={<>
+              {isAdmin && <ModelBatchDelete selectedIDs={selectedIDs} pageRows={rows.length} total={data?.total ?? 0} limit={data?.batch_delete_limit ?? 0} filterSelectable={data?.batch_delete_filter_selectable ?? false}
+                filter={{ q: search, source: source === "all" ? [] : [source], operation: modelOperation === "all" ? [] : [modelOperation] }}
+                allFiltered={allFiltered} onSelectAllFiltered={() => setAllFiltered(true)} onClear={() => { setSelectedIDs([]); setAllFiltered(false); }}
+                onDone={(result) => {
+                  setSelectedIDs([]); setAllFiltered(false);
+                  // A page the deletion emptied steps back, as one delete's does;
+                  // the whole filter results gone, the list starts again.
+                  if (pagination.current > 1 && (allFiltered || result.deleted >= rows.length)) pagination.onChange(allFiltered ? 1 : pagination.current - 1, pagination.pageSize);
+                  else refetch();
+                }} />}
+              {refreshButton}
+            </>}
+            rowSelection={isAdmin ? {
+              selectedRowKeys: selectedIDs,
+              onChange: (keys) => { setSelectedIDs(keys.map(Number)); setAllFiltered(false); },
+              getCheckboxProps: (m) => ({ "aria-label": t("batch.selectModel", { name: m.name || m.source_id }) }),
+            } : undefined}
             emptyDescription={t(filtering ? "empty.filtered" : "empty.all")}
             emptyKind="models"
             emptyAction={filtering ? undefined : <ZeronButton variant="primary" leadingIcon={ConsoleIcon.add} onClick={() => openManual("", "", offline)}>{t("action.register")}</ZeronButton>}

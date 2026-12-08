@@ -43,15 +43,18 @@ func (v diagnosticFaultView) ReadRange(ctx context.Context, name string, offset,
 
 func requireDiagnostic(t *testing.T, report Report, err error, contains ...string) {
 	t.Helper()
-	if err == nil {
-		err = report.ValidateSingleEntry()
-	}
-	if err == nil {
-		t.Fatalf("expected rejection: %+v", report)
+	var message string
+	if err != nil {
+		message = err.Error()
+	} else {
+		if report.Recognized() {
+			t.Fatalf("unexpectedly recognized: %+v", report)
+		}
+		message = FindingsText(report.Findings())
 	}
 	for _, part := range contains {
-		if !strings.Contains(err.Error(), part) {
-			t.Errorf("cause %q missing from %q", part, err)
+		if !strings.Contains(message, part) {
+			t.Errorf("cause %q missing from %q", part, message)
 		}
 	}
 }
@@ -81,8 +84,11 @@ func TestDiagnosticJSONFailuresKeepFileAndCause(t *testing.T) {
 	for _, name := range []string{"config.json", "configuration.json", "modules.json", "params.json", "adapter_config.json", "model_index.json", "modular_model_index.json"} {
 		t.Run(name, func(t *testing.T) {
 			report, err := Parse(context.Background(), Input{Path: "nested"}, memory(map[string]string{"nested/" + name: "{"}))
+			if err != nil {
+				t.Fatal(err)
+			}
 			requireDiagnostic(t, report, err, "nested/"+name, "unexpected end of JSON input")
-			if err == nil && strings.Count(report.ValidateSingleEntry().Error(), "unexpected end of JSON input") != 1 {
+			if strings.Count(FindingsText(report.Findings()), "unexpected end of JSON input") != 1 {
 				t.Fatalf("same JSON failure repeated: %+v", report.Issues)
 			}
 		})

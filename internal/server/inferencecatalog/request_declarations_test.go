@@ -16,6 +16,8 @@ func TestRequestDeclarationYAMLAndStoreRoundTrip(t *testing.T) {
 	catalog.Models[0].Specs[0].API = &APIContract{Operations: []APIOperation{{Type: inferenceapi.OperationChat, RequestDefaults: map[string]any{"stream": true, "nested": map[string]any{"number": 0.0}}, Inputs: []inferenceapi.InputField{
 		{Name: "reasoning_effort", Kind: "select", Options: []string{"low", "high"}, Default: "low", Required: true, Label: localization.Text{"en": "Reasoning", "zh-CN": "推理"}},
 		{Name: "reference", Kind: "image", Encoding: "data_url"},
+		{Name: "audios", Kind: "audio", Encoding: "data_url", Required: true, Multiple: true, MaxItems: 2, MaxBytes: 20971520, Formats: []inferenceapi.MediaFormat{{MIME: "audio/wav", Extensions: []string{".wav", ".wave"}}}},
+		{Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 2, Options: []string{"input", "reference", "comparison"}, DefaultsByCount: [][]string{{"input"}, {"reference", "comparison"}}},
 	}}}}
 	raw, err := MarshalYAML(catalog)
 	if err != nil {

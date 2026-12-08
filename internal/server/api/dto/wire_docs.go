@@ -16,6 +16,27 @@ type NodeTopology struct {
 	FastCliques   [][]int       `json:"fast_cliques"`
 	NVLinkCliques [][]int       `json:"nvlink_cliques"`
 	NUMAGroups    map[int][]int `json:"numa_groups"` // NUMA node -> GPU indexes
+	// Spread is how the cards sit on the host, as the server reads the
+	// matrix (topoparse.Topology.SpreadOf): a client shows it, it does not
+	// work it out again from Matrix.
+	Spread TopologySpread `json:"spread"`
+}
+
+// TopologySpread is how a node's cards sit on its CPUs.
+type TopologySpread struct {
+	// NUMA is the NUMA nodes the cards are attached to, in order, with the
+	// cards of each; cards whose node is unknown are not listed.
+	NUMA []TopologyNUMAGroup `json:"numa"`
+	// CrossCPUPairs are the card pairs (lower index first) whose link
+	// crosses CPU sockets or NUMA nodes (SYS). Empty when none does;
+	// tensor parallelism over such a pair is limited by that link.
+	CrossCPUPairs [][2]int `json:"cross_cpu_pairs"`
+}
+
+// TopologyNUMAGroup is the cards attached to one NUMA node.
+type TopologyNUMAGroup struct {
+	NUMA int   `json:"numa"`
+	GPUs []int `json:"gpus"`
 }
 
 // TopologyGPU is one GPU's place in NodeTopology.
@@ -26,12 +47,14 @@ type TopologyGPU struct {
 }
 
 // TopologyLink is the link between two GPUs: the probe's raw text ("NV12",
-// "SYS", "PIX"), its class (topoparse.LinkClass, higher is faster) and the
-// NVLink bond count for NV#.
+// "SYS", "PIX"), its class (topoparse.LinkClass, higher is faster), the
+// NVLink bond count for NV#, and its tier (topoparse.Tier: fast, switch,
+// host, cross_cpu, self or unknown), which is what a client colors it by.
 type TopologyLink struct {
 	Raw         string `json:"raw"`
 	Class       int    `json:"class"`
 	NVLinkBonds int    `json:"nvlink_bonds"`
+	Tier        string `json:"tier"`
 }
 
 // BenchmarkLongTail is a benchmark point's long-tail facts: every percentile

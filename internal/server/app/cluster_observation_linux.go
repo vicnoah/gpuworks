@@ -43,6 +43,7 @@ func (s clusterStatus) observation() ClusterObservation {
 		FaultTolerance: s.faultToleranceVerdict(),
 		Forming:        s.forming(s.observedAt),
 		Shortfall:      s.shortfall(s.observedAt),
+		StorageStalls:  s.stallsAdvice(),
 	}
 	peers := make(map[uint64]statusPeer, len(s.peers))
 	for _, peer := range s.peers {
@@ -52,12 +53,14 @@ func (s clusterStatus) observation() ClusterObservation {
 		m := ClusterObservedMember{
 			ID: member.id, Address: member.address, Self: member.id == s.id,
 			Role: member.role, Live: member.source == "live raft",
-			Database: "not observed", Listener: "not observed",
+			Database: "not observed", Listener: "not observed", StorageStalls: ClusterStallsUnknown,
 		}
 		if m.Self {
 			m.Database, m.Listener = localListener(s.database), localListener(strings.TrimPrefix(s.enrollment, s.enrollmentListen+": "))
+			m.StorageStalls, m.Stalls = stallsOf(s.stalls)
 		} else if peer, ok := peers[member.id]; ok {
 			m.Database, m.Listener = peer.database, peer.enrollment
+			m.StorageStalls, m.Stalls = stallsOf(peer.stalls)
 		}
 		o.Members = append(o.Members, m)
 	}

@@ -7,6 +7,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func modelSourceIDIndexMigration(t *testing.T) migration {
@@ -34,7 +36,7 @@ func modelIndexNames(t *testing.T, db *gorm.DB) map[string]bool {
 }
 
 func TestModelSourceIDIndexMigrationIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model-source-id-index?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model-source-id-index")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestModelSourceIDIndexMigrationIsIdempotent(t *testing.T) {
 }
 
 func TestModelSourceIDIndexMigrationSkipsAMissingTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model-source-id-index-no-table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model-source-id-index-no-table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestModelSourceIDIndexMigrationSkipsAMissingTable(t *testing.T) {
 // A failure after the index is created leaves neither the index nor the
 // marker, so a retry starts from the same place.
 func TestModelSourceIDIndexMigrationRollsBackOnFailure(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model-source-id-index-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model-source-id-index-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -349,6 +349,30 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if partial, err := InspectRequiredMaterials(t.Context(), root, st); err == nil || len(partial.Files) != 0 {
 		t.Fatalf("missing committed detail returned a usable partial inventory: %+v %v", partial, err)
 	}
+	// Every absent file is named, not only the first: whoever repairs the
+	// member (or refuses its backup) sees the whole list at once.
+	if err := os.Remove(offline); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(tokenizer); err != nil {
+		t.Fatal(err)
+	}
+	_, err = InspectRequiredMaterials(t.Context(), root, st)
+	var missing *materialsMissingError
+	if !errors.As(err, &missing) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("absent referenced files = %v, want them named as missing", err)
+	}
+	want := []string{"benchmark-artifacts/detail.jsonl.gz", "benchmark-artifacts/tokenizer-inventory.json", "images/offline.tar"}
+	if got := missing.paths(); !slices.Equal(got, want) {
+		t.Fatalf("missing material paths = %v, want %v", got, want)
+	}
+	// A dangling link where a referenced file was is not an absence.
+	if err := os.Symlink(filepath.Join(root, "nowhere"), offline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectRequiredMaterials(t.Context(), root, st); err == nil || errors.As(err, &missing) || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("dangling link at a referenced path = %v, want it refused as a link", err)
+	}
 }
 
 func TestRequiredMaterialInventoryRejectsEscapingReferencesAndMissingIdentity(t *testing.T) {
@@ -397,5 +421,66 @@ func TestRequiredMaterialInventoryRejectsEscapingReferencesAndMissingIdentity(t 
 	}
 	if _, err := InspectRequiredMaterials(t.Context(), root, st); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing master secret accepted: %v", err)
+	}
+}
+
+// GWKS-782: the scope of benchmark-input material narrowed to references of
+// the managed shape, and only the scope. A managed reference whose file is
+// missing, or that names another member's artifact directory, is still a
+// negative verdict; a reference of any other shape is no verdict, and a
+// server-origin one is reported.
+func TestRequiredMaterialInventoryKeepsVerdictsOnManagedTokenizersOnly(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "gpuworks.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := os.WriteFile(filepath.Join(root, "master.key"), []byte("master"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "tokenizer.json")
+	if err := os.WriteFile(outside, []byte(`{"model":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	harmless := []store.BenchmarkRun{
+		{Name: "typed path", LoadOrigin: "server", TokenizerRef: outside},
+		{Name: "bad artifact name", LoadOrigin: "server", TokenizerRef: "artifact://../tokenizer-x.json"},
+		{Name: "engine", LoadOrigin: "server", TokenizerRef: "engine:"},
+		{Name: "node path", LoadOrigin: "node-a", TokenizerRef: "engine:/models/m/tokenizer.json"},
+		{Name: "node path shaped like an upload", LoadOrigin: "node-a", TokenizerRef: "/srv/benchmark-artifacts/tokenizer-1.json"},
+		{Name: "unclean upload path", LoadOrigin: "server", TokenizerRef: filepath.Join(root, "benchmark-artifacts") + "//tokenizer-1.json"},
+	}
+	for i := range harmless {
+		if err := st.DB().Create(&harmless[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	inventory, err := InspectRequiredMaterials(t.Context(), root, st)
+	if err != nil {
+		t.Fatalf("references that are not server tokenizers failed the inventory: %v", err)
+	}
+	if want := []uint{harmless[0].ID, harmless[1].ID, harmless[5].ID}; !slices.Equal(inventory.UnmanagedTokenizerRuns, want) {
+		t.Fatalf("unmanaged server tokenizer runs = %v, want %v", inventory.UnmanagedTokenizerRuns, want)
+	}
+	for _, tc := range []struct {
+		name, ref string
+		verdict   func(error) bool
+	}{
+		{"missing in this member's directory", filepath.Join(root, "benchmark-artifacts", "tokenizer-gone.json"), func(err error) bool { return errors.Is(err, os.ErrNotExist) }},
+		{"missing behind the engine", "engine:" + filepath.Join(root, "benchmark-artifacts", "tokenizer-gone.json"), func(err error) bool { return errors.Is(err, os.ErrNotExist) }},
+		{"another member's directory", "/elsewhere/benchmark-artifacts/tokenizer-1.json", func(err error) bool { return err != nil && strings.Contains(err.Error(), "escapes") }},
+		{"missing artifact name", "artifact://tokenizer-gone.json", func(err error) bool { return errors.Is(err, os.ErrNotExist) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := store.BenchmarkRun{Name: tc.name, LoadOrigin: "server", TokenizerRef: tc.ref}
+			if err := st.DB().Create(&run).Error; err != nil {
+				t.Fatal(err)
+			}
+			defer st.DB().Delete(&store.BenchmarkRun{}, run.ID)
+			if _, err := InspectRequiredMaterials(t.Context(), root, st); !tc.verdict(err) {
+				t.Fatalf("managed reference %q lost its verdict: %v", tc.ref, err)
+			}
+		})
 	}
 }

@@ -76,3 +76,42 @@ func TestPortRefusalIsReadByItsCode(t *testing.T) {
 		t.Fatal("RetryAtOnce does not follow the newest attempt's code")
 	}
 }
+
+// An attempt killed for memory at its memory limit while it started spends
+// the whole budget at once (ADR 0121, amendment of 2026-12-06): the same
+// limit kills the same launch at the same point again. A kill while serving
+// or in a sleep order, an old row without a phase, a kill without a limit
+// and an exit under a limit keep the ordinary budget. Each row is what the
+// store holds: the launch snapshot and the coded failure as JSON.
+func TestAKillAtTheLimitWhileStartingSpendsTheWholeBudget(t *testing.T) {
+	base := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	const limited = `{"launch":{"argv":null,"model_mount":"","resources":{"memory_bytes":6442450944,"memory_source":"deployment","cpu_source":"none"}}}`
+	const unlimited = `{"launch":{"argv":null,"model_mount":""}}`
+	row := func(spec, failure string) store.Instance {
+		return store.Instance{UUID: "a", State: proto.InstFailed, CreatedAt: base, DesiredStateJSON: spec, RuntimeFailure: failure}
+	}
+	for _, tc := range []struct {
+		name     string
+		inst     store.Instance
+		starting bool
+		spent    bool
+	}{
+		{"killed in the prewarm at the limit", row(limited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true,"phase":"health_check"}`), true, true},
+		{"killed loading at the limit", row(limited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true,"phase":"container_launch"}`), true, true},
+		{"killed while serving at the limit", row(limited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true,"phase":"serving"}`), false, false},
+		{"killed in a sleep order at the limit", row(limited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true,"phase":"sleep"}`), false, false},
+		{"an old row without a phase", row(limited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true}`), false, false},
+		{"killed starting without a limit", row(unlimited, `{"code":"CONTAINER_OOM_KILLED","oom_killed":true,"phase":"health_check"}`), true, false},
+		{"exited starting at the limit", row(limited, `{"code":"CONTAINER_EXITED","phase":"health_check"}`), true, false},
+		{"the old prewarm failure at the limit", row(limited, `{"code":"SLEEP_PREWARM_FAILED","phase":"health_check"}`), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FailedStarting(*tc.inst.Failure()); got != tc.starting {
+				t.Fatalf("FailedStarting = %v, want %v", got, tc.starting)
+			}
+			if got := AttemptsExhausted([]store.Instance{tc.inst}, UnitAttempts); got != tc.spent {
+				t.Fatalf("one attempt exhausted the budget = %v, want %v", got, tc.spent)
+			}
+		})
+	}
+}

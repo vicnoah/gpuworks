@@ -15,6 +15,7 @@ import { buildChatBody } from "./api";
 import { historyMessages } from "./conversations/history";
 import type { ConversationColumn } from "./conversations/model";
 import type { ConversationStore } from "./conversations/store";
+import { modelSwitchParameters } from "./catalogParameters";
 import MessageBubble from "./MessageBubble";
 import ParametersPanel from "./ParametersPanel";
 import type {
@@ -78,6 +79,7 @@ const ChatPane = memo(function ChatPane({
 }: ChatPaneProps) {
   const { t } = useTranslation("playground");
   const chatModels = useMemo(() => models.filter((model) => model.operations.some((operation) => operation.type === "openai.chat")), [models]);
+  const switchParameters = useMemo(() => modelSwitchParameters(models, definitions, streamOptions), [models, definitions, streamOptions]);
   const [showParameters, setShowParameters] = useState(false);
   // A class saved with the conversation that no longer exists falls back to
   // the default, or every reply would be refused.
@@ -127,7 +129,7 @@ const ChatPane = memo(function ChatPane({
           aria-label={number ? t("pane.columnModel", { number }) : t("pane.model")}
           value={column.model || undefined}
           placeholder={t("pane.modelPlaceholder")}
-          onChange={(value) => store.setModel(column.id, value)}
+          onChange={(value) => store.setModel(column.id, value, switchParameters)}
           options={[...unavailableOption, ...chatModels.map((model) => ({ value: model.id, label: model.label }))]}
           showSearch
           optionFilterProp="label"

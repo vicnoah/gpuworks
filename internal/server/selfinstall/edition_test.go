@@ -145,7 +145,7 @@ func TestUpgradeWithinAnEditionNeedsNoFlag(t *testing.T) {
 func TestUpgradeFromTheChannelRefusesAnotherEditionsBinary(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")
-	mirror := newChannelMirror(t)
+	mirror := h.newChannelMirror()
 	publishChannel(t, channelRelease{releaseID: "v2.0.0", binary: []byte("acme binary")}, mirror)
 	h.useChannel(mirror)
 	h.stagedEdition("acme")

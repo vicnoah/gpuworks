@@ -115,10 +115,15 @@ func (k *fakeKubelet) List(context.Context) ([]podresources.Allocation, error) {
 type fakeImages struct {
 	ImageStore
 	execs [][]string
+	// execOut is what Exec prints, "ok" when nil.
+	execOut []byte
 }
 
 func (f *fakeImages) Exec(_ context.Context, id string, cmd []string) ([]byte, error) {
 	f.execs = append(f.execs, append([]string{id}, cmd...))
+	if f.execOut != nil {
+		return f.execOut, nil
+	}
 	return []byte("ok"), nil
 }
 

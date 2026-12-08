@@ -23,6 +23,7 @@ import (
 	_ "gpuworks.ai/gpuworks/internal/server/provider/all"
 	"gpuworks.ai/gpuworks/internal/server/provider/testconn"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // parseSSEFrames splits a recorded SSE body into (event, dataJSON) pairs.
@@ -429,7 +430,7 @@ func TestRouterProviderTestStaticRouteNotSwallowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:api_provider_testconn_router?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_testconn_router"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

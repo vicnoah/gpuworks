@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/kubemanifest"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // clusterTestDriver is an account with one managed cluster whose node is
@@ -50,7 +51,7 @@ func (d *clusterTestDriver) ClusterKubeconfig(_ context.Context, _ Credentials, 
 func clusterService(t *testing.T, drv Driver) (*Service, *store.Provider) {
 	t.Helper()
 	Register(drv)
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

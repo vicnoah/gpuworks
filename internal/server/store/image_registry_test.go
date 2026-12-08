@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageCopiesOrderTemplateCatalogThenTheImage(t *testing.T) {
-	st, err := Open("file:store_image_copies?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_copies"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestImageCopiesOrderTemplateCatalogThenTheImage(t *testing.T) {
 // merely matches as a LIKE pattern would (an "_" standing for any character)
 // does not.
 func TestResolveImageRefMatchesDeclaredSourcesExactly(t *testing.T) {
-	st, err := Open("file:store_resolve_ref_exact?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_resolve_ref_exact"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

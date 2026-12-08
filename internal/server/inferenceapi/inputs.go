@@ -3,21 +3,35 @@ package inferenceapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"strings"
 
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
+// MediaFormat pairs one canonical MIME type with the file extensions that select
+// it in browser pickers and normalize empty or alias browser File.type values.
+type MediaFormat struct {
+	MIME       string   `yaml:"mime" json:"mime"`
+	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
+}
+
 // InputField is a model-owned parameter declaration. Primary protocol inputs
 // and routing identity remain outside this list.
 type InputField struct {
-	Name     string            `yaml:"name" json:"name"`
-	Kind     string            `yaml:"kind" json:"kind"`
-	Encoding string            `yaml:"encoding,omitempty" json:"encoding,omitempty"`
-	Required bool              `yaml:"required,omitempty" json:"required,omitempty"`
-	Label    localization.Text `yaml:"label,omitempty" json:"label,omitempty"`
-	Options  []string          `yaml:"options,omitempty" json:"options,omitempty"`
-	Default  any               `yaml:"default,omitempty" json:"default,omitempty"`
+	Name            string            `yaml:"name" json:"name"`
+	Kind            string            `yaml:"kind" json:"kind"`
+	Encoding        string            `yaml:"encoding,omitempty" json:"encoding,omitempty"`
+	Required        bool              `yaml:"required,omitempty" json:"required,omitempty"`
+	Multiple        bool              `yaml:"multiple,omitempty" json:"multiple,omitempty"`
+	MaxItems        int               `yaml:"max_items,omitempty" json:"max_items,omitempty"`
+	MaxBytes        int64             `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+	Formats         []MediaFormat     `yaml:"formats,omitempty" json:"formats,omitempty"`
+	Label           localization.Text `yaml:"label,omitempty" json:"label,omitempty"`
+	Options         []string          `yaml:"options,omitempty" json:"options,omitempty"`
+	Default         any               `yaml:"default,omitempty" json:"default,omitempty"`
+	DefaultsByCount [][]string        `yaml:"defaults_by_count,omitempty" json:"defaults_by_count,omitempty"`
 }
 
 func normalizeRequestDeclaration(operation *Operation, definition Definition) error {
@@ -41,6 +55,21 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 			return fmt.Errorf("inputs.%s has invalid kind %q", field.Name, field.Kind)
 		}
 		media := field.Kind == "audio" || field.Kind == "image" || field.Kind == "file"
+		if field.Multiple && !media && field.Kind != "select" {
+			return fmt.Errorf("inputs.%s multiple is only valid for audio, image, file, or select", field.Name)
+		}
+		if field.MaxItems < 0 {
+			return fmt.Errorf("inputs.%s max_items must not be negative", field.Name)
+		}
+		if field.MaxItems > 0 && !field.Multiple {
+			return fmt.Errorf("inputs.%s max_items requires multiple: true", field.Name)
+		}
+		if field.MaxBytes < 0 {
+			return fmt.Errorf("inputs.%s max_bytes must not be negative", field.Name)
+		}
+		if field.MaxBytes > 0 && !media {
+			return fmt.Errorf("inputs.%s max_bytes is only valid for media kinds", field.Name)
+		}
 		field.Encoding = strings.ToLower(strings.TrimSpace(field.Encoding))
 		if media {
 			if field.Encoding != "data_url" && field.Encoding != "multipart" {
@@ -51,6 +80,43 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 			}
 		} else if field.Encoding != "" {
 			return fmt.Errorf("inputs.%s encoding is only valid for media kinds", field.Name)
+		}
+		if len(field.Formats) > 0 {
+			if !media {
+				return fmt.Errorf("inputs.%s formats are only valid for media kinds", field.Name)
+			}
+			formats := make([]MediaFormat, len(field.Formats))
+			seenMIME := map[string]bool{}
+			seenExt := map[string]bool{}
+			for i, item := range field.Formats {
+				mime := strings.ToLower(strings.TrimSpace(item.MIME))
+				if !validMediaMIME(mime, field.Kind) {
+					return fmt.Errorf("inputs.%s formats[%d] has invalid mime %q for kind %s", field.Name, i, item.MIME, field.Kind)
+				}
+				if seenMIME[mime] {
+					return fmt.Errorf("inputs.%s formats contains duplicate mime %q", field.Name, mime)
+				}
+				seenMIME[mime] = true
+				var exts []string
+				if len(item.Extensions) > 0 {
+					exts = make([]string, len(item.Extensions))
+					for j, rawExt := range item.Extensions {
+						ext := strings.ToLower(strings.TrimSpace(rawExt))
+						if !validMediaExtension(ext) {
+							return fmt.Errorf("inputs.%s formats[%d] has invalid extension %q", field.Name, i, rawExt)
+						}
+						if seenExt[ext] {
+							return fmt.Errorf("inputs.%s formats contains duplicate extension %q", field.Name, ext)
+						}
+						seenExt[ext] = true
+						exts[j] = ext
+					}
+				}
+				formats[i] = MediaFormat{MIME: mime, Extensions: exts}
+			}
+			field.Formats = formats
+		} else {
+			field.Formats = nil
 		}
 		field.Options = append([]string(nil), field.Options...)
 		if field.Kind == "select" {
@@ -80,6 +146,34 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 				return fmt.Errorf("inputs.%s default must belong to options", field.Name)
 			}
 		}
+		if len(field.DefaultsByCount) > 0 {
+			if field.Kind != "select" || !field.Multiple || len(field.Options) == 0 {
+				return fmt.Errorf("inputs.%s defaults_by_count requires a multiple select with nonempty options", field.Name)
+			}
+			if field.Default != nil {
+				return fmt.Errorf("inputs.%s cannot declare both default and defaults_by_count", field.Name)
+			}
+			if field.MaxItems > 0 && len(field.DefaultsByCount) > field.MaxItems {
+				return fmt.Errorf("inputs.%s defaults_by_count exceeds max_items (%d)", field.Name, field.MaxItems)
+			}
+			byCount := make([][]string, len(field.DefaultsByCount))
+			for i, row := range field.DefaultsByCount {
+				if len(row) != i+1 {
+					return fmt.Errorf("inputs.%s defaults_by_count[%d] must have %d entries", field.Name, i, i+1)
+				}
+				copiedRow := make([]string, len(row))
+				for j, item := range row {
+					if !contains(field.Options, item) {
+						return fmt.Errorf("inputs.%s defaults_by_count[%d][%d] %q must belong to options", field.Name, i, j, item)
+					}
+					copiedRow[j] = item
+				}
+				byCount[i] = copiedRow
+			}
+			field.DefaultsByCount = byCount
+		} else {
+			field.DefaultsByCount = nil
+		}
 		if field.Label != nil {
 			label := localization.Text{}
 			for language, text := range field.Label {
@@ -99,11 +193,16 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 	if len(operation.ExampleInput) > 0 {
 		example := make(map[string]string, len(operation.ExampleInput))
 		for name, value := range operation.ExampleInput {
-			if !textPrimaryInput(definition, name) {
+			if !exampleInputKey(definition, name) {
 				return fmt.Errorf("example_input.%s is not a text primary input of this operation", name)
 			}
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("example_input.%s must not be empty", name)
+			}
+			if definition.Type == OperationDecide && name == DecideExampleQuestions {
+				if err := validateDecideExampleQuestions(value); err != nil {
+					return fmt.Errorf("example_input.%s: %w", name, err)
+				}
 			}
 			example[name] = value // kept as written: a format may end in a newline
 		}
@@ -117,6 +216,44 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 		operation.RequestDefaults = value.(map[string]any)
 	}
 	return nil
+}
+
+func validMediaMIME(mime, kind string) bool {
+	slash := strings.IndexByte(mime, '/')
+	if slash <= 0 || slash == len(mime)-1 || strings.IndexByte(mime[slash+1:], '/') >= 0 {
+		return false
+	}
+	major, minor := mime[:slash], mime[slash+1:]
+	if (kind == "audio" && major != "audio") || (kind == "image" && major != "image") {
+		return false
+	}
+	return validMIMEToken(major) && validMIMEToken(minor)
+}
+
+func validMIMEToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func validMediaExtension(ext string) bool {
+	if len(ext) < 2 || ext[0] != '.' {
+		return false
+	}
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasInputDiscovery(definition Definition, name string) bool {
@@ -133,6 +270,36 @@ func hasInputDiscovery(definition Definition, name string) bool {
 }
 
 func validateInputValue(field InputField, value any) error {
+	if !field.Multiple {
+		return validateScalarInputValue(field, value)
+	}
+	var items []any
+	switch typed := value.(type) {
+	case []any:
+		items = typed
+	case []string:
+		items = make([]any, len(typed))
+		for i, item := range typed {
+			items[i] = item
+		}
+	default:
+		return fmt.Errorf("must be a non-empty list")
+	}
+	if len(items) == 0 {
+		return fmt.Errorf("must be a non-empty list")
+	}
+	if field.MaxItems > 0 && len(items) > field.MaxItems {
+		return fmt.Errorf("exceeds max_items (%d)", field.MaxItems)
+	}
+	for _, item := range items {
+		if err := validateScalarInputValue(field, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateScalarInputValue(field InputField, value any) error {
 	switch field.Kind {
 	case "text", "audio", "image", "file":
 		if _, ok := value.(string); !ok {
@@ -167,6 +334,164 @@ var textPrimaryInputs = map[string]bool{"prompt": true, "input": true, "query": 
 
 func textPrimaryInput(definition Definition, name string) bool {
 	return textPrimaryInputs[name] && contains(definition.PrimaryInputs, name)
+}
+
+// ChatExampleInput is the example_input key of a chat operation: the text of
+// the first user message. Chat's primary input, messages, is a list, so the
+// key names the one text in it a model may need in a particular form (such as
+// Unlimited-SVG's "<image> SVG:").
+const ChatExampleInput = "message"
+
+// DecideExampleState and DecideExampleQuestions are the example_input keys of a
+// System One decision operation: state is a string, and questions is a JSON
+// object mapping question names to {type, instructions, criteria?, score_values?}.
+const (
+	DecideExampleState     = "state"
+	DecideExampleQuestions = "questions"
+)
+
+// exampleInputKey reports whether example_input may give name a value.
+func exampleInputKey(definition Definition, name string) bool {
+	if definition.Type == OperationChat {
+		return name == ChatExampleInput
+	}
+	if definition.Type == OperationDecide {
+		return name == DecideExampleState || name == DecideExampleQuestions
+	}
+	return textPrimaryInput(definition, name)
+}
+
+func validateDecideExampleQuestions(raw string) error {
+	dupDec := json.NewDecoder(strings.NewReader(raw))
+	dupDec.UseNumber()
+	if err := checkNoDuplicateJSONKeys(dupDec); err != nil {
+		return fmt.Errorf("must be a JSON object of questions without duplicate keys: %w", err)
+	}
+	var trailing any
+	if dupDec.Decode(&trailing) != io.EOF {
+		return fmt.Errorf("must contain a single JSON object")
+	}
+
+	dec := json.NewDecoder(strings.NewReader(raw))
+	var questions map[string]map[string]any
+	if err := dec.Decode(&questions); err != nil {
+		return fmt.Errorf("must be a JSON object of questions: %w", err)
+	}
+	if len(questions) == 0 {
+		return fmt.Errorf("must declare at least one question")
+	}
+	for name, q := range questions {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("question name must not be empty")
+		}
+		if q == nil {
+			return fmt.Errorf("question %q must be an object", name)
+		}
+		qType, _ := q["type"].(string)
+		if qType != "noul" && qType != "choice" && qType != "score" {
+			return fmt.Errorf("question %q has unsupported type %q", name, qType)
+		}
+		instructions, ok := q["instructions"].(string)
+		if !ok || strings.TrimSpace(instructions) == "" {
+			return fmt.Errorf("question %q must declare non-empty instructions", name)
+		}
+		switch qType {
+		case "noul":
+			if _, hasValues := q["score_values"]; hasValues {
+				return fmt.Errorf("noul question %q cannot declare score_values", name)
+			}
+		case "choice":
+			if _, hasValues := q["score_values"]; hasValues {
+				return fmt.Errorf("choice question %q cannot declare score_values", name)
+			}
+			criteria, ok := q["criteria"].(map[string]any)
+			if !ok || len(criteria) < 2 {
+				return fmt.Errorf("choice question %q must declare a criteria object with at least 2 options", name)
+			}
+		case "score":
+			criteria, ok := q["criteria"].([]any)
+			if !ok || len(criteria) < 2 {
+				return fmt.Errorf("score question %q must declare a criteria list with at least 2 levels", name)
+			}
+			for _, item := range criteria {
+				label, ok := item.(string)
+				if !ok || strings.TrimSpace(label) == "" {
+					return fmt.Errorf("score question %q criteria entries must be non-empty strings", name)
+				}
+			}
+			if rawValues, hasValues := q["score_values"]; hasValues {
+				values, ok := rawValues.([]any)
+				if !ok || len(values) != len(criteria) {
+					return fmt.Errorf("score question %q score_values must match criteria length", name)
+				}
+				prev := 0.0
+				for i, v := range values {
+					num, ok := v.(float64)
+					if !ok || math.IsNaN(num) || math.IsInf(num, 0) {
+						return fmt.Errorf("score question %q score_values must be finite numbers", name)
+					}
+					if i > 0 && num <= prev {
+						return fmt.Errorf("score question %q score_values must be strictly increasing", name)
+					}
+					prev = num
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkNoDuplicateJSONKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("expected object key, got %T", keyTok)
+			}
+			if seen[key] {
+				return fmt.Errorf("duplicate key %q", key)
+			}
+			seen[key] = true
+			if err := checkNoDuplicateJSONKeys(dec); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim('}') {
+			return fmt.Errorf("expected }, got %v", end)
+		}
+	case '[':
+		for dec.More() {
+			if err := checkNoDuplicateJSONKeys(dec); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim(']') {
+			return fmt.Errorf("expected ], got %v", end)
+		}
+	}
+	return nil
 }
 
 // exampleText is the declared example value of a text primary input, else

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestStorageNewNodeCacheWhileAnotherNodeIsServing(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,11 +39,11 @@ func TestStorageNewNodeCacheWhileAnotherNodeIsServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "serving", ServedName: "serving", ModelID: model.ID, NodeID: old.ID})
+	dep, err := createDeployment(st, &store.Deployment{Name: "serving", ServedName: "serving", ModelID: model.ID, NodeID: old.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateInstances([]*store.Instance{{UUID: "serving-instance", DeploymentID: dep.ID, NodeID: old.ID, State: proto.InstRunning}},
+	if err := st.CreateInstances(context.Background(), []*store.Instance{{UUID: "serving-instance", DeploymentID: dep.ID, NodeID: old.ID, State: proto.InstRunning}},
 		[][]store.InstanceModelFile{{{ModelID: model.ID, ModelFileID: file.ID, HostPath: file.Path}}}); err != nil {
 		t.Fatal(err)
 	}

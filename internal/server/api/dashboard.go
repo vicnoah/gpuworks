@@ -21,7 +21,7 @@ func (a *apiHandlers) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nodes = a.nodeConnectionViews(nodes)
-	rows, deps, _, err := a.listRows()
+	rows, deps, _, err := a.fleetListRows()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -70,7 +70,8 @@ func (a *apiHandlers) dashboardCards() *dto.DashboardCards {
 }
 
 // dashboardTasks counts the batches the caller may see by status, and the
-// evaluation runs in flight, each in one count query rather than a list read.
+// evaluation runs in flight and queued, each in one count query rather than a
+// list read.
 func (a *apiHandlers) dashboardTasks(r *http.Request) dto.DashboardTasks {
 	var out dto.DashboardTasks
 	if counter, ok := a.d.Batches.(BatchCounter); ok {
@@ -85,6 +86,11 @@ func (a *apiHandlers) dashboardTasks(r *http.Request) dto.DashboardTasks {
 		out.Benchmarks = int(n)
 	} else if a.d.Log != nil {
 		a.d.Log.Warn("dashboard benchmark count unavailable", "error", err)
+	}
+	if n, err := a.d.Store.CountQueuedBenchmarkRuns(); err == nil {
+		out.BenchmarksQueued = int(n)
+	} else if a.d.Log != nil {
+		a.d.Log.Warn("dashboard queued benchmark count unavailable", "error", err)
 	}
 	return out
 }

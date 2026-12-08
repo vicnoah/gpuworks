@@ -155,7 +155,7 @@ func (s Scaling) ApplyReplicaUnits(dep *store.Deployment, units []PDUnit) error 
 	if err != nil {
 		return scaleErr(ScaleInvalid, err)
 	}
-	if err := s.Store.SetDeploymentReplicaUnits(dep.ID, patch); err != nil {
+	if err := s.writeReplicaUnits(dep.ID, patch); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Deleted while the request was read.
 			return scaleErr(ScaleGone, err)

@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type readinessTestHub struct{ online map[string]bool }
@@ -204,7 +205,7 @@ func newProxyE2E(t *testing.T, upstream http.Handler) (*Proxy, string, func()) {
 	t.Helper()
 	upstreamServer := httptest.NewServer(upstream)
 	t.Cleanup(upstreamServer.Close)
-	st, err := store.Open("file:proxy_omni_e2e_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_omni_e2e_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +222,7 @@ func newProxyE2E(t *testing.T, upstream http.Handler) (*Proxy, string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "omni", Engine: "vllm", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "omni", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +385,7 @@ func TestPlaygroundExternalEndpointRewritesModelAndStreams(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	st, err := store.Open("file:playground_external_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_external_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestPlaygroundExternalEndpointRewritesModelAndStreams(t *testing.T) {
 }
 
 func TestPlaygroundExternalEndpointRejectsOtherPaths(t *testing.T) {
-	st, err := store.Open("file:playground_external_path_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_external_path_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +469,7 @@ func TestPlaygroundProxyAuthorizesVideoLifecycleFromDeploymentContract(t *testin
 	}))
 	t.Cleanup(upstream.Close)
 
-	st, err := store.Open("file:playground_video_contract_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_video_contract_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +480,7 @@ func TestPlaygroundProxyAuthorizesVideoLifecycleFromDeploymentContract(t *testin
 	})
 	model, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/video", Revision: "main", Name: "video", Operations: `[{"type":"openai.video.generate","endpoint":"/v1/videos","mode":"async"}]`})
 	node, _ := st.RegisterNode("video-node", store.HashToken("node"), "video-node")
-	dep, _ := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video-model", Engine: "sglang", State: "active"})
+	dep, _ := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video-model", Engine: "sglang", State: "active"})
 	contract, _ := json.Marshal(inferenceapi.Contract{HealthEndpoint: "/health", Operations: []inferenceapi.Operation{{Type: inferenceapi.OperationVideoGenerate, Endpoint: "/v1/videos", Mode: "async"}}})
 	desired, _ := json.Marshal(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{APIContract: contract}})
 	if _, err := st.CreateInstance(&store.Instance{UUID: "video-instance", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, DesiredStateJSON: string(desired)}); err != nil {
@@ -605,7 +606,7 @@ func TestProxyCleansSpoolAfterMultipartError(t *testing.T) {
 }
 
 func TestDistributedSelectionRequiresEveryRankAndRoutesOnlyLeader(t *testing.T) {
-	st, err := store.Open("file:proxy_distributed_readiness_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_distributed_readiness_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,7 +622,7 @@ func TestDistributedSelectionRequiresEveryRankAndRoutesOnlyLeader(t *testing.T) 
 	nodeA, _ := st.RegisterNode("node-a", store.HashToken("a"), "node-a")
 	nodeB, _ := st.RegisterNode("node-b", store.HashToken("b"), "node-b")
 	nodeIDs, _ := json.Marshal([]uint{nodeA.ID, nodeB.ID})
-	dep, err := st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(st, &store.Deployment{
 		ModelID: model.ID, NodeID: nodeA.ID, NodeIDs: string(nodeIDs), ServedName: "qwen-72b",
 		Engine: "vllm", State: "active", NNodes: 2, DistGroup: "group-a",
 	})
@@ -688,7 +689,7 @@ func TestSelectInstanceReturns503ForAsleepOrNonRoutableSingleInstance(t *testing
 		{name: "no-api-port", apiPort: 0, wantMsg: "no reachable running instance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:proxy_single_readiness_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "proxy_single_readiness_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -705,7 +706,7 @@ func TestSelectInstanceReturns503ForAsleepOrNonRoutableSingleInstance(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active"})
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -726,7 +727,7 @@ func TestSelectInstanceReturns503ForAsleepOrNonRoutableSingleInstance(t *testing
 }
 
 func TestSelectDeploymentInstanceSkipsNewerPendingRollout(t *testing.T) {
-	st, err := store.Open("file:proxy_overlapping_rollout?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_overlapping_rollout"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +744,7 @@ func TestSelectDeploymentInstanceSkipsNewerPendingRollout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serving, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", Engine: "vllm", State: "active"})
+	serving, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +768,7 @@ func TestSelectDeploymentInstanceSkipsNewerPendingRollout(t *testing.T) {
 // on the agent's later report: vLLM queues requests that arrive while it is
 // pausing and they hang once it is asleep.
 func TestSelectInstanceReturns503OnceSleepIsOrdered(t *testing.T) {
-	st, err := store.Open("file:proxy_desired_sleep?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_desired_sleep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -784,7 +785,7 @@ func TestSelectInstanceReturns503OnceSleepIsOrdered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active", Sleepable: true})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: "active", Sleepable: true})
 	if err != nil {
 		t.Fatal(err)
 	}

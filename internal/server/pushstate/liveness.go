@@ -28,13 +28,14 @@ func (s *State) OwnerUp(owner string, generation uint64) {
 }
 
 // OwnerDown records that owner is down (crashed, crash looping, disabled,
-// stopped) from now on, unless it already was: the earliest start is kept
+// stopped) from now on, unless it already was or is a compiled module,
+// which runs in the server's process: the earliest start is kept
 // and persisted, so neither the core's restart nor the plugin's restarts
 // renew the grace. What it restricted stays in force; its grants narrow
 // once the grace has passed.
 func (s *State) OwnerDown(owner string) {
 	s.mu.Lock()
-	if _, down := s.down[owner]; down {
+	if _, down := s.down[owner]; down || s.reg.module(owner) {
 		s.mu.Unlock()
 		return
 	}
@@ -68,6 +69,14 @@ func (s *State) Ready(owner string, generation uint64) bool {
 	return true
 }
 
+// moduleNamed is the compiled module named owner, if one is.
+func (s *State) moduleNamed(owner string) (Module, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.reg.modules[owner]
+	return m, ok
+}
+
 // changed recombines after an in-memory change made under the lock,
 // releases it, wakes the writer tick for what it must persist and runs the
 // effects.
@@ -82,8 +91,22 @@ func (s *State) changed() {
 // record, in one commit, and releases its holds in one pass of the
 // scheduling holds. Running work is never touched: a released node only
 // becomes schedulable again. The caller has already dropped the package
-// from SetPackages, so it can push nothing more.
+// from SetPackages, so it can push nothing more. For an owner that is a
+// compiled module (a package whose id the module took is uninstalled) it
+// removes only the tables of kinds the module does not declare.
 func (s *State) Uninstall(ctx context.Context, owner string) error {
+	if m, ok := s.moduleNamed(owner); ok {
+		// The package a module's id was taken from (PLUGIN_ID_TAKEN) is
+		// uninstalled: what it left of the kinds the module does not
+		// declare goes, and its down record, which Load never counted;
+		// what the module pushed stays.
+		o := s.clearingOp(owner, foreignKinds(m))
+		o.build = func(b *pstate.Batch) error {
+			b.Up = append(b.Up, owner)
+			return nil
+		}
+		return s.enqueue(ctx, o)
+	}
 	return s.enqueue(ctx, &op{
 		build: func(b *pstate.Batch) error {
 			b.Uninstall = append(b.Uninstall, owner)

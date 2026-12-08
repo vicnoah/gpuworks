@@ -3,9 +3,6 @@ package pushstate
 import (
 	"context"
 	"fmt"
-	"slices"
-	"sort"
-	"strconv"
 
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -100,17 +97,8 @@ func (s *State) Push(ctx context.Context, pusher Pusher, push *extapi.StatePush)
 // rows are replaced in (availability rows, held nodes, banners,
 // attestations), and one for the whole fleet capacity table.
 func EntriesOf(t extapi.Table) int {
-	switch t := t.(type) {
-	case *extapi.AvailabilityV1:
-		return len(t.Rows)
-	case *extapi.NodeHoldsV1:
-		return len(t.Nodes)
-	case *extapi.BannersV1:
-		return len(t.Banners)
-	case *extapi.AttestationsV1:
-		return len(t.Attestations)
-	case *extapi.FleetCapacityV1:
-		return 1
+	if k := kindOf(t); k != nil {
+		return k.count(t)
 	}
 	return 0
 }
@@ -123,25 +111,22 @@ func (s *State) poke() {
 	}
 }
 
-// permitted checks the pusher may push kind at all: availability is
-// checked row by row against the namespace authority, fleet capacity needs
-// the certificate's privileged table grant, attestations the namespace
-// authority role, and the rest the approved push:<kind> permission.
+// permitted checks the pusher may push kind at all, by the kind's access:
+// availability is checked row by row against the namespace authority,
+// fleet capacity needs the certificate's privileged table grant,
+// attestations the namespace authority role, and the rest the approved
+// push:<kind> permission.
 func permitted(p *Pusher, kind string) *extapi.WireError {
-	var ok bool
-	needs := "push:" + kind
-	switch kind {
-	case extapi.KindAvailability:
-		return nil
-	case extapi.KindFleetCapacity:
-		ok, needs = slices.Contains(p.Grants.Tables, kind), "grants.tables:"+kind
-	case extapi.KindAttestations:
-		ok, needs = p.Grants.AuthorityID != "" && p.Grants.AuthorityID == p.ID, "grants.authority_id"
-	case extapi.KindNodeHolds, extapi.KindBanners:
-		ok = p.hasPermission(needs)
-	default:
+	k := kindNamed(kind)
+	if k == nil {
 		// A kind this build does not define: decoding answers it.
 		return nil
+	}
+	ok, needs := k.access.allows(p, kind)
+	if ok && (p.Module || k.modulesOnly) {
+		// A module pushes only what it declared; a kind only modules push
+		// needs a module's declaration of it.
+		ok, needs = p.Module && p.hasPermission("push:"+kind), "push:"+kind
 	}
 	if ok {
 		return nil
@@ -174,54 +159,8 @@ func (s *State) ownsLocked(p *Pusher, t extapi.Table) *extapi.WireError {
 		}
 		return notOwner(kind, field, row, "package %s does not answer for feature %s", p.ID, k)
 	}
-	switch t := t.(type) {
-	case *extapi.AvailabilityV1:
-		for i, r := range t.Rows {
-			at := "rows." + strconv.Itoa(i)
-			if w := key(at+".feature", r.Feature, r.Feature); w != nil {
-				return w
-			}
-			for j, st := range r.Steps {
-				if w := code(at+".steps."+strconv.Itoa(j)+".notice.code", r.Feature, st.Notice); w != nil {
-					return w
-				}
-			}
-		}
-	case *extapi.FleetCapacityV1:
-		for _, f := range []struct {
-			field  string
-			notice *extapi.Notice
-		}{{"refuse_node", &t.RefuseNode}, {"refuse_card", &t.RefuseCard}, {"hold", &t.Hold}} {
-			if w := code(f.field+".code", "", f.notice); w != nil {
-				return w
-			}
-		}
-	case *extapi.NodeHoldsV1:
-		ids := make([]string, 0, len(t.Nodes))
-		for id := range t.Nodes {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			n := t.Nodes[id]
-			if w := code("nodes."+id+".code", id, &n); w != nil {
-				return w
-			}
-		}
-	case *extapi.BannersV1:
-		for i, b := range t.Banners {
-			for j, st := range b.Steps {
-				if w := code("banners."+strconv.Itoa(i)+".steps."+strconv.Itoa(j)+".notice.code", b.ID, st.Notice); w != nil {
-					return w
-				}
-			}
-		}
-	case *extapi.AttestationsV1:
-		for i, a := range t.Attestations {
-			if w := key("attestations."+strconv.Itoa(i)+".feature", a.Name, a.Feature); w != nil {
-				return w
-			}
-		}
+	if k := kindOf(t); k != nil && k.owns != nil {
+		return k.owns(&ownership{code: code, key: key, action: s.declaresActionLocked, extension: s.declaresExtensionLocked}, t)
 	}
 	return nil
 }

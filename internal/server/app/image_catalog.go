@@ -26,9 +26,19 @@ import (
 // online update or an upload — instead of being pulled back to the embedded
 // copy on every restart (ADR 0040). It also returns the build to record once
 // both catalogs are applied.
-func EmbeddedCatalogsDue(st *store.Store) (bool, string, error) {
+func EmbeddedCatalogsDue(st *store.Store, log *slog.Logger) (bool, string, error) {
 	build := version.String()
 	state, err := st.OfficialCatalogState()
+	if store.IsInvalidSetting(err) {
+		// An unreadable record must not keep every member from starting: it
+		// is treated as absent, so this start applies the embedded catalogs
+		// and records them in its place. That pulls an online update or an
+		// upload back to the embedded copy, so the operator is told; the
+		// value itself is not logged.
+		log.Warn("official catalogs record is unreadable; applying the embedded catalogs in its place",
+			"setting", store.SettingOfficialCatalogs.String(), "build", build)
+		return true, build, nil
+	}
 	if err != nil {
 		return false, build, err
 	}
@@ -44,7 +54,7 @@ type embeddedCatalogs struct {
 }
 
 func startEmbeddedCatalogs(st *store.Store, log *slog.Logger) (embeddedCatalogs, error) {
-	due, build, err := EmbeddedCatalogsDue(st)
+	due, build, err := EmbeddedCatalogsDue(st, log)
 	if err != nil {
 		return embeddedCatalogs{}, err
 	}

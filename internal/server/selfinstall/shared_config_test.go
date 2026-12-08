@@ -25,28 +25,45 @@ type sharedConfigRunner struct {
 }
 
 func (r *sharedConfigRunner) privileged(ctx context.Context, cmd Command) (string, error) {
+	var out string
+	err := r.asPrivileged(cmd, func(cmd Command) (err error) {
+		out, err = (ExecRunner{Euid: func() int { return 0 }}).Output(ctx, cmd)
+		return err
+	})
+	return out, err
+}
+
+// privilegedRun runs cmd as a privileged Run does, its standard output going
+// to cmd.Stdout.
+func (r *sharedConfigRunner) privilegedRun(ctx context.Context, cmd Command) error {
+	return r.asPrivileged(cmd, func(cmd Command) error {
+		return (ExecRunner{Euid: func() int { return 0 }}).Run(ctx, cmd)
+	})
+}
+
+func (r *sharedConfigRunner) asPrivileged(cmd Command, run func(Command) error) error {
 	info, err := os.Stat(r.root)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := os.Chmod(r.root, 0o755); err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = os.Chmod(r.root, info.Mode().Perm()) }()
 	private := filepath.Join(r.root, "server-config")
 	if privateInfo, err := os.Stat(private); err == nil && privateInfo.IsDir() {
 		if err := os.Chmod(private, 0o755); err != nil {
-			return "", err
+			return err
 		}
 		defer func() { _ = os.Chmod(private, privateInfo.Mode()) }()
 	}
 	if r.beforeExec != nil {
 		if err := r.beforeExec(cmd); err != nil {
-			return "", err
+			return err
 		}
 	}
 	cmd.Sudo = false
-	return (ExecRunner{Euid: func() int { return 0 }}).Output(ctx, cmd)
+	return run(cmd)
 }
 func (r *sharedConfigRunner) Run(ctx context.Context, cmd Command) error {
 	if err := r.fakeRunner.Run(ctx, cmd); err != nil {
@@ -54,8 +71,7 @@ func (r *sharedConfigRunner) Run(ctx context.Context, cmd Command) error {
 	}
 	switch cmd.Path {
 	case "mkdir", "chmod", "find", "sh", "rm", "rmdir":
-		_, err := r.privileged(ctx, cmd)
-		return err
+		return r.privilegedRun(ctx, cmd)
 	}
 	return nil
 }

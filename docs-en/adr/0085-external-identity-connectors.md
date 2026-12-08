@@ -1,6 +1,6 @@
 # ADR 0085: External Identity: Plugins Are Identity Connectors, the Core Creates Accounts and Issues Sessions
 
-Date: 2026-11-27 · Status: Accepted, steps 1 and 2 implemented, the rest not (adds to [ADR 0071](0071-installable-extensions.md) decisions 3, 11 and 19 and to [ADR 0081](0081-role-gated-plugin-routes.md); the extension level terms are in [ADR 0084](0084-extension-levels-and-table-kind-registry.md))
+Date: 2026-11-27 · Status: Accepted, steps 1 and 2 implemented, the rest not; the unique key of decision 2 becomes unique within a tenant under [ADR 0094](0094-tenant-as-ownership-scope.md) (implemented by its step 1) (adds to [ADR 0071](0071-installable-extensions.md) decisions 3, 11 and 19 and to [ADR 0081](0081-role-gated-plugin-routes.md); the extension level terms are in [ADR 0084](0084-extension-levels-and-table-kind-registry.md)); "administrator" in decision 4 means platform administrator under the proposed [ADR 0101](0101-action-authorization.md)
 
 ## Background
 
@@ -96,7 +96,7 @@ Steps 1 and 2 are implemented (2026-11-27; `api.AccessPublic` and `RouteSpec.Sig
 3. The `write:accounts` permission for plugin packages, the `host.accounts` host interface and the manifest's `sign_in` declaration.
 4. The synchronous check interface for password connectors.
 
-<!-- translation-source-sha256: c6890feff7b100f8f0ad4a1f1451c4aafae99ba3eb06ddccfe3290923de07a68 # ADR 0085: External Identity: Plugins Are Identity Connectors, the Core Creates Accounts and Issues Sessions -->
+<!-- translation-source-sha256: c530de8bfdfdfa54b3af7cc6df73fdc2f9bbeacb7a507f52ced2941ddf916f13 # ADR 0085: External Identity: Plugins Are Identity Connectors, the Core Creates Accounts and Issues Sessions -->
 <!-- translation-source-sha256: a9b89a0d37a27045da734b29e4c42fbe8c18e709426c5670c535c0a3536cf009 ## Background -->
 <!-- translation-source-sha256: 8aecceac9f0b98a1256b2c8f26811b1375d17e4a07e81ef5ff122bbdc674c59f ## Decision -->
 <!-- translation-source-sha256: faf40b805c5bc1b22d8a18f0d7b80320fcc208a69eef6823e055d6e845901ffc ## Extension level -->

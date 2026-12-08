@@ -16,6 +16,12 @@ import (
 // own identity, transport and admission configuration, not a single-node
 // fallback that silently bootstraps a replacement database.
 func OpenSingleDatabase(ctx context.Context, dir, name string) (*Database, error) {
+	return OpenSingleDatabaseAs(ctx, dir, name, nil)
+}
+
+// OpenSingleDatabaseAs is OpenSingleDatabase with the database process run as
+// as (DatabaseConfig.RunAs); nil is OpenSingleDatabase.
+func OpenSingleDatabaseAs(ctx context.Context, dir, name string, as *HelperAccount) (*Database, error) {
 	type nodeInfo struct {
 		ID      uint64 `yaml:"ID"`
 		Address string `yaml:"Address"`
@@ -57,7 +63,7 @@ func OpenSingleDatabase(ctx context.Context, dir, name string) (*Database, error
 	default:
 		return nil, err
 	}
-	db, err := OpenDatabase(ctx, DatabaseConfig{Dir: dir, Address: info.Address, Name: name})
+	db, err := OpenDatabase(ctx, DatabaseConfig{Dir: dir, Address: info.Address, Name: name, RunAs: as})
 	if err != nil {
 		return nil, err
 	}

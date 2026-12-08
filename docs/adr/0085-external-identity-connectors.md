@@ -1,6 +1,6 @@
 # ADR 0085: 外部身份：插件做身份连接器，核心建立账号与签发会话
 
-日期：2026-11-27 · 状态：已接受，第 1、2 步已实施，其余未实施（补充 [ADR 0071](0071-installable-extensions.md) 决策 3、11、19 与 [ADR 0081](0081-role-gated-plugin-routes.md)；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）
+日期：2026-11-27 · 状态：已接受，第 1、2 步已实施，其余未实施；决策 2 的唯一键由 [ADR 0094](0094-tenant-as-ownership-scope.md) 改为租户内（其第 1 步已实施）（补充 [ADR 0071](0071-installable-extensions.md) 决策 3、11、19 与 [ADR 0081](0081-role-gated-plugin-routes.md)；扩展等级的说法见 [ADR 0084](0084-extension-levels-and-table-kind-registry.md)）；决策 4 里的「管理员」由提议中的 [ADR 0101](0101-action-authorization.md) 定为平台管理员
 
 ## 背景
 

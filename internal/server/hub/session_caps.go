@@ -20,3 +20,14 @@ func (s *Session) HasCap(name string) bool {
 	}
 	return false
 }
+
+// ResourceLimitsUnavailable is why a connected node's agent cannot enforce
+// container limits (a proto.ErrorResourceLimits* code); empty when it can,
+// when it predates saying so, or when the node is not connected.
+func (h *Hub) ResourceLimitsUnavailable(nodeUUID string) string {
+	s := h.session(nodeUUID)
+	if s == nil {
+		return ""
+	}
+	return s.resourceLimitsUnavailable
+}

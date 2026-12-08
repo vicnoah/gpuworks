@@ -1,22 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, afterEach, test } from "node:test";
-import { JSDOM } from "jsdom";
+import { dom } from "./helpers/dom.ts";
 import React from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 
 const closeChannels = trackMessageChannels();
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLBodyElement", "HTMLInputElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot"] as const) {
-  Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
-}
-Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
-Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
-Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
 const imagesLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/images.json", import.meta.url), "utf8"));
 const imagesZhLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/zh/images.json", import.meta.url), "utf8"));
@@ -292,8 +283,8 @@ test("the node table fetches a declared archive through the dialog, relay includ
 
     // The relay choice lives in the dialog, and starts cleared: the node
     // downloads the archive itself unless the operator says otherwise.
-    const relay = screen.getByRole("checkbox", { name: imagesLocale.nodeTable.relay }) as HTMLInputElement;
-    assert.equal(relay.checked, false);
+    const relay = screen.getByRole("checkbox", { name: imagesLocale.nodeTable.relay });
+    assert.equal(relay.getAttribute("aria-checked"), "false");
     await user.click(relay);
     await user.click(screen.getByRole("button", { name: imagesLocale.nodeTable.pull }));
     await waitFor(() => assert.deepEqual(pulls, [{ url: ARCHIVE_URL, relay: true }]));
@@ -519,7 +510,9 @@ for (const state of ["pulling", "syncing"]) {
         assert.ok(!screen.queryByRole("progressbar"), "unknown total must not claim zero percent complete");
         assert.ok(!screen.queryByText("0%"));
       }
-      assert.ok(screen.getByText(total ? "512 KiB / 1.0 MiB · 1.0 MiB/s" : "512 KiB · 1.0 MiB/s"));
+      assert.ok(screen.getByText("512 KiB"));
+      assert.equal(Boolean(screen.queryByText("/ 1.0 MiB")), Boolean(total));
+      assert.ok(screen.getByText("1.0 MiB/s"));
     });
   }
 }
@@ -533,7 +526,9 @@ test("a transfer uses the catalog total when its node has not reported a total",
     pullFromURL: async () => {}, inspectVersion: () => {}, cancelTransfer: () => {}, removeFromNode: () => {},
   })));
   assert.equal(screen.getByRole("progressbar").getAttribute("aria-valuenow"), "50");
-  assert.ok(screen.getByText("512 KiB / 1.0 MiB · 1.0 MiB/s"));
+  assert.ok(screen.getByText("512 KiB"));
+  assert.ok(screen.getByText("/ 1.0 MiB"));
+  assert.ok(screen.getByText("1.0 MiB/s"));
 });
 
 test("polling speeds up only while something is moving", () => {
@@ -575,7 +570,7 @@ for (const language of ["en", "zh"] as const) {
 
     const user = userEvent.setup({ document: dom.window.document });
     // Deleting a held image is an action of the row's expanded detail.
-    for (const expand of await screen.findAllByRole("button", { name: locale.nodeTable.expand })) await user.click(expand);
+    for (const expand of await screen.findAllByRole("button", { name: (language === "en" ? commonLocale : commonZhLocale).resourceTable.expandRow })) await user.click(expand);
     const buttons = await screen.findAllByRole("button", { name: locale.nodeTable.remove });
     assert.equal(buttons.length, 1, "only the node that holds the image can delete it");
     await user.click(buttons[0]);

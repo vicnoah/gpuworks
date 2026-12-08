@@ -18,15 +18,18 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 	"gpuworks.ai/gpuworks/pkg/modelconfig"
 )
 
 // An upstream that cannot tell us which commit its default branch points at
 // must still produce a usable registration, with the unpinned identity intact.
 func TestCreateModelPreservesEmptyRevisionWhenUpstreamResolvesNothing(t *testing.T) {
-	st, err := store.Open("file:api_create_model_empty_revision?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_model_empty_revision"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +63,7 @@ func TestCreateModelPreservesEmptyRevisionWhenUpstreamResolvesNothing(t *testing
 // same identity: it creates no second row and is refused with the existing
 // model named, which keeps its fields (GWKS-559).
 func TestCreateModelPinsResolvedDefaultBranchRevisionOnce(t *testing.T) {
-	st, err := store.Open("file:api_create_model_pins_revision?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_model_pins_revision"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +114,7 @@ func TestCreateModelPinsResolvedDefaultBranchRevisionOnce(t *testing.T) {
 // A user-chosen revision is an explicit decision and is never replaced by
 // whatever the default branch happens to point at.
 func TestCreateModelKeepsAnExplicitRevisionOverTheResolvedOne(t *testing.T) {
-	st, err := store.Open("file:api_create_model_keeps_explicit_revision?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_model_keeps_explicit_revision"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +138,7 @@ func TestCreateModelKeepsAnExplicitRevisionOverTheResolvedOne(t *testing.T) {
 }
 
 func TestQuickRegisterModelIsImmediateIdempotentAndRefreshesInBackground(t *testing.T) {
-	st, err := store.Open("file:api_quick_register_model?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_quick_register_model"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +193,7 @@ func TestQuickRegisterModelIsImmediateIdempotentAndRefreshesInBackground(t *test
 }
 
 func TestQuickRegisterModelValidatesSourceAndSourceID(t *testing.T) {
-	st, err := store.Open("file:api_quick_register_validation?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_quick_register_validation"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +211,7 @@ func TestQuickRegisterModelValidatesSourceAndSourceID(t *testing.T) {
 // A metadata fetch failure is best-effort: registration still succeeds and the
 // model stays unpinned rather than half-populated.
 func TestCreateModelSucceedsUnpinnedWhenMetadataFetchFails(t *testing.T) {
-	st, err := store.Open("file:api_create_model_metadata_error?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_model_metadata_error"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +232,7 @@ func TestCreateModelSucceedsUnpinnedWhenMetadataFetchFails(t *testing.T) {
 }
 
 func TestCreateModelNormalizesModelScopeMainRevision(t *testing.T) {
-	st, err := store.Open("file:api_create_model_modelscope_main?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_model_modelscope_main"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +256,7 @@ func TestCreateModelNormalizesModelScopeMainRevision(t *testing.T) {
 }
 
 func TestRegisterLocalModelEndpointIsIdempotent(t *testing.T) {
-	st, err := store.Open("file:api_register_local_model_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_register_local_model_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,18 +268,11 @@ func TestRegisterLocalModelEndpointIsIdempotent(t *testing.T) {
 	h := apiHandlers{d: Deps{
 		Store: st,
 		CallNode: func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-			switch method {
-			case proto.RPCRegisterPath:
-				return json.RawMessage(`{"path":"/models/Qwen2","size_bytes":99,"metadata":{"entries":[{"path":".","format":"transformers"}],"config_raw":` + strconv.Quote(config) + `,"readme":"readme","tasks":["text-generation"]}}`), nil
-			case proto.RPCFSReadFile:
-				p := params.(map[string]any)
-				if strings.HasSuffix(p["path"].(string), "/config.json") {
-					return json.RawMessage(`{"content":` + strconv.Quote(config) + `,"size_bytes":10}`), nil
-				}
-				return json.RawMessage(`{"content":"readme"}`), nil
-			default:
-				return nil, fmt.Errorf("unexpected rpc %s", method)
+			if uuid != node.UUID || method != proto.RPCModelInspectDir {
+				t.Fatalf("unexpected rpc %s/%s", uuid, method)
 			}
+			report := modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}, ConfigRaw: config, README: "readme", Tasks: []string{"text-generation"}}
+			return inspectionAnswer(t, "/models/Qwen2", 99, report), nil
 		},
 	}}
 	body := `{"node_uuid":"node-local","path":"/models/Qwen2","name":"Qwen Two"}`
@@ -304,42 +300,22 @@ func TestRegisterLocalModelEndpointIsIdempotent(t *testing.T) {
 	}
 }
 
-// agentFSReadFile answers fs.read_file the way an agent does: an absent file is
-// an error, unless the request carries missing_ok and the agent knows the flag.
-func agentFSReadFile(files map[string]string, knowsMissingOK bool) func(context.Context, string, string, any) (json.RawMessage, error) {
-	return func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-		switch method {
-		case proto.RPCRegisterPath:
-			if !knowsMissingOK {
-				return json.RawMessage(`{"path":"/models/gguf","size_bytes":5}`), nil
-			}
-			return json.RawMessage(`{"path":"/models/gguf","size_bytes":5,"metadata":{"entries":[{"path":".","format":"gguf"}],"readme":"# gguf"}}`), nil
-		case proto.RPCFSReadFile:
-			p := params.(map[string]any)
-			path := p["path"].(string)
-			if content, ok := files[path]; ok {
-				return json.RawMessage(`{"path":` + strconv.Quote(path) + `,"content":` + strconv.Quote(content) + `,"size_bytes":` + strconv.Itoa(len(content)) + `}`), nil
-			}
-			if missingOK, _ := p["missing_ok"].(bool); missingOK && knowsMissingOK {
-				return json.RawMessage(`{"path":` + strconv.Quote(path) + `,"missing":true}`), nil
-			}
-			return nil, fmt.Errorf("stat %s: no such file or directory", path)
-		default:
-			return nil, fmt.Errorf("unexpected rpc %s", method)
-		}
-	}
-}
-
 // A GGUF entry can establish model identity without a separate config.json.
 func TestRegisterLocalModelWithoutConfig(t *testing.T) {
-	st, err := store.Open("file:api_register_local_model_without_config?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_register_local_model_without_config"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.RegisterNode("node-gguf", store.HashToken("t"), "gguf"); err != nil {
 		t.Fatal(err)
 	}
-	h := apiHandlers{d: Deps{Store: st, CallNode: agentFSReadFile(map[string]string{"/models/gguf/README.md": "# gguf"}, true)}}
+	h := apiHandlers{d: Deps{Store: st, CallNode: func(_ context.Context, _, method string, _ any) (json.RawMessage, error) {
+		if method != proto.RPCModelInspectDir {
+			t.Fatalf("unexpected RPC %s", method)
+		}
+		report := modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "gguf"}}, README: "# gguf"}
+		return inspectionAnswer(t, "/models/gguf", 5, report), nil
+	}}}
 	rec := httptest.NewRecorder()
 	h.registerLocalModel(rec, httptest.NewRequest(http.MethodPost, "/api/v1/models/local", strings.NewReader(`{"node_uuid":"node-gguf","path":"/models/gguf"}`)))
 	if rec.Code != http.StatusCreated {
@@ -356,29 +332,31 @@ func TestRegisterLocalModelWithoutConfig(t *testing.T) {
 	}
 }
 
-// An agent that predates missing_ok answers an absent config.json with an
-// error; that error cannot be told from "could not read", so it still refuses.
+// Registration requires an agent that supports directory inspection.
 func TestRegisterLocalModelWithoutConfigOnAnOlderAgent(t *testing.T) {
-	st, err := store.Open("file:api_register_local_model_older_agent?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_register_local_model_older_agent"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.RegisterNode("node-old", store.HashToken("t"), "old"); err != nil {
 		t.Fatal(err)
 	}
-	h := apiHandlers{d: Deps{Store: st, CallNode: agentFSReadFile(nil, false)}}
+	h := apiHandlers{d: Deps{Store: st, CallNode: func(_ context.Context, _, method string, _ any) (json.RawMessage, error) {
+		if method != proto.RPCModelInspectDir {
+			t.Fatalf("unexpected RPC %s", method)
+		}
+		return nil, proto.UnknownRPCMethod(method)
+	}}}
 	rec := httptest.NewRecorder()
 	h.registerLocalModel(rec, httptest.NewRequest(http.MethodPost, "/api/v1/models/local", strings.NewReader(`{"node_uuid":"node-old","path":"/models/gguf"}`)))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "AGENT_UPGRADE_REQUIRED") {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
+	requireDirHTTPError(t, rec, http.StatusBadRequest, messages.ErrorAgentUpgradeRequired)
 	if models, _ := st.ListModels(); len(models) != 0 {
 		t.Fatalf("models = %+v", models)
 	}
 }
 
 func TestCreateModelUsesBrowserMetadataWithoutServerFetch(t *testing.T) {
-	st, err := store.Open("file:api_create_browser_model_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_browser_model_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +394,7 @@ func TestCreateModelUsesBrowserMetadataWithoutServerFetch(t *testing.T) {
 }
 
 func TestCreateModelClampsBrowserREADME(t *testing.T) {
-	st, err := store.Open("file:api_create_browser_readme_limit_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_create_browser_readme_limit_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +414,7 @@ func TestCreateModelClampsBrowserREADME(t *testing.T) {
 }
 
 func TestRefreshHuggingFaceModelUsesBrowserMetadataWithoutServerFetch(t *testing.T) {
-	st, err := store.Open("file:api_refresh_browser_model_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_refresh_browser_model_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +449,7 @@ func TestRefreshHuggingFaceModelUsesBrowserMetadataWithoutServerFetch(t *testing
 }
 
 func TestRefreshHuggingFaceModelRejectsEmptyBrowserMetadata(t *testing.T) {
-	st, err := store.Open("file:api_refresh_empty_browser_model_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_refresh_empty_browser_model_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +469,7 @@ func TestRefreshHuggingFaceModelRejectsEmptyBrowserMetadata(t *testing.T) {
 }
 
 func TestDownloadModelRejectsActivePeerSync(t *testing.T) {
-	st, err := store.Open("file:api_download_active_peer_sync?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_download_active_peer_sync"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +496,7 @@ func TestDownloadModelRejectsActivePeerSync(t *testing.T) {
 }
 
 func TestDownloadModelLeavesARunningDownloadAndRestartsAFailedOne(t *testing.T) {
-	st, err := store.Open("file:api_download_running?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_download_running"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +542,7 @@ func TestDownloadModelLeavesARunningDownloadAndRestartsAFailedOne(t *testing.T) 
 }
 
 func TestDownloadModelRejectsLocalSource(t *testing.T) {
-	st, err := store.Open("file:api_download_local_source?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_download_local_source"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +569,7 @@ func TestDownloadModelRejectsLocalSource(t *testing.T) {
 }
 
 func TestDownloadModelRejectsWhenTheStorageIsDisabled(t *testing.T) {
-	st, err := store.Open("file:api_download_storage_disabled?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_download_storage_disabled"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +603,7 @@ func TestDownloadModelRejectsWhenTheStorageIsDisabled(t *testing.T) {
 // leaves the contract alone, empty or not: the contract is not a fact of the
 // repository, and a template's weights get theirs from the template.
 func TestModelContractIsSeededAtRegistrationAndNotByRefresh(t *testing.T) {
-	st, err := store.Open("file:api_model_contract_seed_refresh?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_model_contract_seed_refresh"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

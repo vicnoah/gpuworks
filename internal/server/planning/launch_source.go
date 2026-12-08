@@ -29,6 +29,9 @@ type LaunchSource struct {
 	// ManagedDirGroup names the deployment's managed directories on a node
 	// (proto.ManagedDirGroupKey); empty for a deployment not created yet.
 	ManagedDirGroup string
+	// Resources is the deployment's own layer of the container limits (ADR
+	// 0121); zero inherits the template's and the site default.
+	Resources deploy.ResourceLayer
 }
 
 // LaunchSourceFromDeployment reads the source off a stored deployment row. It
@@ -37,7 +40,8 @@ func LaunchSourceFromDeployment(dep *store.Deployment) LaunchSource {
 	if dep == nil {
 		return LaunchSource{}
 	}
-	source := LaunchSource{DeploymentID: dep.ID, Image: strings.TrimSpace(dep.Image)}
+	source := LaunchSource{DeploymentID: dep.ID, Image: strings.TrimSpace(dep.Image),
+		Resources: DeploymentResourceLayer(dep)}
 	if !dep.CreatedAt.IsZero() {
 		// A row that was never stored has no identity a directory could keep.
 		source.ManagedDirGroup = proto.ManagedDirGroupKey(dep.ID, dep.CreatedAt.Unix())
@@ -49,9 +53,10 @@ func LaunchSourceFromDeployment(dep *store.Deployment) LaunchSource {
 }
 
 // LaunchSourceFromRequest reads the same facts off an evaluation or create
-// request: the image it states and the override layer the api already decoded. It is the preview's one assembly
+// request: the image it states, the override layer the api already decoded
+// and the deployment's own container limits. It is the preview's one assembly
 // point, which is why it takes the decoded values rather than the request type:
 // the wire type belongs to the api layer and this package must not read it.
-func LaunchSourceFromRequest(image string, overrides deploy.ContainerOverrides) LaunchSource {
-	return LaunchSource{Image: strings.TrimSpace(image), Overrides: overrides}
+func LaunchSourceFromRequest(image string, overrides deploy.ContainerOverrides, resources deploy.ResourceLayer) LaunchSource {
+	return LaunchSource{Image: strings.TrimSpace(image), Overrides: overrides, Resources: resources}
 }

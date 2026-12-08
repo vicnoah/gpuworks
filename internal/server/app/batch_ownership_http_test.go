@@ -60,7 +60,7 @@ func TestConsoleBatchesAreReadableByTheirUsersHTTPKeys(t *testing.T) {
 		}
 		return false
 	})
-	otherDep, err := st.CreateDeployment(&store.Deployment{Name: "other-model", ServedName: "other-model"})
+	otherDep, err := st.InTenant(store.DefaultTenantID).CreateDeploymentWithRequirements(&store.Deployment{Name: "other-model", ServedName: "other-model", OwnerAccountID: 1}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +71,9 @@ func TestConsoleBatchesAreReadableByTheirUsersHTTPKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, ok := st.ResolveAPIKey(key)
-	if !ok || identity.UserID != owner.ID {
-		t.Errorf("HTTP-created key owner=%d valid=%v, want current user %d", identity.UserID, ok, owner.ID)
+	identity, resolveErr := st.ResolveAPIKey(key)
+	if resolveErr != nil || identity.UserID != owner.ID {
+		t.Errorf("HTTP-created key owner=%d valid=%v, want current user %d", identity.UserID, resolveErr == nil, owner.ID)
 	}
 
 	input := `{"custom_id":"owned","method":"POST","url":"/v1/chat/completions","body":{"model":"owner-model","messages":[{"role":"user","content":"hello"}]}}` + "\n"
@@ -146,7 +146,7 @@ func TestConsoleBatchesAreReadableByTheirUsersHTTPKeys(t *testing.T) {
 		t.Errorf("restricted batch execution=%d %s", code, raw)
 	}
 
-	other := store.User{Username: "other-owner", PasswordHash: owner.PasswordHash, Role: "user"}
+	other := store.User{TenantID: store.DefaultTenantID, Username: "other-owner", PasswordHash: owner.PasswordHash, Role: "user"}
 	if err := st.DB().Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,8 @@ import (
 )
 
 // SchemaMigration records an applied application-schema migration.
+//
+// Ownership: platform.
 type SchemaMigration struct {
 	Version   int    `gorm:"primaryKey"`
 	Name      string `gorm:"size:128"`
@@ -34,7 +36,7 @@ func migratePartitionCapabilityFramework(db *gorm.DB) error {
 		}
 	}
 	if db.Migrator().HasTable(&Deployment{}) {
-		if err := db.AutoMigrate(&Deployment{}); err != nil {
+		if err := db.AutoMigrate(&deploymentBeforeTenants{}); err != nil {
 			return err
 		}
 		if err := db.Exec("UPDATE deployments SET partition_backend = ? WHERE v_ram_limit_bytes > 0 AND (partition_backend IS NULL OR trim(partition_backend) = '')", "nvidia-dgpu").Error; err != nil {
@@ -87,8 +89,8 @@ var migrations = []migration{
 			// The baseline is intentionally explicit but uses GORM's idempotent
 			// table/column creation for legacy v1 databases.
 			return autoMigratePreservingGPUIndexes(db,
-				&Node{}, &GPU{}, &User{}, &APIKey{},
-				&Model{}, &ModelFile{}, &Deployment{}, &Instance{}, &InstanceEvent{},
+				&Node{}, &GPU{}, &usersBaseline{}, &APIKey{},
+				&Model{}, &ModelFile{}, &deploymentBeforeTenants{}, &instanceBeforeTenants{}, &InstanceEvent{},
 				&Provider{}, &ProviderInstance{}, &ProviderBootstrapToken{}, &Setting{}, &AIConfig{}, &legacyJob{}, &Profile{},
 			)
 		},
@@ -146,28 +148,28 @@ var migrations = []migration{
 		Version: 9,
 		Name:    "deployment_distributed_fields",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Deployment{})
+			return db.AutoMigrate(&deploymentBeforeTenants{})
 		},
 	},
 	{
 		Version: 10,
 		Name:    "deployment_node_ids",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Deployment{})
+			return db.AutoMigrate(&deploymentBeforeTenants{})
 		},
 	},
 	{
 		Version: 11,
 		Name:    "instance_distributed_fields",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Instance{})
+			return db.AutoMigrate(&instanceBeforeTenants{})
 		},
 	},
 	{
 		Version: 12,
 		Name:    "distributed_group_attempts",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Deployment{}, &Instance{})
+			return db.AutoMigrate(&deploymentBeforeTenants{}, &instanceBeforeTenants{})
 		},
 	},
 	{
@@ -308,7 +310,7 @@ var migrations = []migration{
 		Version: 28,
 		Name:    "deployment_dgpu_quota_fields",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Deployment{})
+			return db.AutoMigrate(&deploymentBeforeTenants{})
 		},
 	},
 	{
@@ -331,21 +333,21 @@ var migrations = []migration{
 			if err := autoMigratePreservingGPUIndexes(db, &Node{}); err != nil {
 				return err
 			}
-			return db.AutoMigrate(&Deployment{})
+			return db.AutoMigrate(&deploymentBeforeTenants{})
 		},
 	},
 	{
 		Version: 31,
 		Name:    "instance_startup_progress",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&Instance{})
+			return db.AutoMigrate(&instanceBeforeTenants{})
 		},
 	},
 	{
 		Version: 32,
 		Name:    "image_catalog_v2_runspec_verification",
 		Apply: func(db *gorm.DB) error {
-			return db.AutoMigrate(&ImageSeries{}, &Image{}, &Instance{})
+			return db.AutoMigrate(&ImageSeries{}, &Image{}, &instanceBeforeTenants{})
 		},
 	},
 	{
@@ -369,7 +371,7 @@ var migrations = []migration{
 	{
 		Version: 35,
 		Name:    "deployment_runspec_overrides",
-		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&Deployment{}) },
+		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&deploymentBeforeTenants{}) },
 	},
 	{
 		Version: 36,
@@ -416,7 +418,7 @@ var migrations = []migration{
 	{
 		Version: 40,
 		Name:    "instance_image_digest_snapshot",
-		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&Instance{}) },
+		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&instanceBeforeTenants{}) },
 	},
 	{
 		Version: 41,
@@ -580,7 +582,7 @@ var migrations = []migration{
 	{
 		Version: 70,
 		Name:    "instance_desired_state_launch_snapshot",
-		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&Instance{}) },
+		Apply:   func(db *gorm.DB) error { return db.AutoMigrate(&instanceBeforeTenants{}) },
 	},
 	{
 		Version: 71,
@@ -1395,6 +1397,18 @@ var migrations = []migration{
 	}},
 	{Version: 252, Name: "user_identities_and_disabled", Apply: addUserIdentities},
 	{Version: 253, Name: "sign_in_tickets", Apply: addSignInTickets},
+	{Version: 255, Name: "instance_failed_at", Apply: addInstanceFailedAt},
+	{Version: 256, Name: "data_steps", Apply: addDataSteps},
+	{Version: 257, Name: "tenants", Apply: addTenants},
+	{Version: 258, Name: "image_kv_offload", Apply: migrateImageKVOffload},
+	{Version: 259, Name: "container_resource_limits", Apply: addContainerResourceLimits},
+	{Version: 260, Name: "storage_node_mount_options", Apply: addStorageNodeMountOptions},
+	{Version: 261, Name: "account_lock", Apply: addAccountLock},
+	{Version: 262, Name: "container_limits_out_of_docker_args", Apply: moveContainerLimitsOutOfDockerArgs},
+	{Version: 263, Name: "benchmark_run_admitted_at", Apply: addBenchmarkRunAdmittedAt},
+	{Version: 264, Name: "pushed_state_action_restrictions", Apply: createActionRestrictionTable},
+	{Version: 265, Name: "deployment_tenants", Apply: addDeploymentTenants},
+	{Version: 266, Name: "deployment_launch_config_changed_at", Apply: addDeploymentLaunchConfigChangedAt},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to
@@ -1539,7 +1553,7 @@ func migrateFlatInferenceCatalog(db *gorm.DB) error {
 			}
 		}
 	}
-	if err := db.AutoMigrate(&InferenceModel{}, &InferenceSpecRow{}, &Deployment{}); err != nil {
+	if err := db.AutoMigrate(&InferenceModel{}, &InferenceSpecRow{}, &deploymentBeforeTenants{}); err != nil {
 		return err
 	}
 	if db.Migrator().HasColumn("deployments", "template_profile_key") {
@@ -1645,10 +1659,14 @@ func (s *Store) migrate() error {
 	return migrateDB(s.db, migrations)
 }
 
+// Migrations run before either check of ADR 0094 decision 5 applies: they
+// change the schema the checks rely on, and they move every row at once.
+
 // migrateDB applies an explicit migration list. Keeping the list as an
 // argument makes the marker-skip/idempotence contract testable without
 // executing every historical production migration.
 func migrateDB(db *gorm.DB, migrationList []migration) error {
+	db = uncheckedDB(db)
 	if err := db.AutoMigrate(&SchemaMigration{}); err != nil {
 		return err
 	}
@@ -1694,18 +1712,6 @@ func applyMigration(db *gorm.DB, m migration) error {
 		}
 		return tx.Create(&SchemaMigration{Version: m.Version, Name: m.Name, AppliedAt: time.Now().UTC()}).Error
 	})
-}
-
-// AutoMigrateDev exposes the old schema convenience path for local development.
-func (s *Store) AutoMigrateDev() error {
-	return s.db.AutoMigrate(
-		&SchemaMigration{}, &Node{}, &GPU{}, &User{}, &UserIdentity{}, &SignInTicket{}, &APIKey{}, &APIKeyDeployment{}, &ManagementSession{},
-		&Model{}, &ModelFile{}, &Deployment{}, &Instance{}, &InstanceEvent{},
-		&Provider{}, &ProviderInstance{}, &ProviderBootstrapToken{}, &NodeSSHCredential{}, &Setting{}, &AIConfig{}, &Profile{}, &ImageSeries{}, &Image{}, &ImageNode{}, &Storage{}, &StorageNode{}, &StorageNodeState{}, &TerminalSession{}, &BenchmarkRun{}, &BenchmarkPoint{}, &InferenceModel{}, &InferenceSpecRow{}, &Network{}, &NetworkAttachment{}, &NetworkTestRun{}, &DeploymentNodeRequirement{}, &InstanceModelFile{}, &PlatformSSHKey{}, &PlatformToken{},
-		&PullSourceRule{}, &PullSourceRuleEndpoint{}, &PullSourceRuleRequirement{}, &SyncGroup{}, &SyncGroupRequirement{}, &SourceCredential{}, &PullProxy{}, &PullProxyRequirement{},
-		&NoticeRead{}, &LifecycleSchedule{}, &BatchFile{}, &Batch{}, &BatchMetadata{},
-		&UsageHourly{}, &UsageDaily{}, &UsageRolledDay{}, &UsageRollupState{}, &DeletedDeployment{}, &DeletedNode{},
-	)
 }
 
 // LatestMigration is the database schema shipped by this build.

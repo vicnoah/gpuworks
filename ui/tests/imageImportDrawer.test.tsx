@@ -1,45 +1,18 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { after, afterEach, test } from "node:test";
-import { JSDOM } from "jsdom";
+import { afterEach, test } from "node:test";
 import React from "react";
-import { createInstance } from "i18next";
-import { I18nextProvider, initReactI18next } from "react-i18next";
-import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
+import { I18nextProvider } from "react-i18next";
+import { createI18n } from "./helpers/dom.ts";
+import { chooseOption, openSelect } from "./helpers/zeronSelect.ts";
 
-const closeChannels = trackMessageChannels();
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLBodyElement", "HTMLInputElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot"] as const) {
-  Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
-}
-Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
-Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
-Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
-
-const imagesLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/images.json", import.meta.url), "utf8"));
-const i18n = createInstance();
-await i18n.use(initReactI18next).init({
-  lng: "en",
-  fallbackLng: "en",
-  resources: { en: { images: imagesLocale } },
-  defaultNS: "images",
-  interpolation: { escapeValue: false },
-});
-
-const { cleanup, fireEvent, render, screen } = await import("@testing-library/react");
-const { Form } = await import("antd");
-const ImageImportDrawer = (await import("../src/pages/images/ImageImportDrawer.tsx")).default;
-
-afterEach(() => cleanup());
-after(() => {
-  closeChannels();
-  dom.window.close();
-});
+const { i18n } = await createI18n(["images"]);
+const { cleanup, render, screen } = await import("@testing-library/react");
+const { useForm } = await import("react-hook-form");
+const { default: ImageImportDrawer, imageImportDefaults } = await import("../src/pages/images/ImageImportDrawer.tsx");
+afterEach(cleanup);
 
 function Harness() {
-  const [form] = Form.useForm();
+  const form = useForm({ defaultValues: imageImportDefaults });
   return React.createElement(ImageImportDrawer, {
     open: true,
     onClose: () => {},
@@ -62,16 +35,16 @@ test("the custom image form offers no adapted model fields", () => {
   assert.ok(screen.getByText("Add Custom Image"));
   // The neighbouring fields are still offered.
   assert.ok(screen.getByText("Acquisition addresses"));
-  assert.ok(document.getElementById("registry_sources"), "registry sources field");
-  assert.ok(document.getElementById("series_name"), "series name field");
-  assert.ok(document.getElementById("framework"), "framework field");
+  assert.ok(screen.getByRole("combobox", { name: "Acquisition addresses" }), "registry sources field");
+  assert.ok(screen.getByRole("textbox", { name: "Series Name (optional)" }), "series name field");
+  assert.ok(screen.getByRole("combobox", { name: "Framework", exact: true }), "framework field");
 
   // The adapted model declaration is gone: no fields, no notice, no labels.
   // Compare presence as booleans: a failing assertion on a DOM node would try
   // to print the whole jsdom graph.
   // Purpose is the server's default and series defaults are not edited here.
   for (const id of ["adapted_model_id", "adapted_model_label", "purpose", "common_args_rows", "common_env_rows"]) {
-    assert.equal(document.getElementById(id) !== null, false, `unexpected field ${id}`);
+    assert.equal(document.querySelector(`[name="${id}"], [data-form-field="${id}"]`) !== null, false, `unexpected field ${id}`);
   }
   for (const text of [/adapted model/i, /platform model/i, /import\.(adapted|platformModel)/]) {
     assert.equal(screen.queryByText(text) !== null, false, `unexpected text ${text}`);
@@ -89,11 +62,10 @@ test("the image reference uses a human-readable label instead of its wire key", 
 test("the custom image form can select Kunlun XRE without losing existing frameworks", async () => {
   render(React.createElement(I18nextProvider, { i18n }, React.createElement(Harness)));
 
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Framework", exact: true }));
-  for (const framework of ["CUDA", "CANN", "ROCm", "HGGC", "DTK", "Metal", "XRE"]) {
-    assert.equal((await screen.findByText(framework, { exact: true })) !== null, true);
-  }
-  fireEvent.click(screen.getByText("XRE", { exact: true }));
-  const selected = document.querySelector(".ant-select-selection-item[title='XRE']");
-  assert.equal(selected?.textContent, "XRE");
+  const field = screen.getByRole("combobox", { name: "Framework", exact: true });
+  assert.deepEqual(await openSelect(field), ["CUDA", "CANN", "ROCm", "HGGC", "DTK", "Metal", "XRE"]);
+  const user = (await import("@testing-library/user-event")).default.setup();
+  await user.keyboard("{Escape}");
+  await chooseOption(field, "XRE");
+  assert.equal(field.textContent, "XRE");
 });

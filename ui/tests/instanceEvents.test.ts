@@ -190,3 +190,37 @@ test("a priority switch the server turned off names the reason on the timeline",
     assert.ok(text.includes(reason) && reason.includes("Ascend"), `${lang}: ${text}`);
   }
 });
+
+// A replica the server placed below the driver floor of a user's CUDA image,
+// because no node met it, says so on the timeline with the node's driver.
+test("a replica placed below a user image's driver floor is named on the timeline", async () => {
+  const bundle = (lang: string, ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+  const i18n = createInstance();
+  await i18n.init({ lng: "zh", resources: { zh: { deployments: bundle("zh", "deployments"), common: bundle("zh", "common") } }, interpolation: { escapeValue: false } });
+  const t = i18n.getFixedT("zh", "deployments") as never;
+  const tc = i18n.getFixedT("zh", "common") as never;
+  assert.ok(lifecycleEventCodes.includes("DEPLOYMENT_DRIVER_BELOW_FLOOR"));
+  assert.equal(instanceEventText(t, tc, {
+    kind: "schedule",
+    code: "DEPLOYMENT_DRIVER_BELOW_FLOOR",
+    params: { image: "acme/vllm:cuda13", driver: "550.144.03", minimum_driver: 580, node: "gpu3", framework: "cuda", framework_version: "13.0" },
+    created_at: "2026-12-02T08:00:00Z",
+  }), "镜像 acme/vllm:cuda13 要求驱动 ≥ 580，没有节点满足，副本已放到驱动 550.144.03 的节点 gpu3");
+});
+
+test("an earlier container's end names that container and is not read as the instance's state", () => {
+  const t = ((key: string, options: Record<string, unknown>) => (
+    key === "instance.event.INSTANCE_EARLIER_ATTEMPT_ENDED"
+      ? `earlier container ${options.container} ended as ${options.state}`
+      : String(options.defaultValue ?? key)
+  )) as never;
+  const tState = ((key: string, options: Record<string, unknown>) => (
+    key === "states.failed" ? "Failed" : String(options.defaultValue ?? key)
+  )) as never;
+  assert.equal(instanceEventText(t, tState, {
+    kind: "state",
+    code: "INSTANCE_EARLIER_ATTEMPT_ENDED",
+    params: { state: "failed", container_id: "1111111111112222222222222222222222222222222222222222222222222222", detail: "container exited while running (code 3)" },
+    created_at: "2026-12-04T00:00:00Z",
+  }), "earlier container 111111111111 ended as Failed: container exited while running (code 3)");
+});

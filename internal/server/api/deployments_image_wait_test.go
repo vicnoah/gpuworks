@@ -32,7 +32,7 @@ func TestDeploymentHTTPWaitsForCurrentImageTransferPastScheduleTimeout(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := rig.st.CreateDeployment(&store.Deployment{Name: "image-wait", State: store.DeployActive, Replicas: 1, NodeID: node.ID, ModelID: model.ID, Image: "mirror.fixture/runner:v1"})
+	dep, err := createDeployment(rig.st, &store.Deployment{Name: "image-wait", State: store.DeployActive, Replicas: 1, NodeID: node.ID, ModelID: model.ID, Image: "mirror.fixture/runner:v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,9 +132,9 @@ func TestDeploymentHTTPWaitsForCurrentImageTransferPastScheduleTimeout(t *testin
 	check("pending")
 	// An actual placement refusal remains a failure even while an image is
 	// also being copied in the background.
-	rig.st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "no_free_gpu", "params": map[string]any{"node": node.UUID}}})
+	rig.st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "no_free_gpu", "params": map[string]any{"node": node.UUID}}})
 	check("failed")
-	rig.st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "image_delivery_waiting", "params": map[string]any{"image": image.ImageRef}}})
+	rig.st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "image_delivery_waiting", "params": map[string]any{"image": image.ImageRef}}})
 	check("pending")
 	if changed, err := rig.st.CancelImageNodeTransfer(image.ID, node.ID, "cancelled by user"); err != nil || !changed {
 		t.Fatalf("cancel=%v %v", changed, err)

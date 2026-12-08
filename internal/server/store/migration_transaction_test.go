@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestApplyMigrationRollsBackSchemaAndMarkerOnFailure(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:migration-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "migration-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ func TestApplyMigrationRollsBackSchemaAndMarkerOnFailure(t *testing.T) {
 }
 
 func TestMigrateDBSkipsAlreadyAppliedVersionIdempotently(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:migration-idempotent?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "migration-idempotent")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

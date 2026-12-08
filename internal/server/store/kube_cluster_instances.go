@@ -25,7 +25,7 @@ const kubeInstanceChunk = 500
 // the deployments' primary key, never a whole table.
 func (s *Store) KubeNodesWithInstances(clusterID uint) ([]KubeNodeDeployments, error) {
 	var nodes []Node
-	if err := s.reader().Select("id", "uuid", "name", "kube_node_name", "scheduling").Where("kube_cluster_id = ?", clusterID).Order("id").Find(&nodes).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select("id", "uuid", "name", "kube_node_name", "scheduling").Where("kube_cluster_id = ?", clusterID).Order("id").Find(&nodes).Error; err != nil {
 		return nil, err
 	}
 	ids := make([]uint, 0, len(nodes))
@@ -35,7 +35,7 @@ func (s *Store) KubeNodesWithInstances(clusterID uint) ([]KubeNodeDeployments, e
 	deployments := map[uint]map[uint]bool{} // node -> deployment ids
 	for start := 0; start < len(ids); start += kubeInstanceChunk {
 		var rows []struct{ NodeID, DeploymentID uint }
-		err := s.reader().Model(&Instance{}).Select("node_id", "deployment_id").
+		err := acrossTenants(s.reader()).db.Model(&Instance{}).Select("node_id", "deployment_id").
 			Where("node_id IN ? AND state NOT IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))], proto.InstanceFinishedStates()).
 			Scan(&rows).Error
 		if err != nil {
@@ -93,7 +93,7 @@ func deploymentNamesOn(db *gorm.DB, wanted map[uint]bool) (map[uint]string, erro
 			ID   uint
 			Name string
 		}
-		if err := db.Model(&Deployment{}).Select("id", "name").Where("id IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))]).Scan(&rows).Error; err != nil {
+		if err := acrossTenants(db).db.Model(&Deployment{}).Select("id", "name").Where("id IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))]).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, r := range rows {

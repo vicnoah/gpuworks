@@ -357,7 +357,7 @@ func TestNodeRuntimeStatusStreamsAndPartitionFacts(t *testing.T) {
 	// A synthetic prober describes cards that do not exist, so asking the
 	// host's libcuda about them would test the host rather than the fixture.
 	n.startCardSmoke(context.Background())
-	if n.cardSmoke != nil {
+	if n.cardSmoke.Load() != nil {
 		t.Fatal("a synthetic NVIDIA prober started the host runtime check")
 	}
 	if got := n.PartitionAssets(context.Background()); got == nil {

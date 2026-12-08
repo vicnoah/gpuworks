@@ -464,21 +464,31 @@ core-test:
       # -p bounds how many packages build and run at once. The default is one
       # per CPU, and several jobs share the host; unbound, each of them
       # competes with the other jobs for memory and makes all of them slower.
-      CGO_ENABLED=0 go test -v -timeout 30m -p 4 -coverprofile=coverage-core.out ./... > .testlogs/core-test.log 2>&1 || test_status=$?
+      # tenantguard compiles in the store's tenant check (ADR 0094 decision 5).
+      CGO_ENABLED=0 go test -tags tenantguard -v -timeout 30m -p 4 -coverprofile=coverage-core.out ./... > .testlogs/core-test.log 2>&1 || test_status=$?
       if [ "$test_status" -ne 0 ]; then
         grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)|^panic:|^fatal error:' .testlogs/core-test.log || true
         tail -n 120 .testlogs/core-test.log
         exit "$test_status"
       fi
       tail -n 20 .testlogs/core-test.log
-    # The job runs as root, so the root-only host identity write is exercised
-    # here; strict mode turns a skip (no root, no unprivileged group) into a
+    # The job runs as root, so the host identity drop-in's root steps run
+    # here as systemd runs them, and an unprivileged account checks its
+    # rights on the copies; strict mode turns a skip (no root) into a
     # failure instead of a silent pass.
-    - GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -count=1 -run '^(TestWriteAsRootOwnsTheFile|TestWriteRefusesDirectoryACLsBeforePublishingRawFacts)$' -v ./internal/server/hostidentity
-    - GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -count=1 -run '^TestHostIdentityHelperAsRoot$' -v ./internal/server/cli
+    - GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -count=1 -run '^TestHostIdentityDropInAsRoot$' -v ./internal/server/cli
+    # Every other lane compiles the tenant check in (tenantguard); this test
+    # runs only without it and proves the tenant marks cost nothing there
+    # (ADR 0099 decision 2). The grep fails the job if it did not run.
+    - |
+      CGO_ENABLED=0 go test -count=1 -v -run '^TestTenantMarksAreFreeWithoutTheTag$' ./internal/server/store/ | tee /dev/stderr | grep '^--- PASS: TestTenantMarksAreFreeWithoutTheTag' >/dev/null
     # Build-tag suites are reported separately; compile them here so a
     # refactor cannot silently break an opt-in lane while core remains green.
     - make check-tagged-build
+    # Nothing here runs the clustered engine's tests (they need the database
+    # process); the probe that gates the ones needing the patched go-dqlite
+    # client runs without it, in seconds.
+    - make test-dqlite-client
     # Provider API/SSH contracts are tagged L4 code but use only faithful
     # local fixtures: no cloud credentials, no allocation, no cleanup. They run
     # here instead of in a job of their own, which had to build the server and

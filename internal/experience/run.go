@@ -82,9 +82,6 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := serverapp.StartStatisticsAt(filepath.Join(serverDir, "gpuworks.db"), time.Now().Add(-31*24*time.Hour)); err != nil {
-		return err
-	}
 	hubURL, stopHub, err := startHub(shapes)
 	if err != nil {
 		return err
@@ -104,7 +101,8 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		// environment keeps no more.
 		MetricsRetention: 26 * time.Hour,
 		ModelEndpoint:    hubURL, OutboundAllowPrivateHosts: []string{"127.0.0.1"},
-		Experience: &serverapp.ExperienceConsole{Guard: g.wrap},
+		// The seeded month of history reads as the platform's own record.
+		Experience: &serverapp.ExperienceConsole{Guard: g.wrap, StatisticsSince: time.Now().Add(-31 * 24 * time.Hour)},
 	}, log)
 	if err != nil {
 		return err

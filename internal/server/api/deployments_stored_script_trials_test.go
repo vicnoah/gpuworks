@@ -28,7 +28,7 @@ func TestScaleReplicasTrialsAStoredMismatchedScriptAsItLaunches(t *testing.T) {
 	// two cards could never run at once (PINNED_GPUS_TOO_FEW), which is not
 	// what this case is about.
 	stale.Placement = `{"tp":2}`
-	if err := st.EditDeployment(read, reqs, store.DeploymentEdit{Next: &stale, Apply: store.EditApplyNone}); err != nil {
+	if _, err := st.EditDeployment(read, reqs, store.DeploymentEdit{Next: &stale, Apply: store.EditApplyNone}); err != nil {
 		t.Fatal(err)
 	}
 	rec := pdOpsRequest(h.scaleReplicas, http.MethodPut, clone.ID, `{"replicas":2,"place_on":["two-card"]}`)

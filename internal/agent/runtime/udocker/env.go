@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/runveil"
 )
@@ -52,6 +53,11 @@ func (d *Driver) runEnv(spec runtime.WorkloadSpec) map[string]string {
 			if image, ok := d.imageEnvValue(spec.Name, libraryPathEnv); ok {
 				env[libraryPathEnv] = joinSearchPath(platform, image)
 			}
+		}
+	}
+	if spec.InheritImagePreload {
+		if image, ok := d.imageEnvValue(spec.Name, accelerator.EnvLDPreload); ok {
+			env[accelerator.EnvLDPreload] = runtime.PrependLoaderLibrary(env[accelerator.EnvLDPreload], image)
 		}
 	}
 	return env

@@ -316,6 +316,24 @@ def _source_flow(source, mode):
     return True
 
 
+def _image_select_options(source: str, name: str) -> list:
+    field = re.search(r'<FormField\b[^>]*\bname="' + re.escape(name) + r'"[^>]*>(.*?)</FormField>', source, re.S)
+    if not field:
+        return []
+    mapped = re.search(r'<OptionSelect\b[^>]*\boptions=\{\[(.*?)\]\.map\(\s*value\s*=>\s*'
+                       r'\(\s*\{\s*value,\s*label:\s*value\s*\}\s*\)\s*\)\s*\}', field[1], re.S)
+    if mapped and re.fullmatch(r'\s*"[^"]+"(?:\s*,\s*"[^"]+")*\s*,?\s*', mapped[1]):
+        return re.findall(r'"([^"]+)"', mapped[1])
+    binding = re.search(r'<OptionSelect\b[^>]*\boptions=\{(\w+)\}', field[1])
+    if not binding:
+        return []
+    declaration = re.search(r'^const ' + re.escape(binding[1]) + r'\s*=\s*\[([^\]]*)\];', source, re.M)
+    option = r'\{\s*value:\s*"([^"]+)",\s*label:\s*"[^"]+"\s*\}'
+    if not declaration or not re.fullmatch(r'\s*(?:' + option + r'\s*,\s*)*' + option + r'\s*,?\s*', declaration[1]):
+        return []
+    return re.findall(option, declaration[1])
+
+
 def _select_options(source: str, name: str) -> list:
     form = re.search(r'<Form\.Item\b[^>]*\bname="' + re.escape(name) + r'"[^>]*>(.*?)</Form.Item>', source, re.S)
     if not form:
@@ -363,7 +381,7 @@ def _image_enums(root, group):
     universe, selected = None, []
     if field_id in names:
         ui_name, constant = names[field_id]
-        actual = _select_options(ui, ui_name)
+        actual = _image_select_options(ui, ui_name)
         options = _literal_assignments(source).get(constant, [])
         valid_pairs = isinstance(options, (list, tuple)) and all(isinstance(item, (list, tuple)) and len(item) == 2 for item in options)
         selected = [item[0] for item in options] if valid_pairs else []
@@ -376,7 +394,7 @@ def _image_enums(root, group):
     value_contracts = {str(value): [contract["id"] for contract in group] if value in selected else []
                        for value in (universe if universe is not None else selected)}
     return [_metric(group, "options-" + field_id, field_id + " 可选值", universe, selected,
-                    f"分母来自 {ui_file} 对应 Form.Item 的实际 options；分子来自 {file} 的逐值选择/精确请求/回读断言。动态服务端字典无法离线确定时分母未知。仅登记覆盖。",
+                    f"分母来自 {ui_file} 对应 FormField 内 OptionSelect 的实际 options；分子来自 {file} 的逐值选择/精确请求/回读断言。动态服务端字典无法离线确定时分母未知。仅登记覆盖。",
                     [file + ": " + marker for marker in markers], contract_map=value_contracts)]
 
 

@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
-	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/auth"
@@ -27,23 +27,24 @@ func newAIService(st *store.Store, obs *observability, box *auth.Secretbox, onli
 	return &aiService{store: st, obs: obs, box: box, online: online}
 }
 
-// aiAnswerTimeout bounds one answer end to end, every LLM call and tool call
-// of the loop included.
-const aiAnswerTimeout = 120 * time.Second
-
 // Available reports whether an LLM endpoint is configured.
 func (a *aiService) Available() bool { return a.store.HasAIConfig() }
 
 // Ask answers one request: the task's seed, the thread so far, the model's
 // tools available throughout (aitasks.go).
+//
+// An answer has no deadline of its own. Its rounds and tool calls are bounded
+// by count (aihelper.DefaultMaxSteps), each LLM call by upstream silence
+// (aihelper.StreamIdleTimeout), and the whole by the asker, whose going away
+// cancels ctx: a slow model that keeps answering is let finish rather than
+// cut after a fixed time. The calls are streamed even here, where nobody
+// watches the deltas, because only a stream tells a slow answer from a stalled one.
 func (a *aiService) Ask(ctx context.Context, req aihelper.AskRequest) (aihelper.Result, error) {
 	q, err := a.prepare(req)
 	if err != nil {
 		return aihelper.Result{}, err
 	}
-	cctx, cancel := context.WithTimeout(ctx, aiAnswerTimeout)
-	defer cancel()
-	res, err := q.runner.RunMessages(cctx, q.messages, aihelper.DefaultMaxSteps)
+	res, err := q.runner.RunMessagesStream(ctx, q.messages, aihelper.DefaultMaxSteps, aihelper.Observer{})
 	a.logAnswer(req.Task, res, err)
 	return res, err
 }
@@ -52,7 +53,8 @@ func (a *aiService) Ask(ctx context.Context, req aihelper.AskRequest) (aihelper.
 // asked - no endpoint, an unknown subject - fails here, so the caller can
 // still answer with a status code; after that every outcome is an event, and
 // the channel closes after the done or error event. The run stops when ctx
-// does, as when the reader goes away.
+// does, as when the reader goes away or presses stop; like Ask it has no
+// deadline of its own.
 func (a *aiService) AskStream(ctx context.Context, req aihelper.AskRequest) (<-chan aihelper.Event, error) {
 	q, err := a.prepare(req)
 	if err != nil {
@@ -67,9 +69,7 @@ func (a *aiService) AskStream(ctx context.Context, req aihelper.AskRequest) (<-c
 	}
 	go func() {
 		defer close(events)
-		cctx, cancel := context.WithTimeout(ctx, aiAnswerTimeout)
-		defer cancel()
-		res, err := q.runner.RunMessagesStream(cctx, q.messages, aihelper.DefaultMaxSteps, aihelper.Observer{
+		res, err := q.runner.RunMessagesStream(ctx, q.messages, aihelper.DefaultMaxSteps, aihelper.Observer{
 			Step: func(id int, s aihelper.Step, running bool) {
 				send(aihelper.Event{Kind: aihelper.EventStep, StepID: id, Step: s, Running: running})
 			},
@@ -94,7 +94,15 @@ func (a *aiService) logAnswer(task string, res aihelper.Result, err error) {
 	}
 	attrs := []any{"task", task, "first_text_ms", res.FirstTextMS, "total_ms", res.TotalMS, "llm_calls", res.Calls, "tool_calls", len(res.Steps),
 		"prompt_tokens", res.Usage.PromptTokens, "completion_tokens", res.Usage.CompletionTokens}
-	if err != nil {
+	switch {
+	case errors.Is(err, context.Canceled):
+		// The asker stopped it or went away: not a failure of the service.
+		a.log.Info("ai answer canceled", attrs...)
+		return
+	case errors.Is(err, aihelper.ErrStreamStalled):
+		a.log.Warn("ai answer stalled", append(attrs, "err", err)...)
+		return
+	case err != nil:
 		a.log.Warn("ai answer failed", append(attrs, "err", err)...)
 		return
 	}

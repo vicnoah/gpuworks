@@ -23,7 +23,7 @@ import (
 // store by hand, whenever the report happens to land (a state sync, a catalog
 // change, the minute ticker). The stand-in makes the agent itself report a
 // pass for the workload it built, which the test records and asserts on, while
-// every other container and image goes to real docker.
+// the embedded probe image is discovered, loaded and inspected by real Docker.
 type probeStandInDriver struct {
 	*dockerdrv.Driver
 	mu       sync.Mutex
@@ -41,13 +41,6 @@ func (d *probeStandInDriver) standIn(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.ids[id] || isProbeName(id)
-}
-
-func (d *probeStandInDriver) ImageExists(ctx context.Context, image string) (bool, error) {
-	if image == assets.PartitionProbeImage {
-		return true, nil
-	}
-	return d.Driver.ImageExists(ctx, image)
 }
 
 func (d *probeStandInDriver) Run(ctx context.Context, spec runtime.WorkloadSpec) (string, error) {

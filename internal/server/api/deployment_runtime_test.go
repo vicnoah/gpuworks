@@ -23,7 +23,7 @@ func TestDeploymentEffectiveStatesMatchesListWithoutPerDeploymentQueries(t *test
 			t.Fatal(err)
 		}
 		for i := 0; i < extra; i++ {
-			if _, err := fixture.st.CreateDeployment(&store.Deployment{
+			if _, err := createDeployment(fixture.st, &store.Deployment{
 				Name: fmt.Sprintf("preparing-%d", i), ModelID: deployments[0].ModelID, NodeID: deployments[0].NodeID,
 			}); err != nil {
 				t.Fatal(err)

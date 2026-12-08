@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // memlock_unlimited is stored on the spec row, read back unchanged, and kept
 // when an import of a user spec rewrites the model's other specs.
 func TestInferenceSpecMemlockUnlimitedRoundTrip(t *testing.T) {
-	st, err := Open("file:inference_spec_memlock_round_trip?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "inference_spec_memlock_round_trip"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

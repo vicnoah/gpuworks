@@ -21,6 +21,10 @@ const (
 	// ErrorReplicaUnitRequirements: a replica names a node the deployment's
 	// node requirements exclude.
 	ErrorReplicaUnitRequirements = "REPLICA_UNIT_REQUIREMENTS"
+	// ErrorReplicaUnitVendorMismatch: a replica the list adds or changes spans
+	// GPU vendors (ADR 0057, 2026-12-02 revision). Params: index, replica,
+	// rank, node, vendor, expected_vendor.
+	ErrorReplicaUnitVendorMismatch = "REPLICA_UNIT_VENDOR_MISMATCH"
 	// ErrorReplicaLeaderShared: two replicas are led from one node.
 	ErrorReplicaLeaderShared = "REPLICA_LEADER_SHARED"
 	// ErrorInstanceNotServing: an order names an instance that fills no

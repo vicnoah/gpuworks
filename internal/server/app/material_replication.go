@@ -31,6 +31,16 @@ func replicateRequiredMaterials(ctx context.Context, dataDir string, st *store.S
 }
 
 func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, onChange func(), log *slog.Logger, beforeWarmBatch func(context.Context) error) error {
+	return replicateRequiredMaterialsObserving(ctx, dataDir, st, bundle, installedDigest, forceInstall, onChange, log, beforeWarmBatch, nil, nil)
+}
+
+// replicateRequiredMaterialsObserving is a full pass that also hands its
+// scan to onScan once the scan is done (the references this member has not
+// received, and the benchmark runs whose tokenizer no member keeps), and calls
+// onPublished once a new manifest of this member is committed as its
+// publication, before anything is installed on the peers. A pass whose
+// manifest is the one already published does not call it.
+func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, onChange func(), log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory), onPublished func()) error {
 	changed := false
 	markChanged := func() {
 		if !changed {
@@ -48,6 +58,12 @@ func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st
 	inventory, err := InspectRequiredMaterials(ctx, dataDir, st)
 	if err != nil {
 		return err
+	}
+	if err := checkOwnPublishedMaterialPending(ctx, dataDir, st, routeID, localKey, expected, inventory.Pending); err != nil {
+		return err
+	}
+	if onScan != nil {
+		onScan(inventory)
 	}
 	local, err := persistLocalMaterialInventory(ctx, dataDir, st, routeID, inventory)
 	if err != nil {
@@ -90,13 +106,17 @@ func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st
 				}
 				return publicationErr
 			}
-			if publicationErr != nil || published.SourceMemberID != int64(routeID) || published.ClusterID != expected.ClusterID || published.SourceKey != localKey || published.Digest != manifestDigest || published.Bytes != int64(len(manifestBytes)) {
+			newPublication := publicationErr != nil || published.SourceMemberID != int64(routeID) || published.ClusterID != expected.ClusterID || published.SourceKey != localKey || published.Digest != manifestDigest || published.Bytes != int64(len(manifestBytes))
+			if newPublication {
 				markChanged()
 			}
 			if err := st.PublishMaterialManifest(ctx, expected, routeID, localKey, manifestDigest, int64(len(manifestBytes)), verifiedPeers); err != nil {
 				return err
 			}
 			publishedMajority = true
+			if newPublication && onPublished != nil {
+				onPublished()
+			}
 		}
 
 		if !shouldMaterializeManifest(forceInstall, installedDigest, manifestDigest, transferredAny) {
@@ -204,14 +224,14 @@ func materialInstallationDue(now, lastInstall time.Time, interval time.Duration,
 
 func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, []store.ClusterTransportMember, error) {
 	var expected store.ClusterIdentity
-	if st == nil || bundle == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.trust == nil {
+	if st == nil || bundle == nil || !bundle.hasCertificate() || bundle.trust == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a local member identity")
 	}
 	route, ok := st.ClusterSessionRoute()
 	if !ok {
 		return 0, "", expected, nil, errors.New("material replication requires the local live member")
 	}
-	leaf := bundle.tls.Certificates[0].Leaf
+	leaf := bundle.leaf()
 	if leaf == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a parsed local certificate")
 	}
@@ -356,6 +376,9 @@ func persistLocalMaterialInventory(ctx context.Context, dataDir string, st *stor
 			}
 			_, receivedErr := receiver.receive(ctx, material.SHA256, source)
 			closeErr := source.Close()
+			if errors.Is(receivedErr, errMaterialTransferDigestMismatch) {
+				receivedErr = newMaterialLocalDigestMismatch(ctx, material, receivedErr)
+			}
 			if err := errors.Join(receivedErr, closeErr); err != nil {
 				return nil, fmt.Errorf("persist %s material locally: %w", material.Class, err)
 			}
@@ -397,21 +420,20 @@ func probePublishedMaterialManifest(ctx context.Context, st *store.Store, bundle
 	if pointer.ClusterID != expected.ClusterID || pointer.SourceKey != sourceKey || !validMaterialDigest(pointer.Digest) || pointer.Bytes <= 0 {
 		return errors.New("published material manifest differs from current sender")
 	}
-	for _, member := range members {
-		if member.ID == sourceID {
-			continue
-		}
+	// A partitioned or pending member must not close this member, nor hide
+	// another member's verdict; the full run that follows handles it.
+	if err := confirmMaterialMembers(ctx, st, pointer, sourceID, members, materialActionVerify, func(member store.ClusterTransportMember) error {
 		client, err := memberMaterialClient(bundle, member.EnrollmentOrigin, member.KeyFingerprint)
 		if err != nil {
 			return err
 		}
-		err = confirmRemoteMaterialManifest(ctx, client, member.EnrollmentOrigin, pointer.Digest, sourceID, member.ID)
-		client.CloseIdleConnections()
-		if err != nil {
-			// A partitioned member's refusal must not close this member; the
-			// full run that follows skips it like any unavailable peer.
-			return fmt.Errorf("probe material member %d: %w", member.ID, explainMemberReachability(ctx, err, member.Address))
+		defer client.CloseIdleConnections()
+		if err := confirmRemoteMaterialManifest(ctx, client, member.EnrollmentOrigin, pointer.Digest, sourceID, member.ID); err != nil {
+			return fmt.Errorf("probe material member %d: %w", member.ID, err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	_, current, err := st.GrantClusterMembership(ctx, expected, sourceKey)
 	if err != nil {
@@ -468,6 +490,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				sameMembers := slices.Equal(lastObservedMembers, members)
 				if lastFull.IsZero() && lastInstalledDigest == "" {
 					pointer, restartErr := checkMaterialReplicationRestart(workCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members)
+					a.logMaterialMembersPending(restartErr)
 					var canceled bool
 					startupRejected, canceled = a.materialStartupFailure(workCtx, restartErr)
 					if canceled {
@@ -500,7 +523,11 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				lastObservedMembers = slices.Clone(members)
 				fullRun := func() error {
 					installDue := materialInstallationDue(time.Now(), lastInstall, interval, sameMembers)
-					if err := a.replicateMaterialCycle(workCtx, bundle, sourceID, sourceKey, expected, members, lastInstalledDigest, sameMembers, installDue); err != nil {
+					// The cycle enforces the startup veto: at its publication, or
+					// in its result when it publishes nothing.
+					carried := materialVeto{err: startupRejected, cause: closeMaterialStartup}
+					startupRejected = nil
+					if err := a.replicateMaterialCycle(workCtx, bundle, sourceID, sourceKey, expected, members, lastInstalledDigest, sameMembers, installDue, carried); err != nil {
 						lastFull = time.Time{}
 						lastInstall = time.Time{}
 						return err
@@ -539,6 +566,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 					err = fullRun()
 				case probe:
 					err = probePublishedMaterialManifest(workCtx, a.store, bundle, sourceID, sourceKey, expected, members)
+					a.logMaterialMembersPending(err)
 					if err != nil {
 						if materialReplicationFailureInvalidates(err) {
 							a.invalidateCandidateMaterialEligibility(closeMaterialProbe)

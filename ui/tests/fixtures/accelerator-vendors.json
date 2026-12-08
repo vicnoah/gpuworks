@@ -19,7 +19,8 @@
         "kv_disk_tier",
         "pipeline_parallelism",
         "data_parallelism",
-        "external_kv_cache"
+        "external_kv_cache",
+        "cpu_weight_offload"
       ],
       "partition_backend": "nvidia-dgpu"
     },
@@ -42,7 +43,8 @@
         "kv_disk_tier",
         "pipeline_parallelism",
         "data_parallelism",
-        "external_kv_cache"
+        "external_kv_cache",
+        "cpu_weight_offload"
       ],
       "partition_backend": "amd-dgpu"
     },
@@ -88,7 +90,8 @@
         "kv_disk_tier",
         "pipeline_parallelism",
         "data_parallelism",
-        "external_kv_cache"
+        "external_kv_cache",
+        "cpu_weight_offload"
       ],
       "partition_backend": "ppu-dgpu"
     },
@@ -111,7 +114,8 @@
         "kv_disk_tier",
         "pipeline_parallelism",
         "data_parallelism",
-        "external_kv_cache"
+        "external_kv_cache",
+        "cpu_weight_offload"
       ],
       "partition_backend": "hygon-dgpu"
     },

@@ -70,6 +70,7 @@ Going one node at a time also ensured, as a side effect, that the replicas of on
       - one cancelled in `draining` gives up its preference and stays `draining`, and the next `RecoverAgentUpgrades` run as leader, or the next pass's `drain.go:requeueAbandonedDrains`, returns it to the queue;
       - upgrades waiting for registration or being observed are judged by their stored deadlines (`runner.go:reconcile`); `RecoverAgentUpgrades` changes `transferring` and `waiting_registration` to `observing_recovery`.
     - A new leader takes over no goroutine. Slots are counted from stages, so occupancy is the same before and after a leader change. When a pass settles an upgrade first (unknown at its deadline, success observed or a failure reported by the Agent, the batch stopped), it also cancels its goroutine. The drain preference lives only in the memory of the process that took it (the notes in `drain.go`): after a restart or a leader change it is not registered again and the gateway routes as usual, as serially.
+    - The sealed copy of a fixed artifact is in the data directory of the member that sealed it (`agent-upgrades/artifacts/<SHA-256>`), while the batch and its manifest are in the shared store, so a new leader has no copy of its predecessor's. The first time it reads that artifact (before a push, or for an older agent's `/dl` download) it seals its own copy from the agent binary of the same name in its own build, provided the length and SHA-256 both equal the values fixed in the manifest; otherwise it seals and sends nothing, and the node fails with `artifact_unavailable` and pauses the batch as before. A member with a different build has already interrupted the batch as `artifact_changed` when it started as leader (`artifacts.go:recoverArtifacts`).
 
 ## Trade-offs
 
@@ -109,7 +110,7 @@ The leader supervision widens the scope, and the high-availability behaviour mus
 
 <!-- translation-source-sha256: a19ffad5f133cc8e2bc5bf9a2a54798c6757da0684830ca4f4480066f8894a29 # ADR 0090: Agent Upgrades Run With Bounded Concurrency, and Nodes That Serve the Same Deployment Are Never Upgraded Together -->
 <!-- translation-source-sha256: 1acee7049f56d89edc79e7a298f5a8cff25da0944ac5b63120e2adda98802faf ## Background -->
-<!-- translation-source-sha256: dfed40afc0bdf2852da3a3ddaf4461b1b9cc5e0115dd65e0bc3ffdb3312ab537 ## Decision -->
+<!-- translation-source-sha256: 72ee0a208f098fc29073fa43d5587aa7dafe3595f40cace15bec484839255ab0 ## Decision -->
 <!-- translation-source-sha256: f3aeeb1ea2dda36d7f3fcb141329028494e33f68e78fc9ce14094ee130aea218 ## Trade-offs -->
 <!-- translation-source-sha256: 325e474c569b6c710043a5810da0f1df3c1399ac50b0c33fb255e8f727ae1924 ## Verification -->
 <!-- translation-source-sha256: 4a6d586e74a126b7a448073e0e449a6a132379fbd53ad0ae4995b8f65308e3dd ## Consequences -->

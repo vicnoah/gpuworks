@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
+
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
@@ -67,13 +69,24 @@ func (c *Controller) poolOf(deployment *unitDeployment, model *store.Model) (*un
 	}
 	need := planning.ReplicaGPUNeed(dep)
 	admission := planning.TargetRefusalFor(dep, deployment.requirements, func() (*store.Model, error) { return model, nil }, c.hub.Online)
+	// The image's catalog row is read only when a node gets as far as the
+	// driver floor (ADR 0019, 2026-12-02 amendment), once per pass.
+	var floorErr error
 	pool := &unitPool{nodes: len(nodes) + others, need: need, Pool: planning.BuildPool(planning.PoolFacts{
 		Nodes: nodes, Held: held, Files: files, Facts: facts, Instances: deployment.insts,
 		Online: c.hub.Online, Requirements: deployment.requirements, Strategy: dep.PlacementStrategy, Need: need, Placement: placement,
 		TargetRefusal: admission.Refusal,
+		DriverFloor: func() *deploy.DriverFloor {
+			floor, err := c.driverFloor(deployment)
+			floorErr = err
+			return floor
+		},
 	})}
 	if err := admission.Err(); err != nil {
 		return nil, err
+	}
+	if floorErr != nil {
+		return nil, floorErr
 	}
 	if placement.OperatorPinned() {
 		pool.pinned = placement.GPUIndexes
@@ -137,6 +150,18 @@ func (c *Controller) pickPoolNode(ctx context.Context, deployment *unitDeploymen
 	if err != nil {
 		c.log.Warn("deployment candidate pool", "dep", dep.ID, "err", err)
 		c.recordWaitingOnNode(dep, waitingStagePool, "")
+		return nil, false
+	}
+	if len(pool.Ranked) == 0 && pool.DriverRefusal == nil {
+		pool.DriverRefusal = deployment.driverFloor.recovery
+	}
+	if len(pool.Ranked) == 0 && pool.DriverRefusal != nil {
+		// A node that passed every other check and is left out only for its
+		// driver says more than the counts: the deployment shows that node's
+		// driver and what the image needs, and waits for a driver upgrade
+		// instead of pulling an image that cannot start.
+		c.recordUnschedulable(dep, *pool.DriverRefusal)
+		c.pool.wait(dep.ID, c.now())
 		return nil, false
 	}
 	if len(pool.Ranked) == 0 {
@@ -208,6 +233,13 @@ func (c *Controller) pickPoolNode(ctx context.Context, deployment *unitDeploymen
 		picked := candidate.Node
 		pool.Ranked = planning.RankPool(pool.Ranked, dep.PlacementStrategy, pool.need)
 		c.pool.settled(dep.ID)
+		if floor := pool.DriverFallback; floor != nil {
+			// No node met the user image's advisory floor: the replica runs
+			// below it, and the deployment's timeline says so.
+			if refusal := planning.DriverFloorRefusal(floor, picked); refusal != nil {
+				c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentDriverBelowFloor, refusal.Params)
+			}
+		}
 		return picked, true
 	}
 	// A node that fits only by a pool-wide concession is kept while the

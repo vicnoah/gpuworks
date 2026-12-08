@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 )
 
 type Store struct {
@@ -109,9 +111,20 @@ type Store struct {
 	// admitted. Nil on a store that is not replicated.
 	writerGuard                *writerGuard
 	grantClusterMembershipKeys func(context.Context, ClusterIdentity, []string) (uint64, []ClusterTransportMember, error)
+	// verifiedMaterialReceipts is bound with the membership grants.
+	verifiedMaterialReceipts verifiedMaterialReceiptRecorder
 	// diagnosticLogger is configured before the Store is shared with workers.
 	diagnosticLogger     *slog.Logger
 	currentClusterLeader func(context.Context) (uint64, error)
+	// presentedDatabaseCertificate observes the member certificate the
+	// replicated database's own process presents (docs/adr/0119).
+	presentedDatabaseCertificate func(context.Context) (*x509.Certificate, error)
+	// readinessDB is the handle CheckBusinessReads reads through: the
+	// replicated database's readiness pool, nil to read through db.
+	readinessDB *gorm.DB
+	// nodeLeader is what the replicated database's own node says about its
+	// leader; nil on a store without one.
+	nodeLeader func() cluster.NodeLeader
 
 	businessWriteBarrier *businessWriteBarrier
 	inferenceMembership  func(context.Context) error

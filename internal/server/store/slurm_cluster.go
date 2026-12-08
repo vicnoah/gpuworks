@@ -40,6 +40,8 @@ const (
 // SlurmCluster is a Slurm cluster whose GPU nodes join through its health
 // check. The fields below the token are the scripts' and the agents'
 // parameters, stored so the same scripts can be served again.
+//
+// Ownership: platform.
 type SlurmCluster struct {
 	ID   uint   `gorm:"primaryKey"`
 	UUID string `gorm:"uniqueIndex;size:64"`

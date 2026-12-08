@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func terminalSessionTestToken(t *testing.T, st *store.Store, signer *auth.TokenSigner, role string) string {
@@ -27,7 +28,7 @@ func terminalSessionTestToken(t *testing.T, st *store.Store, signer *auth.TokenS
 		if hashErr != nil {
 			t.Fatal(hashErr)
 		}
-		user = store.User{Username: role, Role: role, PasswordHash: hash}
+		user = store.User{TenantID: store.DefaultTenantID, Username: role, Role: role, PasswordHash: hash}
 		if err := st.DB().Create(&user).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +112,7 @@ func TestTerminalSessionRevocationClosesConnection(t *testing.T) {
 			case "password-reset-other-store":
 				// A separately opened Store has its own bus, matching an external
 				// reset-password process rather than an in-process notification.
-				other, err := store.Open("file:terminal-"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+				other, err := store.Open(memdb.DSN(t, "terminal-"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 				if err != nil {
 					t.Fatal(err)
 				}

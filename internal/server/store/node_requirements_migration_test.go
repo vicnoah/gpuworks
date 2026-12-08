@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Migration 120 moves where a deployment may run out of its placement
@@ -46,7 +47,7 @@ func TestMoveNodeRequirementsOutOfPlacementMigration(t *testing.T) {
 		10: {3, `[3]`, 1, `null`},
 	}
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +211,7 @@ func TestMoveNodeRequirementsOutOfPlacementMigration(t *testing.T) {
 // A database that has no deployments table yet still gets the requirement
 // table, and the migration does not fail.
 func TestMoveNodeRequirementsWithoutDeployments(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:node-requirements-empty?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "node-requirements-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestMoveNodeRequirementsWithoutDeployments(t *testing.T) {
 // behind, so a column this migration reads by name cannot drift from the one
 // the entity maps - a hand-written table above would not notice.
 func TestMoveNodeRequirementsOnTheRealSchema(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:node-requirements-real?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "node-requirements-real")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

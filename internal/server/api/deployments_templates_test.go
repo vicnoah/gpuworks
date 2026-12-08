@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func deploymentFlatFixture() store.InferenceModel {
@@ -37,7 +38,7 @@ func deploymentFlatFixture() store.InferenceModel {
 // row that has none, and the evaluate handler is what persists it: the write
 // used to happen inside the estimator, which made planning a writer.
 func TestEvaluatePersistsTheCatalogWeightItPreviewedWith(t *testing.T) {
-	st, err := store.Open("file:api_evaluate_weight_backfill?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_weight_backfill"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestEvaluatePersistsTheCatalogWeightItPreviewedWith(t *testing.T) {
 }
 
 func TestEvaluateKeepsQuotedJSONExtraArgsInArgv(t *testing.T) {
-	st, err := store.Open("file:api_quoted_json_extra_args?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_quoted_json_extra_args"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

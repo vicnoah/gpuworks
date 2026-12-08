@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -158,14 +157,13 @@ func testVMAndRuntime(t *testing.T, env *cloudTestEnv, wantGPUs int) {
 	t.Logf("VM evidence: virt=%s docker=%s runtime=%s gpu_count=%d", strings.TrimSpace(virt), strings.TrimSpace(docker), node.RuntimeDriver, gpuCount)
 }
 
-// engineCacheGlob returns the glob for libvgpu usage-cache files the agent
-// writes under the given state dir on the VM host. It is derived from
-// Engine.DGPUCachePath — the agent's single source for the directory name —
-// so a future rename of the on-disk directory cannot silently orphan this
-// assertion like the hami-cache → dgpu-cache rename did.
-func engineCacheGlob(stateDir string) string {
-	e := engine.New(nil, nil, nil, stateDir)
-	return filepath.Join(filepath.Dir(e.DGPUCachePath("probe")), "*.cache")
+// engineCachePath returns the host file the agent binds into an instance's
+// container as its own libvgpu usage cache, under the given state dir on the
+// VM host. It is Engine.DGPUCachePath itself — the agent's single source for
+// the layout — so a future rename cannot silently orphan this assertion like
+// the hami-cache → dgpu-cache rename did.
+func engineCachePath(stateDir, instanceUUID string) string {
+	return engine.New(nil, nil, nil, stateDir).DGPUCachePath(instanceUUID)
 }
 
 // testDGPUReplicas starts one dGPU replica more than the node has
@@ -201,17 +199,29 @@ func testDGPUReplicas(t *testing.T, b *vmBackend, env *cloudTestEnv, modelID uin
 		t.Fatalf("%d dGPU replicas on %d GPUs shared no GPU: %v", replicas, gpus, seenGPU)
 	}
 	d.chat(t)
-	out, err := runCloudCommand(t.Context(), env.Instance, fmt.Sprintf("find /opt/gpuworks /tmp/gpuworks -type f \\( -path '*/hami-cache/*.cache' -o -path '%s' -o -path '%s' -o -path '*/ROOT/gpuworks/cache/*.cache' \\) -size +0c -printf '%%p\\n' 2>/dev/null | sort -u", engineCacheGlob("/opt/gpuworks"), engineCacheGlob("/tmp/gpuworks")))
+	// Each slice writes its HAMi-core region into its own cache file, the
+	// one the agent bound into that container alone; the agent reads usage
+	// and rewrites live limits in the same host file.
+	var probe strings.Builder
+	probe.WriteString("set +e")
+	for _, instance := range d.instances {
+		for _, stateDir := range []string{"/opt/gpuworks", "/tmp/gpuworks"} {
+			cache := shellQuoteL4(engineCachePath(stateDir, instance.UUID))
+			fmt.Fprintf(&probe, "; [ -s %s ] && echo %s", cache, cache)
+		}
+	}
+	probe.WriteString("; true")
+	out, err := runCloudCommand(t.Context(), env.Instance, probe.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	paths := strings.Fields(out)
-	if len(paths) < replicas {
-		diagnostic, diagnosticErr := runCloudCommand(t.Context(), env.Instance, "set +e; echo '== cache directories =='; for d in /opt/gpuworks/hami-cache /tmp/gpuworks/hami-cache /opt/gpuworks/dgpu-cache /tmp/gpuworks/dgpu-cache /opt/gpuworks/udocker/containers/*/ROOT/gpuworks/cache /tmp/gpuworks/udocker/containers/*/ROOT/gpuworks/cache; do [ -e \"$d\" ] && ls -ld \"$d\"; done; echo '== cache files =='; find /opt/gpuworks /tmp/gpuworks /tmp -type f -name '*.cache' -ls 2>/dev/null; echo '== agent files =='; find /opt/gpuworks /tmp/gpuworks -maxdepth 3 -type f -printf '%p\\n' 2>/dev/null | sort; echo '== container logs =='; for f in /opt/gpuworks/udocker-state/*.log /tmp/gpuworks/udocker-state/*.log; do [ -f \"$f\" ] || continue; echo --- $f; tail -n 120 \"$f\"; done")
+	if len(paths) != len(d.instances) {
+		diagnostic, diagnosticErr := runCloudCommand(t.Context(), env.Instance, "set +e; echo '== cache directories =='; for d in /opt/gpuworks/dgpu-cache /tmp/gpuworks/dgpu-cache /opt/gpuworks/udocker/containers/*/ROOT/gpuworks/cache /tmp/gpuworks/udocker/containers/*/ROOT/gpuworks/cache; do [ -e \"$d\" ] && ls -ld \"$d\"; done; echo '== cache files =='; find /opt/gpuworks /tmp/gpuworks /tmp -type f -name '*.cache' -ls 2>/dev/null; echo '== agent files =='; find /opt/gpuworks /tmp/gpuworks -maxdepth 3 -type f -printf '%p\\n' 2>/dev/null | sort; echo '== container logs =='; for f in /opt/gpuworks/udocker-state/*.log /tmp/gpuworks/udocker-state/*.log; do [ -f \"$f\" ] || continue; echo --- $f; tail -n 120 \"$f\"; done")
 		if diagnosticErr != nil {
 			diagnostic += " (diagnostic error: " + diagnosticErr.Error() + ")"
 		}
-		t.Fatalf("dGPU (HAMi-core) produced %d non-empty cache files, want at least %d: %q\n%s", len(paths), replicas, strings.TrimSpace(out), strings.TrimSpace(diagnostic))
+		t.Fatalf("dGPU (HAMi-core) filled %d instance cache files, want one per instance (%d): %q\n%s", len(paths), len(d.instances), strings.TrimSpace(out), strings.TrimSpace(diagnostic))
 	}
 	t.Logf("dGPU shared GPUs=%v cache_files=%v", seenGPU, paths)
 }

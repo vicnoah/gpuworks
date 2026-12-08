@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // failoverFixture is nodes with one 24 GiB GPU each on the management
@@ -29,7 +30,7 @@ type failoverFixture struct {
 
 func newFailoverFixture(t *testing.T, name string, count int) *failoverFixture {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func newFailoverFixture(t *testing.T, name string, count int) *failoverFixture {
 	f.c = New(st, f.hub, nil)
 	f.at = time.Now()
 	f.c.now = func() time.Time { return f.at }
-	f.c.SetRetryPolicy(0, 3)
+	f.c.Retries().Set(0, 3)
 	f.c.SetOfflineGrace(time.Minute)
 	return f
 }

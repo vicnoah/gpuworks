@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 const serveStopChildEnv = "GPUWORKS_SERVE_STOP_TEST_CHILD"
@@ -21,7 +22,11 @@ func serveStopTestChild() {
 	if os.Getenv(serveStopChildEnv) != "1" {
 		return
 	}
-	os.Exit(Main(os.Args[1:], Options{}))
+	options := Options{}
+	if os.Getenv(handoverNewerBuildEnv) == "1" {
+		options.Extensions = handoverNewerBuild()
+	}
+	os.Exit(Main(os.Args[1:], options))
 }
 
 // A single-node server that is asked to stop exits 0 and leaves nothing held:
@@ -29,14 +34,9 @@ func serveStopTestChild() {
 func TestServeStopsCleanlyOnASignalAndReleasesItsDataDirectory(t *testing.T) {
 	data := t.TempDir()
 	for _, stop := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		address := listener.Addr().String()
-		if err := listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		// The server binds the address itself; a port from the kernel's
+		// ephemeral range can be taken again before it does.
+		address := testport.Address(t)
 		server := exec.Command(os.Args[0], "serve", "--data", data, "--addr", address)
 		server.Env = append(os.Environ(), serveStopChildEnv+"=1", "GPUWORKS_ADMIN_PASSWORD=gpuworks-test-password-2026")
 		output := filepath.Join(t.TempDir(), "server.out")

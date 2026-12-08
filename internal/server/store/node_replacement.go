@@ -15,7 +15,7 @@ func addDeploymentNodeReplaceAfter(db *gorm.DB) error {
 // SetDeploymentNodeReplaceAfter sets how long a node may stay offline before
 // the deployment's replicas on it move elsewhere; 0 never moves them.
 func (s *Store) SetDeploymentNodeReplaceAfter(id uint, afterSec int) error {
-	res := s.db.Model(&Deployment{}).Where("id = ?", id).Update("node_replace_after_sec", afterSec)
+	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Update("node_replace_after_sec", afterSec)
 	if res.Error != nil {
 		return res.Error
 	}

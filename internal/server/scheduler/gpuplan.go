@@ -78,13 +78,13 @@ func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reaso
 	if !ok {
 		return placement{}, reason, false
 	}
-	need := admitNeed(req, tp, evaluation.GPUMemoryBytesPerDevice)
-	if req.PerGPULimitBytes > 0 && evaluation.GPUMemoryBytesPerDevice > req.PerGPULimitBytes {
-		// The catalog contract says each device needs more than this deployment's
-		// memory limit allows.
-		return placement{}, reasonInsufficientGPUs(req, tp, evaluation.GPUMemoryBytesPerDevice,
-			len(usableGPUs(pool, req, evaluation.GPUMemoryBytesPerDevice))), false
+	if reason := partitionStartupRefusal(req, pool, tp, evaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
+		if evaluation.GPUMemoryBytesPerDevice > req.PerGPULimitBytes {
+			return placement{}, reason, false
+		}
+		return placed, reason, false
 	}
+	need := admitNeed(req, tp, evaluation.GPUMemoryBytesPerDevice)
 	if fits(req, pool, placed.group, need) {
 		return placement{group: placed.group, conn: placed.conn, topoScore: placed.topoScore, prefer: evaluation.Preference,
 			need: reportNeed(req, tp, evaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(req, pool, placed.group, need)}, Reason{}, true
@@ -103,12 +103,34 @@ func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reaso
 	if !ok {
 		return placement{group: retry.group}, reason, false
 	}
+	if reason := partitionStartupRefusal(req, memoryPool, tp, retryEvaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
+		return retry, reason, false
+	}
 	retryNeed := admitNeed(req, tp, retryEvaluation.GPUMemoryBytesPerDevice)
 	if !fits(req, memoryPool, retry.group, retryNeed) {
 		return placement{group: retry.group}, reasonMemoryShortfall(req, memoryPool, tp, retryNeed, retryEvaluation.GPUMemoryBytesPerDevice == 0), false
 	}
 	return placement{group: retry.group, conn: retry.conn, topoScore: retry.topoScore, prefer: retryEvaluation.Preference,
 		need: reportNeed(req, tp, retryEvaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(req, memoryPool, retry.group, retryNeed)}, Reason{}, true
+}
+
+func partitionStartupRefusal(req Request, pool []GPU, tp int, contract int64) Reason {
+	if req.PerGPULimitBytes <= 0 {
+		return Reason{}
+	}
+	if contract > req.PerGPULimitBytes {
+		return reasonInsufficientGPUs(req, tp, contract, len(usableGPUs(pool, req, contract)))
+	}
+	// A measured placement contract replaces the estimate and has already
+	// been checked against the slice's absolute limit.
+	if contract > 0 || req.DGPUStartupBudgetBytes <= 0 {
+		return Reason{}
+	}
+	required := perGPUNeed(req, tp)
+	if required <= req.DGPUStartupBudgetBytes {
+		return Reason{}
+	}
+	return reasonDGPUStartupBudget(required, req.DGPUStartupBudgetBytes, req.PerGPULimitBytes)
 }
 
 // sharedClaim is the per-GPU claim of a placed group whose GPUs are shared by

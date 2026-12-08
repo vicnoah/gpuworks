@@ -8,13 +8,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // memlock_unlimited travels in the deployment's stored snapshot, so the
 // controller's launch and the form's preview both carry the ulimit, and the
 // deployment's own memlock setting still wins over it.
 func TestPlanLaunchTakesTheTemplateMemlockFromTheSnapshot(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch_template_memlock?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch_template_memlock"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestPlanLaunchTakesTheTemplateMemlockFromTheSnapshot(t *testing.T) {
 			controller.Source = LaunchSourceFromDeployment(dep)
 			preview := request
 			preview.Preview = true
-			preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides)
+			preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides, deploy.ResourceLayer{})
 			for name, req := range map[string]LaunchRequest{"controller": controller, "preview": preview} {
 				plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), req)
 				if err != nil {

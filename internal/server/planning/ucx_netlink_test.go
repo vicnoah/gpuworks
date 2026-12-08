@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func hangOn(uuids ...string) UCXNetlinkHangOf {
@@ -147,7 +148,7 @@ func TestReplacementCandidatesSkipNodesThatHangUCX(t *testing.T) {
 // deployment in a mode whose KV moves over UCX carries it into the facts, and
 // only with a live fact to read.
 func TestLoadUnitSuggestFactsCarriesTheUCXNetlinkRule(t *testing.T) {
-	st, err := store.Open("file:unit_suggest_ucx?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "unit_suggest_ucx"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

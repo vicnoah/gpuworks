@@ -12,10 +12,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNodeLabelsAPIContract(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestNodeLabelsAPIContract(t *testing.T) {
 		t.Fatalf("evaluate requirement mismatch = %+v", evaluated)
 	}
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", bytes.NewBufferString(`{"node_uuid":"labels","node_requirements":{"pool":["wrong"]}}`)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", bytes.NewBufferString(`{"node_uuid":"labels","node_requirements":{"pool":["wrong"]}}`))))
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), ErrorNodeRequirementsUnmet) {
 		t.Fatalf("/api/v1/deployments bypassed the requirements: %d %s", rec.Code, rec.Body)
 	}

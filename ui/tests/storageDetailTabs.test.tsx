@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { api, confirm, localStorage, locale, modelFile, nodeStatus, renderDetail, restoreApi, rtl, s, stubDetail, detailOf } from "./helpers/storageDetailHarness.tsx";
+import React from "react";
+import { I18nextProvider } from "react-i18next";
+import { api, confirm, i18n, localStorage, locale, modelFile, nodeStatus, renderDetail, restoreApi, rtl, s, stubDetail, detailOf } from "./helpers/storageDetailHarness.tsx";
 import { nfsStorage } from "./helpers/storageFixtures.ts";
 import { list } from "./helpers/listPage.ts";
 
@@ -255,11 +257,15 @@ test("a node's cache is removed from that node only, after a confirmation; a fai
   assert.ok(await screen.findByText("node busy"));
 });
 
-test("a local storage lists each node's copy and deletes it from that node", async () => {
-  const calls = stubDetail({ storage: localStorage(), files: [
-    modelFile({ id: 1, node_uuid: "n1", node_name: "gpu-01" }),
+test("a local storage unregisters the selected node's copy and warns when its files are kept", async (context) => {
+  const { FeedbackHost, message } = await import("../src/ui-kit/feedback");
+  context.after(() => message.destroy());
+  rtl.render(<I18nextProvider i18n={i18n}><FeedbackHost /></I18nextProvider>);
+  stubDetail({ storage: localStorage(), files: [
+    modelFile({ id: 1, node_uuid: "n1", node_name: "gpu-01", acquisition: "registered" }),
     modelFile({ id: 2, node_uuid: "n2", node_name: "gpu-02" }),
   ] });
+  const remove = context.mock.method(api, "deleteModelOnNode", async () => ({ logical_bytes: 1, physical_bytes: 1, files_kept: true }));
   const { user } = renderDetail("/storage/1?tab=files");
   const first = (await screen.findAllByRole("link", { name: "Qwen3-8B" }))[0].closest("tr") as HTMLElement;
   assert.ok(within(first).getByText("gpu-01"));
@@ -267,7 +273,9 @@ test("a local storage lists each node's copy and deletes it from that node", asy
   assert.ok(screen.queryByRole("columnheader", { name: s.files.column.lastUsed }) === null, "last use only matters for caches");
   await user.click(within(first).getByRole("button", { name: models.files.deleteOnNode }));
   await confirm(user, models.action.delete);
-  await waitFor(() => assert.deepEqual(calls.deleteModelOnNode, [[7, "n1", 1]]));
+  const notice = await screen.findByText(models.files.filesKept);
+  assert.ok(notice.closest('[role="status"]')?.querySelector('[aria-label="warning"]') != null, "warning toast");
+  assert.deepEqual(remove.mock.calls.map((call) => call.arguments), [[7, "n1", 1]]);
 });
 
 test("a disabled NFS cache still lets an admin remove a node's cache, while its library stays protected", async () => {
@@ -345,4 +353,26 @@ test("a node on which the local directory is on a shared filesystem has an orang
   assert.equal(mark.style.color, "var(--warning)", "the shared mark follows the current warning palette");
   fireEvent.mouseEnter(mark);
   assert.equal(within(await row("gpu-02")).queryAllByRole("img", { name: /shared filesystem/ }).length, 0);
+});
+
+test("a node whose mount predates the storage's options is marked with what it mounted and what the storage now says; a check that did not run says why; a passing one adds nothing", async () => {
+  const outdated = { id: "mount_options", status: "warn", message: { code: "STORAGE_MOUNT_OPTIONS_OUTDATED", params: { mounted: "rw,noatime", wanted: "rw,vers=4.1,noatime" }, message: "outdated" } };
+  const unknown = { id: "mount_options", status: "skip", message: { code: "STORAGE_MOUNT_OPTIONS_UNKNOWN", message: "unknown" } };
+  stubDetail({ storage: nfsStorage({ id: 5, name: "archive", mount_options: "vers=4.1", nodes: { total: 3, ready: 3, problems: [], all: [
+    nodeStatus("n1", "gpu-01", "ready", { path: "/mnt/archive", writable: true, checks: [outdated] }),
+    nodeStatus("n2", "gpu-02", "ready", { path: "/mnt/archive", writable: true, checks: [unknown] }),
+    nodeStatus("n3", "gpu-03", "ready", { path: "/mnt/archive", writable: true, checks: [{ id: "mount_options", status: "pass" }] }),
+  ] } }) });
+  renderDetail("/storage/5?tab=nodes");
+  const row = async (name: string) => (await screen.findByText(name, { selector: "tbody a" })).closest("tr") as HTMLElement;
+  const outdatedText = locale.common.apiError.STORAGE_MOUNT_OPTIONS_OUTDATED.replace("{{mounted}}", "rw,noatime").replace("{{wanted}}", "rw,vers=4.1,noatime");
+  const gpu1 = await row("gpu-01");
+  assert.ok(within(gpu1).getByRole("img", { name: outdatedText }), "the outdated mount is marked by the node's name");
+  assert.ok(within(detailOf(gpu1)).getByText(outdatedText));
+  const gpu2 = await row("gpu-02");
+  assert.equal(within(gpu2).queryAllByRole("img", { name: locale.common.apiError.STORAGE_MOUNT_OPTIONS_UNKNOWN }).length, 0, "a check that did not run is no warning");
+  assert.ok(within(detailOf(gpu2)).getByText(locale.common.apiError.STORAGE_MOUNT_OPTIONS_UNKNOWN));
+  const gpu3 = await row("gpu-03");
+  assert.equal(within(gpu3).queryAllByRole("img", { name: /mounted the storage with/ }).length, 0);
+  assert.ok(within(detailOf(gpu3)).queryByText(s.nodes.column.mountOptions) === null, "a passing check adds no line");
 });

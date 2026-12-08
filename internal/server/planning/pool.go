@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
+
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
@@ -209,6 +211,10 @@ type PoolEntry struct {
 // run the deployment's launch (host runtime or accelerator feature support).
 const PoolUnmetAccelerator = "accelerator"
 
+// PoolUnmetDriver is the UnmetKey of nodes left out because their NVIDIA
+// driver is below the floor of the deployment's CUDA image (DriverFloorRefusal).
+const PoolUnmetDriver = "image_driver"
+
 // PoolFacts is everything a pool is built from, each read in bulk.
 type PoolFacts struct {
 	Nodes []store.Node
@@ -232,6 +238,11 @@ type PoolFacts struct {
 	Placement Placement
 	// TargetRefusal returns the node's refusal, or nil for a compatible target.
 	TargetRefusal func(*store.Node) *scheduler.Reason
+	// DriverFloor returns the driver floor of the deployment's image (nil
+	// when it states none). It is asked once, and only when a node passes
+	// every other check, so a pool nothing could join reads nothing for it.
+	// A nil func applies no floor.
+	DriverFloor func() *deploy.DriverFloor
 }
 
 // Pool is a deployment's candidate pool: every node classified, and the
@@ -245,6 +256,13 @@ type Pool struct {
 	// UnmetDetail says why the most telling unmet node is excluded: one the
 	// deployment is pinned to when it is pinned, else the first.
 	UnmetDetail string
+	// DriverRefusal is the refusal of the first node left out only for its
+	// driver (it passed every other check): with no candidate left, it says
+	// more than the counts do. Nil when no node was left out for it.
+	DriverRefusal *scheduler.Reason
+	// DriverFallback is the advisory floor the candidates fell short of: no
+	// node met it, so the pool kept the nodes below it (ADR 0019).
+	DriverFallback *deploy.DriverFloor
 }
 
 // BuildPool classifies every node for a deployment's next replica and ranks
@@ -265,6 +283,10 @@ func BuildPool(f PoolFacts) *Pool {
 	}
 	pool := &Pool{Counts: map[PoolStatus]int{}, UnmetByKey: map[string]int{}}
 	var candidates []PoolCandidate
+	floor := lazyDriverFloor(f.DriverFloor)
+	// Nodes below an advisory floor wait here: they join the candidates only
+	// when no node meets it.
+	var belowFloor []PoolEntry
 	for i := range f.Nodes {
 		node := &f.Nodes[i]
 		entry := PoolEntry{PoolCandidate: PoolCandidate{
@@ -289,14 +311,28 @@ func BuildPool(f PoolFacts) *Pool {
 		case f.Online != nil && !f.Online(node.UUID):
 			entry.Status = PoolOffline
 		default:
+			if refusal := DriverFloorRefusal(floor(), node); refusal != nil {
+				entry.Status, entry.UnmetKey, entry.Reason = PoolUnmet, PoolUnmetDriver, refusal
+				if !floor().Hard {
+					belowFloor = append(belowFloor, entry)
+					continue
+				}
+				break
+			}
 			candidates = append(candidates, entry.PoolCandidate)
 			continue
 		}
-		pool.Counts[entry.Status]++
-		if entry.Status == PoolUnmet {
-			pool.UnmetByKey[entry.UnmetKey]++
+		pool.addExcluded(entry)
+	}
+	if len(candidates) == 0 && len(belowFloor) > 0 {
+		pool.DriverFallback = floor()
+		for _, entry := range belowFloor {
+			candidates = append(candidates, entry.PoolCandidate)
 		}
-		pool.Entries = append(pool.Entries, entry)
+	} else {
+		for _, entry := range belowFloor {
+			pool.addExcluded(entry)
+		}
 	}
 	pool.Ranked = RankPool(candidates, f.Strategy, f.Need)
 	ranked := make([]PoolEntry, 0, len(pool.Ranked))
@@ -310,6 +346,30 @@ func BuildPool(f PoolFacts) *Pool {
 	}
 	pool.Entries = append(ranked, pool.Entries...)
 	return pool
+}
+
+// addExcluded records a node that is not a candidate.
+func (pool *Pool) addExcluded(entry PoolEntry) {
+	pool.Counts[entry.Status]++
+	if entry.Status == PoolUnmet {
+		pool.UnmetByKey[entry.UnmetKey]++
+		if entry.UnmetKey == PoolUnmetDriver && pool.DriverRefusal == nil {
+			pool.DriverRefusal = entry.Reason
+		}
+	}
+	pool.Entries = append(pool.Entries, entry)
+}
+
+// lazyDriverFloor asks load once, on first use; a nil load is no floor.
+func lazyDriverFloor(load func() *deploy.DriverFloor) func() *deploy.DriverFloor {
+	var floor *deploy.DriverFloor
+	asked := false
+	return func() *deploy.DriverFloor {
+		if !asked && load != nil {
+			floor, asked = load(), true
+		}
+		return floor
+	}
 }
 
 // ReplicaGPUNeed is how many whole GPUs one replica of a single-node

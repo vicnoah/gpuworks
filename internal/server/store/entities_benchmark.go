@@ -2,6 +2,7 @@ package store
 
 import "time"
 
+// Ownership: tenant.
 type BenchmarkRun struct {
 	ID           uint   `gorm:"primaryKey"`
 	Name         string `gorm:"size:128"`
@@ -21,7 +22,7 @@ type BenchmarkRun struct {
 	Mode           string `gorm:"size:16;index"`
 	Search         string `gorm:"type:text"` // JSON search.Document (pkg/bench/search)
 	TokenizerRef   string `gorm:"size:512"`
-	TargetSnapshot string `gorm:"type:text"` // JSON api.benchmarkTargetSnapshot
+	TargetSnapshot string `gorm:"type:text"` // JSON benchexec.Snapshot, taken at admission
 	Warnings       string `gorm:"type:text"` // JSON []string
 	KeepDetail     bool
 	DetailCapMB    int
@@ -30,12 +31,18 @@ type BenchmarkRun struct {
 	Verdict        string `gorm:"type:text"` // JSON store.BenchmarkVerdict
 	Error          string `gorm:"type:text"` // free text
 	CreatedBy      uint   `gorm:"index"`
-	StartedAt      *time.Time
-	EndedAt        *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// AdmittedAt is when the run left the queue for pending, on the clock of
+	// the server that admitted it (ADR 0124); a run created straight into
+	// pending has it equal to CreatedAt. Nil is unknown: a run from before
+	// the queue, or one never admitted.
+	AdmittedAt *time.Time
+	StartedAt  *time.Time
+	EndedAt    *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
+// Ownership: tenant, from BenchmarkRun.
 type BenchmarkPoint struct {
 	ID          uint `gorm:"primaryKey"`
 	RunID       uint `gorm:"index:idx_benchmark_point,unique,priority:1"`

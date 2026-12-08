@@ -1,11 +1,12 @@
 # DeepSeek-V4.1-Flash-1017
 
-The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes for four engines:
+The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes for five engines:
 
 - **SGLang**, from the [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1). It needs the dedicated `lmsysorg/sglang:dev-dsv41` image (CUDA 13); the V4 image or older runners will not work.
 - **vLLM (NVIDIA)**, from the [vLLM recipe](https://github.com/vllm-project/recipes/blob/main/models/deepseek-ai/DeepSeek-V4.1-Flash.yaml). It needs vLLM 0.31.0 or later; Ascend uses the separate vLLM-Ascend image below.
 - **DeepInfer**, DeepSeek's open-source inference framework [DeepInfer](https://github.com/deepseek-ai/DeepInfer) at commit `774ce24`. The image `gpuworks/deepinfer:774ce24-r9` adds an OpenAI-compatible HTTP server (DeepSeek's deepseek-recipe protocol layer), a single-node local Engram fetch and a multi-node request relay. It serves text input only; the open-source release has no prefill/decode disaggregation.
-- **pico-dgx-ds4**, the community project [pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4) (MIT, v2.0 = commit `22a39ac`), which runs this model TP4 on four DGX Spark (GB10) boxes with RoCE between the ranks. The weights are pre-converted per rank and published on ModelScope as `gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4`, one subfolder per rank (about 128 GB); each node downloads only its own. The image `gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7` carries pico's engine and front end plus a launcher that writes pico's fleet configuration from the platform's peers file (for a RoCE switch or for a cabled ring, see `--topology`), probes the RoCE GID in the container, and starts the OpenAI-compatible front end on rank 0.
+- **pico-dgx-ds4**, the community project [pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4) (MIT), which runs this model TP4 on four DGX Spark (GB10) boxes with RoCE between the ranks. The weights are pre-converted per rank and published on ModelScope as `gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4`, one subfolder per rank (about 128 GB); each node downloads only its own. The image `gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1` carries the engine and front end of the spark-max recipe ([bonellisystems/DeepSeek-V4.1-Flash-Pico-4x-DGX-Spark](https://github.com/bonellisystems/DeepSeek-V4.1-Flash-Pico-4x-DGX-Spark) `c870ce4`, built on pico-dgx-ds4 `922dddb1`; the weight format is unchanged) plus a launcher that writes pico's fleet configuration from the platform's peers file (for a RoCE switch or for a cabled ring, see `--topology`), probes the RoCE GID in the container, and starts the OpenAI-compatible front end on rank 0.
+- **Hyperflare**, NVIDIA's open-source local inference server [Hyperflare](https://github.com/NVIDIA/hyperflare-inference) (the Flare CLI and the Helios Rust runtime; a research prototype for SM120/SM121). It does not load the original checkpoint but a prepared runtime core: the weights, kernels compiled for the RTX PRO 6000 and captured CUDA graphs in one package, served without Python. The template uses Local Inference Lab's published 4 × RTX PRO 6000 core `local-inference-lab/DeepSeek-V4.1-Flash-1017-FLARE` (branch `gb202`, pinned to commit `5be30b97`, about 518.6 GB). The image `gpuworks-runner:cuda13.2-flare0.5.3-r1` is the official v0.5.3 `flare` binary on Ubuntu 24.04 and carries no CUDA libraries (it uses the host driver's libcuda).
 
 ## Profiles
 
@@ -25,8 +26,10 @@ The mixed FP8/FP4 checkpoint is about 510.3 GB. This template carries recipes fo
 | `fp4-deepinfer-nvidia-blackwell-ep-multinode` | B200/B300, 4 or 8 per node, 2+ nodes | Expert parallel across nodes; needs a host-RDMA compute network |
 | `int8-vllm-ascend-a3-tp4-dp4` | A3/910C × 16 logical dies | 1017 W8A8, DP4 × TP4, 150K context, ~781.5 GB of weights; Engram tables in host memory |
 | `w4a8-vllm-ascend-910b-tp8` | 8× 910B (A2), 64 GiB each | 1017 W4A8 (Eco-Tech), TP8 + expert parallelism, 1M context, 64 concurrent sequences, no speculative decoding; Engram tables in host memory |
-| `fp8-pico-nvidia-gb10-tp4` | DGX Spark (GB10) × 4, 1 GPU per node, **RoCE switch** | pico-dgx-ds4 v2.0, TP4, 1M context, 16 session slots; speculative decoding, copy drafts and the `prediction` field; all four boxes on one RoCE switch (`--topology switch`) |
+| `fp8-pico-nvidia-gb10-tp4` | DGX Spark (GB10) × 4, 1 GPU per node, **RoCE switch** | pico spark-max, lossless profile (output exact), TP4; 126 session slots: one with 1M context, 125 with 64K; speculative decoding, copy drafts and the `prediction` field; all four boxes on one RoCE switch (`--topology switch`) |
+| `fp8-pico-nvidia-gb10-tp4-max-speed` | DGX Spark (GB10) × 4, 1 GPU per node, **RoCE switch** | The same engine and weights with the recipe's max-speed profile (`--profile max-speed`): FP4 decode weights, pruned experts and a relaxed draft gate. About 1.6–1.9× the lossless throughput at every concurrency; output is no longer exact (HumanEval 94.5% against 97.6% lossless) |
 | `fp8-pico-nvidia-gb10-tp4-ring` | DGX Spark (GB10) × 4, 1 GPU per node, **switchless ring** | The same engine and weights over pico's cabled ring (`--topology ring`): no switch, four point-to-point cables; the engine's switch-only settings (`DSGB10_RING_DIRECT`, `DSGB10_RING_RSBAL`) are left out. Unit-tested against pico's own ring fleet file, **not yet validated on hardware** |
+| `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell (96 GB) × 4, one node | Hyperflare's official `gb202` core: TP4, 64 request slots, DSpark with seven draft tokens, 1M context, text and images; Engram tables in host RAM (about 260 GiB of host memory); about 680 token/s for one user writing code, see Measured |
 
 The two 4× H200 SGLang profiles are platform additions; every switch they use comes from the upstream documentation.
 
@@ -76,14 +79,51 @@ deployment has not been measured yet.
 
 - **Four DGX Spark boxes on one host RDMA parameter network**: two RoCE rails per box (the CX7 ports on its two PCI domains), every box one switch hop from every other (profile `fp8-pico-nvidia-gb10-tp4`). The platform writes the rails into the peers file and the launcher builds the fleet configuration from it. Deploy on 4 nodes with 1 GPU each; rank 0 serves.
 - **Switchless ring** (profile `fp8-pico-nvidia-gb10-tp4-ring`): no switch, four cables closing a loop 0 → 1 → 2 → 3 → 0. On every box port f0 of the ConnectX-7 goes to the next rank and port f1 to the previous one: four cables, and the two PCI domains of each port (`rocep1s0f0`/`roceP2p1s0f0` for f0, `rocep1s0f1`/`roceP2p1s0f1` for f1) are each their own /24 per link. All four ports of every box must be attached to the deployment's compute network and have an IPv4 address (a rank's own address on each link; the two ends of a cable on one /24, different on every link). The launcher builds pico's fleet file by device name and stops with a message naming the rank, device and subnet if a port is missing, the two ends of a cable are not on one subnet, or the ports look like a switch fabric. An open daisy chain (a missing 3 → 0 cable) is not supported. The ring profile is unit-tested against pico's own ring fleet file (`homelab.conf`) but has not been validated on hardware yet.
-- **Tokenizer**: the per-rank weights repository has no root tokenizer and pico's front end has no `/v1/tokenize`, so both profiles declare `api.tokenizer_ref` (the model's own ModelScope repository at a pinned commit) for platform benchmarks; without it a benchmark fails with a tokenizer 404.
+- **Tokenizer**: the per-rank weights repository has no root tokenizer and pico's front end has no `/v1/tokenize`, so all three pico profiles declare `api.tokenizer_ref` (the model's own ModelScope repository at a pinned commit) for platform benchmarks; without it a benchmark fails with a tokenizer 404.
 - **Per-rank weights and a writable directory**: `subfolder: rank${GPUWORKS_NODE_RANK}` makes each node download only its own rank; the `dirs` entry `/state` (64 GiB) holds the fleet configuration, session spill and engine socket, and is kept with the deployment.
 - **Container options**: the engine reads its Engram shards with io_uring and has no fallback, and Docker's default seccomp profile refuses `io_uring_setup`, so the template passes `--security-opt seccomp=unconfined`; it also declares `memlock_unlimited`.
 - **Node environment** (outside the template): GB10 memory is unified, so the page cache competes with the engine; keep the host page cache small before a start, or the session cache may get 0 GiB. If Engram sits on a loop device, turn on direct I/O for it.
 - **Monitoring**: pico's front end has no `/metrics`; the launcher in the image exports engine metrics on a separate port the platform reserves (`api.metrics.port: separate`, `${GPUWORKS_METRICS_PORT}`): running and waiting requests (dsfront's admin status), session-cache usage, speculative draft/accepted tokens, and, from dsfront's per-request completion line, prompt/cached/generated token counters (throughput and the prefix-cache hit rate) and a TTFT histogram. TPOT and end-to-end latency come from the gateway. "Waiting" counts only requests held at dsfront's gate and is usually 0; session-cache usage is the fill of pico's session store, close to but not the same as a vLLM KV pool.
 - **Page cache before a start**: GB10 memory is unified, and a node that has just downloaded its weights has a large page cache; the engine sizes its session cache by the smallest free memory of the four ranks and can end up with tens of MB, which silently disables long-context and multi-turn reuse. Before the first deployment, drop the page cache on the nodes (`echo 3 | sudo tee /proc/sys/vm/drop_caches`).
 
+## Hyperflare prerequisites
+
+- **Hardware**: four RTX PRO 6000 Blackwell (96 GB; Workstation, Max-Q or Server Edition) in one node. The core is prepared for TP4 on SM120; each card loads about 77.5 GiB (weights, graphs, workspaces) and the rest becomes the KV pool (about 20.1 million tokens over four cards). It does not run on another GPU count or model; the 84 GB RTX 6000D is not matched.
+- **Host memory**: the Engram tables (188.8 GiB) are read into host memory at start; with the 64 GiB prefix cache the server holds about 260 GiB of host memory, so 384 GB or more is advisable. The template does not use disk Engram tables: they are read with io_uring, which common container environments (including container instances such as Vast's) do not allow.
+- **Disk and download**: the core is about 518.6 GB and is published on Hugging Face only; keep it on local NVMe.
+- **Signature and license**: Flare checks the core's signatures on every start. The template uses Flare's unattended approval flags to accept exactly Local Inference Lab, Inc.'s publisher key (`937c0143…`) and namespace `local-inference-lab`, and with them the model's MIT license; a core signed by any other key is refused.
+- **PCIe host settings**: before running TP4 over PCIe Flare checks the host's NVIDIA driver parameters (`flare doctor`: relaxed ordering, resizable BAR, forced P2P and so on) and refuses to start without them. Rented machines rarely allow changing them, so the template passes `--bypass-performance-check`; the measurements below are on a host with default driver parameters. On your own machine, enable them in `/etc/modprobe.d/` as `flare doctor` describes for faster collectives.
+- **Sampling**: the core fixes temperature 1.0 and top-p 1.0 (DeepSeek's recommendation); a request's `temperature` and the like are ignored, only `repetition_penalty` (1.0–1.1) and `seed` apply. Thinking is on (high) by default; `chat_template_kwargs: {"enable_thinking": false}` turns it off, and `reasoning_effort` takes 1–100.
+- **Monitoring**: the template maps Helios' Prometheus metrics onto the platform vocabulary: running and waiting requests, computed input and output tokens, completed requests, KV pool capacity and free tokens, and the speculative draft and accepted tokens.
+
 ## Measured
+
+### Hyperflare (2026-12-04, Vast 4 × RTX PRO 6000 Blackwell Server Edition container node, runveil)
+
+Host: 2 × EPYC 9575F, 1.5 TB RAM, default NVIDIA driver parameters (595.99, no relaxed ordering or forced P2P); the cards pair up under one PCIe bridge each, the two pairs on different CPUs. Deployed from the template: weights loaded in 13.6 s, Engram tables into RAM in 44–49 s, 72 s from start to ready; KV pool 20,107,904 tokens.
+
+One user (concurrency 1), generation speed measured on the stream from the first to the last token (time to first token excluded), temperature fixed at 1.0:
+
+| Workload | Generation speed (median) | Tokens per round |
+| --- | --- | --- |
+| Code (the community llm-inference-bench coding prompt, ~1.6K input, thinking off, ~1.4K output) | **683–689 token/s** | 6.0 |
+| Same, thinking on | 416–430 token/s | 3.4 |
+| GSM8K questions, thinking off (~270-token answers) | 470 token/s | 2.7 |
+
+Platform evaluation (real text: 80 each of GSM8K, HumanEval and MT-Bench, thinking on by default): one user 430.5 token/s at concurrency 1 (TPOT P50 2.32 ms, TTFT P50 61 ms); 917 token/s output at concurrency 8, 157 token/s per user. GSM8K, all 1,319 questions (thinking off, 16 concurrent): 96.59% accuracy, none truncated. Speed follows the number of draft tokens accepted per round: about 6 for code with thinking off, about 2.4–3.4 for math and for thinking text.
+
+### pico spark-max (2026-12-05, 4 × DGX Spark, dual 200G RoCE switch)
+
+Client on rank 0 against the local front end, greedy, thinking off. GSM8K takes a disjoint slice of the test set at each concurrency; HumanEval runs the official tests (pass@1).
+
+| Load | Concurrency | lossless | max-speed |
+|---|---|---|---|
+| Code, 1024 tokens out | 1 | 143 tok/s | 272 tok/s |
+| Code, 1024 tokens out | 16 / 32 / 64 / 126 (total) | 486 / 673 / 944 / 1,249 tok/s | 790 / 1,170 / 1,636 / 2,017 tok/s |
+| GSM8K | 1 / 126 (total) | 126 / 634 tok/s, 96.8% at 126 | 204 / 934 tok/s, 95.4% at 126 |
+| HumanEval, all 164 | 16 (total) | 315 tok/s, pass@1 97.6% | 429 tok/s, pass@1 94.5% |
+
+TTFT p50 is 0.15 s for one stream and 1.0–1.6 s at 126. One stream is much faster than two or more because the single-session draft path (one big slot and the confidence MLP) serves only one session.
 
 ### pico-dgx-ds4 v2.0 (2026-11-20, 4 × DGX Spark, RoCE switch)
 

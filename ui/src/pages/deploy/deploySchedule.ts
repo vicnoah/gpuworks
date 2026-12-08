@@ -31,6 +31,13 @@ export function scheduleText(
       const specific = t(`waitingOnNode.${value.params.stage}`, { ...value.params, defaultValue: "" });
       if (specific) return specific;
     }
+    // A current agent that cannot enforce container limits says why (ADR
+    // 0121): the node's runtime cannot, not an old agent to upgrade.
+    const unavailable = typeof value.params?.unavailable_code === "string" ? value.params.unavailable_code : "";
+    if (code === "agent_capability_missing" && unavailable) {
+      const specific = t(`apiError.${unavailable}`, { ns: "common", ...value.params, defaultValue: "" });
+      if (specific) return specific;
+    }
     // schedule.* holds the scheduler's own codes (the i18n check ties it to
     // the scheduler source), worded for replicas that exist.
     const key = `schedule.${code}`;

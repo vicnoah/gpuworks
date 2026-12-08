@@ -53,8 +53,12 @@ func (s *Store) recordStorageTransitions(nodeID uint, transitions []storageTrans
 		} else {
 			params["state"], params["reason"] = tr.state.State, tr.state.Message
 		}
+		tenants, err := deploymentTenants(s.db, depIDs)
+		if err != nil {
+			continue
+		}
 		for _, id := range depIDs {
-			s.AddDeploymentEventCode(id, EventKindSchedule, code, params)
+			s.AddDeploymentEventCode(tenants[id], id, EventKindSchedule, code, params)
 		}
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type quotaItem struct {
@@ -18,7 +20,7 @@ func (quotaItem) TableName() string { return "ee_quota_items" }
 func TestExtensionTablesWriteAndReadTheNamespacesTables(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"file":      filepath.Join(t.TempDir(), "gpuworks.db"),
-		"in-memory": "file:" + t.Name() + "?mode=memory&cache=shared",
+		"in-memory": memdb.DSN(t, ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := mustOpenWithSets(t, dsn, quotaSet())

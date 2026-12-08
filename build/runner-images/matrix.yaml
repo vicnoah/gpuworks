@@ -78,13 +78,25 @@
 #                                   （patches/vllm_dtk/001），且 mooncake 在位
 #                 mooncake_hybrid   GDN/Mamba 混合模型的 vllm-mooncake PD 补丁在位
 #                                   （patches/vllm_dtk/002、003、004），且 mooncake_load_errors 成立
-#                 systemone         System One 决策模型线的 Python 栈：Python >= 3.12，torch、
-#                                   transformers 与 laya 是 args 钉的版本，Qwen3_5ForConditionalGeneration
-#                                   与 laya.load 可取
+#                 systemone         System One 决策模型线（Intern-Decision、Laya、Qwen-Audio-Jev）的
+#                                   Python 栈：Python >= 3.12，torch、transformers 与 laya 是 args 钉的
+#                                   版本，Qwen3_5ForConditionalGeneration 与 laya.load 可取，Qwen-Audio-Jev
+#                                   三个 checkpoint 模块（configuration_jev、audio_jev、modeling_jev）
+#                                   按模块路径 import 的类都能按原路径 import（清单见
+#                                   shared/assert_requires.sh 的 SYSTEMONE_JEV_IMPORTS）
 #   base_requires_clean_history
 #               true = 该 base 的 image history 里有内网凭据，必须先用
 #               prepare-base.sh 在 base 这一层压掉 history，再以干净 base 构建；
 #               build.sh 构建前校验，不干净直接拒绝
+#   kv_offload  本档引擎构建对 vLLM 原生 KV 卸载的声明（ADR 0098），每项可选，不写即未声明、
+#               平台行为不变：
+#                 memory_tier      内存层：supported | unsupported
+#                 disk_tier        磁盘层：supported | unsupported
+#                 needs_hma_off    原生层只在关闭 hybrid KV cache manager 时能跑；平台在
+#                                  原生层生效时自动加 --disable-hybrid-kv-cache-manager
+#                 disk_min_kernel  磁盘层要求的最低内核（major.minor），调度避开更低的节点
+#               每项声明都要有真机证据：note 里写硬件型号、内核版本、镜像、日期与现象；
+#               机器地址与主机名不出现在任何公开的地方（仓库、发布目录、合并请求）
 #   base_note   为什么选这个 base、怎么拿到它
 #   note        这一档干什么用、硬件与驱动前提、有什么没什么、已知限制
 
@@ -99,6 +111,41 @@ items:
     builder: prebuilt
     registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5]
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:19216f47d43e59068266bb4d6d0150f3dea74f202a97e2e3142eeca8240bde9d
+    platforms: [linux/amd64]
+    manual_only: true
+  # Strata 0.2: the official image (ghcr.io/niko1221/strata:0.2.24-cuda13, MIT)
+  # with the GPUWorks callable adapter appended (build/strata-runner), published
+  # with crane from that image's layers; batch slots (--parallel) and
+  # Prometheus /metrics under vLLM's names.
+  - id: cuda13.0-strata0.2.24
+    revision: r3
+    backend: cuda
+    builder: prebuilt
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:3022f2797c648c7c861a17f1457c13168850967749ca061f43b120ce5a0c778d
+    platforms: [linux/amd64]
+    manual_only: true
+  # Hyperflare (NVIDIA/hyperflare-inference, Apache-2.0): the official v0.5.3
+  # release binary `flare` on ubuntu:24.04 (build/flare-runner), published with
+  # crane. Flare serves prepared runtime cores (SM120/SM121) through the host
+  # driver's libcuda; the image carries no CUDA libraries.
+  - id: cuda13.2-flare0.5.3
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:89be3f3037625f2fc1490fec65a1d1fe2e64749463f9720a80db6c76cb35f722
+    platforms: [linux/amd64]
+    manual_only: true
+  # Basalt (jesdga95/basalt, MIT): the official v0.7.0 release archive on the
+  # CUDA 13.0 runtime with the server's Python environment (build/basalt-runner).
+  # A single-card engine for Blackwell (sm_120) that serves its own .basalt packs.
+  - id: cuda13.0-basalt0.7.0
+    revision: r1
+    backend: cuda
+    builder: prebuilt
+    registry_sources: [quay.io/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1]
+    artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:51fd9f521af10b970890524991d9e2fbb7e622668de7dae656082225d433341f
     platforms: [linux/amd64]
     manual_only: true
   - id: cann8.5-vllm0.18.0
@@ -483,7 +530,9 @@ items:
   # NVIDIA：System One 决策模型（目录引擎 callable）
   # -----------------------------------------------------------------------
   # Intern-Decision、Laya 等决策模型没有 vLLM / SGLang 实现：Intern-Decision 的推理代码随权重仓库走原生
-  # Transformers，Laya 的是 PyPI 包 laya。本档只装它们共用的 Python 栈；adapter（gpuworks_serve.py +
+  # Transformers，Laya 的是 PyPI 包 laya。Qwen-Audio-Jev（Tiny / 35B）的 callable 模板也复用本档，
+  # 它的三个 checkpoint 模块（configuration_jev.py、audio_jev.py、modeling_jev.py）随权重仓库，从
+  # transformers 按模块路径 import Qwen3 / Qwen3.5 / Qwen3.5-MoE 的类，requires: systemone 一并断言。本档只装它们共用的 Python 栈；adapter（gpuworks_serve.py +
   # systemone_adapter.py / laya_adapter.py）随推理模板的 assets 发布。引擎版本 1.0 是这条线自己的配方版本，torch / transformers 的实际版本见 args 与镜像的
   # /opt/gpuworks/image.json。
 
@@ -908,7 +957,15 @@ items:
       MOONCAKE: ""
       DIFFUSERS_VERSION: "0.38.0"
     requires: [engine, hcu_patches, overlays, diffusion]
+    kv_offload:
+      memory_tier: supported
+      needs_hma_off: true
+      disk_tier: unsupported
     note: >-
+      KV 卸载（海光 K100_AI，2026-12-02 实测本档）：内存层不加
+      --disable-hybrid-kv-cache-manager 时引擎报 `Connector OffloadingConnector does not support HMA`
+      起不来，加上后对话正常、GPU→CPU 卸载计数增长；磁盘层报
+      `Unsupported spec type: TieringOffloadingSpec`（vllm-hcu 0.18.1 只注册 CPUOffloadingSpec）。
       K100 等海光 DCU 的 vllm 档。**不含 omni**：厂商原件的 pip 清单是 vllm 0.18.1、
       vllm-hcu 0.18.1、transformers 5.5.0、flash-attn、flash_mla，没有 vllm-omni；
       海光的 omni 负载在推理目录里走厂商 custom:* 系列镜像，不依赖本档。
@@ -930,7 +987,14 @@ items:
       MOONCAKE: ""
       DTK_VLLM_PATCHES: "1"
     requires: [engine, hcu_patches, overlays, mooncake, mooncake_load_errors, mooncake_hybrid]
+    kv_offload:
+      memory_tier: unsupported
+      disk_tier: unsupported
     note: >-
+      KV 卸载（海光 K100_AI，2026-11-30 至 2026-12-02 实测本档）：内存层
+      在注册 KV cache 时断言失败（vllm-hcu 的 model runner 交给 OffloadingConnector 的 KV cache 不是
+      每层一个张量，`offloading/worker.py:99 assert isinstance(layer_kv_cache, torch.Tensor)`）；
+      磁盘层报 `Unsupported spec type: TieringOffloadingSpec`。两层都起不来。
       K100 等海光 DCU 的 vllm 0.21 档。r2 起应用 patches/vllm_dtk/001：base 自带海光构建的
       mooncake-transfer-engine 0.3.10 与 vLLM 的 MooncakeConnector（PD 模式 vllm-mooncake 用它），但连接器
       把拉取失败的请求当作已收到 KV，decode 照样回答、kv_load_failure_policy 不生效；补丁让失败的块上报给调度器。r3 起再应用 002、003：Qwen3.5/3.6/3.8 这类 GDN 混合模型做 PD
@@ -987,7 +1051,13 @@ items:
     base_note: 厂商 asllm tar，经本地 mirror 提供；history 须先压掉
     base_requires_clean_history: true
     requires: [engine, omni, mooncake, diffusion, overlays]
+    kv_offload:
+      disk_min_kernel: "5.14"
     note: >-
+      KV 磁盘层（PPU ZW810E，宿主内核 4.19.90，2026-12-02 实测本档）：
+      TieringOffloadingSpec 的 SharedOffloadRegion 调 madvise(MADV_POPULATE_WRITE)，本档 vLLM 没有
+      EINVAL 回退，内核低于 5.14 时引擎报 `OSError: [Errno 22] Invalid argument` 起不来；同一镜像在该
+      宿主上对 /dev/shm 映射调 madvise(23) 同样返回 EINVAL。内存层未实测，不声明。
       PPU 的 vllm 档。omni、diffusion、mooncake 都来自 vanilla，所以本档同时能跑
       omni 负载。本层只做：排障工具与 tini、清掉 vanilla 的 BASH_ENV 自启动
       （每次 bash 启动都部署 cache bundle，拖慢健康检查）、把 vanilla 继承的

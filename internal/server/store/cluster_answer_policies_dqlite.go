@@ -68,6 +68,21 @@ var (
 		Joined:     EveryBranchAlone,
 	}
 
+	// MaterialIndexUnanswered: a receiver's write of the index row for bytes
+	// it has just made durable got no answer from the database: no leader,
+	// a lost or bad connection, the writer kept busy, an interrupted
+	// statement, or the request's own context ending. The receiver reached no
+	// verdict on the bytes and says so (ADR 0095 decision 6). A refusal of
+	// this member or of the cluster's state, a changed phase and bytes that
+	// are missing or differ stay verdicts.
+	MaterialIndexUnanswered = AnswerPolicy{
+		NoAnswer: CauseCanceled | CauseDeadline | CauseNoLeader | CauseObservationTimeout | CauseBadConn |
+			CauseEOF | CauseUnexpectedEOF | CauseLostConnection | CauseWriterBusy | CauseInterrupted,
+		UnlessFile: CauseLostConnection,
+		Verdict:    CauseRefused | CausePhaseChanged | CauseNoRow,
+		Joined:     EveryBranchAlone,
+	}
+
 	// ReplicationUndecided: a replication pass that carries no verdict on
 	// the member's material. The caller's cancellation is not undecided. A
 	// joined error is never undecided here; the caller asks about each
@@ -76,6 +91,24 @@ var (
 		NoAnswer:     CauseNoLeader | CauseObservationTimeout | CauseBadConn | CauseNoMajority,
 		NoAnswerLeaf: CauseDeadline,
 		Joined:       NotJoined,
+	}
+
+	// StartupClassificationUnanswered: a member's startup classification
+	// read nothing it could judge the member by. The database answered busy
+	// (its writer stayed taken, or SQLite was recovering its WAL index) or
+	// interrupted the statement, which is what a member recovering or members
+	// starting staggered give; or it had no leader, or the connection went
+	// away. The caller begins the read again. Its own cancellation and an
+	// identity that is not the database's stay verdicts; a corrupt database,
+	// a schema mismatch and anything unknown carry none of these causes and
+	// stay findings. A join is not split (AnyCause): one of these causes
+	// anywhere in it is enough, unless a verdict is also there. Only reads
+	// are repeated on it: an interrupted or lost COMMIT is never replayed.
+	StartupClassificationUnanswered = AnswerPolicy{
+		NoAnswer: CauseWriterBusy | CauseInterrupted | CauseNoLeader | CauseObservationTimeout | CauseBadConn |
+			CauseEOF | CauseUnexpectedEOF | CauseLostConnection,
+		UnlessFile: CauseLostConnection,
+		Verdict:    CauseCanceled | CauseIdentityConflict,
 	}
 
 	// PeerUnreachable: a request to another member that itself failed and

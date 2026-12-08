@@ -25,13 +25,18 @@ const (
 	// configuration. Params: fields (the changed request fields, comma
 	// separated), count, apply (none, rolling or all).
 	EventDeploymentEdited = "DEPLOYMENT_EDITED"
+	// EventDeploymentDriverBelowFloor: no node met the driver floor of the
+	// user-registered CUDA image the deployment runs, so a replica was placed
+	// on a node below it ({node}, driver {driver}, floor {minimum_driver},
+	// {image}); it may fail to start (ADR 0019, 2026-12-02 amendment).
+	EventDeploymentDriverBelowFloor = "DEPLOYMENT_DRIVER_BELOW_FLOOR"
 )
 
 // HasDeploymentEventSince reports whether the deployment's timeline carries
 // an event with this code from since on.
 func (s *Store) HasDeploymentEventSince(deploymentID uint, code string, since time.Time) (bool, error) {
 	var count int64
-	err := s.reader().Model(&InstanceEvent{}).Where("deployment_id = ? AND code = ? AND created_at >= ?", deploymentID, code, since).Count(&count).Error
+	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Where("deployment_id = ? AND code = ? AND created_at >= ?", deploymentID, code, since).Count(&count).Error
 	return count > 0, err
 }
 
@@ -43,7 +48,7 @@ func (s *Store) InstancesWithEvent(code string, uuids []string) (map[string]bool
 		return out, nil
 	}
 	var found []string
-	if err := s.reader().Model(&InstanceEvent{}).Where("code = ? AND instance_uuid IN ?", code, uuids).Distinct().Pluck("instance_uuid", &found).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Where("code = ? AND instance_uuid IN ?", code, uuids).Distinct().Pluck("instance_uuid", &found).Error; err != nil {
 		return nil, err
 	}
 	for _, uuid := range found {
@@ -55,7 +60,7 @@ func (s *Store) InstancesWithEvent(code string, uuids []string) (map[string]bool
 // FinishRollingRestart clears the rolling restart asked for at at. A newer
 // request made meanwhile is left in place.
 func (s *Store) FinishRollingRestart(id uint, at time.Time) error {
-	result := s.db.Model(&Deployment{}).Where("id = ? AND restart_requested_at = ?", id, at).Update("restart_requested_at", nil)
+	result := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND restart_requested_at = ?", id, at).Update("restart_requested_at", nil)
 	if result.Error == nil && result.RowsAffected > 0 {
 		s.Bus.PublishChange("deployment", uintKey(id), "restart-done")
 	}

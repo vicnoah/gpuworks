@@ -23,6 +23,8 @@ for (const language of ["en", "zh"] as const) {
       // A node that walks the candidates reports the reference it pulled.
       { source: "swr.cn-southwest-2.myhuaweicloud.com/team/runner:v1", expected: "Huawei Cloud" },
       { source: "public.ecr.aws/team/runner:v1", expected: "public.ecr.aws" },
+      { source: "digest.example/team/runner@sha256:" + "a".repeat(64), expected: "digest.example" },
+      { source: "future-source", expected: "future-source" },
       // Present with no transfer on record (a replica pulled it at launch).
       { source: "", expected: language === "en" ? "Not recorded" : "未记录" },
       { source: "offline", expected: language === "en" ? "Local offline package" : "本地离线包" },

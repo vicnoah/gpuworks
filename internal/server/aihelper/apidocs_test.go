@@ -28,7 +28,19 @@ func referenceRouteDocs(t *testing.T) map[string]string {
 	out := map[string]string{}
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 1<<20), 1<<20)
+	generated := false
 	for scan.Scan() {
+		// The route action table (make api-docs writes it from the route
+		// table) names actions, not what a route answers.
+		switch {
+		case strings.HasPrefix(scan.Text(), "<!-- route-actions:begin"):
+			generated = true
+		case strings.HasPrefix(scan.Text(), "<!-- route-actions:end"):
+			generated = false
+		}
+		if generated {
+			continue
+		}
 		// A cell's literal pipe is written \|; read it as one before the
 		// row is split on the unescaped ones.
 		line := strings.ReplaceAll(scan.Text(), `\|`, "\x00")

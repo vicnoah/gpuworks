@@ -8,7 +8,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func TestNewRecoversOnlyServerOriginBenchmarkRuns(t *testing.T) {
+// Starting a member changes no benchmark run: a follower restarting must not
+// fail a run the leader is executing, and what an ended term left behind is
+// the next term's to handle (ADR 0124 decision 8).
+func TestNewLeavesBenchmarkRunsToTheLeaderTerm(t *testing.T) {
 	dir := t.TempDir()
 	cfg := Config{
 		Addr:          "127.0.0.1:0",
@@ -26,11 +29,15 @@ func TestNewRecoversOnlyServerOriginBenchmarkRuns(t *testing.T) {
 	// three lines down) rather than leak it ticking against a closed db for
 	// the rest of the test binary.
 	defer first.proxy.Close()
-	serverRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"})
+	serverRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "node-1", State: "running"})
+	pendingRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "pending"}, store.BenchmarkConflictStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "node-1", State: "running"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +53,16 @@ func TestNewRecoversOnlyServerOriginBenchmarkRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { second.proxy.Close(); _ = second.Store().Close() })
-	serverRun, _ = second.Store().GetBenchmarkRun(serverRun.ID)
-	agentRun, _ = second.Store().GetBenchmarkRun(agentRun.ID)
-	points, _ := second.Store().ListBenchmarkPoints(serverRun.ID)
-	if serverRun.State != "failed" || serverRun.Error != store.BenchmarkErrorServerRestarted || serverRun.Verdict == "" || len(points) != 1 {
-		t.Fatalf("server run=%+v points=%+v", serverRun, points)
+	for _, want := range []*store.BenchmarkRun{serverRun, pendingRun, agentRun} {
+		got, err := second.Store().GetBenchmarkRun(want.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != want.State || got.Error != "" || got.EndedAt != nil {
+			t.Fatalf("run %d (%s) after New: %q error %q ended %v, want it untouched", want.ID, want.LoadOrigin, got.State, got.Error, got.EndedAt)
+		}
 	}
-	if agentRun.State != "running" {
-		t.Fatalf("agent-origin run should remain reconcilable: %+v", agentRun)
+	if points, _ := second.Store().ListBenchmarkPoints(serverRun.ID); len(points) != 1 {
+		t.Fatalf("points %+v", points)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A multi-node deployment routes by its instances' generations, not by its
@@ -15,7 +16,7 @@ import (
 // one, a deployment with no complete generation is the same 503 with the same
 // message.
 func TestDistributedSelectionDoesNotReadTheNodeSet(t *testing.T) {
-	st, err := store.Open("file:proxy_distributed_node_set?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_distributed_node_set"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

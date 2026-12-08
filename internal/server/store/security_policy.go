@@ -1,6 +1,9 @@
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 // SecurityPolicy holds the platform-wide security switches an administrator
 // sets. Every field defaults to the restrictive choice, so a missing row is
@@ -17,6 +20,11 @@ type SecurityPolicy struct {
 	// unless an administrator says otherwise: how many keys exist is no
 	// longer what decides it.
 	InferenceOpenAccess bool `json:"inference_open_access"`
+	// ContainerHostAccess lets a deployment's own container options take host
+	// access: the docker args and protected host mounts of ADR 0129. Off by
+	// default, so they are refused unless an administrator allows them; a
+	// value written before the field existed reads as off.
+	ContainerHostAccess bool `json:"container_host_access"`
 }
 
 // SecurityPolicy returns restrictive defaults when the setting is absent,
@@ -51,11 +59,19 @@ func (s *Store) ReadSecurityPolicy() (SecurityPolicy, error) {
 		return policy, err
 	}
 	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &policy); err != nil {
-			// A corrupt value is the restrictive policy, not a storage
-			// failure: fall back to the zero policy, which is closed.
-			policy = SecurityPolicy{}
-		}
+		// A corrupt value is the restrictive policy, not a storage failure:
+		// it reads as the zero policy, which is closed.
+		policy, _ = decodeSecurityPolicy(raw)
+	}
+	return policy, nil
+}
+
+// decodeSecurityPolicy reads a security value: a JSON object of the
+// security switches. What it refuses reads as the zero policy.
+func decodeSecurityPolicy(raw string) (SecurityPolicy, error) {
+	var policy SecurityPolicy
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		return SecurityPolicy{}, errors.New("security must be a JSON object of the security switches")
 	}
 	return policy, nil
 }

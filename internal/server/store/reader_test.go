@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // TestStoreReaderFallsBackToWriterWhenUnset covers the fallback documented on
@@ -33,7 +34,7 @@ func TestStoreReaderFallsBackToWriterWhenUnset(t *testing.T) {
 // second pool for any of the in-memory DSN forms this package accepts, and
 // reader() must fall back to the single writer connection.
 func TestOpenSkipsTheReadPoolForAnInMemoryDatabase(t *testing.T) {
-	for _, dsn := range []string{"", ":memory:", "file:" + t.Name() + "?mode=memory&cache=shared"} {
+	for _, dsn := range []string{"", ":memory:", memdb.DSN(t, "")} {
 		s, err := Open(dsn, bus.New())
 		if err != nil {
 			t.Fatalf("open(%q): %v", dsn, err)

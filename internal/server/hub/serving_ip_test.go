@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // servingNetworks answers every node with one serving address.
@@ -34,7 +35,7 @@ func (c stateCapture) OnStateSync(_ context.Context, ds proto.DesiredState) { c.
 // listens is a network decision the hub asks its network service for, and the
 // engine port range is the controller's, read through SetEnginePorts.
 func TestInitialStateCarriesTheServingAddressAndEnginePorts(t *testing.T) {
-	st, err := store.Open("file:hub_serving_ip_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_serving_ip_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

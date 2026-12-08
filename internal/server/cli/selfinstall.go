@@ -347,6 +347,8 @@ func upgradeCommand(ctx context.Context, args []string, opt Options) error {
 
 func printUpgradeReport(io *selfinstall.IO, r selfinstall.UpgradeReport) {
 	switch {
+	case r.FinishedRestore != "":
+		io.Say("finished the interrupted restore of %s; nothing was upgraded, run upgrade again", r.FinishedRestore)
 	case r.AheadOfChannel:
 		io.Say("gpuworks %s is newer than %s, the release the channel offers; pass --force to install it anyway", r.From, r.To)
 	case r.UpToDate:

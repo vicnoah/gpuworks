@@ -44,6 +44,22 @@ func TestDatabaseProcessProtocolVersion(t *testing.T) {
 	}
 }
 
+// The database process exits with this status after its node stopped on a
+// failed local write; shipped processes exit with it whatever this server is.
+func TestDatabaseProcessLocalWriteExitStatus(t *testing.T) {
+	if cluster.HelperExitLocalWriteFailed != 75 {
+		t.Fatalf("HelperExitLocalWriteFailed = %d; database processes exit 75", cluster.HelperExitLocalWriteFailed)
+	}
+}
+
+// The commands and a single-node installation start the database process
+// the way the engine does, so they name the same override of its location.
+func TestDatabaseProcessLocationOverride(t *testing.T) {
+	if cluster.HelperBinaryEnv != "GPUWORKS_DQLITE_BIN" {
+		t.Fatalf("HelperBinaryEnv = %q; installed units and tests set GPUWORKS_DQLITE_BIN", cluster.HelperBinaryEnv)
+	}
+}
+
 // The commands and the database process read the identity files the engine
 // writes; the commands' tests build the same material.
 func TestClusterCommandsAndDatabaseProcessReadIdentity(t *testing.T) {

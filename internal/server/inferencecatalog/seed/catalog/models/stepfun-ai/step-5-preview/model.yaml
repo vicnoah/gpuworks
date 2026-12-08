@@ -1,0 +1,73 @@
+model_id: stepfun-ai/step-5-preview
+source: upstream
+display_title: Step-5-Preview
+parameter_count: 604B (27B active)
+architecture: moe
+context_length: 1048576
+release_date: '2026-10-15'
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md
+kv_bytes_per_token:
+  vllm: 96837
+model_config: {model_type: step5, num_hidden_layers: 92, hidden_size: 4096, num_attention_heads: 64, num_key_value_heads: 4, head_dim: 192, max_position_embeddings: 1048576, sliding_window: 512, layer_types: [sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention, sliding_attention, sliding_attention, sliding_attention, full_attention], vision_config: {image_size: 728, patch_size: 14}}
+specs:
+- name: nvfp4-vllm-nvidia-blackwell-tp4
+  display_name_zh_cn: B200 / B300 · NVFP4 · 4 卡
+  display_name_en: B200 / B300 · NVFP4 · 4 GPUs
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: stepfun-ai/Step-5-Preview-NVFP4
+        revision: bc246cc2848e17b37f377eda8fd825c5b3018d1f
+    - modelscope:
+        repo_id: stepfun-ai/Step-5-Preview-NVFP4
+        revision: 5fe77e0bdc9b24d8e08a3608ead6d695b4f1684d
+  weight_bytes: 394175692861
+  gpus:
+    vendor: nvidia
+    name: (^|[^A-Za-z0-9])(?:B200|B300)([^A-Za-z0-9]|$)
+  args:
+  # Upstream TP4. TEP4 with DeepGEMM MegaMoE was slower on 4x B300 at every
+  # measured load except 64 random-token streams, and its symmetric-memory fd
+  # exchange needs TMPDIR on a path the container shares with the host under
+  # runveil.
+  - --disable-custom-all-reduce
+  - --max-model-len
+  - '320000'
+  - --max-num-batched-tokens
+  - '16384'
+  - --max-num-seqs
+  - '64'
+  - --enable-prefix-caching
+  - --spec-method
+  - mtp
+  - --spec-tokens
+  - '3'
+  - --reasoning-parser
+  - step5
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - step5
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 4:
+              return reject("this recipe runs on exactly 4 GPUs of one node")
+          # Upstream NVFP4 command on 4x B300: 320K-token context. A B200
+          # keeps about 57 GiB of KV cache per card after 94 GiB of weights,
+          # still eight 320K-token requests.
+          return {"TP_SIZE": 4, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+input_modalities: [text, image]

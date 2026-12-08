@@ -48,7 +48,7 @@ func TestSleepableAscendSliceTakesItsDefaultShareAgainstTheLimit(t *testing.T) {
 			}
 
 			created := httptest.NewRecorder()
-			h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 			}

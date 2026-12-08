@@ -1,0 +1,33 @@
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] Invocation of sleep method failed
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] Traceback (most recent call last):
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/engine/core.py", line 1740, in _invoke_utility_method
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     result = get_result()
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]              ^^^^^^^^^^^^
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/engine/core.py", line 1695, in <lambda>
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     and method(*self._convert_msgspec_args(method, args))
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/engine/core.py", line 981, in sleep
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     model_executor.sleep(level)
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/executor/abstract.py", line 387, in sleep
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     self.collective_rpc("sleep", kwargs=dict(level=level))
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/executor/uniproc_executor.py", line 103, in collective_rpc
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     result = run_method(self.driver_worker, method, args, kwargs)
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm/vllm/v1/serial_utils.py", line 508, in run_method
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     return func(*args, **kwargs)
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]            ^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm-ascend/vllm_ascend/worker/worker.py", line 342, in sleep
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     allocator.sleep(offload_tags=("weights",) if level == 1 else tuple())
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]   File "/vllm-workspace/vllm-ascend/vllm_ascend/device_allocator/camem.py", line 221, in sleep
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]     cpu_backup_tensor = torch.empty(size_in_bytes, dtype=torch.uint8, device="cpu", pin_memory=True)
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] torch.OutOfMemoryError: allocate_host_memory_slowpath:../torch_npu/csrc/core/npu/CachingHostAllocator.cpp:252 NPU function error: aclrtMallocHostWithCfg, error code is 207001
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] [ERROR] 2026-12-01-16:17:26 (PID:107, Device:0, RankID:-1) ERR00100 PTA call acl api failed
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] [Error]: Failed to apply for memory.
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]         Check the remaining storage space in the hardware environment.
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] [PID: 107] 2026-12-01-16:17:26.990.001 Resource_Error_Insufficient_Host_Memory(EL0018): Failed to allocate 67108864 bytes host memory requested by the RUNTIME module.
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]         Possible Cause: Allocation failed due to insufficient host memory.
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750]         Solution: Ensure that the required memory is available. Take measures such as stopping unnecessary processes to free memory.
+(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] TraceBack (most recent call last):
+INFO:     127.0.0.1:59926 - "POST /sleep?level=1 HTTP/1.1" 500 Internal Server Error
+(APIServer pid=1) ERROR 12-01 16:17:27 [async_llm.py:906] vllm.v1.engine.exceptions.EngineDeadError: EngineCore encountered an issue. See stack trace (above) for the root cause.

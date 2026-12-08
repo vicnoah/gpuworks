@@ -78,7 +78,7 @@ func TestStorageReferencesUseReaderAndDistinctProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateInstances([]*Instance{{UUID: "reader", DeploymentID: dep.ID, NodeID: targetFile.NodeID, State: proto.InstStopped}},
+	if err := st.CreateInstances(context.Background(), []*Instance{{UUID: "reader", DeploymentID: dep.ID, NodeID: targetFile.NodeID, State: proto.InstStopped}},
 		[][]InstanceModelFile{{{ModelID: model.ID, ModelFileID: targetFile.ID, HostPath: targetFile.Path}}}); err != nil {
 		t.Fatal(err)
 	}

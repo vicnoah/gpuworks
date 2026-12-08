@@ -1,6 +1,6 @@
 // Console overlays in the frame: ui/src/App.tsx (extension routes before the
 // not-found page, top bar controls), ui/src/app/AppSidebar.tsx (menu entries)
-// and ui/src/pages/SettingsPage.tsx (tabs), each shown the way the server's
+// and ui/src/pages/SettingsPage.tsx (tabs and cards on built-in tabs), each shown the way the server's
 // GET /api/v1/console/manifest says: full, read-only, locked or hidden.
 //
 // The server is a fetch stub answering the frame's own reads and the manifest;
@@ -85,10 +85,11 @@ const frameRoutes: Record<string, Route> = {
   "/api/v1/notices": () => Response.json({ notices: [], unread: 0 }),
   "/api/v1/updates": () => Response.json({ code: "UPDATE_CHECK_FAILED", message: "channel unreachable" }, { status: 502 }),
 };
-function serve(manifest?: Route) {
+// role is what GET /api/v1/auth/me answers: "admin" or "user".
+function serve(manifest?: Route, role: "admin" | "user" = "admin") {
   unexpected = [];
   manifestReads = 0;
-  const routes: Record<string, Route> = { ...frameRoutes };
+  const routes: Record<string, Route> = { ...frameRoutes, "/api/v1/auth/me": () => Response.json({ id: 1, username: "viewer", role }) };
   if (manifest) routes["/api/v1/console/manifest"] = () => { manifestReads++; return manifest(); };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost/").pathname;
@@ -340,4 +341,75 @@ test("a console with extensions shows no page before the manifest answers", asyn
   answer(await limitedManifest({ access: "locked", link: "/audit", message: { code: "PLATFORM_LOCKED", message: "locked" } })());
   assert.ok(await screen.findByText(common.apiError.PLATFORM_LOCKED), "the page shows together with its notice, never before it");
   await waitFor(() => assert.ok(screen.getAllByRole("tab").length > 0));
+});
+
+// Cards an overlay puts on built-in tabs: on General, one behind audit.log and
+// one for administrators only; on Access, a second one behind audit.log.
+function AuditCard({ readOnly }: SlotProps) {
+  return <section aria-label="Audit clock">{readOnly ? "audit card: read-only" : "audit card: writable"}</section>;
+}
+function AuditAccessCard({ readOnly }: SlotProps) {
+  return <section aria-label="Audit access">{readOnly ? "audit access: read-only" : "audit access: writable"}</section>;
+}
+function AdminCard() {
+  return <section aria-label="Admin clock">admin card</section>;
+}
+const cardsExtension: ConsoleExtension = {
+  id: "clock",
+  settingsCards: [
+    { tab: "general", key: "audit-clock", component: AuditCard, feature: "audit.log" },
+    { tab: "general", key: "admin-clock", component: AdminCard, admin: true },
+    { tab: "access", key: "audit-access", component: AuditAccessCard, feature: "audit.log" },
+  ],
+};
+const { BRANDING_ANCHOR } = await import("../src/pages/settings/BrandingCard.tsx");
+
+test("a card's fragment opens the built-in tab it is on, after that tab's own cards, and brings it into view", async () => {
+  const scrolled: string[] = [];
+  const original = dom.window.HTMLElement.prototype.scrollIntoView;
+  dom.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.id); };
+  try {
+    registry.setConsoleExtensionsForTest([cardsExtension]);
+    serve(manifestWith("full"));
+    await mountApp("/settings#audit-clock");
+    const card = await screen.findByRole("region", { name: "Audit clock" });
+    assert.ok(screen.getByText("audit card: writable"));
+    assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.general);
+    await waitFor(() => assert.ok(scrolled.includes("audit-clock"), `scrolled to ${scrolled.join(", ") || "nothing"}`));
+    const wrapper = document.getElementById("audit-clock")!;
+    assert.ok(wrapper.contains(card), "the console wraps the card under its fragment");
+    const branding = await waitFor(() => { const el = document.getElementById(BRANDING_ANCHOR); assert.ok(el, "the tab's own branding card"); return el; });
+    assert.ok(branding.compareDocumentPosition(wrapper) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "after the tab's own cards");
+    const admin = screen.getByRole("region", { name: "Admin clock" });
+    assert.ok(wrapper.compareDocumentPosition(admin) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "cards keep their own order");
+    assert.deepEqual(screen.getAllByRole("tab").map((tab) => tab.textContent), builtInTabs, "a card adds no tab");
+  } finally {
+    dom.window.HTMLElement.prototype.scrollIntoView = original;
+  }
+});
+
+test("a read-only card gets readOnly; a locked or hidden one is left out, and its fragment opens the first tab", async () => {
+  registry.setConsoleExtensionsForTest([cardsExtension]);
+  serve(manifestWith("read_only"));
+  await mountApp("/settings#audit-access");
+  assert.ok(await screen.findByText("audit access: read-only"));
+  assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.access, "the card's fragment opens its tab");
+  for (const access of ["locked", "hidden"]) {
+    cleanup();
+    resetConsoleManifestForTest();
+    serve(manifestWith(access));
+    await mountApp("/settings#audit-access");
+    await screen.findByRole("region", { name: "Admin clock" });
+    assert.equal(screen.queryByRole("region", { name: "Audit access" }), null, `${access}: no room for the card`);
+    assert.equal(screen.queryByRole("region", { name: "Audit clock" }), null, `${access}: no room for the card`);
+    assert.equal(screen.getByRole("tab", { selected: true }).textContent, locale.settings.page.tabs.general, `${access}: the fragment is not an anchor, so the first tab opens, not Access`);
+  }
+});
+
+test("an admin-only card is not shown to a viewer who is not an administrator", async () => {
+  registry.setConsoleExtensionsForTest([cardsExtension]);
+  serve(manifestWith("full"), "user");
+  await mountApp("/settings");
+  assert.ok(await screen.findByRole("region", { name: "Audit clock" }));
+  assert.equal(screen.queryByRole("region", { name: "Admin clock" }), null);
 });

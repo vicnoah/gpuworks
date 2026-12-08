@@ -25,48 +25,13 @@ import json
 import re
 from urllib.parse import urlsplit
 from playwright.sync_api import expect
-from local_browser_fixture import ROOT
 from platform_token_read_revoke import check, collection
 from dialog_checks import assert_drawer_shell, in_viewport, regions_stacked
+from image_catalog_helpers import (
+    archive_method, button, cleanup, close_button, imported_series, observe, open_custom,
+    read_detail, select, strings,
+)
 from image_catalog_runner import run
-
-
-def button(scope, label):
-    # AntD icon names join the accessible name; match the exact visible action.
-    text = r"\s*".join(label) if re.fullmatch(r"[\u3400-\u9fff]{2}", label) else re.escape(label)
-    return scope.get_by_role("button").filter(has_text=re.compile("^" + text + "$"))
-
-
-def strings(locale):
-    return json.loads((ROOT / f"ui/src/i18n/locales/{locale}/images.json").read_text())
-
-
-def select(control, label):
-    control.click()
-    expect(control).to_have_attribute("aria-expanded", "true")
-    control.page.get_by_text(label, exact=True).click()
-    expect(control).to_have_attribute("aria-expanded", "false")
-
-
-def open_custom(page, text):
-    expect(page.get_by_role("heading", name=text["page"]["title"], exact=True)).to_be_visible()
-    page.get_by_role("tab", name=text["page"]["tab"]["custom"], exact=True).click()
-
-
-def read_detail(page, base, series_id):
-    response = page.request.get(f"{base}/api/v1/images/{series_id}")
-    check(response.status == 200, "image series detail must return 200")
-    body = response.json()
-    check(body["id"] == series_id and isinstance(body["versions"], list), "invalid series detail envelope")
-    return body
-
-
-def cleanup(page, base, series_id, report):
-    response = page.request.delete(f"{base}/api/v1/image-series/{series_id}")
-    check(response.status == 204, "owned series cleanup failed")
-    check(not any(s["id"] == series_id for s in collection(page.request.get(base + "/api/v1/images"))), "series leaked")
-    check(not any(v["series_id"] == series_id for v in collection(page.request.get(base + "/api/v1/images/versions"))), "version leaked")
-    report["evidence"].append({"layer": "cleanup", "series_id": series_id, "remaining_owned_series": 0, "remaining_owned_versions": 0})
 
 
 def exercise_register_full(page, server, text, form, report):
@@ -78,24 +43,25 @@ def exercise_register_full(page, server, text, form, report):
     button(page, text["page"]["addCustom"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["seriesName"], exact=True).fill(series_name)
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    archive_method(dialog, form)
+    dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(series_name)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    dialog.get_by_label(form["engineVersion"], exact=True).fill("9.9.9")
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    arch = dialog.get_by_label(form["hostArch"], exact=True)
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("9.9.9")
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    arch = dialog.get_by_role("combobox", name=form["hostArch"], exact=True)
     arch.focus()
     arch.press("ArrowDown")
     expect(arch).to_have_attribute("aria-expanded", "true")
-    page.get_by_text("amd64", exact=True).filter(visible=True).click()
+    page.get_by_role("option", name="amd64", exact=True).click()
     expect(arch).to_have_attribute("aria-expanded", "false")
     rolling = dialog.get_by_role("switch", name=form["rollingTag"], exact=True)
     expect(rolling).not_to_be_checked()
     rolling.click()
     expect(rolling).to_be_checked()
-    sources = dialog.get_by_label(form["registrySources"], exact=True)
+    sources = dialog.get_by_role("combobox", name=form["registrySources"], exact=True)
     sources.click()
     sources.fill(address)
     sources.press("Enter")
@@ -108,7 +74,7 @@ def exercise_register_full(page, server, text, form, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "full import failed")
     check(imported.value.request.post_data_json == expected, "full import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "full import must create one series")
     series = created[0]
     check(series["name"] == series_name and series["purpose"] == "inference" and series["enabled"] is True
@@ -133,7 +99,7 @@ def exercise_register_full(page, server, text, form, report):
     reopened = page.get_by_role("dialog", name=series_name, exact=True)
     expect(reopened.get_by_role("link", name=ref, exact=True)).to_be_visible()
     check(read_detail(page, server.base, series["id"]) == detail, "full reload differs")
-    reopened.locator(".ant-drawer-close").click()
+    close_button(reopened).click()
     expect(reopened).to_be_hidden()
     report["register_full_create"] = True
     return series["id"]
@@ -146,13 +112,14 @@ def exercise_register_minimum(page, server, text, form, report):
     button(page, text["page"]["addCustom"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    archive_method(dialog, form)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    expect(dialog.get_by_label(form["seriesName"], exact=True)).to_have_value("")
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value("")
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value("")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("")
     rolling = dialog.get_by_role("switch")
     expect(rolling).to_have_count(1)
     expect(rolling).not_to_be_checked()
@@ -164,7 +131,7 @@ def exercise_register_minimum(page, server, text, form, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "minimum import failed")
     check(imported.value.request.post_data_json == expected, "minimum import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "minimum import must create one series")
     series = created[0]
     check(series["name"] == derived and series["purpose"] == "inference" and series["enabled"] is True
@@ -190,16 +157,6 @@ def exercise_register_minimum(page, server, text, form, report):
     check(read_detail(page, server.base, series["id"]) == detail, "minimum reload differs")
     report["register_minimum_create"] = True
     return series["id"]
-
-
-def observe(page):
-    errors, failures, mutations = [], [], []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-    page.on("response", lambda r: failures.append({"path": urlsplit(r.url).path, "status": r.status}) if r.status >= 400 else None)
-    page.on("request", lambda r: mutations.append({"method": r.method, "path": urlsplit(r.url).path})
-        if r.method in {"POST", "PATCH", "PUT", "DELETE"} and urlsplit(r.url).path.startswith(("/api/v1/images", "/api/v1/image-series")) else None)
-    return errors, failures, mutations
 
 
 # Contract: gpuworks/image-catalog/tagged-registration
@@ -246,12 +203,13 @@ def test_image_registration(page, server, artifacts, report, locale):
     check(len(engines_held) == 1, "the engine catalogue was not requested when the drawer opened")
     early = page.get_by_role("dialog")
     expect(early).to_be_visible()
+    archive_method(early, form)
     before_early = list(mutations)
     button(early, form["addImage"]).click()
     page.wait_for_timeout(600)
     check(list(mutations) == before_early,
           "a submit during engine loading sent an incomplete image record")
-    expect(early.get_by_text(form["engineRequired"], exact=True)).to_be_visible(timeout=8000)
+    expect(early.get_by_role("alert").filter(has_text=form["engineRequired"])).to_be_visible(timeout=8000)
     engines_held[0].continue_()
     engines_held.clear()
     page.unroute("**/api/v1/images/engines", hold_engines)
@@ -259,7 +217,7 @@ def test_image_registration(page, server, artifacts, report, locale):
     # Once the catalogue arrives the field becomes selectable again; the error text stays until the
     # next validation, which is the form library's behaviour and is not asserted here. What matters is
     # that the control is usable, which the rest of this case depends on anyway.
-    engine_select = early.get_by_label(form["engine"], exact=True)
+    engine_select = early.get_by_role("combobox", name=form["engine"], exact=True)
     expect(engine_select).to_be_visible(timeout=12000)
     # The blocked submit left its own required-field error behind, which shifts the drawer contents.
     # The drawer is closed and reopened once so the rest of this case starts from a clean form rather
@@ -273,29 +231,28 @@ def test_image_registration(page, server, artifacts, report, locale):
     create.click()
     early = page.get_by_role("dialog")
     expect(early).to_be_visible()
-    expect(early.get_by_text(form["engineRequired"], exact=True)).to_have_count(0, timeout=8000)
+    archive_method(early, form)
+    expect(early.get_by_role("alert").filter(has_text=form["engineRequired"])).to_have_count(0, timeout=8000)
     engines = collection(page.request.get(server.base + "/api/v1/images/engines"))
     engine = next(item for item in engines if item["name"] == "vllm")
     dialog = early
     expect(dialog).to_be_in_viewport(ratio=1)
     report["last_step"] = "register-engine-column"
-    engine_field = dialog.get_by_label(form["engine"], exact=True)
-    column = engine_field.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-col-sm-12 ')][1]")
-    expect(column).to_have_count(1, timeout=12000)
-    expect(column).to_have_class(re.compile(r"\bant-col-sm-12\b"), timeout=12000)
+    engine_field = dialog.get_by_role("combobox", name=form["engine"], exact=True)
+    engine_box = engine_field.bounding_box()
+    version_box = dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).bounding_box()
+    check(engine_box["x"] + engine_box["width"] <= version_box["x"]
+          and abs(engine_box["y"] - version_box["y"]) < engine_box["height"],
+          "the engine and its version must share the two-column row")
     report["register_engine_column"] = True
     report["last_step"] = "register-drawer-width"
-    wrapper = dialog.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-drawer-content-wrapper ')][1]")
-    expect(wrapper).to_have_count(1, timeout=12000)
-    expect(wrapper).to_have_css("width", "640px", timeout=12000)
+    expect(dialog).to_have_css("width", "720px", timeout=12000)
     report["register_drawer_width"] = True
     report["last_step"] = "register-drawer-gap"
-    # The drawer's form column stopped being an antd Space: ImageImportDrawer.tsx:91 lays it out
-    # as a plain flex column with the same 20px gap, so the gap is read from the element itself.
-    space = dialog.locator(".ant-drawer-body > div").first
-    expect(space).to_have_count(1, timeout=12000)
-    expect(space).to_have_css("row-gap", "20px", timeout=12000)
-    expect(space).to_have_css("flex-direction", "column", timeout=12000)
+    content = dialog.locator(".detail-body > div").first
+    expect(content).to_have_count(1, timeout=12000)
+    expect(content).to_have_css("row-gap", "20px", timeout=12000)
+    expect(content).to_have_css("display", "grid", timeout=12000)
     report["register_drawer_gap"] = True
     # 12.2: at 1440x900 the drawer's own title, its content and the control that commits it are
     # required to sit inside the drawer and inside the viewport without overlapping each other. The
@@ -308,12 +265,11 @@ def test_image_registration(page, server, artifacts, report, locale):
             return {top: box.top, left: box.left, right: box.right, bottom: box.bottom,
                     width: box.width, height: box.height};
         };
-        const wrapper = element.closest('.ant-drawer-content-wrapper');
-        return {header: rect(element.querySelector('.ant-drawer-header')),
-                body: rect(element.querySelector('.ant-drawer-body')),
+        return {header: rect(element.querySelector('[data-slot=dialog-header]')),
+                body: rect(element.querySelector('.detail-body')),
                 submit: rect([...element.querySelectorAll('button')]
                              .find(node => node.textContent.trim() === form['addImage'])),
-                box: rect(wrapper)};
+                box: rect(element)};
     }""".replace("form['addImage']", json.dumps(form["addImage"])))
     viewport = page.viewport_size
     check(all(drawer_box.get(k) for k in ("header", "body", "submit", "box")),
@@ -326,7 +282,7 @@ def test_image_registration(page, server, artifacts, report, locale):
     button(dialog, form["addImage"]).scroll_into_view_if_needed()
     page.wait_for_timeout(300)
     reachable = dialog.evaluate("""() => {
-        const node = [...document.querySelectorAll('.ant-drawer-body button')]
+        const node = [...document.querySelectorAll('.detail-body button')]
             .find(n => n.textContent.trim() === MARK);
         if (!node) return null;
         const box = node.getBoundingClientRect();
@@ -343,19 +299,20 @@ def test_image_registration(page, server, artifacts, report, locale):
 
     check(disjoint(drawer_box["header"], drawer_box["submit"]),
           f"the submit control overlaps the drawer header: {drawer_box}")
-    check(disjoint(drawer_box["body"], drawer_box["submit"]),
-          f"the submit control overlaps the drawer body region: {drawer_box}")
+    check(drawer_box["body"]["left"] <= drawer_box["submit"]["left"]
+          and drawer_box["submit"]["right"] <= drawer_box["body"]["right"],
+          f"the submit control overflows the scrollable body: {drawer_box}")
     report["register_drawer_viewport"] = {k: {kk: round(vv, 1) for kk, vv in drawer_box[k].items()}
                                           for k in ("header", "body", "submit", "box")}
     report["evidence"].append(assert_drawer_shell(
         page, dialog, form["title"]["custom"],
-        dialog.get_by_text(form["url"]["title"], exact=True),
+        dialog.get_by_role("textbox", name=form["url"]["label"], exact=True),
         dialog.get_by_text(form["community"]["title"], exact=True)))
-    dialog.locator(".ant-drawer-close").focus()
+    close_button(dialog).focus()
     from image_register_inventory import exercise_register_inventory
     report["register_inventory"] = exercise_register_inventory(page, dialog, form, mutations)
     expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value("")
-    reference = dialog.get_by_label(form["imageRef"], exact=True)
+    reference = dialog.get_by_role("textbox", name=form["imageRef"], exact=True)
     submit = button(dialog, form["addImage"])
     report["last_step"] = "register-enter-reference"
     reference.press("Enter")
@@ -375,16 +332,15 @@ def test_image_registration(page, server, artifacts, report, locale):
     hidden_focus_stops = 0
     for _ in range(18):
         page.keyboard.press("Tab")
-        focus = dialog.evaluate("""el => ({inside: el.contains(document.activeElement),
-            tag: document.activeElement.tagName, role: document.activeElement.getAttribute('role'),
-            hidden: document.activeElement.getAttribute('aria-hidden'),
-            label: document.activeElement.getAttribute('aria-label')})""")
+        focus = dialog.evaluate("""dialog => {
+            const active = document.activeElement;
+            return {inside: dialog.contains(active),
+                    guard: active.hasAttribute('data-base-ui-focus-guard')
+                        && (active.previousElementSibling === dialog || active.nextElementSibling === dialog)};
+        }""")
         report["last_tab_focus"] = focus
-        # rc-drawer uses aria-hidden DIV sentinels outside role=dialog to wrap Tab.
-        # They are not background controls; the next Tab must return to the dialog.
         hidden_focus_stops = 0 if focus["inside"] else hidden_focus_stops + 1
-        check(focus["inside"] or (focus["hidden"] == "true" and focus["tag"] == "DIV"
-              and focus["role"] is None and hidden_focus_stops <= 1), "Tab reached background content")
+        check(focus["inside"] or (focus["guard"] and hidden_focus_stops <= 1), "Tab reached background content")
         if submit.evaluate("el => el === document.activeElement"):
             expect(submit).to_be_in_viewport(ratio=1)
             submit_reached = True
@@ -404,12 +360,14 @@ def test_image_registration(page, server, artifacts, report, locale):
     check(not mutations, "cancel must not send a mutation")
     create.click()
     expect(dialog).to_be_visible()
+    archive_method(dialog, form)
     from image_selection import exercise_required_fields
     exercise_required_fields(page, dialog, form, mutations, report, server.base, "register")
-    dialog.locator(".ant-drawer-close").click()
+    close_button(dialog).click()
     expect(dialog).not_to_be_visible()
     check(not mutations, "required-field rejection sent an image import")
     create.click()
+    archive_method(dialog, form)
     expect(reference).to_have_value("")
     for value, message in [("", form["imageRefRequired"]), ("   ", form["tagRequired"]),
                            (f"registry.example/{name}/runner", form["tagRequired"])]:
@@ -419,12 +377,12 @@ def test_image_registration(page, server, artifacts, report, locale):
         check(not mutations, "invalid reference sent an import")
     reference.fill("  " + ref + "  ")
     dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(name)
-    select(dialog.get_by_label(form["engine"], exact=True), engine["label"])
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), engine["label"])
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
     submit.click()
     expect(dialog.get_by_text(form["frameworkVersionRequired"], exact=True)).to_be_visible()
     check(not mutations, "missing framework version sent an import")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
     dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("0.10.2")
     expect(dialog.get_by_role("switch", name=form["rollingTag"], exact=True)).not_to_be_checked()
     expect(dialog.get_by_role("combobox", name=form["hostArch"], exact=True)).to_have_attribute("aria-expanded", "false")
@@ -447,8 +405,9 @@ def test_image_registration(page, server, artifacts, report, locale):
     page.route(import_route, hold_import)
     submit.click()
     report["last_step"] = "register-import-inflight"
-    expect(submit).to_have_class(re.compile(r"\bant-btn-loading\b"))
-    submit.click()
+    expect(submit).to_have_attribute("aria-busy", "true")
+    expect(submit).to_be_disabled()
+    submit.evaluate("button => button.click()")
     check(len(held) == 1, "duplicate image import while the first request is held")
     check(held[0].request.post_data_json == expected, "held import body differs")
     check(urlsplit(held[0].request.url).query == "", "unexpected import query")
@@ -457,23 +416,23 @@ def test_image_registration(page, server, artifacts, report, locale):
     page.unroute(import_route, hold_import)
     check(refused.value.status == 502, "forced image import failure did not surface")
     expect(dialog).to_be_visible()
-    expect(page.locator(".ant-message").get_by_text(reason, exact=True)).to_be_visible()
+    expect(page.get_by_role("alert").filter(has_text=reason)).to_be_visible()
     expect(reference).to_have_value("  " + ref + "  ")
     expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value(name)
-    expect(dialog.get_by_label(form["frameworkVersion"], exact=True)).to_have_value("12.8")
+    expect(dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)).to_have_value("12.8")
     expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("0.10.2")
     check(collection(page.request.get(server.base + "/api/v1/images?source=custom")) == [], "refused import persisted a series")
     check(any("502" in text for text in errors), "502 console line absent: " + str(errors))
     check(failures == [{"path": import_path, "status": 502}], "unexpected HTTP failure before the refused import")
     errors[:] = [text for text in errors if "502" not in text]
     failures[:] = [item for item in failures if item.get("status") != 502]
-    expect(submit).not_to_have_class(re.compile(r"\bant-btn-loading\b"))
+    expect(submit).to_have_attribute("aria-busy", "false")
     with page.expect_response(lambda r: urlsplit(r.url).path == import_path and r.request.method == "POST") as imported:
         submit.click()
     response = imported.value
     check(urlsplit(response.url).query == "", "import query must be empty")
     check(response.request.post_data_json == expected, "import wire body differs")
-    series = collection(response)
+    series = imported_series(response)
     check(len(series) == 1, "import must return one series")
     series_id = series[0]["id"]
     check(mutations == [{"method": "POST", "path": import_path}, {"method": "POST", "path": import_path}], "unexpected mutations")
@@ -497,7 +456,6 @@ def test_image_registration(page, server, artifacts, report, locale):
     page.reload()
     open_custom(page, text)
     button(page, name).click()
-    # DetailDrawer names the dialog from the series plus its engine and framework.
     details = page.get_by_role("dialog", name=name, exact=True)
     expect(details).to_be_in_viewport(ratio=1)
     expect(details.get_by_role("link", name=ref, exact=True)).to_be_visible()
@@ -531,7 +489,7 @@ def test_delete_sibling_version(page, server, artifacts, report, locale):
     payload = {"series": [{"name": name, "engine": "vllm", "framework": "cuda", "source": "custom", "versions": [
         {"image_ref": ref, "engine_version": f"0.10.{i}", "framework_version": "12.8", "arch": "multi", "source": "custom"}
         for i, ref in enumerate(refs)]}]}
-    seeded = collection(page.request.post(server.base + "/api/v1/images/import", data=payload))
+    seeded = imported_series(page.request.post(server.base + "/api/v1/images/import", data=payload))
     check(len(seeded) == 1, "fixture must create exactly one series")
     series_id = seeded[0]["id"]
     before = read_detail(page, server.base, series_id)
@@ -543,10 +501,7 @@ def test_delete_sibling_version(page, server, artifacts, report, locale):
     open_custom(page, text)
     trigger = button(page, name)
     trigger.click()
-    # The drawer renders as the role=dialog element, and on this page it is the only one; the
-    # accessible-name lookup resolved to an outer element that does not contain the version
-    # table, which is why the link lookup that followed found a hidden match.
-    dialog = page.locator('[role=dialog].ant-drawer-content').filter(visible=True)
+    dialog = page.get_by_role("dialog", name=name, exact=True)
     expect(dialog).to_have_count(1)
     expect(dialog.get_by_text(f"{name}", exact=False).first).to_be_visible()
     # The version link is present and has a non-zero box, but sits inside the drawer's scrolling
@@ -559,7 +514,7 @@ def test_delete_sibling_version(page, server, artifacts, report, locale):
     expect(remove).to_be_in_viewport(ratio=1)
     report["active_evidence_layer"] = "ui"
     remove.click()
-    confirm = page.get_by_role("tooltip")
+    confirm = page.locator('[data-slot="popover-content"]')
     expect(confirm.get_by_text(text["versionTable"]["deleteTitle"].replace("{{ref}}", refs[0]), exact=True)).to_be_visible()
     expect(confirm.get_by_text(text["versionTable"]["deleteDescription"], exact=True)).to_be_visible()
     button(confirm, text["common"]["cancel"]).click()

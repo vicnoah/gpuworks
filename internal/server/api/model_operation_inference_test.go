@@ -41,32 +41,18 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			tasks := modelmetadata.InferTasks(modelmetadata.Documents{Config: fixture.Config, README: fixture.README})
+			report := modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}, ConfigRaw: fixture.Config, README: fixture.README, Tasks: tasks.Tasks}
 			h := apiHandlers{d: Deps{Store: st, CallNode: func(_ context.Context, uuid, method string, params any) (json.RawMessage, error) {
 				if uuid != node.UUID {
 					t.Fatalf("node = %q", uuid)
 				}
-				switch method {
-				case proto.RPCRegisterPath:
-					tasks := modelmetadata.InferTasks(modelmetadata.Documents{Config: fixture.Config, README: fixture.README})
-					return json.Marshal(registerPathResponse{Path: "/models/artifact", SizeBytes: 123, Metadata: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}, ConfigRaw: fixture.Config, README: fixture.README, Tasks: tasks.Tasks}})
-				case proto.RPCFSReadFile:
-					path := params.(map[string]any)["path"].(string)
-					var content string
-					switch filepath.Base(path) {
-					case "config.json":
-						content = fixture.Config
-					case "README.md":
-						content = fixture.README
-					default:
-						t.Fatalf("unexpected file %s", path)
-					}
-					return json.Marshal(localFileResponse{Path: path, Content: content, SizeBytes: int64(len(content))})
-				default:
-					t.Fatalf("unexpected RPC %s", method)
-					return nil, nil
+				if method != proto.RPCModelInspectDir || params.(map[string]any)["path"] != "/models/artifact" {
+					t.Fatalf("unexpected RPC %s %v", method, params)
 				}
+				return inspectionAnswer(t, "/models/artifact", 123, report), nil
 			}}}
-			preview, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact")
+			preview, _, err := h.buildLocalModelPreview(context.Background(), node.UUID, "/models/artifact", admitStrict)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,11 +75,8 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 			}
 			assertOperation("local registration", registered.Operations)
 			item := dto.StorageImportItem{RelPath: "artifact", Source: "huggingface", SourceID: fixture.Name, SizeBytes: 123}
-			dir, err := h.modelDirFromMetadata(context.Background(), node.UUID, "/models/artifact", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			imported, err := h.modelFromParsedDir(dir, item)
+			dir := modelDirFromReport(report)
+			imported, err := h.modelFromParsedDir(dir, item, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +89,7 @@ func TestDirectoryModelOperationInference(t *testing.T) {
 			if err := st.DB().Model(imported).Update("operations", edited).Error; err != nil {
 				t.Fatal(err)
 			}
-			imported, err = h.modelFromParsedDir(dir, item)
+			imported, err = h.modelFromParsedDir(dir, item, false)
 			if err != nil || imported.Operations != edited {
 				t.Fatalf("reimport overwrote contract: model=%+v err=%v", imported, err)
 			}

@@ -40,7 +40,7 @@ def run(cases, entry_path, extra_sources=(), *, runtime_description=None):
     check(manifest["test_function"] == cases[args.case].__name__, "case binding differs")
     sources = [Path(__file__), Path(entry_path), manifest_path,
         *[ROOT / "test/e2e" / name for name in ("image_runtime_fixture.py", "local_browser_fixture.py",
-          "image_catalog_runner.py", "image_catalog.py", "platform_token_read_revoke.py")],
+          "image_catalog_runner.py", "image_catalog_helpers.py", "platform_token_read_revoke.py")],
         *[ROOT / path for path in extra_sources]]
     report = {"contract": manifest["contract_id"], "case": manifest["name"], "run_id": run_id,
         "status": "NOT_RUN", "source_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, usePolling, type ServerUpgradeStarted } from "../../api";
+import { timeoutSignal } from "../../abortSignals";
 import { useSessionUser } from "../../components/sessionUser";
 import { lastSessionChange, subscribeSessionChanges } from "../../session";
 
@@ -61,8 +62,8 @@ export function useConsoleUpgrade(onResult: (release: string, recovered: boolean
       if (signal.aborted) return;
       setCheckingResult(true);
       let running: string | undefined;
-      const bounded = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
       try {
+        const bounded = timeoutSignal(signal, 8000);
         const res = await fetch("/healthz", { cache: "no-store", signal: bounded });
         if (res.ok) running = (await res.json()).version;
         if (signal.aborted) return;

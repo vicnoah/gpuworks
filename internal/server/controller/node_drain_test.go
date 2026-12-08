@@ -193,7 +193,7 @@ func TestNamedRankWaitsOnACordonedNode(t *testing.T) {
 	c := New(st, hub, nil)
 	deployment := &unitDeployment{dep: dep, nodes: map[string]*store.Node{nodes[0].UUID: nodes[0], nodes[1].UUID: cordoned}}
 	unit := planning.Unit{Ranks: []planning.UnitRank{{Nodes: []string{nodes[0].UUID}}, {Nodes: []string{nodes[1].UUID}}}}
-	if picked, ok := c.unitNodes(context.Background(), dep, deployment, model, unit); ok {
+	if picked, ok := c.unitNodes(context.Background(), dep, deployment, model, unit, nil); ok {
 		t.Fatalf("a rank was placed on cordoned %s: %v", nodes[1].UUID, picked)
 	}
 	event, found, err := st.LatestScheduleEvent(dep.ID)

@@ -23,7 +23,7 @@ func TestExplicitProviderRevisionFailureReachesEvaluateAndCreate(t *testing.T) {
 		t.Fatalf("evaluate silently changed the revision: status=%d ok=%s errors=%s", status, raw["ok"], raw["errors"])
 	}
 	rec := httptest.NewRecorder()
-	f.h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	f.h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	rows, err := f.h.d.Store.ListDeployments()
 	if rec.Code != http.StatusBadRequest || err != nil || len(rows) != 0 {
 		t.Fatalf("create accepted a different revision: status=%d body=%s deployments=%+v err=%v", rec.Code, rec.Body.String(), rows, err)

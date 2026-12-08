@@ -1,4 +1,10 @@
-import { Alert, Button, Card, Descriptions, Input, Space, Tag, Typography } from "antd";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { DetailList, DetailListItem, DetailListLabel, DetailListValue } from "../../components/ui/detail-list";
+import { Field, FieldLabel } from "../../components/ui/field";
+import { Input } from "../../components/ui/input";
+import { Notice } from "../../ui-kit/Notice";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type ImageArchivePreview, type ImageCatalogEntry } from "../../api";
@@ -7,7 +13,48 @@ import { OutboundHostAccess, useOutboundHostAccess } from "../../components/Outb
 import ArchiveURLResolveAlert from "./ArchiveURLResolveAlert";
 import { bytes } from "./ImagePageHelpers";
 
-const { Text } = Typography;
+export function ArchiveAddressField({ id, name, url, onChange, onResolve, loading, disabled = false, variant = "secondary" }: {
+  id: string; name: string; url: string; onChange: (value: string) => void;
+  onResolve: () => void; loading: boolean; disabled?: boolean; variant?: "primary" | "secondary";
+}) {
+  const { t } = useTranslation("images");
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{t("import.url.label")}</FieldLabel>
+      <div className="flex items-center gap-2">
+        <Input id={id} name={name} value={url} disabled={disabled}
+          placeholder="https://containerimages.example/runner.tar"
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!loading) onResolve();
+          }} />
+        <Button type="button" variant={variant} disabled={disabled} loading={loading} onClick={onResolve}>{t("import.url.resolve")}</Button>
+      </div>
+    </Field>
+  );
+}
+
+export function ArchivePreviewDetails({ preview, expectedRef }: { preview: ImageArchivePreview; expectedRef?: string }) {
+  const { t } = useTranslation("images");
+  return (
+    <DetailList>
+      <DetailListItem>
+        <DetailListLabel>{t("import.url.size")}</DetailListLabel>
+        <DetailListValue>{bytes(preview.size_bytes)}</DetailListValue>
+      </DetailListItem>
+      <DetailListItem>
+        <DetailListLabel>{t("import.url.tags")}</DetailListLabel>
+        <DetailListValue className="flex flex-wrap justify-end gap-1">
+          {preview.repo_tags?.length ? preview.repo_tags.map((tag) => (
+            <Badge key={tag} size="sm" status={tag === expectedRef ? "success" : "info"} title={tag} className="h-auto min-h-badge-sm whitespace-normal break-all">{tag}</Badge>
+          )) : t("import.url.tagsUnknown")}
+        </DetailListValue>
+      </DetailListItem>
+    </DetailList>
+  );
+}
 
 type Props = {
   showTitle?: boolean;
@@ -82,61 +129,27 @@ export default function ImageArchiveURLImport({ versions, onMatched, onPrefill, 
   const tags = preview?.repo_tags || [];
   const match = preview ? matchedVersion(tags) : null;
   return (
-    <Card size="small" title={showTitle ? t("import.url.title") : undefined}>
-      <Space direction="vertical" size={10} style={{ width: "100%" }}>
-        <Text type="secondary">{t("import.url.description")}</Text>
-        <Space.Compact style={{ width: "100%" }}>
-          <Input
-            id="image-archive-url"
-            name="image_archive_url"
-            value={url}
-            aria-label={t("import.url.label")}
-            placeholder="https://containerimages.example/runner.tar"
-            onChange={(event) => {
-              pending.current?.abort();
-              setUrl(event.target.value);
-              setLoading(false);
-              setBusy?.(false);
-              setPreview(null);
-              setError(null);
-              onInvalidate?.();
-            }}
-            onPressEnter={() => void resolve()}
-          />
-          <Button type="primary" loading={loading} onClick={() => void resolve()}>
-            {t("import.url.resolve")}
-          </Button>
-        </Space.Compact>
+    <Card>
+      {showTitle && <CardHeader><CardTitle>{t("import.url.title")}</CardTitle></CardHeader>}
+      <CardContent className="space-y-3">
+        <p className="text-body text-fg-muted">{t("import.url.description")}</p>
+        <ArchiveAddressField id="image-archive-url" name="image_archive_url" url={url} loading={loading} variant="primary"
+          onResolve={() => void resolve()} onChange={(value) => {
+            pending.current?.abort();
+            setUrl(value);
+            setLoading(false);
+            setBusy?.(false);
+            setPreview(null);
+            setError(null);
+            onInvalidate?.();
+          }} />
         <OutboundHostAccess access={access} />
-        {error ? <ArchiveURLResolveAlert error={error} fallback={t("import.url.failed")} /> : null}
-        {preview ? (
-          <Descriptions size="small" column={1} bordered>
-            <Descriptions.Item label={t("import.url.size")}>{bytes(preview.size_bytes)}</Descriptions.Item>
-            <Descriptions.Item label={t("import.url.tags")}>
-              {tags.length ? (
-                <Space wrap>
-                  {tags.map((tag) => (
-                    <Tag key={tag} color="blue">
-                      {tag}
-                    </Tag>
-                  ))}
-                </Space>
-              ) : (
-                <Text type="secondary">{t("import.url.tagsUnknown")}</Text>
-              )}
-            </Descriptions.Item>
-          </Descriptions>
-        ) : null}
-        {preview && !preview.previewable ? (
-          <Alert type="info" showIcon message={t("import.url.notPreviewable")} />
-        ) : null}
-        {match ? (
-          <Alert type="success" showIcon message={t("import.url.matched", { ref: match.image_ref })} />
-        ) : null}
-        {preview && !match && tags.length ? (
-          <Alert type="info" showIcon message={t("import.url.prefilled", { ref: tags[0] })} />
-        ) : null}
-      </Space>
+        {error && <ArchiveURLResolveAlert error={error} fallback={t("import.url.failed")} />}
+        {preview && <ArchivePreviewDetails preview={preview} />}
+        {preview && !preview.previewable && <Notice title={t("import.url.notPreviewable")} />}
+        {match && <Notice role="status" title={t("import.url.matched", { ref: match.image_ref })} />}
+        {preview && !match && tags.length > 0 && <Notice title={t("import.url.prefilled", { ref: tags[0] })} />}
+      </CardContent>
     </Card>
   );
 }

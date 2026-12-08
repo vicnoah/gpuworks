@@ -57,10 +57,16 @@
     "total_tps": { "label": "总 Token 吞吐" }
   },
   "statuses": {
+    "queued": { "label": "排队中" },
     "pending": { "label": "等待中" },
     "running": { "label": "运行中" },
     "done": { "label": "已完成" },
     "failed": { "label": "失败" },
     "canceled": { "label": "已取消" }
+  },
+  "conflict_kinds": {
+    "load_origin": { "label": "发压位置相同", "description": "两个运行从同一处发压，会互相干扰对方的时延测量。" },
+    "deployment": { "label": "部署相同", "description": "两个运行测量同一个部署，会共用同一个引擎。" },
+    "target_node": { "label": "目标节点相同", "description": "两个运行测量的部署在同一节点上，会共用它的 GPU 与主机资源。" }
   }
 }

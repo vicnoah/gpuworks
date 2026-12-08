@@ -22,6 +22,8 @@ import PartitionCapability from "../components/PartitionCapability";
 import { stateLabel } from "./state";
 import { cardHasDetail, physicalCardKey } from "../nodes/cardIdentity";
 import GPUHealthTag, { gpuHealthStatus, gpuOwned } from "../components/GPUHealth";
+import GPUClockState from "../components/GPUClockState";
+import { HelpTip } from "../ui-kit/HelpTip";
 import { CardSchedulingTag } from "./nodes/CardScheduling";
 import ResourceTable, { storedPageSize, type ResourceColumn, type ServerSort } from "../components/resourceTable/ResourceTable";
 import DGPUQuotaModal from "./DGPUQuotaModal";
@@ -223,6 +225,10 @@ function PhysicalGPUView({ page, loading, error, pagination, query, onQuery, fil
       render: (_, gpu) => gpu.load.memory_used_bytes == null ? "-" : `${fmtGiB(gpu.load.memory_used_bytes)} / ${formatGPUCapacity(gpu, fmtGiB)}`,
     },
     { key: "temperature", title: t("metric.temperature"), width: 90, align: "right", serverSort: true, render: (_, gpu) => gpu.load.temperature_c == null ? "-" : `${gpu.load.temperature_c.toFixed(0)} °C` },
+    {
+      key: "clock", label: t("metric.smClock"), title: <span className="inline-flex items-center gap-1">{t("metric.smClock")}<HelpTip content={t("metric.smClockHelp")} /></span>,
+      width: 190, align: "right", render: (_, gpu) => <GPUClockState clocks={gpu.load.clocks} />,
+    },
     {
       key: "power", title: t("column.powerLimit"), width: 125, align: "right", serverSort: true,
       render: (_, gpu) => gpu.load.power_watts == null ? "-" : `${gpu.load.power_watts.toFixed(0)} / ${gpu.power_limit_watts?.toFixed(0) ?? "-"} W`,

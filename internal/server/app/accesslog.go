@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
@@ -37,6 +38,13 @@ func accessLogHandler(log *slog.Logger, next http.Handler) http.Handler {
 // accessLogHandlerFor is accessLogHandler for a server whose data directory
 // is dataDir: an error answering a full disk names it (api.writeErr).
 func accessLogHandlerFor(log *slog.Logger, dataDir string, next http.Handler) http.Handler {
+	return serverAccessLog(log, dataDir, nil, next)
+}
+
+// serverAccessLog is accessLogHandlerFor that names the client of a
+// management write as proxies say (auth.ProxyTrust.ClientAddr, the address
+// the login throttle uses), so the write can be traced to who sent it.
+func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		requestID := "r" + strconv.FormatUint(middleware.NextRequestID(), 10)
@@ -60,6 +68,9 @@ func accessLogHandlerFor(log *slog.Logger, dataDir string, next http.Handler) ht
 			if params != "" {
 				attrs = append(attrs, "params", params)
 			}
+			if rw.signIn || isManagementWrite(r) {
+				attrs = appendClientAttrs(attrs, r, proxies, rw.credential)
+			}
 			if rw.evaluationOK != nil {
 				attrs = append(attrs, "business_ok", *rw.evaluationOK, "evaluation_skipped", rw.evaluationSkipped)
 			}
@@ -74,6 +85,33 @@ func accessLogHandlerFor(log *slog.Logger, dataDir string, next http.Handler) ht
 		}()
 		next.ServeHTTP(rw, r)
 	})
+}
+
+// isManagementWrite is a request that changes something through the
+// management API: a method other than GET, HEAD or OPTIONS under /api/. The
+// gateway's /v1 requests are not: they carry their API key's records.
+func isManagementWrite(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+// appendClientAttrs adds who sent r: client_addr, the client as proxies say;
+// peer_addr, the socket peer, when it is not the client (the request came
+// through a trusted proxy); and credential, the session or platform token
+// the request used or a sign-in opened (api.noteCredential), when one did.
+func appendClientAttrs(attrs []any, r *http.Request, proxies *auth.ProxyTrust, credential string) []any {
+	client := proxies.ClientAddr(r)
+	attrs = append(attrs, "client_addr", client)
+	if peer := auth.PeerAddr(r); peer != client {
+		attrs = append(attrs, "peer_addr", peer)
+	}
+	if credential != "" {
+		attrs = append(attrs, "credential", credential)
+	}
+	return attrs
 }
 
 func accessLogParams(r *http.Request) string {
@@ -243,6 +281,16 @@ type accessResponseWriter struct {
 	dataDir           string
 	evaluationOK      *bool
 	evaluationSkipped bool
+	// credential and signIn are the credential the request used or opened
+	// (api.noteCredential).
+	credential string
+	signIn     bool
+}
+
+// NoteCredential records the credential the request used; signIn marks a
+// request that opened it.
+func (w *accessResponseWriter) NoteCredential(ref string, signIn bool) {
+	w.credential, w.signIn = ref, w.signIn || signIn
 }
 
 func (w *accessResponseWriter) NoteEvaluationOutcome(ok, skipped bool) {

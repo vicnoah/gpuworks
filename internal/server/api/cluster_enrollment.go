@@ -36,7 +36,9 @@ type ClusterEnrollmentDeps struct {
 type ClusterCertificateIssuer interface {
 	VerifyIdentity(clusterID, fingerprint string, now time.Time) ([]byte, error)
 	CSRKeyFingerprint(csrPEM []byte) (string, error)
-	IssueMemberWithAdditionalHost(csrPEM []byte, admittedKey, address, additionalHost string, now time.Time, lifetime time.Duration) ([]byte, error)
+	// IssueMemberCertificate signs for the one member certificate lifetime
+	// (docs/adr/0119).
+	IssueMemberCertificate(csrPEM []byte, admittedKey, address, additionalHost string, now time.Time) ([]byte, error)
 }
 
 type clusterEnrollment struct {
@@ -88,7 +90,8 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 			next.ServeHTTP(w, r)
 		})
 	})
-	r.With(managementAdmin(d.Store, d.Signer)).Post("/api/v1/cluster/invitations", a.invite)
+	// Inviting a member configures the server (ADR 0101 decision 4).
+	r.With(enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)).Post("/api/v1/cluster/invitations", a.invite)
 	r.Post("/api/v1/cluster/enrollment/certificate", a.enroll)
 	r.Post("/api/v1/cluster/enrollment/certificate/recover", a.recoverCertificate)
 	return r, nil
@@ -162,7 +165,7 @@ func (a *clusterEnrollment) enroll(w http.ResponseWriter, r *http.Request) {
 		clusterOperationError(w, err)
 		return
 	}
-	certificate, err := a.authority.IssueMemberWithAdditionalHost([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC(), 30*24*time.Hour)
+	certificate, err := a.authority.IssueMemberCertificate([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC())
 	if err != nil {
 		invalidClusterCertificate(w)
 		return
@@ -187,7 +190,7 @@ func (a *clusterEnrollment) recoverCertificate(w http.ResponseWriter, r *http.Re
 		clusterOperationError(w, err)
 		return
 	}
-	certificate, err := a.authority.IssueMemberWithAdditionalHost([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC(), 30*24*time.Hour)
+	certificate, err := a.authority.IssueMemberCertificate([]byte(req.CSRPEM), key, admission.Address, enrollmentOriginHost(approved), time.Now().UTC())
 	if err != nil {
 		invalidClusterCertificate(w)
 		return

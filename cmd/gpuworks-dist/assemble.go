@@ -186,8 +186,28 @@ func assemble(in assembleInput) (distribution.Index, error) {
 		return distribution.Index{}, err
 	}
 	index.ImageCatalog = &distribution.CatalogFile{Version: images.CatalogVersion, File: imageFile}
-	if images.SchemaVersion == manifest.RunnerSchema {
+	if images.SchemaVersion >= manifest.KVOffloadSchema {
+		// Servers that read schema 4 take its projection: they recompute the
+		// sha256 from the fields they know, so the schema 5 catalog would
+		// fail their integrity check.
+		index.ImageCatalogV5 = index.ImageCatalog
+		selection, err := manifest.SelectionCatalog(in.ImageCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+		desc, err := manifest.Parse(selection)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+		file, err := writeBlob(in.OutDir, "catalog/images/"+sha256Hex(selection)+".json", selection)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+		index.ImageCatalogV4 = &distribution.CatalogFile{Version: desc.CatalogVersion, File: file}
+	} else if images.SchemaVersion == manifest.SelectionSchema {
 		index.ImageCatalogV4 = index.ImageCatalog
+	}
+	if images.SchemaVersion >= manifest.SelectionSchema {
 		legacy, err := manifest.LegacyCatalog(in.ImageCatalog)
 		if err != nil {
 			return distribution.Index{}, err

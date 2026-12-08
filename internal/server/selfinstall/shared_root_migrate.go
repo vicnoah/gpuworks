@@ -142,7 +142,7 @@ func (i *Installer) migrateLegacySharedRoot(ctx context.Context, serviceUsers ..
 	if !errors.As(err, &legacy) {
 		return nil
 	}
-	if i.deps.Euid() != 0 && !i.deps.hasBinary("sudo") {
+	if i.deps.Euid() != 0 && !i.deps.hasSudo() {
 		return legacy
 	}
 	// From here every command runs as root, directly or through sudo; whoever

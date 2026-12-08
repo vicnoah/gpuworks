@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // BatchService is the Batch API as the console uses it: the batches of
@@ -64,7 +65,7 @@ var batchStates = []string{"validating", "in_progress", "finalizing", "completed
 
 func (a *apiHandlers) batchCaller(r *http.Request) BatchCaller {
 	claims, _ := a.claimsFromRequest(r)
-	return BatchCaller{UserID: claims.UserID, All: claims.Role == "admin"}
+	return BatchCaller{UserID: claims.UserID, All: claims.May(auth.ActionBatchesReadAll)}
 }
 
 func (a *apiHandlers) writeBatchError(w http.ResponseWriter, err error) {

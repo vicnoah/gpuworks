@@ -33,7 +33,7 @@ func editableDeployment(t *testing.T, h *apiHandlers, modelID uint) dto.Deployme
 	t.Helper()
 	rec := httptest.NewRecorder()
 	body := fmt.Sprintf(`{"name":"edited","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","replicas":2,"quick_params":{}}`, modelID)
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
@@ -145,7 +145,7 @@ func TestEditRequirementsRefusals(t *testing.T) {
 		t.Errorf("unknown deployment = %d", status)
 	}
 	big, _ := st.NodeByUUID("auto-big")
-	multi, err := st.CreateDeployment(&store.Deployment{Name: "multi", ModelID: modelID, NodeID: big.ID, Engine: "vllm", NNodes: 2})
+	multi, err := createDeployment(st, &store.Deployment{Name: "multi", ModelID: modelID, NodeID: big.ID, Engine: "vllm", NNodes: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestAutomaticPlacementAmongListedNodes(t *testing.T) {
 	create := func(node string) (int, string) {
 		rec := httptest.NewRecorder()
 		body := fmt.Sprintf(`{"name":"listed-%[1]s","served_name":"listed-%[1]s","model_id":%[2]d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","target_vendor":"nvidia","node_uuid":%[3]q,"node_requirements":%[4]s,"placement":{"tp":1},"quick_params":{}}`, node, modelID, node, listed)
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		return rec.Code, rec.Body.String()
 	}
 	status, body := create("auto-labelled")
@@ -197,7 +197,7 @@ func TestAutomaticPlacementAmongListedNodes(t *testing.T) {
 	// A list of one node is still automatic: the cards the evaluation chose
 	// are rechecked, not kept as a pin every replica would then contend for.
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"one-listed","served_name":"one-listed","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","target_vendor":"nvidia","node_uuid":"auto-labelled","replicas":2,"node_requirements":{"gpuworks.ai/node":["auto-labelled"]},"placement":{"tp":1,"gpus":[0]},"quick_params":{}}`, modelID))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"one-listed","served_name":"one-listed","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","target_vendor":"nvidia","node_uuid":"auto-labelled","replicas":2,"node_requirements":{"gpuworks.ai/node":["auto-labelled"]},"placement":{"tp":1,"gpus":[0]},"quick_params":{}}`, modelID)))))
 	var one dto.Deployment
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &one) != nil {
 		t.Fatalf("one-node list create = %d %s", rec.Code, rec.Body)

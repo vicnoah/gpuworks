@@ -9,7 +9,7 @@ import SleepModeDialog, { type SleepMode } from "../components/SleepModeDialog";
 import { latestSleepFailure } from "./instanceEvents";
 import { sleepSummary } from "./instanceGroups";
 import { useOrder } from "./useOrder";
-import { WakeRefusalAlert, WakeWaitingBanner, occupantNames, type WakeRefusalState } from "./DeploymentWakeWait";
+import { WakeRefusalAlert, WakeWaitingBanner, occupantNames, yieldOffered, type WakeRefusalState } from "./DeploymentWakeWait";
 
 // SleepControls are the drawer's sleep and wake orders for the whole
 // deployment. The summary counts replicas: all asleep, some asleep (after an
@@ -96,7 +96,7 @@ export default function SleepControls({ dep, onDone }: { dep: Deployment; onDone
       // the platform holds) may still leave room for the others.
       setWakeRefused(!partial && summary.asleep > 1 && (code === "WAKE_INSUFFICIENT_GPU_MEMORY" || code === "WAKE_GPU_HELD_OUTSIDE"));
       setRefusal(failure && (code === "WAKE_INSUFFICIENT_GPU_MEMORY" || code === "WAKE_GPU_HELD_OUTSIDE")
-        ? { code, text: apiErrorText(tCommon, failure), occupants: occupantNames(failure.params?.occupants) }
+        ? { code, text: apiErrorText(tCommon, failure), occupants: occupantNames(failure.params?.occupants), canYield: yieldOffered(failure.params?.can_yield) }
         : null);
       return;
     }

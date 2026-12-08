@@ -59,6 +59,9 @@ A multi-node deployment has the same two placement modes as a single-node one:
 
 Multi-node deployments that existed before the upgrade are manual. The deployment's `placement_mode` shows the current mode, and `PUT /api/v1/deployments/{id}/placement-mode` switches between them without restarting instances; see [Deploy Models](deploy-models.md#部署后调整).
 
+Nodes written by hand must also be of one GPU vendor: across vendors, create and evaluate return 400 `DISTRIBUTED_VENDOR_MISMATCH`, and editing the replica list returns `REPLICA_UNIT_VENDOR_MISMATCH`.
+One vendor with different architectures (for example H20 and RTX 3090) only gets the `DISTRIBUTED_ARCH_MIXED` warning in evaluate and can still be created; tensor parallelism in such a group is known to hang during engine initialization, see [Troubleshooting](troubleshooting.md#多机nccl-或-rdma-网络不通).
+
 ### How Nodes Are Chosen at Creation
 
 For each replica the platform picks `nnodes` nodes that meet the conditions below. All nodes of one replica must share one compute network and one GPU architecture:
@@ -117,7 +120,7 @@ The platform evaluates placement rank by rank using the deployment configuration
 
 <!-- translation-source-sha256: 394fff9ffd2c8ec282986af25c4be5641d62af3f50d7b5c1cf2bc6dedd14fc26 # Multi-Node Inference -->
 <!-- translation-source-sha256: 856d62bed43496e739df022bef95d303a5c1eec20cb6b658369c406d4eeffc77 ## Deploy a Multi-Node Replica -->
-<!-- translation-source-sha256: 2a0da34f13ef888e615d2253fc103bb1d8274dd46aef4108f2ba3030247880be ## Automatic and Manual Placement -->
+<!-- translation-source-sha256: 2a11aab51ef7637ee0bc3dbf3277678403f7e6a0059bb3a7979395ae39d8a815 ## Automatic and Manual Placement -->
 <!-- translation-source-sha256: e769f3df8aca9125650c9f869fa18aa84e6761aae7b8ad485cfc5dedb34e4841 ### How Nodes Are Chosen at Creation -->
 <!-- translation-source-sha256: 1190b04e9f68bc3368fe3c396bf8462ced3580f74f12555f461c67d9ed89978f ### Choosing Again When a Replica Starts -->
 <!-- translation-source-sha256: 17fb6fff7afc95b9de555925f58dad9ac46d50cf7d8b22bc0d26ae7e348dcf5a ## Add Replicas to an Existing Deployment -->

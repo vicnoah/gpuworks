@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const poolModelMeta = `{"model_type":"qwen3","num_hidden_layers":1,"hidden_size":256,"num_attention_heads":8,"num_key_value_heads":8,"max_position_embeddings":2048}`
@@ -19,7 +20,7 @@ const poolModelMeta = `{"model_type":"qwen3","num_hidden_layers":1,"hidden_size"
 // present on all of them, and a hub that sees them online.
 func poolFixture(t *testing.T, name string, n, gpus int) (*store.Store, *distributedTestHub, []*store.Node, *store.Model) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestPoolReplicaIsRebuiltElsewhereWhenItsNodeIsGone(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "pool_failover", 2, 1)
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, nil)
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestPoolPassIsBoundedAtAThousandNodes(t *testing.T) {
 		t.Skip("seeds a thousand nodes")
 	}
 	const nodeCount, perNode, gpus = 1000, 3, 4
-	st, err := store.Open("file:pool_thousand?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "pool_thousand"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestPoolPassIsBoundedAtAThousandNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filler, err := st.CreateDeployment(&store.Deployment{Name: "filler", ModelID: model.ID, Engine: "vllm", Replicas: nodeCount * perNode})
+	filler, err := createDeployment(st, &store.Deployment{Name: "filler", ModelID: model.ID, Engine: "vllm", Replicas: nodeCount * perNode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestPoolPassIsBoundedAtAThousandNodes(t *testing.T) {
 			holders = 0
 		}
 		for k := 0; k < holders; k++ {
-			instances = append(instances, store.Instance{UUID: fmt.Sprintf("filler-%d-%d", i, k), DeploymentID: filler.ID, NodeID: nodes[i].ID,
+			instances = append(instances, store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("filler-%d-%d", i, k), DeploymentID: filler.ID, NodeID: nodes[i].ID,
 				State: proto.InstRunning, GPUIndexes: fmt.Sprintf("[%d]", k)})
 		}
 	}
@@ -294,11 +295,11 @@ func TestPoolPassIsBoundedAtAThousandNodes(t *testing.T) {
 // changes to the deployment keep that memory.
 func TestPoolFollowsEditedRequirements(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "pool_edit", 2, 1)
-	occupant, err := st.CreateDeployment(&store.Deployment{Name: "occupant", ModelID: model.ID, NodeID: nodes[0].ID, Engine: "vllm"})
+	occupant, err := createDeployment(st, &store.Deployment{Name: "occupant", ModelID: model.ID, NodeID: nodes[0].ID, Engine: "vllm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{UUID: "occupant-1", DeploymentID: occupant.ID, NodeID: nodes[0].ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "occupant-1", DeploymentID: occupant.ID, NodeID: nodes[0].ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, map[string][]string{
@@ -341,11 +342,11 @@ func TestPoolFollowsEditedRequirements(t *testing.T) {
 // requirements change, the next batch tries it again.
 func TestWaitingPoolSitsOutStatusBatchesForABackoff(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "pool_backoff", 1, 1)
-	occupant, err := st.CreateDeployment(&store.Deployment{Name: "occupant", ModelID: model.ID, NodeID: nodes[0].ID, Engine: "vllm"})
+	occupant, err := createDeployment(st, &store.Deployment{Name: "occupant", ModelID: model.ID, NodeID: nodes[0].ID, Engine: "vllm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{UUID: "occupant-1", DeploymentID: occupant.ID, NodeID: nodes[0].ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "occupant-1", DeploymentID: occupant.ID, NodeID: nodes[0].ID, State: proto.InstRunning, GPUIndexes: "[0]"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, nil)

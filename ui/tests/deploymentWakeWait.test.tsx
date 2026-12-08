@@ -16,6 +16,7 @@ const { i18n, locale } = await createI18n(["deployments"]);
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
+const { yieldOffered } = await import("../src/pages/DeploymentWakeWait.tsx");
 const { APIError } = await import("../src/apiError.ts");
 const { formatTime } = await import("../src/i18n/datetime.ts");
 const { default: SleepControls } = await import("../src/pages/DeploymentSleepControls.tsx");
@@ -47,7 +48,7 @@ function asleep(overrides: Record<string, unknown> = {}): Deployment {
 
 const shortage = () => new APIError(
   "WAKE_INSUFFICIENT_GPU_MEMORY",
-  { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: ["other", "third"] },
+  { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: ["other", "third"], sleepers: [], held_by: "occupants", can_yield: true },
   "GPU [1] cannot take it back",
   409,
 );
@@ -155,9 +156,31 @@ test("a yield an occupant blocks is refused with the reason and the choice stays
   assert.ok(screen.getByText(sl.refused.title));
 });
 
+test("a shortfall no awake occupant holds offers waiting but nobody to put to sleep (GWKS-686)", async () => {
+  // Other sleepers keep their residue on the card: putting occupants to
+  // sleep would free nothing, so the server says can_yield false and the
+  // yield is not offered.
+  const params = { node: "n1", gpu_indexes: [1], shortfall_gib: "8.4", occupants: [], sleepers: ["big"], held_by: "sleepers", can_yield: false };
+  stub(async () => { throw new APIError("WAKE_INSUFFICIENT_GPU_MEMORY", params, "GPU [1] cannot take it back", 409); });
+  const user = mount();
+  await user.click(screen.getByRole("button", { name: sl.wake }));
+  const alert = await screen.findByRole("alert");
+  assert.ok(within(alert).getByText(i18n.t("deployments:wakeRefusalError.sleepers", { ...params, sleepers: "big" })));
+  assert.ok(within(alert).getByText(sl.refused.wait));
+  assert.equal(within(alert).queryByText(i18n.t("deployments:sleep.refused.yield", { occupants: sl.refused.theOccupants })), null);
+  assert.equal(within(alert).queryAllByRole("button").length, 1, "only waiting is offered");
+  assert.ok(within(alert).getByText(i18n.t("deployments:sleep.refused.hintWaitOnly", { limit: "30 min" })));
+});
+
+test("whether yielding is offered is the server's can_yield alone", () => {
+  assert.equal(yieldOffered(true), true);
+  assert.equal(yieldOffered(false), false);
+  assert.equal(yieldOffered(undefined), false);
+});
+
 test("a card held outside the platform shows its message only: no waiting, no yielding", async () => {
   stub(async () => {
-    throw new APIError("WAKE_GPU_HELD_OUTSIDE", { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: [] }, "held outside", 409);
+    throw new APIError("WAKE_GPU_HELD_OUTSIDE", { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: [], sleepers: [], held_by: "unknown", can_yield: false }, "held outside", 409);
   });
   const user = mount();
   await user.click(screen.getByRole("button", { name: sl.wake }));

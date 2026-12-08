@@ -128,6 +128,11 @@ func (c *Controller) flushEventRoutes() {
 			c.cacheQ.add(cacheKey(op.StorageID, op.NodeID))
 		}
 	}
+	if len(b.nodes) > 0 && c.syncs.awaitsAny(b.nodes) {
+		// A node that a peer copy left by an ended term waits for is back
+		// (modelsync_takeover.go).
+		c.q.add(peerCopiesKey)
+	}
 	if b.all {
 		c.enqueueAllDeployments()
 		return

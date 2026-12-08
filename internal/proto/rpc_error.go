@@ -13,8 +13,8 @@ const (
 	// ErrorBenchEndpointNotFound: a benchmark probe's GET /v1/models was
 	// answered 404; the URL is not the root of an OpenAI-compatible API.
 	ErrorBenchEndpointNotFound = "BENCHMARK_ENDPOINT_NOT_FOUND"
-	// ErrorPathNotFound: the path an fs RPC named does not exist on the
-	// node.
+	// ErrorPathNotFound: the path an fs RPC or model.inspect_dir named does
+	// not exist on the node.
 	ErrorPathNotFound = "PATH_NOT_FOUND"
 	// ErrorAgentUpgradeRolledBack: an agent.upgrade.status failure reporting that
 	// the new binary never registered and the previous one was restored.

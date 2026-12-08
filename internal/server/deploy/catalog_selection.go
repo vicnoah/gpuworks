@@ -86,6 +86,12 @@ type CatalogSelection struct {
 	// created with: this snapshot, not a fresh catalog read, is what every
 	// later launch of the deployment resolves against.
 	DockerArgs []string `json:"docker_args,omitempty"`
+	// CPULimitMillis and MemoryLimitBytes are the template layer of the
+	// container limits (ADR 0121): 0 inherits the site default, -1 is no
+	// limit, a positive value is the limit. Copied from the spec at create and
+	// edit like ShmBytes; a snapshot written before they existed reads 0.
+	CPULimitMillis   int64 `json:"cpu_limit_millis,omitempty"`
+	MemoryLimitBytes int64 `json:"memory_limit_bytes,omitempty"`
 	// Dirs are the template's writable directories (spec dirs). A snapshot
 	// written before templates declared them has none, which is what it
 	// means.
@@ -100,6 +106,12 @@ type CatalogSelection struct {
 	// raw is the whole document as it was decoded. Re-encoding a selection that
 	// came from a row reproduces that row (see fields()).
 	raw map[string]json.RawMessage
+}
+
+// ResourceLayer is the template layer of the container limits the snapshot
+// carries (ADR 0121).
+func (s CatalogSelection) ResourceLayer() ResourceLayer {
+	return ResourceLayer{CPUMillis: s.CPULimitMillis, MemoryBytes: s.MemoryLimitBytes}
 }
 
 // catalogSelectionKeys is every key this type owns, derived from the struct

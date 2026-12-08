@@ -1,3 +1,4 @@
+import { useExampleInput } from "./exampleInput";
 import UnsupportedModel from "./UnsupportedModel";
 import RequestDrawer from "./RequestDrawer";
 import { composeRequest, declaredValues } from "./compose";
@@ -18,7 +19,7 @@ export default function VideoPage({ catalog }: { catalog: PlaygroundCatalog }) {
   const requested = search.get("model") || "";
   const modelID = requested || models[0]?.id || "";
   const operation = operationOf(models.find((model) => model.id === modelID), "openai.video.generate");
-  const [prompt, setPrompt] = useState("A sunrise over mountains");
+  const [prompt, setPrompt] = useExampleInput(operation?.example_input?.prompt, "A sunrise over mountains");
   const [seconds, setSeconds] = useState(4);
   const [job, setJob] = useState<Record<string, unknown>>();
   const [videoURL, setVideoURL] = useState("");

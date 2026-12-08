@@ -1,0 +1,83 @@
+{
+  "embedding": {
+    "input": { "en": "GPU inference", "zh": "GPU 推理" },
+    "query": {
+      "en": "I can't remember my password. How can I sign in?",
+      "zh": "密码记不住了，怎么登录？"
+    },
+    "documents": {
+      "resetPassword": {
+        "en": "If you forget your password, select “Forgot password” on the sign-in page. Use the link sent to your registered email address to set a new password.",
+        "zh": "忘记登录密码时，在登录页点「找回密码」，用注册邮箱收到的链接设置新密码。"
+      },
+      "unlockAccount": {
+        "en": "Five incorrect password attempts temporarily lock your account. Even if you remember the correct password, you must wait fifteen minutes before signing in again.",
+        "zh": "连续输错密码五次会暂时锁定账号。即使想起了正确密码，也要等十五分钟才能再次登录。"
+      },
+      "changeAddress": {
+        "en": "You can change the delivery address in the order details before the order ships. Once the carrier has the parcel, contact the carrier to change the address.",
+        "zh": "订单尚未发货时，可以在订单详情修改收件地址。包裹交给快递后，需要联系承运方改址。"
+      },
+      "trackDelivery": {
+        "en": "Select “Track delivery” in your order to see the tracking number and the location and time of the most recent scan.",
+        "zh": "想知道包裹到了哪里，可以打开订单里的「查看物流」，查看运单号、最近一次扫描的地点和时间。"
+      },
+      "issueInvoice": {
+        "en": "For an electronic invoice for reimbursement, select “Request invoice” in the order and enter the full company name and tax ID. The invoice will be sent to the email address you specify.",
+        "zh": "公司报销需要电子发票时，在订单里选择「申请开票」，填写公司全称和税号，发票会发到指定邮箱。"
+      },
+      "correctInvoice": {
+        "en": "If the company name on an issued invoice is wrong, find the original in “Invoice history”, select “Correct and reissue” and enter the correct name.",
+        "zh": "已经开出的发票如果抬头有误，可以在「发票记录」找到原票，选择「更正重开」，再填写正确名称。"
+      },
+      "replaceItem": {
+        "en": "If you find an item damaged when you open the parcel, request a replacement. Keep the outer packaging and take photos of the packaging and the damaged part of the item.",
+        "zh": "拆箱后发现商品破损，可以申请换货。请保留外包装，并拍下包装和商品受损位置的照片。"
+      },
+      "refund": {
+        "en": "After a return is approved, the refund goes back to the original payment account. If the refund is marked complete, check the bank card or wallet statement for the original payment.",
+        "zh": "退货获批后，款项会退回原支付账户。若页面显示退款完成，请查看付款时使用的银行卡或钱包账单。"
+      }
+    }
+  },
+  "rerank": {
+    "query": {
+      "en": "The company name on my invoice is wrong. How do I fix it?",
+      "zh": "发票上的公司名字写错了怎么办？"
+    },
+    "documents": {
+      "issueInvoice": {
+        "en": "To request an electronic invoice, enter the registered company name and tax ID.",
+        "zh": "首次开具电子发票时，请填写公司全称和税号。"
+      },
+      "changeAddress": {
+        "en": "You can change the delivery address in the order details before the order ships.",
+        "zh": "订单还未发货时，可以在订单详情中修改收货地址。"
+      },
+      "downloadInvoice": {
+        "en": "Download the PDF of an issued electronic invoice from your invoice history.",
+        "zh": "电子发票开好后，可以在发票记录中下载 PDF。"
+      },
+      "correctInvoice": {
+        "en": "If the company name on an issued invoice is wrong, select the invoice and request a corrected copy.",
+        "zh": "发票抬头写错时，请找到原票，选择「更正重开」。"
+      },
+      "resetPassword": {
+        "en": "Use the link sent to your registered email address to reset a forgotten password.",
+        "zh": "忘记密码时，可通过注册邮箱的链接重置密码。"
+      },
+      "trackDelivery": {
+        "en": "Track your parcel from the delivery history in your order.",
+        "zh": "想知道包裹到哪了，请查看订单里的物流记录。"
+      },
+      "replaceItem": {
+        "en": "If your items arrive damaged, upload photos to request a replacement.",
+        "zh": "拆箱时发现商品破损，可以上传照片申请换货。"
+      },
+      "refund": {
+        "en": "Refunds go back to the original payment method. Check the bank or wallet statement.",
+        "zh": "退款会退回原支付账户，请核对银行卡或钱包账单。"
+      }
+    }
+  }
+}

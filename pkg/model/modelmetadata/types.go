@@ -48,6 +48,9 @@ type Entry struct {
 	Tasks      []string `json:"tasks,omitempty"`
 	Incomplete bool     `json:"incomplete,omitempty"`
 	Missing    []string `json:"missing,omitempty"`
+	// ContractMissing is the part of Missing that only a GPUWorks component
+	// contract requires; the model's own files do not name it.
+	ContractMissing []string `json:"contract_missing,omitempty"`
 	// A manifest can establish an entry even inside another pipeline.
 	Independent bool `json:"-"`
 	// A specific rule may replace a generic interpretation of the same path.

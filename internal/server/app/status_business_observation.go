@@ -51,6 +51,9 @@ func observeBusiness(ctx context.Context, httpAddr string, timeout time.Duration
 	if strings.Contains(text, api.ErrorClusterUpgradeInProgress) {
 		return "closed for a cluster upgrade", ""
 	}
+	if strings.Contains(text, api.ErrorClusterClockSkew) {
+		return "closed: clock differs from the leader's", ""
+	}
 	switch response.StatusCode {
 	case http.StatusOK:
 		if response.Header.Get("Content-Type") == "application/json" && response.Header.Get("Cache-Control") == "no-store" && bytes.Equal(bytes.TrimSpace(body), []byte(`{"status":"ready"}`)) {

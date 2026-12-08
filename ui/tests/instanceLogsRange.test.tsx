@@ -22,22 +22,12 @@ Object.defineProperty(dom.window, "matchMedia", {
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
-// Count constructions so tests can prove which transport the log viewer chose.
-let eventSourceConstructions = 0;
-class EventSourceStub {
-  static instances: EventSourceStub[] = [];
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: (() => void) | null = null;
-  constructor(public url: string) {
-    eventSourceConstructions += 1;
-    EventSourceStub.instances.push(this);
-  }
-  addEventListener() {}
-  removeEventListener() {}
-  close() {}
-}
-Object.defineProperty(globalThis, "EventSource", { value: EventSourceStub, configurable: true });
-Object.defineProperty(dom.window, "EventSource", { value: EventSourceStub, configurable: true });
+// The live tail is read with fetch, like the server answers it
+// (helpers/sseServer.ts); its requests prove which transport the viewer chose.
+const { sseServer } = await import("./helpers/sseServer.ts");
+const LIVE = "/api/v1/instances/inst-log-1/logs";
+let live = sseServer(LIVE);
+const originalFetch = globalThis.fetch;
 
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
@@ -62,16 +52,17 @@ const originalLogsSearch = api.logsSearch;
 afterEach(() => {
   cleanup();
   api.logsSearch = originalLogsSearch;
-  eventSourceConstructions = 0;
-  EventSourceStub.instances = [];
+  globalThis.fetch = originalFetch;
 });
 
 const HOUR = 60 * 60 * 1000;
 
-function renderStream(range: unknown, live = true) {
+function renderStream(range: unknown, isLive = true) {
+  live = sseServer(LIVE);
+  globalThis.fetch = live.fetch;
   return render(
     <I18nextProvider i18n={i18n}>
-      <LogStream uuid="inst-log-1" live={live} follow={false} range={range as never} />
+      <LogStream uuid="inst-log-1" live={isLive} follow={false} range={range as never} />
     </I18nextProvider>,
   );
 }
@@ -108,7 +99,7 @@ test("a quick history range queries the persisted window instead of the live str
     assert.ok(body.indexOf("starting container") < body.indexOf("CUDA out of memory"), "history must read chronologically");
     assert.ok(/\[\d\d-\d\d \d\d:\d\d:\d\d\]/.test(body), `missing ts prefix in: ${body.slice(0, 300)}`);
   });
-  assert.equal(eventSourceConstructions, 0, "history range must not open the live stream");
+  assert.equal(live.requests.length, 0, "history range must not open the live stream");
 });
 
 test("the live mode keeps the SSE stream, drops scrape lines, keeps engine text bare", async () => {
@@ -116,10 +107,9 @@ test("the live mode keeps the SSE stream, drops scrape lines, keeps engine text 
     throw new Error("live mode must not query the store");
   }) as typeof api.logsSearch;
   renderStream(null, true);
-  await waitFor(() => assert.equal(eventSourceConstructions, 1, "live mode must open the SSE stream"));
-  assert.ok(EventSourceStub.instances[0].url.includes("/api/v1/instances/inst-log-1/logs"));
-  const source = EventSourceStub.instances[0];
-  source.onmessage?.({ data: "INFO engine ready" } as MessageEvent);
+  await waitFor(() => assert.equal(live.connections.length, 1, "live mode must open the SSE stream"));
+  assert.deepEqual(live.requests.map(({ url, accept }) => ({ url, accept })), [{ url: LIVE, accept: "text/event-stream" }]);
+  live.latest().send("INFO engine ready");
   await waitFor(() => assert.ok((document.body.textContent ?? "").includes("INFO engine ready")));
   const body = document.body.textContent ?? "";
   assert.ok(!/\[\d\d-\d\d \d\d:\d\d:\d\d\]/.test(body), "live engine text must not gain a ts prefix");

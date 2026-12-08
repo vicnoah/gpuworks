@@ -37,3 +37,12 @@
 - 安全：专家模式不放宽 proxy 白名单，仅新增只读发现路由；外部（设置里的 LLM）模型仍只允许 chat。
 - 测试：`inferenceapi` 校验与示例快照；proxy 白名单含发现路由与拒绝非 GET；DTO 字面 JSON round-trip；RTL 覆盖入口路由、声明式 inputs 渲染、发现降级、原始模式原样发送；template-probe L3 组装。
 - 后续：用户级预设先落 localStorage，「保存为推理模板」把当前专家请求写回用户来源 spec 的 `request_defaults`，形成专家用法回流目录的闭环。
+
+## 修订（2026-12-01）：对话页同样从目录声明出发
+
+对话页原先不读 `request_defaults` 与 `example_input`，`openai.chat` 也不接受 `example_input`。需要固定提示词和采样的模型（如图转 SVG 的 Unlimited-SVG，提示词只认 `<image> SVG:`，输出上万 token）在对话页里无从声明。
+
+- `openai.chat` 的 `example_input` 只接受一个键 `message`：第一条用户消息的文本（主输入 `messages` 是列表，`message` 指其中这一段文本）。空会话的输入框从它开始，示例代码的用户消息也用它。其他页面同样从各自主输入的 `example_input` 开始；切换模型时，用户没改过的文本随新模型变化，用户输入的文本保留。
+- 对话页的参数面板就是这一层的「`inputs` 用户值」，而且只发送勾选的参数，所以 `request_defaults` 不能当常量合并（会被面板值覆盖，或面板看不到实际发出了什么）。新会话按模型的 `request_defaults` 初始化面板：面板有这一项且值放得下就勾选并填入，其余写进「额外参数」JSON。两种情况用户都能看到并修改。
+- 切换模型时，前后两个模型都没声明 `request_defaults` 就保留用户的参数；否则按新模型重新初始化，系统提示词、流选项与优先级保留。
+- 这一层只影响试验场与示例代码，网关不改写直接调用 API 的请求；需要服务端默认值的模型在引擎参数里声明（vLLM 的 `--override-generation-config`）。

@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { InfoItem, InfoItemTitle, InfoItemValue } from "../../components/ui/info-item";
 
 type Props = {
   seriesCount?: number;
@@ -20,19 +21,20 @@ export default function ImageSummaryCards({
 
   return (
     <div
-      className="model-summary-strip model-summary-inline image-summary-strip"
+      className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 py-1"
       role="group"
       aria-label={t("page.summary.aria")}
     >
       {items.map(({ key, value }) => (
-        <div
+        <InfoItem
           key={key}
-          className="model-summary-item"
+          layout="inline"
+          className="gap-1.5 p-0"
           data-testid={`image-summary-${key}`}
         >
-          <span>{t(`page.summary.${key}`)}</span>
-          <strong data-testid="image-summary-value">{value}</strong>
-        </div>
+          <InfoItemTitle className="text-label font-normal text-fg-muted">{t(`page.summary.${key}`)}</InfoItemTitle>
+          <InfoItemValue className="font-normal" data-testid="image-summary-value">{value}</InfoItemValue>
+        </InfoItem>
       ))}
     </div>
   );

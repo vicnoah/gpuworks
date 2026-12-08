@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
@@ -34,13 +35,16 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 	if !run.KeepDetail {
 		return nil, "disabled", "Request detail retention was disabled."
 	}
+	if point.DetailPath == "" && benchmarkDetailSettled(run, point) {
+		return nil, "incomplete", benchmarkDetailIncompleteNote(run)
+	}
 	if budget.bytes <= 0 || budget.records <= 0 {
 		return nil, "truncated", "The shared report detail limit was reached; point aggregates remain complete."
 	}
-	if point.DetailPath == "" || a.d.BenchmarkArtifactDir == "" {
+	if point.DetailPath == "" || a.d.Benchmarks.ArtifactDir == "" {
 		return nil, "unavailable", "No retained request detail is available."
 	}
-	root, err := filepath.EvalSymlinks(a.d.BenchmarkArtifactDir)
+	root, err := filepath.EvalSymlinks(a.d.Benchmarks.ArtifactDir)
 	if err != nil {
 		return nil, "unavailable", "The request detail directory is unavailable."
 	}
@@ -63,6 +67,9 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
+		if benchmarkDetailSettled(run, point) {
+			return nil, "incomplete", benchmarkDetailIncompleteNote(run)
+		}
 		return nil, "unavailable", "The compressed request detail is invalid."
 	}
 	defer gz.Close()
@@ -110,4 +117,26 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 		return rows, "truncated", "The retained request count differs from the measured request count."
 	}
 	return rows, "complete", ""
+}
+
+// benchmarkDetailSettled reports a point whose detail can no longer arrive:
+// its run and the point itself have ended. Detail of a run still in progress
+// may be on its way, and a missing file may still be replicated, so neither
+// is called incomplete (ADR 0118 decision 7).
+func benchmarkDetailSettled(run *store.BenchmarkRun, point store.BenchmarkPoint) bool {
+	ended := run.State == "done" || run.State == "failed" || run.State == "canceled"
+	return ended && point.State != "running"
+}
+
+// benchmarkDetailIncompleteNote names the cause only when the detail sink
+// observed it; older records and other causes stay unknown.
+func benchmarkDetailIncompleteNote(run *store.BenchmarkRun) string {
+	var warnings []string
+	_ = json.Unmarshal([]byte(run.Warnings), &warnings)
+	for _, warning := range warnings {
+		if warning == proto.BenchmarkWarningDetailPartsMissing {
+			return "Request detail is incomplete: some detail parts did not reach the control-plane member that stores this point. Point aggregates are unaffected; run the evaluation again to keep per-request detail."
+		}
+	}
+	return "Request detail is incomplete; the cause is unknown. Point aggregates are unaffected; run the evaluation again to keep per-request detail."
 }

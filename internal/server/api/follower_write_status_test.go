@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -27,6 +28,7 @@ func TestWriteErrAnswersNotHereNowWithServiceUnavailable(t *testing.T) {
 		{"follower write given a conflict status", http.StatusConflict, fmt.Errorf("wrapped: %w", store.ErrStaleSchedulingGeneration), "wrapped: scheduling generation changed"},
 		{"closed member", http.StatusInternalServerError, store.ErrBusinessWritesClosed, "business writes are closed"},
 		{"closed member joined with a driver error", http.StatusBadGateway, errors.Join(store.ErrBusinessWritesClosed, errors.New("driver: bad connection")), "business writes are closed\ndriver: bad connection"},
+		{"statement refused for a checkpoint past the wait", http.StatusInternalServerError, fmt.Errorf("save setting: %w", messages.WrapProductError(messages.ErrorClusterDatabaseCheckpointBusy, "refused", map[string]any{"statement": "COMMIT", "attempts": 12, "waited_ms": int64(1003)}, errors.New("checkpoint in progress"))), "save setting: refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -53,5 +55,18 @@ func TestWriteErrKeepsOrdinaryErrorStatus(t *testing.T) {
 		if rec.Code != status {
 			t.Fatalf("status=%d want %d", rec.Code, status)
 		}
+	}
+}
+
+// A statement the cluster database leader refused for a checkpoint past the
+// storage tier's wait answers 503 with its code and params on the wire.
+func TestWriteErrAnswersCheckpointBusyWithItsCode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	refused := messages.WrapProductError(messages.ErrorClusterDatabaseCheckpointBusy, "refused",
+		map[string]any{"statement": "COMMIT", "attempts": 12, "waited_ms": int64(1003)}, errors.New("checkpoint in progress"))
+	writeErr(rec, http.StatusInternalServerError, fmt.Errorf("save setting: %w", refused))
+	want := `{"code":"CLUSTER_DATABASE_CHECKPOINT_BUSY","error":"save setting: refused","params":{"attempts":12,"statement":"COMMIT","waited_ms":1003}}`
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != want+"\n" {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

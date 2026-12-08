@@ -29,7 +29,7 @@ func admissionFixture(t *testing.T) (*Store, ClusterIdentity, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administrator := User{Username: "cluster-admin", Role: "admin"}
+	administrator := User{TenantID: DefaultTenantID, Username: "cluster-admin", Role: "admin"}
 	if err := st.db.Create(&administrator).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,15 @@ func TestClusterInvitationRejectsUnauthorizedAndExpired(t *testing.T) {
 		if _, token, err := st.IssueClusterInvitation(t.Context(), identity.ClusterID, issuer, time.Minute); !errors.Is(err, ErrClusterAdministratorRequired) || token != "" {
 			t.Fatalf("issuer=%d token returned=%t err=%v", issuer, token != "", err)
 		}
+	}
+	// An administrator of another tenant is not one of the installation's
+	// (ADR 0094 decision 3).
+	other := &User{TenantID: 2, Username: "tenant-admin", Role: "admin"}
+	if err := st.DB().Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, token, err := st.IssueClusterInvitation(t.Context(), identity.ClusterID, other.ID, time.Minute); !errors.Is(err, ErrClusterAdministratorRequired) || token != "" {
+		t.Fatalf("another tenant's administrator: token returned=%t err=%v", token != "", err)
 	}
 	for _, ttl := range []time.Duration{0, -time.Second, MaxClusterInvitationTTL + time.Second} {
 		if _, _, err := st.IssueClusterInvitation(t.Context(), identity.ClusterID, administrator, ttl); err == nil {

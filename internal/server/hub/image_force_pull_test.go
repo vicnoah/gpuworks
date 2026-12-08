@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A rolling tag moves upstream while the node keeps its copy. A plain request
@@ -20,7 +21,7 @@ import (
 func TestPullImageForceRepullsAPresentImageOnly(t *testing.T) {
 	var mu sync.Mutex
 	var pulls []proto.ImagePullParams
-	h := newArchiveURLHub(t, "file:hub_image_force_pull_test?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_force_pull_test"), func(env proto.Envelope) string {
 		var req struct {
 			Method string                `json:"method"`
 			Params proto.ImagePullParams `json:"params"`

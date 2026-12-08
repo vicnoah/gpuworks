@@ -18,6 +18,8 @@ const CacheOperationProtectedEntriesRemain = "protected_entries_remain"
 
 // StorageCacheOperation records user intent and execution outcomes. Capacity,
 // references, applicability and whether a budget is met are derived facts.
+//
+// Ownership: platform.
 type StorageCacheOperation struct {
 	StorageID         uint `gorm:"primaryKey"`
 	NodeID            uint `gorm:"primaryKey;index"`

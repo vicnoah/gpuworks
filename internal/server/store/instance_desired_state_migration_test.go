@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceDesiredStateLaunchSnapshotMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:instance_desired_state_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "instance_desired_state_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestInstanceDesiredStateLaunchSnapshotMigration(t *testing.T) {
 }
 
 func TestInstanceDesiredStateLaunchSnapshotMigrationRollsBack(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:instance_desired_state_migration_rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "instance_desired_state_migration_rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

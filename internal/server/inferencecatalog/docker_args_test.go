@@ -68,6 +68,10 @@ func TestSpecDockerArgsRejectsManagedOptions(t *testing.T) {
 		"--shm-size":                {dockerArgs: "[--shm-size=8g]", code: deploy.ErrorDockerArgUseShmField},
 		"-v /x:/y":                  {dockerArgs: "[-v, '/x:/y']", code: deploy.ErrorDockerArgUseMountField},
 		"--ipc=host with shm_bytes": {dockerArgs: "[--ipc=host]", shmBytes: "shm_bytes: 8589934592", code: deploy.ErrorShmSizeWithHostIPC},
+		// An imported template is refused, not converted: its author moves
+		// the limit to cpu_limit_millis and memory_limit_bytes (ADR 0121).
+		"--memory=64g": {dockerArgs: "[--memory=64g]", code: deploy.ErrorDockerArgUseResourceField},
+		"--cpus 8":     {dockerArgs: "['--cpus', '8']", code: deploy.ErrorDockerArgUseResourceField},
 	} {
 		t.Run(name, func(t *testing.T) {
 			yaml := strings.Replace(dockerArgsSpecYAML, "docker_args: [--cap-add=SYS_PTRACE, --security-opt=seccomp=unconfined]",

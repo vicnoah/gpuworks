@@ -49,10 +49,11 @@ func (a *apiHandlers) setHealthCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.deploymentDTO(dep, true))
 }
 
-// deploymentHealth is a deployment's health check on the wire.
-func (a *apiHandlers) deploymentHealth(d *store.Deployment) dto.DeploymentHealth {
+// deploymentHealth is a deployment's health check on the wire; ready is
+// the deployment's ready_replicas, nil when it could not be counted.
+func (a *apiHandlers) deploymentHealth(d *store.Deployment, ready *int) dto.DeploymentHealth {
 	if a.d.Monitor != nil {
-		return a.d.Monitor.Health(d.ID, d.HealthCheck, d.HealthCheckThresholdSec)
+		return a.d.Monitor.Health(d.ID, d.HealthCheck, d.HealthCheckThresholdSec, ready)
 	}
 	status := "off"
 	if d.HealthCheck {

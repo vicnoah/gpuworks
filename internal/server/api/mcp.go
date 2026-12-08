@@ -36,9 +36,9 @@ func (a *apiHandlers) mcp(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusForbidden, ErrorMCPDisabled, "the MCP service is turned off", nil)
 		return
 	}
-	body, err := readAll(r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+	// A JSON-RPC message: the MCP server answers a malformed one itself.
+	body, ok := readJSONBody(w, r, rawRequestBody)
+	if !ok {
 		return
 	}
 	reply := a.mcpServer(r).Handle(r.Context(), body)

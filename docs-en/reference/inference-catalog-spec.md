@@ -55,6 +55,7 @@ models:                       # FlatCatalog: a single top-level models list
     shm_bytes: 429496729600   # Optional /dev/shm bytes required by the engine (400 GiB here)
     memlock_unlimited: true   # Optional: unlimited locked memory in the container (--ulimit memlock=-1:-1)
     start_timeout_sec: 5400   # Optional: instance start timeout (seconds) for a recipe with a long first start
+    memory_limit_bytes: 549755813888   # Optional: container memory limit (512 GiB here); cpu_limit_millis likewise
     docker_args: [--cap-add=SYS_PTRACE]   # Optional: extra docker run options the engine needs
     gpus:
       vendor: nvidia          # Required
@@ -116,8 +117,9 @@ models:                       # FlatCatalog: a single top-level models list
 | `weight_bytes` / `runtime_weight_bytes` | Nonnegative; the latter ≤ the former | Inputs to scheduling and estimation |
 | `shm_bytes` | Optional integer in bytes; > 0 and ≤ 16 TiB (`1<<44`), otherwise returns the stable error code `CATALOG_SHM_BYTES_INVALID`; an explicit `0` is equivalent to omission | The container `/dev/shm` size required by the engine itself, for example, an engine that stores large lookup tables in shared memory. If the deployment does not specify a shared memory size, the container receives the larger of this value and “engine baseline + CPU memory tier”; an explicit deployment value takes precedence. See [Container `/dev/shm` Size](deployment-launch-sources.md#devshm-大小) |
 | `memlock_unlimited` | Optional Boolean, default `false`; non-Boolean values (numbers, strings, and so on) are rejected | When `true`, the deployment's container uses `--ulimit memlock=-1:-1` (removing the locked-memory limit only for this container), for engines that lock large amounts of host memory into RAM (for example, DeepInfer uses `cudaHostRegister` to lock about 197 GB). If the deployment's own `docker_args` already specifies `memlock`, that setting takes precedence and no duplicate is appended; this is merged with the `memlock` injected for host RDMA networking into a single entry. See [Locked Memory](deployment-launch-sources.md#锁定内存memlock) |
+| `cpu_limit_millis` / `memory_limit_bytes` | Optional integers, millicores / bytes; `0` or omission inherits the site default, `-1` is no limit, a value below `-1` returns the stable error code `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID` | The template layer of the container's CPU limit (a CFS quota, not pinning) and hard memory limit; a deployment's own value takes precedence. The memory limit must hold the CPU memory tier and CPU offload the engine writes in full. See [Container CPU and Memory Limits](deployment-launch-sources.md#容器-cpu-与内存上限) |
 | `start_timeout_sec` | Optional integer, seconds; 60–86400 (the same bounds as the deployment's own `start_timeout_sec`), otherwise the stable error code `CATALOG_START_TIMEOUT_INVALID` is reported; an explicit `0` is equivalent to omitting it | Startup health check budget for instances of this spec, for recipes whose first start converts weights or warms caches for tens of minutes. It is the template step of the startup wait limit (source `template`): cluster default → template → raised to the engine deadline → the deployment's `start_timeout_sec`; for the order and rules see [Startup Wait Limit](deployment-launch-sources.md#启动等待上限). Saved with the spec snapshot, so later template changes do not affect existing deployments |
-| `docker_args` | Optional string array; each item nonempty after trimming; validated exactly like the deployment's own `container_overrides.docker_args` (`deploy.ValidateDockerArgs`): options the platform already manages (`--name`, `--network`, `--gpus`, `--shm-size`, `-e`, `-v`, `--mount`, `--entrypoint`, and so on) are rejected; `--ipc=host` together with this same spec's own `shm_bytes` is also rejected; `--privileged` and `--pid` are allowed, and the deployment evaluation warns about them | Extra `docker run` options the engine needs (for example `--cap-add=SYS_PTRACE`), the template layer of the deployment's own `docker_args`: the template's own args apply first, then the deployment's own, then the platform's (RDMA, memlock). If the deployment itself does not state `--ipc=host` but the selected template does, the deployment's own `shm_bytes` is rejected rather than silently having no effect, because it would never apply. See [the three-layer order of docker run arguments](deployment-launch-sources.md#docker-run-参数的三层顺序) |
+| `docker_args` | Optional string array; each item nonempty after trimming; validated exactly like the deployment's own `container_overrides.docker_args` (`deploy.ValidateDockerArgs`): options the platform already manages (`--name`, `--network`, `--gpus`, `--shm-size`, `-e`, `-v`, `--mount`, `--entrypoint`, and so on) are rejected, and so are CPU and memory limit options such as `--cpus` and `-m`/`--memory` (write `cpu_limit_millis` and `memory_limit_bytes` instead); `--ipc=host` together with this same spec's own `shm_bytes` is also rejected; items that take host access (`--privileged`, `--pid`, `--cap-add=SYS_PTRACE` and so on, see [Items That Take Host Access](deployment-launch-sources.md#取得宿主访问的项)) are not refused in the template layer (only a platform administrator can write templates), and the deployment evaluation warns about each one | Extra `docker run` options the engine needs (for example `--cap-add=SYS_PTRACE`), the template layer of the deployment's own `docker_args`: the template's own args apply first, then the deployment's own, then the platform's (RDMA, memlock). If the deployment itself does not state `--ipc=host` but the selected template does, the deployment's own `shm_bytes` is rejected rather than silently having no effect, because it would never apply. See [the three-layer order of docker run arguments](deployment-launch-sources.md#docker-run-参数的三层顺序) |
 | `dirs[]` | Optional, at most 8 entries; `name` is 1–32 lower-case letters, digits or `-` (not starting or ending with `-`), unique within the spec; `mount_path` is an absolute, clean container path other than `/` that overlaps no other container path of the spec ([one container path space](#模板与平台的分工)); `limit_bytes` is a byte count, > 0 and ≤ 64 TiB (`1<<46`); `retain` may only be `deployment`, written back on import when omitted | Writable host directories the platform keeps for the deployment on every node it runs on; see [dirs: Managed Writable Directories](#dirs托管的可写目录) |
 | `gpus` | Required | See below |
 | `args` | String array | Included in the engine command line; supports `${VAR}` [variable expansion](#变量展开); split using the parameter dictionary at deployment time (see below) |
@@ -149,10 +151,11 @@ and the import raises a `CATALOG_ARG_PASSED_THROUGH` warning naming the model, s
 
 Case differences and aliases do not count as decoding failures: `--dtype half`
 and `--speculative-algorithm eagle3` are both accepted and normalized to the dictionary's spelling (`float16` and `EAGLE3`) before storage.
-The dictionary uses each engine's own spelling: SGLang's speculative algorithms are uppercase `EAGLE`/`EAGLE3`/`NEXTN`/`DSPARK`/
-`NGRAM`/`STANDALONE` (its model hook compares against uppercase values before normalization) and form a closed list, while vLLM uses lowercase method names
-that, like the tool call parsers, are only suggestions (including `dflash` and `dspark`): a method outside the list reaches the engine verbatim, and whether
-the image's vLLM supports it is the deployer's to check. For KV precision, each engine's list
+The dictionary uses each engine's own spelling: SGLang's speculative algorithms are uppercase `EAGLE`/`EAGLE3`/`NEXTN`/`DFLASH`/`DSPARK`/`UNO`/
+`FROZEN_KV_MTP`/`NGRAM`/`STANDALONE` (its model hook compares against uppercase values before normalization, so a known name in another case
+takes this spelling, and vLLM's `mtp` and `draft_model` become `NEXTN` and `STANDALONE`), while vLLM uses lowercase method names (including `dflash` and `dspark`).
+On both engines the list, like the tool call parsers, is only a set of suggestions: a name outside it reaches the engine verbatim, and whether
+the image's engine supports it is the deployer's to check. For KV precision, each engine's list
 includes all upstream values (vLLM's `CacheDType` and SGLang's `--kv-cache-dtype` choices).
 
 Similar names, different vocabularies: `--quantization` is the engine's quantization method (such as `modelslim`), while `weights.quantization`
@@ -165,10 +168,11 @@ implicit default fallback.
 Hard requirements of vendor engine builds must also be specified in `args` for each spec; the platform does not inject them based on vendor. For example, the SGLang
 build for Hygon DTK has a flash-attention kernel that accepts only 64-token paged KV blocks. With SGLang's default `--page-size 1`,
 loading and graph capture complete and `/health` passes, but the first `forward_extend` reports
-`Paged KV cache block size must be 64` and triggers a VMFault, while the container process does not exit. On DCUs,
-fa3 is also selected automatically when `--attention-backend` is omitted, so every hygon (or DTK image) sglang spec must contain exactly
-one `--page-size 64`; `internal/server/inferencecatalog/seed/hygon_sglang_test.go` validates every spec
-in the built-in catalog. An explicit `--page-size` in the deployment form takes precedence over the template, and the flag still appears only once in the launch command.
+`Paged KV cache block size must be 64` and triggers a VMFault, while the container process does not exit. Hygon profiles using fa3 must set
+`--page-size 64`, including when the image selects fa3 automatically. The K100 image for DeepSeek V4 Flash
+selects the `dsv4` backend, which uses 256-token KV pages. Its profile sets `--attention-backend dsv4 --page-size 256`.
+`internal/server/inferencecatalog/seed/hygon_sglang_test.go` checks that each Hygon profile specifies its backend's page size exactly once.
+An explicit `--page-size` in the deployment form takes precedence over the template.
 
 ### weights.sources: Compact Single-Key Form
 
@@ -397,7 +401,7 @@ Rules:
 - **One variable spelling**: documentation and examples always write the prefixed `${GPUWORKS_X}`; the older unprefixed spelling still expands as an alias in template fields, while a hand-written manual command recognizes only the prefixed one.
 - **One set of units**: sizes in a spec are always bytes (`*_bytes`), durations always seconds (`*_sec`), and container paths always absolute, clean paths (`mount_path`, `unpack_to`).
 - **One container path space**: no two mounts in the table (primary weights, components, assets, dirs, KV disk tier, deployment mounts, compute network files) and the platform directory `/gpuworks` may target the same path or nest inside each other, by one rule (`proto.ContainerPathsOverlap`). The template's own paths (the model mount, component `mount_path`s, asset `unpack_to`s, dir `mount_path`s) are checked against each other on import and a conflict is `CATALOG_MOUNT_PATH_CONFLICT` (its parameters name both fields and paths; several assets may unpack into one directory); together with the deployment's own mounts and the platform's they are checked again on evaluation, creation and every launch, where one target is `MOUNT_TARGET_DUPLICATE`, nesting is `MOUNT_TARGET_NESTED` and a mount on `/gpuworks` is `MOUNT_TARGET_RESERVED` (a deployment restarted as stored keeps a mount it was created with, unless it would cover this launch's peers file).
-- **Agent capability**: each facility only the node's agent can provide has one capability name; a launch that uses it goes only to nodes that announce the capability, and an older agent's node is refused with the scheduling reason `agent_capability_missing` (parameters `capability`, `node`), so the deployment waits for an upgrade or another node instead of starting a container that lacks what the template declared. Declaring `dirs` needs `mount.managed_dirs`; referencing `${GPUWORKS_PEERS_FILE}` in a launch field needs `launch.peers_file`, while a multi-node launch that does not reference it starts on an older agent as before, only without the peers file and its environment variable.
+- **Agent capability**: each facility only the node's agent can provide has one capability name; a launch that uses it goes only to nodes that announce the capability, and an older agent's node is refused with the scheduling reason `agent_capability_missing` (parameters `capability`, `node`), so the deployment waits for an upgrade or another node instead of starting a container that lacks what the template declared. Declaring `dirs` needs `mount.managed_dirs`; referencing `${GPUWORKS_PEERS_FILE}` in a launch field needs `launch.peers_file`, while a multi-node launch that does not reference it starts on an older agent as before, only without the peers file and its environment variable. A launch with a container CPU or memory limit needs `launch.resource_limits`: the docker, nerdctl and Kubernetes runtimes can enforce limits, and docker and nerdctl also need cgroups with a memory limit and a CPU quota (a rootless runtime needs the cpu and memory controllers delegated). A current agent that cannot enforce them does not announce the capability but gives a reason code in the hello's `resource_limits_unavailable`: `RESOURCE_LIMITS_RUNTIME_UNSUPPORTED` (the runtime has no container limits at all, such as runveil or host processes) or `RESOURCE_LIMITS_CGROUP_UNAVAILABLE` (cgroup controllers are missing, or the check got no answer). The capability and the reason are reported only at connect; a change in the runtime is picked up when the agent reconnects. The agent itself also refuses a limit it cannot enforce before pulling the image, failing the start with the same reason code, and never starts the container without the limit.
 
 ## entrypoint: The Sole Declaration Point for Entrypoint Overrides
 
@@ -592,7 +596,7 @@ api:
     - {name: seconds, kind: number}
     - {name: size, kind: select, options: [640x360, 1280x720]}
     - {name: input_reference, kind: image, encoding: data_url}
-    example_input:                # Optional working example for the primary text input (prompt / input / query)
+    example_input:                # Optional working example for primary inputs (prompt / input / query; message for chat; state / questions for decide)
       prompt: "A sunrise over mountains"
 ```
 
@@ -605,11 +609,13 @@ Special cases:
 `openai.video.generate` must use `async` on `/v1/videos` and
 `sync` on `/v1/videos/sync`. In addition to `/v1/audio/speech`, `openai.audio.speech` can declare `/v1/audio/generate`
 (the vllm-omni route for text-to-audio models such as Stable Audio, with the same request and response shapes; their
-`/v1/audio/speech` does not recognize clip duration). The `name` in `inputs` must not use the reserved word `model`.
+`/v1/audio/speech` does not recognize clip duration). The `name` in `inputs` must not use the reserved word `model` or any primary input of the operation. `kind` accepts `text`, `number`, `select`, `json`, `audio`, `image`, or `file`. Media kinds (`audio`, `image`, `file`) require `encoding` (`data_url` or `multipart`) and may declare `max_bytes` (per-file byte ceiling) and `formats` (`[{mime, extensions[]}]`, constraining browser file pickers and normalizing empty or alias browser MIME values to the declared canonical `mime`). `audio`, `image`, `file`, and `select` may set `multiple: true` for list fields, optionally bounded by `max_items` (positive count); a `multiple: true` `select` may also declare `defaults_by_count` (a 2D list giving default selections for `1..N` items, mutually exclusive with `default`, such as `[input]` for one clip and `[reference, comparison]` for two).
 
 `example_input` provides a ready-to-run value for models that require a specific format (such as the tagged prompt for `pfnet/plamo-2-translate`):
-the curl / Python examples under "Usage" on the template page and the initial input in Playground use it instead of a generic example, preserving it exactly (including multiple lines and trailing newlines).
-It only affects examples and initial values and never rewrites actual requests. Keys must be the operation's primary text input, and values must be nonempty. Examples also include `request_defaults`.
+the curl / Python examples under "Usage" on the template page and the initial input of every Playground page use it instead of a generic example, preserving it exactly (including multiple lines and trailing newlines).
+It only affects examples and initial values and never rewrites actual requests. Keys must be the operation's primary text input, and values must be nonempty. The primary input of `openai.chat`, `messages`, is a list, so it accepts only the key `message`: the text of the first user message (such as `<image> SVG:` for `baidu/unlimited-svg`), which Playground prefills in an empty conversation. `systemone.decide` accepts `state` (state string) and `questions` (a JSON object string of questions without duplicate keys, preserving declared Choice candidate ordering; when `questions` is declared without `state`, `state` defaults to `""`, and required multi-value `audio` inputs receive a minimal valid WAV placeholder data URL). Examples also include `request_defaults`.
+
+Playground merges `request_defaults` per page ([ADR 0015](../adr/0015-playground-request-composition.md)): form pages merge it into the request as fixed values; the chat page uses it to initialize the parameter panel, checking and filling the fields the panel has and putting the rest into "Extra parameters", where the user can change them. It does not rewrite requests that call the API directly; server-side default sampling belongs in the engine arguments (`--override-generation-config` for vLLM).
 
 `max_reference_images` is valid only on `openai.image.edit` and declares how many reference images one edit accepts (a positive count, default 1; the platform sets no upper bound, so state what the engine actually accepts). Each reference image is one `image` part of the multipart request, in upload order; Playground uses it to allow selecting several images, show their order, and cap the count.
 
@@ -632,7 +638,7 @@ api:
 Only `hf://org/repo@<40-hex-commit>` or `ms://org/repo@<40-hex-commit>` is accepted; arbitrary URLs, file paths, and mutable branches are not allowed.
 Automatic resolution still tries the inference service's tokenize endpoints and the node's existing vocabulary first. Without a node vocabulary, it uses this declaration, or the weight repository if none is declared. Manually selected sources are unaffected.
 
-New deployments save the declaration in their snapshot, and an existing snapshot's declaration takes precedence. Deployments that have deviated from the template do not automatically use template declarations, including those in the snapshot. If an old snapshot lacks one, a declaration added to the current template applies only when the model, spec and source, engine, image, and the actual weights' provider, repository, revision, and subfolder all match. Managed evaluations from legacy clients that omit the source and leave the reference empty also use this declaration; tokenizer repositories are never guessed from model names or READMEs.
+New deployments save the declaration in their snapshot, and an existing snapshot's declaration takes precedence. The tokenizer follows the weights: as long as the weights a deployment actually mounts are still the provider, repository, revision and subfolder declared by the spec it was created from, the declaration applies, even after its arguments, image or other settings were changed (the deployment deviates from the template). If an old snapshot lacks one, a declaration added to the current template applies under the same condition: the model, spec and source, and the actual weights' provider, repository, revision, and subfolder all match. Managed evaluations from legacy clients that omit the source and leave the reference empty also use this declaration; tokenizer repositories are never guessed from model names or READMEs.
 
 ### api.metrics: Engine Metric Mapping
 
@@ -829,24 +835,24 @@ Warnings do not block import. A successful import response includes the same `wa
   [Image Catalog and Inference Image Families](image-families.md#manifest-格式).
 
 <!-- translation-source-sha256: 987d33a952651d5b137a2c3a48aacfbf40b3efecfc00a4738e536304577ec69c # Inference Catalog model.yaml Syntax Reference -->
-<!-- translation-source-sha256: 11f2dc6a5c907ebac9e360954770fd0c505b7ac3cf3ff9722b83b7d87dbf411a ## Overview -->
+<!-- translation-source-sha256: 79a18bb26e45b993d195fe01087ba9566f53e634117deada735b9a7a0bcd2e6a ## Overview -->
 <!-- translation-source-sha256: d1cab9aa487c9a1159b67fd447e19bf5893c615e86468538eb50068dd1c9d3b7 ## Model-Level Fields -->
-<!-- translation-source-sha256: e6706c6959237b1746a59ac8b76ec4f509051bc6c8e72113f5eaed4b7f0cc215 ## Spec-Level Fields -->
-<!-- translation-source-sha256: 5514abf483ab7da4e47e650340bc5fa104c07f131905307d15db4b9eceb665bc ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
+<!-- translation-source-sha256: 3e050a5693fb46ef522f80f97cbeb107bf48ef54bcffce48423f28f0d5f3835f ## Spec-Level Fields -->
+<!-- translation-source-sha256: c7802809c3d1a55c04b154b72206569ba0d5115d1b54316d2d1078865922bf53 ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
 <!-- translation-source-sha256: da0b0a8be2391dca43fb283b931a3583caec9c661ce1118fe70a91643b7bda93 ### weights.sources: Compact Single-Key Form -->
 <!-- translation-source-sha256: bee9f386d67fd025872be87fc0d6417ca7ea768faa95f1e839f32af63e0822f4 ### image_sources: Image Sources Declared by the Template -->
 <!-- translation-source-sha256: ad7eaab32f35f7cd46870557a94a23d13cc8e4863699c8207732d7291eac22d4 ### GPU Selectors (gpus / unsupported[].gpus) -->
 <!-- translation-source-sha256: 10f8e878fe47c8726cfd234b9ccbd6beffa018e6242632cb689e45ea41bff5fe ### Display Names -->
 <!-- translation-source-sha256: e3430d7e59546f9f0e233c4f700ce07ec690a95a04bb7273d626354f5d919d1f ### assets[] -->
 <!-- translation-source-sha256: 83b305081ab8f015fcc842b0f7d0a0d03a0c7e75846702aff54692db07c1894d ### PD Layout and Manual Command -->
-<!-- translation-source-sha256: 976c5f757c4398eddc3f8ce19c60b6a6b6db748335931649b2dd0f6939be82a3 ## What the Template Declares and What the Platform Provides -->
+<!-- translation-source-sha256: 176db8f4df2199f8502e798a84e1bb3533e61144f0f1fb94e41a3f8367d0e7dd ## What the Template Declares and What the Platform Provides -->
 <!-- translation-source-sha256: ca8ad9d228ec55ff4037230581f5a1230b2b5fed81b4a0103dfa73df72cd835d ## entrypoint: The Sole Declaration Point for Entrypoint Overrides -->
 <!-- translation-source-sha256: 8aa019b6e8ab20f918555f11275840ef6da3032607bd6140c43350c2e156f044 ## placement: Starlark Topology Derivation -->
 <!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 <!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
-<!-- translation-source-sha256: b01668b34d029e72fa32f03c01631d123be2ab05c7fb5ad8edfcad66faef7c82 ## api: External HTTP Contract -->
-<!-- translation-source-sha256: 4070ee0770711185358f42c24fdc671a935929a1849ef47543173cae553e89a3 ### api.tokenizer_ref: Independent Tokenizer Source -->
+<!-- translation-source-sha256: 422f551f21b4d515b4b27624ed86e9aadd1b20b5d899221e00d590b20244b69e ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 75cb40c1939c8cdde57f7bd9725a60ef6833cac64140a595a9d88c85da2a1c7f ### api.tokenizer_ref: Independent Tokenizer Source -->
 <!-- translation-source-sha256: 7a250e5a02165b91282a0bc517187d409ca0a3991ff66ccde34262b5bda86067 ### api.metrics: Engine Metric Mapping -->
 <!-- translation-source-sha256: c43a7f1c915e00849d832b88aa1423056a03dc492634a4d24793ca3c94807e8d ### api.request_stats: Per-Request Statistics in Responses -->
 <!-- translation-source-sha256: 9203eaf09250b38d293f241e7f2aee52baa7d892ee3c1ebfa30c885089dc3235 ## components: Multiple Weight Sets -->
@@ -854,14 +860,14 @@ Warnings do not block import. A successful import response includes the same `wa
 <!-- translation-source-sha256: 7620f9348a37aef34bcf86161854f38f331c06682ad4a107b572bec32258b27f ## performance_tradeoffs: Reasons for Performance-Costing Settings -->
 <!-- translation-source-sha256: 2ebe9bf5d43fdc1e745261f42679fd5503d1e94c1c37aaa7ffffdc4a46edbf40 ## Pre-Import Checks and Warnings -->
 <!-- translation-source-sha256: 439b1bcae33f36e507bd1217f4552947335ee6d22d0072b928a34e3ba1fbd9ac ## Validation Entry Points and Tools -->
-<!-- translation-localized-code-block: a580200df2b28bc011bb736a64288086932955375e5ae8897762ee97bd667e26 8e0792250b6c0eb3ec0dad5bfca28308dc0b1afeb27e9c33bb24ddb21e20ba07 -->
+<!-- translation-localized-code-block: af007ac86b0112ecdaccb7a2ecf7dfb1426bdc6b3724cb644b7d4ac5188f6867 0ea2b12ae080ffebed1ecae5117c62853c7ecc31c89a9ad75bab6fba7eca6371 -->
 <!-- translation-localized-code-block: 9a54a7271e193f98f78581cbb5fb446f8d5d1aa46c942d8f4fb3536f5f81b115 22ec1397368cfc809b65ad278feb838b5690c611dd587bc022c6e151b5596d99 Translate YAML comments and illustrative user-facing reason text. -->
 <!-- translation-localized-code-block: 4cf9267c119973bda779b8e29a9ad818c097c803df34a09ac14492502ab9dce2 e78acb98a7a082fdad6d2080ea7754cc18152f1bec68f60c312e46e33f3bfd59 -->
 <!-- translation-localized-code-block: e28686136fbe7b0d12c9c674730602018dfcabbdcc80267b7c135df4b687c67b 6d4450e6bdb0328e860e63ffa596f48efb38a084deedd3530509a23dae9149ec -->
 <!-- translation-localized-code-block: 06db934de28e923689ee3d7a5291cfb9c5c39413ce9a4c3a87dfc3b0d6dc051d 213afdd99d9dc95fee88560f64a09e012578484b424f46c160ffd92f44b8bd72 Translate YAML comments and illustrative user-facing reason text. -->
 <!-- translation-localized-code-block: 0db7a21f5d58dc3f0536ef0b3909ce67ba6415f6c0e158dbee9122f79b1f2209 8da5a4455c5d0ab53369e8e0b4455543b9acd70a2615f7faf4b34b620d9cd204 Translate the inline shell comment. -->
 <!-- translation-localized-code-block: a611f2e8254725bdcf88ae19eb23c532ef8c679903131a8881bbd61f09aafdb2 33859cded67f664966175739bc36d429175e7fe4c8f3d71422f40719d24be6e6 Translate YAML comments and illustrative user-facing reason text. -->
-<!-- translation-localized-code-block: bee5e6aa5c268b0bca3195996e1394ed7ca27c6938ea75731026b323c425c162 50a7b72308d2093f9b328d73f1c889122beed6408c02fe79a803f0bd63b3246f Translate YAML comments and illustrative user-facing reason text. -->
+<!-- translation-localized-code-block: 151f143ab24f08d036968baacae07125b714bca63c205ea0be8ae3812a2a220d 0b8efcb47cc8de90a335fd7271f5781fdf5b97c8a3d1895f20384d6c79655113 -->
 <!-- translation-localized-code-block: ed93aa7d8dc7ab4de4eb6a57ba14a8d08385ab5c6f68ce1d01d09b1520808e6c 6eea2db5a786a386d47baff90f8f621ce18884b6a8f127c011e81e77c4de00ed -->
 <!-- translation-localized-code-block: a7d524edd753182838ebcc0b5d00da0acb23a4e6ceb9481fd31f031c520b6138 7454b07423d39cda5d3f4e571f923044557c02bd167ecf53284bb63e4e601388 Translate YAML comments and illustrative user-facing reason text. -->
 <!-- translation-localized-code-block: cb01e807364a6fa35f11fd6e177ffbbcbfe444a9860c0043a088d4693962c102 7c96acf3d55e07b7b1526005845a7f4eaae06818f9de255105ab3e2d2216985f Translate YAML comments and illustrative user-facing reason text. -->

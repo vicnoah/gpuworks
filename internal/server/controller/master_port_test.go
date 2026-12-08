@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A replacement generation led from a node waits while a leaving leader of
@@ -42,7 +43,7 @@ func TestMasterPortHolderIsALeavingLeaderOnTheSameNode(t *testing.T) {
 // pass instead of handing the matcher a partial set that would read healthy
 // replicas as unclaimed.
 func TestDeploymentNodesFailsTheReadRatherThanDroppingANode(t *testing.T) {
-	st, err := store.Open("file:controller_deployment_nodes_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_deployment_nodes_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

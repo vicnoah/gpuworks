@@ -451,7 +451,7 @@ func TestAgentUpgradeRunAndItemsWireSlotsAndWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := r.store.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: a.ID, ServedName: "shared", Engine: "vllm", State: "active"})
+	d, err := createDeployment(r.store, &store.Deployment{ModelID: model.ID, NodeID: a.ID, ServedName: "shared", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

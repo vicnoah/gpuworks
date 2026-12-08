@@ -18,6 +18,13 @@ func (e *Env) CreatePendingNode(t testing.TB, name string) (uuid, token string) 
 	return node.UUID, token
 }
 
+// holdsSession reports whether this server holds the node's session. A
+// graceful server stop leaves the node's row online (ADR 0074, 2026-12-04
+// amendment), so after a restart only the session says the node is back.
+func (e *Env) holdsSession(uuid string) bool {
+	return e.app == nil || e.app.Hub().Online(uuid)
+}
+
 // NodeOnlineUUID reports whether the node is online right now. A server_dial
 // node can come online without the caller's own dial: the hub redials every
 // registered server_dial address on its reconnect interval, and an agent serves
@@ -29,7 +36,7 @@ func (e *Env) NodeOnlineUUID(uuid string) bool {
 	}
 	for _, node := range nodes {
 		if node.UUID == uuid {
-			return node.State == store.NodeStateOnline
+			return node.State == store.NodeStateOnline && e.holdsSession(uuid)
 		}
 	}
 	return false
@@ -48,7 +55,7 @@ func (e *Env) WaitNodeStateUUID(t testing.TB, uuid, state string, timeout time.D
 		}
 		for _, node := range nodes {
 			if node.UUID == uuid {
-				return node.State == state
+				return node.State == state && (state != store.NodeStateOnline || e.holdsSession(uuid))
 			}
 		}
 		return false

@@ -11,6 +11,8 @@ import (
 	"strconv"
 
 	"golang.org/x/sys/unix"
+
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // runUserLockPath is the machine-wide lock around creating the runtime user.
@@ -53,7 +55,7 @@ func ensureRunUser(ctx context.Context, name string) (*user.User, error) {
 	if account, err := user.Lookup(name); err == nil {
 		return account, nil
 	}
-	slog.Info("runtime command", "runtime", "udocker", "args", []string{"useradd", "-m", name})
+	slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"useradd", "-m", name}))
 	_ = exec.CommandContext(ctx, "useradd", "-m", name).Run() // a concurrent creator outside our lock wins
 	return user.Lookup(name)
 }

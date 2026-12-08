@@ -10,11 +10,12 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDeploymentRestartRequestedAtMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +83,7 @@ func TestDeploymentRestartRequestedAtMigration(t *testing.T) {
 }
 
 func TestRollingRestartRequestAndFinish(t *testing.T) {
-	st, err := Open("file:store_rolling_restart_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_rolling_restart_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestRollingRestartRequestAndFinish(t *testing.T) {
 // leaving, failed attempts included, and ends a rolling restart, in one write;
 // a deployment that stopped meanwhile is refused and untouched.
 func TestRestartDeploymentNowRetiresEveryInstanceAtOnce(t *testing.T) {
-	st, err := Open("file:store_restart_now_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_restart_now_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestRestartDeploymentNowRetiresEveryInstanceAtOnce(t *testing.T) {
 // Starting is conditional on the deployment being stopped: an active one is
 // left as it is, a deleting one is never brought back.
 func TestStartDeploymentOnlyStartsAStoppedDeployment(t *testing.T) {
-	st, err := Open("file:store_start_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_start_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

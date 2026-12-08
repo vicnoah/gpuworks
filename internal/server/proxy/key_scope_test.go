@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type keyScopeRig struct {
@@ -36,7 +37,7 @@ func newKeyScopeRig(t *testing.T) *keyScopeRig {
 		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop"}]}`)
 	}))
 	t.Cleanup(upstream.Close)
-	st, err := store.Open("file:proxy_key_scope_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_key_scope_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func newKeyScopeRig(t *testing.T) *keyScopeRig {
 	}
 	rig := &keyScopeRig{st: st, upstreamHits: &hits}
 	for i, name := range []string{"alpha", "beta"} {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: name, ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
+		dep, err := createDeployment(st, &store.Deployment{Name: name, ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +200,7 @@ func TestInProcessRequestsKeepTheirKeyScope(t *testing.T) {
 // Two deployments may share a served name during a rollout; a scoped key
 // only ever routes among its own, even when another one could serve.
 func TestScopedSelectionAmongDeploymentsSharingAName(t *testing.T) {
-	st, err := store.Open("file:proxy_key_scope_shared?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_key_scope_shared"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +213,7 @@ func TestScopedSelectionAmongDeploymentsSharingAName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serving, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "shared", Engine: "vllm", State: "active"})
+	serving, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "shared", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

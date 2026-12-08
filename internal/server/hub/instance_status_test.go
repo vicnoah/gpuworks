@@ -7,10 +7,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceStatusRequiresCurrentSessionAndOwningNode(t *testing.T) {
-	st, err := store.Open("file:hub-instance-status-session?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub-instance-status-session"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestInstanceStatusRequiresCurrentSessionAndOwningNode(t *testing.T) {
 	if err := st.DB().Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
-	instance, err := st.CreateInstance(&store.Instance{UUID: "session-instance", NodeID: node.ID, State: proto.InstRunning})
+	instance, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "session-instance", NodeID: node.ID, State: proto.InstRunning})
 	if err != nil {
 		t.Fatal(err)
 	}

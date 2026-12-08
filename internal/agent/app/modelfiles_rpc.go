@@ -17,23 +17,15 @@ import (
 	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-type registerPathParams struct {
-	Path          string `json:"path"`
-	ParseMetadata bool   `json:"inspect_metadata,omitempty"`
-	StorageID     uint   `json:"storage_id,omitempty"`
+type inspectModelDirParams struct {
+	Path      string `json:"path"`
+	StorageID uint   `json:"storage_id,omitempty"`
 }
 
-type registerPathResult struct {
-	Path      string                `json:"path"`
-	SizeBytes int64                 `json:"size_bytes"`
-	Metadata  *modelmetadata.Report `json:"metadata,omitempty"`
-	// Revision is the commit a huggingface download left in the directory's
-	// metadata, when all its files share one (modelscan.HuggingFaceCommit).
-	Revision string `json:"revision,omitempty"`
-}
-
-func (n *NodeRuntime) rpcRegisterPath(ctx context.Context, params json.RawMessage) (any, error) {
-	var p registerPathParams
+// rpcInspectModelDir answers what a directory on this node holds, without
+// deciding whether it may be registered: that is the server's call.
+func (n *NodeRuntime) rpcInspectModelDir(ctx context.Context, params json.RawMessage) (any, error) {
+	var p inspectModelDirParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
 	}
@@ -41,63 +33,43 @@ func (n *NodeRuntime) rpcRegisterPath(ctx context.Context, params json.RawMessag
 	if p.Path == "." || p.Path == "" {
 		return nil, fmt.Errorf("path is required")
 	}
-	var result registerPathResult
-	var root string
-	if p.StorageID != 0 {
-		var err error
-		root, _, err = n.readyMount(p.StorageID)
+	if p.StorageID == 0 {
+		result, err := modelscan.InspectDir(ctx, "", p.Path)
 		if err != nil {
-			return nil, err
+			return nil, inspectDirError(p.Path, err)
 		}
+		return result, nil
 	}
-	readModelDirectory := func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var report modelmetadata.Report
-		var err error
-		// Registration adopts a user-supplied directory rather than a verified
-		// download manifest. Recognize this exact directory before walking its
-		// bytes, even when the server already has metadata for the model.
-		if root != "" {
-			report, err = modelscan.ParseMetadataWithin(ctx, root, p.Path)
-		} else {
-			report, err = modelscan.ParseMetadata(ctx, p.Path)
-		}
-		if err != nil {
-			return err
-		}
-		if err := report.ValidateSingleEntry(); err != nil {
-			return err
-		}
-		if p.ParseMetadata {
-			result.Metadata = &report
-		}
-		info, err := os.Stat(p.Path)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("path is not a directory: %s", p.Path)
-		}
-		size, err := validateModelDir(p.Path)
-		if err != nil {
-			return err
-		}
-		result.Path, result.SizeBytes = p.Path, size
-		result.Revision = modelscan.HuggingFaceCommit(p.Path)
-		return ctx.Err()
-	}
-	var err error
-	if p.StorageID != 0 {
-		err = n.storageDo(p.StorageID, "parse_metadata", 50*time.Second+n.storageTimeouts().scanGrace, readModelDirectory)
-	} else {
-		err = readModelDirectory()
-	}
+	root, _, err := n.storageWork().readyMount(p.StorageID)
 	if err != nil {
 		return nil, err
 	}
+	// Only a path under this node's mount can be "not found" there: one the
+	// server built from a stale mount path is refused, not reported gone.
+	if !pathWithin(root, p.Path) || filepath.Clean(root) == p.Path {
+		return nil, fmt.Errorf("path %s is outside storage %d", p.Path, p.StorageID)
+	}
+	var result modelmetadata.DirInspection
+	// storageDo returns fn's error unchanged when fn finishes, and its own
+	// when the mount does not answer; result is read only after success.
+	err = n.storageDo(p.StorageID, "parse_metadata", 50*time.Second+n.storageTimeouts().scanGrace, func() error {
+		var err error
+		result, err = modelscan.InspectDir(ctx, root, p.Path)
+		return err
+	})
+	if err != nil {
+		return nil, inspectDirError(p.Path, err)
+	}
 	return result, nil
+}
+
+// inspectDirError codes a directory that is not there as PATH_NOT_FOUND, so
+// the server can tell "nothing left to delete" from "could not look".
+func inspectDirError(path string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return &proto.RPCError{Code: proto.ErrorPathNotFound, Message: err.Error(), Params: map[string]any{"path": path}}
+	}
+	return err
 }
 
 // validateModelDir is the finished-model-directory check; modelscan owns it so

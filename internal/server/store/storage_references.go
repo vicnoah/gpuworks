@@ -18,7 +18,7 @@ type StorageModelReferences struct {
 func (s *Store) StorageModelReferences(storageID uint, excludedStates []string) (StorageModelReferences, error) {
 	db := s.reader()
 	var refs StorageModelReferences
-	target := db.Model(&ModelFile{}).Where("storage_id = ?", storageID).Distinct("model_id")
+	target := acrossTenants(db).db.Model(&ModelFile{}).Where("storage_id = ?", storageID).Distinct("model_id")
 	if err := target.Order("model_id").Pluck("model_id", &refs.ModelIDs).Error; err != nil {
 		return refs, err
 	}
@@ -27,7 +27,7 @@ func (s *Store) StorageModelReferences(storageID uint, excludedStates []string) 
 			Where("id IN ?", refs.ModelIDs).Order("id").Pluck("id", &refs.OtherModelIDs).Error; err != nil {
 			return refs, err
 		}
-		if err := db.Select("id", "model_id").Where("model_id IN ?", refs.ModelIDs).Find(&refs.ModelUsers).Error; err != nil {
+		if err := acrossTenants(db).db.Select("id", "model_id").Where("model_id IN ?", refs.ModelIDs).Find(&refs.ModelUsers).Error; err != nil {
 			return refs, err
 		}
 	}
@@ -44,12 +44,12 @@ func (s *Store) StorageUsers(storageID uint, excludedStates []string) (StorageIn
 	if err != nil {
 		return users, err
 	}
-	target := db.Model(&ModelFile{}).Select("1").
+	target := acrossTenants(db).db.Model(&ModelFile{}).Select("1").
 		Where("model_id = deployments.model_id AND storage_id = ?", storageID)
-	other := storageModelsWithOtherSources(db, storageID, excludedStates).
+	other := storageModelsWithOtherSources(acrossTenants(db).db, storageID, excludedStates).
 		Select("1").Where("models.id = deployments.model_id")
 	var modelUsers []uint
-	if err := db.Model(&Deployment{}).Where("EXISTS (?) AND NOT EXISTS (?)", target, other).
+	if err := acrossTenants(db).db.Model(&Deployment{}).Where("EXISTS (?) AND NOT EXISTS (?)", target, other).
 		Pluck("id", &modelUsers).Error; err != nil {
 		return users, err
 	}
@@ -72,7 +72,7 @@ func storageDirectUsers(db *gorm.DB, storageID uint) (StorageInUseError, error) 
 		DeploymentID uint
 		UUID         string
 	}
-	if err := db.Table("instance_model_files").
+	if err := acrossTenants(db).db.Table("instance_model_files").
 		Joins("JOIN instances ON instances.id = instance_model_files.instance_id").
 		Joins("JOIN model_files ON model_files.id = instance_model_files.model_file_id").
 		Where("model_files.storage_id = ?", storageID).

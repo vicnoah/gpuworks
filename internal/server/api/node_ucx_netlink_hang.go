@@ -39,3 +39,12 @@ func (a *apiHandlers) ucxNetlinkHangOf() func(uuid string) *proto.UCXNetlinkHang
 	}
 	return a.d.NodeRuntime.UCXNetlinkHang
 }
+
+// resourceLimitsUnavailableOf is NodeRuntime's ResourceLimitsUnavailable, nil
+// without a hub.
+func (a *apiHandlers) resourceLimitsUnavailableOf() func(uuid string) string {
+	if a.d.NodeRuntime == nil {
+		return nil
+	}
+	return a.d.NodeRuntime.ResourceLimitsUnavailable
+}

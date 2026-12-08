@@ -9,7 +9,9 @@ import (
 )
 
 // RouteInventory lists every route h serves, sorted, one "METHOD /path" per
-// route. An extension route adds its access, action and feature:
+// route. A core route adds its action, "METHOD /path [action=x.y]", unless
+// it is one of the routes that take none (route_actions.go). An extension
+// route adds its access, action and feature:
 // "METHOD /path [access=admin] [action=x.y] [feature=k]", or "[community]"
 // in place of the feature, and "[sign-in]" last on a SignIn route. A plugin route, installed now, reads
 // "METHOD /api/v1/x/<id><pattern> [access=..] [action=..] [feature=k]
@@ -49,6 +51,8 @@ func RouteInventory(h http.Handler) ([]string, error) {
 			if s.SignIn {
 				line += " [sign-in]"
 			}
+		} else if a, ok := coreRouteAction(method, route); ok {
+			line += " [action=" + a.Name() + "]"
 		}
 		out = append(out, line)
 		return nil

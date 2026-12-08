@@ -111,15 +111,20 @@ func (s *serverSettings) Upgrade(ctx context.Context, archive io.Reader, by stri
 			Fallback: "this server cannot upgrade itself (" + blocker + "); run gpuworks upgrade on its host",
 			Params:   map[string]any{"reason": blocker}}
 	}
-	if s.snapshot == nil {
+	if s.snapshot == nil && !s.replicated {
 		return dto.ServerUpgradeStarted{}, errors.New("no database to snapshot")
 	}
 	installer := selfinstall.New(layout, selfinstall.NewDeps(io.Discard), &selfinstall.IO{Out: io.Discard, Err: io.Discard, Quiet: true})
-	up, err := installer.StageSelectedInService(ctx, version.Version, archive, s.snapshot, strings.TrimSpace(by), target.Version, target.Attempt)
+	db := selfinstall.InServiceDatabase{Snapshot: s.snapshot, Replicated: s.replicated}
+	up, err := installer.StageSelectedInService(ctx, version.Version, archive, db, strings.TrimSpace(by), target.Version, target.Attempt)
 	var archiveErr *selfinstall.ArchiveError
 	var tooLarge *http.MaxBytesError
 	var editionErr *selfinstall.EditionMismatchError
+	var protocolErr *selfinstall.ConsoleProtocolError
 	switch {
+	case errors.As(err, &protocolErr):
+		return dto.ServerUpgradeStarted{}, &api.ServerSettingsError{Code: messages.ErrorServerUpgradeConsoleProtocolTooOld, Fallback: err.Error(),
+			Params: map[string]any{"release": protocolErr.Release, "required": protocolErr.Required}}
 	case errors.As(err, &editionErr):
 		return dto.ServerUpgradeStarted{}, &api.ServerSettingsError{Code: messages.ErrorServerEditionMismatch, Fallback: err.Error(),
 			Params: map[string]any{"release": editionErr.ReleaseID, "release_edition": editionErr.Release, "edition": editionErr.Installed}}

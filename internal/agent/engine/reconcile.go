@@ -221,6 +221,7 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 		// The old attempt has exited. A removal followed by a same-UUID add
 		// still has to reclaim its container and partition before replacement.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ended := e.endedContainerID(uuid)
 		cleanupErr := e.reclaimInstance(cleanupCtx, uuid)
 		cancel()
 		if cleanupErr != nil {
@@ -246,7 +247,7 @@ func (e *Engine) finishEnsure(spec proto.InstanceDesiredState) {
 		current, desired := e.desired[uuid]
 		if !desired || current.DesiredState == "stopped" {
 			e.mu.Unlock()
-			e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped})
+			e.report(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped, ContainerID: ended})
 			e.log.Info("instance torn down", "uuid", uuid)
 			e.mu.Lock()
 		}
@@ -348,20 +349,21 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 	}
 	if st.Exists {
 		if st.Running {
-			// A running deterministic container is being adopted after an agent
-			// restart. It has already served traffic, so repeating the cold
-			// sleep/wake prewarm would create an avoidable 503 window.
+			// A running deterministic container is being adopted: after an
+			// agent restart, or on any full state sync. An engine whose API
+			// server is up may have served traffic, even when it is slow to
+			// answer or answers 503, so repeating the cold sleep/wake prewarm
+			// would cut its requests in flight. One still loading has no API
+			// server yet and has served nothing; it stays under the startup
+			// probe below, which prewarms it and learns its sleep level once
+			// it turns healthy, as for a fresh start.
 			e.mu.Lock()
-			e.processLocked(spec.UUID).prewarmed = true
+			prewarmed := e.processOfLocked(spec.UUID).prewarmed
 			e.mu.Unlock()
-			if spec.Sleepable {
-				// Keep an exact level already applied by this agent. The engine
-				// probe only reports a boolean, so overwriting a known L2 value
-				// with 1 would make the next wake use the unsafe one-step path.
-				if err := e.adoptSleepLevel(ctx, spec); err != nil {
-					e.reportState(spec, proto.InstOptimizing, name, "", "sleep state probe failed: "+err.Error())
-					return
-				}
+			if !prewarmed && (!spec.Sleepable || spec.Headless || !e.adoptedEngineLoading(ctx, spec)) {
+				e.mu.Lock()
+				e.processLocked(spec.UUID).prewarmed = true
+				e.mu.Unlock()
 			}
 			e.collectAndPublishRuntimeObservation(ctx, spec, name, "", epoch)
 			e.probeAndWatch(ctx, spec, name, epoch)
@@ -379,10 +381,18 @@ func (e *Engine) startOrAdoptEpoch(ctx context.Context, spec proto.InstanceDesir
 		e.failLaunch(spec, err, proto.ErrorMountVolumeUnsupported, proto.PhaseContainerPrepare, err.Error())
 		return
 	}
+	if err := e.checkResourceLimits(ctx, spec, driver); err != nil {
+		e.failLaunch(spec, err, proto.ErrorResourceLimitsRuntimeUnsupported, proto.PhaseContainerPrepare, err.Error())
+		return
+	}
 	// A model path that is not there must fail the launch, not reach the
 	// runtime: docker creates a missing bind-mount source as an empty
 	// directory, so an unmounted NFS would otherwise start the engine on an
-	// empty /model and leave a stray directory under the mount point.
+	// empty /model and leave a stray directory under the mount point. A
+	// remount under way is waited out first, so the check sees the new mount.
+	if !e.passStorageGate(ctx, spec) {
+		return
+	}
 	if err := checkModelPaths(spec); err != nil {
 		e.failLaunch(spec, err, proto.ErrorModelPathUnavailable, proto.PhaseContainerPrepare, err.Error())
 		return

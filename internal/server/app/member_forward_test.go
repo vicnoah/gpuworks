@@ -66,9 +66,28 @@ type forwardMember struct {
 	// no answer, as during a storage stall.
 	unanswered atomic.Int64
 	seen       chan *http.Request
+	// agentConnect, when set before the member serves, takes the agent
+	// connect path of its business handler: the member's own hub.
+	agentConnect http.Handler
 }
 
 func newForwardCluster(t *testing.T, ids ...uint64) *forwardCluster {
+	t.Helper()
+	return newForwardClusterWith(t, nil, ids...)
+}
+
+// newUnprobedForwardCluster is a cluster whose members do not probe their
+// route to the leader, for a test that counts the leader's answers to
+// business connections alone.
+func newUnprobedForwardCluster(t *testing.T, ids ...uint64) *forwardCluster {
+	t.Helper()
+	return newForwardClusterWith(t, func(m *forwardMember) { m.forward.withoutReach = true }, ids...)
+}
+
+// newForwardClusterWith is newForwardCluster with setup applied to each
+// member before its routes serve, so what the member's loops read is set
+// before they start.
+func newForwardClusterWith(t *testing.T, setup func(*forwardMember), ids ...uint64) *forwardCluster {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -89,6 +108,9 @@ func newForwardCluster(t *testing.T, ids ...uint64) *forwardCluster {
 	c.pool.AddCert(ca)
 	for _, id := range ids {
 		c.members[id] = c.newMember(id)
+		if setup != nil {
+			setup(c.members[id])
+		}
 	}
 	for _, member := range c.members {
 		for _, peer := range c.members {
@@ -135,6 +157,10 @@ func (c *forwardCluster) newMember(id uint64) *forwardMember {
 		func() int { return int(m.sessions.Load()) },
 		func() { m.dropped.Add(1); m.sessions.Store(0) })
 	business := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m.agentConnect != nil && r.URL.Path == agentConnectPath {
+			m.agentConnect.ServeHTTP(w, r)
+			return
+		}
 		select {
 		case m.seen <- r:
 		default:
@@ -156,6 +182,21 @@ func (c *forwardCluster) newMember(id uint64) *forwardMember {
 			line, _ := rw.ReadString('\n')
 			fmt.Fprintf(rw, "member %d echoes %s", id, line)
 			_ = rw.Flush()
+		case "/big":
+			// A large answer, sent as fast as the route takes it.
+			w.Header().Set("Content-Length", fmt.Sprint(memberRouteBulk))
+			_, _ = io.CopyN(w, zeroReader{}, memberRouteBulk)
+		case "/upload":
+			// A handler that reads the body only after a pause, as one
+			// whose storage stalls under an upload.
+			if pause, err := time.ParseDuration(r.URL.Query().Get("pause")); err == nil {
+				time.Sleep(pause)
+			}
+			n, err := io.Copy(io.Discard, r.Body)
+			fmt.Fprintf(w, "read=%d err=%v", n, err)
+		case "/hold":
+			// A long generation: no answer starts while the request lasts.
+			<-r.Context().Done()
 		case "/slow":
 			select {
 			case <-r.Context().Done():
@@ -237,7 +278,7 @@ func forwardGet(t *testing.T, url string, header ...string) (int, string, http.H
 }
 
 func TestMemberForwardsBusinessToTheLeaderAsTheClientSentIt(t *testing.T) {
-	c := newForwardCluster(t, 1, 2, 3)
+	c := newUnprobedForwardCluster(t, 1, 2, 3)
 	c.lead(2)
 	// The leader serves its own requests itself.
 	if status, body, _ := forwardGet(t, c.members[2].public.URL+"/api/v1/nodes"); status != 200 || !strings.HasPrefix(body, "member=2 ") {
@@ -327,7 +368,7 @@ func TestMemberForwardCarriesStreamsAndUpgrades(t *testing.T) {
 }
 
 func TestMemberForwardRefusesInsteadOfGuessing(t *testing.T) {
-	c := newForwardCluster(t, 1, 2, 3)
+	c := newUnprobedForwardCluster(t, 1, 2, 3)
 	refused := func(name, url, reason string) {
 		t.Helper()
 		before := c.refused(reason)
@@ -506,7 +547,7 @@ func TestMemberForwardIsInertWithoutARoute(t *testing.T) {
 // admitted, a module that answers nothing, and a member with no route are
 // all "no answer", and nothing is served to a caller without a certificate.
 func TestMemberAsksAnotherMembersModule(t *testing.T) {
-	c := newForwardCluster(t, 1, 2, 3)
+	c := newUnprobedForwardCluster(t, 1, 2, 3)
 	for id, m := range c.members {
 		m.forward.answers = func(name string) MemberAnswerer {
 			if name != "fake" {
@@ -648,7 +689,7 @@ func TestAModuleAsksAMemberInTheOrderNewStartsIt(t *testing.T) {
 // answered "not ready", and the next request on the same connection asks
 // again and is served.
 func TestGrantTimeoutDuringAStallDoesNotRefuseTheMembersConnectionAfterwards(t *testing.T) {
-	c := newForwardCluster(t, 1, 2)
+	c := newUnprobedForwardCluster(t, 1, 2)
 	c.lead(2)
 	leader, follower := c.members[2], c.members[1]
 	leader.unanswered.Store(2)
@@ -674,7 +715,7 @@ func TestGrantTimeoutDuringAStallDoesNotRefuseTheMembersConnectionAfterwards(t *
 		t.Fatalf("a decided connection: status %d, asked %d times", status, leader.authorized.Load())
 	}
 	// A refusal is an answer, and is kept.
-	c2 := newForwardCluster(t, 1, 2)
+	c2 := newUnprobedForwardCluster(t, 1, 2)
 	c2.lead(2)
 	c2.members[2].admit.Store(false)
 	for range 2 {

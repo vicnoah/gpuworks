@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -58,61 +57,6 @@ func (s *Store) UpsertModel(m *Model) (*Model, error) {
 	// Keep its metadata and reuse the committed artifact instead of surfacing
 	// a unique-index error or overwriting the winner's fields.
 	return s.FindOrCreateModel(m)
-}
-
-// RegisterLocalModel creates or updates a local model and its registered file
-// atomically. The filesystem path is never moved or copied.
-func (s *Store) RegisterLocalModel(m *Model, ref FileRef, path string, sizeBytes int64) (*Model, *ModelFile, error) {
-	normalizeModelIdentity(m)
-	ref = s.resolveRef(ref)
-	storageID, nodeID := ref.StorageID, ref.NodeID
-	var out Model
-	var mf ModelFile
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var existing Model
-		err := modelIdentityQuery(tx, m).First(&existing).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if err := tx.Create(m).Error; err != nil {
-				return err
-			}
-			out = *m
-		} else if err != nil {
-			return err
-		} else {
-			m.ID = existing.ID
-			if err := tx.Model(&existing).Updates(map[string]any{
-				"name": m.Name, "arch": m.Arch, "quant_label": m.QuantLabel,
-				"weight_bytes": m.WeightBytes, "dtype": m.Dtype, "meta": m.Meta, "image_id": m.ImageID,
-				"readme": m.README, "logo_path": m.LogoPath, "origin_created_at": m.OriginCreatedAt,
-				"origin_updated_at": m.OriginUpdatedAt, "context_length": m.ContextLength, "precision": m.Precision,
-			}).Error; err != nil {
-				return err
-			}
-			out = existing
-			if err := tx.First(&out, out.ID).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.Where("model_id = ? AND storage_id = ? AND node_id = ?", out.ID, storageID, nodeID).First(&mf).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-			mf = ModelFile{ModelID: out.ID, StorageID: storageID, NodeID: nodeID, Path: path, State: proto.MFRegistered, Acquisition: proto.ModelAcquireRegistered, SizeBytes: sizeBytes, Downloaded: sizeBytes}
-			if err := tx.Create(&mf).Error; err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		} else {
-			if err := tx.Model(&mf).Updates(map[string]any{"path": path, "state": proto.MFRegistered, "acquisition": proto.ModelAcquireRegistered, "size_bytes": sizeBytes, "downloaded": sizeBytes, "message": ""}).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	s.Bus.PublishChange("model", uintKey(out.ID), "local_registered")
-	s.publishModelFile(mf.ID, proto.MFRegistered)
-	return &out, &mf, nil
 }
 
 // GetModel loads a model by id.
@@ -212,16 +156,10 @@ func (s *Store) FindModelArtifact(sourceID, source, revision, subfolder string) 
 
 // ---- deployments ----
 
-// CreateDeployment persists a new deployment (desired state) that states no
-// node requirements.
-func (s *Store) CreateDeployment(d *Deployment) (*Deployment, error) {
-	return s.CreateDeploymentWithRequirements(d, nil)
-}
-
 // GetDeployment loads a deployment by id.
 func (s *Store) GetDeployment(id uint) (*Deployment, error) {
 	var d Deployment
-	if err := s.db.First(&d, id).Error; err != nil {
+	if err := acrossTenants(s.db).db.First(&d, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -233,20 +171,8 @@ func (s *Store) GetDeployment(id uint) (*Deployment, error) {
 // ListDeployments returns all deployments newest-first.
 func (s *Store) ListDeployments() ([]Deployment, error) {
 	var ds []Deployment
-	err := s.reader().Order("id desc").Find(&ds).Error
+	err := acrossTenants(s.reader()).db.Order("id desc").Find(&ds).Error
 	return ds, err
-}
-
-// DeploymentByServedName finds the newest active deployment by its served
-// model name. Callers that need to route traffic across overlapping rollout
-// attempts must use DeploymentsByServedName and select a ready instance.
-func (s *Store) DeploymentByServedName(name string) (*Deployment, error) {
-	var d Deployment
-	err := s.db.Where("served_name = ? AND desired_state = ?", name, "active").Order("id desc").First(&d).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
-	}
-	return &d, err
 }
 
 // DeploymentsByServedName returns active rollout candidates newest-first. A
@@ -254,12 +180,12 @@ func (s *Store) DeploymentByServedName(name string) (*Deployment, error) {
 // be starting while the previous deployment is still serving traffic.
 func (s *Store) DeploymentsByServedName(name string) ([]Deployment, error) {
 	var deployments []Deployment
-	err := s.db.Where("served_name = ? AND desired_state = ?", name, "active").Order("id desc").Find(&deployments).Error
+	err := acrossTenants(s.db).db.Where("served_name = ? AND desired_state = ?", name, "active").Order("id desc").Find(&deployments).Error
 	return deployments, err
 }
 
 func (s *Store) SetDeploymentRoutingPolicy(id uint, policy string) error {
-	err := s.db.Model(&Deployment{}).Where("id = ?", id).Update("routing_policy", policy).Error
+	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Update("routing_policy", policy).Error
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "routing")
 	}
@@ -283,7 +209,7 @@ func ValidHealthCheckThresholdSec(seconds int) bool {
 // SetDeploymentHealthCheck turns a deployment's health check on or off and
 // sets how long a check waits.
 func (s *Store) SetDeploymentHealthCheck(id uint, enabled bool, thresholdSec int) error {
-	err := s.db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{"health_check": enabled, "health_check_threshold_sec": thresholdSec}).Error
+	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{"health_check": enabled, "health_check_threshold_sec": thresholdSec}).Error
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "health_check")
 	}
@@ -294,7 +220,7 @@ func (s *Store) SetDeploymentHealthCheck(id uint, enabled bool, thresholdSec int
 // deployment. The change reaches the gateway's route table through the
 // published change; nothing restarts.
 func (s *Store) SetDeploymentTokenize(id uint, enabled bool) error {
-	err := s.db.Model(&Deployment{}).Where("id = ?", id).Update("tokenize_disabled", !enabled).Error
+	err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Update("tokenize_disabled", !enabled).Error
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "tokenize")
 	}
@@ -305,19 +231,35 @@ func (s *Store) SetDeploymentTokenize(id uint, enabled bool) error {
 // with the columns a check needs.
 func (s *Store) HealthCheckedDeployments() ([]Deployment, error) {
 	var out []Deployment
-	err := s.db.Select("id", "model_id", "served_name", "desired_state", "health_check", "health_check_threshold_sec").
+	err := acrossTenants(s.db).db.Select("id", "model_id", "served_name", "desired_state", "health_check", "health_check_threshold_sec").
 		Where("health_check = ?", true).Order("id").Find(&out).Error
 	return out, err
 }
 
 // SetDeploymentPlacement replaces a deployment's placement and node list,
-// the two columns a PD deployment's per-role scaling changes (ADR 0028).
-func (s *Store) SetDeploymentPlacement(id uint, placement, nodeIDs string, nodeID uint) error {
-	err := s.db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID}).Error
-	if err == nil {
-		s.Bus.PublishChange("deployment", uintKey(id), "placement")
+// the two columns a PD deployment's per-role scaling changes (ADR 0028),
+// only while the stored placement is still from, the one the caller read
+// and judged the change against (ADR 0131 decision 3): a placement another
+// write changed meanwhile is ErrStateChanged and writes nothing, and a
+// deployment deleted meanwhile is ErrNotFound.
+func (s *Store) SetDeploymentPlacement(id uint, from, placement, nodeIDs string, nodeID uint) error {
+	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ? AND placement = ?", id, from).
+		Updates(map[string]any{"placement": placement, "node_ids": nodeIDs, "node_id": nodeID})
+	if res.Error != nil {
+		return res.Error
 	}
-	return err
+	if res.RowsAffected == 0 {
+		var n int64
+		if err := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return ErrStateChanged
+	}
+	s.Bus.PublishChange("deployment", uintKey(id), "placement")
+	return nil
 }
 
 // UpdateInstanceDesiredState replaces the serialized desired state for an
@@ -326,7 +268,7 @@ func (s *Store) SetDeploymentPlacement(id uint, placement, nodeIDs string, nodeI
 // the route table to refresh because desired state carries serving identity
 // and eligibility fields used by the proxy candidate snapshot.
 func (s *Store) UpdateInstanceDesiredState(uuid, desiredStateJSON string) error {
-	err := s.db.Model(&Instance{}).Where("uuid = ?", uuid).Update("spec", desiredStateJSON).Error
+	err := acrossTenants(s.db).db.Model(&Instance{}).Where("uuid = ?", uuid).Update("spec", desiredStateJSON).Error
 	if err == nil {
 		s.Bus.PublishChange("instance", uuid, "desired-state")
 	}
@@ -342,7 +284,7 @@ func (s *Store) SetDeploymentState(id uint, state DeploymentState) error {
 	if state != DeployActive {
 		updates["restart_requested_at"] = nil
 	}
-	query := s.db.Model(&Deployment{}).Where("id = ?", id)
+	query := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id)
 	if state != DeployDeleting {
 		query = query.Where("desired_state <> ?", string(DeployDeleting))
 	}
@@ -385,51 +327,11 @@ type deletedDeployment struct {
 	removals   []InstanceEvent
 }
 
-// deleteDeploymentTx removes a deployment's rows in tx (DeleteDeployment).
+// deleteDeploymentTx removes a deployment's rows in tx (DeleteDeployment):
+// deleteDeploymentsTx with one deployment.
 func deleteDeploymentTx(tx *gorm.DB, id uint) (deletedDeployment, error) {
-	var out deletedDeployment
-	var dep Deployment
-	if err := tx.Select("ID", "Name", "ServedName").First(&dep, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return out, ErrNotFound
-		}
-		return out, err
-	}
-	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&DeletedDeployment{
-		ID: dep.ID, Name: dep.Name, ServedName: dep.ServedName, DeletedAt: time.Now().UTC(),
-	}).Error; err != nil {
-		return out, err
-	}
-	var insts []Instance
-	if err := tx.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
-		return out, err
-	}
-	for _, inst := range insts {
-		out.instances = append(out.instances, inst.UUID)
-		removed, err := deleteInstanceRecords(tx, &inst)
-		if err != nil {
-			return out, err
-		}
-		out.removals = append(out.removals, removed...)
-	}
-	if err := tx.Where("deployment_id = ?", id).Delete(&DeploymentNodeRequirement{}).Error; err != nil {
-		return out, err
-	}
-	if err := tx.Where("deployment_id = ?", id).Delete(&LifecycleSchedule{}).Error; err != nil {
-		return out, err
-	}
-	var err error
-	if out.scopedKeys, err = dropDeploymentGrants(tx, id); err != nil {
-		return out, err
-	}
-	result := tx.Delete(&Deployment{}, id)
-	if result.Error != nil {
-		return out, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return out, ErrNotFound
-	}
-	return out, nil
+	gone, err := deleteDeploymentsTx(tx, []uint{id})
+	return gone[id], err
 }
 
 // publishDeletedDeployment announces a committed deployment deletion.
@@ -457,7 +359,7 @@ func (s *Store) publishDeletedDeployment(id uint, gone deletedDeployment) {
 // that these three columns move together.
 func (s *Store) UpdateDeploymentLaunchConfig(id uint, quickParamsJSON, extraArgs, snapshotJSON string) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{
+		result := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Updates(map[string]any{
 			"quick_params": quickParamsJSON,
 			"extra_args":   extraArgs,
 			// The snapshot's physical column keeps its historical name.
@@ -485,6 +387,12 @@ const (
 	instanceEventStatusUpdated = "INSTANCE_STATUS_UPDATED"
 	instanceEventSleepResult   = "INSTANCE_SLEEP_RESULT"
 	instanceEventRemoved       = "INSTANCE_REMOVED"
+	// instanceEventEarlierAttemptEnded records a terminal report of a
+	// container the instance no longer holds (instance_terminal_attempt.go).
+	// It is not a state of the instance: the readers that derive an
+	// instance's state from its timeline (residency, the usage report) do not
+	// read it.
+	instanceEventEarlierAttemptEnded = "INSTANCE_EARLIER_ATTEMPT_ENDED"
 )
 
 // Event kinds carried in InstanceEvent.Kind. The schema reserved `schedule`
@@ -530,18 +438,6 @@ func (s *Store) CreateInstance(i *Instance) (*Instance, error) {
 	return i, nil
 }
 
-// CreateInstanceInTx persists a scheduled instance and its timeline row using
-// the caller's transaction. It deliberately does not publish a bus event;
-// admission dispatches that event only after the surrounding transaction
-// commits.
-func (s *Store) CreateInstanceInTx(tx *gorm.DB, i *Instance) error {
-	if tx == nil {
-		return errors.New("nil transaction")
-	}
-	_, err := s.createInstance(tx, i)
-	return err
-}
-
 // createInstance writes the instance and its INSTANCE_CREATED event, which it
 // returns for the caller to observe once the transaction commits.
 func (s *Store) createInstance(tx *gorm.DB, i *Instance) (InstanceEvent, error) {
@@ -551,14 +447,22 @@ func (s *Store) createInstance(tx *gorm.DB, i *Instance) (InstanceEvent, error) 
 	if i.State == "" {
 		i.State = proto.InstPending
 	}
+	// An instance is its deployment's tenant's (ADR 0099 decision 1): the
+	// tenant is copied from the deployment, never taken from the caller,
+	// and the row is written through that tenant's handle.
+	tenant, err := deploymentTenant(tx, i.DeploymentID)
+	if err != nil {
+		return InstanceEvent{}, err
+	}
+	i.TenantID = tenant
 	if err := stampDeploymentSleep(tx, i); err != nil {
 		return InstanceEvent{}, err
 	}
-	if err := tx.Create(i).Error; err != nil {
+	if err := markTenant(tx, tenant).Create(i).Error; err != nil {
 		return InstanceEvent{}, err
 	}
 	ev := InstanceEvent{InstanceID: i.ID, InstanceUUID: i.UUID, DeploymentID: i.DeploymentID}
-	if err := addEventTo(tx, &ev, "state", instanceEventCreated, map[string]any{"state": i.State}); err != nil {
+	if err := addEventTo(tx, tenant, &ev, "state", instanceEventCreated, map[string]any{"state": i.State}); err != nil {
 		return InstanceEvent{}, err
 	}
 	return ev, nil
@@ -573,7 +477,7 @@ func (s *Store) createInstance(tx *gorm.DB, i *Instance) (InstanceEvent, error) 
 // only removes read/write queuing, never a correctness guarantee.
 func (s *Store) InstanceByUUID(uuid string) (*Instance, error) {
 	var i Instance
-	err := s.reader().Where("uuid = ?", uuid).First(&i).Error
+	err := acrossTenants(s.reader()).db.Where("uuid = ?", uuid).First(&i).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -583,14 +487,14 @@ func (s *Store) InstanceByUUID(uuid string) (*Instance, error) {
 // InstancesForNode lists a node's non-stopped instances.
 func (s *Store) InstancesForNode(nodeID uint) ([]Instance, error) {
 	var is []Instance
-	err := s.db.Where("node_id = ?", nodeID).Find(&is).Error
+	err := acrossTenants(s.db).db.Where("node_id = ?", nodeID).Find(&is).Error
 	return is, err
 }
 
 // InstancesForDeployment lists a deployment's instances.
 func (s *Store) InstancesForDeployment(depID uint) ([]Instance, error) {
 	var is []Instance
-	err := s.db.Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
+	err := acrossTenants(s.db).db.Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
 	return is, err
 }
 
@@ -601,52 +505,51 @@ func (s *Store) InstancesForDeployments(ids []uint) ([]Instance, error) {
 		return nil, nil
 	}
 	var is []Instance
-	err := s.reader().Where("deployment_id IN ?", ids).Order("id desc").Find(&is).Error
+	err := acrossTenants(s.reader()).db.Where("deployment_id IN ?", ids).Order("id desc").Find(&is).Error
 	return is, err
 }
 
 // ListInstances returns all instances.
 func (s *Store) ListInstances() ([]Instance, error) {
 	var is []Instance
-	err := s.reader().Order("id desc").Find(&is).Error
-	return is, err
-}
-
-// RunningInstances returns instances currently running or sleeping (for the
-// per-GPU allocation ledger, derived not stored).
-func (s *Store) RunningInstances() ([]Instance, error) {
-	var is []Instance
-	err := s.db.Where("state IN ?", []string{proto.InstRunning, proto.InstStarting}).Find(&is).Error
+	err := acrossTenants(s.reader()).db.Order("id desc").Find(&is).Error
 	return is, err
 }
 
 // UpdateInstanceStatus applies an agent status.instance report.
 func (s *Store) UpdateInstanceStatus(st proto.InstanceStatus) error {
-	inst, err := s.InstanceByUUID(st.UUID)
-	if err != nil {
-		return err
-	}
-	return s.updateInstanceStatus(inst, st)
+	return s.applyInstanceStatusRead(func() (*Instance, error) { return s.InstanceByUUID(st.UUID) }, st)
 }
 
 // UpdateInstanceStatusFromNode applies a report only when its authenticated
 // session node owns the instance. The hub separately keeps the current-session
 // check atomic with this call.
 func (s *Store) UpdateInstanceStatusFromNode(nodeID uint, st proto.InstanceStatus) error {
-	inst, err := s.InstanceByUUID(st.UUID)
-	if err != nil {
-		return err
-	}
-	if nodeID == 0 || inst.NodeID != nodeID {
-		return ErrNotFound
-	}
-	return s.updateInstanceStatus(inst, st)
+	return s.applyInstanceStatusRead(func() (*Instance, error) {
+		inst, err := s.InstanceByUUID(st.UUID)
+		if err == nil && (nodeID == 0 || inst.NodeID != nodeID) {
+			return nil, ErrNotFound
+		}
+		return inst, err
+	}, st)
 }
 
-func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) error {
+func (s *Store) applyInstanceStatus(inst *Instance, st proto.InstanceStatus, skipUnchanged bool) error {
+	if st.RuntimeFailure != nil && st.RuntimeFailure.Peers != nil {
+		// Only the server puts the other ranks' output on a failure
+		// (AddFailurePeers, the controller's generation failure): an
+		// agent's report of them is dropped.
+		reported := *st.RuntimeFailure
+		reported.Peers = nil
+		st.RuntimeFailure = &reported
+	}
 	updates := map[string]any{}
 	if st.State != "" {
 		updates["state"] = st.State
+		if st.State == proto.InstFailed {
+			// The update leaves a row that already failed alone (blockedStates).
+			updates["failed_at"] = time.Now().UTC()
+		}
 		updates["container_id"] = st.ContainerID
 		updates["message"] = st.Message
 		updates["runtime_failure"] = storedRuntimeFailure(st.RuntimeFailure)
@@ -695,20 +598,17 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 		updates["transcription_served"] = served
 	}
 	if st.RuntimeObservation != nil {
-		observation, err := json.Marshal(st.RuntimeObservation)
+		// The image the container was created from is what the replica runs,
+		// whichever registry it came from and whether or not the catalog
+		// knows it: comparing replicas reads image_digest_id. Only a content
+		// digest identifies it: nerdctl reports the image's name in that
+		// field, which every replica of a deployment shares whatever it runs.
+		observed, err := observationUpdates(st.RuntimeObservation, time.Now().UTC())
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		updates["runtime_observation"] = string(observation)
-		updates["runtime_observation_received_at"] = now
-		// The image the container was created from is what the replica runs,
-		// whichever registry it came from and whether or not the catalog
-		// knows it: comparing replicas reads this. Only a content digest
-		// identifies it: nerdctl reports the image's name in that field, which
-		// every replica of a deployment shares whatever it runs.
-		if imageID := strings.TrimSpace(st.RuntimeObservation.Container.ImageID); strings.HasPrefix(imageID, "sha256:") {
-			updates["image_digest_id"] = imageID
+		for column, value := range observed {
+			updates[column] = value
 		}
 	}
 	if len(st.GPUIdents) > 0 {
@@ -725,7 +625,7 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 	// so the confirmation is recorded by ending its sleep phase, which is what
 	// releases the claim.
 	if inst.State == proto.InstFailed && inst.Phase == proto.PhaseSleep && st.State == proto.InstStopped {
-		res := s.db.Model(&Instance{}).Where("id = ? AND state = ? AND phase = ?", inst.ID, proto.InstFailed, proto.PhaseSleep).Update("phase", "")
+		res := acrossTenants(s.db).db.Model(&Instance{}).Where("id = ? AND state = ? AND phase = ?", inst.ID, proto.InstFailed, proto.PhaseSleep).Update("phase", "")
 		if res.Error != nil {
 			return res.Error
 		}
@@ -735,6 +635,14 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 		}
 		return nil
 	}
+	// A terminal report of a container the row no longer holds is written as
+	// its event only (ADR 0110 decision 9); one of the row's own container
+	// is written only while the row still holds it.
+	if terminalEndsAnotherAttempt(inst, st) {
+		s.recordEarlierAttemptTerminal(inst, st)
+		return nil
+	}
+	guarded := terminalAttemptGuarded(inst, st)
 	prev, prevPhase, prevSleep := inst.State, inst.Phase, inst.SleepLevel
 	sleepLevelReported := st.State == proto.InstRunning || st.Phase == proto.PhaseSleep
 	sleepLevelChanged := sleepLevelReported && st.State == proto.InstRunning && inst.SleepLevel != st.SleepLevel
@@ -760,15 +668,21 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 	if st.State != proto.InstStopped {
 		blockedStates = append(blockedStates, proto.InstDraining)
 	}
+	if skipUnchanged && s.skippedUnchanged(inst, st, updates, blockedStates) {
+		return nil
+	}
 	var rowsAffected int64
 	rolledBack := false
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		updateQuery := tx.Model(&Instance{}).Where("id = ? AND state NOT IN ?", inst.ID, blockedStates)
+		updateQuery := acrossTenants(tx).db.Model(&Instance{}).Where("id = ? AND state NOT IN ?", inst.ID, blockedStates)
 		if st.State == proto.InstStopped && (inst.State == proto.InstFailed || inst.State == proto.InstPendingRemoval) {
 			var dep Deployment
-			if depErr := tx.First(&dep, inst.DeploymentID).Error; depErr == nil && (dep.State == DeployStopped || dep.State == DeployDeleting) {
-				updateQuery = tx.Model(&Instance{}).Where("id = ? AND state IN ?", inst.ID, []string{inst.State, proto.InstRemoving})
+			if depErr := acrossTenants(tx).db.First(&dep, inst.DeploymentID).Error; depErr == nil && (dep.State == DeployStopped || dep.State == DeployDeleting) {
+				updateQuery = acrossTenants(tx).db.Model(&Instance{}).Where("id = ? AND state IN ?", inst.ID, []string{inst.State, proto.InstRemoving})
 			}
+		}
+		if guarded {
+			updateQuery = updateQuery.Where("COALESCE(container_id, '') = ? AND COALESCE(runtime_observation, '') = ?", inst.ContainerID, inst.RuntimeObservation)
 		}
 		result := updateQuery.Updates(updates)
 		if result.Error != nil {
@@ -784,13 +698,16 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 			return err
 		}
 		if rolledBack {
-			return addEventTo(tx, &InstanceEvent{InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID}, "sleep", instanceEventSleepResult, map[string]any{"result": "failed_rollback", "target": *st.SleepTarget, "actual": st.SleepLevel, "detail": st.Message})
+			return addEventTo(tx, inst.TenantID, &InstanceEvent{InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID}, "sleep", instanceEventSleepResult, map[string]any{"result": "failed_rollback", "target": *st.SleepTarget, "actual": st.SleepLevel, "detail": st.Message})
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	if rowsAffected == 0 {
+		if guarded {
+			return errInstanceAttemptMoved
+		}
 		return nil
 	}
 	// The change is announced below, after more writes; a reader that trusts
@@ -812,7 +729,7 @@ func (s *Store) updateInstanceStatus(inst *Instance, st proto.InstanceStatus) er
 	// of the phase it ends, so the timeline says more with twenty rows than the
 	// old one said with seventy thousand.
 	if st.State != "" && (prev != st.State || prevPhase != st.Phase) {
-		params := withEventFailure(map[string]any{
+		params := WithEventFailure(map[string]any{
 			"state": st.State, "phase": st.Phase, "detail": st.Message,
 			"progress": st.Progress, "bytes_done": st.BytesDone, "bytes_total": st.BytesTotal, "rate_bps": st.RateBPS,
 		}, st.RuntimeFailure)
@@ -848,7 +765,7 @@ func (s *Store) addPhaseSummary(params map[string]any, inst *Instance, prevState
 	params["prev_state"], params["prev_phase"] = prevState, prevPhase
 	params["prev_bytes_done"], params["prev_bytes_total"] = inst.BytesDone, inst.BytesTotal
 	var last InstanceEvent
-	err := s.db.Where("instance_id = ?", inst.ID).Order("id desc").First(&last).Error
+	err := acrossTenants(s.db).db.Where("instance_id = ?", inst.ID).Order("id desc").First(&last).Error
 	if err != nil || last.CreatedAt.IsZero() {
 		return
 	}
@@ -895,22 +812,14 @@ func (s *Store) DeleteInstance(uuid string) error {
 // It returns the INSTANCE_REMOVED event it wrote, if any, for the caller to
 // observe once the transaction commits.
 func deleteInstanceRecords(tx *gorm.DB, inst *Instance) ([]InstanceEvent, error) {
-	if err := tx.Where("instance_id = ?", inst.ID).Delete(&InstanceModelFile{}).Error; err != nil {
+	if err := acrossTenants(tx).db.Where("instance_id = ?", inst.ID).Delete(&InstanceModelFile{}).Error; err != nil {
 		return nil, err
 	}
 	removed, err := recordInstanceRemoved(tx, inst)
 	if err != nil {
 		return nil, err
 	}
-	return removed, tx.Delete(&Instance{}, inst.ID).Error
-}
-
-// AddInstanceEvent appends a timeline entry.
-func (s *Store) AddInstanceEvent(instanceID uint, kind, message, data string) {
-	_ = s.db.Create(&InstanceEvent{
-		InstanceID: instanceID, Kind: kind, Message: message, Data: data,
-		CreatedAt: time.Now().UTC(),
-	}).Error
+	return removed, acrossTenants(tx).db.Delete(&Instance{}, inst.ID).Error
 }
 
 // AddInstanceEventCode appends a locale-independent timeline event. Params are
@@ -924,7 +833,7 @@ func (s *Store) AddInstanceEventCode(inst *Instance, kind, code string, params m
 	if inst == nil {
 		return
 	}
-	s.addEvent(&InstanceEvent{
+	s.addEvent(inst.TenantID, &InstanceEvent{
 		InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID,
 	}, kind, code, params)
 }
@@ -933,16 +842,20 @@ func (s *Store) AddInstanceEventCode(inst *Instance, kind, code string, params m
 // instance yet. Scheduling outcomes are decided before any instance exists,
 // which is exactly the case this exists for - without it, a deployment that
 // could never be placed left no trace anywhere the API could reach.
-func (s *Store) AddDeploymentEventCode(deploymentID uint, kind, code string, params map[string]any) {
+//
+// tenant is the deployment's (ADR 0099 decision 2): the caller holds the
+// deployment row, or acts in the caller's tenant, and the event is written
+// through that tenant's handle.
+func (s *Store) AddDeploymentEventCode(tenant TenantID, deploymentID uint, kind, code string, params map[string]any) {
 	if deploymentID == 0 {
 		return
 	}
-	s.addEvent(&InstanceEvent{DeploymentID: deploymentID}, kind, code, params)
+	s.addEvent(tenant, &InstanceEvent{DeploymentID: deploymentID}, kind, code, params)
 }
 
-func (s *Store) addEvent(ev *InstanceEvent, kind, code string, params map[string]any) {
+func (s *Store) addEvent(tenant TenantID, ev *InstanceEvent, kind, code string, params map[string]any) {
 	params, cards := s.schedulingPlacement(code, ev.InstanceUUID, params)
-	if addEventTo(s.db, ev, kind, code, params) == nil {
+	if addEventTo(s.db, tenant, ev, kind, code, params) == nil {
 		if kind == EventKindSchedule {
 			s.scheduleEvents.Add(1)
 		}
@@ -956,22 +869,10 @@ func (s *Store) addEvent(ev *InstanceEvent, kind, code string, params map[string
 // its rows are stale.
 func (s *Store) ScheduleEventCount() uint64 { return s.scheduleEvents.Load() }
 
-func addEventTo(tx *gorm.DB, ev *InstanceEvent, kind, code string, params map[string]any) error {
-	data, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	ev.Kind = kind
-	ev.Code = strings.TrimSpace(code)
-	ev.Data = string(data)
-	ev.CreatedAt = time.Now().UTC()
-	return tx.Create(ev).Error
-}
-
 // InstanceEvents returns an instance's timeline (oldest first).
 func (s *Store) InstanceEvents(instanceID uint, limit int) ([]InstanceEvent, error) {
 	var evs []InstanceEvent
-	q := s.db.Where("instance_id = ?", instanceID).Order("id asc")
+	q := acrossTenants(s.db).db.Where("instance_id = ?", instanceID).Order("id asc")
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
@@ -992,7 +893,7 @@ func (s *Store) InstanceEventsByUUID(uuid string, limit int) ([]InstanceEvent, e
 		return nil, nil
 	}
 	var evs []InstanceEvent
-	q := s.db.Where("instance_uuid = ?", uuid).Order("id asc")
+	q := acrossTenants(s.db).db.Where("instance_uuid = ?", uuid).Order("id asc")
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
@@ -1007,7 +908,7 @@ func (s *Store) DeploymentEvents(deploymentID uint, limit int) ([]InstanceEvent,
 		return nil, nil
 	}
 	var evs []InstanceEvent
-	q := s.db.Where("deployment_id = ?", deploymentID).Order("id asc")
+	q := acrossTenants(s.db).db.Where("deployment_id = ?", deploymentID).Order("id asc")
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
@@ -1035,7 +936,7 @@ func (s *Store) scheduleEvent(deploymentID uint, order string) (InstanceEvent, b
 		return InstanceEvent{}, false, nil
 	}
 	var ev InstanceEvent
-	err := s.db.Where("deployment_id = ? AND kind = ?", deploymentID, EventKindSchedule).
+	err := acrossTenants(s.db).db.Where("deployment_id = ? AND kind = ?", deploymentID, EventKindSchedule).
 		Order(order).First(&ev).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return InstanceEvent{}, false, nil
@@ -1124,7 +1025,7 @@ func (s *Store) DesiredStateForNode(nodeID uint) (proto.DesiredState, error) {
 	// A missing or malformed row keeps the sweep disabled; only an explicit
 	// true opts the node's agents into removing foreign gpuworks-named
 	// containers.
-	_ = json.Unmarshal([]byte(strings.TrimSpace(s.GetSetting(SettingOrphanCleanup))), &ds.OrphanCleanup)
+	ds.OrphanCleanup, _ = decodeOrphanCleanup(s.GetSetting(SettingOrphanCleanup))
 	if images, err := s.ListEnabledImages(); err == nil {
 		for _, image := range images {
 			ds.ImageRefs = append(ds.ImageRefs, image.ImageRef)

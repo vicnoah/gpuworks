@@ -6,13 +6,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A template whose resolver accepts four or eight GPUs and prefers the larger
 // takes eight on a free eight-GPU node, four when only four are free or the
 // user named four, and the fewest when it states no preference.
 func TestEvaluateFollowsTheResolversGPUCountPreference(t *testing.T) {
-	st, err := store.Open("file:planning_prefer_gpu_count?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_prefer_gpu_count"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

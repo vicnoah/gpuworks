@@ -85,7 +85,7 @@ func newRuntimeNodeFixture(t *testing.T) runtimeNodeFixture {
 // puts one instance row on a node. They are the smallest writes the list reads.
 func (f runtimeNodeFixture) deploy(t *testing.T, name string, replicas int) *store.Deployment {
 	t.Helper()
-	d, err := f.st.CreateDeployment(&store.Deployment{
+	d, err := createDeployment(f.st, &store.Deployment{
 		Name: name, ModelID: f.modelID, NodeID: f.target, Replicas: replicas, PlacementStrategy: store.PlacementSpread,
 	})
 	if err != nil {

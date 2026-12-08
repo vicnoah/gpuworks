@@ -1,6 +1,6 @@
 # ADR 0069: KV offload backends are compiled-in, engine-scoped descriptor rows assembled at one point
 
-Date: 2026-11-16 · Status: Accepted (amends the parameter classes of [ADR 0021](0021-platform-params-copyable-command.md); keeps the PD roles of [ADR 0028](0028-pd-disaggregated-deployment.md) and the codes of [ADR 0067](0067-runtime-outcomes-as-codes.md))
+Date: 2026-11-16 · Status: Accepted (amends the parameter classes of [ADR 0021](0021-platform-params-copyable-command.md); keeps the PD roles of [ADR 0028](0028-pd-disaggregated-deployment.md) and the codes of [ADR 0067](0067-runtime-outcomes-as-codes.md); the vendor allow-list of `vllm/lmcache` in the consequences is narrowed to NVIDIA only by the closing "Amendment (2026-12-07)")
 
 ## Context
 
@@ -87,7 +87,7 @@ A connector name, `kv_connector_module_path`, extra config and environment varia
 ## Consequences
 
 - To add a KV offload backend, add one row in `kvbackend` and one builder in `deploy` (with a reader when needed), with tests. Only vLLM has an offload adapter today; the tests refuse a row of another engine until that engine renders and reads it. Backend id literals must not appear in other Go code or in `ui/src`; this is enforced by the `kv_backend_id_literals` budget in `scripts/arch-constraints.txt`, with a baseline of 0.
-- The first external backend wired onto this seam is `vllm/lmcache` (`LMCacheMPConnector`, `lmcache_driven`, talking to a node-local daemon at `tcp://localhost:5555`): it targets NVIDIA and Ascend, runs within one node per instance, stays on the PD prefill role only, and supplies `"kv_connector_module_path": "vllm.distributed.kv_transfer.kv_connector.v1.multi_connector"` in its PD `wrapper` so `vllm-ascend 0.30.0`'s `AscendMultiConnector` override does not pass empty block tables on cold misses. The external LMCache daemon remains managed outside the control plane.
+- The first external backend wired onto this seam is `vllm/lmcache` (`LMCacheMPConnector`, `lmcache_driven`, talking to a node-local daemon at `tcp://localhost:5555`): it targets NVIDIA (Ascend was listed at first and removed by the "Amendment (2026-12-07)"), runs within one node per instance, stays on the PD prefill role only, and supplies `"kv_connector_module_path": "vllm.distributed.kv_transfer.kv_connector.v1.multi_connector"` in its PD `wrapper` so `vllm-ascend 0.30.0`'s `AscendMultiConnector` override does not pass empty block tables on cold misses. The external LMCache daemon remains managed outside the control plane.
 - Downgrade: an older server decodes with plain JSON and drops `kv_offload_backend`.
   - A deployment that selected an external backend relaunches there with no offload.
   - An edit or draft round-trip removes the selection.
@@ -95,8 +95,17 @@ A connector name, `kv_connector_module_path`, extra config and environment varia
 - In a mixed-vendor cluster the scheduler does not filter nodes by a backend's vendor allow-list. An unsupported vendor is refused at assigned-target validation.
 - Terms: the domain glossary (`CONTEXT.md`).
 
-<!-- translation-source-sha256: f4b857e4c7ab16190393c8eb8265d70659da41952decd1441f0dedcad4ceeb02 # ADR 0069: KV offload backends are compiled-in, engine-scoped descriptor rows assembled at one point -->
+## Amendment (2026-12-07): LMCache No Longer Lists Ascend
+
+1. **The `vllm/lmcache` row's vendor allow-list keeps NVIDIA only.**
+   - Why: the engine process imports `LMCacheMPConnector` from `lmcache.integration.vllm.lmcache_mp_connector`, so that module has to be installed in the inference image. The CUDA vLLM runner images get lmcache preinstalled from the upstream base; no Ascend runner image has it. No cann tier in `build/runner-images` installs lmcache or its NPU adaptation, and on a 910B4, `import lmcache` in `cann9.2-910b-vllm0.32.0rc1-r1` fails with `ModuleNotFoundError` (GWKS-546). With Ascend on the allow-list, the deploy form offered LMCache on Ascend cards, evaluate and create accepted it, and every instance exited at start with `ModuleNotFoundError` and was rebuilt again and again. Ascend was added to the allow-list without a hardware record.
+   - Behaviour: the allow-list is the one predicate the form (`kv_backends`) and the target check share (decision 7). Ascend cards no longer show LMCache, and evaluate, create and launch return the existing `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`. No new error code is added, and Ascend's feature declaration in `accelerator` does not change, for two reasons. `FeatureExternalKVCache` means any external backend, not LMCache alone, so taking it away from Ascend would also shut out a future external backend that does run there. The allow-list is per backend and is already the vendor gate of external backends (decision 7); what is missing is one backend's component in one vendor's images, which belongs on that row. The mechanism in `accelerator` where a vendor refuses what it does not declare, and features the engine refuses itself do not make a vendor partially supported (CPU weight offload, GWKS-817), describes a vendor's support for an engine feature and does not apply here.
+   - Existing deployments: an Ascend deployment that selected LMCache meets the same check at its next launch and is refused with the code. Such deployments could not start anyway.
+2. **Reopening needs an image and hardware evidence.** Ascend comes back only after an Ascend image actually ships LMCache with its NPU adaptation and it runs on hardware under the review rules of [Adding a new accelerator vendor](../dev/add-accelerator-vendor.md). If only some images ship it, the capability has to be declared per image, which first needs [ADR 0098](0098-kv-offload-capability-of-an-image.md) extended (it constrains only the native backend today, decision 3); putting Ascend back on the allow-list is not enough.
+
+<!-- translation-source-sha256: 619163245628c62d35d453af5c79841b1fc23302a1c109a113b27f11365f7b22 # ADR 0069: KV offload backends are compiled-in, engine-scoped descriptor rows assembled at one point -->
 <!-- translation-source-sha256: 78a2a1e5f0d58f217c4eaf98157e00b72ca9950d0f440835fd25c3e66aa5a7fb ## Context -->
 <!-- translation-source-sha256: d2cb975daff3474530739fccb929057478f92e1f8bf1f1398e8dfcd0ad70ce02 ## Decision -->
 <!-- translation-source-sha256: 4f4eaabd2192e4514055d1a998b3172d39f4501e16bd2eeae6b8cd82a6c77c46 ## Trade-offs -->
-<!-- translation-source-sha256: 7e99d0dd8bcefc8a747a9186e8fba4106906f2ec35ec23553142e2fd42407e1d ## Consequences -->
+<!-- translation-source-sha256: 67dc5b7d53588fc20192f8bb49cdb561f7fd3a1f2217f65e8a2924299b16ac63 ## Consequences -->
+<!-- translation-source-sha256: 17ae480c4446bcf9b2a47b6e5d23f02aa010248f40787bcd12f392ce7a6a9de8 ## Amendment (2026-12-07): LMCache No Longer Lists Ascend -->

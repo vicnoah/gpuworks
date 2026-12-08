@@ -130,7 +130,7 @@ func (a *apiHandlers) buildGPUInventory() (*gpuInventoryCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, deps, insts, err := a.listRows()
+	rows, deps, insts, err := a.fleetListRows()
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +327,7 @@ var gpuSnapshotMetrics = []string{
 	"gpuworks_gpu_utilization", "gpuworks_gpu_memory_used_bytes", "gpuworks_gpu_temperature_celsius",
 	"gpuworks_gpu_power_watts", "gpuworks_gpu_fan_speed_percent", "gpuworks_gpu_pcie_rx_bytes_per_sec",
 	"gpuworks_gpu_pcie_tx_bytes_per_sec", "gpuworks_dgpu_memory_used_bytes", "gpuworks_dgpu_sm_util",
+	"gpuworks_gpu_sm_clock_mhz", "gpuworks_gpu_sm_clock_max_mhz", "gpuworks_gpu_throttle_reasons",
 }
 
 func (a *apiHandlers) loadLatestGPUMetrics() (map[string]map[string]MetricLatest, error) {
@@ -368,6 +369,19 @@ func applyPhysicalMetrics(item *dto.PhysicalGPU, metrics map[string]map[string]M
 	assign("gpuworks_gpu_fan_speed_percent", &item.Load.FanSpeedPct)
 	assign("gpuworks_gpu_pcie_rx_bytes_per_sec", &item.Load.PCIeRXBPS)
 	assign("gpuworks_gpu_pcie_tx_bytes_per_sec", &item.Load.PCIeTXBPS)
+	var clocks dto.GPUClocks
+	assign("gpuworks_gpu_sm_clock_mhz", &clocks.SMMHz)
+	assign("gpuworks_gpu_sm_clock_max_mhz", &clocks.SMMaxMHz)
+	if point, ok := metrics["gpuworks_gpu_throttle_reasons"][key]; ok && point.Value >= 0 {
+		limits, level := accelerator.ClockLimits(uint64(point.Value))
+		clocks.Limits, clocks.Level = make([]dto.GPUClockLimit, 0, len(limits)), level
+		for _, limit := range limits {
+			clocks.Limits = append(clocks.Limits, dto.GPUClockLimit{Code: limit.Code, Level: limit.Level})
+		}
+	}
+	if clocks.SMMHz != nil || clocks.SMMaxMHz != nil || clocks.Limits != nil {
+		item.Load.Clocks = &clocks
+	}
 }
 
 func applyDGPUMetrics(item *dto.DGPU, metrics map[string]map[string]MetricLatest, node string, gpu int, instance string) {

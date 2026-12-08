@@ -1,6 +1,6 @@
 # ADR 0055: Store Long-Term Statistics Separately from Raw Observations: One Row per Object, Accumulation During Ingestion, and Incremental Writes
 
-Date: 2026-10-22 · Status: Accepted
+Date: 2026-10-22 · Status: Accepted; decision 5's arrangement for card time is revised by the proposed [ADR 0103](0103-metering-facts.md) (the main database also records card time for metering)
 
 ## Background
 
@@ -46,7 +46,7 @@ would produce billions of rows.
 - Each gateway request adds about 200 ns with no memory allocation; each GPU sample adds one map lookup during metrics ingestion.
 - Documentation: [View Usage Analytics](../how-to/analyze-operations.md), [Data Retention Settings](../reference/api.md#analytics用量分析), and [Configuration](../reference/configuration.md).
 
-<!-- translation-source-sha256: 0d620e6f98c1905c034e988cff8ccae84a950594a4d83d17a5035bb4bc96b9e4 # ADR 0055: Store Long-Term Statistics Separately from Raw Observations: One Row per Object, Accumulation During Ingestion, and Incremental Writes -->
+<!-- translation-source-sha256: 7d1592a305a264a8fa386244f9942882b4480b84ac28d5d3d1fb709bb50992cb # ADR 0055: Store Long-Term Statistics Separately from Raw Observations: One Row per Object, Accumulation During Ingestion, and Incremental Writes -->
 <!-- translation-source-sha256: 1e24b1932ae6a8073b9207970275ab4aecf3e4f13bd6ac1620c58ff68660a987 ## Background -->
 <!-- translation-source-sha256: ab901e7f80ffeccfca96be77881002c03b9f23345034df6f66f13de0cf5c73b3 ## Decisions -->
 <!-- translation-source-sha256: d0366338bf6ee637d7c8918a2c0540c3c6dee05c53b24f2dc3fff23859939cf6 ## Trade-offs -->

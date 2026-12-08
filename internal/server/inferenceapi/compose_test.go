@@ -28,4 +28,42 @@ func TestComposeRequestUsesFourLayersAndForcesRoutedModel(t *testing.T) {
 	if err != nil || dataURL != "data:audio/wav;base64,UklGRg==" {
 		t.Fatalf("dataURL=%s err=%v", dataURL, err)
 	}
+
+	// Multiple inputs validate list cardinality and options, and raw JSON keeps key order.
+	decideOp := Operation{
+		Type: OperationDecide,
+		Inputs: []InputField{
+			{Name: "audios", Kind: "audio", Encoding: "data_url", Required: true, Multiple: true, MaxItems: 2},
+			{Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 2, Options: []string{"input", "reference", "comparison"}},
+		},
+	}
+	composed, err := ComposeRequest(decideOp, "jev", map[string]any{
+		"state":     "",
+		"questions": json.RawMessage(`{"q":{"type":"choice","instructions":"Pick","criteria":{"speech":"S","music":"M","noise":"N"}}}`),
+	}, map[string]any{
+		"audios":      []string{"data:audio/wav;base64,AA==", "data:audio/wav;base64,AA=="},
+		"audio_roles": []string{"reference", "comparison"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawComposed := string(composed)
+	if !(indexOf(rawComposed, `"speech"`) < indexOf(rawComposed, `"music"`) && indexOf(rawComposed, `"music"`) < indexOf(rawComposed, `"noise"`)) {
+		t.Fatalf("ComposeRequest reordered RawMessage keys: %s", rawComposed)
+	}
+	if _, err := ComposeRequest(decideOp, "jev", nil, map[string]any{"audios": []string{}}, nil); err == nil {
+		t.Fatal("empty multiple list accepted")
+	}
+	if _, err := ComposeRequest(decideOp, "jev", nil, map[string]any{"audios": []string{"a", "b", "c"}}, nil); err == nil {
+		t.Fatal("multiple list above max_items accepted")
+	}
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }

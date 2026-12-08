@@ -224,3 +224,17 @@ func TestRunEnvLeavesAMDSelectionToROCm(t *testing.T) {
 		t.Fatalf("selection lost: %v", env)
 	}
 }
+
+func TestContainerImagePreloadInheritance(t *testing.T) {
+	d := runveilDriver(t)
+	const lib = "/platform/slice.so"
+	imageContainer(t, d, "legacy", ubuntuImageEnv("LD_PRELOAD=/image/a.so "+lib+":/image/b.so"))
+	spec := runtime.WorkloadSpec{Name: "legacy", Env: map[string]string{"LD_PRELOAD": lib}, InheritImagePreload: true}
+	if got := d.runEnv(spec)["LD_PRELOAD"]; got != lib+":/image/a.so:/image/b.so" {
+		t.Fatalf("materialized image preloads = %q", got)
+	}
+	spec.InheritImagePreload = false
+	if got := d.runEnv(spec)["LD_PRELOAD"]; got != lib {
+		t.Fatalf("explicit preload was replaced: %q", got)
+	}
+}

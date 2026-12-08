@@ -120,7 +120,8 @@ func TestDeploymentStateMapsTheListState(t *testing.T) {
 		"running": "running", "offline": "offline", "failed": "failed",
 		"stopped": "stopped", "deleting": "stopped",
 		"sleeping": "asleep", "asleep": "asleep",
-		"": "stopped",
+		"partial": "starting",
+		"":        "stopped",
 	} {
 		if got := deploymentState(monitor.DeploymentRef{State: list}); got != want {
 			t.Errorf("deploymentState(%q) = %q, want %q", list, got, want)

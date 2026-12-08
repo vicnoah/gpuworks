@@ -12,12 +12,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDisabledStorageWriteBoundary(t *testing.T) {
 	for _, kind := range []string{proto.StorageLocal, proto.StorageNFS, proto.StorageNFSCache, proto.StorageSharedDir} {
 		t.Run(kind, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,3 +1,4 @@
+import { useExampleInput } from "./exampleInput";
 import UnsupportedModel from "./UnsupportedModel";
 import RequestDrawer from "./RequestDrawer";
 import { composeRequest, declaredValues } from "./compose";
@@ -24,7 +25,7 @@ export default function ImagePage({ catalog }: { catalog: PlaygroundCatalog }) {
   const editOperation = operationOf(selectedModel, "openai.image.edit");
   const operation = search.get("operation") === "openai.image.edit" ? editOperation || generateOperation : generateOperation || editOperation;
   const editing = operation?.type === "openai.image.edit";
-  const [prompt, setPrompt] = useState("A sunrise over mountains");
+  const [prompt, setPrompt] = useExampleInput(operation?.example_input?.prompt, "A sunrise over mountains");
   const sizeChoice = declaredSizes(operation);
   const [size, setSize] = useState(sizeChoice.initial);
   const [references, setReferences] = useState<ReferenceImage[]>([]);

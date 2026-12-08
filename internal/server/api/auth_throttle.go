@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,7 +24,9 @@ type loginAttemptState struct {
 
 // loginThrottle bounds password work, including concurrent attempts, by both
 // client and account. Idle records expire; a full table fails closed rather
-// than evicting a locked account or growing with attacker-controlled names.
+// than evicting a throttled account or growing with attacker-controlled
+// names. Throttling is not an account state (ADR 0100 decision 3): it is
+// never stored, never written as a lock, and a lock never passes through it.
 // It is process-local: replicas require an upstream shared rate limiter.
 type loginThrottle struct {
 	mu        sync.Mutex
@@ -117,31 +118,11 @@ func (l *loginThrottle) begin(now time.Time, ip, username string) (func(bool, ti
 	}, 0
 }
 
+// loginClientIP is the client of r as the trusted proxies say
+// (auth.ProxyTrust.ClientAddr), the address the throttle and the access log
+// share.
 func (a *apiHandlers) loginClientIP(r *http.Request) string {
-	peer := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(peer); err == nil {
-		peer = host
-	}
-	if a.sessionPolicy.Proxies.Peer(r) {
-		// Walk from the nearest hop; taking the first XFF value would trust an
-		// attacker-supplied prefix that the trusted edge merely appended to.
-		hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-		for i := len(hops) - 1; i >= 0; i-- {
-			hop := strings.TrimSpace(hops[i])
-			ip := net.ParseIP(hop)
-			if ip == nil {
-				break
-			}
-			peer = ip.String()
-			if !a.sessionPolicy.Proxies.Listed(peer) {
-				break
-			}
-		}
-	}
-	if ip := net.ParseIP(peer); ip != nil {
-		return ip.String()
-	}
-	return "unknown"
+	return a.sessionPolicy.Proxies.ClientAddr(r)
 }
 
 func loginThrottled(w http.ResponseWriter, wait time.Duration) {

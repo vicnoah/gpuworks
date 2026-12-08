@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -117,33 +115,4 @@ func parseMaterialManifest(raw []byte, identity store.ClusterIdentity, memberID 
 		return materialManifest{}, errors.New("material manifest is not canonical")
 	}
 	return manifest, nil
-}
-
-func validMaterialConsumerPath(class MaterialClass, name string) bool {
-	if name == "" || strings.ContainsAny(name, "\\\x00") || path.IsAbs(name) || path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
-		return false
-	}
-	under := func(root string) bool { return strings.HasPrefix(name, root+"/") && len(name) > len(root)+1 }
-	switch class {
-	case MaterialMasterSecret:
-		return name == "master.key"
-	case MaterialMemberIdentity:
-		return under(enrollmentDirectory) || under("gpuworks.db.join/materials") || under("gpuworks.db.dqlite/.transport") || name == "gpuworks.db.join/member.key" || name == "gpuworks.db.join/config.json" || name == "gpuworks.db.join/materials.commit"
-	case MaterialCatalogPackage:
-		return under("catalog-packages")
-	case MaterialRuntimeAsset:
-		return under("catalog-packages") && strings.Contains(name, "/assets/")
-	case MaterialOfflineImage:
-		return under("images")
-	case MaterialBenchmarkInput, MaterialBenchmarkDetail:
-		return under("benchmark-artifacts")
-	case MaterialModelLogo:
-		return under("model-logos")
-	case MaterialSSHHostKeys:
-		return name == "ssh-hostkeys.json"
-	case MaterialAgentOverride:
-		return under("dl")
-	default:
-		return false
-	}
 }

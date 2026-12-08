@@ -1,8 +1,6 @@
 package deployment
 
 import (
-	"context"
-
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/planning"
@@ -11,9 +9,11 @@ import (
 
 // ModelPreparation is model preparation where it is produced: the in-memory
 // facts (prepobs) — the agents' copy frames in the hub, the nodes the
-// controller chose and the cache evictions it runs — and the controller's
-// retry of a failed cache copy. Nil shows every unfinished model as waiting
-// for an update and offers no retry.
+// controller chose and the cache evictions it runs. It only reads: the retry
+// of a failed cache copy, which calls nodes, is one of the operator's model
+// transfers (api.ModelTransfers), so a list that is handed preparation whole
+// reaches no call to an agent (ADR 0126 decision 3). Nil shows every
+// unfinished model as waiting for an update.
 type ModelPreparation interface {
 	ModelCopyObservation(file *store.ModelFile) (proto.ModelFileStatus, bool)
 	// ModelFetchRetry is the retry a download is waiting on (prepobs.Retries).
@@ -24,8 +24,6 @@ type ModelPreparation interface {
 	// answers. The choice is in memory and no change of it is announced, so
 	// a snapshot that keeps states across reads (Lists) compares it.
 	PreparationGeneration() uint64
-	// RetryCacheCopy restarts a failed cache copy (controller.RetryCacheCopy).
-	RetryCacheCopy(ctx context.Context, ref store.FileRef) error
 }
 
 // PreparationReads is how both lookups read those observations.

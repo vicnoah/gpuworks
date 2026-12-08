@@ -19,15 +19,19 @@ import (
 )
 
 // Archive member names. A backup holds exactly what an upgrade must be able to
-// put back: the database (with its write-ahead log), the key that decrypts the
-// credentials stored in it, and the binary that was running.
+// put back: the database (the SQLite file with its write-ahead log, or the
+// replicated database's directory as a whole), the key that decrypts the
+// credentials stored in it, and the binary that was running with the
+// database helper beside it, when there is one. The database comes first and
+// the binaries last, the helper before the server (docs/adr/0108).
 const (
 	backupDataPrefix = "data/"
 	backupBinPrefix  = "bin/"
 )
 
 // backupMembers lists the files a snapshot takes from the installation, in the
-// order they are written.
+// order they are written. The replicated database's directory, when there is
+// one, is written after the SQLite files (backupEntries).
 func (i *Installer) backupMembers() []string {
 	members := []string{
 		filepath.Join(i.layout.DataDir, "gpuworks.db"),
@@ -35,10 +39,20 @@ func (i *Installer) backupMembers() []string {
 		filepath.Join(i.layout.DataDir, "gpuworks.db-shm"),
 		filepath.Join(i.layout.DataDir, "master.key"),
 		i.layout.ConfigPath(),
+		i.layout.helperPath(),
 		i.layout.Binary(),
 	}
 	return members
 }
+
+// helperPath is the database helper beside the installed binary
+// (gpuworks-dqlite). Only a build with the cluster runtime installs one; an
+// upgrade replaces it with the binary, so a snapshot holds it and a restore
+// puts it back (docs/adr/0108 decision 2, amended 2026-12-04).
+func (l Layout) helperPath() string { return filepath.Join(filepath.Dir(l.Binary()), helperName) }
+
+// helperArchivePath is the helper's member name.
+func helperArchivePath() string { return backupBinPrefix + helperName }
 
 // requiredBackupMember returns why a snapshot cannot be taken without the
 // archive member name, or "" when that member is optional.
@@ -124,18 +138,39 @@ func (i *Installer) createBackup(ctx context.Context, releaseID string) (string,
 }
 
 // backupEntry is one file a snapshot takes and the name it carries inside.
+// dir marks a directory of the replicated database.
 type backupEntry struct {
 	path, name string
+	dir        bool
 }
 
-// writeBackup streams the installation's member files into a tar.gz.
+// writeBackup streams the installation's member files into a tar.gz. A
+// replicated database is copied only while its locks prove it stopped.
 func (i *Installer) writeBackup(path string, at time.Time) error {
 	members := i.backupMembers()
 	entries := make([]backupEntry, 0, len(members))
 	for _, member := range members {
 		entries = append(entries, backupEntry{path: member, name: archiveName(i.layout, member)})
 	}
-	return i.writeBackupEntries(path, at, entries)
+	present, err := i.layout.hasReplica()
+	if err != nil {
+		return err
+	}
+	if !present {
+		return i.writeBackupEntries(path, at, entries)
+	}
+	release, err := i.holdReplica()
+	if err != nil {
+		return err
+	}
+	defer release()
+	replica, _, err := replicaEntries(i.layout)
+	if err != nil {
+		return err
+	}
+	// After the SQLite files (the first three members), before the key.
+	ordered := append(append(append([]backupEntry{}, entries[:3]...), replica...), entries[3:]...)
+	return i.writeBackupEntries(path, at, ordered)
 }
 
 // writeBackupEntries writes a snapshot through a temporary file so an
@@ -163,7 +198,7 @@ func (i *Installer) writeBackupEntries(path string, at time.Time, entries []back
 	gz := gzip.NewWriter(tmp)
 	writer := tar.NewWriter(gz)
 	for _, entry := range entries {
-		if err := addToArchive(writer, entry.path, entry.name, at); err != nil {
+		if err := addToArchive(writer, entry, at); err != nil {
 			writer.Close()
 			gz.Close()
 			tmp.Close()
@@ -179,10 +214,26 @@ func (i *Installer) writeBackupEntries(path string, at time.Time, entries []back
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	// Written by root, the archive belongs to the owner of backups/, so the
+	// service account can still read it to finish an interrupted restore.
+	if err := ownLikeParent(tmp, false); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	// The record that names this snapshot is written next; the snapshot's
+	// name reaches the disk first, so a power loss never leaves a record of
+	// a snapshot that is not there.
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	return syncDir(i.layout.BackupsDir)
 }
 
 func (i *Installer) hardenBackupFiles(policy securefile.Policy, entries []backupEntry) error {
@@ -194,7 +245,7 @@ func (i *Installer) hardenBackupFiles(policy securefile.Policy, entries []backup
 	archivesLive := false
 	var snapshots []string
 	for _, entry := range entries {
-		if entry.name != backupDataPrefix+"gpuworks.db" {
+		if entry.dir || entry.name != backupDataPrefix+"gpuworks.db" {
 			continue
 		}
 		info, include, err := inspectBackupMember(entry.path, entry.name)
@@ -237,6 +288,8 @@ func archiveName(layout Layout, member string) string {
 		return serverconfig.FileName
 	case layout.Binary():
 		return binaryPath()
+	case layout.helperPath():
+		return helperArchivePath()
 	default:
 		return backupDataPrefix + filepath.Base(member)
 	}
@@ -249,7 +302,11 @@ func binaryPath() string { return backupBinPrefix + binaryName }
 // has no -wal) is skipped, a required one that is not there fails the snapshot.
 // Skipping a required member would hand back an archive that cannot be
 // restored, so it is reported here rather than left to the restore path.
-func addToArchive(writer *tar.Writer, path, name string, at time.Time) error {
+func addToArchive(writer *tar.Writer, entry backupEntry, at time.Time) error {
+	path, name := entry.path, entry.name
+	if entry.dir {
+		return writer.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o700, ModTime: at})
+	}
 	info, write, err := inspectBackupMember(path, name)
 	if err != nil || !write {
 		return err
@@ -271,150 +328,6 @@ func addToArchive(writer *tar.Writer, path, name string, at time.Time) error {
 	defer file.Close()
 	_, err = io.Copy(writer, file)
 	return err
-}
-
-// restoreBackup puts a snapshot back. The write-ahead log is removed first:
-// restoring a database while a stale -wal from the newer version is present
-// would leave sqlite replaying changes that belong to a schema it no longer
-// has.
-//
-// It restores exactly what the archive holds and verifies no required member.
-// A snapshot that lacks data/master.key therefore unpacks without complaint:
-// it leaves whatever key is on disk in place (so the restored database's
-// encrypted credentials stay undecryptable, because the key that sealed them
-// is gone) or, when there is no key at all, leaves none for the next start to
-// replace with a fresh one — the same loss. That is deliberate: a rollback has
-// to put the database back even from an incomplete snapshot, or the operator is
-// left with neither the old version nor its data. The guard belongs on the way
-// in, which is what requiredBackupMember and checkSnapshotMembers enforce, so
-// every snapshot this build writes is restorable.
-func (i *Installer) restoreBackup(path string) error {
-	policy, err := i.sensitiveFilePolicy()
-	if err != nil {
-		return err
-	}
-	f, err := securefile.Open(path, policy)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(path), err)
-	}
-	defer gz.Close()
-
-	if err := i.discardDatabaseLog(); err != nil {
-		return err
-	}
-	reader := tar.NewReader(gz)
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(path), err)
-		}
-		if header.Typeflag != tar.TypeReg {
-			continue
-		}
-		target, err := restoreTarget(i.layout, header.Name)
-		if err != nil {
-			return err
-		}
-		mode := header.FileInfo().Mode().Perm()
-		if mode == 0 {
-			// The snapshot's own files always carry a mode; a missing one is a
-			// hand-built archive, which gets the conservative defaults.
-			mode = 0o600
-			if filepath.Base(target) == binaryName {
-				mode = binaryMode
-			}
-		}
-		if strings.HasPrefix(header.Name, backupDataPrefix) {
-			mode = policy.Mode()
-		} else {
-			mode &^= 0002
-			if _, group := policy.GroupID(); !group {
-				mode &^= 0020
-			}
-		}
-		if err := writeRestored(reader, target, mode, policy); err != nil {
-			return err
-		}
-	}
-}
-
-// restoreTarget maps an archive member to where it belongs. A member that
-// belongs nowhere is an error: silently ignoring it would restore a snapshot
-// that is not the one that was taken.
-func restoreTarget(layout Layout, name string) (string, error) {
-	name = filepath.Clean(name)
-	switch {
-	case name == serverconfig.FileName:
-		if migrated, err := layout.inspectSharedConfig(true); err != nil {
-			return "", err
-		} else if migrated {
-			return layout.sharedConfigFile(), nil
-		}
-		return layout.ConfigPath(), nil
-	case name == backupBinPrefix+binaryName:
-		return layout.Binary(), nil
-	case strings.HasPrefix(name, backupDataPrefix):
-		base := filepath.Base(name)
-		if base != name[len(backupDataPrefix):] {
-			return "", fmt.Errorf("backup member %q escapes the data directory", name)
-		}
-		return filepath.Join(layout.DataDir, base), nil
-	default:
-		return "", fmt.Errorf("backup member %q does not belong to an installation", name)
-	}
-}
-
-// writeRestored writes one archive member, keeping the mode it had when the
-// snapshot was taken, except sensitive data members are restricted by the
-// caller even when restoring an older, publicly-readable backup.
-func writeRestored(reader io.Reader, target string, mode os.FileMode, policy securefile.Policy) error {
-	if err := mkdirAll(filepath.Dir(target), dirMode); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".restore*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if _, err := io.Copy(tmp, io.LimitReader(reader, maxExtractedBinaryBytes)); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := policy.Apply(tmp); err != nil {
-		tmp.Close()
-		return err
-	}
-	if mode != policy.Mode() {
-		if err := tmp.Chmod(mode); err != nil {
-			tmp.Close()
-			return err
-		}
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, target)
-}
-
-// discardDatabaseLog removes the write-ahead log of the database that is about
-// to be replaced.
-func (i *Installer) discardDatabaseLog() error {
-	for _, suffix := range []string{"-wal", "-shm"} {
-		path := filepath.Join(i.layout.DataDir, "gpuworks.db"+suffix)
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
 }
 
 // backupSnapshot is one snapshot in the backup directory and the moment it was

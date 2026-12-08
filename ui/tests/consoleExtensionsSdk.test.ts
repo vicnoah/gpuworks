@@ -16,6 +16,7 @@ test("the overlay SDK exports exactly the pinned runtime names", () => {
     "EmptyState", "Field", "FieldDescription", "FieldError", "FieldLabel", "FileUpload", "Fragment", "HelpTip", "Input", "Link", "LockedFeature",
     "Alert", "AlertAction", "AlertDescription", "AlertIcon", "AlertTitle",
     "Card", "CardAction", "CardContent", "CardDescription", "CardFooter", "CardHeader", "CardTitle", "Checkbox",
+    "Combobox", "ComboboxContent", "ComboboxEmpty", "ComboboxInput", "ComboboxItem", "ComboboxList", "ComboboxTrigger",
     "DetailList", "DetailListItem", "DetailListLabel", "DetailListSection", "DetailListSectionLabel", "DetailListSeparator", "DetailListValue",
     "Textarea",
     "MetricCard", "Navigate", "Notice", "PageHeader", "Progress", "Result", "SDK_MAJOR", "SideDrawer", "Spinner", "Switch", "TabItem", "TabPanel",

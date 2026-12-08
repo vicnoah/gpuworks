@@ -68,6 +68,10 @@ type Deps struct {
 	// Host is the machine's addresses, for picking the address a fresh
 	// install binds.
 	Host serverconfig.Host
+	// HoldSignals keeps a closed terminal from ending the process while a
+	// stopped-service step changes the data, until the function it returns
+	// is called; nil ignores SIGHUP meanwhile.
+	HoldSignals func() (release func())
 }
 
 // NewDeps returns the production dependency set.
@@ -134,8 +138,9 @@ func (d Deps) channelClient(sources []string) (*distribution.Client, error) {
 			return nil, err
 		}
 		// A mirror copies the channel tree, so the edition and its keys
-		// still apply; it is the operator's, not a published source.
-		client.Sources, client.Published = normalized, false
+		// still apply; it is the operator's, not a published source, and it
+		// is a channel even for an edition that publishes none.
+		client.Sources, client.Published, client.NoChannel = normalized, false, false
 	}
 	return client, nil
 }
@@ -146,6 +151,9 @@ func (d Deps) healthTimeout() time.Duration {
 	}
 	return 60 * time.Second
 }
+
+// hasSudo reports whether SudoProgram, the sudo the installer runs, exists.
+func (d Deps) hasSudo() bool { return d.hasBinary(SudoProgram) }
 
 func (d Deps) hasBinary(name string) bool {
 	if d.HasBinary != nil {

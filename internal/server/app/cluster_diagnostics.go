@@ -90,6 +90,9 @@ func (c *clusterDiagnostics) observe(ctx context.Context) (clusterStatus, error)
 	if err != nil {
 		return clusterStatus{}, err
 	}
+	// The status part of a collection carries the members' certificates,
+	// as the status command's report does.
+	report.observeCertificates(ctx, c.cfg, clusterDiagnosticsObserve)
 	// An observation cut short by its context is used once and not kept.
 	if ctx.Err() == nil {
 		c.observed, c.at = report, time.Now()

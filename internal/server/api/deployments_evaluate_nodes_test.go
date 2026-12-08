@@ -10,9 +10,9 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // eligibleNodeFixture seeds the five-node world the eligibility cases need:
@@ -20,7 +20,7 @@ import (
 // old for the template predicate, and one whose labels disagree.
 func eligibleNodeFixture(t *testing.T) (*apiHandlers, uint) {
 	t.Helper()
-	st, err := store.Open("file:eligible_nodes_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "eligible_nodes_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func eligibleNodeFixture(t *testing.T) (*apiHandlers, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &apiHandlers{d: Deps{Store: st}}, template.ID
 }
 
@@ -183,7 +183,7 @@ func TestEvaluateEligibleNodesWithUnreadableRequirements(t *testing.T) {
 // Without a template predicate every healthy nvidia node is eligible for an
 // explicit deployment; the request's own constraints still apply.
 func TestEvaluateEligibleNodesWithoutTemplate(t *testing.T) {
-	st, err := store.Open("file:eligible_nodes_plain?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "eligible_nodes_plain"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestEvaluateEligibleNodesWithoutTemplate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	h := &apiHandlers{d: Deps{Store: st}}
 	nodes := eligibleNodesOf(t, h, fmt.Sprintf(`{"model_id":%d,"node_uuid":"plain-node","engine":"vllm"}`, model.ID))
 	if entry, ok := nodes["plain-node"]; !ok || !entry.Eligible {

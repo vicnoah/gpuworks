@@ -3,6 +3,7 @@ package seed
 import (
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -11,7 +12,16 @@ import (
 )
 
 const strataRunnerSpecName = "iq2xs-strata-nvidia"
-const strataRunnerImage = "quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5"
+const strataRunnerImage = "quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3"
+
+// strataAdapter is the GPUWorks entrypoint the Strata 0.2 runner carries
+// (build/strata-runner/gpuworks-entrypoint.sh).
+const strataAdapter = "/opt/strata/gpuworks-entrypoint.sh"
+
+// The Strata 0.2 runner's published copies, in pull order after the image.
+var strataRunnerMirrors = []string{
+	"swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3",
+}
 
 func TestStrataRunnerBuiltInContract(t *testing.T) {
 	_, original := catalogSpec(t, strataModelID, "iq2xs-strata-nvidia-single-gpu")
@@ -23,21 +33,25 @@ func TestStrataRunnerBuiltInContract(t *testing.T) {
 		original.DisplayNameEN != "Turing+ · IQ2_XS · Strata gw6 (legacy image)" {
 		t.Fatal("the gw6 display names must identify the legacy image")
 	}
-	if runner.Image != strataRunnerImage || len(runner.ImageSources) != 0 {
-		t.Fatal("all profiles must select the verified r5 image without inheriting the gw6 mirrors")
+	if runner.Image != strataRunnerImage || !reflect.DeepEqual(runner.ImageSources, strataRunnerMirrors) {
+		t.Fatalf("runner image = %s %v, want %s %v", runner.Image, runner.ImageSources, strataRunnerImage, strataRunnerMirrors)
 	}
-	if runner.DisplayNameZHCN != "Turing 及以上 · IQ2_XS · Strata r5" ||
-		runner.DisplayNameEN != "Turing+ · IQ2_XS · Strata r5" {
-		t.Fatal("both display names must identify the published Strata revision")
+	if runner.DisplayNameZHCN != "Turing 及以上 · IQ2_XS · Strata 0.2（并发）" ||
+		runner.DisplayNameEN != "Turing+ · IQ2_XS · Strata 0.2 (parallel)" {
+		t.Fatal("both display names must identify the Strata line")
 	}
-	// The published image retains the optional PLE arguments. Nothing in this profile
-	// silently opts into a host-specific cache path or changes the model,
-	// tokenizer, API, queue asset, GPU assignment or memory admission contract.
-	runner.Name = original.Name
-	runner.DisplayNameZHCN, runner.DisplayNameEN = original.DisplayNameZHCN, original.DisplayNameEN
-	runner.Image, runner.ImageSources = original.Image, original.ImageSources
-	if !reflect.DeepEqual(runner, original) {
-		t.Fatal("the runner changed a launch contract beyond its identity and image")
+	// The callable engine runs the template's entrypoint, never the image's
+	// ENTRYPOINT (it falls back to gpuworks-callable, which the Strata image
+	// does not have): the profile names the image's adapter, and carries no
+	// gw6 queue asset.
+	if !reflect.DeepEqual(runner.Entrypoint, []string{strataAdapter}) || len(runner.Assets) != 0 {
+		t.Fatalf("entrypoint=%v assets=%d; want the image's adapter and no asset", runner.Entrypoint, len(runner.Assets))
+	}
+	if runner.API == nil || runner.API.TokenizerRef != original.API.TokenizerRef {
+		t.Fatal("the runner must keep the pinned tokenizer")
+	}
+	if runner.API.Metrics == nil || runner.API.Metrics.Inherit != "vllm" || runner.API.Metrics.Format != "" {
+		t.Fatalf("metrics = %+v; Strata 0.2 serves vLLM-named Prometheus text", runner.API.Metrics)
 	}
 }
 
@@ -111,8 +125,8 @@ func TestStrataRunnerSeedsWithoutImport(t *testing.T) {
 						if runnerIDs[spec.Name] != 0 && spec.ID != runnerIDs[spec.Name] {
 							t.Error("repeated startup replaced the runner spec identity")
 						}
-						if spec.ImageSources != "" {
-							t.Errorf("startup persisted runner mirrors %s; the runner lists none", spec.ImageSources)
+						if !strings.Contains(spec.ImageSources, strataRunnerMirrors[0]) {
+							t.Errorf("startup persisted runner mirrors %s, want %v", spec.ImageSources, strataRunnerMirrors)
 						}
 						runnerIDs[spec.Name] = spec.ID
 					}

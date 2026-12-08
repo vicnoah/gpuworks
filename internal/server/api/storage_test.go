@@ -20,10 +20,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestStorageUsageAggregatesManagedBytesAndDiskWatermark(t *testing.T) {
-	st, err := store.Open("file:api_storage_usage_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_storage_usage_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestStorageUsageAggregatesManagedBytesAndDiskWatermark(t *testing.T) {
 // The models disk is the models entry an agent reports: a docker data root
 // on another filesystem must not stand in for it (it used to overwrite it).
 func TestStorageUsageReadsTheModelsDiskNotDocker(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestStorageUsageReadsTheModelsDiskNotDocker(t *testing.T) {
 // admin-only writes, validation, the default mark moving, settings, and a
 // storage a deployment reads from refusing removal.
 func TestStoragesAPI(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestStoragesAPI(t *testing.T) {
 	}
 	// A deployment limited to the previous storage keeps it. That storage is
 	// no longer the default, so the refusal names the deployment.
-	if _, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "d", ServedName: "d", SaveToStorageID: first.ID},
+	if _, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "d", ServedName: "d", SaveToStorageID: first.ID},
 		nodelabel.Requirements{nodelabel.KeyStorage: {strconv.FormatUint(uint64(first.ID), 10)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestStoragesAPI(t *testing.T) {
 // A shared storage is probed before it is saved: a probe that fails refuses
 // the create, and one that mounts but cannot write saves it disabled.
 func TestCreateSharedStorageProbesFirst(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestCreateSharedStorageProbesFirst(t *testing.T) {
 // ones that came back), but only marks a file missing after the node confirms
 // the directory is gone.
 func TestRescanReconcilesSharedModelFiles(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestRescanReconcilesSharedModelFiles(t *testing.T) {
 // storage before (stale) or never did; a connected node keeps what it
 // reported.
 func TestStorageNodeStatusOfDisconnectedNodes(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +412,7 @@ func TestStorageNodeStatusOfDisconnectedNodes(t *testing.T) {
 // The add-storage form probes before it has saved any targets: without a
 // named node the probe runs on an online node, and a named one is used as is.
 func TestProbeStorageWithoutANamedNode(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +448,7 @@ func TestProbeStorageWithoutANamedNode(t *testing.T) {
 // A model's file in a shared storage says whether this gpuworks may change
 // that storage, so the UI does not offer deleting from a read-only library.
 func TestModelStoragePresenceSaysWhetherTheStorageIsWritable(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +547,7 @@ func TestStorageUsageCapacityKnownWireContract(t *testing.T) {
 		{name: "full disk", paths: []proto.PathUsage{{Kind: "models", Path: "/models", TotalBytes: 1000}}, known: true, total: 1000, used: 1000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

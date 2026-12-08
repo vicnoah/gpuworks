@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // openSchedulingCenterLegacy is a database from before the scheduling center:
@@ -13,7 +15,7 @@ import (
 // schedule table.
 func openSchedulingCenterLegacy(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,7 @@ func TestSchedulingCenterMigrations(t *testing.T) {
 
 func TestInstanceEventKindIndexMigration(t *testing.T) {
 	m := migrationByVersion(t, 185)
-	db, err := gorm.Open(sqlite.Open("file:event-kind-index?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "event-kind-index")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +140,7 @@ func TestInstanceEventKindIndexMigration(t *testing.T) {
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatalf("rerun: %v", err)
 	}
-	rollback, err := gorm.Open(sqlite.Open("file:event-kind-index-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	rollback, err := gorm.Open(sqlite.Open(memdb.DSN(t, "event-kind-index-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

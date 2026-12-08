@@ -73,3 +73,71 @@ func TestLegacyCatalogWithCustomVersion(t *testing.T) {
 		t.Fatalf("unrecognized generated projection %q", m.CatalogVersion)
 	}
 }
+
+// A schema 5 catalog projects to schema 4 by dropping only what schema 4
+// does not have; a schema 4 catalog has nothing to project.
+func TestSelectionCatalogDropsOnlyTheKVOffloadDeclaration(t *testing.T) {
+	raw := []byte(`{"schema_version":5,"catalog_version":"2026-12-02.0123abcd","series":[{"name":"runner","versions":[
+ {"image_ref":"runner:declared","auto_select":"manual","registry_digest":"sha256:` + strings.Repeat("a", 64) + `","kv_offload":{"memory_tier":"unsupported"}},
+ {"image_ref":"runner:plain","arch":"amd64"}]}]}`)
+	body, err := SelectionCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.SchemaVersion != 4 || m.CatalogVersion != "2026-12-02.0123abcd-schema4" || !m.IsLegacyProjection() {
+		t.Fatalf("projection = schema %d version %q", m.SchemaVersion, m.CatalogVersion)
+	}
+	declared := m.Series[0].Versions[0]
+	if declared.KVOffload != nil || declared.AutoSelect != "manual" || declared.RegistryDigest == "" {
+		t.Fatalf("declared version = %+v", declared)
+	}
+
+	custom, err := SelectionCatalog([]byte(`{"schema_version":5,"catalog_version":"local","series":[{"name":"runner","versions":[{"image_ref":"runner:local"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := Parse(custom); err != nil || !strings.HasPrefix(m.CatalogVersion, "schema4.") || !m.IsLegacyProjection() {
+		t.Fatalf("custom projection = %+v err %v", m, err)
+	}
+
+	schema4 := []byte(`{"schema_version":4,"catalog_version":"2026-11-26.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:old"}]}]}`)
+	if body, err := SelectionCatalog(schema4); err != nil || string(body) != string(schema4) {
+		t.Fatalf("a schema 4 catalog was rewritten: %s %v", body, err)
+	}
+}
+
+// A schema 5 catalog's schema 3 projection drops the declaration too.
+func TestLegacyCatalogFromSchema5(t *testing.T) {
+	body, err := LegacyCatalog([]byte(`{"schema_version":5,"catalog_version":"2026-12-02.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","kv_offload":{"disk_min_kernel":"5.14"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(body)
+	if err != nil || m.SchemaVersion != 3 || m.CatalogVersion != "2026-12-02.0123abcd-schema3" || m.Series[0].Versions[0].KVOffload != nil {
+		t.Fatalf("projection = %+v err %v", m, err)
+	}
+}
+
+func TestSchema4ProjectionMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		schema  int
+		version string
+		want    bool
+	}{
+		{4, "2026-12-02.0123abcd-schema4", true},
+		{4, "schema4." + strings.Repeat("b", 64), true},
+		{4, "2026-12-02.0123abcd", false},
+		{4, "local-schema4", false},
+		{5, "2026-12-02.0123abcd-schema4", false},
+		{3, "2026-12-02.0123abcd-schema4", false},
+	} {
+		m := Manifest{SchemaVersion: tc.schema, CatalogVersion: tc.version}
+		if got := m.IsLegacyProjection(); got != tc.want {
+			t.Errorf("schema %d version %q: got %t, want %t", tc.schema, tc.version, got, tc.want)
+		}
+	}
+}

@@ -37,7 +37,7 @@ export default function ImageArchivePathDialog({ imageRef, replace, nodeLabel, o
   };
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !starting) onCancel(); }}>
-      <DialogContent size="lg" closeButtonLabel={common("actions.close")} closeButtonDisabled={starting}>
+      <DialogContent size="lg" className="image-typography" closeButtonLabel={common("actions.close")} closeButtonDisabled={starting}>
         <DialogHeader>
           <DialogTitle>{t("nodeTable.localDialog.title", { node: nodeLabel })}</DialogTitle>
           <DialogDescription>{t(replace ? "nodeTable.localDialog.replaceDescription" : "nodeTable.localDialog.description", { ref: imageRef })}</DialogDescription>

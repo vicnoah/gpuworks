@@ -12,11 +12,9 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/experiencelaunch"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
-	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // ExperienceConsole makes a server the experience environment's console
@@ -25,6 +23,12 @@ type ExperienceConsole struct {
 	// Guard wraps every request; it refuses what the environment does not
 	// support.
 	Guard func(http.Handler) http.Handler
+	// StatisticsSince is when a new database's live statistics start, so
+	// history seeded with SeedRequestHistory reads as the platform's own
+	// record; an existing database keeps its state, and zero is the start
+	// itself. It is handed to New rather than written beforehand, so the
+	// database is created on the backend the build serves (docs/adr/0107).
+	StatisticsSince time.Time
 }
 
 // experienceSessionCookie is the experience console's session cookie.
@@ -107,20 +111,14 @@ func experienceLaunchConfig(cfg Config, bin string) (lc experiencelaunch.Config,
 	return lc, true
 }
 
-// StartStatisticsAt starts a new database's live statistics at since, so
-// history seeded with SeedRequestHistory reads as the platform's own record.
-// An existing database keeps its state.
-func StartStatisticsAt(dbPath string, since time.Time) error {
-	if _, err := os.Stat(dbPath); err == nil {
-		return nil
+// statisticsSince is when a new database's live statistics start: the
+// experience environment's StatisticsSince, otherwise zero (when the server
+// first starts).
+func (c Config) statisticsSince() time.Time {
+	if c.Experience == nil {
+		return time.Time{}
 	}
-	st, err := store.Open(dbPath, bus.New())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	_, err = st.UsageRollupState(since)
-	return err
+	return c.Experience.StatisticsSince
 }
 
 // SeedCloudAccount adds a cloud account and its instances as a sync would

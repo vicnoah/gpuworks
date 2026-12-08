@@ -51,7 +51,7 @@ const picker = settingsLocale.versionPicker;
 
 function statusFixture(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
   return {
-    channel: "nightly", channel_editable: true, auto_check: true, checked_at: "2026-10-11T02:00:00Z", available: true,
+    channel: "nightly", channel_editable: true, has_channel: true, auto_check: true, checked_at: "2026-10-11T02:00:00Z", available: true,
     source: "https://gpuworks-dl.oss-cn-shanghai.aliyuncs.com",
     sources: [
       { url: "https://gpuworks-dl.oss-cn-shanghai.aliyuncs.com", ok: true, latency_ms: 60 },
@@ -580,6 +580,25 @@ test("an uploaded release goes to the server upload endpoint", async () => {
   }
 });
 
+test("a browser without AbortSignal.any (Chrome 109) still sees the uploaded release answer", async () => {
+  const s = stubServerUpgrade([statusFixture({ available: false, server: { ...selfUpgradable, latest: undefined, update_available: false } })], ["f62e36c0", "f90e474e"]);
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    apiModule.api.agentFleetSummary = async () => ({ target: "f90e474e", align: 1, check: 0 });
+    const { container } = renderCard();
+    await waitFor(() => assert.ok(within(row(u.server)).getByRole("button", { name: new RegExp(u.uploadServer) })));
+    await userEvent.upload(container.querySelectorAll<HTMLInputElement>("input[type=file]")[0],
+      new File([new Uint8Array([0x1f, 0x8b])], "gpuworks-f90e474e-linux-amd64.tar.gz", { type: "application/gzip" }));
+    await waitFor(() => assert.ok(s.probes() >= 2, "the probe retries after the old release answers"));
+    const notice = (await screen.findByRole("link", { name: u.viewNodes })).closest("tr")!;
+    assert.match(notice.textContent ?? "", /Server upgraded to f90e474e/);
+  } finally {
+    if (any) Object.defineProperty(AbortSignal, "any", any);
+    s.restore();
+  }
+});
+
 test("a cluster member shows why it cannot upgrade and offers no single-server command", async () => {
   const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "cluster_member" } })]);
   try {
@@ -589,6 +608,27 @@ test("a cluster member shows why it cannot upgrade and offers no single-server c
     assert.equal(within(row(u.server)).queryByRole("button", { name: u.upgrade }), null);
   } finally {
     s.restore();
+  }
+});
+
+test("a cluster member sends the package to the settings tab that upgrades the cluster", async () => {
+  const registry = await import("../src/extensions/index.ts");
+  const Tab = () => null;
+  registry.setConsoleExtensionsForTest([{ id: "ha", settingsTabs: [{ key: "ha", labelKey: "High availability", component: Tab, serves: ["cluster-upgrade"] }] }]);
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "cluster_member" } })]);
+  try {
+    renderCard();
+    const text = u.blocker.cluster_member_tab.replace("{{tab}}", "High availability");
+    await waitFor(() => assert.ok(within(row(u.server)).getByText(text)));
+    const link = within(row(u.server)).getByRole("link", { name: u.openClusterUpgrade.replace("{{tab}}", "High availability") });
+    assert.equal(link.getAttribute("href"), "#ha");
+    link.focus();
+    assert.equal(document.activeElement, link, "the link is reached with the keyboard");
+    assert.equal(within(row(u.server)).queryByText(u.blocker.cluster_member), null, "the command-only text is replaced");
+    assert.equal(within(row(u.server)).queryByText("sudo gpuworks upgrade"), null);
+  } finally {
+    s.restore();
+    registry.setConsoleExtensionsForTest(undefined);
   }
 });
 
@@ -703,6 +743,67 @@ test("an unreadable channel says whether the network or the answer is at fault",
     } finally {
       s.restore();
     }
+  }
+});
+
+// GWKS-612: a server whose edition publishes no online channel is told so,
+// with the way that works, and is offered nothing that needs a channel: no
+// channel to pick, no check, no version list.
+function noChannelFixture(server: Partial<UpdateStatus["server"]> = {}): UpdateStatus {
+  return statusFixture({
+    channel: "release", channel_editable: false, has_channel: false, checked_at: "0001-01-01T00:00:00Z",
+    available: false, unavailable_reason: "no_channel", source: undefined, sources: [],
+    server: { current: "v26.12.0", update_available: false, installable: false, self_upgrade: true, ...server },
+    image_catalog: { current: "2026-11-30.11111111", update_available: false, compatible: true },
+    template_catalog: { current: "2026-11-28.22222222", update_available: false, compatible: true },
+  });
+}
+
+test("a server without an online channel names the files that update it and offers no channel", async () => {
+  const s = stub([noChannelFixture()]);
+  try {
+    const { container } = renderCard();
+    await waitFor(() => assert.ok(screen.getByText(u.noChannel)));
+    assert.ok(screen.getByText(u.noChannelFix));
+    for (const blame of [u.unavailable, u.unavailableHelp, u.invalidIndex, u.notChecked]) {
+      assert.equal(screen.queryByText(blame), null, `the page also says ${blame}`);
+    }
+    assert.ok(!/HTTPS_PROXY/.test(container.textContent ?? ""), "the proxy is not blamed");
+    assert.equal(screen.queryByRole("combobox", { name: u.channel }), null, "no channel to pick");
+    assert.equal(screen.queryByText(u.channelReleaseNote), null);
+    assert.equal(screen.queryByRole("button", { name: new RegExp(u.check) }), null, "nothing to check");
+    assert.equal(screen.queryByRole("switch", { name: u.autoCheck }), null, "no automatic check to switch");
+    assert.equal(screen.queryByRole("columnheader", { name: u.channelLatest }), null);
+    assert.equal(within(row(u.server)).queryByRole("button", { name: picker.title }), null, "no versions to pick");
+    for (const name of [u.images, u.templates]) {
+      assert.equal(within(row(name)).queryByRole("button", { name: u.apply }), null, `${name} offers the channel's catalog`);
+    }
+    assert.ok(within(row(u.server)).getByText("v26.12.0"));
+    // The uploads are the way: all three stay and reach their endpoints.
+    const inputs = container.querySelectorAll<HTMLInputElement>("input[type=file]");
+    assert.equal(inputs.length, 3);
+    assert.ok(within(row(u.server)).getByRole("button", { name: u.uploadServer }));
+    await userEvent.upload(inputs[1], new File(['{"schema_version":3}'], "manifest.json", { type: "application/json" }));
+    await waitFor(() => assert.deepEqual(s.calls, ["uploadImages:manifest.json"]));
+    await userEvent.upload(inputs[2], new File([new Uint8Array([0x1f, 0x8b])], "templates.tar.gz", { type: "application/gzip" }));
+    await waitFor(() => assert.deepEqual(s.calls, ["uploadImages:manifest.json", "uploadTemplates:templates.tar.gz"]));
+    assert.deepEqual(s.refreshes.filter(Boolean), [], "nothing asks the channel again");
+  } finally {
+    s.restore();
+  }
+});
+
+test("a server without an online channel that cannot upgrade itself shows the archive command", async () => {
+  const s = stub([noChannelFixture({ self_upgrade: false, self_upgrade_blocker: "not_writable" })]);
+  try {
+    renderCard();
+    await waitFor(() => assert.ok(screen.getByText(u.noChannel)));
+    assert.ok(within(row(u.server)).getByText("sudo gpuworks upgrade --archive <file>"));
+    assert.equal(within(row(u.server)).queryByText("sudo gpuworks upgrade"), null, "the channel upgrade would fail");
+    assert.equal(within(row(u.server)).queryByRole("button", { name: picker.browse }), null, "no versions to browse");
+    assert.ok(within(row(u.server)).getByText(u.blocker.not_writable));
+  } finally {
+    s.restore();
   }
 });
 

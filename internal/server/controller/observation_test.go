@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // observationHub records pushes; the refresher pushes from its own goroutine.
@@ -80,7 +81,7 @@ func (f *observationFixture) importTemplate(t *testing.T, contract string, overw
 func newObservationFixture(t *testing.T, contract string) *observationFixture {
 	t.Helper()
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_observation_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_observation_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import { isOperatorEvent, operatorEventText } from "./operatorEvents.ts";
 import { stateLabel } from "./state.ts";
 import { formatBytes as formatSize } from "../format";
 import { storageStateLabel } from "../storageDisplay";
-import { isProductMessage, runtimeFailureText } from "../runtimeFailure";
+import { attemptFailureText, isProductMessage, runtimeFailureText } from "../runtimeFailure";
 
 export const instanceEventCodes = [
   "INSTANCE_CREATED",
@@ -15,6 +15,7 @@ export const instanceEventCodes = [
   "INSTANCE_STATUS_UPDATED",
   "INSTANCE_SLEEP_RESULT",
   "INSTANCE_REMOVED",
+  "INSTANCE_EARLIER_ATTEMPT_ENDED",
 ] as const;
 
 const knownInstanceEventCodes = new Set<string>(instanceEventCodes);
@@ -28,7 +29,8 @@ const knownInstanceEventCodes = new Set<string>(instanceEventCodes);
  * (ADR 0062), a replica giving up
  * after its retry budget or being retried (ADR 0029) or rebuilt within it, and a rolling restart waiting on a replica that gave
  * up, and the shared storage the deployment reads its weights from becoming
- * unavailable on an instance's node or recovering. PD_GROUP_RESTARTED is
+ * unavailable on an instance's node or recovering, and a replica placed below
+ * the driver floor of a user's CUDA image because no node met it. PD_GROUP_RESTARTED is
  * what restarts wrote before they covered every deployment shape.
  */
 export const lifecycleEventCodes = [
@@ -49,6 +51,7 @@ export const lifecycleEventCodes = [
   "REPLICA_REBUILT",
   "STORAGE_UNAVAILABLE",
   "STORAGE_RECOVERED",
+  "DEPLOYMENT_DRIVER_BELOW_FLOOR",
 ] as const;
 
 const knownLifecycleEventCodes = new Set<string>(lifecycleEventCodes);
@@ -59,13 +62,16 @@ function lifecycleEventText(t: TFunction<"deployments">, tCommon: TFunction<"com
   const fromBytes = numberParam(event, "from_bytes");
   const toBytes = numberParam(event, "to_bytes");
   const transport = paramText(event, "transport");
+  // A rebuild or give-up entry's reason: its failed attempt's coded reason
+  // when the entry carries one, else the English message it recorded.
+  const reason = attemptFailureText(tCommon, event.params?.failure, paramText(event, "reason"));
   const text = t(`instance.event.${code}`, {
     transport: transport ? t(`instance.pdTransport.${transport}`, { defaultValue: transport }) : "",
     bytes: bytes != null ? formatSize(bytes, { compact: true }) : "",
     rdmaBytes: rdmaBytes != null ? formatSize(rdmaBytes, { compact: true }) : "",
     from: fromBytes != null ? formatSize(fromBytes, { compact: true }) : "",
     to: toBytes != null ? formatSize(toBytes, { compact: true }) : "",
-    reason: paramText(event, "reason"),
+    reason,
     what: paramText(event, "what"),
     instances: numberParam(event, "instances") ?? "",
     live: numberParam(event, "live") ?? "",
@@ -75,9 +81,12 @@ function lifecycleEventText(t: TFunction<"deployments">, tCommon: TFunction<"com
     instance: paramText(event, "instance").slice(0, 8),
     attempts: numberParam(event, "attempts") ?? "",
     attempt: numberParam(event, "attempt") ?? "",
-    reasonNote: paramText(event, "reason") ? t("instance.reasonNote", { reason: paramText(event, "reason") }) : "",
+    reasonNote: reason ? t("instance.reasonNote", { reason }) : "",
     storage: paramText(event, "storage"),
     node: paramText(event, "node"),
+    image: paramText(event, "image"),
+    driver: paramText(event, "driver"),
+    minimum_driver: numberParam(event, "minimum_driver") ?? "",
     component: paramText(event, "component"),
     model: paramText(event, "model"),
     fields: paramText(event, "fields"),
@@ -201,7 +210,9 @@ function eventBodyText(
   const key = `instance.event.${code}`;
   const level = numberParam(event, "level") ?? numberParam(event, "actual") ?? numberParam(event, "target");
   const result = paramText(event, "result");
-  let text = t(key, { state, result, level: level ?? "", defaultValue: "" });
+  // A container is named by the short form of its ID, as docker ps shows it.
+  const container = paramText(event, "container_id").slice(0, 12);
+  let text = t(key, { state, result, level: level ?? "", container, defaultValue: "" });
   if (!text || text === key) text = event.message?.trim() || code;
 
   if (code === "INSTANCE_STATUS_UPDATED") {

@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/monitorapi"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // This test wires the real monitor+monitorapi packages (not a fake) against
@@ -28,7 +29,7 @@ import (
 
 func newMonitorTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:monitor_adapter_test_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "monitor_adapter_test_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -92,7 +93,7 @@ func newMonitorFixtureBase(t *testing.T) monitorFixture {
 		t.Fatalf("reload node: %v", err)
 	}
 
-	dep, err := st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(st, &store.Deployment{
 		Name: "Qwen3-32B", Engine: "vllm", Replicas: 1, NodeID: node.ID, State: store.DeployActive,
 	})
 	if err != nil {

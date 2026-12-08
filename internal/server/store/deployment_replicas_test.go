@@ -7,10 +7,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestScaleDeploymentReplicasDrainsTheNamedInstancesAtomically(t *testing.T) {
-	st, err := Open("file:store_scale_replicas_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_scale_replicas_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestScaleDeploymentReplicasDrainsTheNamedInstancesAtomically(t *testing.T) 
 }
 
 func TestSetDeploymentReplicaUnitsWritesTheListAndCount(t *testing.T) {
-	st, err := Open("file:store_replica_units_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_replica_units_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

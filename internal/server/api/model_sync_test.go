@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelSyncAndCancelEndpoints(t *testing.T) {
@@ -48,7 +49,7 @@ func TestModelSyncAndCancelEndpoints(t *testing.T) {
 }
 
 func TestModelDTOIncludesPeerSyncDetails(t *testing.T) {
-	st, err := store.Open("file:api_model_sync_dto?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_model_sync_dto"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestModelDTOIncludesPeerSyncDetails(t *testing.T) {
 }
 
 func TestListModelsIncludesNodePresence(t *testing.T) {
-	st, err := store.Open("file:api_models_presence_list?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_models_presence_list"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +172,7 @@ type fakeTransfers struct {
 	probe  func(modelID uint, targetUUID, sourceUUID string) error
 	cancel func(modelID uint, nodeUUID string) (*store.ModelFile, error)
 	copy   func(modelID uint, src, dst store.FileRef, rate int) (*store.ModelFile, error)
+	retry  func(ctx context.Context, ref store.FileRef) error
 }
 
 var errUnexpectedTransfer = errors.New("unexpected model transfer")
@@ -201,4 +203,11 @@ func (f *fakeTransfers) Copy(_ context.Context, modelID uint, src, dst store.Fil
 		return nil, errUnexpectedTransfer
 	}
 	return f.copy(modelID, src, dst, rate)
+}
+
+func (f *fakeTransfers) RetryCacheCopy(ctx context.Context, ref store.FileRef) error {
+	if f.retry == nil {
+		return errUnexpectedTransfer
+	}
+	return f.retry(ctx, ref)
 }

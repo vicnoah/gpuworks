@@ -77,6 +77,7 @@ type Session struct {
 	NodeUUID        string
 	nodeID          uint // authenticated identity, immutable after registration
 	remote          string
+	path            sessionPath // how the connection reached the hub; set before handshake
 	proto           int
 	lastSeen        atomic.Int64 // unix ms
 	// instanceID and hostname are the agent process's, from its hello;
@@ -109,6 +110,10 @@ type Session struct {
 	// managedDirGroups are the managed directory groups the agent's hello
 	// listed (proto.Hello.ManagedDirGroups); written and read like caps.
 	managedDirGroups []string
+	// resourceLimitsUnavailable is why the agent cannot enforce container
+	// limits, as its hello said (proto.Hello.ResourceLimitsUnavailable);
+	// written and read like caps, never stored (ADR 0121 decision 7).
+	resourceLimitsUnavailable string
 
 	assetMu      sync.RWMutex
 	assetDigests map[string]struct{}
@@ -116,10 +121,13 @@ type Session struct {
 	// sendFn, when set, replaces the wire send for tests.
 	sendFn func(t string, id uint64, d any) error
 
-	pendMu    sync.Mutex
-	pending   map[uint64]chan proto.Envelope // in-flight RPC responses
+	pendMu  sync.Mutex
+	pending map[uint64]chan proto.Envelope // in-flight RPC responses
+	// endReason and closed are the session's end (End, session_end.go): the
+	// reason, empty while it lives, and a channel closed with it, for those
+	// that wait without dataMu. Both change once, under dataMu.
 	closed    chan struct{}
-	closeOnce sync.Once
+	endReason string
 	// telTail holds, per batch type, the done channel of the telemetry
 	// stream accepted last (telemetry.go); guarded by telMu.
 	telMu   sync.Mutex
@@ -149,6 +157,7 @@ type Session struct {
 	data         *yamux.Session
 	dataEver     bool
 	dataChangeCh chan struct{}
+	lanes        laneRecords // each data lane's open streams and retirement (lane_retire.go)
 
 	// ctrlDataPlaneStreams is a diagnostics-only counter: it counts every
 	// data-plane-kind stream opened on s.ysess (the ctrl session), which only
@@ -208,6 +217,7 @@ func (s *Session) handshake() error {
 	s.proto = negotiated
 	s.caps = hello.Caps
 	s.managedDirGroups = hello.ManagedDirGroups
+	s.resourceLimitsUnavailable = hello.ResourceLimitsUnavailable
 	s.rememberAssetDigests(hello.RuntimeAssetDigests)
 
 	if strings.TrimSpace(hello.NodeToken) == "" {
@@ -297,8 +307,11 @@ func (s *Session) handshake() error {
 
 // ctrlLoop processes inbound ctrl envelopes until the stream closes.
 func (s *Session) ctrlLoop() {
-	defer s.markClosed()
+	// The session ends at once, so its data lane is retired or closed without
+	// waiting on the reports it still drains; they land while it is still in
+	// the hub's table (applyCurrent), which only its cleanup leaves.
 	defer s.drainReports()
+	defer s.End(retireSessionClosed)
 	for {
 		var env proto.Envelope
 		if err := s.dec.Decode(&env); err != nil {
@@ -392,7 +405,7 @@ func (s *Session) openStream(ctx context.Context, hdr proto.StreamHeader) (net.C
 	conn, dead, err := writeStreamHeaderFn(ctx, ysess, hdr)
 	if err == nil {
 		if usedData {
-			return &laneStream{Conn: conn, sess: s, ysess: ysess}, nil
+			return s.newLaneStream(conn, ysess, hdr.Kind)
 		}
 		return conn, nil
 	}
@@ -424,7 +437,7 @@ func (s *Session) openStream(ctx context.Context, hdr proto.StreamHeader) (net.C
 	}
 	conn, dead, err = writeStreamHeaderFn(ctx, retry, hdr)
 	if err == nil {
-		return &laneStream{Conn: conn, sess: s, ysess: retry}, nil
+		return s.newLaneStream(conn, retry, hdr.Kind)
 	}
 	if !dead {
 		// Same reasoning as above: a failure that leaves the lane healthy
@@ -510,30 +523,6 @@ func (s *Session) flushCtrlBeforeClose() {
 		if _, err := s.ctrl.Read(buf); err != nil {
 			return
 		}
-	}
-}
-
-// Close tears down the session's yamux connection. The data lane is a child of
-// the ctrl session, so it is closed here too.
-func (s *Session) Close() {
-	s.markClosed()
-	s.dataMu.Lock()
-	data := s.data
-	s.data = nil
-	s.dataMu.Unlock()
-	if data != nil {
-		_ = data.Close()
-	}
-	_ = s.ctrl.Close()
-	if s.ysess != nil {
-		_ = s.ysess.Close()
-	}
-}
-
-func (s *Session) markClosed() {
-	s.closeOnce.Do(func() { close(s.closed) })
-	if q := s.reportQ.Load(); q != nil {
-		q.wake() // a read loop waiting on a full queue gives up
 	}
 }
 

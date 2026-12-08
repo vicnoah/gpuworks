@@ -138,7 +138,7 @@ func TestStorageThatIsNotReadyGivesWritersNoRoot(t *testing.T) {
 		if _, ready, err := n.storageRoot(proto.ModelFileTask{StorageID: 7}); ready || err != nil {
 			t.Fatalf("%s: a write got the storage's directory (ready=%v err=%v)", name, ready, err)
 		}
-		if _, err := n.rpcModelSyncListen([]byte(`{"key":"k","transfer_id":"t","storage_id":7,"target_path":"org/m","token":"secret"}`)); err == nil || !strings.Contains(err.Error(), "not ready") {
+		if _, err := n.rpcModelSyncListen(context.Background(), []byte(`{"key":"k","transfer_id":"t","storage_id":7,"target_path":"org/m","token":"secret"}`)); err == nil || !strings.Contains(err.Error(), "not ready") {
 			t.Fatalf("%s: a peer transfer into the storage's directory was answered %v", name, err)
 		}
 	}

@@ -37,6 +37,7 @@ const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-
 const { cleanup, render, screen, waitFor, within, fireEvent } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
+const { APIError } = await import("../src/apiError.ts");
 const { default: InferenceTemplatesPage, loadAllInferenceTemplates } = await import("../src/pages/InferenceTemplatesPage.tsx");
 const { listQueryString } = await import("../src/api.ts");
 const { default: InferenceTemplateDetailPage } = await import("../src/pages/InferenceTemplateDetailPage.tsx");
@@ -590,6 +591,35 @@ test("detail prioritizes vLLM, groups specs by GPU vendor, and keyboard-opens a 
   await userEvent.setup().click(screen.getByText("SGLang · sglang"));
   assert.equal((await screen.findByText("910B (A2) · INT8 W8A8 spec")).textContent, "910B (A2) · INT8 W8A8 spec");
   assert.ok(screen.getByText("Ascend · 1 specs"));
+});
+
+test("a template the server does not know says so and leads back to the list it was opened from", async () => {
+  api.inferenceTemplate = (async () => { throw new APIError("NOT_FOUND", undefined, "not found", 404); }) as never;
+  renderDetail("/inference-templates/no-such/model?from=org%3Dqwen");
+  assert.ok(await screen.findByText("Inference template not found"));
+  assert.equal(screen.queryByText(/Failed to load/), null, "a missing template is not a load failure");
+  assert.equal(screen.queryByText(/not found:/i), null, "the server's English detail stays out of the page");
+  assert.equal(screen.queryByRole("button", { name: "Retry" }), null, "retrying cannot bring back a template that does not exist");
+  const back = screen.getByRole("button", { name: "Back to List" });
+  back.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  assert.ok(await screen.findByText("/inference-templates?org=qwen"));
+});
+
+test("a template that fails to load for another reason keeps the failure and its retry", async () => {
+  let calls = 0;
+  api.inferenceTemplate = (async () => {
+    calls += 1;
+    if (calls === 1) throw new APIError("INTERNAL_ERROR", undefined, "database is locked", 500);
+    return upstreamModel;
+  }) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  stubFleet([]);
+  renderDetail();
+  assert.ok(await screen.findByText(/Failed to load inference template details/));
+  assert.equal(screen.queryByText("Inference template not found"), null);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+  assert.ok(await screen.findByRole("heading", { name: "DeepSeek Model" }));
 });
 
 test("the spec drawer lists the template's image sources in declared order, and only when it declares some", async () => {

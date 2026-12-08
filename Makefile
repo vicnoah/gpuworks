@@ -210,8 +210,14 @@ i18n-review:
 ## known-issues T54.)
 UNIT_TIMEOUT ?= 30m
 
+## TEST_TAGS: the build tags every Go test lane compiles in. tenantguard adds
+## the store's dynamic tenant check (ADR 0094 decision 5): a statement on a
+## tenant-owned table that leaves its tenant ends the test process. Production
+## builds never set it.
+TEST_TAGS ?= tenantguard
+
 .PHONY: test-unit
-## test-unit: build the embedded UI first, then run the untagged Go suite.
+## test-unit: build the embedded UI first, then run the Go suite with TEST_TAGS.
 ## `go test ./...` cannot compile webui without the generated embed tree.
 test-unit: check-change-record
 	$(MAKE) test-unit-checked
@@ -220,7 +226,10 @@ test-unit: check-change-record
 # the change-record gate succeeds.
 .PHONY: test-unit-checked
 test-unit-checked: ui test-seed-catalog-build check-time-policy check-architecture check-api-conventions check-ci-yaml check-artifacts githooks check-doc-links check-translations test-host-env-adapters test-e2e-coverage-check test-inference-template-assets test-strata-queue-assets test-sglang-video-cancel-assets test-runner-image-scripts
-	CGO_ENABLED=0 $(GO) test -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) ./...
+	CGO_ENABLED=0 $(GO) test -tags='$(TEST_TAGS)' -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) ./...
+	@# The suite compiles the tenant check in; this test runs only without
+	@# it and proves the tenant marks cost nothing there (ADR 0099 decision 2).
+	CGO_ENABLED=0 $(GO) test -count=1 -v -run '^TestTenantMarksAreFreeWithoutTheTag$$' ./internal/server/store/ | tee /dev/stderr | grep '^--- PASS: TestTenantMarksAreFreeWithoutTheTag' >/dev/null
 	cd build/runtime-assets/hygon-vdev-helper && CGO_ENABLED=0 $(GO) test $(GO_TEST_FLAGS) ./...
 	$(MAKE) test-extapi
 	$(MAKE) test-pluginsdk
@@ -275,6 +284,7 @@ test-runner-image-scripts:
 	python3 -B build/runner-images/test_prebuilt.py
 	python3 -B build/runner-images/test_tag_check.py
 	python3 -B build/runner-images/test_ascend_reload_patch.py
+	python3 -B build/runner-images/test_assert_requires.py
 
 .PHONY: test-inference-template-assets
 test-inference-template-assets:
@@ -298,16 +308,42 @@ test-sglang-video-cancel-assets:
 ## gpuworks-dqlite executable of a build that ships the cluster runtime.
 ## Without it the suite is skipped, or fails under GPUWORKS_TEST_STRICT=1.
 ## DQLITE_ENGINE_PKGS narrows the packages.
+## A few tests need the patched go-dqlite client such a build links, not the
+## release go.mod requires (ADR 0080, decision 6). DQLITE_CLIENT=upstream,
+## the default, declares that release: those tests skip, and the run counts
+## them at the end; DQLITE_CLIENT= runs them, so they fail on this go.mod.
+## The verbose output is kept in DQLITE_ENGINE_LOG.
 DQLITE_ENGINE_PKGS ?= ./internal/server/... ./internal/testenv/...
+DQLITE_CLIENT ?= upstream
+DQLITE_ENGINE_LOG ?= bin/test-dqlite-engine.log
+# The start of the reason every such skip gives, after the file:line of
+# the -v output (internal/server/cluster, patchedDqliteClientSkip).
+patched_dqlite_skip := needs the patched go-dqlite client
 .PHONY: test-dqlite-engine
 test-dqlite-engine:
 	@if [ -n "$$GPUWORKS_DQLITE_BIN" ] && [ -f "$$GPUWORKS_DQLITE_BIN" ] && [ -x "$$GPUWORKS_DQLITE_BIN" ]; then \
-		CGO_ENABLED=0 $(GO) test -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) -count=1 -tags='dqlite,nosqlite3' $(DQLITE_ENGINE_PKGS); \
+		mkdir -p "$(dir $(DQLITE_ENGINE_LOG))" && status=$$(mktemp) || exit 1; \
+		{ GPUWORKS_DQLITE_CLIENT='$(DQLITE_CLIENT)' CGO_ENABLED=0 $(GO) test -v -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) -count=1 -tags='dqlite,nosqlite3,$(TEST_TAGS)' $(DQLITE_ENGINE_PKGS) 2>&1; echo $$? >"$$status"; } | tee "$(DQLITE_ENGINE_LOG)"; \
+		code=$$(cat "$$status"); rm -f "$$status"; \
+		echo "test-dqlite-engine: GPUWORKS_DQLITE_CLIENT='$(DQLITE_CLIENT)': $$(grep -c ': $(patched_dqlite_skip)' "$(DQLITE_ENGINE_LOG)") skipped because they need the patched go-dqlite client; log in $(DQLITE_ENGINE_LOG)"; \
+		exit "$$code"; \
 	elif [ "$$GPUWORKS_TEST_STRICT" = 1 ]; then \
 		echo "test-dqlite-engine: GPUWORKS_DQLITE_BIN must name the gpuworks-dqlite executable" >&2; exit 1; \
 	else \
 		echo "test-dqlite-engine: SKIP, GPUWORKS_DQLITE_BIN does not name the gpuworks-dqlite executable; no clustered engine test ran"; \
 	fi
+
+## test-dqlite-client: the probe that tells the patched go-dqlite client from
+## the unmodified one, without the database process: it must reach a verdict
+## and find the unmodified client this go.mod requires (Linux; CI runs it
+## beside check-tagged-build, so the gate cannot rot while nothing here runs
+## the tests it guards)
+.PHONY: test-dqlite-client
+test-dqlite-client:
+	@out=$$(GPUWORKS_DQLITE_CLIENT=upstream CGO_ENABLED=0 $(GO) test -v -count=1 -tags='dqlite,nosqlite3' -run '^TestDqliteClientCapabilityProbe$$' ./internal/server/cluster/ 2>&1); code=$$?; \
+	printf '%s\n' "$$out"; \
+	[ "$$code" -eq 0 ] || exit "$$code"; \
+	printf '%s\n' "$$out" | grep -q '^--- PASS: TestDqliteClientCapabilityProbe ' || { echo "test-dqlite-client: TestDqliteClientCapabilityProbe did not run" >&2; exit 1; }
 
 .PHONY: check-tagged-build
 ## check-tagged-build: compile every build-tag suite without running it, so a
@@ -316,6 +352,7 @@ test-dqlite-engine:
 check-tagged-build:
 	CGO_ENABLED=0 $(GO) test -tags='multiproc' ./test/l2 -run '^$$'
 	CGO_ENABLED=0 $(GO) vet -tags='dqlite,nosqlite3' ./internal/server/... ./internal/testenv/...
+	CGO_ENABLED=0 $(GO) vet -tags='dqlite,nosqlite3,hamatrix' ./internal/server/cli
 	CGO_ENABLED=0 $(GO) test -tags='docker' ./test/l3 -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='kind' ./test/l3kind -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='cloudgpu,runpod' ./test/l4 -run '^$$'
@@ -484,13 +521,15 @@ test-fleet-gateway-load-processes:
 .PHONY: test-integration
 ## test-integration: fast product-level tests that use fake agents/runtimes.
 test-integration: ui
-	CGO_ENABLED=0 $(GO) test -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) ./internal/integrationtest/... ./internal/testenv/...
+	CGO_ENABLED=0 $(GO) test -tags='$(TEST_TAGS)' -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) ./internal/integrationtest/... ./internal/testenv/...
 
 .PHONY: test-coverage-report
 ## test-coverage-report: emit a machine-readable coverage profile for the
-## untagged suite. Tagged suites have separate CI jobs and reports.
+## suite with TEST_TAGS, as test-unit runs it, so the tenant check
+## (tenant_guard.go) is in the report. Other tagged suites have separate CI
+## jobs and reports.
 test-coverage-report: ui
-	CGO_ENABLED=0 $(GO) test -coverprofile=coverage.out ./...
+	CGO_ENABLED=0 $(GO) test -tags='$(TEST_TAGS)' -coverprofile=coverage.out ./...
 
 .PHONY: test
 test: check-change-record
@@ -534,10 +573,12 @@ check-api-conventions:
 ## shell comments and truncate the assembled command, and needs that name a
 ## job of the same or a later stage (GitLab 14.0 refuses the pipeline).
 ## Every build/test job must also wait for the mandatory change-record gate.
+## Also unit-tests the CI helper scripts (shard split, DinD image seeding).
 check-ci-yaml:
 	./scripts/check_ci_yaml.sh
 	python3 -B -m unittest discover -s scripts -p test_check_ci_yaml.py
 	python3 -B -m unittest discover -s scripts -p test_go_test_shard.py
+	python3 -B -m unittest discover -s scripts -p test_ci_seed_dind_images.py
 
 .PHONY: check-artifacts
 ## check-artifacts: verify plan-doc frontmatter (status/dates/summary) across
@@ -561,7 +602,8 @@ githooks:
 
 .PHONY: check-doc-links
 ## check-doc-links: verify relative Markdown links (and #anchors) in docs/, README*.md,
-## CONTEXT.md and CLAUDE.md, and reject [[wiki]] references under docs/.
+## CONTEXT.md and CLAUDE.md, check that every table row has its header's cell count,
+## and reject [[wiki]] references under docs/.
 check-doc-links:
 	CGO_ENABLED=0 $(GO) run ./scripts/doclinks
 
@@ -573,8 +615,9 @@ check-translations:
 	python3 -B docs-site/check_translations.py
 
 ## api-docs: rebuild what is derived from docs/reference/api.md and its English
-## page: the source hashes at the end of docs-en/reference/api.md and the AI
-## assistant's route catalog internal/server/aihelper/apidocs_gen.go. Neither is
+## page: the route action table of both pages (from the core route table),
+## the source hashes at the end of docs-en/reference/api.md and the AI
+## assistant's route catalog internal/server/aihelper/apidocs_gen.go. None is
 ## merged by hand: when a merge or rebase conflicts in them, settle the text of
 ## the two pages, run this, and `git add` the results. It refuses while either
 ## page's text still has conflict lines, and starts the catalog from empty when
@@ -582,6 +625,7 @@ check-translations:
 API_ROUTE_DOCS := internal/server/aihelper/apidocs_gen.go
 .PHONY: api-docs
 api-docs:
+	CGO_ENABLED=0 $(GO) test ./internal/server/api -count=1 -run '^TestAPIReferenceListsEveryRouteAction$$' -update
 	python3 -B docs-site/check_translations.py --write docs/reference/api.md >/dev/null
 	@CGO_ENABLED=0 $(GO) build ./internal/server/aihelper 2>/dev/null \
 	  || printf 'package aihelper\n\nvar routeDocs = map[string]string{}\n' > $(API_ROUTE_DOCS)
@@ -640,6 +684,14 @@ fake-engine:
 fake-engine-image: fake-engine
 	docker build -t gpuworks/fake-engine:test test/fake-engine
 	docker save -o test/fake-engine/fake-engine.tar gpuworks/fake-engine:test
+
+## fake-engine-shell-image: the fake engine on busybox (gpuworks/fake-engine:test-sh),
+## for tests that need a shell in the engine container. The default image
+## (fake-engine-image) has none. GPUWORKS_L3_SHELL_BASE_IMAGE overrides the base.
+.PHONY: fake-engine-shell-image
+fake-engine-shell-image: fake-engine
+	docker build -f test/fake-engine/Dockerfile.shell $(if $(GPUWORKS_L3_SHELL_BASE_IMAGE),--build-arg GPUWORKS_L3_SHELL_BASE_IMAGE=$(GPUWORKS_L3_SHELL_BASE_IMAGE)) -t gpuworks/fake-engine:test-sh test/fake-engine
+	docker save -o test/fake-engine/fake-engine-sh.tar gpuworks/fake-engine:test-sh
 
 .PHONY: fake-model
 fake-model:

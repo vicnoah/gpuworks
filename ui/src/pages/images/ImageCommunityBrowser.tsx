@@ -1,4 +1,13 @@
-import { Alert, Button, Card, Empty, Input, Space, Spin, Table, Tag, Tooltip, Typography } from "antd";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { Input } from "../../components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { Tooltip } from "../../components/ui/tooltip";
+import EmptyState from "../../components/EmptyState";
+import { Notice } from "../../ui-kit/Notice";
+import { Pager } from "../../ui-kit/Pager";
+import { Spinner } from "../../ui-kit/Spinner";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type CommunityRepo, type CommunityRepoBrowse, type CommunityTag } from "../../api";
@@ -8,7 +17,7 @@ import { formatTime } from "../../i18n/datetime";
 import { searchCommunityTags } from "./tagFilter";
 import { OutboundHostAccess, outboundHostName, useOutboundHostAccess } from "../../components/OutboundHostAccess";
 
-const { Text } = Typography;
+const TAGS_PER_PAGE = 10;
 
 /** What choosing an upstream tag fills into the image form. */
 export type CommunityPick = {
@@ -57,6 +66,7 @@ export default function ImageCommunityBrowser({ onPick }: Props) {
   const [browse, setBrowse] = useState<Browse>({ state: "idle" });
   const [repoBrowses, setRepoBrowses] = useState<Record<string, Browse>>({});
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [picked, setPicked] = useState("");
   const [approvalRepo, setApprovalRepo] = useState("");
   const requestVersion = useRef(0);
@@ -109,6 +119,7 @@ export default function ImageCommunityBrowser({ onPick }: Props) {
     const version = ++requestVersion.current;
     setBrowse({ state: "loading", repo: target });
     setQuery("");
+    setPage(1);
     try {
       if (authorize) await access.authorize();
       const result = await api.browseCommunity(target);
@@ -178,54 +189,54 @@ export default function ImageCommunityBrowser({ onPick }: Props) {
     });
   };
 
+  const tagPage = Math.min(page, Math.max(1, Math.ceil(visible.length / TAGS_PER_PAGE)));
   const activeRepo = browse.state === "idle" ? "" : browse.repo;
 
   return (
-    <Card size="small" title={t("import.community.title")}>
-      <Space direction="vertical" size={12} style={{ width: "100%" }}>
+    <Card>
+      <CardHeader><CardTitle>{t("import.community.title")}</CardTitle></CardHeader>
+      <CardContent className="grid min-w-0 gap-3">
         {repos === null ? (
-          <Space>
-            <Spin size="small" />
-            <Text type="secondary">{t("import.community.reposLoading")}</Text>
-          </Space>
+          <Spinner label={t("import.community.reposLoading")} />
         ) : reposError ? (
-          <Alert type="error" showIcon message={t("import.community.reposFailed")} description={reposError} />
+          <Notice tone="danger" role="alert" title={t("import.community.reposFailed")}>{reposError}</Notice>
         ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 8 }}>
+          <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))]">
             {repos.map((card) => {
               const details = repoBrowses[card.repo];
               const tags = details?.state === "done" ? (details.result.tags ?? []).filter((tag) => !tag.upstream_gone) : [];
               const engines = [...new Set([card.engine, ...tags.map((tag) => tag.engine)].filter((value): value is string => Boolean(value)))];
               const frameworks = [...new Set([card.framework, ...tags.map((tag) => tag.framework)].filter((value): value is string => Boolean(value)))];
               return (
-                <Card key={card.repo} size="small" styles={{ body: { padding: 8 } }}>
-                  <Space direction="vertical" size={2} style={{ width: "100%" }}>
+                <Card key={card.repo} className="border border-border">
+                  <CardContent className="flex flex-col items-start gap-1 p-2">
                     {[card.repo, ...(card.siblings ?? [])].map((path) => (
                       <Button
                         key={path}
-                        type={activeRepo === path ? "primary" : "link"}
-                        size="small"
-                        style={{ padding: activeRepo === path ? undefined : 0, maxWidth: "100%", whiteSpace: "normal", textAlign: "left", height: "auto" }}
+                        variant={activeRepo === path ? "secondary" : "link"}
+                        aria-pressed={activeRepo === path}
+                        size="sm"
+                        className="h-auto min-h-control-sm max-w-full justify-start whitespace-normal text-left [overflow-wrap:anywhere]"
                         onClick={() => void openCard(path)}
                       >
                         {path}
                       </Button>
                     ))}
-                    <Space size={[4, 4]} wrap>
-                      {engines.map((engine) => <Tag key={engine} color="blue">{engine}</Tag>)}
-                      {frameworks.map((framework) => <Tag key={framework}>{framework}</Tag>)}
-                      {details?.state === "loading" && <Spin size="small" />}
-                    </Space>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {engines.map((engine) => <Badge key={engine} color="blue" size="sm">{engine}</Badge>)}
+                      {frameworks.map((framework) => <Badge key={framework} status="neutral" size="sm">{framework}</Badge>)}
+                      {details?.state === "loading" && <Spinner label={t("import.community.tagsLoading", { repo: card.repo })} />}
+                    </div>
                     {details?.state === "error" && (
-                      <Text type="secondary" title={details.message}>{t("import.community.tagsFailed", { repo: card.repo })}</Text>
+                      <span className="text-label text-fg-muted" title={details.message}>{t("import.community.tagsFailed", { repo: card.repo })}</span>
                     )}
-                  </Space>
+                  </CardContent>
                 </Card>
               );
             })}
           </div>
         )}
-        <Space.Compact style={{ width: "100%" }}>
+        <div className="flex items-center gap-2">
           <Input
             id="community-repository"
             name="community_repository"
@@ -233,103 +244,75 @@ export default function ImageCommunityBrowser({ onPick }: Props) {
             placeholder={t("import.community.otherRepoPlaceholder")}
             value={manualRepo}
             onChange={(event) => setManualRepo(event.target.value)}
-            onPressEnter={() => void open(manualRepo, undefined, true)}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void open(manualRepo, undefined, true);
+            }}
           />
-          <Button onClick={() => void open(manualRepo, undefined, true)} disabled={!manualRepo.trim()}>
+          <Button type="button" variant="secondary" onClick={() => void open(manualRepo, undefined, true)} disabled={!manualRepo.trim()}>
             {t("import.community.browse")}
           </Button>
-        </Space.Compact>
-        {accessUnknown && <p className="text-sm text-fg-muted">
+        </div>
+        {accessUnknown && <p className="text-body text-fg-muted">
           {t("import.community.accessUnknown")}{" "}
           <a className="underline" href="/settings#outbound-policy">{tCommon("outboundAccess.settings")}</a>
         </p>}
         <OutboundHostAccess access={access} />
-        {browse.state === "loading" && (
-          <Space>
-            <Spin size="small" />
-            <Text type="secondary">{t("import.community.tagsLoading", { repo: browse.repo })}</Text>
-          </Space>
-        )}
+        {browse.state === "loading" && <Spinner label={t("import.community.tagsLoading", { repo: browse.repo })} />}
         {browse.state === "error" && (
-          <Alert
-            type="error"
-            showIcon
-            message={t("import.community.tagsFailed", { repo: browse.repo })}
-            description={browse.message}
-          />
+          <Notice tone="danger" role="alert" title={t("import.community.tagsFailed", { repo: browse.repo })}>
+            {browse.message}
+          </Notice>
         )}
         {browse.state === "done" && (
-          <Space direction="vertical" size={8} style={{ width: "100%" }}>
-            <Text strong>{t("import.community.tagCount", { repo: browse.repo, total: browse.result.tags?.length ?? 0 })}</Text>
+          <div className="grid min-w-0 gap-2">
+            <p className="text-body">{t("import.community.tagCount", { repo: browse.repo, total: browse.result.tags?.length ?? 0 })}</p>
             <Input
-              allowClear
+              type="search"
               aria-label={t("import.community.search")}
               placeholder={t("import.community.searchPlaceholder")}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={event => { setQuery(event.target.value); setPage(1); }}
             />
-            <Table
-              rowKey="tag"
-              size="small"
-              tableLayout="fixed"
-              scroll={{ x: 560 }}
-              dataSource={visible}
-              pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={
-                      (browse.result.tags?.length ?? 0) === 0
-                        ? t("import.community.noTags")
-                        : t("import.community.noMatch")
-                    }
-                  />
-                ),
-              }}
-              columns={[
-                {
-                  title: t("import.community.column.tag"),
-                  key: "tag",
-                  width: 240,
-                  render: (_: unknown, tag: CommunityTag) => (
-                    <Tooltip title={tag.tag} trigger={["hover", "focus"]}>
-                      <Button
-                        type={picked === `${browse.result.repo || browse.repo}:${tag.tag}` ? "primary" : "link"}
-                        size="small"
-                        style={{ paddingInline: 4, maxWidth: "100%" }}
-                        onClick={() => pick(browse.result, tag)}
-                      >
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tag.tag}</span>
-                      </Button>
-                    </Tooltip>
-                  ),
-                },
-                {
-                  title: t("import.community.column.labels"),
-                  key: "labels",
-                  width: 152,
-                  render: (_: unknown, tag: CommunityTag) => (
-                    <>
-                      {tag.rolling_tag && <Tag color="gold">{t("import.rolling")}</Tag>}
-                      {tag.upstream_gone && <Tag color="red">{t("tag.upstreamGone")}</Tag>}
-                      {tag.engine_version && <Text type="secondary">{tag.engine_version}</Text>}
-                    </>
-                  ),
-                },
-                {
-                  title: t("import.community.column.lastUpdated"),
-                  key: "last_updated",
-                  width: 168,
-                  render: (_: unknown, tag: CommunityTag) => (
-                    <Text type="secondary" style={{ whiteSpace: "nowrap" }}>{formatTime(tag.last_updated)}</Text>
-                  ),
-                },
-              ]}
-            />
-          </Space>
+            <Table variant="bordered" size="md" className="min-w-[560px] table-fixed">
+              <TableHeader><TableRow>
+                <TableHead className="w-[43%]">{t("import.community.column.tag")}</TableHead>
+                <TableHead className="w-[27%]">{t("import.community.column.labels")}</TableHead>
+                <TableHead>{t("import.community.column.lastUpdated")}</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {visible.slice((tagPage - 1) * TAGS_PER_PAGE, tagPage * TAGS_PER_PAGE).map(tag => {
+                  const selected = picked === `${browse.result.repo || browse.repo}:${tag.tag}`;
+                  return (
+                    <TableRow key={tag.tag}>
+                      <TableCell>
+                        <Tooltip content={tag.tag}>
+                          <Button
+                            type="button" variant={selected ? "secondary" : "link"} size="sm"
+                            aria-pressed={selected} className="max-w-full justify-start px-1"
+                            labelClassName="truncate" onClick={() => pick(browse.result, tag)}
+                          >{tag.tag}</Button>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell><div className="flex flex-wrap items-center gap-1">
+                        {tag.rolling_tag && <Badge size="sm" status="warning">{t("import.rolling")}</Badge>}
+                        {tag.upstream_gone && <Badge size="sm" status="danger">{t("tag.upstreamGone")}</Badge>}
+                        {tag.engine_version && <span className="text-fg-muted">{tag.engine_version}</span>}
+                      </div></TableCell>
+                      <TableCell className="text-fg-muted">{formatTime(tag.last_updated)}</TableCell>
+                    </TableRow>
+                  );
+                })}
+                {visible.length === 0 && <TableRow><TableCell colSpan={3}>
+                  <EmptyState compact description={t(browse.result.tags?.length ? "import.community.noMatch" : "import.community.noTags")} />
+                </TableCell></TableRow>}
+              </TableBody>
+            </Table>
+            {visible.length > TAGS_PER_PAGE && <Pager page={tagPage} pageSize={TAGS_PER_PAGE} total={visible.length} onChange={setPage} />}
+          </div>
         )}
-      </Space>
+      </CardContent>
       {approvalRepo && <CommunityBrowseApproval key={approvalRepo} repo={approvalRepo} address={addressFor(approvalRepo)}
         onBrowse={() => open(approvalRepo, cardFor(approvalRepo))} onClose={() => setApprovalRepo("")} />}
     </Card>

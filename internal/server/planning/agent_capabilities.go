@@ -31,6 +31,9 @@ func launchAgentCapabilities(launch deploy.ResolvedLaunch) []string {
 	if launch.Peers != nil {
 		caps = append(caps, proto.CapPeersFile)
 	}
+	if launch.Resources.Limited() {
+		caps = append(caps, proto.CapLaunchResourceLimits)
+	}
 	return caps
 }
 
@@ -80,7 +83,13 @@ func referencesPeersFile(req LaunchRequest) bool {
 // agent not connected, whose capabilities are unknown, and refuses nothing:
 // the controller launches only on connected nodes, and a preview of an
 // offline node shows the launch as a current agent would get it.
-func agentCapabilityRefusal(caps []string, node *store.Node, launch deploy.ResolvedLaunch) *scheduler.Reason {
+//
+// A current agent that cannot enforce container limits says why in its hello
+// (resourceLimitsUnavailable, a proto.ErrorResourceLimits* code): the refusal
+// carries that code and the node's runtime, so it reads as the runtime's
+// limitation rather than an old agent. Without a code the agent predates the
+// capability (ADR 0121 decision 7).
+func agentCapabilityRefusal(caps []string, resourceLimitsUnavailable string, node *store.Node, launch deploy.ResolvedLaunch) *scheduler.Reason {
 	if caps == nil {
 		return nil
 	}
@@ -91,6 +100,12 @@ func agentCapabilityRefusal(caps []string, node *store.Node, launch deploy.Resol
 		params := map[string]any{"capability": capability}
 		if node != nil {
 			params["node"], params["node_uuid"] = node.DisplayName(), node.UUID
+		}
+		if capability == proto.CapLaunchResourceLimits && resourceLimitsUnavailable != "" {
+			params["unavailable_code"] = resourceLimitsUnavailable
+			if node != nil {
+				params["runtime"] = node.RuntimeDriver
+			}
 		}
 		return &scheduler.Reason{Code: scheduler.ReasonAgentCapabilityMissing, Params: params}
 	}

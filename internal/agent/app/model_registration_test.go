@@ -10,9 +10,19 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-func TestRegisterPathRejectsParentAndInvalidMetadata(t *testing.T) {
+func inspectModelDirRPC(t *testing.T, dir string) modelmetadata.DirInspection {
+	t.Helper()
+	result, err := (&NodeRuntime{}).OnRPC(context.Background(), proto.RPCModelInspectDir, mustRaw(t, map[string]string{"path": dir}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.(modelmetadata.DirInspection)
+}
+
+func TestInspectModelDirReportsParentAndInvalidMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
@@ -40,15 +50,15 @@ func TestRegisterPathRejectsParentAndInvalidMetadata(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			n := &NodeRuntime{}
-			if result, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir})); err == nil {
-				t.Fatalf("invalid registration succeeded: %+v", result)
+			got := inspectModelDirRPC(t, dir)
+			if got.Report.Recognized() || len(got.Findings) == 0 {
+				t.Fatalf("invalid directory inspection: %+v", got)
 			}
 		})
 	}
 }
 
-func TestRegisterPathRetainsSupportedLayoutsAndExactSize(t *testing.T) {
+func TestInspectModelDirRetainsSupportedLayoutsAndExactSize(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
@@ -69,13 +79,8 @@ func TestRegisterPathRetainsSupportedLayoutsAndExactSize(t *testing.T) {
 				}
 				want += int64(len(body))
 			}
-			n := &NodeRuntime{}
-			result, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := result.(registerPathResult)
-			if got.Path != dir || got.SizeBytes != want {
+			got := inspectModelDirRPC(t, dir)
+			if !got.Report.Recognized() || got.Path != dir || got.SizeBytes != want {
 				t.Fatalf("result=%+v want bytes=%d", got, want)
 			}
 		})

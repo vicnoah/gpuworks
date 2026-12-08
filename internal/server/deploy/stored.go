@@ -75,9 +75,10 @@ func nonEmptyArgs(args []string) []string {
 // storedValueRenames maps a value the dictionary once offered for an engine to
 // the one that engine understands. SGLang's speculative list used to carry
 // vLLM's method names: SGLang calls MTP NEXTN and a separate draft model
-// STANDALONE, and refuses the vLLM names. Only the stored typed configuration
-// is renamed, here, once, so the preview and the launch keep reading one
-// stored value; a token the user typed into the command stays as typed.
+// STANDALONE, and refuses the vLLM names. A stored configuration is renamed
+// here, once, and a request's typed configuration in materialize, so the
+// preview and the launch keep reading one value; a token the user typed into
+// the command stays as typed.
 var storedValueRenames = map[string]map[string]map[string]string{
 	EngineSGLang: {"speculative_algorithm": {"mtp": "NEXTN", "draft_model": "STANDALONE"}},
 }

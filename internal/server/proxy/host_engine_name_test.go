@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const hostModelPath = "/Users/a/models/q"
@@ -82,7 +83,7 @@ func TestGatewayReachesAFlaglessHostProcessEngine(t *testing.T) {
 			engine := &hostEngine{}
 			upstream := httptest.NewServer(engine)
 			t.Cleanup(upstream.Close)
-			st, err := store.Open("file:proxy_host_engine_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "proxy_host_engine_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +97,7 @@ func TestGatewayReachesAFlaglessHostProcessEngine(t *testing.T) {
 				t.Fatal(err)
 			}
 			setRuntimeDriver(t, st, node.ID, driver)
-			dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "qwen", Engine: "vllm", State: "active"})
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "qwen", Engine: "vllm", State: "active"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -118,20 +118,31 @@ func IsEngineDefaultImage(engine, ref string) bool {
 // the final fallback so older databases and incomplete manifests keep working.
 func ResolveImageCatalog(t ImageTarget, candidates []ImageCandidate) ImageResolution {
 	if override := strings.TrimSpace(t.Override); override != "" {
+		candidate, inCatalog := findCandidateByRef(candidates, override)
 		// An audited template cannot make an incompatible binary executable.
-		if candidate, ok := findCandidateByRef(candidates, override); ok && !imagePlatformCompatible(t, candidate) {
+		if inCatalog && !imagePlatformCompatible(t, candidate) {
 			return ImageResolution{Image: override, Source: "override", Blocking: true, Warnings: []messages.Warning{
 				messages.NewWarning(messages.WarningImageOverrideIncompatible, map[string]any{"image": override}),
 			}}
 		}
+		if inCatalog {
+			if refusal, short := hardShortfall(t, candidate); short {
+				return refusal
+			}
+		}
 		if t.TrustedOverride {
-			return ImageResolution{Image: override, Source: "catalog-spec"}
+			res := ImageResolution{Image: override, Source: "catalog-spec"}
+			if inCatalog {
+				res.Warnings = append(res.Warnings, overrideDriverWarnings(t, candidate)...)
+			}
+			return res
 		}
 		res := ImageResolution{Image: override, Source: "override"}
-		if candidate, ok := findCandidateByRef(candidates, override); ok {
+		if inCatalog {
 			if !candidateCompatible(t, candidate) {
 				res.Warnings = append(res.Warnings, messages.NewWarning(messages.WarningImageOverrideIncompatible, map[string]any{"image": override}))
 			}
+			res.Warnings = append(res.Warnings, overrideDriverWarnings(t, candidate)...)
 		} else if IsEngineDefaultImage(t.Engine, override) {
 			if engineDefaultImageIncompatible(t, override) {
 				res.Warnings = append(res.Warnings, messages.NewWarning(messages.WarningImageEngineDefaultIncompatible, map[string]any{"image": override}))
@@ -170,11 +181,12 @@ func ResolveImageCatalog(t ImageTarget, candidates []ImageCandidate) ImageResolu
 		best = candidate
 	}
 	if best != nil {
+		if refusal, short := hardShortfall(t, *best); short {
+			return refusal
+		}
 		res := ImageResolution{Image: strings.TrimSpace(best.ImageRef), Source: "catalog"}
 		if level, reason := accelerator.CheckDriverCompat(t.DriverVersion, best.Framework, best.FrameworkVersion); level != "" {
-			res.Warnings = append(res.Warnings, messages.NewWarning(messages.WarningImageDriverCompatibility, map[string]any{
-				"framework": best.Framework, "framework_version": best.FrameworkVersion, "level": string(level), "reason": reason,
-			}))
+			res.Warnings = append(res.Warnings, driverCompatibilityWarning(t, *best, level, reason))
 		}
 		return res
 	}
@@ -209,6 +221,38 @@ func engineDefaultImageIncompatible(t ImageTarget, ref string) bool {
 	// name its vendor.
 	vendor := accelerator.VendorKey(t.Vendor)
 	return vendor != "" && vendor != accelerator.VendorNVIDIA && IsEngineDefaultImage(t.Engine, ref)
+}
+
+// overrideDriverWarnings is the driver advisory for an explicitly chosen
+// catalog image, the template's own image included (ADR 0019: explicit
+// choices keep the driver warning). It reports CheckDriverCompat's warning
+// level, the same one automatic selection reports; an unknown level says
+// nothing about a pinned image. The node's driver is only compared with the
+// image's framework when the node is proven to run it (nodeRunsFramework): a
+// CUDA image on an Ascend or Hygon node is already reported as incompatible,
+// and its HDK or DTK version is not a CUDA driver.
+func overrideDriverWarnings(t ImageTarget, candidate ImageCandidate) []messages.Warning {
+	if !nodeRunsFramework(t.Vendor, t.Framework, candidate.Framework) {
+		return nil
+	}
+	level, reason := accelerator.CheckDriverCompat(t.DriverVersion, candidate.Framework, candidate.FrameworkVersion)
+	if level != accelerator.CompatWarning {
+		return nil
+	}
+	return []messages.Warning{driverCompatibilityWarning(t, candidate, level, reason)}
+}
+
+// nodeRunsFramework reports whether a node's reported vendor and framework
+// prove it runs framework, so its driver version is that framework's driver:
+// at least one of them names it and neither names another runtime.
+func nodeRunsFramework(vendor, nodeFramework, framework string) bool {
+	framework = normalizeKey(framework)
+	vendor, nodeFramework = accelerator.VendorKey(vendor), normalizeKey(nodeFramework)
+	frameworkVendor := accelerator.FrameworkVendor(framework)
+	if framework == "" || (nodeFramework != "" && nodeFramework != framework) || (vendor != "" && frameworkVendor != "" && vendor != frameworkVendor) {
+		return false
+	}
+	return nodeFramework == framework || (vendor != "" && vendor == frameworkVendor)
 }
 
 func findCandidateByRef(candidates []ImageCandidate, ref string) (ImageCandidate, bool) {

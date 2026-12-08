@@ -5,10 +5,11 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestCountNodesUnseenSinceComparesInstantsAcrossTimeZones(t *testing.T) {
-	st, err := Open("file:node_seen_timezones?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "node_seen_timezones"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestCountNodesUnseenSinceComparesInstantsAcrossTimeZones(t *testing.T) {
 }
 
 func TestNodesByUUIDReadsOnlyTheNamedNodes(t *testing.T) {
-	st, err := Open("file:node_lookup?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "node_lookup"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestNodesByUUIDReadsOnlyTheNamedNodes(t *testing.T) {
 }
 
 func TestModelFilesForModelOnNodes(t *testing.T) {
-	st, err := Open("file:model_files_on_nodes?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "model_files_on_nodes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

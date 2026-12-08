@@ -93,6 +93,66 @@ func (s *Store) suspendBusinessWrites() <-chan struct{} {
 	return idle
 }
 
+// ErrBusinessWritesResuspended refuses a ReopenBusinessWrites whose
+// suspension another suspension has followed: whatever suspended writes again
+// decides what becomes of them, not the reopen.
+var ErrBusinessWritesResuspended = errors.New("business writes were suspended again")
+
+// BusinessWriteSuspension names one suspension of business writes: a later
+// suspension makes it stale. The zero value is a store without a barrier.
+type BusinessWriteSuspension struct {
+	generation uint64
+	barrier    bool
+}
+
+// SuspendBusinessWritesForReopen is SuspendBusinessWrites for a caller that
+// may reopen the same suspension (ReopenBusinessWrites): a member that keeps
+// its business generation through a proof-expiry grace window
+// (docs/adr/0109-member-serving-state.md, decision 9).
+func (s *Store) SuspendBusinessWritesForReopen() BusinessWriteSuspension {
+	b := s.businessWriteBarrier
+	if b == nil {
+		return BusinessWriteSuspension{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.open = false
+	b.generation++
+	return BusinessWriteSuspension{generation: b.generation, barrier: true}
+}
+
+// ReopenBusinessWrites admits business transactions again after the given
+// suspension, when no other suspension followed it (else
+// ErrBusinessWritesResuspended) and the owner is eligible (else the
+// eligibility error). Unlike OpenBusinessWrites it does not wait for
+// transactions admitted before the suspension: they belong to the same
+// generation, which admitted them while its proof was valid. Opening for
+// another generation still goes through OpenBusinessWrites and its drain.
+func (s *Store) ReopenBusinessWrites(suspension BusinessWriteSuspension) error {
+	b := s.businessWriteBarrier
+	if b == nil || !suspension.barrier {
+		return nil
+	}
+	b.mu.Lock()
+	stale := b.generation != suspension.generation
+	b.mu.Unlock()
+	if stale {
+		return ErrBusinessWritesResuspended
+	}
+	// Eligibility may itself invalidate the gate. Check it outside the lock,
+	// then reject a reopen that crossed any concurrent suspension.
+	if err := b.eligible(context.Background()); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.generation != suspension.generation {
+		return ErrBusinessWritesResuspended
+	}
+	b.open = true
+	return nil
+}
+
 // CloseBusinessWrites stops admissions first and then waits for transactions
 // already admitted to finish commit or rollback. A timed-out wait leaves the
 // gate closed, and a later call can finish waiting on the same drain.

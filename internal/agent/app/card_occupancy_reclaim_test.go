@@ -305,8 +305,8 @@ func TestAnOldListStillShowingTheRuntimeChecksProcessIsNotForeign(t *testing.T) 
 	n := occupancyNode(t, twoOwnedCards(), nil, nil)
 	dated := &datedProber{occupiedProber: prober, age: time.Minute}
 	n.prober = dated
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})
-	n.cardSmoke.Begin(accelerator.CardIdent("GPU-3f", "0000:3f:00.0"))()
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
+	n.cardSmoke.Load().runner.Begin(accelerator.CardIdent("GPU-3f", "0000:3f:00.0"))()
 
 	now = now.Add(time.Minute)
 	if got := readCards(n)[0].ForeignProcesses; len(got) != 0 {

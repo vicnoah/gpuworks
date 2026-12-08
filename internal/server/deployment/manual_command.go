@@ -11,7 +11,7 @@ import (
 )
 
 // fieldContainerCmd is the deploy form control a manual command is edited in.
-const fieldContainerCmd = "container_cmd"
+const fieldContainerCmd = deploy.ParamFieldContainerCmd
 
 // checkManualCommandRanks refuses a new multi-node or PD request whose command
 // cannot tell its launches apart: the deployment stores one command and every

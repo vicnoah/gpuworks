@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/webterm"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type terminalHarness struct {
@@ -31,7 +32,7 @@ type terminalHarness struct {
 
 func newHarness(t *testing.T) (*terminalHarness, *httptest.Server, string) {
 	t.Helper()
-	st, err := store.Open("file:terminal-"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "terminal-"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestTerminalBridgeTranslatesFramesAndAuditsSession(t *testing.T) {
 }
 
 func TestTerminalAdmissionRejectsMissingCapability(t *testing.T) {
-	st, err := store.Open("file:terminal-admission?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "terminal-admission"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

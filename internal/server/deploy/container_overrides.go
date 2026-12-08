@@ -30,10 +30,11 @@ type ContainerOverrides struct {
 	// injects on the node are not launch env and are not affected.
 	EnvUnset   []string `json:"env_unset,omitempty"`
 	DockerArgs []string `json:"docker_args,omitempty"`
-	// EntrypointDisplay replaces the executable (JSON array or shell words).
+	// EntrypointDisplay replaces the executable: a JSON array, or text read
+	// with the extra_args rules (ParseCommandDisplay).
 	EntrypointDisplay string `json:"entrypoint_display,omitempty"`
-	// CmdDisplay is the complete command: a JSON argv, or in manual mode a
-	// shell script.
+	// CmdDisplay is the complete command: a JSON argv or text read like
+	// EntrypointDisplay, or in manual mode a shell script.
 	CmdDisplay  string `json:"cmd_display,omitempty"`
 	CommandMode string `json:"command_mode,omitempty"`
 	// ShmBytes is the container's /dev/shm size. Zero takes the derived size

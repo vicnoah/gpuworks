@@ -13,10 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPrepareDistributedDeployRequestDerivesLeaderAndValidatesTP(t *testing.T) {
-	st, err := store.Open("file:api_distributed_prepare_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_distributed_prepare_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestPrepareDistributedDeployRequestDerivesLeaderAndValidatesTP(t *testing.T
 }
 
 func TestPrepareDistributedDeployRequestRequiresANetworkForComputeTraffic(t *testing.T) {
-	st, err := store.Open("file:api_distributed_address_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_distributed_address_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestPrepareDistributedDeployRequestRequiresANetworkForComputeTraffic(t *tes
 }
 
 func TestPrepareDistributedDeployRequestRejectsInvalidPortAndCapacity(t *testing.T) {
-	st, err := store.Open("file:api_distributed_capacity_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_distributed_capacity_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestPrepareDistributedDeployRequestRejectsInvalidPortAndCapacity(t *testing
 }
 
 func TestPrepareDistributedDeployRequestFallsBackToTheManagementNetwork(t *testing.T) {
-	st, err := store.Open("file:api_distributed_compute_fallback?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_distributed_compute_fallback"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

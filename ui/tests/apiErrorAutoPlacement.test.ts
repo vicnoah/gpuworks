@@ -62,3 +62,15 @@ test("the shape errors of automatic placement are worded, not left as codes", as
   assert.ok((await textFor("en", "AUTO_PLACEMENT_PD_MULTI_NODE", { role: "decode" })).includes("decode role"));
   assert.ok((await textFor("zh", "AUTO_PLACEMENT_PD_MULTI_NODE", { role: "decode" })).includes("decode 角色"));
 });
+
+test("nodes left out for a driver below the image's floor are counted and named", async () => {
+  const params = { ...none, unmet: 0, cordoned: 0, offline: 0, busy: 0, no_network: 0, largest: 0, image_driver_too_old: 2, image_driver_too_old_nodes: ["gpu-a", "gpu-b"], minimum_driver: 580 };
+  assert.equal(
+    await textFor("en", "UNIT_PLACEMENT_NONE", params),
+    "No group of nodes can take this deployment (of 12 nodes): 2 have an NVIDIA driver older than 580, which the image needs (gpu-a, gpu-b) · largest group sharing a network and GPU architecture: 0",
+  );
+  assert.equal(
+    await textFor("zh", "UNIT_PLACEMENT_NONE", params),
+    "没有能放下该部署的节点组（共 12 个节点）：2 个节点的 NVIDIA 驱动低于镜像要求的 580（gpu-a, gpu-b） · 同网络同架构最多 0 个节点",
+  );
+});

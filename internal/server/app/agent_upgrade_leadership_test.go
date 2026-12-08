@@ -10,24 +10,24 @@ import (
 )
 
 // followerRuntime is a member runtime that never becomes the scheduling
-// leader: it never runs what runController is given.
+// leader: it never runs what runLeaderTerm is given.
 type followerRuntime struct {
 	*recordingRuntime
 	waited chan struct{}
 }
 
-func (r *followerRuntime) runController(ctx context.Context, _ *App, _ func(context.Context)) {
+func (r *followerRuntime) runLeaderTerm(ctx context.Context, _ *App, _ func(context.Context)) {
 	close(r.waited)
 	<-ctx.Done()
 }
 
-// leaderRuntime runs what runController is given, and says when it returned.
+// leaderRuntime runs what runLeaderTerm is given, and says when it returned.
 type leaderRuntime struct {
 	*recordingRuntime
 	returned chan struct{}
 }
 
-func (r *leaderRuntime) runController(ctx context.Context, _ *App, run func(context.Context)) {
+func (r *leaderRuntime) runLeaderTerm(ctx context.Context, _ *App, run func(context.Context)) {
 	run(ctx)
 	close(r.returned)
 }

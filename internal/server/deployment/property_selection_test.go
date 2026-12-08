@@ -55,7 +55,7 @@ func TestSelectedModelIsNeverSubstituted(t *testing.T) {
 		rows.add(checkEvaluationRows(rt, f, w, resp, initial, before))
 		evaluations.add(checkSelectionEvaluation(rt, f, w, resp, evalErr))
 
-		created, createErr := f.svc.Create(ctx, f.request(w))
+		created, createErr := f.svc.Create(ctx, testCaller, f.request(w))
 		after := f.snapshot(rt)
 		if createErr != nil {
 			code, typed := stableCode(createErr)

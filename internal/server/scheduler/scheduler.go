@@ -170,6 +170,9 @@ type NodeSnapshot struct {
 	// ServingUnavailable marks a node with no network that may carry serving
 	// traffic: no serving network, and the management network may not.
 	ServingUnavailable bool
+	// Kernel is the node's kernel release as uname -r printed it; empty when
+	// the node has not reported one.
+	Kernel string
 }
 
 // Consent is what a placement request itself says about the cards: the zero
@@ -207,8 +210,12 @@ type Request struct {
 	// StorageRefusal is set when no storage the deployment may use can serve
 	// the node; planning works it out because the scheduler knows no storages.
 	StorageRefusal *Reason
-	HeadCount      int   // attention heads (tp must divide this)
-	AllowedTPs     []int // default powers of two up to the node's healthy GPU count
+	// KVDiskMinKernel is the lowest kernel the launch's KV disk tier runs on,
+	// as its image declares it (ADR 0098); empty when the launch has no disk
+	// tier or the image states no floor.
+	KVDiskMinKernel string
+	HeadCount       int   // attention heads (tp must divide this)
+	AllowedTPs      []int // default powers of two up to the node's healthy GPU count
 	// Parallel is the deployment's parallelism. When its TP is stated, the
 	// group on this node is its per-node GPU count, the weights are spread
 	// over all TP×PP GPUs of the deployment, and the head count must divide
@@ -219,7 +226,11 @@ type Request struct {
 	// PerGPULimitBytes > 0 means a dGPU memory-limited (shareable) deployment;
 	// 0 means whole-GPU (must land on an empty GPU).
 	PerGPULimitBytes int64
-	PartitionBackend string
+	// DGPUStartupBudgetBytes is the share of the slice that the engine can
+	// use for startup, when its managed settings provide a usable estimate.
+	// The slice's claim on the physical card is independent of this budget.
+	DGPUStartupBudgetBytes int64
+	PartitionBackend       string
 	// UtilizationIsShare says the engine takes GPUMemUtil of the card for
 	// itself (vLLM, SGLang); on a GPU shared by memory that share, not only
 	// its startup need, is what it claims (GPU.Claim).

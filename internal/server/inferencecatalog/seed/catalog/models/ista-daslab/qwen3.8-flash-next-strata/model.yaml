@@ -14,10 +14,9 @@
 #     避开只读模型挂载。上下文由 setup 推荐,用户 --context 可覆盖。
 #     镜像预置 MTP 层 /opt/strata/preloaded/mtp、strata-vision 编码器和固定
 #     revision 的 /opt/strata/preloaded/mmproj,默认 --vision gpu。
-#   - 新部署使用 quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5
-#     (= gw6 全部层 + PLE 适配器、entrypoint/link_models.py 兼容修复与镜像元数据)。
-#     /opt/strata/serve/server.py 未改,仍为 Strata 09817da3979abfeb5fbdef7c8f1223d120c1ad39
-#     的固定源码,所以 strata-queue-runtime 资产的 SOURCE_SHA 校验继续适用。
+#   - 四个量化档位使用 Strata 0.2 的 quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+#     (官方 ghcr.io/niko1221/strata:0.2.24-cuda13 + build/strata-runner 的入口),见下方
+#     档位前的说明。gw6 档位仍用 0.1.38 源码,strata-queue-runtime 资产只随它使用。
 model_id: ista-daslab/qwen3.8-flash-next-strata
 source: upstream
 display_title: Qwen3.8-Flash-Next 125B (Strata 分层推理)
@@ -145,22 +144,128 @@ specs:
       timings.queue_ms: {to: queue_seconds, scale: 0.001}
       timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
       timings.predicted_ms: {to: decode_seconds, scale: 0.001}
-# r5 publishes the PLE adapter and model-link fixes with the same launch contract.
-- &strata_runner
-  <<: *strata_gw6
+# Strata 0.2 (the official ghcr.io/niko1221/strata image plus the GPUWorks
+# adapter, build/strata-runner): one spec per quantization. Each states the
+# options a deployment can change, with the values this spec chose:
+#   --context  Strata's own default for the smallest assigned card (32K under
+#              14 GiB, 64K under 20 GiB, 128K from 20 GiB);
+#   --kv int8  the KV cache format (q4_0 halves it);
+#   --vision yes  pictures on (setup picks the GPU encoder from 24 GiB);
+#   --parallel N  requests decoded together (batch slots). Slots turn the
+#              DFlash2 drafter off (Strata drafts with it for one request at a
+#              time only), which a single card under 40 GiB pays for: measured
+#              2026-12-04, RTX 3090 Q2_0 one request 75 tok/s at one slot
+#              against 53 at two (two requests 82 against 81), RTX 5090 IQ2_XS
+#              225 against 152 at four (four requests 239 against 292). So a
+#              single card under 40 GiB keeps one slot. A layer split (two or
+#              more cards) has no DFlash2 anyway, and a 40 GiB+ card has room
+#              for the slots beside the experts: there the resolver applies
+#              setup's own recommendation rule (#465, docs/BATCHING.md
+#              upstream): slots only where the expert cache - every assigned
+#              card's memory less 5 GiB - still holds half the model's experts
+#              beside them and they take at most a fifth of it, up to 4. At the
+#              default 128K context with KV streaming a slot takes 0.77 GB, so
+#              the thresholds below are max(5 x n x 0.77, arena / 2 + n x 0.77)
+#              for n = 2, 3, 4 with the quantization's expert arena (setup's
+#              MODELS[...]["arena_gb"]).
+# A --parallel, --context, --kv or --vision in the deployment's own arguments
+# comes later and wins (setup and the adapter keep the last one). The
+# admission line stays the engine's 12 GiB per card: the expert cache grows
+# into whatever the card has.
+- &strata02
   name: iq2xs-strata-nvidia
-  display_name_zh_cn: Turing 及以上 · IQ2_XS · Strata r5
-  display_name_en: Turing+ · IQ2_XS · Strata r5
-  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5
-  # Empty on purpose: without it the merge key would inherit the gw6 mirrors.
-  image_sources: []
-# The image consumes --model PATH as the platform mount. The equals form
-# reaches setup.py and overrides its IQ2_XS default without changing that mount.
-# Each quantization is a separate weight artifact, not a mirror of IQ2_XS.
-- <<: *strata_runner
-  name: q2-0-strata-nvidia
-  display_name_zh_cn: Turing 及以上 · Q2_0 · Strata r5
-  display_name_en: Turing+ · Q2_0 · Strata r5
+  display_name_zh_cn: Turing 及以上 · IQ2_XS · Strata 0.2（并发）
+  display_name_en: Turing+ · IQ2_XS · Strata 0.2 (parallel)
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  gpus:
+    vendor: nvidia
+    cc: '>=7.5'
+  # The callable engine runs the template's entrypoint (gpuworks-callable
+  # when none is given), not the image's ENTRYPOINT: name the adapter.
+  entrypoint:
+  - /opt/strata/gpuworks-entrypoint.sh
+  weights:
+    quantization: GSQ-RCO IQ2_XS
+    sources:
+    - huggingface:
+        repo_id: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF
+        revision: ed59f92082b1e93c0e96d60a8b11aab089b52f09
+        subfolder: IQ2_XS
+    - modelscope:
+        repo_id: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF
+        revision: 1868010e27505d4b8cc15970cdcc4dd76005d7de
+        subfolder: IQ2_XS
+  weight_bytes: 68026093024
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - qwen
+  - --model=IQ2_XS
+  - --context
+  - ${GPUWORKS_STRATA_CONTEXT}
+  - --kv
+  - int8
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+  # Expert arena 35.5 GB: 2 slots from 19.28 GB of expert cache, 3 from 20.05, 4 from 20.82.
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 12:
+              return reject("Strata requires at least 12 GiB VRAM on every card")
+          context = 131072
+          if gpu.min_memory_gib < 14:
+              context = 32768
+          elif gpu.min_memory_gib < 20:
+              context = 65536
+          parallel = 1
+          if gpu.min_memory_gib >= 40 or (gpu.count >= 2 and gpu.min_memory_gib >= 20):
+              if gpu.count * (gpu.min_memory_gib - 5) >= 20.82:
+                  parallel = 4
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 20.05:
+                  parallel = 3
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 19.28:
+                  parallel = 2
+          return accept(gpu_memory_mib_per_device=12288,
+                        variables={"STRATA_CONTEXT": context, "STRATA_PARALLEL": parallel})
+  api:
+    tokenizer_ref: ms://Qwen/Qwen3.8-Flash-Next@2741eec155d03a8ce151b993ccce1a7b1e398d6b
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # Strata 0.2's /metrics answers Prometheus text under vLLM's names when the
+    # scraper asks for text/plain (serve/prometheus.py upstream): running and
+    # waiting requests (slots included), tokens, prefix-cache hits, MTP drafts,
+    # and TTFT / inter-token / end-to-end histograms. kv_cache_usage_perc is the
+    # running request's share of the context, not a KV pool.
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: q2-0-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · Q2_0 · Strata 0.2（并发）
+  display_name_en: Turing+ · Q2_0 · Strata 0.2 (parallel)
+  <<: *strata02
   weights:
     quantization: GSQ-RCO Q2_0
     sources:
@@ -180,11 +285,45 @@ specs:
   - ${API_HOST}
   - --port
   - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - qwen
   - --model=Q2_0
-- <<: *strata_runner
-  name: iq3-xxs-strata-nvidia
-  display_name_zh_cn: Turing 及以上 · IQ3_XXS · Strata r5
-  display_name_en: Turing+ · IQ3_XXS · Strata r5
+  - --context
+  - ${GPUWORKS_STRATA_CONTEXT}
+  - --kv
+  - int8
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+  # Expert arena 34.0 GB: 2 slots from 18.53 GB of expert cache, 3 from 19.3, 4 from 20.07.
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 12:
+              return reject("Strata requires at least 12 GiB VRAM on every card")
+          context = 131072
+          if gpu.min_memory_gib < 14:
+              context = 32768
+          elif gpu.min_memory_gib < 20:
+              context = 65536
+          parallel = 1
+          if gpu.min_memory_gib >= 40 or (gpu.count >= 2 and gpu.min_memory_gib >= 20):
+              if gpu.count * (gpu.min_memory_gib - 5) >= 20.07:
+                  parallel = 4
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 19.3:
+                  parallel = 3
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 18.53:
+                  parallel = 2
+          return accept(gpu_memory_mib_per_device=12288,
+                        variables={"STRATA_CONTEXT": context, "STRATA_PARALLEL": parallel})
+- name: iq3-xxs-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · IQ3_XXS · Strata 0.2（并发）
+  display_name_en: Turing+ · IQ3_XXS · Strata 0.2 (parallel)
+  <<: *strata02
   weights:
     quantization: GSQ-RCO IQ3_XXS
     sources:
@@ -204,11 +343,45 @@ specs:
   - ${API_HOST}
   - --port
   - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - qwen
   - --model=IQ3_XXS
-- <<: *strata_runner
-  name: iq3-s-strata-nvidia
-  display_name_zh_cn: Turing 及以上 · IQ3_S · Strata r5
-  display_name_en: Turing+ · IQ3_S · Strata r5
+  - --context
+  - ${GPUWORKS_STRATA_CONTEXT}
+  - --kv
+  - int8
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+  # Expert arena 42.9 GB: 2 slots from 22.98 GB of expert cache, 3 from 23.75, 4 from 24.52.
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 12:
+              return reject("Strata requires at least 12 GiB VRAM on every card")
+          context = 131072
+          if gpu.min_memory_gib < 14:
+              context = 32768
+          elif gpu.min_memory_gib < 20:
+              context = 65536
+          parallel = 1
+          if gpu.min_memory_gib >= 40 or (gpu.count >= 2 and gpu.min_memory_gib >= 20):
+              if gpu.count * (gpu.min_memory_gib - 5) >= 24.52:
+                  parallel = 4
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 23.75:
+                  parallel = 3
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 22.98:
+                  parallel = 2
+          return accept(gpu_memory_mib_per_device=12288,
+                        variables={"STRATA_CONTEXT": context, "STRATA_PARALLEL": parallel})
+- name: iq3-s-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · IQ3_S · Strata 0.2（并发）
+  display_name_en: Turing+ · IQ3_S · Strata 0.2 (parallel)
+  <<: *strata02
   weights:
     quantization: GSQ-RCO IQ3_S
     sources:
@@ -228,6 +401,40 @@ specs:
   - ${API_HOST}
   - --port
   - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - qwen
   - --model=IQ3_S
+  - --context
+  - ${GPUWORKS_STRATA_CONTEXT}
+  - --kv
+  - int8
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+  # Expert arena 50.3 GB: 2 slots from 26.68 GB of expert cache, 3 from 27.45, 4 from 28.22.
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 12:
+              return reject("Strata requires at least 12 GiB VRAM on every card")
+          context = 131072
+          if gpu.min_memory_gib < 14:
+              context = 32768
+          elif gpu.min_memory_gib < 20:
+              context = 65536
+          parallel = 1
+          if gpu.min_memory_gib >= 40 or (gpu.count >= 2 and gpu.min_memory_gib >= 20):
+              if gpu.count * (gpu.min_memory_gib - 5) >= 28.22:
+                  parallel = 4
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 27.45:
+                  parallel = 3
+              elif gpu.count * (gpu.min_memory_gib - 5) >= 26.68:
+                  parallel = 2
+          return accept(gpu_memory_mib_per_device=12288,
+                        variables={"STRATA_CONTEXT": context, "STRATA_PARALLEL": parallel})
 # Both entrypoints serve the vision encoder by default (--vision gpu).
 input_modalities: [text, image]

@@ -41,6 +41,9 @@ func TestAPinnedPDCardTakenNamesItsHolder(t *testing.T) {
 		if reason["code"] != scheduler.ReasonPinnedGPUsUnavailable {
 			continue
 		}
+		if event["role"] != "prefill" || event["unit"] != float64(0) || event["node"] != n1.UUID {
+			t.Errorf("event = %v, want prefill unit 0 on %s", event, n1.UUID)
+		}
 		params, _ := reason["params"].(map[string]any)
 		want := map[string]any{"node": n1.DisplayName(), "gpus": []any{float64(0)}, "holders": []any{map[string]any{"deployment": "chat-bot", "state": "running"}}}
 		if !reflect.DeepEqual(params, want) {

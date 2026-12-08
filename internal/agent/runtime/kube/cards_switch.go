@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -81,7 +82,14 @@ func (p *cardPool) scan(ctx context.Context, v cardView) (holdScan, error) {
 				p.log.Warn("a hold pod's HAMi allocation cannot be read", "pod", name, "err", err)
 			}
 			for _, d := range devs {
-				cards = append(cards, d.uuid)
+				// Named by the node's registration now, also while the
+				// node is refused; with no registration that names it, a
+				// hold pod keeps HAMi's name, which is no card's.
+				if card := v.cardOfHAMi(d.uuid); card != "" {
+					cards = append(cards, card)
+				} else {
+					cards = append(cards, d.uuid)
+				}
 			}
 		case "ack":
 			alloc, err := ackAllocation(pod)
@@ -125,6 +133,8 @@ func (p *cardPool) scan(ctx context.Context, v cardView) (holdScan, error) {
 				if len(cards) == 1 {
 					p.log.Warn("HAMi did not give a hold pod a whole card", "pod", name, "err", v.hami.verifyWhole(pod, cards[0]))
 				}
+			} else {
+				whole = p.holdsTheNumberedCard(ctx, pod, v.hami.cards[cards[0]])
 			}
 		case v.mode == modeACK && whole:
 			card, err := v.ack.holdCard(pod, byIndex)
@@ -143,7 +153,31 @@ func (p *cardPool) scan(ctx context.Context, v cardView) (holdScan, error) {
 			out.held[card] = name
 		}
 	}
+	p.holdReads.keep(pods)
 	return out, nil
+}
+
+// holdsTheNumberedCard says a hold pod HAMi gave a card matched by number has
+// that card's device nodes (checkHoldCard). borrowHAMi checked it, but a hold
+// pod it then failed to delete, or one an agent created and stopped before
+// checking, would otherwise pass as the card's here. A container that cannot
+// be read keeps its card: taking the card away would let HAMi give it to
+// another pod while an instance may run on it.
+func (p *cardPool) holdsTheNumberedCard(ctx context.Context, pod kubeapi.Pod, reg hamiCard) bool {
+	if reg.exact || p.holdCards == nil {
+		return true
+	}
+	err := p.checkHoldCard(ctx, pod, reg)
+	var unread holdCardUnread
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &unread):
+		p.log.Warn("cannot check a hold pod's device nodes; keeping its card", "pod", pod.Metadata.Name, "err", err)
+		return true
+	}
+	p.log.Warn("a hold pod has another card's device nodes than HAMi's books say", "pod", pod.Metadata.Name, "err", err)
+	return false
 }
 
 // signatureKind is the family of a hold pod's signature.

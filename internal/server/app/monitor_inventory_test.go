@@ -44,7 +44,7 @@ func inventoryInstance(t *testing.T, st *store.Store, dep *store.Deployment, nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := store.Instance{UUID: uuid, DeploymentID: dep.ID, NodeID: node.ID, State: state, GPUIndexes: gpus, NNodes: 1, DesiredStateJSON: string(spec)}
+	in := store.Instance{TenantID: store.DefaultTenantID, UUID: uuid, DeploymentID: dep.ID, NodeID: node.ID, State: state, GPUIndexes: gpus, NNodes: 1, DesiredStateJSON: string(spec)}
 	if err := st.DB().Create(&in).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func inventoryInstance(t *testing.T, st *store.Store, dep *store.Deployment, nod
 
 func inventoryDeployment(t *testing.T, st *store.Store, name string) *store.Deployment {
 	t.Helper()
-	dep, err := st.CreateDeployment(&store.Deployment{Name: name, Engine: "vllm", Replicas: 1, State: store.DeployActive})
+	dep, err := createDeployment(st, &store.Deployment{Name: name, Engine: "vllm", Replicas: 1, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

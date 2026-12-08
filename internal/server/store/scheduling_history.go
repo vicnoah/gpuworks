@@ -70,6 +70,7 @@ var schedulingEventCodes = []SchedulingEventCode{
 	{"WAKE_WAITING", EventKindAutomation, SchedulingAuto},
 	{"WAKE_WAIT_TIMEOUT", EventKindAutomation, SchedulingAuto},
 	{"SCHEDULE_ACTION_FAILED", EventKindAutomation, SchedulingAuto},
+	{"SCHEDULE_ACTION_SKIPPED", EventKindAutomation, SchedulingAuto},
 	{codeYieldedForWake, EventKindAutomation, SchedulingAuto},
 	{codeUnitPlaced, EventKindAutomation, SchedulingAuto},
 	{codeNodeDrainMoved, EventKindAutomation, SchedulingAuto},
@@ -175,7 +176,7 @@ func (s *Store) SchedulingHistory(f SchedulingHistoryFilter) ([]InstanceEvent, e
 // historyKindQuery is the read of one kind's codes: the newest rows first,
 // by id, within the filter.
 func (s *Store) historyKindQuery(f SchedulingHistoryFilter, ids eventIDRange, kind string, codes []string, limit int) *gorm.DB {
-	query := s.reader().Where("kind = ? AND code IN ?", kind, codes)
+	query := acrossTenants(s.reader()).db.Where("kind = ? AND code IN ?", kind, codes)
 	if f.DeploymentID != 0 {
 		query = query.Where("deployment_id = ?", f.DeploymentID)
 	}
@@ -212,22 +213,22 @@ const eventClockSkew = time.Minute
 func (s *Store) historyIDRange(since, until time.Time) (ids eventIDRange, empty bool, err error) {
 	if !since.IsZero() {
 		var first InstanceEvent
-		res := s.reader().Select("created_at").Where("created_at >= ?", since.UTC()).Order("created_at").Limit(1).Find(&first)
+		res := acrossTenants(s.reader()).db.Select("created_at").Where("created_at >= ?", since.UTC()).Order("created_at").Limit(1).Find(&first)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return ids, res.Error == nil, res.Error
 		}
-		if err := s.reader().Model(&InstanceEvent{}).Select("COALESCE(MIN(id), 0)").
+		if err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("COALESCE(MIN(id), 0)").
 			Where("created_at >= ? AND created_at < ?", first.CreatedAt, first.CreatedAt.Add(eventClockSkew)).Scan(&ids.from).Error; err != nil {
 			return ids, false, err
 		}
 	}
 	if !until.IsZero() {
 		var last InstanceEvent
-		res := s.reader().Select("created_at").Where("created_at <= ?", until.UTC()).Order("created_at desc").Limit(1).Find(&last)
+		res := acrossTenants(s.reader()).db.Select("created_at").Where("created_at <= ?", until.UTC()).Order("created_at desc").Limit(1).Find(&last)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return ids, res.Error == nil, res.Error
 		}
-		if err := s.reader().Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").
+		if err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").
 			Where("created_at > ? AND created_at <= ?", last.CreatedAt.Add(-eventClockSkew), last.CreatedAt).Scan(&ids.to).Error; err != nil {
 			return ids, false, err
 		}

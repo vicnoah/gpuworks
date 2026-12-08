@@ -47,14 +47,25 @@ type opsStats struct {
 	// liveSinceMS is when live accumulation began (store.UsageRollupState):
 	// what ended before it is only known from the one-off fill.
 	liveSinceMS int64
-	// kick asks the maintenance loop for a pass now (a setting changed).
-	kick chan struct{}
+	// kick asks the maintenance loop for a pass now (a setting changed);
+	// usageKick asks the leader's token usage retention the same.
+	kick, usageKick chan struct{}
 
-	// rolledThrough is the latest day both stores are known to have rolled
+	// rolledThrough is the latest day stats.db is known to have rolled
 	// up; maintenance passes start after it. Only the loop touches it.
 	rolledThrough rollup.Day
 	mu            sync.Mutex
 	last          opsPasses
+
+	// The following of the setting (setting_follow.go): followEvery is how
+	// often the loop re-reads it (settingFollowEvery; tests shorten it);
+	// followFailing is whether the last re-read failed, so a database that
+	// does not answer for a while is logged once; applyMu orders putting a
+	// retention in effect, so a save and a follow that read before the save
+	// committed cannot leave the older value.
+	followEvery   time.Duration
+	followFailing atomic.Bool
+	applyMu       sync.Mutex
 }
 
 // opsPasses are the last maintenance results the status reports.
@@ -62,6 +73,9 @@ type opsPasses struct {
 	retainAt, rollupAt, flushAt time.Time
 	retainErr, rollupErr        string
 	flushErr                    string
+	// usageRollupErr and usageRetainErr are the last token usage roll-up's
+	// and retention's, which only the leader runs (runUsageMaintenance).
+	usageRollupErr, usageRetainErr string
 	// flushRows and flushMS describe the last usage flush, the one whose
 	// size grows with the key x deployment combinations in use.
 	flushRows int
@@ -79,9 +93,10 @@ const (
 )
 
 // newOpsStats opens stats.db, seeds the data retention setting from the
-// configuration on a first start, records when live accumulation began and
-// hooks the GPU samples of every metrics ingest batch.
-func newOpsStats(dataDir string, metricsRetention time.Duration, st *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
+// configuration on a first start, records when live accumulation began (at
+// since on a first start, or now when since is zero) and hooks the GPU
+// samples of every metrics ingest batch.
+func newOpsStats(dataDir string, metricsRetention time.Duration, since time.Time, st *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
 	stats, err := statsdb.Open(filepath.Join(dataDir, "stats.db"))
 	if err != nil {
 		return nil, err
@@ -90,7 +105,7 @@ func newOpsStats(dataDir string, metricsRetention time.Duration, st *store.Store
 		log: log, store: st, stats: stats, obs: obs, now: time.Now,
 		requests: rollup.NewRequests(), gpus: rollup.NewGPUs(), gpuTimes: rollup.NewGPUTimes(),
 		fallback: store.DefaultDataRetention(metricsRetention, serverTimeZone()),
-		kick:     make(chan struct{}, 1),
+		kick:     make(chan struct{}, 1), usageKick: make(chan struct{}, 1),
 	}
 	current, created, err := st.EnsureDataRetention(o.fallback)
 	if err != nil {
@@ -102,7 +117,11 @@ func newOpsStats(dataDir string, metricsRetention time.Duration, st *store.Store
 			"setting_hours", current.MetricsHours, "configured_hours", o.fallback.MetricsHours)
 	}
 	o.retention.Store(&current)
-	state, err := st.UsageRollupState(o.now())
+	o.followEvery = settingFollowEvery
+	if since.IsZero() {
+		since = o.now()
+	}
+	state, err := st.UsageRollupState(since)
 	if err != nil {
 		stats.Close()
 		return nil, err
@@ -146,12 +165,9 @@ func (o *opsStats) SetRetention(r store.DataRetention) error {
 	if err := o.store.SetDataRetention(r); err != nil {
 		return err
 	}
-	o.retention.Store(&r)
-	o.applyRequestLogLimits(r)
-	select {
-	case o.kick <- struct{}{}:
-	default:
-	}
+	o.applyMu.Lock()
+	defer o.applyMu.Unlock()
+	o.apply(r)
 	return nil
 }
 
@@ -343,6 +359,8 @@ func (o *opsStats) run(ctx context.Context) {
 	statsTick := time.NewTicker(statsFlushEvery)
 	gpuTick := time.NewTicker(gpuTimeEvery)
 	maintainTick := time.NewTicker(maintainEvery)
+	followTick := time.NewTicker(o.followEvery)
+	defer followTick.Stop()
 	defer usageTick.Stop()
 	defer statsTick.Stop()
 	defer gpuTick.Stop()
@@ -376,6 +394,8 @@ func (o *opsStats) run(ctx context.Context) {
 			}
 		case <-maintainTick.C:
 			maintain(false)
+		case <-followTick.C:
+			o.followRetention()
 		case <-o.kick:
 			maintain(true)
 		}
@@ -395,41 +415,48 @@ func (o *opsStats) finalFlush() {
 	o.flushScheduling(ctx, true)
 }
 
-// rollupDays rolls up every finished day still within the hour retention
-// that is not rolled yet: yesterday once its last hour is flushed, and any
-// day the server was down at the end of.
+// rollupDays rolls up every finished day of this member's stats.db still
+// within the hour retention that is not rolled yet: yesterday once its last
+// hour is flushed, and any day the server was down at the end of. The
+// replicated token usage is the leader's (rollupUsageDays).
 func (o *opsStats) rollupDays(ctx context.Context) {
-	r := o.Retention()
+	now := o.now()
+	err := o.rollupEach(ctx, o.Retention().StatsHourlyDays, &o.rolledThrough, o.rollupStatsDay)
+	o.mu.Lock()
+	o.last.rollupAt, o.last.rollupErr = now, errText(err)
+	o.mu.Unlock()
+	if err != nil {
+		o.log.Warn("statistics day roll-up failed", "err", err)
+	}
+}
+
+// rollupEach rolls up each finished day within hourDays after *through with
+// day, moving *through over the days rolled up without an error before them.
+func (o *opsStats) rollupEach(ctx context.Context, hourDays int, through *rollup.Day, day func(context.Context, rollup.Day, *time.Location, bool) error) error {
 	loc := o.location()
 	now := o.now()
-	oldest := rollup.DayOf(now.AddDate(0, 0, -max(r.UsageHourlyDays, r.StatsHourlyDays)), loc)
+	oldest := rollup.DayOf(now.AddDate(0, 0, -hourDays), loc)
 	today := rollup.DayOf(now, loc)
-	if o.rolledThrough >= oldest {
-		oldest = o.rolledThrough.Next()
+	if *through >= oldest {
+		oldest = through.Next()
 	}
 	var firstErr error
-	for day := oldest; day < today; day = day.Next() {
-		_, end := day.Bounds(loc)
+	for d := oldest; d < today; d = d.Next() {
+		_, end := d.Bounds(loc)
 		if now.UnixMilli() < end+rollupGrace.Milliseconds() {
 			break
 		}
-		err := o.rollupDay(ctx, day, loc, false)
-		if err != nil {
+		if err := day(ctx, d, loc, false); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		if firstErr == nil {
-			o.rolledThrough = day
+			*through = d
 		}
 	}
-	o.mu.Lock()
-	o.last.rollupAt, o.last.rollupErr = now, errText(firstErr)
-	o.mu.Unlock()
-	if firstErr != nil {
-		o.log.Warn("statistics day roll-up failed", "err", firstErr)
-	}
+	return firstErr
 }
 
 // rollupDay rolls one day up in both stores; force rolls a day again (the
@@ -439,21 +466,16 @@ func (o *opsStats) rollupDays(ctx context.Context) {
 // is in that store: its hours are partly gone, and rolling it up again would
 // replace its day rows with what is left.
 func (o *opsStats) rollupDay(ctx context.Context, day rollup.Day, loc *time.Location, force bool) error {
-	r := o.Retention()
-	first, _ := day.HoursOf(loc)
-	now := o.now()
-	usageKept := first >= now.Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli()
-	statsKept := first >= now.Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli()
-	if rolled, err := o.store.UsageDayRolled(ctx, day); err != nil {
+	if err := o.rollupUsageDay(ctx, day, loc, force); err != nil {
 		return err
-	} else if usageKept && (force || !rolled) {
-		if err := o.flushUsage(ctx); err != nil {
-			return err
-		}
-		if err := o.store.RollupUsageDay(ctx, day, loc); err != nil {
-			return err
-		}
 	}
+	return o.rollupStatsDay(ctx, day, loc, force)
+}
+
+// rollupStatsDay rolls up one day of this member's own stats.db.
+func (o *opsStats) rollupStatsDay(ctx context.Context, day rollup.Day, loc *time.Location, force bool) error {
+	first, _ := day.HoursOf(loc)
+	statsKept := first >= o.now().Add(-time.Duration(o.Retention().StatsHourlyDays)*24*time.Hour).UnixMilli()
 	if rolled, err := o.stats.RolledDay(ctx, day); err != nil {
 		return err
 	} else if statsKept && (force || !rolled) {
@@ -466,7 +488,8 @@ func (o *opsStats) rollupDay(ctx context.Context, day rollup.Day, loc *time.Loca
 	return nil
 }
 
-// retain applies the data retention setting to every store.
+// retain applies the data retention setting to this member's own stores;
+// the replicated token usage is the leader's (retainUsage).
 func (o *opsStats) retain(ctx context.Context) {
 	r := o.Retention()
 	loc := o.location()
@@ -477,10 +500,7 @@ func (o *opsStats) retain(ctx context.Context) {
 			errs = append(errs, what+": "+err.Error())
 		}
 	}
-	_, err := o.store.RetainUsage(ctx, now.Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli(),
-		rollup.DayOf(now.AddDate(0, 0, -r.UsageDailyDays), loc))
-	note("token usage", err)
-	_, err = o.stats.Retain(ctx, now.Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli(),
+	_, err := o.stats.Retain(ctx, now.Add(-time.Duration(r.StatsHourlyDays)*24*time.Hour).UnixMilli(),
 		rollup.DayOf(now.AddDate(0, 0, -r.StatsDailyDays), loc))
 	note("statistics", err)
 	if o.obs != nil {

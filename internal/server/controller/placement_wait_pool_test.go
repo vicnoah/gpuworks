@@ -21,7 +21,7 @@ func TestARecheckOfAPlacementWaitTriesTheWaitedNodeAlone(t *testing.T) {
 		p, _ := yieldpolicy.Parse(yield, yieldpolicy.Overrides{})
 		return p
 	}
-	batch, err := st.CreateDeployment(&store.Deployment{Name: "batch", ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "batch", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 3})
+	batch, err := createDeployment(st, &store.Deployment{Name: "batch", ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "batch", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

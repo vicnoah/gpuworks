@@ -66,7 +66,17 @@ The node checks that the directory is readable, contains nonempty files, and has
 
 Registering a path also fills in missing model metadata (config, README, and size) from that directory without overwriting existing metadata. If the directory was downloaded with `huggingface-cli download --local-dir`, all `.cache/huggingface/download/*.metadata` files point to the same commit, and this is the model's only copy, the model is pinned to that commit. This is the offline import workflow; see [Import Models Offline](configure-pull-settings.md#离线导入模型).
 
-A model registered from a local or HTTP directory takes its source ID from the directory name by default, which may not match the repository ID an inference template declares (such as `Qwen/Qwen3-0.6B`), so the template does not recognize it. Click edit next to **Source ID** in the model details and set it to the repository ID. The source ID of a Hugging Face / ModelScope model is the repository itself and cannot be changed; register it again if needed. Existing copies keep their paths, and copies made or downloaded later are placed in directories named after the new source ID. The change is refused while a copy, download, or removal of the model is in progress, or when another model already uses that source ID. The API is `PATCH /api/v1/models/{id}`.
+### How a Local Directory's Model ID Is Derived
+
+No file in a directory reliably states which repository it is (`config.json` and the model card name a local path or a base model at best), so **Parse preview** derives the model ID from the path alone. When this path on this node is already registered as a local model, registering it again refreshes that model's metadata and keeps its ID and name rather than deriving them again; any other directory takes the first of these rules that applies:
+
+1. A Hugging Face cache snapshot, `<hub>/models--<org>--<name>/snapshots/<commit>`, is `<org>/<name>`: the cache's directory name states the repository itself, so the template library need not confirm it. The files in a snapshot are links into `../../blobs`; the node reads metadata and sizes from the files the links point to.
+2. When the last two path components `<org>/<name>` are a repository the template library knows (a template's model ID or a weight source it declares), that repository is taken; for example `/data/models/Qwen/Qwen3-0.6B` becomes `Qwen/Qwen3-0.6B`. A repository without an org is compared with the last component. A ModelScope cache writes `.` in a name as `___` (such as `Qwen3-0___6B`); either spelling is recognized.
+3. Otherwise the directory name is taken; a guess the template library cannot confirm is not. When exactly one repository in the template library has the directory's name (under any org), the preview names it and offers a **Use …** button, but does not fill it in for you: different orgs publish models under the same name, and a wrong ID makes a deployment apply another model's templates, launch arguments and weight check.
+
+A recognized repository is filled in as the template library spells it (such as `Qwen/Qwen3-0.6B`). You can change the model ID before registering; a `POST /api/v1/models/local` call without `source_id` gets the ID these rules derive. Models already registered are not changed, and registering their path again does not change their ID.
+
+A model registered from an HTTP directory takes its source ID from the directory name by default; so does a local directory the template library does not recognize. Such a source ID does not match the repository ID an inference template declares (such as `Qwen/Qwen3-0.6B`), so the template does not recognize the model. Click edit next to **Source ID** in the model details and set it to the repository ID. The source ID of a Hugging Face / ModelScope model is the repository itself and cannot be changed; register it again if needed. Existing copies keep their paths, and copies made or downloaded later are placed in directories named after the new source ID. The change is refused while a copy, download, or removal of the model is in progress, or when another model already uses that source ID. The API is `PATCH /api/v1/models/{id}`.
 
 ## How Deployments Obtain Models and Images
 
@@ -103,6 +113,7 @@ Failed peer sync operations can be retried, and ongoing sync operations can be c
 
 <!-- translation-source-sha256: be802f17d54419589d946b41d34d6f6efa28dbd46629ab0618951e517f53ab15 # Download, Cache, and Sync Models Between Nodes -->
 <!-- translation-source-sha256: f6500a50657d341031eabb29c44591c46418c53ecbecd2ac40409edfefff5787 ## Register and Download a Model -->
-<!-- translation-source-sha256: 397b32440860c469f5888dcb6011a0b1c69b027939806a0c4b774ca8ade916ab ## Register an Existing Directory on a Node -->
+<!-- translation-source-sha256: ed207e5b6a6e9ec040193f014322d1a1ed635bd6030a850ecf53bad4593db757 ## Register an Existing Directory on a Node -->
+<!-- translation-source-sha256: f907ef817c4fb326584a7856409be8bd45c64661e1251c865d511f6377094e59 ### How a Local Directory's Model ID Is Derived -->
 <!-- translation-source-sha256: 28b1888ec62c94266959f5c23d9e648b5668be41b23905e7a30f134f55ad20af ## How Deployments Obtain Models and Images -->
 <!-- translation-source-sha256: 660859b5dcc2384df47e115e52fb5c8d9dafd666fd7506738302da05c7603fe3 ## Peer Sync -->

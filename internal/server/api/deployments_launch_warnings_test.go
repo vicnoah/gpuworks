@@ -3,13 +3,13 @@ package api
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 var launchWarningCodes = []string{
@@ -169,7 +169,7 @@ func TestManualCommandPortTakenWarnsInEvaluateAndCreateSucceeds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			holder, err := st.CreateDeployment(&store.Deployment{Name: "holder", ModelID: modelID, NodeID: node.ID, Replicas: 1, PlacementStrategy: store.PlacementSpread})
+			holder, err := createDeployment(st, &store.Deployment{Name: "holder", ModelID: modelID, NodeID: node.ID, Replicas: 1, PlacementStrategy: store.PlacementSpread})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,7 @@ type compatTemplateRig struct {
 
 func newCompatTemplateRig(t *testing.T, runtime string, mutate func(*store.InferenceSpecRow)) compatTemplateRig {
 	t.Helper()
-	st, err := store.Open("file:"+strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

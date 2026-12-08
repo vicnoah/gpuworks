@@ -44,6 +44,18 @@ func LiveMemoryLimit(b Backend) bool {
 	return false
 }
 
+// SliceCapacityReporter is implemented by backends whose device memory query
+// reports the configured slice limit as the total capacity.
+type SliceCapacityReporter interface {
+	ReportsSliceCapacity() bool
+}
+
+// ReportsSliceCapacity tells the planner what capacity the engine sees.
+func ReportsSliceCapacity(b Backend) bool {
+	reporter, ok := b.(SliceCapacityReporter)
+	return ok && reporter.ReportsSliceCapacity()
+}
+
 // SliceUsageReporter is implemented by backends whose interposer keeps what
 // a slice holds in a region the agent can read, so each slice's own use can
 // be reported beside the card's.

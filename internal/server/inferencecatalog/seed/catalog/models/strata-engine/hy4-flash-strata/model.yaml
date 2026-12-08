@@ -1,0 +1,136 @@
+# Tencent Hy4-Flash (tencent-hy-license, 220B MoE with an Engram lookup
+# table) in Strata's native .strata packs
+# (https://huggingface.co/strata-engine/Hy4-Flash-Strata), served by the
+# strata-hy4 engine bundled in the official Strata 0.2 image.
+# Values:
+#   - weight_bytes: the whole pinned repository (SQ-64, SQ-96, SQ-128, the
+#     67.6 GB Engram shard, the picture reader, card assets), 333,787,467,246
+#     bytes; the platform downloads a repository, not one file. setup picks
+#     the size named by --model=, the Engram shard and the reader by name.
+#     The ModelScope copy holds the same .strata files byte for byte (the
+#     SHA-256 values Strata 0.2.24 pins in strata_control/hy4_family.py).
+#   - the tokenizer and chat template come out of the pack itself (setup runs
+#     strata-hy4 --export-tokenizer on the first start); nothing is fetched.
+#   - text only: the picture reader ships in the repository, but the Hy4
+#     engine in the 0.2.24 image does not read pictures yet (setup: "the
+#     engine reads pictures once it supports them"), so the template turns
+#     pictures off explicitly (setup's default is on) and declares text only.
+#   - architecture / context: tencent/Hy4-flash config.json (hy_v4_flash,
+#     text_config.max_position_embeddings 1048576); Strata's default context
+#     is 128K.
+#   - no --parallel: the Hy4 engine serves one request at a time.
+model_id: strata-engine/hy4-flash-strata
+source: upstream
+display_title: Tencent Hy4-Flash (Strata)
+parameter_count: 220B
+architecture: moe
+context_length: 1048576
+release_date: '2026-11-17'
+specs:
+- &hy4_strata
+  name: sq64-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-64 · 62 GB · 内存 ≥64G · Strata 0.2
+  display_name_en: Turing+ · SQ-64 · 62 GB · 64G+ RAM · Strata 0.2
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  weights:
+    quantization: strata
+    sources:
+    - huggingface:
+        repo_id: strata-engine/Hy4-Flash-Strata
+        revision: 995bac227ab7e0d221772be641e2b5954a9fac06
+    - modelscope:
+        repo_id: strata-engine/Hy4-Flash-Strata
+        revision: 1d0a387953e830428b1325239097ba640c6d4157
+  weight_bytes: 333787467246
+  gpus:
+    vendor: nvidia
+    cc: '>=7.5'
+  # The callable engine runs the template's entrypoint (gpuworks-callable
+  # when none is given), not the image's ENTRYPOINT: name the adapter.
+  entrypoint:
+  - /opt/strata/gpuworks-entrypoint.sh
+  # The engine's own floor: an 8 GiB card caches the active experts, the rest
+  # stays in host RAM (64 / 96 / 128 GB by size, not part of admission).
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 8:
+              return reject("Strata's Hy4 engine needs at least 8 GiB VRAM on every card")
+          return accept(gpu_memory_mib_per_device=8192)
+  api:
+    # The .strata packs carry the vocabulary inside (Strata exports it on the
+    # first start) and the repository has no tokenizer.json, so an evaluation
+    # counts tokens with Tencent's own file: byte-identical to the export,
+    # sha256 2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83.
+    tokenizer_ref: ms://Tencent-Hunyuan/Hy4-flash@6a5a77a4280af99097fbe3a4f0fb7405c8796628
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # The same Strata 0.2 server as the other Strata models: vLLM-named
+    # Prometheus text when the scraper asks for text/plain.
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - hy4-flash
+  - --model=SQ-64
+  - --vision
+  - "no"
+- name: sq96-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-96 · 90 GB · 内存 ≥96G · Strata 0.2
+  display_name_en: Turing+ · SQ-96 · 90 GB · 96G+ RAM · Strata 0.2
+  <<: *hy4_strata
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - hy4-flash
+  - --model=SQ-96
+  - --vision
+  - "no"
+- name: sq128-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-128 · 114 GB · 内存 ≥128G · Strata 0.2
+  display_name_en: Turing+ · SQ-128 · 114 GB · 128G+ RAM · Strata 0.2
+  <<: *hy4_strata
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - hy4-flash
+  - --model=SQ-128
+  - --vision
+  - "no"
+input_modalities: [text]

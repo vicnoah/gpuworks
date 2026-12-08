@@ -530,7 +530,7 @@
       "reviewed_at": "2026-08-25T08:53:03.665Z",
       "reviewer_model": "deepseek-v4-flash"
     },
-    "ui/zh/common::terminalPage.title": {
+    "ui/zh/nodes::terminalPage.title": {
       "source_hash": "e14450105a5e8012cc6b45a8ca1f4498f07f604166e9a11be55359b72c23c340",
       "translation_hash": "d57034a3e0a275933b26ce27ce3aecbf284f83d64e00e44fc90ae995ab6b32f2",
       "verdict": "pass",
@@ -541,7 +541,7 @@
       "reviewed_at": "2026-08-25T11:32:26.982Z",
       "reviewer_model": "deepseek-v4-flash"
     },
-    "ui/zh/common::terminalPage.loading": {
+    "ui/zh/nodes::terminalPage.loading": {
       "source_hash": "24c03faae40644eaa27b44640d29e4010858f87a534dbd461e55dedc55a37c04",
       "translation_hash": "1ea075390b7233a4773600c0531e122c151dd3f21395a3e8af7a1e69fd48eeaf",
       "verdict": "pass",
@@ -1847,17 +1847,6 @@
       "terminology_violations": [],
       "suggestion": "无需修改",
       "reason": "“镜像来源”“前缀”翻译准确，占位符正确。",
-      "reviewed_at": "2026-08-25T11:32:42.870Z",
-      "reviewer_model": "deepseek-v4-flash"
-    },
-    "ui/zh/common::apiError.COMMUNITY_CATALOG_JSON_INVALID": {
-      "source_hash": "34b5d2d8b8a50daf68f5359888ae145ec481fd3bb2f3900e0d8b0a8a992b87c1",
-      "translation_hash": "79845b900a975327bddcab857bcba288751e2d2d2be197ade4db5a2b1f75f340",
-      "verdict": "pass",
-      "score": 100,
-      "terminology_violations": [],
-      "suggestion": "无需修改",
-      "reason": "“社区镜像目录”“合法 JSON”术语和语义均正确。",
       "reviewed_at": "2026-08-25T11:32:42.870Z",
       "reviewer_model": "deepseek-v4-flash"
     },

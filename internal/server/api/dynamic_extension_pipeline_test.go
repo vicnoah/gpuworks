@@ -271,7 +271,9 @@ func TestCompiledNamespacesKeepPriority(t *testing.T) {
 // With nothing installed the mount adds nothing to the inventory; each
 // installed route adds exactly its line, beside a compiled extension's.
 func TestDynamicRoutesInTheInventory(t *testing.T) {
-	empty, err := RouteInventory(Router(Deps{Extensions: ExtensionDeps{Dynamic: newFakeDynamic(t).ext()}}))
+	d := Deps{Extensions: ExtensionDeps{Dynamic: newFakeDynamic(t).ext()}}
+	withEveryCoreMount(&d)
+	empty, err := RouteInventory(Router(d))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +284,9 @@ func TestDynamicRoutesInTheInventory(t *testing.T) {
 	dyn := newFakeDynamic(t, dynRoute("GET", "/", DynamicPublic), dynRoute("POST", "/jobs/{id}", DynamicAdminSession, func(r *DynamicRoute) {
 		r.Feature, r.Action = "acme.backup", "acme_fake.jobs_run"
 	}))
-	got, err := RouteInventory(Router(Deps{Extensions: ExtensionDeps{Extensions: []Extension{ext}, Dynamic: dyn.ext()}}))
+	d = Deps{Extensions: ExtensionDeps{Extensions: []Extension{ext}, Dynamic: dyn.ext()}}
+	withEveryCoreMount(&d)
+	got, err := RouteInventory(Router(d))
 	if err != nil {
 		t.Fatal(err)
 	}

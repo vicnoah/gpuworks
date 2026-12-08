@@ -62,11 +62,14 @@ func (c *Collector) Handle(ctx context.Context, r slog.Record) error {
 		var b strings.Builder
 		b.WriteString(c.group)
 		b.WriteString(r.Message)
+		// Values are resolved as slog's own handlers resolve them, so a
+		// LogValuer reads here as it does in the agent's log: an argv as
+		// shell words, a secret-holding type as its redacted form.
 		for _, a := range c.pre {
-			fmt.Fprintf(&b, " %s=%s", a.Key, a.Value)
+			fmt.Fprintf(&b, " %s=%s", a.Key, a.Value.Resolve())
 		}
 		r.Attrs(func(a slog.Attr) bool {
-			fmt.Fprintf(&b, " %s=%s", a.Key, a.Value)
+			fmt.Fprintf(&b, " %s=%s", a.Key, a.Value.Resolve())
 			return true
 		})
 		rec := Record{Level: levelName(r.Level), TimeMS: time.Now().UnixMilli(), Line: b.String()}

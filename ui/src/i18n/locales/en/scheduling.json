@@ -138,6 +138,7 @@
       "WAKE_WAITING": "Wake waiting",
       "WAKE_WAIT_TIMEOUT": "Wait timed out",
       "SCHEDULE_ACTION_FAILED": "Automatic action failed",
+      "SCHEDULE_ACTION_SKIPPED": "Automatic action skipped",
       "YIELDED_FOR_WAKE": "Slept to make room",
       "UNIT_PLACED": "Replica placed",
       "NODE_DRAIN_MOVED": "Replica moved off a draining node",

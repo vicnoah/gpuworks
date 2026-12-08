@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
@@ -41,7 +42,7 @@ func (d *fallbackTestDriver) InstallAgent(_ context.Context, _ Credentials, req 
 func newFallbackService(t *testing.T, driver *fallbackTestDriver) (*Service, uint) {
 	t.Helper()
 	Register(driver)
-	st, err := store.Open("file:"+driver.name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, driver.name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

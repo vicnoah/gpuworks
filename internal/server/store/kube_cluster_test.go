@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestKubeClustersMigrationAddsTableAndNodeColumns(t *testing.T) {
@@ -57,7 +58,7 @@ func TestKubeClustersMigrationRollsBackAndCanRetry(t *testing.T) {
 
 func openKubeStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

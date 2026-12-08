@@ -6,6 +6,7 @@
   "chips": {"edit": "Edit chips", "remove": "Remove {{name}}", "saveSelection": "Save selection", "detected": "Detected in this environment", "search": "Search vendor or model",  "mine": "Chip models", "noOnlineNode": "No chip models" },
   "filters": { "clear": "Clear filters", "title": "Filters", "modelType": "Model type", "all": "All", "operationAria": "Filter by task type" },
   "columns": { "model": "Model", "inputModalities": "Input modalities", "weightVariants": "Weight artifacts", "vendor": "GPU vendor", "engine": "Engine" },
+  "masterState": { "present": "Model files in place", "absent": "Model registered, files not in place" },
   "vendor": { "nvidia": "NVIDIA", "amd": "AMD", "ascend": "Ascend", "hygon": "Hygon", "ppu": "PPU", "kunlunxin": "Kunlunxin", "apple": "Apple", "hygonAlt": "Hygon" },
   "scenario": { "general": "General" },
   "weightSources": { "title": "Weight sources", "huggingface": "Hugging Face", "modelscope": "ModelScope", "local": "Registered local weights" },

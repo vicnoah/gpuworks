@@ -12,22 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-// Write routes that answer success to a body carrying a key no request
-// declares, and why that is not a request field being ignored.
-var writeRoutesWithoutAJSONRequest = map[string]string{
-	"POST /api/v1/auth/activity":                 "takes no body",
-	"POST /api/v1/deployments/{id}/start":        "takes no body",
-	"POST /api/v1/deployments/{id}/stop":         "takes no body",
-	"POST /api/v1/nodes/{uuid}/token/regenerate": "takes no body",
-	"POST /api/v1/updates/prefetch":              "takes no body",
-	"POST /api/v1/images/sync":                   "takes no body",
-	"POST /api/v1/inference-templates/evaluate":  "a YAML catalog, answered with its own validation errors",
-	"PUT /api/v1/settings/{key}":                 "an untyped setting stores the document whole",
-}
 
 // No management write route takes a JSON body carrying a key its request does
 // not declare (docs/reference/api-conventions.md, 请求体): it is refused by
@@ -36,7 +22,7 @@ var writeRoutesWithoutAJSONRequest = map[string]string{
 // one here answers REQUEST_FIELD_UNKNOWN on field gwks_unknown_probe.
 func TestNoWriteRouteTakesABodyKeyItDoesNotDeclare(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
 	// Route parameters are all "1": the first node, model and deployment.
 	if _, err := st.RegisterNode("1", store.HashToken("token"), "1"); err != nil {
@@ -65,6 +51,7 @@ func TestNoWriteRouteTakesABodyKeyItDoesNotDeclare(t *testing.T) {
 	}
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	refusedByName := 0
+	seen := map[string]bool{}
 	_ = chi.Walk(r.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if (method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch) || !strings.HasPrefix(route, "/api/v1/") {
 			return nil
@@ -80,23 +67,31 @@ func TestNoWriteRouteTakesABodyKeyItDoesNotDeclare(t *testing.T) {
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &answer)
 		key := method + " " + route
+		listed, isListed := writeRoutesThatDoNotReadTheProbe[key]
+		seen[key] = true
 		switch {
 		case answer.Code == ErrorRequestFieldUnknown:
 			if rec.Code != http.StatusBadRequest || answer.Params["field"] != "gwks_unknown_probe" {
 				t.Errorf("%s = %d %s, want 400 naming gwks_unknown_probe", key, rec.Code, rec.Body)
 			}
-			refusedByName++
-		case rec.Code < 300:
-			if _, ok := writeRoutesWithoutAJSONRequest[key]; !ok {
-				t.Errorf("%s took a body with a key no request declares: %d %s", key, rec.Code, rec.Body)
+			if isListed {
+				t.Errorf("%s now refuses the probe by name: take it off writeRoutesThatDoNotReadTheProbe", key)
 			}
-		case rec.Code == http.StatusBadRequest && answer.Code == ErrorFieldInvalid && answer.Params["field"] == "body":
-			t.Errorf("%s answered an unknown key as a body that is not JSON: %s", key, rec.Body)
+			refusedByName++
+		case !isListed:
+			t.Errorf("%s answered a body key no request declares with %d %s, not REQUEST_FIELD_UNKNOWN: read the body by the request body rules, or list why it never reads it in writeRoutesThatDoNotReadTheProbe", key, rec.Code, rec.Body)
+		case rec.Code != listed.status || answer.Code != listed.code:
+			t.Errorf("%s = %d %q, listed as %d %q (%s): it no longer stops where it is listed to", key, rec.Code, answer.Code, listed.status, listed.code, listed.reason)
 		}
 		return nil
 	})
 	// The routes this fixture lets reach their body; a route that stops
 	// reading one strictly lowers the count.
+	for key := range writeRoutesThatDoNotReadTheProbe {
+		if !seen[key] {
+			t.Errorf("%s is listed in writeRoutesThatDoNotReadTheProbe but is no longer a write route", key)
+		}
+	}
 	if refusedByName < 106 {
 		t.Errorf("%d write routes refused the unknown key by name, want at least 106", refusedByName)
 	}

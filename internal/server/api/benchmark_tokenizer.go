@@ -237,9 +237,9 @@ func (a *apiHandlers) fetchBenchmarkTokenizer(ctx context.Context, nodeUUID, pat
 	if a.d.NodeStreams == nil {
 		return "", errors.New("node file streams are unavailable")
 	}
-	dir := strings.TrimSpace(a.d.BenchmarkArtifactDir)
-	if dir == "" {
-		return "", errors.New("benchmark artifact directory unavailable")
+	dir, err := a.benchmarkTokenizerDir()
+	if err != nil {
+		return "", err
 	}
 	conn, err := a.d.NodeStreams.OpenLargeFileRead(ctx, nodeUUID, path)
 	if err != nil {
@@ -350,4 +350,53 @@ func validTokenizerJSON(raw []byte) bool {
 		return false
 	}
 	return probe.Model != nil || probe.Vocab != nil || probe.Added != nil
+}
+
+// checkBenchmarkTokenizerFile refuses a reference whose file the run could
+// not use from where its load comes. A server-origin run reads only a
+// tokenizer this server keeps: a managed reference (the cluster's material
+// test, benchrun.ManagedTokenizerRef) that is a regular file in this
+// server's own benchmark artifact directory, as upload and node fetch answer
+// it. Any other server path is a file nobody put there for the run, and in a
+// cluster a row the members cannot replicate (ADR 0095, addendum of
+// 2026-12-05). artifact:// is managed, but the server's loader does not
+// resolve it yet. A node reads its own disk, so a node-origin run may name
+// any clean absolute path there. A relative path or an unknown scheme is
+// neither.
+func (a *apiHandlers) checkBenchmarkTokenizerFile(reference, loadOrigin string) error {
+	file, named := benchrun.TokenizerFileRef(reference)
+	if !named {
+		return nil
+	}
+	usable := false
+	if loadOrigin == "server" {
+		dir, err := a.benchmarkTokenizerDir()
+		_, artifact := benchrun.ArtifactTokenizerName(file)
+		if err == nil && !artifact && benchrun.ManagedTokenizerRef(file, loadOrigin) && filepath.Dir(file) == dir {
+			// Lstat: a link out of the directory is not a file the server keeps.
+			info, err := os.Lstat(file)
+			usable = err == nil && info.Mode().IsRegular()
+		}
+	} else {
+		usable = filepath.IsAbs(file) && filepath.Clean(file) == file
+	}
+	if usable {
+		return nil
+	}
+	return productError(ErrorBenchmarkTokenizerNotManaged,
+		"the tokenizer reference names a file this run cannot read: upload a tokenizer through /api/v1/benchmarks/tokenizers/import, or choose a repository or the target's own tokenizer",
+		map[string]any{"tokenizer_ref": reference})
+}
+
+// benchmarkTokenizerDir is the artifact directory as an absolute path, the
+// form upload and node fetch answer and the create check compares against.
+// A server started with a relative data directory would otherwise answer a
+// relative path that no loader in a cluster can place, and that the create
+// check refuses (ADR 0095, addendum of 2026-12-05, decision 9).
+func (a *apiHandlers) benchmarkTokenizerDir() (string, error) {
+	dir := strings.TrimSpace(a.d.Benchmarks.ArtifactDir)
+	if dir == "" {
+		return "", errors.New("benchmark artifact directory unavailable")
+	}
+	return filepath.Abs(dir)
 }

@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
@@ -76,6 +77,27 @@ func TestAgentRemoteFollowsTrustedForwardedFor(t *testing.T) {
 	}
 }
 
+// Behind a TCP entry the agent is the client its PROXY protocol header
+// named (r.RemoteAddr); a request another member forwarded keeps the client
+// that member resolved, whatever the request itself carries.
+func TestAgentRemoteBehindATCPEntryAndAMemberForward(t *testing.T) {
+	listed, _ := auth.NewProxyTrust("10.0.0.0/8", nil)
+	h := &Hub{log: slog.Default()}
+	h.SetProxyTrust(listed)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/agent/connect", nil)
+	r.RemoteAddr = "198.51.100.7:40001"
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	relayed := r.WithContext(auth.WithRelayedPeer(r.Context(), "192.0.2.21:50000"))
+	if got := h.agentRemote(relayed); got != "198.51.100.7:40001" {
+		t.Fatalf("relayed agentRemote = %q", got)
+	}
+	r.RemoteAddr = "10.1.2.3:443"
+	forwarded := r.WithContext(auth.WithForwardedClient(r.Context(), "198.51.100.8", "10.1.2.3", ""))
+	if got := h.agentRemote(forwarded); got != "198.51.100.8" {
+		t.Fatalf("forwarded agentRemote = %q, want the member's resolved client", got)
+	}
+}
+
 func TestReadLine(t *testing.T) {
 	r := bytes.NewReader([]byte("hello world\nsecond"))
 	line, err := readLine(r)
@@ -104,7 +126,7 @@ func TestReadStreamHeader(t *testing.T) {
 }
 
 func TestAgentUpgradeFailureStatusIsLoggedAsAsyncEvent(t *testing.T) {
-	st, err := store.Open("file:hub_upgrade_status_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_upgrade_status_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +150,7 @@ func TestAgentUpgradeFailureStatusIsLoggedAsAsyncEvent(t *testing.T) {
 }
 
 func TestAgentBenchmarkStatusPersistsProcessCurve(t *testing.T) {
-	st, err := store.Open("file:hub_benchmark_curve_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_benchmark_curve_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +159,7 @@ func TestAgentBenchmarkStatusPersistsProcessCurve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "agent curve", LoadOrigin: node.UUID, State: "pending"})
+	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "agent curve", LoadOrigin: node.UUID, State: "pending"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +205,7 @@ func TestAgentBenchmarkStatusPersistsProcessCurve(t *testing.T) {
 }
 
 func TestAgentBenchmarkStatusFromWrongNodeCannotWriteCurve(t *testing.T) {
-	st, err := store.Open("file:hub_benchmark_curve_wrong_node?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_benchmark_curve_wrong_node"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +218,7 @@ func TestAgentBenchmarkStatusFromWrongNodeCannotWriteCurve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "owned run", LoadOrigin: owner.UUID, State: "pending"})
+	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "owned run", LoadOrigin: owner.UUID, State: "pending"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

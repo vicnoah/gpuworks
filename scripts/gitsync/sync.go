@@ -13,11 +13,14 @@ import (
 )
 
 // remote is one side of the sync: a repository URL without credentials and
-// the account git authenticates as there (see askpass.go).
+// the account git authenticates as there: an HTTP token through askpass
+// (see askpass.go), or for an ssh:// URL a key and the host's pinned key
+// through GIT_SSH_COMMAND (see ssh.go).
 type remote struct {
-	Name  string // "gitlab" or "github": the namespace of its fetched refs
-	URL   string
-	Creds func(ctx context.Context) (user, password string, err error)
+	Name       string // "gitlab" or "github": the namespace of its fetched refs
+	URL        string
+	Creds      func(ctx context.Context) (user, password string, err error)
+	SSHCommand string // GIT_SSH_COMMAND for an ssh:// URL
 }
 
 // action is what one cycle decided for one ref.
@@ -180,6 +183,9 @@ func (s *syncer) git(ctx context.Context, r *remote, args ...string) (string, er
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = s.cache
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	if r != nil && r.SSHCommand != "" {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND="+r.SSHCommand)
+	}
 	if r != nil && r.Creds != nil {
 		user, password, err := r.Creds(ctx)
 		if err != nil {

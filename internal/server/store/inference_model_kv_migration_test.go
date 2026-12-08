@@ -5,6 +5,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A database created before the catalog carried KV costs has no column for
@@ -13,7 +15,7 @@ import (
 // every value the seed catalog ships and the deploy form reports no capacity
 // for models the catalog knows about.
 func TestInferenceModelKVBytesPerTokenMigrationIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:kv_bytes_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "kv_bytes_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +46,7 @@ func TestInferenceModelKVBytesPerTokenMigrationIsIdempotent(t *testing.T) {
 // A database that never had the flat catalog table must not gain one here: the
 // migration adds a column to an existing table, it does not create the table.
 func TestInferenceModelKVBytesPerTokenMigrationSkipsWithoutTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:kv_bytes_no_table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "kv_bytes_no_table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

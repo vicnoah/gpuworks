@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Checkbox, List, Modal, Tooltip, Typography, message } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
+import { message as feedback } from "../../ui-kit/feedback";
 import { api } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
 import { agoText } from "../../format";
@@ -45,8 +46,9 @@ export function ModelStorageFileDelete({ modelId, storageId, storageName, storag
     setBusy(true);
     setError(null);
     try {
-      await api.deleteModelInStorage(modelId, storageId, sharedBy !== null && force);
-      message.success(t("storageDelete.deleted", { storage: storageName }));
+      const result = await api.deleteModelInStorage(modelId, storageId, sharedBy !== null && force);
+      if (result?.files_kept) feedback.warning(t("files.filesKept"), 8);
+      else message.success(t("storageDelete.deleted", { storage: storageName }));
       close();
       onDone();
     } catch (e) {

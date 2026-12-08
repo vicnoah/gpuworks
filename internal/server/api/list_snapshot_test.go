@@ -16,8 +16,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// wholeListRead is a read of every deployment or every instance.
-var wholeListRead = regexp.MustCompile("^SELECT \\* FROM [`\"]?(deployments|instances)[`\"]? ORDER BY id desc$")
+// wholeListRead is a read of every deployment or every instance: of one
+// tenant, the list the API answers a caller with (the statement holds the
+// tenant's placeholder), or of every tenant, what the fleet's views read.
+var wholeListRead = regexp.MustCompile("^SELECT \\* FROM [`\"]?(deployments|instances)[`\"]?( WHERE tenant_id = \\?)? ORDER BY id desc$")
 
 // With the server's list snapshot on, the deployment and instance lists read
 // every deployment and instance once between changes rather than on every
@@ -148,7 +150,7 @@ func TestStateFilterFollowsTheControllersPlacement(t *testing.T) {
 	if _, err := f.st.UpsertModelFile(&store.ModelFile{ModelID: model.ID, NodeID: node.ID, State: proto.MFDownloadRequired, Path: "/placed"}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "placed", ModelID: model.ID, Replicas: 1, State: store.DeployActive})
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "placed", ModelID: model.ID, Replicas: 1, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -92,6 +92,14 @@ func (r *Registry) Wait(deploymentID uint, cards Cards, holders []string, now ti
 	}
 }
 
+// Reset ends every wait, as a new registry has none; who is told of a new
+// wait stays.
+func (r *Registry) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.m = map[uint]Waiter{}
+}
+
 // Done ends the deployment's wait: its replica was placed, no longer waits
 // for others' cards, or it is gone.
 func (r *Registry) Done(deploymentID uint) {

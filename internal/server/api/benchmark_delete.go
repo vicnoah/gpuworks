@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -35,8 +36,9 @@ func (a *apiHandlers) deleteBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	root := filepath.Clean(a.d.BenchmarkArtifactDir)
+	root := filepath.Clean(a.d.Benchmarks.ArtifactDir)
 	if root != "." {
+		benchexec.RemoveRunDetailStaging(root, id)
 		for _, point := range points {
 			clean := filepath.Clean(point.DetailPath)
 			if clean != "." && strings.HasPrefix(clean, root+string(os.PathSeparator)) {

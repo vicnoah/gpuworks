@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -131,6 +132,9 @@ type DynamicCaller struct {
 	UserID   uint
 	Username string
 	Role     string
+	// PlatformAdmin is whether the caller is a platform administrator
+	// (auth.Claims.PlatformAdministrator).
+	PlatformAdmin bool
 	// LocalAdmin is the effective break-glass flag (auth.Claims).
 	LocalAdmin bool
 	// APIKeyID is the platform token's id for kind token.
@@ -176,8 +180,11 @@ func (a *apiHandlers) mountDynamic(r chi.Router) {
 		})
 	}
 	serve := http.HandlerFunc(e.serveMatched)
-	e.chains[DynamicAdmin] = a.managementAuth(readTokensRead(a.managementAdmin(serve)))
-	e.chains[DynamicAdminSession] = a.managementAuth(sessionOnly(a.managementAdmin(serve)))
+	// An administrator's plugin route is an administrator's action of
+	// platform scope, as a compiled one is (extensionChain).
+	admin := ceilingGuard(auth.ScopePlatform, auth.LevelAdmin, dynamicActionNotAllowed, serve)
+	e.chains[DynamicAdmin] = a.managementAuth(readTokensRead(admin))
+	e.chains[DynamicAdminSession] = a.managementAuth(sessionOnly(admin))
 	e.chains[DynamicMember] = a.managementAuth(readTokensRead(serve))
 	e.chains[DynamicPublic] = http.HandlerFunc(e.servePublic)
 	r.Handle(extensionRoot+"/*", e)
@@ -185,6 +192,12 @@ func (a *apiHandlers) mountDynamic(r chi.Router) {
 }
 
 type dynamicRouteKey struct{}
+
+// dynamicActionNotAllowed is the refusal of the plugin route r matched.
+func dynamicActionNotAllowed(r *http.Request) error {
+	m := matchedFrom(r)
+	return actionNotAllowed(m.route.Action, m.route.Plugin)
+}
 
 func (e *dynamicEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.RawPath

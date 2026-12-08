@@ -155,7 +155,6 @@
   "unrecognized": "未识别",
   "presenceMessage": {
     "downloadCanceled": "下载已取消",
-
     "downloadStarted": "已开始公网下载",
     "syncStarted": "已开始计算节点同步",
     "syncCanceled": "已取消计算节点同步"
@@ -163,7 +162,6 @@
   "presenceAction": {
     "cancelDownload": "取消下载",
     "cancelDownloadConfirm": "取消本次下载？已下载的数据会保留，供重试时使用。",
-
     "cancelConfirm": "取消当前计算节点同步？",
     "cancelSync": "取消同步",
     "continueSync": "继续同步",
@@ -207,25 +205,26 @@
     }
   },
   "register": {
-    "directoryError": {
-      "validate": "校验本地模型",
-      "noEntry": "目录必须且只能识别出一个模型条目（当前识别到 0 个）",
-      "component": "该目录是模型组件",
-      "incomplete": "模型条目中存在缺失或无法确认的文件",
-      "missingFile": "缺失或无法确认的文件",
-      "noReason": "识别器未返回详细失败原因",
-      "missingWeights": "已读取 Transformers 配置，但在此目录中未找到支持的模型权重或权重索引",
-      "missingIdentity": "缺少 Transformers 模型身份信息：未声明 model_type 或 architectures",
-      "missingConfig": "存在模型权重文件，但缺少 Transformers 模型配置",
-      "componentConfig": "配置描述的是 Diffusers 组件，不是独立的 Transformers 模型",
-      "modelscopeWeights": "已读取 ModelScope 配置，但在此目录中未找到支持的模型权重或权重索引",
-      "modelscopeIdentity": "ModelScope 模型身份需要同时声明 task 和非空的 model 定义",
-      "jsonTruncated": "JSON 内容不完整，解析意外结束",
-      "permissionDenied": "权限不足",
-      "emptyFile": "文件为空",
-      "notFile": "预期是文件，实际是目录",
-      "readLimit": "超出元数据读取上限"
+    "forceDirectory": "强制登记（检查发现只作警告）",
+    "forceHelp": "用于 GPUWorks 识别规则或识别代码误判时登记目录。检查发现会在登记后作为警告列出。",
+    "findingBlocking": "阻止登记",
+    "finding": {
+      "model_component": "该目录是模型的组件，不是独立模型",
+      "no_model_entry": "目录中未识别出模型",
+      "multiple_model_entries": "识别出多个模型，请选择其中一个模型的目录",
+      "declared_file_missing": "模型自身文件列出的文件缺失",
+      "contract_file_missing": "未找到 GPUWorks 识别规则要求的文件",
+      "incomplete_entry": "模型文件不完整",
+      "unfinished_download": "目录中有未完成的下载；确认是残留文件的话，删除 .part 文件后重试",
+      "empty_model_directory": "目录中没有模型文件",
+      "hf_hub_cache_layout": "这是 Hugging Face 缓存目录，不是模型目录",
+      "unrecognized_model": "未匹配到支持的模型格式"
     },
+    "forceConfirm": "强制登记",
+    "inspectionWarning": "模型检查发现问题",
+    "failedTitle": "登记失败",
+    "manualDirectory": "手动登记目录",
+    "relativePath": "模型目录（相对于存储根目录）",
     "chooseSource": "请选择仓库",
     "sourceRequired": "请选择要从哪个仓库下载",
     "parsePreview": "解析预览",
@@ -260,7 +259,8 @@
     "failed": "注册失败：{{detail}}",
     "fetchingMetadata": "正在从 {{source}} 读取模型元数据，可能需要十几秒。",
     "force": "仍然注册",
-    "openExisting": "打开已有模型"
+    "openExisting": "打开已有模型",
+    "useSuggestedID": "改为 {{id}}"
   },
   "download": {
     "title": "下载到… · {{name}}",
@@ -292,8 +292,7 @@
     "directory": "目录",
     "file": "文件",
     "listFailed": "列目录失败：{{detail}}",
-    "registered": "模型路径已登记",
-    "registerFailed": "登记失败：{{detail}}"
+    "registered": "模型路径已登记"
   },
   "source": {
     "huggingface": "Hugging Face",
@@ -324,7 +323,6 @@
   },
   "presence": {
     "canceled": "已取消",
-
     "deleting": "删除待确认",
     "pending": "等待处理",
     "downloading": "公网下载",
@@ -376,7 +374,8 @@
     "deleteOnNodeConfirm": "删除 {{node}} 上的模型文件？",
     "deleteOnNodeDescription": "使用这些文件的部署需要先停止。",
     "deleteCacheDescription": "只清掉这台节点上的缓存，存储里的文件不动。",
-    "nodeDeleted": "模型文件已删除"
+    "nodeDeleted": "模型文件已删除",
+    "filesKept": "已解除登记。GPUWorks 无法确认该目录只包含一个模型，已保留文件。"
   },
   "storageDelete": {
     "readOnly": "{{storage}} 是只读的：这里不会删除它上面的文件。",
@@ -430,5 +429,23 @@
       "stopped": "已停止",
       "deleting": "删除中"
     }
+  },
+  "batch": {
+    "aria": "批量删除",
+    "selectModel": "选择 {{name}}",
+    "selected": "已选 {{count}} 项",
+    "allFiltered": "已选全部 {{count}} 项筛选结果",
+    "selectAllFiltered": "选择全部 {{count}} 项筛选结果",
+    "overLimit": "筛选结果超过 {{limit}} 项，缩小筛选后可全选",
+    "clear": "清除选择",
+    "delete": "删除 {{count}} 个模型",
+    "confirmSelected": "删除所选的 {{count}} 个模型？",
+    "confirmFiltered": "删除当前筛选结果中的全部 {{count}} 个模型？",
+    "confirmBody": "节点副本记录一并清理；被部署引用的模型会保留，结果里列出原因。",
+    "confirmAction": "删除 {{count}} 个模型",
+    "summary": "已删除 {{deleted}} 个，已不存在 {{notFound}} 个，未删除 {{failed}} 个",
+    "resultTitle": "批量删除结果",
+    "failedList": "未删除的模型",
+    "deleteWithStopped": "连同已停止的部署删除这 {{count}} 个模型"
   }
 }

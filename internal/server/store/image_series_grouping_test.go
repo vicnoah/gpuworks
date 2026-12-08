@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestCommunitySeriesCandidatesSurviveTagUpsertWhenOmitted(t *testing.T) {
-	st, err := Open("file:image_series_common_preserve_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_series_common_preserve_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func TestCommunitySeriesCandidatesSurviveTagUpsertWhenOmitted(t *testing.T) {
 }
 
 func TestCommunityImagesAutoGroupByRepositoryAndFramework(t *testing.T) {
-	st, err := Open("file:image_series_grouping_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_series_grouping_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestCommunityImagesAutoGroupByRepositoryAndFramework(t *testing.T) {
 }
 
 func TestListEnabledImagesRequiresEnabledSeries(t *testing.T) {
-	st, err := Open("file:image_enabled_series_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_enabled_series_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

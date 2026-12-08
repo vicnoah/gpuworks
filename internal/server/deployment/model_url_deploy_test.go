@@ -5,12 +5,13 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A directory model is matched by its repository id alone, which is what makes
 // an inference-catalog preset apply to weights served from a private mirror.
 func TestTemplateMatchingFindsADirectoryModelByRepositoryID(t *testing.T) {
-	st, err := store.Open("file:api_template_match_url_model?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_template_match_url_model"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

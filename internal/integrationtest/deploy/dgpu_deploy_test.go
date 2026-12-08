@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,7 +96,9 @@ func TestDGPUQuotaDeploymentCarriesInjectionThroughTheRealAgentWire(t *testing.T
 		if mount.Target == "/gpuworks/libvgpu.so" && strings.HasSuffix(mount.Source, "/dgpu/libvgpu.so") {
 			libMount = true
 		}
-		if mount.Target == "/gpuworks/cache" && strings.HasSuffix(mount.Source, "/dgpu-cache") {
+		// The slice gets its own cache file, never the directory holding
+		// every slice's cache on the node.
+		if mount.Target == spec.Env["CUDA_DEVICE_MEMORY_SHARED_CACHE"] && mount.Source == filepath.Join(node.StateDir(), "dgpu-cache", path.Base(mount.Target)) {
 			cacheMount = true
 		}
 	}

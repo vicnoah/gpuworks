@@ -87,7 +87,8 @@ func (o Options) supportBundle(ctx context.Context, log *slog.Logger, args []str
 	if local {
 		return fmt.Errorf("--local applies to a control-plane cluster member; this data directory is a single server's")
 	}
-	db, err := resetPasswordDB(dataDir, dbPath)
+	replicated := o.servingBackend().Replicated()
+	db, err := resetPasswordDatabase(dataDir, dbPath, replicated)
 	if err != nil {
 		return err
 	}
@@ -106,6 +107,25 @@ func (o Options) supportBundle(ctx context.Context, log *slog.Logger, args []str
 	if err != nil {
 		return err
 	}
+	// The database is opened the way every maintenance command opens it, on
+	// the backend the build serves (docs/adr/0107).
+	in := app.OfflineDiagnosticsRequest{DataDir: dataDir, DBPath: db, LogFile: logFile, Request: req}
+	st, err := o.openMaintenanceStore(db, policy, false)
+	switch {
+	case err == nil:
+		defer st.Close()
+		in.Store = st
+	case !replicated:
+		return err
+	case len(req.DeploymentIDs) > 0 || len(req.InstanceUUIDs) > 0:
+		return fmt.Errorf("--deployments and --instances read the database, which could not be opened: %w", err)
+	default:
+		// A replicated database belongs to one process at a time: beside a
+		// running server, or when it cannot be opened at all, the files and
+		// logs are still what the operator needs (as on a cluster member).
+		in.RecordsUnread = err
+		fmt.Fprintf(os.Stderr, "support-bundle: the database %s could not be opened (%v); collecting the files and logs without its records\n", db, err)
+	}
 	// Stage beside the output, not in the data directory: the command is what
 	// is left when the server's disk is full, and --out can name another one.
 	outDir := "."
@@ -117,7 +137,8 @@ func (o Options) supportBundle(ctx context.Context, log *slog.Logger, args []str
 		return fmt.Errorf("stage the collection in %s: %w", outDir, err)
 	}
 	defer os.RemoveAll(work)
-	bundle, archive, err := app.CollectDiagnosticsOffline(ctx, app.OfflineDiagnosticsRequest{DataDir: dataDir, DBPath: db, LogFile: logFile, WorkDir: work, Request: req, Extensions: o.Extensions}, log, policy)
+	in.WorkDir = work
+	bundle, archive, err := app.CollectDiagnosticsOffline(ctx, in, log)
 	if err != nil {
 		return err
 	}

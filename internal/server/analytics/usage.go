@@ -193,7 +193,7 @@ func (s *Service) Usage(ctx context.Context, q Query, f UsageFilter) (dto.UsageA
 	for id := range users {
 		userList = append(userList, id)
 	}
-	userNames, err := s.Store.UserNames(userList)
+	userNames, err := s.Store.UserNamesAcrossTenants(userList)
 	if err != nil {
 		return out, err
 	}

@@ -125,6 +125,15 @@ func RedactArgv(argv []string) []string {
 			redactScriptNext = false
 			continue
 		}
+		// udocker states a variable as one --env=K=V argument; the key is
+		// what follows --env=, and a credential's value is redacted whole,
+		// spaces included.
+		if assignment, ok := strings.CutPrefix(token, "--env="); ok {
+			if key, _, ok := strings.Cut(assignment, "="); ok && sensitiveName(key) {
+				out[i] = "--env=" + key + "=" + redactedValue
+				continue
+			}
+		}
 		if key, _, ok := strings.Cut(token, "="); ok && sensitiveName(strings.TrimLeft(key, "-")) {
 			out[i] = key + "=" + redactedValue
 			continue

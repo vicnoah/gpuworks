@@ -36,6 +36,10 @@ type Pod struct {
 	Status     PodStatus  `json:"status,omitempty"`
 }
 
+// DefaultSchedulerName is the scheduler the API server names on a pod that
+// names none.
+const DefaultSchedulerName = "default-scheduler"
+
 // PodSpec is the part of a pod spec the agent sets.
 type PodSpec struct {
 	NodeName                      string            `json:"nodeName,omitempty"`

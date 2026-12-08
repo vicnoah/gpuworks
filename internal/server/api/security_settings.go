@@ -25,6 +25,7 @@ func (a *apiHandlers) patchSecuritySettings(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		PlaygroundPreviewNetwork *bool `json:"playground_preview_network"`
 		InferenceOpenAccess      *bool `json:"inference_open_access"`
+		ContainerHostAccess      *bool `json:"container_host_access"`
 	}
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -40,6 +41,9 @@ func (a *apiHandlers) patchSecuritySettings(w http.ResponseWriter, r *http.Reque
 	if req.InferenceOpenAccess != nil {
 		policy.InferenceOpenAccess = *req.InferenceOpenAccess
 	}
+	if req.ContainerHostAccess != nil {
+		policy.ContainerHostAccess = *req.ContainerHostAccess
+	}
 	if err := a.d.Store.SetSecurityPolicy(policy); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -53,6 +57,7 @@ func writeSecuritySettings(w http.ResponseWriter, policy store.SecurityPolicy) {
 	writeJSON(w, http.StatusOK, dto.SecuritySettings{
 		PlaygroundPreviewNetwork: policy.PlaygroundPreviewNetwork,
 		InferenceOpenAccess:      policy.InferenceOpenAccess,
+		ContainerHostAccess:      policy.ContainerHostAccess,
 	})
 }
 

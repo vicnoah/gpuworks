@@ -32,6 +32,9 @@ export type SendResult =
   | { status: "invalid"; error: string }
   | { status: "busy" };
 
+/** ParametersForModel turns a column's parameters for one model into the ones it starts from with another. */
+export type ParametersForModel = (current: ParameterState, from: string, to: string) => ParameterState;
+
 export interface ColumnDefaults {
   model: string;
   parameters: ParameterState;
@@ -160,15 +163,20 @@ export class ConversationStore {
     this.rememberCurrent();
   }
 
-  /** openModel shows the given model: in the current conversation when it is empty, otherwise in a new single conversation. */
-  openModel(model: string) {
+  /**
+   * openModel shows the given model: in the current conversation when it is
+   * empty, otherwise in a new single conversation. parameters, when given,
+   * turns the first column's parameters into the new model's (see setModel).
+   */
+  openModel(model: string, parameters?: ParametersForModel) {
     const from = this.current();
     if (!from || from.columns[0].model === model) return;
     if (isEmpty(from)) {
-      this.setModel(from.columns[0].id, model);
+      this.setModel(from.columns[0].id, model, parameters);
       return;
     }
-    const fresh = newConversation(from.userID, "single", [newColumn(model, from.columns[0].parameters)], this.opts.now());
+    const first = from.columns[0];
+    const fresh = newConversation(from.userID, "single", [newColumn(model, parameters ? parameters(first.parameters, first.model, model) : first.parameters)], this.opts.now());
     this.set({ conversations: [fresh, ...this.state.conversations], currentID: fresh.id });
     this.rememberCurrent();
   }
@@ -232,11 +240,15 @@ export class ConversationStore {
     this.update(from.id, (conversation) => ({ ...conversation, columns: conversation.columns.slice(0, -1) }), "throttled");
   }
 
-  /** setModel answers the column's next question with another model; the history stays. */
-  setModel(columnID: string, model: string) {
+  /**
+   * setModel answers the column's next question with another model; the
+   * history stays. parameters, when given, turns the column's parameters into
+   * the ones the new model starts from (its catalog request defaults).
+   */
+  setModel(columnID: string, model: string, parameters?: ParametersForModel) {
     this.updateColumn(columnID, (column, conversation) => {
       this.abortColumn(conversation.id, column);
-      return { ...column, model };
+      return { ...column, model, parameters: parameters ? parameters(column.parameters, column.model, model) : column.parameters };
     });
   }
 

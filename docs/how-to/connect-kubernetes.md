@@ -130,7 +130,7 @@ agent 已知工具包属于 GPU Operator 还是装在节点上时，节点详情
 | 节点上 | gpuworks 的做法 |
 |---|---|
 | 普通 device plugin（`nvidia.com/gpu` 一份一张卡） | 如上：占位 Pod 申请 1 张卡 |
-| HAMi（节点有 `hami.io/node-*-register` 注解） | 占位 Pod 经 HAMi 的调度器指定并申请一整张卡，要哪张借哪张 |
+| HAMi（节点有 `hami.io/node-<词>-register` 或 `hami.io/node-register-<词>` 注解；NVIDIA、海光、昇腾、昆仑芯 vXPU、AMD） | 占位 Pod 经 HAMi 的调度器指定并申请一整张卡，要哪张借哪张 |
 | ACK 共享 GPU（节点有 `aliyun.com/gpu-mem` 资源，或 `ack.node.gpu.schedule` 标签为 `share` / `cgpu` / `core_mem`） | 占位 Pod 申请一整张卡的显存，借到哪张读调度器写在 Pod 上的分配注解 |
 | MIG、time-slicing / MPS、没有 HAMi 登记的昇腾 vNPU 模板等其他切分 | 不借卡：节点的卡全部显示为外部占用，原因（MIG、time-slicing、vNPU 模板……）写在卡的占用信息里，不会在上面放实例；集群改回整卡分配后自动恢复 |
 
@@ -141,17 +141,34 @@ agent 改经宿主 root（`/proc/1/root`）预先在宿主机 `/dev/shm` 建好�
 挂进实例 Pod，账本路径本身不变。海光的 dGPU 切分目前只在 Docker 与 udocker 上验证，在 Kubernetes 节点上不可用，这张卡只做整卡部署。
 
 **HAMi**：占位 Pod 不绑定节点，而是写 `schedulerName: hami-scheduler`、`nodeSelector: kubernetes.io/hostname=<节点>`，
-申请 `nvidia.com/gpu: 1`、`nvidia.com/gpucores: 100`、`nvidia.com/gpumem-percentage: 100`（集群准入以 403 拒绝只写百分比的 Pod 时，改写 `nvidia.com/gpumem: <HAMi 登记的整卡显存 MiB>` 再建一次），并用注解
-`nvidia.com/use-gpuuuid` 指定卡的 UUID。HAMi 的 device plugin 只给经过 HAMi 调度器、带分配注解的 Pod 分配，所以借卡不能绕过调度器。
-卡归谁以 HAMi 写在占位 Pod 上的 `hami.io/vgpu-devices-allocated` 为准，并核对确实是指定的那张、算力 100%、显存等于 HAMi 登记的整卡显存，
-否则退回并报原因。其他 Pod 占着卡的一部分时，它们在 gpuworks 里显示为外部占用（Pod 名、显存、算力）；占位 Pod 因此一直 Pending 时，
-借卡失败，错误里写调度器给的原因（例如 `CardInsufficientMemory`）和占着这张卡的 Pod。
+申请一整张卡，并用注解指定 HAMi 登记的卡名。HAMi 的 device plugin 只给经过 HAMi 调度器、带分配注解的 Pod 分配，所以借卡不能绕过调度器。各厂商的写法：
+
+| 厂商（登记注解） | 占位 Pod 申请 | 指定卡的注解 |
+|---|---|---|
+| NVIDIA（`hami.io/node-nvidia-register`） | `nvidia.com/gpu: 1`、`nvidia.com/gpucores: 100`、`nvidia.com/gpumem-percentage: 100`（集群准入以 403 拒绝只写百分比的 Pod 时，改写 `nvidia.com/gpumem: <HAMi 登记的整卡显存 MiB>` 再建一次） | `nvidia.com/use-gpuuuid` |
+| 海光（`hami.io/node-dcu-register`；HAMi 2.11 起前缀可配，默认 `hcu`） | `hygon.com/<前缀>num: 1`、`hygon.com/<前缀>cores: 100` | `hygon.com/use-gpuuuid` |
+| 昇腾（`hami.io/node-register-<型号>`，如 `Ascend910B3`） | `huawei.com/<型号>: 1`，不写显存 | `hami.io/use-<型号>-uuid` |
+| 昆仑芯 vXPU（`hami.io/node-register-xpu`） | `kunlunxin.com/vxpu: 1`，不写显存 | `hami.io/use-xpu-uuid`、`baidu.com/use-gpuuuid` |
+| AMD（`hami.io/node-amd-register`，HAMi 2.10 起） | `amd.com/gpu: 1` | `amd.com/use-gpu-uuid` |
+
+卡归谁以 HAMi 写在占位 Pod 上的分配注解（`hami.io/<词>-devices-allocated`）为准，并核对确实是指定的那张、显存等于 HAMi 登记的整卡显存、
+算力是整卡（NVIDIA 与海光 100%，AMD 等于登记的 CU 个数），否则退回并报原因。其他 Pod 占着卡的一部分时，它们在 gpuworks 里显示为外部占用（Pod 名、显存、算力）；
+占位 Pod 因此一直 Pending 时，借卡失败，错误里写调度器给的原因（例如 `CardInsufficientMemory`）和占着这张卡的 Pod。
+
+HAMi 的卡名与 gpuworks 的卡 UUID 相同时（NVIDIA）直接对上；其他厂商按 HAMi 登记的序号（或卡名末尾的 `-<n>`）对到节点探测的卡号。
+按序号对上的卡，占位 Pod 运行后 agent 在占位容器里核对它拿到的设备节点确实属于这张卡；不是就删掉占位 Pod、借卡失败，原因写明容器里实际是哪张卡，
+避免 HAMi 账上记一张卡、实例却跑在另一张卡上。
+
+以下情形不借卡，节点的卡显示为外部占用并写明原因：昇腾 910C 超节点（HAMi 把 1 张的请求改成一对 die）、只开 ENPU 的昇腾节点、AMD 的硬分区
+（`spx`/`dpx`/`qpx`/`cpx`）、HAMi 登记的份数之和与节点资源数不一致（例如海光节点上已有 vHCU）、寒武纪等其他厂商的 HAMi 登记。
+HAMi 不写登记注解的组合（昆仑芯整卡 `kunlunxin.com/xpu`、HAMi 2.10 以前的 AMD）无法按卡指定：这类节点上的卡看起来空闲，但部署时借卡失败，
+错误里带着 HAMi 准入的回答 "pod has node assigned"。PPU 不在 HAMi 的支持范围内。
 
 节点注册注解支持 HAMi 官方 JSON 和冒号分隔的旧 7/9 字段格式。无法完整解析、身份重复或健康卡缺少容量的注解仍保留未知占用原因，不会按空闲处理。兼容格式不会使 MIG、MPS 或 remote 模式变成可借整卡，真实外部 Pod 占用仍由原调度与借卡校验保护。
 
 - HAMi 调度器的名字默认是 `hami-scheduler`。集群里改过名时，给 agent 的 DaemonSet 设环境变量：
   `kubectl -n gpuworks-system set env ds/gpuworks-agent GPUWORKS_KUBE_HAMI_SCHEDULER=<调度器名>`。名字不对时占位 Pod 不会被任何调度器处理，借卡超时，错误里会提示这个变量。
-- 昇腾的 HAMi 按 HAMi 文档的形态实现（申请 `huawei.com/<型号>: 1` 且不带显存，注解 `hami.io/use-<型号>-uuid`），目前只用测试夹具验证过，没有在真机上验证。
+- NVIDIA 的 HAMi 在 HAMi 2.11 真机上验证过；海光、昇腾、昆仑芯 vXPU 与 AMD 按 HAMi 与各厂商插件源码里的格式实现，目前只用测试夹具验证过，没有在真机上验证。
 - 在阿里云 ACK 上安装 HAMi 要多处理两件事：（1）chart 生成的 kube-scheduler 用默认的 leader 租约 `kube-system/kube-scheduler`，它被 ACK 托管的调度器占着，
   HAMi 的调度器永远当不上 leader，扩展一直报 `Scheduler extender has not become leader yet`，单副本时设 `scheduler.leaderElect=false`；
   （2）Kubernetes 1.36 的 kube-scheduler 要 list / watch `resource.k8s.io` 的 `resourceclaims`、`resourceslices`、`deviceclasses`，

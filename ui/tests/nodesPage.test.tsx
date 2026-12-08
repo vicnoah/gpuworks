@@ -910,3 +910,33 @@ const kubeNode: Node = {
     { key: "gpuworks.ai/node", value: "33333333-3333-3333-3333-333333333333", display: "k8s-gpu-01" },
   ],
 };
+
+// A refusal that comes after the SSH uninstall says the agent is gone; deleting the node with its
+// stopped deployments then retries with force, as the server's answer says, and reports the agent
+// as uninstalled rather than "may still be running" (GWKS-588).
+// It runs last: the toast it waits for would otherwise be on screen for a later test.
+test("a refusal after the agent was uninstalled says so and the retry only removes the record", async () => {
+  stubApi([onlineNode]);
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.includes("delete_stopped_deployments=true")) return Response.json({ status: "deleted", agent_uninstalled: false });
+    return new Response('{"code":"NODE_IN_USE","error":"deployments use this node; stop or delete them first, or delete the node together with its stopped deployments","params":{"agent_uninstalled":true,"count":1,"deletable_with_deployments":true,"deployments":[{"id":7,"instances":0,"name":"pinned","state":"stopped"}]}}', { status: 409, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  renderPage();
+  await waitFor(() => screen.getByText("gpu-a100-node-01"));
+  rowOf("gpu-a100-node-01").getByRole("button", { name: "More" }).click();
+  (await waitFor(() => screen.getByRole("menuitem", { name: /Delete/ }))).click();
+  within(await waitFor(() => deleteModal())).getByRole("button", { name: "Delete", exact: true }).click();
+
+  const dialog = within(await screen.findByRole("dialog", { name: "“gpu-a100-node-01” is used by deployments" }));
+  assert.ok(dialog.getByText("The agent is already uninstalled, so the node stays offline; deleting it again only removes its record."));
+  const previousMessages = new Set(screen.queryAllByText("Node deleted"));
+  dialog.getByRole("button", { name: "Delete the node and these 1 deployments" }).click();
+  await waitFor(() => assert.deepEqual(requests, [
+    `/api/v1/nodes/${onlineNode.uuid}`,
+    `/api/v1/nodes/${onlineNode.uuid}?force=true&delete_stopped_deployments=true`,
+  ]));
+  await waitFor(() => assert.ok(screen.queryAllByText("Node deleted").some((element) => !previousMessages.has(element)), "the success says the agent was uninstalled"));
+});

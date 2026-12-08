@@ -59,7 +59,11 @@ func TestReadinessRouteAnonymousReadSuccessAndFailures(t *testing.T) {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 			want, body := http.StatusServiceUnavailable, "{\"code\":\"SERVICE_UNAVAILABLE\",\"error\":\"business service is not ready\"}\n"
-			if mode == "healthy" {
+			// One setting that does not parse is that setting's fault
+			// (GWKS-706): it is reported by GET /settings and its readers,
+			// and must not take the member out of the entry. A broken
+			// settings table still does.
+			if mode == "healthy" || mode == "bad-settings-document" {
 				want, body = http.StatusOK, "{\"status\":\"ready\"}\n"
 			}
 			if rec.Code != want || rec.Body.String() != body || rec.Header().Get("Cache-Control") != "no-store" {

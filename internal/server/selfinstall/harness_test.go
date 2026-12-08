@@ -25,135 +25,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
-// fakeRunner records every command an install or upgrade runs and answers from
-// canned results. Commands are keyed by the string an operator would type
-// (including the "sudo" the runner would add), which is also what a test
-// asserts on.
-type fakeRunner struct {
-	mu     sync.Mutex
-	calls  []Command
-	output map[string]string
-	fail   map[string]error
-	// on runs for every command before its canned result, so a test can model a
-	// service whose state changes as commands arrive.
-	on func(cmd Command)
-}
-
-func newFakeRunner() *fakeRunner {
-	return &fakeRunner{output: map[string]string{}, fail: map[string]error{}}
-}
-
-func (r *fakeRunner) Run(_ context.Context, cmd Command) error {
-	// tee and rm act on the files they name, as the real commands do: the
-	// systemd unit's presence is what later reads of the installation see.
-	switch {
-	case cmd.Path == "tee" && len(cmd.Args) == 1 && cmd.Stdin != nil && r.failure(cmd) == nil:
-		content, _ := io.ReadAll(cmd.Stdin)
-		cmd.Stdin = bytes.NewReader(content)
-		if err := os.MkdirAll(filepath.Dir(cmd.Args[0]), 0o755); err == nil {
-			_ = os.WriteFile(cmd.Args[0], content, 0o644)
-		}
-	case cmd.Path == "rm" && len(cmd.Args) == 2 && cmd.Args[0] == "-f" && r.failure(cmd) == nil:
-		_ = os.Remove(cmd.Args[1])
-	}
-	r.mu.Lock()
-	r.calls = append(r.calls, cmd)
-	r.mu.Unlock()
-	if r.on != nil {
-		r.on(cmd)
-	}
-	return r.failure(cmd)
-}
-
-// failure looks up a canned failure. Keys match the whole command or a prefix
-// of it ending on a word boundary, so a test can fail "sudo useradd" without
-// spelling out the flags install happens to pass.
-func (r *fakeRunner) failure(cmd Command) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	text := cmd.String()
-	for key, err := range r.fail {
-		if text == key || strings.HasPrefix(text, key+" ") {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *fakeRunner) Output(ctx context.Context, cmd Command) (string, error) {
-	if err := r.Run(ctx, cmd); err != nil {
-		return "", err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.output[cmd.String()], nil
-}
-
-// ran reports whether a command matching prefix was executed. A prefix ending
-// in " " matches a whole word, so "sudo systemctl stop" does not match
-// "sudo systemctl stop-something".
-func (r *fakeRunner) ran(prefix string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, call := range r.calls {
-		if call.String() == prefix || strings.HasPrefix(call.String(), prefix+" ") {
-			return true
-		}
-	}
-	return false
-}
-
-// ranInOrder reports whether the given prefixes appear in this relative order.
-func (r *fakeRunner) ranInOrder(prefixes ...string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	next := 0
-	for _, call := range r.calls {
-		if next >= len(prefixes) {
-			break
-		}
-		text := call.String()
-		if text == prefixes[next] || strings.HasPrefix(text, prefixes[next]+" ") {
-			next++
-		}
-	}
-	return next == len(prefixes)
-}
-
-// writtenFile returns the content a command handed to `tee`, which is how a
-// file outside the install tree (the systemd unit) is written when the operator
-// is not root. The second result reports whether such a command ran.
-func (r *fakeRunner) writtenFile(target string) (string, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, call := range r.calls {
-		if call.Path != "tee" || len(call.Args) == 0 || call.Args[0] != target {
-			continue
-		}
-		reader, ok := call.Stdin.(*bytes.Reader)
-		if !ok {
-			return "", false
-		}
-		content := make([]byte, reader.Size())
-		if _, err := reader.ReadAt(content, 0); err != nil && err != io.EOF {
-			return "", false
-		}
-		return string(content), true
-	}
-	return "", false
-}
-
-// executed returns the commands that ran, for failure messages.
-func (r *fakeRunner) executed() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]string, 0, len(r.calls))
-	for _, call := range r.calls {
-		out = append(out, call.String())
-	}
-	return out
-}
-
 // site is an in-process release server: it publishes a release manifest and the
 // artifacts the manifest describes, which is exactly what the real download
 // site does.
@@ -165,8 +36,9 @@ type site struct {
 	Bodies map[string][]byte
 }
 
-// newSite publishes a release holding one artifact for the running platform.
-func newSite(t *testing.T, releaseID string, binary []byte) *site {
+// newSite publishes a release holding one artifact for the running platform,
+// served on ln.
+func newSite(t *testing.T, releaseID string, binary []byte, ln net.Listener) *site {
 	t.Helper()
 	goos, goarch := currentPlatform()
 	name := fmt.Sprintf("gpuworks-%s-%s-%s.tar.gz", releaseID, goos, goarch)
@@ -198,7 +70,10 @@ func newSite(t *testing.T, releaseID string, binary []byte) *site {
 		}
 		_, _ = w.Write(body)
 	})
-	s.Server = httptest.NewServer(mux)
+	s.Server = httptest.NewUnstartedServer(mux)
+	s.Server.Listener.Close()
+	s.Server.Listener = ln
+	s.Server.Start()
 	t.Cleanup(s.Close)
 	return s
 }
@@ -245,10 +120,16 @@ type harness struct {
 	binaries      map[string]bool
 	now           time.Time
 	stdin         string
+	// searchPaths are the systemd search paths uninstall reads, besides the
+	// unit's own directory.
+	searchPaths []string
 	// reserved are the addresses freeAddr handed out. They are closed again
 	// at once, so the kernel may give one to the next listener on port 0;
-	// useSite keeps the release site off them.
+	// fixtureListener keeps the release site and channel mirrors off them.
 	reserved map[string]bool
+	// listen opens a fixture server's listener; nil is a loopback port the
+	// kernel picks. A test sets it to offer a chosen address first.
+	listen func() (net.Listener, error)
 }
 
 func newHarness(t *testing.T, dir string) *harness {
@@ -268,7 +149,7 @@ func newHarness(t *testing.T, dir string) *harness {
 		systemd:   true,
 		nextPID:   4242,
 		users:     map[string]bool{},
-		binaries:  map[string]bool{"sudo": true, "systemctl": true, "useradd": true, "ps": true},
+		binaries:  map[string]bool{SudoProgram: true, "systemctl": true, "useradd": true, "ps": true},
 		now:       time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
 		freeBytes: 10 << 30,
 	}
@@ -316,7 +197,10 @@ func newHarness(t *testing.T, dir string) *harness {
 		Err:        &h.errOut,
 		IsTerminal: func() bool { return h.terminal },
 	}
-	h.installer = New(h.layout, h.deps, h.io)
+	// Uninstall looks for drop-ins in a directory of the test's, never in
+	// the host's /etc, /run and /usr/lib.
+	h.searchPaths = []string{mustEvalSymlinks(t, t.TempDir())}
+	h.installer = New(h.layout, h.deps, h.io).WithSystemdSearchPaths(h.searchPaths...)
 	return h
 }
 
@@ -335,23 +219,11 @@ func (r *scriptedInput) Read(p []byte) (int, error) {
 }
 
 // useSite publishes a release and points the installer's HTTP client at it.
-// The site never takes an address freeAddr reserved: upgrade binds the
-// installation's address after stopping its service, and finds it held when
-// the site happens to listen there.
 func (h *harness) useSite(releaseID string, binary []byte) *site {
 	h.t.Helper()
-	for attempt := 0; ; attempt++ {
-		h.site = newSite(h.t, releaseID, binary)
-		if !h.reserved[h.site.Listener.Addr().String()] {
-			break
-		}
-		h.site.Close()
-		if attempt == 10 {
-			h.t.Fatalf("the release site keeps landing on a reserved address")
-		}
-	}
+	h.site = newSite(h.t, releaseID, binary, h.fixtureListener())
 	h.deps.Client = h.site.Client()
-	h.installer = New(h.layout, h.deps, h.io)
+	h.installer = New(h.layout, h.deps, h.io).WithSystemdSearchPaths(h.searchPaths...)
 	return h.site
 }
 
@@ -373,6 +245,32 @@ func (h *harness) quiet() InstallRequest {
 		Addr:           h.freeAddr(),
 		AddrSet:        true,
 		TrustedProxies: DefaultTrustedProxies,
+	}
+}
+
+// fixtureListener is a listener for a fixture server (the release site, a
+// channel mirror) on an address freeAddr never reserved: upgrade binds the
+// installation's address after stopping its service, and finds it held when
+// a fixture server happens to listen there. Reserve the installation's
+// addresses before starting the fixture servers.
+func (h *harness) fixtureListener() net.Listener {
+	h.t.Helper()
+	listen := h.listen
+	if listen == nil {
+		listen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+	}
+	for attempt := 0; ; attempt++ {
+		ln, err := listen()
+		if err != nil {
+			h.t.Fatalf("listen for a fixture server: %v", err)
+		}
+		if !h.reserved[ln.Addr().String()] {
+			return ln
+		}
+		ln.Close()
+		if attempt == 10 {
+			h.t.Fatalf("fixture servers keep landing on a reserved address")
+		}
 	}
 }
 

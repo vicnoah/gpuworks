@@ -37,3 +37,19 @@ func TestRequestedFeaturesWireDistinguishesLegacyUnknownAndKnown(t *testing.T) {
 		}
 	}
 }
+
+// CPU weight offload travels under its feature identifier, which is the name
+// the agent's vendor check and the console's copy both look up.
+func TestRequestedFeaturesCarryCPUWeightOffload(t *testing.T) {
+	var f RequestedFeatures
+	if err := json.Unmarshal([]byte(`{"command_known":true,"cpu_weight_offload":true}`), &f); err != nil {
+		t.Fatal(err)
+	}
+	if names := f.Names(); len(names) != 1 || names[0] != "cpu_weight_offload" {
+		t.Fatalf("names = %v", names)
+	}
+	encoded, err := json.Marshal(RequestedFeatures{CommandKnown: true})
+	if err != nil || string(encoded) != `{"command_known":true}` {
+		t.Fatalf("an unrequested offload is on the wire: %s %v", encoded, err)
+	}
+}

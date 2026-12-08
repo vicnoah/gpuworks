@@ -9,8 +9,9 @@ import { Tooltip } from "./ui/tooltip";
 import { HelpTip } from "../ui-kit/HelpTip";
 
 // The server's health check of a deployment (dto/deployment_health.go): a
-// minimal request through the gateway every minute. These pieces show it the
-// same way on the deployment list, its detail and the service monitor.
+// minimal request through the gateway every minute, and again soon after a
+// replica comes back. These pieces show it the same way on the deployment
+// list, its detail and the service monitor.
 
 const BADGE: Record<HealthStatus, keyof typeof detailBadgeTone> = {
   ok: "success",

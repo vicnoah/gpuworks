@@ -70,6 +70,22 @@ test("a node cordoned because its runtime cannot use the cards says why on hover
   assert.ok(!tip.textContent?.includes("gpu_plugin_missing"), "the raw code is not shown");
 });
 
+// A node whose runtime never came up (the agent reports no runtime and why)
+// is cordoned for that, and the tag says so in words, naming no plugin.
+test("a node cordoned because its runtime never came up says why on hover", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  for (const code of ["runtime_unreachable", "runtime_setup_failed"]) {
+    const blocked = { ...(node as object), scheduling: "cordoned", scheduling_by: "platform", cordon_reason: "runtime_gpu_blocked", runtime_driver: "kube", runtime_gpu_blocked: code } as never;
+    render(<I18nextProvider i18n={i18n}><NodeSchedulingTag node={blocked} /></I18nextProvider>);
+    await user.hover(screen.getByText(sched.state.cordoned));
+    const tip = await screen.findByRole("tooltip");
+    assert.ok(sched.blocked.reason[code], `copy for ${code}`);
+    assert.ok(tip.textContent?.includes(sched.blocked.reason[code].replaceAll("{{runtime}}", "kube")), tip.textContent ?? "");
+    assert.ok(!tip.textContent?.includes(code), "the raw code is not shown");
+    cleanup();
+  }
+});
+
 test("a cordon the operator chose has no tooltip, and a cause the client does not know shows as its code", async () => {
   const user = userEvent.setup({ document: dom.window.document });
   render(<I18nextProvider i18n={i18n}><NodeSchedulingTag node={{ ...(node as object), scheduling: "cordoned" } as never} /></I18nextProvider>);

@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A benchmark carries the dataset an import answered (BenchmarkWizard sends
@@ -19,7 +20,7 @@ import (
 // answers: the import reads up to 5 MiB of JSONL, and a create over the
 // general 1 MiB body limit is not refused as too large (GWKS-596 review B3).
 func TestBenchmarkCreateTakesTheDatasetAnImportAnswers(t *testing.T) {
-	st, err := store.Open("file:benchmark_body_limit?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_body_limit"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestBenchmarkCreateTakesTheDatasetAnImportAnswers(t *testing.T) {
 
 // Just over the general 1 MiB limit, the create body is read.
 func TestBenchmarkCreateReadsABodyJustOverTheGeneralLimit(t *testing.T) {
-	st, err := store.Open("file:benchmark_body_just_over?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_body_just_over"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestBenchmarkCreateReadsABodyJustOverTheGeneralLimit(t *testing.T) {
 // answer a create takes, or is refused at the import with its figures -
 // never imported and then refused at the create.
 func TestABenchmarkDatasetThatImportsAlsoCreates(t *testing.T) {
-	st, err := store.Open("file:benchmark_import_creates?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_import_creates"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

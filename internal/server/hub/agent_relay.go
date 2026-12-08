@@ -74,15 +74,29 @@ func NewAgentRelay(log *slog.Logger, attach RelayAttach, target RelayTarget) *Ag
 
 type relayedSessionKey struct{}
 
-// WithRelayedSessionID marks a request as a relay's control-plane end. Only
-// the member route may set it: a client cannot choose its session identity.
+// relayedSession is the mark the member route puts on an agent connection
+// that reached this member over it: for a relay's control-plane end, the
+// session identity the relay gave the agent (empty for a single-lane
+// connection); for a data lane another member forwards byte for byte, empty.
+type relayedSession struct{ id string }
+
+// WithRelayedSessionID marks an agent connection as having arrived over the
+// member route: a relay's control-plane end, with the identity the relay gave
+// the agent (empty for a single-lane agent), or a data lane another member
+// forwards (empty). Only the member route may set it: a client cannot choose
+// its session identity. The leader checks such a control connection itself,
+// and pings such a data lane while it retires (relay_liveness.go); a
+// connection that reached it directly, over the agent's own network, is left
+// to the yamux keepalive.
 func WithRelayedSessionID(ctx context.Context, sessionID string) context.Context {
-	return context.WithValue(ctx, relayedSessionKey{}, sessionID)
+	return context.WithValue(ctx, relayedSessionKey{}, relayedSession{id: sessionID})
 }
 
-func relayedSessionID(ctx context.Context) string {
-	id, _ := ctx.Value(relayedSessionKey{}).(string)
-	return id
+// RelayedSession reports the identity the member route marked an agent
+// connection with, and whether it marked it at all (WithRelayedSessionID).
+func RelayedSession(ctx context.Context) (string, bool) {
+	mark, ok := ctx.Value(relayedSessionKey{}).(relayedSession)
+	return mark.id, ok
 }
 
 // Count reports the agent connections the relay holds.
@@ -119,7 +133,7 @@ func (r *AgentRelay) ServeWS(w http.ResponseWriter, req *http.Request, remote st
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		messages.WriteHTTPError(w, http.StatusServiceUnavailable, errSessionsStopped)
+		refuseSessionsStopped(w)
 		return
 	}
 	r.work.Add(1)
@@ -388,6 +402,11 @@ func (a *relayedAgent) serveEnd(ctx context.Context, end *relayEnd) {
 				if a.relay.log != nil {
 					a.relay.log.Info("agent connection moves to the member that serves now", "remote", a.remote, "from", end.target, "to", serving)
 				}
+				// The end in this process learns why it closes: its session
+				// ends as leader_changed, keeping the node (session_path.go).
+				if mover, ok := end.conn.(relayMover); ok {
+					mover.MoveAway()
+				}
 				return
 			}
 		}
@@ -530,4 +549,21 @@ func relaySplice(from *yamux.Stream, open func(context.Context) (*yamux.Stream, 
 	close(finished)
 	_ = from.Close()
 	_ = to.Close()
+}
+
+// DropAll ends every connection the relay holds now and returns how many.
+// Unlike Close it keeps accepting, and it does not wait: each connection
+// leaves Count once its own serving goroutine has unwound. The agents dial
+// again, and the relay serves the connections they open as before.
+func (r *AgentRelay) DropAll() int {
+	r.mu.Lock()
+	conns := make([]*relayedAgent, 0, len(r.conns))
+	for c := range r.conns {
+		conns = append(conns, c)
+	}
+	r.mu.Unlock()
+	for _, c := range conns {
+		c.close()
+	}
+	return len(conns)
 }

@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type fakeHub struct {
@@ -581,7 +582,7 @@ func waitForRecoveryTest(t *testing.T, timeout time.Duration, condition func() b
 
 func newRecoveryHarness(t *testing.T) (*Recoverer, *store.Store, *fakeHub, *fakeProvisioner) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

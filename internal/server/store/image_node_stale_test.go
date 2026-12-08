@@ -5,12 +5,13 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The watchdog may only ever fail a transfer that is still in progress: a row
 // that already finished, however old, must keep its result.
 func TestFailImageNodeIfUnchangedLeavesFinishedRowsAlone(t *testing.T) {
-	st, err := Open("file:image_node_stale_guard?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_node_stale_guard"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,7 +45,7 @@ func newTokenizerFixture(t *testing.T, dsn string) *tokenizerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := admission.store.CreateDeployment(&store.Deployment{Name: "tokenizer", ServedName: "tokenizer-served", State: "active", ModelID: model.ID})
+	deployment, err := createDeployment(admission.store, &store.Deployment{Name: "tokenizer", ServedName: "tokenizer-served", State: "active", ModelID: model.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,12 +283,12 @@ func TestBenchmarkTokenizerAutoIgnoresAnIncompleteCopy(t *testing.T) {
 
 func TestBenchmarkTokenizerAutoFetchesFromTheTargetMachineForAServerOrigin(t *testing.T) {
 	f := newTokenizerFixture(t, "benchmark_tokenizer_auto_fetch")
-	f.admission.handlers.d.BenchmarkArtifactDir = t.TempDir()
+	f.admission.handlers.d.Benchmarks.ArtifactDir = t.TempDir()
 	dir := t.TempDir()
 	remote := f.placeTokenizer(t, dir)
 
 	got := f.resolve(t, f.autoRequest("server"))
-	if got == remote || !strings.HasPrefix(got, f.admission.handlers.d.BenchmarkArtifactDir+string(os.PathSeparator)) {
+	if got == remote || !strings.HasPrefix(got, f.admission.handlers.d.Benchmarks.ArtifactDir+string(os.PathSeparator)) {
 		t.Fatalf("ref = %q, want a copy under the artifact directory", got)
 	}
 	raw, err := os.ReadFile(got)
@@ -337,13 +337,13 @@ func TestBenchmarkTokenizerAutoFallsBackWhenTheFetchCannotRun(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTokenizerFixture(t, "benchmark_tokenizer_auto_fallback_"+strings.ReplaceAll(tc.name, " ", "_"))
-			f.admission.handlers.d.BenchmarkArtifactDir = t.TempDir()
+			f.admission.handlers.d.Benchmarks.ArtifactDir = t.TempDir()
 			tc.apply(t, f, t.TempDir())
 
 			if got, want := f.resolve(t, f.autoRequest("server")), f.repositoryRef(t); got != want {
 				t.Fatalf("ref = %q, want the repository %q", got, want)
 			}
-			entries, err := os.ReadDir(f.admission.handlers.d.BenchmarkArtifactDir)
+			entries, err := os.ReadDir(f.admission.handlers.d.Benchmarks.ArtifactDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,7 +466,7 @@ func TestResolveBenchmarkTokenizerSourceRules(t *testing.T) {
 // names a repository keeps it.
 func TestCreateBenchmarkTokenizerSourceContract(t *testing.T) {
 	f := newTokenizerFixture(t, "benchmark_tokenizer_create_contract")
-	deployment, err := f.admission.store.CreateDeployment(&store.Deployment{Name: "contract", ServedName: "contract-served", State: "active", ModelID: f.model.ID})
+	deployment, err := createDeployment(f.admission.store, &store.Deployment{Name: "contract", ServedName: "contract-served", State: "active", ModelID: f.model.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +556,7 @@ func TestCreateBenchmarkAgenticRequiresAResolvableTokenizer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := f.admission.store.CreateDeployment(&store.Deployment{Name: "agentic", ServedName: "agentic-served", State: "active", ModelID: local.ID, TokenizeDisabled: true})
+	deployment, err := createDeployment(f.admission.store, &store.Deployment{Name: "agentic", ServedName: "agentic-served", State: "active", ModelID: local.ID, TokenizeDisabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestCreateBenchmarkAgenticUsesTheEngineWhenNothingElseResolves(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := f.admission.store.CreateDeployment(&store.Deployment{Name: "agentic", ServedName: "agentic-served", State: "active", ModelID: local.ID})
+	deployment, err := createDeployment(f.admission.store, &store.Deployment{Name: "agentic", ServedName: "agentic-served", State: "active", ModelID: local.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

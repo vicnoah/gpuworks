@@ -33,7 +33,7 @@ const activityReplayGroup = 50
 // LastEventID is the id of the newest event, 0 when there is none.
 func (s *Store) LastEventID() (uint, error) {
 	var id uint
-	err := s.reader().Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
+	err := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
 	return id, err
 }
 
@@ -231,7 +231,7 @@ func (s *Store) replayResidency(r ActivityReplay, ids []uint, replayed map[strin
 // now.
 func (s *Store) replayLiveRows(r ActivityReplay, replayed map[string]bool, now time.Time) error {
 	var rows []Instance
-	if err := s.reader().Select("uuid", "deployment_id", "state", "phase", "sleep_level").Find(&rows).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select("uuid", "deployment_id", "state", "phase", "sleep_level").Find(&rows).Error; err != nil {
 		return err
 	}
 	var out []ObservedEvent
@@ -271,6 +271,7 @@ func sortObserved(evs []ObservedEvent) {
 // activityReplayQuery reads a page of one kind's scheduling events from id
 // after on: a range of the (kind, id) index.
 func activityReplayQuery(db *gorm.DB, kind string, codes []string, after, through uint) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&InstanceEvent{}).Where("kind = ? AND id >= ? AND id <= ? AND code IN ?", kind, after, through, codes).
 		Order("id").Limit(activityReplayPage)
 }

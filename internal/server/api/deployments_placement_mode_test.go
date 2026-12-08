@@ -172,7 +172,7 @@ func TestPlacementModeSwitchesAMultiNodeDeployment(t *testing.T) {
 func TestPlacementModeRefusals(t *testing.T) {
 	r := newAutoRig(t, 2)
 	multi := r.mustCreate(t, r.multiBody("multi", ""))
-	single, err := r.st.CreateDeployment(&store.Deployment{Name: "single", ServedName: "single", ModelID: r.modelID, State: store.DeployActive, Replicas: 1})
+	single, err := createDeployment(r.st, &store.Deployment{Name: "single", ServedName: "single", ModelID: r.modelID, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

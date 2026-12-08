@@ -16,6 +16,10 @@ type hamiRegistered struct {
 	Type    string `json:"type"`
 	Health  bool   `json:"health"`
 	Mode    string `json:"mode,omitempty"`
+	// Index is the card's number as the device plugin counts it: the
+	// eighth field of a nine-field record, or JSON's index, which HAMi
+	// leaves out when it is 0. nil when the record has none.
+	Index *int `json:"index,omitempty"`
 }
 
 // HAMi publishes both JSON (MarshalNodeDevices) and colon-delimited records
@@ -83,6 +87,7 @@ func parseHAMiLegacyRegistration(s string) ([]hamiRegistered, error) {
 				return nil, fmt.Errorf("record %d has invalid device index %q", i+1, fields[7])
 			}
 			e.Mode = fields[8]
+			e.Index = &index
 		}
 		entries = append(entries, e)
 	}

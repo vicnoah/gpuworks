@@ -46,7 +46,8 @@ func (h *Hub) SetLogIngestWait(wait func(ctx context.Context, nodeUUID string, l
 // acceptDataStreams serves the streams the agent opens on a data lane until
 // the lane closes. The only agent-opened kind is StreamTelemetry; the server
 // advertises it with CapTelemetryStream, so an agent never opens one on a
-// server that would leave it unread.
+// server that would leave it unread. A stream opened on a retired lane is
+// reset (lane_retire.go).
 //
 // Streams of one batch type are read one after another in the order they
 // were accepted: the agent opens a new one only after the last one failed,
@@ -58,8 +59,20 @@ func (s *Session) acceptDataStreams(data *yamux.Session) {
 		if err != nil {
 			return
 		}
+		if s.laneRetired(data) {
+			// A retired lane takes no new stream (ADR 0096); its agent
+			// opens the stream again on the lane that replaces it.
+			_ = stream.Reset()
+			continue
+		}
 		hdr, ok := s.telemetryHeader(stream)
 		if !ok {
+			_ = stream.Reset()
+			continue
+		}
+		// Recorded so a retirement resets it; refused if the lane retired
+		// while the header was read.
+		if !s.noteLaneStream(data, stream) {
 			_ = stream.Reset()
 			continue
 		}
@@ -72,6 +85,7 @@ func (s *Session) acceptDataStreams(data *yamux.Session) {
 		s.telMu.Unlock()
 		s.hub.trackSessionWork(func() {
 			defer close(done)
+			defer s.dropLaneStream(data, stream)
 			defer stream.Close()
 			if prev != nil {
 				<-prev

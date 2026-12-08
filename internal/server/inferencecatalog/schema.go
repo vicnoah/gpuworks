@@ -252,11 +252,21 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 				"maximum":     store.DeploymentStartTimeoutSecHi,
 				"description": "Seconds an instance of this spec may take to become healthy, for a recipe with a long first start. It replaces the cluster default; a deployment's own start_timeout_sec overrides it.",
 			},
+			"cpu_limit_millis": map[string]any{
+				"type":        "integer",
+				"minimum":     deploy.ResourceNoLimit,
+				"description": "The container's CPU limit in millicores (a CFS quota, not pinning). 0 or absent uses the site default per card, -1 is no limit. A deployment's own limit overrides it.",
+			},
+			"memory_limit_bytes": map[string]any{
+				"type":        "integer",
+				"minimum":     deploy.ResourceNoLimit,
+				"description": "The container's hard memory limit in bytes, with no swap beyond it. 0 or absent uses the site default per card, -1 is no limit. It must hold the CPU KV tier and CPU offload the engine writes in full. A deployment's own limit overrides it.",
+			},
 			"memlock_unlimited": map[string]any{
 				"type":        "boolean",
 				"description": "Start the container with unlimited locked memory (--ulimit memlock=-1:-1), for an engine that pins large host memory (for example with cudaHostRegister). A memlock ulimit in the deployment's docker_args overrides it.",
 			},
-			"docker_args": stringArraySchema("Extra docker run options the engine needs (for example --cap-add=SYS_PTRACE), applied before the deployment's own docker_args and the platform's. Validated the same way as the deployment's own container_overrides.docker_args: platform-managed options (--name, --network, --gpus, --shm-size, -e, -v, --mount, --entrypoint, ...) are refused, and --ipc=host together with shm_bytes is refused. Options that hand the container the host (--privileged, --pid) are allowed; the deploy preview warns about them."),
+			"docker_args": stringArraySchema("Extra docker run options the engine needs (for example --cap-add=SYS_PTRACE), applied before the deployment's own docker_args and the platform's. Validated the same way as the deployment's own container_overrides.docker_args: platform-managed options (--name, --network, --gpus, --shm-size, -e, -v, --mount, --entrypoint, ...) are refused, so are CPU and memory limits (--cpus, --cpu-quota, --cpu-period, -m/--memory, --memory-swap, --memory-reservation: use cpu_limit_millis and memory_limit_bytes), and --ipc=host together with shm_bytes is refused. Options that hand the container the host (--privileged, --pid) are allowed; the deploy preview warns about them."),
 			"dirs": map[string]any{
 				"type":        "array",
 				"maxItems":    deploy.MaxManagedDirs,

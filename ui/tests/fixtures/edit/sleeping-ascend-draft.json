@@ -1,0 +1,48 @@
+{
+  "deployment": {
+    "model_id": 1,
+    "placement_mode": "manual",
+    "placement_strategy": "spread",
+    "target_vendor": "ascend",
+    "node_uuid": "npu-node",
+    "name": "npu-sleep",
+    "served_name": "npu-sleep",
+    "engine": "vllm",
+    "image": "quay.io/ascend/vllm-ascend:v0.30.0rc2-a3",
+    "quick_params": {
+      "dtype": "auto",
+      "enable_cache_report": true,
+      "enable_request_metrics": true,
+      "gpu_memory_utilization": 0.9,
+      "kv_cache_dtype": "auto",
+      "max_model_len": -1,
+      "performance_mode": "balanced"
+    },
+    "extra_args": "",
+    "sleepable": true,
+    "replicas": 1,
+    "routing_policy": "least_request",
+    "placement": null,
+    "vram_limit_gib": 0,
+    "health_check": false,
+    "health_check_threshold_sec": 60,
+    "tokenize_enabled": true,
+    "priority_scheduling": false,
+    "nnodes": 1
+  },
+  "revision": "f02f7018ee1a76d4",
+  "locked": [
+    "model_id",
+    "template_id",
+    "template_spec_source",
+    "template_spec_name",
+    "scenario",
+    "engine",
+    "target_vendor",
+    "name",
+    "served_name",
+    "model_source",
+    "nnodes"
+  ]
+}
+

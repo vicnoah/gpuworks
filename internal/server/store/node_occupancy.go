@@ -17,7 +17,7 @@ func (s *Store) AwakeGPUHolders() (map[uint]map[int]bool, error) {
 	// "gp_uindexes", and a hand-written name is how a query drifts from the
 	// entity.
 	var rows []Instance
-	err := s.reader().Select("NodeID", "GPUIndexes").
+	err := acrossTenants(s.reader()).db.Select("NodeID", "GPUIndexes").
 		Where("state NOT IN ? AND sleep_level = 0", []string{proto.InstStopped, proto.InstFailed}).
 		Find(&rows).Error
 	if err != nil {
@@ -45,7 +45,7 @@ func (s *Store) AwakeGPUHolders() (map[uint]map[int]bool, error) {
 // placement keeps its whole claim for a request's wake (planning.HeldGPUs).
 func (s *Store) SleepingGPUHolders() ([]Instance, error) {
 	var rows []Instance
-	err := s.reader().Select("NodeID", "DeploymentID", "GPUIndexes", "SleepHeld").
+	err := acrossTenants(s.reader()).db.Select("NodeID", "DeploymentID", "GPUIndexes", "SleepHeld").
 		Where("state NOT IN ? AND sleep_level > 0", []string{proto.InstStopped, proto.InstFailed}).
 		Find(&rows).Error
 	return rows, err

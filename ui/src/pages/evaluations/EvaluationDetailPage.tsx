@@ -67,11 +67,14 @@ function EvaluationDetail({ id }: { id: number }) {
 	const coalescer = useMemo(() => createRefreshCoalescer(async () => { if (!exportingRef.current) await Promise.all([refreshRef.current.run(), refreshRef.current.curve()]); }, 1000), [id]);
 	useEffect(() => () => coalescer.dispose(), [coalescer]);
 	useEventPayload("benchmark", (event) => { if (event.key === String(id) || event.reason === "resync") coalescer.trigger(); });
+	// An open run (queued, admitted or running) is also refreshed on a timer in
+	// case an event is missed.
+	const open = !!run && !run.ended;
 	useEffect(() => {
-		if (!active) return;
+		if (!open) return;
 		const fallback = setInterval(() => coalescer.trigger(), 10000);
 		return () => clearInterval(fallback);
-	}, [active, coalescer]);
+	}, [open, coalescer]);
 
 	const best = (run?.points?.length ? bestPoint(run) : undefined) as BenchmarkPoint | undefined;
 	const selected = run?.points?.find((point) => point.seq === selectedSeq) || best;
@@ -122,7 +125,7 @@ function EvaluationDetail({ id }: { id: number }) {
 
 	return <div>
 		<div ref={reportRef} className={capturing ? "benchmark-report-export" : undefined} style={capturing ? { width: captureWidth } : undefined}>
-		<PageHeader title={run.name || `Run #${run.id}`} description={`${localizedText(meta.modes.find((item) => item.value === run.mode)?.label, language) || run.mode} · ${run.model}`} parents={[<Link key="list" to="/evaluations">{t("list.breadcrumb.evaluations")}</Link>]} extra={<Space data-report-exclude><Button icon={<ArrowLeftOutlined />} onClick={() => navigate("/evaluations")}>{t("common.back")}</Button><BenchmarkReportMenu runID={run.id} onExportVisual={exportVisual} visualDisabled={runQuery.loading || curve.loading || timeline.loading} /><Button icon={<CopyOutlined />} onClick={() => setWizardPreset({ sourceRun: run })}>{t("detail.rerun")}</Button>{active && <Popconfirm title={t("detail.cancelTitle")} description={t("detail.cancelDescription")} onConfirm={async () => { try { await api.cancelBenchmark(run.id); await runQuery.refetch(); message.success(t("detail.canceled")); } catch (error) { message.error((error as Error).message); } }}><Button danger icon={<StopOutlined />}>{t("detail.cancel")}</Button></Popconfirm>}</Space>} />
+		<PageHeader title={run.name || `Run #${run.id}`} description={`${localizedText(meta.modes.find((item) => item.value === run.mode)?.label, language) || run.mode} · ${run.model}`} parents={[<Link key="list" to="/evaluations">{t("list.breadcrumb.evaluations")}</Link>]} extra={<Space data-report-exclude><Button icon={<ArrowLeftOutlined />} onClick={() => navigate("/evaluations")}>{t("common.back")}</Button><BenchmarkReportMenu runID={run.id} onExportVisual={exportVisual} visualDisabled={runQuery.loading || curve.loading || timeline.loading} /><Button icon={<CopyOutlined />} onClick={() => setWizardPreset({ sourceRun: run })}>{t("detail.rerun")}</Button>{run.can_cancel && <Popconfirm title={t("detail.cancelTitle")} description={t("detail.cancelDescription")} onConfirm={async () => { try { await api.cancelBenchmark(run.id); await runQuery.refetch(); message.success(t("detail.canceled")); } catch (error) { message.error((error as Error).message); } }}><Button danger icon={<StopOutlined />}>{t("detail.cancel")}</Button></Popconfirm>}</Space>} />
 			<Space direction="vertical" size={16} style={{ display: "flex" }}>
 				<VerdictCard run={run} meta={meta} onRerun={(maxConcurrency) => setWizardPreset({ sourceRun: run, maxConcurrency })} />
 				{warnings.length > 0 && <Alert type="warning" showIcon message={warnings.length === 1 ? warnings[0] : <ul className="m-0 list-disc pl-4">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>} />}
@@ -158,7 +161,7 @@ function EvaluationDetail({ id }: { id: number }) {
 			</Row>
 			<div data-report-points><PointResultsTable run={run} selectedSeq={selected?.seq} onSelect={(point) => setSelectedSeq(point.seq)} /></div>
 			<BenchmarkEvidencePanel run={run} point={selected} expanded={capturing} />
-			{selected && (selected.state === "running" ? <Card title={t("timeline.title")}><Alert type="info" showIcon message={t("timeline.running")} /></Card> : <BenchmarkRequestTimeline key={`${id}:${selected.seq}`} data={timeline.data} loading={timeline.loading} error={timeline.error} onRetry={timeline.refetch} />)}
+			{selected && (selected.state === "running" ? <Card title={t("timeline.title")}><Alert type="info" showIcon message={t("timeline.running")} /></Card> : <BenchmarkRequestTimeline key={`${id}:${selected.seq}`} data={timeline.data} loading={timeline.loading} error={timeline.error} onRetry={timeline.refetch} attempted={selected.long_tail?.evidence?.version === 1 ? selected.long_tail.evidence.all.attempted : undefined} partsMissing={run.warnings?.includes("BENCHMARK_DETAIL_PARTS_MISSING")} />)}
 			<AdvancedResult run={run} point={selected} expanded={capturing} />
 				<BenchmarkSnapshotPanel run={run} expanded={capturing} />
 		</Space>

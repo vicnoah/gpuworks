@@ -14,6 +14,7 @@ interface Stream {
   content: string;
   reasoning: string;
   priorityClass?: string;
+  truncated?: boolean;
 }
 
 /** StreamHost is the store side of the replies being generated. */
@@ -84,6 +85,7 @@ export class Streams {
         onPriorityClass: (name) => { stream.priorityClass = name; },
       }, stream.controller.signal);
       if (result.usage) recordUsage(stream.tracker, result.usage);
+      stream.truncated = result.truncated;
       this.finish(stream, undefined);
     } catch (error) {
       this.finish(stream, (error as Error).name === "AbortError" ? ABORTED_ERROR : (error as Error).message);
@@ -101,6 +103,7 @@ export class Streams {
       streaming: false,
       owner: undefined,
       ...(stream.priorityClass ? { priorityClass: stream.priorityClass } : {}),
+      ...(stream.truncated ? { truncated: true } : {}),
       ...(error ? { error, metrics: { ...metrics, durationMS: now - stream.tracker.startedAt } } : { usage: stream.tracker.usage, metrics }),
     }), "now");
     this.tick();

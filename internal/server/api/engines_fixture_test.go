@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 )
 
 // enginesFixturePath is the parameter dictionary the deploy form renders in its
@@ -74,11 +73,9 @@ var enginesFixtureServerOnlyKeys = map[string]bool{
 var enginesFixtureDictionaries = []string{"vllm", "sglang"}
 
 func TestEnginesResponseMatchesUIFixture(t *testing.T) {
-	// default_image is deployment configuration rather than dictionary, and
-	// another case in this package sets it globally with no way to restore it,
-	// so it is pinned to the same value here and the fixture holds regardless
-	// of the order the cases run in.
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	// default_image is deployment configuration rather than dictionary; it is
+	// pinned for this case so the fixture holds whatever ran before.
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	signer, err := auth.NewTokenSigner("engines-fixture-secret", time.Hour)
 	if err != nil {
 		t.Fatal(err)

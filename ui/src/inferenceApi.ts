@@ -67,14 +67,24 @@ export interface InferenceAPIOperation {
   max_reference_images?: number;
 }
 
+export interface MediaFormat {
+  mime: string;
+  extensions?: string[];
+}
+
 export interface InputField {
   name: string;
   kind: "text" | "number" | "select" | "json" | "audio" | "image" | "file";
   encoding?: "data_url" | "multipart";
   required?: boolean;
+  multiple?: boolean;
+  max_items?: number;
+  max_bytes?: number;
+  formats?: MediaFormat[];
   label?: import("./i18n/localizedText").LocalizedText;
   options?: string[];
   default?: unknown;
+  defaults_by_count?: string[][];
 }
 
 export interface InferenceAPIContract {

@@ -20,9 +20,9 @@ import (
 // the writer before it reads the member's admission, under the same
 // heartbeats, and none may fail.
 func TestNativeSchedulingWriteSurvivesHeartbeatsOnTheOtherPool(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	leader := f.stores[0]
 	node := store.Node{UUID: "scheduling-guard-node", Name: "n"}
 	if err := leader.DB().Create(&node).Error; err != nil {

@@ -176,9 +176,16 @@ func (s *Store) NodesForStorage(storage *Storage) ([]Node, error) {
 // StorageAppliesTo reports whether a storage with these targets applies to
 // the node, for a caller that already read both.
 func StorageAppliesTo(storage *Storage, targets []StorageNode, node *Node) bool {
-	labels, _ := NodeLabels(node.Labels)
-	_, ok := effectiveStorage(*storage, targets, node.ID, labels)
+	_, ok := StorageOnNode(storage, targets, node)
 	return ok
+}
+
+// StorageOnNode is the storage as it applies to the node, with the node's
+// overrides, and whether it applies; for a caller that already read the
+// storage and its targets.
+func StorageOnNode(storage *Storage, targets []StorageNode, node *Node) (EffectiveStorage, bool) {
+	labels, _ := NodeLabels(node.Labels)
+	return effectiveStorage(*storage, targets, node.ID, labels)
 }
 
 // CountModelsInStorage is how many models have a complete copy in the

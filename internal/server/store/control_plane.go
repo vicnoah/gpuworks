@@ -20,34 +20,27 @@ type ControlPlaneIdentity struct {
 // would each make one, and the heartbeat directory would split between them.
 var controlPlaneMu sync.Mutex
 
-// ControlPlaneIdentity returns the identity, creating it on first use.
-func (s *Store) ControlPlaneIdentity() ControlPlaneIdentity {
-	controlPlaneMu.Lock()
-	defer controlPlaneMu.Unlock()
-	var identity ControlPlaneIdentity
-	if raw := s.GetSetting(SettingControlPlane); raw != "" && json.Unmarshal([]byte(raw), &identity) == nil && identity.ID != "" {
-		return identity
-	}
-	identity.ID = auth.NewUUID()
-	identity.Name = "gpuworks-" + identity.ID[:8]
-	if b, err := json.Marshal(identity); err == nil {
-		_ = s.SetSetting(SettingControlPlane, string(b))
-	}
-	return identity
-}
-
-// EnsureControlPlaneIdentity returns an identity only after it is persisted.
+// EnsureControlPlaneIdentity returns the identity, creating it on first use,
+// and only after it is persisted. A read that fails is returned and nothing is
+// written: on a cluster the read runs with every business generation and every
+// desired-state build, often around an election, and an identity created then
+// would replace the installation's and split its heartbeat directory on every
+// shared storage.
 func (s *Store) EnsureControlPlaneIdentity() (ControlPlaneIdentity, error) {
 	controlPlaneMu.Lock()
 	defer controlPlaneMu.Unlock()
-	var identity ControlPlaneIdentity
+	return s.ensureControlPlaneIdentityLocked()
+}
+
+func (s *Store) ensureControlPlaneIdentityLocked() (ControlPlaneIdentity, error) {
 	raw, err := s.LookupSetting(SettingControlPlane)
 	if err != nil {
-		return identity, fmt.Errorf("read control plane identity: %w", err)
+		return ControlPlaneIdentity{}, fmt.Errorf("read control plane identity: %w", err)
 	}
-	if raw != "" && json.Unmarshal([]byte(raw), &identity) == nil && identity.ID != "" {
+	if identity, err := decodeControlPlaneIdentity(raw); err == nil {
 		return identity, nil
 	}
+	var identity ControlPlaneIdentity
 	identity.ID = auth.NewUUID()
 	identity.Name = "gpuworks-" + identity.ID[:8]
 	b, err := json.Marshal(identity)
@@ -60,11 +53,27 @@ func (s *Store) EnsureControlPlaneIdentity() (ControlPlaneIdentity, error) {
 	return identity, nil
 }
 
+// decodeControlPlaneIdentity reads a control_plane value: an object with an
+// id. What it refuses is replaced by a new identity on first use.
+func decodeControlPlaneIdentity(raw string) (ControlPlaneIdentity, error) {
+	var identity ControlPlaneIdentity
+	if err := json.Unmarshal([]byte(raw), &identity); err != nil {
+		return ControlPlaneIdentity{}, errors.New("control_plane must be a JSON object with this installation's id and name")
+	}
+	if identity.ID == "" {
+		return ControlPlaneIdentity{}, errors.New("control_plane must have an id")
+	}
+	return identity, nil
+}
+
 // SetControlPlaneName renames this installation as other control planes see it.
 func (s *Store) SetControlPlaneName(name string) (ControlPlaneIdentity, error) {
-	identity := s.ControlPlaneIdentity()
 	controlPlaneMu.Lock()
 	defer controlPlaneMu.Unlock()
+	identity, err := s.ensureControlPlaneIdentityLocked()
+	if err != nil {
+		return identity, err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 64 {
 		return identity, errors.New("control plane name must be 1-64 characters")

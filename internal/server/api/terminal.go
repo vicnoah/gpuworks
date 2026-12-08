@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
@@ -42,6 +43,45 @@ type termServerMsg struct {
 	Code    *int32 `json:"code,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Cause, on an exit the shell did not report, says why the session
+	// ended, as a code the console localizes.
+	Cause *dto.ProductMessage `json:"cause,omitempty"`
+}
+
+// terminalAgentDisconnected is the cause of a session whose stream from the
+// node's agent ended without the shell's exit: the path between this member
+// and the node's agent was cut.
+func terminalAgentDisconnected() *dto.ProductMessage {
+	return &dto.ProductMessage{Code: ErrorTerminalAgentDisconnected,
+		Message: "the connection to the node was interrupted, so the terminal session ended; reconnecting opens a new shell"}
+}
+
+// terminalAccessEnded is the cause of a session the server ended because its
+// caller may no longer open the terminal: told so, a revocation does not read
+// as a lost connection that Reconnect would mend.
+func terminalAccessEnded() *dto.ProductMessage {
+	return &dto.ProductMessage{Code: ErrorTerminalAccessEnded,
+		Message: "your sign-in or permission no longer allows this terminal, so the session ended; sign in again or ask an administrator for terminal access"}
+}
+
+// terminalAccessUnchecked is the cause of a session ended because the store
+// could not re-check its caller: not a refusal, so Reconnect is the fix once
+// the service answers again.
+func terminalAccessUnchecked() *dto.ProductMessage {
+	return &dto.ProductMessage{Code: ErrorTerminalAccessUnchecked,
+		Message: "the server could not confirm your access to this terminal, so the session ended; reconnect once the service answers again"}
+}
+
+// endForAccess tells the browser why a re-check ended the session. It writes
+// on the connection itself with a bounded wait, like the idle timeout: the
+// shared writer may be held by an agent pump stuck on a slow browser, and the
+// session must end at once whatever the browser does.
+func endForAccess(ctx context.Context, c *websocket.Conn, access streamAccess) {
+	cause := terminalAccessEnded()
+	if access == streamUnchecked {
+		cause = terminalAccessUnchecked()
+	}
+	writeTermServerMsg(ctx, c, termServerMsg{Type: "exit", Code: intPtr32(-1), Cause: cause})
 }
 
 const (
@@ -71,7 +111,7 @@ var (
 func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 	id, authErr := a.authenticateIdentity(r)
 	if authErr != nil {
-		// The route also carries managementAdmin; this is belt and braces for a
+		// The route also checks nodes.terminal; this is belt and braces for a
 		// feature that hands out a root shell.
 		a.writeManagementAuthError(w, authErr)
 		return
@@ -183,15 +223,17 @@ func (a *apiHandlers) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 		defer sub.Close()
 		changes = sub.C()
 	}
-	reason := bridgeTerminal(r.Context(), c, stream, sess, func() bool { return a.managementStreamAllowed(r, true) }, changes)
+	reason := bridgeTerminal(r.Context(), c, stream, sess, func() streamAccess { return a.managementStreamAccess(r, auth.ActionNodesTerminal) }, changes)
 	_ = stream.Close()
 	_ = sess.Close(reason)
 	_ = c.Close(websocket.StatusNormalClosure, "session ended")
 }
 
-// termWriter serializes WebSocket writes. The output pump, the idle notice and
-// the error path all write from different goroutines, and coder/websocket allows
-// only one writer at a time.
+// termWriter keeps the bridge's own writes in order. coder/websocket already
+// takes a lock per message (one message is never split by another), and that
+// lock gives up with its context; this one does not, so a write that must not
+// wait behind a pump blocked on a slow browser goes on the connection itself
+// (writeTermServerMsg, with its bound).
 type termWriter struct {
 	mu sync.Mutex
 	c  *websocket.Conn
@@ -205,7 +247,7 @@ func (tw *termWriter) write(ctx context.Context, typ websocket.MessageType, b []
 
 // bridgeTerminal pumps bytes both ways until one side ends, and reports the
 // close reason for the audit record.
-func bridgeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn, sess *webterm.Session, authorized func() bool, changes <-chan bus.Event) string {
+func bridgeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn, sess *webterm.Session, checkAccess func() streamAccess, changes <-chan bus.Event) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -230,11 +272,13 @@ func bridgeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn, ses
 	for {
 		select {
 		case <-changes:
-			if !authorized() {
+			if access := checkAccess(); access != streamAllowed {
+				endForAccess(ctx, c, access)
 				return webterm.ReasonClientClosed
 			}
 		case <-ticker.C:
-			if !authorized() {
+			if access := checkAccess(); access != streamAllowed {
+				endForAccess(ctx, c, access)
 				return webterm.ReasonClientClosed
 			}
 		case reason := <-agentDone:
@@ -246,6 +290,12 @@ func bridgeTerminal(ctx context.Context, c *websocket.Conn, stream net.Conn, ses
 			case <-clientDone:
 				return webterm.ReasonClientClosed
 			default:
+			}
+			if reason == webterm.ReasonNodeGone {
+				// Said here, before the bridge returns and its context ends:
+				// the pump itself must not write after an idle timeout, a
+				// revocation or a browser close has ended the session.
+				writeTermMsg(ctx, tw, termServerMsg{Type: "exit", Code: intPtr32(-1), Cause: terminalAgentDisconnected()})
 			}
 			return reason
 		case <-clientDone:
@@ -270,9 +320,12 @@ func pumpAgentToClient(ctx context.Context, tw *termWriter, stream net.Conn, ses
 	for {
 		f, err := fr.Next()
 		if err != nil {
-			// EOF here means the agent closed the stream, which for a pty means
-			// the shell is gone.
-			return webterm.ReasonShellExited
+			// The agent ends every session it runs with an exit frame (the
+			// shell's, or a setup failure's); a stream that ends without one
+			// was cut under the shell: the agent's connection to this member
+			// ended (bridgeTerminal tells the browser), or this side closed
+			// it (the bridge already returned and nothing more is said).
+			return webterm.ReasonNodeGone
 		}
 		switch f.Type {
 		case proto.TermData:

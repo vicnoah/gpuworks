@@ -18,9 +18,9 @@ import (
 )
 
 func TestNativeCandidateSourceGrantFaultsStayClosed(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	db := f.stores[0].DB().WithContext(ctx)
 	var admission store.ClusterAdmission
 	if err := db.Where("key_fingerprint = ?", f.keys[1]).First(&admission).Error; err != nil {
@@ -78,9 +78,9 @@ func TestNativeCandidateSourceGrantFaultsStayClosed(t *testing.T) {
 // source checks, while authenticated batch requests are in flight. The second
 // local checks and the source/final grants must close the proof.
 func TestNativeCandidateProofRejectsChangesDuringRemoteReads(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	db := f.stores[0].DB().WithContext(ctx)
 	var admission store.ClusterAdmission
 	if err := db.Where("key_fingerprint = ?", f.keys[1]).First(&admission).Error; err != nil {
@@ -161,9 +161,9 @@ func (f *candidateGrantFixture) expected() store.ClusterIdentity {
 }
 
 func TestNativeCandidateProofRequiresCurrentQuorum(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	for _, db := range f.databases[1:] {
 		if err := db.Close(); err != nil {
 			t.Fatal(err)
@@ -181,9 +181,9 @@ func TestNativeCandidateProofRequiresCurrentQuorum(t *testing.T) {
 }
 
 func TestNativeCandidateProofRejectsLiveSourceIDRemoval(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	sourceID := f.databases[1].ID
 	var once sync.Once
 	result := make(chan error, 1)

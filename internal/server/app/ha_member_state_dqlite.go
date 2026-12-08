@@ -35,6 +35,12 @@ type memberState struct {
 	// without completing, so that the state is reported once and not on
 	// every pass.
 	materialPending materialPendingNotice
+	// materialReferencesPending says since when full passes have found
+	// database references this member has not received (ADR 0095).
+	materialReferencesPending materialReferencePendingNotice
+	// unmanagedTokenizerRuns says since when full passes have found
+	// server-origin benchmark runs whose tokenizer no member keeps.
+	unmanagedTokenizerRuns materialReferencePendingNotice
 
 	// entryCheck observes whether this process may hold the cluster entry.
 	// Nil leaves a business-ready member in the candidate set.
@@ -47,6 +53,11 @@ type memberState struct {
 
 	closedBusinessMu sync.Mutex
 	closedBusiness   revocableBusiness
+	// proofGrace keeps the installed generation through a proof that ran
+	// out with no verdict, refusing business and holding its controller
+	// stopped meanwhile (closed_business_grace.go). Each generation's
+	// runtime borrows it.
+	proofGrace proofGrace
 
 	// disaster is set when startup finds a restored data directory that
 	// still requires the old member to be isolated.

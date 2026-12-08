@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type pdFixture struct {
@@ -28,7 +29,7 @@ type pdFixture struct {
 
 func newPDFixture(t *testing.T, name string, placement func(n1, n2 string) string) *pdFixture {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestPDReconcileCreatesEveryRoleInstance(t *testing.T) {
 
 func TestPDReconcileRebuildsOnlyTheFailedInstance(t *testing.T) {
 	f := newPDFixture(t, "pd_reconcile_rebuild", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(0, 3)
+	f.ctrl.Retries().Set(0, 3)
 	insts := f.reconcile(t)
 	var prefill, decode store.Instance
 	for _, inst := range insts {
@@ -237,7 +238,7 @@ func TestPDReconcileDrainsInstancesWithoutUnit(t *testing.T) {
 		_ = f.st.SetInstanceState(inst.UUID, proto.InstRunning, "")
 	}
 	probe := fakeDrainProbe{extra: 1}
-	f.ctrl.SetDrainProbe(probe)
+	f.ctrl.SetInstanceViews(probe, nil)
 	oneEach := fmt.Sprintf(`{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"units":[{"node_uuid":%q,"gpus":[0]}]},"decode":{"units":[{"node_uuid":%q}]}}}}`, f.nodes["n1"].UUID, f.nodes["n2"].UUID)
 	if err := f.st.DB().Model(&store.Deployment{}).Where("id = ?", f.dep.ID).Update("placement", oneEach).Error; err != nil {
 		t.Fatal(err)
@@ -273,7 +274,7 @@ func TestPDReconcileDrainsInstancesWithoutUnit(t *testing.T) {
 
 func TestPDDrainGivesUpAfterTheBound(t *testing.T) {
 	c := New(nil, nil, nil)
-	c.SetDrainProbe(fakeDrainProbe{"busy": 5})
+	c.SetInstanceViews(fakeDrainProbe{"busy": 5}, nil)
 	excess := []store.Instance{{UUID: "busy"}}
 	if got := c.drainedUnits(1, excess); len(got) != 0 {
 		t.Fatal("removed on first sight")
@@ -291,7 +292,7 @@ func TestPDDrainGivesUpAfterTheBound(t *testing.T) {
 // and go with the deployment.
 func TestDrainClocksFollowTheDrainingInstances(t *testing.T) {
 	c := New(nil, nil, nil)
-	c.SetDrainProbe(fakeDrainProbe{"a": 1, "b": 1})
+	c.SetInstanceViews(fakeDrainProbe{"a": 1, "b": 1}, nil)
 	c.drainedUnits(1, []store.Instance{{UUID: "a"}, {UUID: "b"}})
 	c.drainedUnits(2, []store.Instance{{UUID: "c"}})
 	// b left draining some other way (the deployment restarted it at once).
@@ -311,7 +312,7 @@ func TestDrainClocksFollowTheDrainingInstances(t *testing.T) {
 // handoff check's to say.
 func TestPDRebuildFollowsTheCurrentNetwork(t *testing.T) {
 	f := newPDFixture(t, "pd_reconcile_drift", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(0, 3)
+	f.ctrl.Retries().Set(0, 3)
 	insts := f.reconcile(t)
 	var failed string
 	for _, inst := range insts {
@@ -370,7 +371,7 @@ func TestMatchUnitsForPDRoles(t *testing.T) {
 }
 
 func TestPickPortsAllocatesDisjointBlocks(t *testing.T) {
-	st, err := store.Open("file:pd_pick_ports?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "pd_pick_ports"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +380,7 @@ func TestPickPortsAllocatesDisjointBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateInstance(&store.Instance{UUID: "held", NodeID: node.ID, State: proto.InstRunning, Ports: "[40001,40003]"}); err != nil {
+	if _, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "held", NodeID: node.ID, State: proto.InstRunning, Ports: "[40001,40003]"}); err != nil {
 		t.Fatal(err)
 	}
 	c := New(st, nil, nil)
@@ -419,7 +420,7 @@ func TestPDUnreadablePlacementHoldsTheDeployment(t *testing.T) {
 // out the backoff and starts once the clock has passed it.
 func TestPDRetryBackoffFollowsTheControllerClock(t *testing.T) {
 	f := newPDFixture(t, "pd_retry_clock", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(time.Hour, 3)
+	f.ctrl.Retries().Set(time.Hour, 3)
 	insts := f.reconcile(t)
 	var decode store.Instance
 	for _, inst := range insts {
@@ -466,7 +467,7 @@ func TestPDRetryBackoffFollowsTheControllerClock(t *testing.T) {
 // many passes find it exhausted.
 func TestUnitRetryExhaustionIsRecordedOnce(t *testing.T) {
 	f := newPDFixture(t, "unit_exhausted", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(0, 1)
+	f.ctrl.Retries().Set(0, 1)
 	var decode store.Instance
 	for _, inst := range f.reconcile(t) {
 		if inst.Role == pdmode.RoleDecode {
@@ -501,7 +502,7 @@ func TestUnitRetryExhaustionIsRecordedOnce(t *testing.T) {
 // starts with its whole budget when it is added again.
 func TestAttemptsOfARemovedUnitAreRetired(t *testing.T) {
 	f := newPDFixture(t, "unit_removed", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(0, 1)
+	f.ctrl.Retries().Set(0, 1)
 	var pinned store.Instance
 	for _, inst := range f.reconcile(t) {
 		if inst.Role == pdmode.RolePrefill && inst.GPUIndexes == "[0]" {
@@ -531,7 +532,7 @@ func TestAttemptsOfARemovedUnitAreRetired(t *testing.T) {
 // check's to say.
 func TestPDRebuildIsNotHeldByADifferentImage(t *testing.T) {
 	f := newPDFixture(t, "pd_image_differs", twoPrefillOneDecode)
-	f.ctrl.SetRetryPolicy(0, 3)
+	f.ctrl.Retries().Set(0, 3)
 	insts := f.reconcile(t)
 	var decode store.Instance
 	for _, inst := range insts {

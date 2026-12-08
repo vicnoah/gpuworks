@@ -35,6 +35,11 @@ import {
   type ModelCore,
 } from "../api";
 import { isModelFileReady } from "../storageTypes";
+import { HelpTip } from "../ui-kit/HelpTip";
+import { Notice } from "../ui-kit/Notice";
+import { message as feedback } from "../ui-kit/feedback";
+import { Checkbox } from "../components/ui/checkbox";
+import { directoryRejected, forceableRefusal, localRegistrationErrorText, modelDirFindingsText } from "./models/localRegistrationError";
 import AIAssistant from "../components/AIAssistant";
 import MarkdownContent from "../components/MarkdownContent";
 import { formatBytes } from "../format";
@@ -323,10 +328,14 @@ export function RegisterPathModal({ model, onClose, onDone }: { model: Model | n
   const [entries, setEntries] = useState<FSEntry[]>([]);
   const [listing, setListing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [force, setForce] = useState(false);
+  // Why the directory was refused; forcing is offered only when the server
+  // says it would register the directory.
+  const [problem, setProblem] = useState<{ text: string; rejected: boolean; forceable: boolean } | null>(null);
   const [storageId, setStorageId] = useState<number>();
   const localStorages = useLocalStorageChoice(!!model);
   useEffect(() => { setStorageId(localStorages.defaultId); }, [localStorages.defaultId]);
-  const reset = () => { setNodeUuid(undefined); setPath(""); setEntries([]); setStorageId(localStorages.defaultId); };
+  const reset = () => { setForce(false); setProblem(null); setNodeUuid(undefined); setPath(""); setEntries([]); setStorageId(localStorages.defaultId); };
   const list = async () => {
     if (!nodeUuid || !path) return;
     setListing(true);
@@ -338,21 +347,26 @@ export function RegisterPathModal({ model, onClose, onDone }: { model: Model | n
     if (!model || !nodeUuid || !path) return;
     setSubmitting(true);
     try {
-      await (localStorages.choose && storageId ? api.registerModelPath(model.id, nodeUuid, path, storageId) : api.registerModelPath(model.id, nodeUuid, path));
+      const result = force ? await api.registerModelPath(model.id, nodeUuid, path, localStorages.choose ? storageId : undefined, true) : await (localStorages.choose && storageId ? api.registerModelPath(model.id, nodeUuid, path, storageId) : api.registerModelPath(model.id, nodeUuid, path));
+      if (result?.registration_findings?.length) feedback.warning(<span style={{ whiteSpace: "pre-wrap" }}>{`${t("register.inspectionWarning")}\n${modelDirFindingsText(t, result.registration_findings)}`}</span>, 10);
       message.success(t("path.registered"));
       reset();
       onDone();
     } catch (e) {
-      message.error(t("path.registerFailed", { detail: (e as Error).message }));
+      const forceable = forceableRefusal(e);
+      setProblem({ text: localRegistrationErrorText(t, e), rejected: directoryRejected(e), forceable });
+      if (!forceable) setForce(false);
     } finally {
       setSubmitting(false);
     }
   };
-  return <Modal title={t("path.title", { name: model?.name || model?.source_id || "" })} open={!!model} onCancel={() => { reset(); onClose(); }} onOk={submit} confirmLoading={submitting} okText={t("path.register")} cancelText={t("action.cancel")} okButtonProps={{ disabled: !nodeUuid || !path }} destroyOnHidden width={680}>
+  return <Modal title={t("path.title", { name: model?.name || model?.source_id || "" })} open={!!model} onCancel={() => { reset(); onClose(); }} onOk={submit} confirmLoading={submitting} okText={t(force ? "register.forceConfirm" : "path.register")} cancelText={t("action.cancel")} okButtonProps={{ disabled: !nodeUuid || !path }} destroyOnHidden width={680}>
     <Space direction="vertical" size={12} style={{ width: "100%" }}>
       {localStorages.choose && <Select aria-label={t("register.storage")} style={{ width: "100%" }} value={storageId} onChange={setStorageId} options={localStorages.options.map((s) => ({ value: s.id, label: s.name }))} />}
-      <NodePicker style={{ width: "100%" }} aria-label={t("detail.node")} placeholder={t("register.selectOnlineNode")} value={nodeUuid} onChange={(v) => { setNodeUuid(Array.isArray(v) ? v[0] : v); setEntries([]); }} filter={{ state: ["online"] }} optionLabel={(n) => `${nodeDisplayName(n)} · ${t("download.gpuCount", { count: n.gpu_count })}`} notFoundContent={t("download.noOnlineNodes")} />
-      <Space.Compact style={{ width: "100%" }}><Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/models/Qwen/Qwen3-8B" /><Button loading={listing} onClick={list} disabled={!nodeUuid || !path}>{t("path.listDirectory")}</Button></Space.Compact>
+      <NodePicker style={{ width: "100%" }} aria-label={t("detail.node")} placeholder={t("register.selectOnlineNode")} value={nodeUuid} onChange={(v) => { setForce(false); setProblem(null); setNodeUuid(Array.isArray(v) ? v[0] : v); setEntries([]); }} filter={{ state: ["online"] }} optionLabel={(n) => `${nodeDisplayName(n)} · ${t("download.gpuCount", { count: n.gpu_count })}`} notFoundContent={t("download.noOnlineNodes")} />
+      <Space.Compact style={{ width: "100%" }}><Input value={path} onChange={(e) => { setForce(false); setProblem(null); setPath(e.target.value); }} placeholder="/models/Qwen/Qwen3-8B" /><Button loading={listing} onClick={list} disabled={!nodeUuid || !path}>{t("path.listDirectory")}</Button></Space.Compact>
+      {problem && <Notice tone={problem.rejected ? "warning" : "danger"} title={t(problem.rejected ? "register.inspectionWarning" : "register.failedTitle")}><div style={{ whiteSpace: "pre-wrap" }}>{problem.text}</div></Notice>}
+      {problem?.forceable && <div className="flex items-center gap-1"><label className="flex items-center gap-2"><Checkbox checked={force} onCheckedChange={setForce} />{t("register.forceDirectory")}</label><HelpTip content={t("register.forceHelp")} /></div>}
       {entries.length > 0 && <Table<FSEntry> rowKey="name" size="small" pagination={false} dataSource={entries} columns={[{ title: t("column.name"), dataIndex: "name", render: (name: string, entry: FSEntry) => (entry.is_dir ? `${name}/` : name) }, { title: t("path.type"), dataIndex: "is_dir", width: 90, render: (isDir: boolean) => t(isDir ? "path.directory" : "path.file") }, { title: t("detail.size"), dataIndex: "size", width: 120, render: (size: number, entry: FSEntry) => (entry.is_dir ? "—" : formatBytes(size)) }]} />}
     </Space>
   </Modal>;

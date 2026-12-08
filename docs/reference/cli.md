@@ -39,10 +39,9 @@ gpuworks restarted (systemd)
 | | [`migrate`](#gpuworks-migrate) | 对指定 SQLite 执行迁移和内置目录 seed 后退出 | 运维/开发，离线检查或预迁移数据库 |
 | | [`reset-password`](#gpuworks-reset-password) | 重置管理员账户密码 | 运维，忘记密码时 |
 | | [`plugin`](#gpuworks-plugin) | 校验、安装、列出、启停、卸载插件包，查看推送状态，导入信任与包索引，降级前检查兼容性，离线校正插件时钟与释放限制表 | 运维，server 停止时也能用；启停、卸载、时钟校正与清除表要求 server 已停止 |
-| | [`host-identity`](#gpuworks-host-identity) | 以 root 读出只有 root 能读的主机身份并写进 `/run/gpuworks/host-identity.json` | systemd 在每次启动 server 之前执行，不手工运行 |
 | | `version` | 打印版本 | 任何人 |
 | | `edition` | 打印构建版本类别（社区版为 `community`）；`version` 的输出不含它 | 任何人；排查时确认装的是哪种构建 |
-| | `console-upgrade-protocol` | 打印本版本支持的控制台升级协议号（当前 `1`）；控制台升级之前的版本没有这个子命令 | 控制台升级前，服务端对待装的新二进制调用 |
+| | `console-upgrade-protocol` | 打印本版本支持的控制台升级协议号（当前 `2`：第一次启动时会补全单成员副本库的快照）；控制台升级之前的版本没有这个子命令 | 控制台升级前，服务端对待装的新二进制调用 |
 | `gpuworks-agent` | [`configure`](#gpuworks-agent-configure) | 把启动配置写进 `<state>/gpuworks-agent.conf` | 安装脚本调用；手工接入的节点 |
 | | [`run`](#gpuworks-agent-run) | 连接 server 并提供节点能力 | 由安装脚本/单元拉起，通常不手工运行 |
 | | [`smoke`](#gpuworks-agent-smoke) | 只做一次连接握手校验后退出 | agent 自升级前的校验；排查连通性 |
@@ -71,6 +70,7 @@ gpuworks restarted (systemd)
 | `--data DIR` | `./data` | 数据目录 |
 | `--db PATH` | `<data>/gpuworks.db` | SQLite 路径 |
 | `--trusted-proxies CIDRS` | 空 | 允许提供 `X-Forwarded-For` 的代理 IP/CIDR，逗号分隔 |
+| `--proxy-protocol-from CIDRS` | 空 | 四层入口的源地址 IP/CIDR，逗号分隔；来自这些地址的连接必须以 PROXY protocol 头开始（[配置参考](configuration.md#server-配置文件-serveryaml)） |
 | `--metrics-retention DURATION` | `72h` | 原始指标和日志行的保留窗口 |
 | `--log-file PATH` | `<data>/logs/gpuworks-server.log` | 日志文件；空串等同未给，仍写默认路径 |
 | `--log-max-size SIZE` | `10MB` | 日志轮转阈值（KB/MB/GB，1024 进制） |
@@ -130,8 +130,8 @@ gpuworks restarted (systemd)
 行为要点：
 
 - 预检：需要 root 或可用的 `sudo`（否则降级为 nohup 并告警）；目标端口被别的进程占用则失败（被当前安装占用除外）；安装目录所在文件系统至少要有 2 GiB 空闲；systemd 模式下，安装目录、数据目录和日志目录之上已存在的每一级目录都必须允许 `--service-user` 进入（`x` 位，按属主/属组/其他判定；带 ACL 的目录不拒绝），否则失败，例如装在 `/root`（`0700`）下。这三项可用 `--skip-check` 降为告警；拒绝对 `/`、`/var`、主目录等宽泛目录递归改权限、以及会放宽敏感文件 ACL 的检查不能跳过。
-- 提权：install/upgrade/reset-password 以操作员身份运行，特权步骤（建目录、建账户、写单元、`systemctl`）各自以 `sudo` 命令执行；`sudo` 首次问一次密码并缓存，无终端又没有缓存的 `sudo` 会直接失败而不是挂起。
-- systemd 模式：创建 `--service-user` 系统账户（已存在则复用），并把操作员加入该组（当前终端需 `newgrp` 或重新登录）；此后 upgrade 备份和替换二进制不再需要 `sudo`，但 `systemctl` 和收尾的 `chown`/`chmod` 仍需要；reset-password 不需要。
+- 提权：install/upgrade 与 SQLite 主库上的 reset-password 以操作员身份运行，特权步骤（建目录、建账户、写单元、`systemctl`）各自以 `sudo` 命令执行；`sudo` 首次问一次密码并缓存，无终端又没有缓存的 `sudo` 会直接失败而不是挂起。主库是副本库时，reset-password 要以 `sudo` 或服务账户执行，见[副本库上的维护命令](#副本库上的维护命令)。
+- systemd 模式：创建 `--service-user` 系统账户（已存在则复用），并把操作员加入该组（当前终端需 `newgrp` 或重新登录）；此后 upgrade 备份和替换二进制不再需要 `sudo`，但 `systemctl` 和收尾的 `chown`/`chmod` 仍需要。reset-password 在 SQLite 主库上不需要 `sudo`；主库是副本库（带集群运行时的构建）时需要 `sudo` 或以服务账户执行，见[副本库上的维护命令](#副本库上的维护命令)。
 - nohup 模式（`--no-systemd`、没有运行中的 systemd、没有 root/`sudo`，或 macOS 上未给 `--autostart`）：忽略 `--service-user`（只在显式给出时告警），以调用用户在后台运行 `serve --supervise --config <dir>/server.yaml`，server 退出后由它重新拉起（因此支持控制台升级）；重启机器或容器后不会自动恢复，用 `<dir>/gpuworks restart` 拉起、`<dir>/gpuworks stop` 停止，或把这条命令设为容器的启动命令，见[在容器里运行](../how-to/install-server.md#在容器里运行)；macOS 上可再执行 `<dir>/gpuworks install --autostart` 改为开机启动。安装摘要会打印这些命令。
 - macOS：默认以 nohup 模式运行，安装目录默认 `~/gpuworks/server`（执行安装的用户的主目录，`sudo` 下取 `SUDO_USER` 的）。launchd 模式（有 root/`sudo` 且给了 `--autostart`；重装已有 launch daemon 的安装时不给也沿用）写 `/Library/LaunchDaemons/ai.gpuworks.server.plist` 并 `launchctl bootstrap`，以执行安装的用户运行、开机即起、退出后由 launchd 拉起（支持控制台升级），安装树归该用户。plist 内容见[控制面安装布局 · launchd plist](install-layout.md#launchd-plistmacos)。
 - 交互：不带 `--quiet` 时先打印 banner（输出是终端且 locale 为 UTF-8 时是块状字符，否则纯 ASCII）；在终端上再依次问安装目录（回答开头的 `~` 同样展开）、监听地址、是否自启（yes/no，macOS 上默认 no），最后问管理员密码；命令行已给出的项不再问，回车采用括号里的默认值（既有安装的现值或静态默认）。
@@ -166,11 +166,12 @@ gpuworks restarted (systemd)
 - 本地构建（`dev` 或 `-dirty`）不加 `--force` 会被拒绝。
 - 版本类型（edition）不变：发布通道只接受本版本类型的签名索引（索引不写版本类型即社区版）；下载或解出的新二进制在停服前用 `edition` 子命令问一遍版本类型（不认识该子命令的旧版本算社区版），与已安装的二进制不同就拒绝、不做任何修改，加 `--allow-edition-change` 才安装，并提示之后再跑一次新二进制的 `install` 补上它自己的安装步骤。控制台升级没有这个开关，遇到不同版本类型一律拒绝（`SERVER_EDITION_MISMATCH`）。
 - `--source`、`--base-url`、`--archive` 三者互斥；`--channel` 只能与发布通道（默认或 `--source`）一起用。
-- 渠道里的版本比当前构建旧时（例如从 nightly 切到 release）不降级，打印提示并以 0 退出；加 `--force` 才安装。
-- 发布通道：同时请求所有源的 `<channel>/index.json`，用第一个签名校验通过的（ed25519，公钥编在二进制里，源本身不需要可信）；压缩包先从该源下载，失败或 30 秒没有新数据就换下一个源并用 Range 续传，最后按索引里的大小与 sha256 校验。输出里写明来自哪个源。内置源是阿里云 OSS（`https://gpuworks-dl.oss-cn-shanghai.aliyuncs.com`）、华为云 OBS（`https://gpuworks-dl.obs.cn-east-3.myhuaweicloud.com`）与 Cloudflare R2（`https://dl.gpuworks.ai`）。
+- 渠道里的版本比当前构建旧时（例如从 nightly 切到 release）不降级，打印提示并以 0 退出；加 `--force` 才安装。迁移只向前：数据库里有目标版本不认识的核心版本标记（如账号带租户之后的 `tenancy`，账号可以锁定之后的 `account_states`：库里可能有被锁定的账号，不认识它的版本会让这些账号照常登录）时，目标版本以 `PLUGIN_STATE_TOO_NEW` 拒绝启动，探活失败后自动回滚；降级按[升级与兼容的回滚](../how-to/upgrade-and-compatibility.md#回滚)恢复快照。
+- 发布通道：同时请求所有源的 `<channel>/index.json`，用第一个签名校验通过的（ed25519，公钥编在二进制里，源本身不需要可信）；压缩包先从该源下载，失败或 30 秒没有新数据就换下一个源并用 Range 续传，最后按索引里的大小与 sha256 校验。输出里写明来自哪个源。内置源是阿里云 OSS（`https://gpuworks-dl.oss-cn-shanghai.aliyuncs.com`）、华为云 OBS（`https://gpuworks-dl.obs.cn-east-3.myhuaweicloud.com`）与 Cloudflare R2（`https://dl.gpuworks.ai`）。社区版以外的版本类型没有配置自己的源时没有发布通道：不加 `--source` 的升级不请求任何源，报错并提示改用 `--archive` 或 `--source`。
 - `--base-url`：发布站的清单不签名，信任来自站点的 TLS，压缩包按清单里的 sha256 校验；用于内网发布站。
 - `--archive`：从包里解出 `gpuworks` 到 `<dir>/tmp/`，先执行一次它的 `version`，以输出里的 release id 作为目标版本，之后与在线路径相同。解不出、架构不对（先读 ELF 头比对，不靠试运行，装了 qemu binfmt 的主机也拦得住）、跑不起来或报不出 release id（本地构建）的包在停服前就被拒绝；发布包本身原样保留。完整性靠 gzip 自带校验，sha256 请拷到主机后用发布包的 `SHA256SUMS` 自行核对。
-- 用 `<dir>/.upgrade.lock` 互斥，并发升级直接失败；备份含数据库、`master.key`、`server.yaml` 和二进制。
+- 用 `<dir>/.upgrade.lock` 互斥，并发升级直接失败；备份含数据库（SQLite 那一组文件，或单成员副本库目录 `gpuworks.db.dqlite` 整体）、`master.key`、`server.yaml`、数据库辅助程序 `gpuworks-dqlite`（二进制旁边有时）和二进制；回滚时辅助程序与二进制一起放回。停服前核对快照放得下（副本库按目录里文件的大小累加）；副本库只在服务及数据库辅助程序都停下、两把锁都取得之后拷贝。回滚先停掉起不来的新版本再恢复，停不掉时不恢复、不启动。
+- 上一次回滚恢复副本库时被打断，数据目录里留下恢复记录 `.restore-in-progress`：`upgrade` 不升级，先按记录做完恢复、交还属主、启动服务，然后退出。
 - 回滚还原的是升级前快照，升级窗口内的写入会丢；回滚后仍打印备份路径。每次安装/升级追加一行审计到 `<data>/install-history.jsonl`；写入失败只告警，不影响升级结果。
 - 只升级控制面；节点上的 agent 不会随之自动升级。
 
@@ -206,6 +207,14 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 
 卸载前先用 `--dry-run --json` 查看 `checklist`。每项包含稳定的 `id`、`status`、说明、证据细节和处理建议；状态为 `pass`、`warn`、`blocked` 或 `unknown`。预览完成不表示所有检查通过。
 
+`server.database` 为 `unknown` 时，有的还带 `code`，脚本按它区分原因，不解析说明文字：
+
+| `code` | 含义 |
+|---|---|
+| `UNINSTALL_DATABASE_IN_USE` | 主库是副本库，正被运行中的 server 占用。先 `gpuworks stop --dir <安装目录>` 再卸载，或明确带 `--keep-resources`；`uninstall` 不会为了读清单自己停服 |
+| `UNINSTALL_DATABASE_NEEDS_CLUSTER_RUNTIME` | 主库是副本库，执行的这个构建读不了，要用已安装的（带集群运行时的）`gpuworks` 执行 |
+| `UNINSTALL_DATABASE_NOT_READ` | 副本库因其他原因读不出来，原因见 `details` |
+
 清单区分本机服务及自启、监听端口、安装/数据/备份/日志目录与保留项，以及数据库记录中的部署、实例、节点和云资源。数据库记录是持久化状态，不能证明远端进程已停止、GPU 已释放或租机已停止计费。默认遇到活动负载或关键资源信息无法确认时，在停服和删除前拒绝卸载；`--yes` 只跳过交互，不跳过资源检查。确认后、实际停服前还会重新检查资源。
 
 需保留业务、只移除控制面时，明确加 `--keep-resources`。它不会停止推理实例、删除云资源或替代节点卸载。若同时选择 `--purge`，管理记录和凭据也会随数据清理，应先保存后续独立管理这些资源所需的信息。资源检查通过也不替代原有的目录和服务归属保护。
@@ -214,6 +223,13 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 - 停止并确认 server 退出，取消自启，清理所属 systemd unit / launchd plist / nohup PID 和程序文件。所属 expose 公网入口也会关闭并清理其 unit；其他安装的服务保留，无法确认归属时拒绝清理。
 - 默认保留配置、数据、备份、日志和服务账号，便于重装恢复；`--purge` 仅清理已知安装资产，未知文件保留。`.upgrade.lock` 与其安装目录作为互斥锁锚点保留，避免并发升级/卸载取得不同的锁文件。
 - 清理拒绝危险根目录、用户 home、软链接、挂载点和覆盖安装目录的数据路径；非空数据目录必须能识别出 GPUWorks 数据库或 master key。无法确认归属的服务定义或数据需先单独检查，命令会返回失败并保留尚未清理的文件。
+- systemd drop-in：`gpuworks.service.d/` 里产品自己写的 drop-in（`host-identity.conf`，企业版还有 `license-host-identity.conf`）在单元删掉之后删除，被手工改过也删，计划与 `removed` 里逐个列出；目录空了一并删除，否则写进 `kept`。其他任何 `.conf`（包括只设 `LimitNOFILE=` 这类与归属无关的覆盖）、内容超出产品所写范围的同名文件、别的搜索路径里的 drop-in，都会让卸载在改动之前拒绝，错误里逐个列出文件。上一次卸载在删掉单元之后中断时，再执行一次：单元文件不在、且 systemd 答 `not-found` 时，删掉剩下的产品 drop-in，其他文件保留（[ADR 0113](../adr/0113-uninstall-removes-product-drop-ins.md)）。
+- 集群成员：`uninstall` 只卸载单机，拒绝集群成员，也拒绝加入失败、数据目录里留着 `gpuworks.db.join` 或 `cluster-enrollment/config.json` 的主机，什么都不改。移除成员的命令尚未提供，按下面的步骤手工清理：
+  1. 停掉并禁用运行这个安装目录的单元：成员是 `gpuworks-cluster-<安装目录绝对路径 SHA-256 的前 16 个十六进制字符>.service`；加入失败的单机可能仍是 `gpuworks.service`。
+  2. 删除单元文件和它的 `.d` 目录，执行 `systemctl daemon-reload`。
+  3. 删除安装目录，以及 `server.yaml` 指向的、在安装目录之外的数据与日志目录。
+
+  这台主机仍是集群里有投票权的成员时，删掉它之后，三成员集群仍有多数，但在成员关系改过来之前，再坏一台就失去多数。
 - 服务账号、组和 home 不会自动删除：账号可能已存在或被同机 agent 复用。报告列出保留项；账号 home 如果就是安装目录，目录内已知资产仍按上面的规则清理。
 - 远端 agent、模型服务、云租机和 Cloudflare tunnel / DNS 不会自动删除，仍需分别处置；云资源可能继续计费。
 - 返回码 `0` 表示所选卸载完成，`1` 表示失败；重复执行可重试。失败会保留尚未安全清理的内容，并返回已完成的清理结果。`--json` 报告包含 `success`、`error`（失败时）、`layout`、`mode`、`service_user`、`purge`、`dry_run`、`already_absent`、`removed`、`kept`，路径以实际安装为准。
@@ -254,12 +270,14 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 
 ## gpuworks migrate
 
-对指定 SQLite 执行迁移和内置目录 seed（含系统镜像目录同步，与 server 启动时相同），然后退出。
+对主库执行迁移和内置目录 seed（含系统镜像目录同步，与 server 启动时相同），然后退出。主库按本构建提供服务时的后端打开：SQLite，或带集群运行时的构建的副本库（见[副本库上的维护命令](#副本库上的维护命令)）。
 
 | flag | 默认值 | 说明 |
 |---|---|---|
 | `--data DIR` | `./data` | 数据目录 |
-| `--db PATH` | `<data>/gpuworks.db` | SQLite 路径 |
+| `--db PATH` | `<data>/gpuworks.db` | 主库路径；副本库是它旁边的 `<PATH>.dqlite` 目录 |
+
+- SQLite：库不存在时新建。副本库：库不存在时拒绝，不新建，副本库由 server 第一次启动时建。
 
 ## gpuworks reset-password
 
@@ -270,13 +288,13 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 | `--password PASSWORD` | 无：在终端里提示输入两次（不回显） | 新密码；stdin 不是终端时必填 |
 | `--user USER` | `admin` | 用户名 |
 | `--data DIR` | 见下 | 数据目录 |
-| `--db PATH` | `<data>/gpuworks.db` | SQLite 路径 |
+| `--db PATH` | `<data>/gpuworks.db` | 主库路径；副本库是它旁边的 `<PATH>.dqlite` 目录 |
 
 - 不给 `--data` 时依次取：二进制同目录 `server.yaml` 的 `data_dir`、默认安装（`/opt/gpuworks/server/server.yaml`，macOS 上 `~/gpuworks/server/server.yaml`）的 `data_dir`、`./data`，与当前工作目录无关地找到安装的数据库。
 - 数据库文件必须已存在：不存在时报出所用路径及其来源并退出，不会新建空库。
 - 用户是管理员时同时恢复它的本地管理员兜底（`users.local_admin`，见[可安装扩展](../dev/extensions.md#本地管理员兜底)），即使所有插件都掉线也能登录并管理插件；普通用户的标记不变。
 - 成功后，若数据库旁的 `initial-credentials` 记录的正是该用户，尝试删除它（其中的密码已失效）；删除失败只打告警，不影响重置结果。
-- 以操作员身份运行、不需要 `sudo`；数据库权限不足时按其自身的权限错误失败。
+- SQLite 主库：以操作员身份运行、不需要 `sudo`；数据库权限不足时按其自身的权限错误失败。副本库见[副本库上的维护命令](#副本库上的维护命令)：要停服，并以 `sudo` 或服务账户执行。
 - 密码和 key 不要写进 shell history 或日志。
 
 ## gpuworks plugin
@@ -300,7 +318,19 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 | `clock reset --to RFC3339 --reason TEXT` | 以 root 执行，要求 server 已停止：记下一次插件时钟（extclock）校正，供墙钟曾被拨快、高水位因此被带到将来的站点使用。数据库里保存的高水位必须比墙钟靠前（否则没有可校正的，拒绝）；`--to` 不能早于墙钟（先把墙钟改对），不能晚于高水位（这条命令只往回拨），也不能比高水位早 366 天以上（`PLUGIN_CLOCK_CORRECTION_TOO_LARGE`）。命令只往[维护日志](#维护日志)追加一条记录，不改数据库；server 下次启动时按运行中的校正路径应用：写审计日志、显示 `PLUGIN_CLOCK_CORRECTED` 横幅（`by` 为执行者），插件经 `GET /host/v1/meta` 读到校正后的高水位，之后的步骤重新未生效 |
 | `pstate clear ID KIND --reason TEXT` | 以 root 执行，要求 server 已停止：记下释放一个包推送的一张限制表（`node_holds` 或 `fleet_capacity`）及管理员对它的覆盖，供插件自己释放不了时使用。授权、横幅与证明不能这样清除（`BAD_REQUEST`），只能由插件再推或卸载。命令打印该包现在持有的行数，只往[维护日志](#维护日志)追加一条记录，不改数据库；server 下次启动时在一次提交里删除该表与它的覆盖并重新应用调度保持。该表已不存在时什么都不改，所以重复执行无害 |
 
-每个子命令都接受 `--data DIR`（默认与 `reset-password` 相同的查找顺序）、`--db PATH`（默认 `<data>/gpuworks.db`）与 `--config server.yaml`（默认二进制同目录、再默认安装目录的 `server.yaml`，应用其中的 `plugins` 一节，见[配置参考](configuration.md#插件的信任与站点策略)）。server 停止时也能用：数据库按其他维护命令的方式打开，`<data>/plugins/` 有自己的锁。`enable`、`disable`、`uninstall` 改动的是运行中 server 还留在内存里、会悄悄覆盖回去的状态，所以要求 server 已停止（`clock reset` 与 `pstate clear` 同样要求）：它们拿不到 `<data>/server.lock`（见[控制面安装布局](install-layout.md)）时以 2 退出，提示 `the server (pid N) is running; stop it first`（锁文件里没有存活的 server pid 时，即持有者可能是另一条维护命令，改为点名锁文件：`another gpuworks process holds <data>/server.lock; …`），什么都不改；拿到锁后一直持有到命令结束，期间 server 启不来。数据目录必须已存在，不会新建。其余拒绝都带码（见[错误码](plugin-protocol.md#错误码)与 `PLUGIN_*`），日志里的 `code=` 就是它。
+每个子命令都接受 `--data DIR`（默认与 `reset-password` 相同的查找顺序）、`--db PATH`（默认 `<data>/gpuworks.db`）与 `--config server.yaml`（默认二进制同目录、再默认安装目录的 `server.yaml`，应用其中的 `plugins` 一节，见[配置参考](configuration.md#插件的信任与站点策略)）。server 停止时也能用：数据库按其他维护命令的方式打开，`<data>/plugins/` 有自己的锁。`enable`、`disable`、`uninstall` 改动的是运行中 server 还留在内存里、会悄悄覆盖回去的状态，所以要求 server 已停止（`clock reset` 与 `pstate clear` 同样要求）：它们拿不到 `<data>/server.lock`（见[控制面安装布局](install-layout.md)）时以 2 退出，提示 `the server (pid N) is running; stop it first`（锁文件里没有存活的 server pid 时，即持有者可能是另一条维护命令，改为点名锁文件：`another gpuworks process holds <data>/server.lock; …`），什么都不改；拿到锁后一直持有到命令结束，期间 server 启不来。数据目录必须已存在，不会新建。其余拒绝都带码（见[错误码](plugin-protocol.md#错误码)与 `PLUGIN_*`），日志里的 `code=` 就是它。主库是副本库时，每个子命令都要求 server 已停止，见[副本库上的维护命令](#副本库上的维护命令)。
+
+### 副本库上的维护命令
+
+带集群运行时的构建，单机的主库是单成员副本库 `<data>/gpuworks.db.dqlite`，没有 `gpuworks.db`（[ADR 0107](../adr/0107-maintenance-commands-open-the-served-backend.md)）。`migrate`、`reset-password`、`plugin` 的各子命令（含 `compat`、`state`、`list`、`verify`、`host-setup`）、`uninstall` 的资源清单，以及构建追加的子命令，都按副本库打开它：
+
+- **要求 server 已停止。** 副本库同一时刻只属于一个进程。server 运行时这些命令拿不到 `<data>/server.lock`，以 `the server (pid N) is running; stop it first` 拒绝，什么都不改；SQLite 下可以在运行中的 server 旁边执行的只读子命令也一样。命令执行期间启动的 server 会等它结束（最多 10 秒）。
+- **以 root（`sudo`）或服务账户执行。** root 执行时，数据库进程 `gpuworks-dqlite` 以副本库目录的属主运行，只带固定的最小环境；命令本身仍是 root，`SUDO_USER` 照常记作执行者。既不是 root 也不是属主时拒绝。副本库目录与数据目录的属主不同、或副本库目录是符号链接时也拒绝。
+- **用已安装的二进制执行。** 数据库进程在 `gpuworks` 旁边，用别处解开的 `gpuworks` 会报 `gpuworks-dqlite is not installed beside the server executable`。
+- **不新建库。** 没有副本库时拒绝；旁边还留着 `gpuworks.db` 时，按拒绝里的说明用新包的 `install` 转换。集群成员（已登记、加入中、多成员、带传输身份）由集群命令维护，这些命令拒绝。
+- **「只读」指不写业务数据。** `plugin compat` 与卸载清单不迁移、不检查结构版本，但数据库进程启动时仍会写自己的 Raft 记录。
+- **不带集群运行时的构建**遇到副本库目录时拒绝，不在旁边新建 SQLite 文件；`plugin compat` 也拒绝，不再报「兼容」。本版本之前的旧二进制把副本库当作没有数据库，`compat` 会报「兼容」：在副本库上降级前，要用含本改动的版本执行它。
+- `install` 与 `upgrade` 里的主机配置步骤在服务还在跑时执行；读不了副本库时，保留已应用的主机配置不动并打印告警，停服后再执行 `sudo gpuworks plugin host-setup`。
 
 ### 维护日志
 
@@ -309,17 +339,6 @@ gpuworks uninstall --dir /opt/gpuworks/server --purge --dry-run --json
 server 每次启动时，在读入推送状态之后、拉起任何插件之前，按顺序经运行中的同一条路径应用每一条：时钟校正走 `State.CorrectClock`，清除走 `State.ClearTable`；每条应用后写一行 `audit=true` 的日志，带 `op`、`by` 与 `reason`。全部应用后清空日志。某一条应用失败时，停在这一条：它与之后的记录留在日志里，下次启动再试，之前已应用的记录从日志里删掉；同时显示管理员横幅 `PLUGIN_MAINTENANCE_FAILED`（`op` 与失败的码：`op` 为该条的 `clock_reset` 或 `pstate_clear`，日志本身读不出来时为 `journal`，某行解不开或写的是本版本不认识的操作时为 `unknown`；读不懂的记录码为 `BAD_REQUEST`），直到下次启动。
 
 本构建没有编进任何项目根密钥，所以目前只有 `server.yaml` 里主机信任的签发者签发的包能安装；分叉在自己的构建里经 `cli.Options.PluginRoots` 换上根密钥。
-
-## gpuworks host-identity
-
-`gpuworks host-identity --write PATH [--group GROUP]` 读出 server 所在机器的身份事实，把内核只让 root 读的两项（系统 UUID、主板序列号）连同其余两项写进 `PATH`，供以服务账户运行的 server 补齐[主机身份](../dev/extensions.md#管理-server-的主机身份)。systemd 模式下以 root 运行的命令行 `gpuworks install`、`gpuworks upgrade` 写的 systemd drop-in 让 systemd 在每次启动之前以 root 执行它（控制台升级不写这个 drop-in）（见[控制面安装布局](install-layout.md#systemd-单元)），不需要手工运行。 root 使用的是 systemd 单元目录中受保护的 `host-identity-exec` 副本，主程序仍可由服务账户执行控制台升级。副本只随显式的命令行安装/升级刷新，控制台升级不会把可写的主程序复制成 root 执行文件。
-
-| flag | 说明 |
-|---|---|
-| `--write PATH` | 必填，绝对且规整的路径，通常是 `/run/gpuworks/host-identity.json`；相对路径拒绝 |
-| `--group GROUP` | 能读这个文件的组（服务组）；不给时只有 root 能读 |
-
-只能以 root 运行，否则拒绝、什么都不写。`PATH` 所在目录必须由 root 所有、权限 0755：不存在时按这个样子创建，已存在但属主或权限不同时拒绝。文件先写进同目录下一个新建的临时文件（`O_CREAT|O_EXCL|O_NOFOLLOW`，预先放好的符号链接不会被跟随），经描述符设为 `root:<GROUP>`、0440 并落盘，再改名替换原文件；服务账户能读，但改不了权限、也换不掉它。
 
 ## gpuworks support-bundle
 
@@ -338,6 +357,8 @@ server 每次启动时，在读入推送状态之后、拉起任何插件之前�
 | `--local` | 关 | 只在控制面集群的成员上可用：只收集本成员，不向其他成员要 |
 
 **在控制面集群的成员上**（数据目录里有 `cluster-enrollment/config.json`，没有 `gpuworks.db`）：不给 `--db` 时，命令不打开数据库，所以集群没有 leader、本成员的 server 没在运行时也能用。它收集本成员的日志、卡顿报告和数据库角色记录，并用本成员的证书向其他成员要它们的部分，放在 `members/<成员>/` 下；没应答的成员在标准错误里各列一行，并记在 `members/index.json` 和 `manifest.json` 里，命令仍然成功。命令只读本机文件、向其他成员的 enrollment 端口发请求，不等 leader：没有 leader 时每个探测几秒后超时，整个命令照常结束。只在数据库里的记录（`db/`）标为读取失败并写明原因；`--deployments`、`--instances` 要读数据库，在成员上会被拒绝，这些内容在集群正常时从控制台收集。`--log-file` 不给时依次找 `<data>/logs/gpuworks-server.log`、`<安装目录>/logs/server.log`（集群安装的位置，`<安装目录>` 是数据目录的上一级）、`<安装目录>/logs/gpuworks-server.log`。要用集群自己的 `gpuworks`（带集群运行时的构建）执行；不带集群运行时的构建会直接报错。`--local` 用在单机 server 的数据目录上也会报错。
+
+**在单成员副本库的单机上**（带集群运行时的构建，数据目录里是 `gpuworks.db.dqlite`，没有 `gpuworks.db`）：命令像 `reset-password` 等维护命令一样，按本构建的服务后端打开数据库（[ADR 0107](../adr/0107-maintenance-commands-open-the-served-backend.md)）。server 停着时，命令取 `server.lock`，以副本库的属主启动数据库进程（root 执行时也是），收集的内容与 SQLite 单机相同；这期间启动的 server 会等它结束（最多 10 秒）。副本库同一时刻只属于一个进程：server 在运行、或数据库打不开时，命令不失败，而是在标准错误里写明原因，只收集文件与日志，`db/` 标为读取失败并写明原因；`--deployments`、`--instances` 要读数据库，这时会被拒绝。要用已安装的二进制执行，它旁边才有数据库进程。
 
 ## gpuworks-agent configure
 

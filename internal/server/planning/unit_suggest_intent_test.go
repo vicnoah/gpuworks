@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // LoadUnitSuggestFacts must not charge a node twice for a replica that is
@@ -23,7 +24,7 @@ import (
 // node as full when it has a free GPU, which blocks the failover placement that
 // this function exists to suggest.
 func TestUnitSuggestDoesNotDoubleChargeACardHeldByAnOrderedSleeper(t *testing.T) {
-	st, err := store.Open("file:unit_suggest_intent?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "unit_suggest_intent"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +46,7 @@ func TestUnitSuggestDoesNotDoubleChargeACardHeldByAnOrderedSleeper(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "unit", ModelID: model.ID, NodeID: node.ID, ServedName: "unit-served", Engine: "vllm", Sleepable: true, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "unit", ModelID: model.ID, NodeID: node.ID, ServedName: "unit-served", Engine: "vllm", Sleepable: true, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

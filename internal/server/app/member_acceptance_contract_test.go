@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/version"
 )
 
 // The field acceptance drivers and the edge in front of a cluster read these
@@ -148,8 +150,14 @@ func TestMaterialProofResultIsJournaledWithItsLiteralText(t *testing.T) {
 
 func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
 	const refusal = "member business service is not ready\n"
+	// The business service answers liveness with its counts, as the API
+	// router does; a closed gate answers it from the build alone.
+	businessHealth := `{"status":"ok","version":"` + version.Version + `","edition":"` + version.Edition + `","nodes":2,"sessions":1}` + "\n"
+	closedHealth := `{"status":"ok","version":"` + version.Version + `","edition":"` + version.Edition + `"}` + "\n"
 	business := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(businessHealth))
 			return
 		}
 		if r.URL.Path == "/api/v1/readyz" {
@@ -164,7 +172,7 @@ func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 		return rec
 	}
-	refused := func(t *testing.T, h http.Handler) {
+	refused := func(t *testing.T, h http.Handler, wantHealth string) {
 		t.Helper()
 		for _, target := range []struct{ method, path string }{
 			{http.MethodGet, "/api/v1/readyz"},
@@ -181,21 +189,21 @@ func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
 			}
 		}
 		health := request(h, http.MethodGet, "/healthz")
-		if health.Code != http.StatusOK || health.Body.Len() != 0 {
-			t.Fatalf("GET /healthz = %d %q", health.Code, health.Body.String())
+		if health.Code != http.StatusOK || health.Header().Get("Content-Type") != "application/json" || health.Body.String() != wantHealth {
+			t.Fatalf("GET /healthz = %d %q %q, want %q", health.Code, health.Header().Get("Content-Type"), health.Body.String(), wantHealth)
 		}
 	}
 
 	t.Run("no business generation", func(t *testing.T) {
 		gate := newBusinessHandlerGate()
 		gate.requireMaterialEligibility()
-		refused(t, gate)
+		refused(t, gate, closedHealth)
 	})
 	t.Run("generation installed without a proof", func(t *testing.T) {
 		gate := newBusinessHandlerGate()
 		gate.requireMaterialEligibility()
 		gate.setBusinessHandler(business)
-		refused(t, gate)
+		refused(t, gate, closedHealth)
 	})
 	t.Run("proof lost under a serving generation", func(t *testing.T) {
 		gate := newBusinessHandlerGate()
@@ -212,8 +220,11 @@ func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
 		if rec := request(gate, http.MethodPut, "/api/v1/settings/acceptance.key"); rec.Code != http.StatusOK || rec.Body.String() != "business" {
 			t.Fatalf("proven member business = %d %q", rec.Code, rec.Body.String())
 		}
+		if rec := request(gate, http.MethodGet, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != businessHealth {
+			t.Fatalf("proven member liveness = %d %q, want the business service's %q", rec.Code, rec.Body.String(), businessHealth)
+		}
 		eligibility.Invalidate(closeMaterialPass)
-		refused(t, gate)
+		refused(t, gate, closedHealth)
 	})
 	t.Run("generation withdrawn", func(t *testing.T) {
 		gate := newBusinessHandlerGate()
@@ -221,12 +232,16 @@ func TestClosedMemberRefusesBusinessAndReadinessButAnswersHealth(t *testing.T) {
 		if rec := request(gate, http.MethodGet, "/api/v1/readyz"); rec.Code != http.StatusOK {
 			t.Fatalf("open gate readiness = %d", rec.Code)
 		}
+		if rec := request(gate, http.MethodGet, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != businessHealth {
+			t.Fatalf("open gate liveness = %d %q, want the business service's %q", rec.Code, rec.Body.String(), businessHealth)
+		}
 		if _, err := gate.withdrawBusinessHandler(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, gate)
+		refused(t, gate, closedHealth)
 	})
 	t.Run("member without a store", func(t *testing.T) {
-		refused(t, memberServiceHandler(business, &App{}, nil))
+		// Behind the gate, liveness is the business service's own answer.
+		refused(t, memberServiceHandler(business, &App{}, nil), businessHealth)
 	})
 }

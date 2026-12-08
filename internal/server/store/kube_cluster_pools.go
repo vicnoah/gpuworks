@@ -16,6 +16,8 @@ import (
 
 // KubeClusterPool is one node pool a cluster entry selects: the DaemonSet
 // runs on the nodes whose LabelKey label is one of the entry's PoolIDs.
+//
+// Ownership: platform.
 type KubeClusterPool struct {
 	ID            uint `gorm:"primaryKey"`
 	KubeClusterID uint `gorm:"not null;uniqueIndex:idx_kube_cluster_pool,priority:1"`

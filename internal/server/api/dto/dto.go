@@ -141,9 +141,11 @@ type Node struct {
 	// absent when they need none. It is what gpu_plugin_missing is missing.
 	RuntimeGPUPlugin string `json:"runtime_gpu_plugin,omitempty"`
 	// RuntimeGPUBlocked is the code for why this node's container runtime
-	// cannot give a container its accelerators: the vendor plugin is not
-	// installed (gpu_plugin_missing), or the daemon that has it was never
-	// configured to use it (gpu_runtime_unconfigured). While it is set the
+	// cannot run instances: the vendor plugin is not installed
+	// (gpu_plugin_missing), the daemon that has it was never configured to
+	// use it (gpu_runtime_unconfigured), or the runtime the agent was told
+	// to use never came up: it does not answer (runtime_unreachable) or
+	// could not be set up (runtime_setup_failed). While it is set the
 	// platform keeps the node cordoned, and turning scheduling back on is
 	// shown as going against it. A client renders the code in its own
 	// language, naming the plugin from RuntimeGPUPlugin.
@@ -244,6 +246,28 @@ type Node struct {
 	// over NIXL cannot start on it; absent otherwise, and while the node is
 	// offline.
 	UCXNetlinkHang *NodeUCXNetlinkHang `json:"ucx_netlink_hang,omitempty"`
+	// ContainerResourceLimits says whether the node's agent can enforce
+	// container CPU and memory limits (ADR 0121 decision 7), from its live
+	// session; set on the node detail only.
+	ContainerResourceLimits *NodeContainerResourceLimits `json:"container_resource_limits,omitempty"`
+}
+
+// NodeContainerResourceLimits is whether a node can enforce container
+// limits. Status is supported, unsupported or unknown (the node is offline);
+// Code says why an unsupported node cannot: a RESOURCE_LIMITS_* code the
+// agent reported, or AGENT_UPGRADE_REQUIRED for an agent that predates
+// saying so. Params are the code's parameters: a RESOURCE_LIMITS_* code
+// names the node's runtime, as the launch refusal of the same code does.
+type NodeContainerResourceLimits struct {
+	Status string                             `json:"status"`
+	Code   string                             `json:"code,omitempty"`
+	Params *NodeContainerResourceLimitsParams `json:"params,omitempty"`
+}
+
+// NodeContainerResourceLimitsParams are the parameters of a node's
+// container limit code.
+type NodeContainerResourceLimitsParams struct {
+	Runtime string `json:"runtime"`
 }
 
 // SystemLabel is one generated node label: a key in the reserved
@@ -261,14 +285,105 @@ type SystemLabel struct {
 	DisplayCode string `json:"display_code,omitempty"`
 }
 
-// Health is the /healthz payload. Edition is the build's edition
-// (version.Edition), shown for support; it never changes what the server does.
+// Liveness is the part of the /healthz payload a live server process gives
+// from its build alone. It is the whole answer of a control-plane member
+// whose business is closed, which has no business service to count with.
+// Edition is the build's edition (version.Edition), shown for support; it
+// never changes what the server does.
+type Liveness struct {
+	Status  string `json:"status"`
+	Version string `json:"version"`
+	Edition string `json:"edition"`
+}
+
+// Health is the /healthz payload of a server whose business is open: its
+// liveness and what the business service counts.
 type Health struct {
-	Status   string `json:"status"`
-	Version  string `json:"version"`
-	Edition  string `json:"edition"`
-	Nodes    int    `json:"nodes"`
-	Sessions int    `json:"sessions"`
+	Liveness
+	Nodes    int `json:"nodes"`
+	Sessions int `json:"sessions"`
+}
+
+// MemberAnswers is what a control-plane cluster member says of itself: live,
+// business-ready, the scheduling leader, a candidate for the cluster entry,
+// once it refused business the refusals per code since it started, and when
+// the member certificate it presents runs out.
+type MemberAnswers struct {
+	Live             bool              `json:"live"`
+	BusinessReady    bool              `json:"business_ready"`
+	Schedulable      bool              `json:"schedulable"`
+	EntryCandidate   bool              `json:"entry_candidate"`
+	BusinessRefusals map[string]uint64 `json:"business_refusals,omitempty"`
+	// CertificateExpiresAt is the end of the first member certificate this
+	// member presents: its own, or its database process's when that one still
+	// presents an earlier certificate (docs/adr/0119). A member renews a third
+	// of a lifetime before it, so a value less than that away means renewal
+	// is failing. Absent on a member without a certificate.
+	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
+	// ClockOffset is how far this member's clock is from the leader's, as
+	// measured on its route to the leader (docs/adr/0109, decision 12).
+	// Absent on the leader, which is the reference, until 3 of the member's
+	// last 5 probes measured it, and once 3 probes in a row have taken no
+	// new median.
+	ClockOffset *MemberClockOffset `json:"clock_offset,omitempty"`
+	// StorageStalls is this member's storage stall warning while it stands
+	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md). It is a
+	// notice only: it changes none of the answers above.
+	StorageStalls *MemberStorageStalls `json:"storage_stalls,omitempty"`
+}
+
+// MemberStorageStalls is a storage stall warning: the code (one of
+// CLUSTER_STALLS_EXCEED_TIER, CLUSTER_STALLS_TIER_RECORDED and
+// CLUSTER_STALLS_TOO_LONG_FOR_ANY_TIER) and its parameters, durations in
+// milliseconds. In over_minutes of the last window_minutes minutes this
+// member's own log writes (log_write_max_ms, the longest) or its database's
+// main loop (loop_late_max_ms, the latest) stalled past threshold_ms, its
+// election_timeout_ms ÷ 1.25, under the storage tier it runs (tier) and
+// records (recorded_tier, absent when it cannot be read). suggested_tier is
+// the tier that covers the stalls and steps the tiers to roll through to it,
+// both only for the first code; limit_ms is the longest stall any tier
+// covers, only for the third. since is when the warning began.
+type MemberStorageStalls struct {
+	Code              string    `json:"code"`
+	Tier              string    `json:"tier"`
+	RecordedTier      string    `json:"recorded_tier,omitempty"`
+	ElectionTimeoutMS int64     `json:"election_timeout_ms"`
+	ThresholdMS       int64     `json:"threshold_ms"`
+	LogWriteMaxMS     int64     `json:"log_write_max_ms"`
+	LoopLateMaxMS     int64     `json:"loop_late_max_ms"`
+	OverMinutes       int       `json:"over_minutes"`
+	WindowMinutes     int       `json:"window_minutes"`
+	SuggestedTier     string    `json:"suggested_tier,omitempty"`
+	Steps             []string  `json:"steps,omitempty"`
+	LimitMS           int64     `json:"limit_ms,omitempty"`
+	Since             time.Time `json:"since"`
+}
+
+// MemberClockOffset is a member's clock minus the leader's, in milliseconds
+// (positive when the member is fast), true to within uncertainty_ms; the
+// leader measured against; the state ok, warn (beyond 5 s) or closed (beyond
+// 30 s, and until back within 5 s: readiness and business answer 503
+// CLUSTER_CLOCK_SKEW); and when that median was taken, which is not the
+// time of the last sample: a probe without a sample still retakes the median
+// from older samples left in the window, so measured_at can be newer than
+// every sample behind it, by up to about 5 probe periods.
+type MemberClockOffset struct {
+	OffsetMS      int64     `json:"offset_ms"`
+	UncertaintyMS int64     `json:"uncertainty_ms"`
+	Leader        uint64    `json:"leader"`
+	State         string    `json:"state"`
+	MeasuredAt    time.Time `json:"measured_at"`
+}
+
+// MemberHealth is the authenticated /api/v1/healthz payload of a
+// control-plane cluster member: the server's health and the member's
+// answers. The counts are absent when they could not be read, as in the
+// public liveness answer.
+type MemberHealth struct {
+	Liveness
+	Nodes    *int `json:"nodes,omitempty"`
+	Sessions *int `json:"sessions,omitempty"`
+	MemberAnswers
 }
 
 // CardSchedulingRequest sets whether one card of a node takes new work: the

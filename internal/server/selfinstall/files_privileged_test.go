@@ -162,7 +162,7 @@ func privilegedWriteFixture(t *testing.T, observe bool) (*Installer, *privileged
 	runner := &privilegedWriteRunner{parent: parent, target: target, observe: observe}
 	layout := NewLayout(parent, "", "")
 	layout.UnitDir = parent // never inspect a real host service definition
-	installer := New(layout, Deps{Run: runner, Euid: func() int { return 1000 }, HasBinary: func(name string) bool { return name == "sudo" }}, nil)
+	installer := New(layout, Deps{Run: runner, Euid: func() int { return 1000 }, HasBinary: func(name string) bool { return name == SudoProgram }}, nil)
 	return installer, runner, target
 }
 
@@ -209,7 +209,7 @@ func assertNoPrivateStages(t *testing.T, parent string) {
 }
 
 func TestPrivilegedInstalledWriteFailuresPreserveTargetAndClean(t *testing.T) {
-	for _, fail := range []string{"chmod", "mv", "cancel"} {
+	for _, fail := range []string{"chmod", "sync", "mv", "cancel"} {
 		t.Run(fail, func(t *testing.T) {
 			installer, runner, target := privilegedWriteFixture(t, fail == "cancel")
 			old := []byte("previous private credential")

@@ -169,15 +169,18 @@ var refusalIdentity = []string{"first", "nodes", "unmet", "cordoned", "offline",
 
 // sameRefusal reports whether a recorded schedule event is the refusal about
 // to be recorded: the same code and refusalIdentity params, for the same rank
-// on the same node.
+// on the same node and, for PD, the same role and unit.
 func sameRefusal(data string, reason scheduler.Reason, at *rankPlace) bool {
 	var last struct {
 		Scheduler struct {
 			Code   string                     `json:"code"`
 			Params map[string]json.RawMessage `json:"params"`
 		} `json:"scheduler"`
-		Rank *int   `json:"rank"`
-		Node string `json:"node"`
+		Rank    *int   `json:"rank"`
+		Node    string `json:"node"`
+		Role    string `json:"role"`
+		Unit    *int   `json:"unit"`
+		UnitKey string `json:"unit_key"`
 	}
 	if json.Unmarshal([]byte(data), &last) != nil || last.Scheduler.Code != reason.Code {
 		return false
@@ -199,14 +202,21 @@ func sameRefusal(data string, reason scheduler.Reason, at *rankPlace) bool {
 	if at == nil {
 		return last.Rank == nil
 	}
+	if at.Unit != nil {
+		if last.Role != at.Unit.Role || last.Unit == nil || *last.Unit != at.Unit.Index || last.UnitKey != at.Unit.Key() {
+			return false
+		}
+	} else if last.Unit != nil {
+		return false
+	}
 	return last.Rank != nil && *last.Rank == at.Rank && last.Node == at.Node.UUID
 }
 
-// rankPlace names the rank of a multi-node generation that could not be
-// placed, so the refusal says which one held the whole replica back.
+// rankPlace names the rank that blocked a multi-node generation or a PD unit.
 type rankPlace struct {
 	Rank int
 	Node *store.Node
+	Unit *planning.Unit
 }
 
 // recordUnschedulableRank is recordUnschedulable for one rank of a
@@ -274,6 +284,10 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 	payload := map[string]any{"scheduler": reason}
 	if at != nil {
 		payload["rank"], payload["node"] = at.Rank, at.Node.UUID
+		if at.Unit != nil {
+			payload["role"], payload["unit"] = at.Unit.Role, at.Unit.Index
+			payload["unit_key"] = at.Unit.Key()
+		}
 	}
 	// The Reason is stored whole: it is already the structured, locale-neutral
 	// form (stable Code + Params), so the human-readable text stays the
@@ -288,7 +302,7 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 		c.log.Info("deployment not schedulable yet", "dep", dep.ID,
 			"code", reason.Code, "reason", reason.Message, "params", reason.Params)
 	}
-	c.store.AddDeploymentEventCode(dep.ID, store.EventKindSchedule,
+	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule,
 		store.EventDeploymentUnschedulable, payload)
 	c.q.addAfter(depKey(dep.ID), window)
 }
@@ -306,6 +320,7 @@ func (c *Controller) launchRequest(dep *store.Deployment, node *store.Node, mode
 	req, templateLayer, modelHostPath, err := planning.DeploymentLaunch(dep, reqs, node, model, files.paths())
 	req.ImplicitServedName = c.translatesServedName(node)
 	req.AgentCaps = c.nodeCaps(node)
+	req.AgentResourceLimitsUnavailable = c.nodeResourceLimitsUnavailable(node)
 	return req, templateLayer, modelHostPath, err
 }
 

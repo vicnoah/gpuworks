@@ -2,7 +2,9 @@
 // docs (docs/**, docs-en/**, README.md, README.zh-CN.md, CONTEXT.md,
 // CLAUDE.md) resolve to real files and, when they carry a #fragment, to a real
 // heading in the target file. Under docs/ it also rejects [[wiki]] style cross
-// references, which neither GitHub nor the Hugo site renders as links.
+// references, which neither GitHub nor the Hugo site renders as links. In every
+// page it reads, each table row must have as many cells as its header: an
+// unescaped pipe inside a cell, code spans included, splits the cell.
 // CONTEXT.md is exempt: it is the domain glossary and uses [[term]] as its own
 // cross-reference convention.
 //
@@ -189,6 +191,7 @@ func check(repo string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		problems = append(problems, tableProblems(filepath.ToSlash(f), string(raw))...)
 		body := stripCode(string(raw))
 		if strings.HasPrefix(f, "docs"+string(filepath.Separator)) {
 			for _, w := range wikiRe.FindAllString(body, -1) {

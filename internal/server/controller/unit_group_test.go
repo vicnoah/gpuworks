@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type distributedTestHub struct {
@@ -31,7 +32,7 @@ type distributedTestHub struct {
 // in the given rank states, launched for its unit as the controller would.
 func groupFixture(t *testing.T, name string, dep store.Deployment, states [2]string) (*store.Store, *store.Deployment, []*store.Node, []store.Instance) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestMultiNodeStoppedRankFailsItsGeneration(t *testing.T) {
 	st, dep, nodes, rows := groupFixture(t, "stopped_rank", store.Deployment{VRAMLimitBytes: 4 << 30}, [2]string{proto.InstRunning, proto.InstStopped})
 	hub := &distributedTestHub{online: map[string]bool{nodes[0].UUID: true, nodes[1].UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestMultiNodeRebuildWaitsForEveryTeardownAck(t *testing.T) {
 	st, dep, nodes, rows := groupFixture(t, "teardown_ack", store.Deployment{VRAMLimitBytes: 4 << 30}, [2]string{proto.InstRunning, proto.InstFailed})
 	hub := &distributedTestHub{online: map[string]bool{nodes[0].UUID: true, nodes[1].UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestMultiNodeRebuildWaitsForEveryTeardownAck(t *testing.T) {
 }
 
 func TestDistributedLabelsRejectAllRanksBeforeFirstInstance(t *testing.T) {
-	st, err := store.Open("file:distributed_labels_preflight?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "distributed_labels_preflight"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestMultiNodeFailedRankPassesItsReasonToTheLeader(t *testing.T) {
 	st, dep, nodes, rows := groupFixture(t, "reasoned_rank", store.Deployment{VRAMLimitBytes: 4 << 30}, [2]string{proto.InstRunning, proto.InstStarting})
 	hub := &distributedTestHub{online: map[string]bool{nodes[0].UUID: true, nodes[1].UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	exit := 1
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: rows[1].UUID, State: proto.InstFailed, Message: "headless worker exited (code 1)",
 		RuntimeFailure: &proto.RuntimeFailure{Code: proto.ErrorContainerExited, ExitCode: &exit, Phase: proto.PhaseHealthCheck, Causes: []proto.FailureCause{{Code: "NCCL_FAILURE"}}}}); err != nil {
@@ -209,7 +210,7 @@ func TestMultiNodeFailedRankPassesItsReasonToTheLeader(t *testing.T) {
 }
 
 func TestMultiNodeOfflineRankGetsGraceThenFailsItsGeneration(t *testing.T) {
-	st, err := store.Open("file:controller_distributed_offline_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_distributed_offline_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestMultiNodeOfflineRankGetsGraceThenFailsItsGeneration(t *testing.T) {
 	}
 	hub := &distributedTestHub{online: map[string]bool{nodes[0].UUID: true, nodes[1].UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	c.SetOfflineGrace(time.Minute)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
@@ -381,7 +382,7 @@ func (h *distributedTestHub) CopyModelPath(context.Context, proto.ModelSyncCopyR
 func (h *distributedTestHub) StopModelSync(context.Context, string, string, string) error { return nil }
 
 func TestDistributedReconcileSchedulesResetsAndRemovesEveryRank(t *testing.T) {
-	st, err := store.Open("file:controller_distributed_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_distributed_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestDistributedReconcileSchedulesResetsAndRemovesEveryRank(t *testing.T) {
 		updates: map[string][]proto.StateUpdate{},
 	}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
@@ -744,7 +745,7 @@ func removedByHub(h *distributedTestHub, nodeUUID, instanceUUID string) bool {
 }
 
 func TestDeploymentCleanupFailureDoesNotRepublishUnchangedPendingState(t *testing.T) {
-	st, err := store.Open("file:controller_cleanup_backoff_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_cleanup_backoff_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

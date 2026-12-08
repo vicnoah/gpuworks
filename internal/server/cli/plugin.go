@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/extpkg/compat"
 	"gpuworks.ai/gpuworks/internal/server/extpkg/layout"
 	"gpuworks.ai/gpuworks/internal/server/extpkg/trust"
-	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -104,6 +104,9 @@ type pluginPaths struct {
 	data, db, config string
 	// loaded is the plugins section openHost applied.
 	loaded serverconfig.Plugins
+	// lockHeld says the command already holds server.lock of data
+	// (openStoppedHost), which a replicated database's open otherwise takes.
+	lockHeld bool
 }
 
 func pluginFlags(name string) (*flag.FlagSet, *pluginPaths) {
@@ -184,7 +187,7 @@ func (o Options) openHost(p *pluginPaths) (*extpkg.Host, *store.Store, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := o.openMaintenanceStore(p.db, policy)
+	st, err := o.openMaintenanceStore(p.db, policy, p.lockHeld)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open plugin database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", p.db, err)
 	}
@@ -279,16 +282,19 @@ func (o Options) pluginIndexImport(log *slog.Logger, args []string, stdout io.Wr
 	return nil
 }
 
-// pluginCompat reports, without writing anything, whether this build can
-// run the data directory: run it with the older binary before a downgrade.
+// pluginCompat reports, without writing business data, whether this build
+// can run the data directory: run it with the older binary before a
+// downgrade. A replicated database is read the way a maintenance command
+// opens it, so its database process does write its own Raft bookkeeping.
 func (o Options) pluginCompat(args []string, stdout io.Writer) error {
 	fs, p := pluginFlags("compat")
 	if _, err := parseInterleaved(fs, args); err != nil {
 		return err
 	}
 	p.resolve()
-	markers, err := store.ReadPluginMarkers(p.db)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	markers, err := o.readPluginMarkers(p)
+	var none *store.NoDatabaseError
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.As(err, &none) {
 		return fmt.Errorf("read plugin state markers from %s: %w", p.db, err)
 	}
 	pkgs, err := compat.Installed(layout.New(p.data))
@@ -309,14 +315,23 @@ func (o Options) pluginCompat(args []string, stdout io.Writer) error {
 	return errCompatFindings
 }
 
-// codeText is an error's product code, or its text when it has none.
+// codeText is an error's product code (failureCode), or its text when it
+// has none.
 func codeText(err error) string {
-	var pe *messages.ProductError
-	if errors.As(err, &pe) {
-		return pe.Code()
-	}
-	if code := extapi.CodeOf(err); code != "" {
+	if code, _ := failureCode(err); code != "" {
 		return code
 	}
 	return err.Error()
+}
+
+// readPluginMarkers reads the version markers of p's database on the backend
+// this build serves; a replicated one takes server.lock first.
+func (o Options) readPluginMarkers(p *pluginPaths) ([]extapi.Marker, error) {
+	opts := store.OpenOptions{Backend: o.servingBackend()}
+	release, err := lockReplicatedDatabase(p.db, opts.Backend, p.lockHeld)
+	if err != nil {
+		return nil, err
+	}
+	opts.Release = release
+	return store.ReadPluginMarkersWith(context.Background(), p.db, opts)
 }

@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A catalog model is one KV figure with several repositories under it, and the
@@ -16,7 +17,7 @@ import (
 // on its own id alone cannot, which is how a quantized release reported no KV
 // cost while the model it quantizes had one.
 func TestCatalogKVBytesPerTokenResolvesDeclaredWeightRepositories(t *testing.T) {
-	st, err := store.Open("file:planning_catalog_kv_weight_repo?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_catalog_kv_weight_repo"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

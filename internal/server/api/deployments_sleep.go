@@ -56,7 +56,7 @@ func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
 		if !a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes}, writeErr500) {
 			return
 		}
-		a.sleepOrdered(r, dep.ID, level, mode, "deployment", "", nil, wakes)
+		a.sleepOrdered(r, dep, level, mode, "deployment", "", nil, wakes)
 		writeJSON(w, http.StatusOK, dto.SleepOrder{Status: "sleeping", Level: level, Mode: mode, WakeOnRequest: wakes})
 		return
 	}
@@ -70,7 +70,7 @@ func (a *apiHandlers) sleepDeployment(w http.ResponseWriter, r *http.Request) {
 	if !a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(named)}, writeErr500) {
 		return
 	}
-	a.sleepOrdered(r, dep.ID, level, mode, "role", role, uuidsOf(named), wakes)
+	a.sleepOrdered(r, dep, level, mode, "role", role, uuidsOf(named), wakes)
 	writeJSON(w, http.StatusOK, dto.SleepOrder{Status: "sleeping", Level: level, Mode: mode, Role: role, Instances: uuidsOf(named), WakeOnRequest: wakes})
 }
 
@@ -204,7 +204,7 @@ func (a *apiHandlers) wakeDeployment(w http.ResponseWriter, r *http.Request) {
 		writeWakeRefusal(w, refused)
 		return
 	}
-	a.wakeOrdered(r, dep.ID, uuidsOf(woken))
+	a.wakeOrdered(r, dep, uuidsOf(woken))
 	result := dto.WakeResult{Status: "waking"}
 	if partial {
 		result.Woken = uuidsOf(woken)
@@ -312,7 +312,7 @@ func (a *apiHandlers) releaseSleepHold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(released) > 0 {
-		a.operatorEvent(r, dep.ID, store.EventSleepHoldReleased, map[string]any{"instances": released})
+		a.operatorEvent(r, dep, store.EventSleepHoldReleased, map[string]any{"instances": released})
 	}
 	if released == nil {
 		released = []string{}

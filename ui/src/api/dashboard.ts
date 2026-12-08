@@ -46,7 +46,8 @@ export interface DashboardSummary {
   /** The scheduling overview's card summary; null when it cannot be built. */
   /** allocated = cards a deployment holds (awake + asleep), counted by the server. */
   cards?: (SchedulingCardSummary & { allocated: number }) | null;
-  tasks?: { batches: { active: number; waiting: number } | null; benchmarks: number };
+  /** benchmarks counts admitted runs (pending, running); benchmarks_queued the runs waiting for a conflicting one to end. */
+  tasks?: { batches: { active: number; waiting: number } | null; benchmarks: number; benchmarks_queued: number };
   by_vendor: CapacityGroup[];
   label_keys: string[];
   label_key: string;

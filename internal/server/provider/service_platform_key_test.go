@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
@@ -76,7 +77,7 @@ func (d *keyTestDriver) InstallAgent(ctx context.Context, creds Credentials, req
 func newKeyService(t *testing.T, d *keyTestDriver, withKey bool) (*Service, *store.Store, uint, provision.PlatformKey) {
 	t.Helper()
 	Register(d)
-	st, err := store.Open("file:"+d.name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, d.name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

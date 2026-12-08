@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The launch-configuration conflict code is written out in api/errors.go
@@ -40,6 +41,7 @@ func TestDockerArgCodesMatchTheirProducer(t *testing.T) {
 		ErrorDockerArgUseEnvField:        deploy.ErrorDockerArgUseEnvField,
 		ErrorDockerArgUseMountField:      deploy.ErrorDockerArgUseMountField,
 		ErrorDockerArgUseEntrypointField: deploy.ErrorDockerArgUseEntrypointField,
+		ErrorDockerArgUseResourceField:   deploy.ErrorDockerArgUseResourceField,
 		ErrorShmSizeWithHostIPC:          deploy.ErrorShmSizeWithHostIPC,
 		ErrorExtraArgsJSONInvalid:        deploy.ErrorExtraArgsJSONInvalid,
 	} {
@@ -82,7 +84,7 @@ func TestDataParallelCodesMatchTheirProducer(t *testing.T) {
 // the control can express, and a negative. A frugal-but-valid share such as 0.3
 // is accepted, which the case below the creation checks.
 func TestRejectsOutOfRangeUtilizationAtTheWriteBoundary(t *testing.T) {
-	st, err := store.Open("file:launch_config_util_range?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "launch_config_util_range"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestRejectsOutOfRangeUtilizationAtTheWriteBoundary(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"name":"util-%s","model_id":%d,"node_uuid":"util-range-node","engine":"vllm","image":"vllm/vllm-openai:latest","quick_params":{"gpu_memory_utilization":%s}}`,
 				strings.ReplaceAll(name, " ", "-"), model.ID, util)
-			for endpoint, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": handler.createDeployment} {
+			for endpoint, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": withDeploymentCaller(handler.createDeployment)} {
 				rec := httptest.NewRecorder()
 				call(rec, httptest.NewRequest(http.MethodPost, "/api/v1/"+endpoint, strings.NewReader(body)))
 				if endpoint == "evaluate" {
@@ -135,9 +137,9 @@ func TestRejectsOutOfRangeUtilizationAtTheWriteBoundary(t *testing.T) {
 	for name, util := range map[string]string{"generous": "0.92", "frugal": "0.3", "the floor itself": "0.01"} {
 		t.Run("accepts a "+name+" share", func(t *testing.T) {
 			ok := httptest.NewRecorder()
-			handler.createDeployment(ok, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(
+			handler.createDeployment(ok, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(
 				fmt.Sprintf(`{"name":"util-ok-%[1]s","served_name":"util-ok-%[1]s","model_id":%[2]d,"node_uuid":"util-range-node","engine":"vllm","image":"vllm/vllm-openai:latest","quick_params":{"gpu_memory_utilization":%[3]s}}`,
-					strings.ReplaceAll(name, " ", "-"), model.ID, util))))
+					strings.ReplaceAll(name, " ", "-"), model.ID, util)))))
 			// The floor is accepted as a share; a 4 GiB model then cannot fit
 			// in 1% of a card, which the create refuses for capacity - never
 			// for the share's bound.

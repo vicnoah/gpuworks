@@ -148,7 +148,7 @@ function HtmlPreviewDrawer({ state, allowNetwork, onClose }: { state: PreviewSta
   return (
     <Drawer
       open
-      title={t("preview.title")}
+      title={t(state.language === "svg" ? "preview.titleSvg" : "preview.title")}
       placement="right"
       width={fullscreen ? "100%" : "min(960px, 100vw)"}
       onClose={onClose}

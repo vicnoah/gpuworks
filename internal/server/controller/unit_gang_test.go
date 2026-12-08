@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A multi-node replica is placed as a whole. While its follower's node has no
@@ -20,7 +21,7 @@ import (
 // spent, and the refusal names the rank and node that held the replica back.
 // Once the card is back, both ranks are written in one pass.
 func TestAMultiNodeReplicaIsWrittenWholeOrNotAtAll(t *testing.T) {
-	st, err := store.Open("file:unit_gang_whole?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "unit_gang_whole"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestAMultiNodeReplicaIsWrittenWholeOrNotAtAll(t *testing.T) {
 // A node of another replica that cannot use that network (here a udocker node,
 // which cannot expose RDMA devices) holds back only its own replica.
 func TestAReplicasNetworkCheckCoversOnlyItsOwnNodes(t *testing.T) {
-	st, err := store.Open("file:unit_gang_own_network?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "unit_gang_own_network"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +218,7 @@ func TestEveryRankIsPushedWhenOnePushFails(t *testing.T) {
 // have one free card and the model present.
 func twoNodeGangFixture(t *testing.T, name string) (*store.Store, *store.Deployment, []*store.Node, *distributedTestHub) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

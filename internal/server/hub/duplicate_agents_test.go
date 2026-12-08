@@ -59,7 +59,7 @@ func connect(t *testing.T, h *Hub, uuid, instance, host, remote string) *Session
 	s := newSession(h, nil, ctrl, remote)
 	s.NodeUUID = uuid
 	s.instanceID, s.hostname = instance, host
-	t.Cleanup(func() { s.Close(); _ = peer.Close() })
+	t.Cleanup(func() { s.End(endRevoked); _ = peer.Close() })
 	h.register(s)
 	return s
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // ClusterObservation is what one member sees of its control-plane cluster at
@@ -36,6 +38,10 @@ type ClusterObservation struct {
 	// cannot be told.
 	Shortfall ClusterShortfall
 	Members   []ClusterObservedMember
+	// StorageStalls is the cluster's suggestion from the members' storage
+	// stall warnings, nil while no member warns
+	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md).
+	StorageStalls *ClusterStallsAdvice
 }
 
 // ClusterFaultTolerance is the verdict of the report's "Fault tolerant" line.
@@ -94,6 +100,44 @@ type ClusterObservedMember struct {
 	// process", "refused", "timed out", "unreachable" or "not observed". For
 	// Self it reports the local listener the same way.
 	Listener string
+	// StorageStalls is what the member answered the storage stall question;
+	// Stalls is its warning when the answer is ClusterStallsWarning.
+	StorageStalls ClusterStallsState
+	Stalls        *ClusterMemberStalls
+}
+
+// ClusterStallsState is a member's answer to the storage stall question.
+type ClusterStallsState string
+
+const (
+	// ClusterStallsNone: the member answered and gives no warning.
+	ClusterStallsNone ClusterStallsState = "none"
+	// ClusterStallsWarning: the member's warning stands.
+	ClusterStallsWarning ClusterStallsState = "warning"
+	// ClusterStallsUnknown: the member was not asked, gave no answer, or its
+	// program predates the question. It is not the same as no warning.
+	ClusterStallsUnknown ClusterStallsState = "unknown"
+)
+
+// ClusterMemberStalls is one member's storage stall warning: a
+// messages.ErrorClusterStalls* code, its parameters
+// (Params.Params(Code) gives the interpolation map) and when it began.
+type ClusterMemberStalls struct {
+	Code   string
+	Params messages.ClusterStalls
+	Since  time.Time
+}
+
+// ClusterStallsAdvice is the cluster's suggestion. Code is
+// messages.ErrorClusterStallsExceedTier, with the tier every member needs
+// and the tiers to roll through to it, or
+// messages.ErrorClusterStallsTooLongForAnyTier, with the longest stall any
+// tier covers.
+type ClusterStallsAdvice struct {
+	Code          string
+	SuggestedTier string
+	Steps         []string
+	LimitMS       int64
 }
 
 // ErrClusterObservationTimeout is returned for a non-positive probe timeout.

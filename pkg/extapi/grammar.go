@@ -33,6 +33,10 @@ var (
 	capabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31}){0,3}$`)
 	// A lower_snake word: kinds, roles, table names, parameter names, ids.
 	wordPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	// A table kind: a lower_snake word, or up to three of them joined by
+	// dots ("actions.restrictions"), the object grammar of a push
+	// permission, so every kind a permission may name can be pushed.
+	kindPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31}){0,2}$`)
 	// A permission: "<verb>:<object>", for example "read:fleet" or
 	// "push:node_holds"; see Permission verbs.
 	permissionPattern = regexp.MustCompile(`^[a-z]+:[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31}){0,2}$`)

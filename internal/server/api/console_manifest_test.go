@@ -13,17 +13,36 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
+// actionsJSON is the manifest's "actions" array of the vocabulary's
+// actions at level (0 for every action), in ordinal order.
+func actionsJSON(level auth.ActionLevel) string {
+	var names []string
+	for _, a := range auth.AllActions() {
+		if level == 0 || a.Level() == level {
+			names = append(names, `"`+a.Name()+`"`)
+		}
+	}
+	return "[" + strings.Join(names, ",") + "]"
+}
+
+// A community server's manifest names no feature, menu entry or banner;
+// its actions are the viewer's role ceiling: every action for the platform
+// administrator (by session or platform token), a member's for a member.
 func TestConsoleManifestOfACommunityServer(t *testing.T) {
 	rig := newTokenRig(t)
 	read := rig.mint("read")
 	if rec := rig.do("", "GET", "/api/v1/console/manifest", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous = %d %s", rec.Code, rec.Body)
 	}
-	for _, bearer := range []string{rig.session, read} {
+	member := sessionFor(t, rig, "user")
+	for bearer, actions := range map[string]string{rig.session: actionsJSON(0), read: actionsJSON(0), member: actionsJSON(auth.LevelMember)} {
 		rec := rig.do(bearer, "GET", "/api/v1/console/manifest", "")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"edition":"community","features":[],"nav":[],"banners":[]}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"edition":"community","features":[],"nav":[],"banners":[],"actions":`+actions+`}` {
 			t.Fatalf("community manifest = %d %s", rec.Code, rec.Body)
 		}
+	}
+	if !strings.HasPrefix(actionsJSON(auth.LevelMember), `["deployments.read","deployments.create",`) {
+		t.Fatalf("a member's actions = %s", actionsJSON(auth.LevelMember))
 	}
 	if rec := rig.do(rig.session, "POST", "/api/v1/console/manifest", ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST = %d", rec.Code)
@@ -93,7 +112,8 @@ func TestConsoleManifestCarriesFeaturesNavAndBanners(t *testing.T) {
 		`{"id":"b5","severity":"info","message":{"code":"BAD_KEY","message":"key dropped"}},` +
 		`{"id":"b6","severity":"info","message":{"code":"LONG_KEY","message":"key dropped"}},` +
 		`{"id":"b7","severity":"info","message":{"code":"LONGEST_KEY","message":"key kept"},"ack_key":"` + strings.Repeat("k", 128) + `"},` +
-		`{"id":"b8","severity":"info","message":{"code":"OFFSET_KEY","message":"key dropped"}}]}`
+		`{"id":"b8","severity":"info","message":{"code":"OFFSET_KEY","message":"key dropped"}}],` +
+		`"actions":` + actionsJSON(0) + `}`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("manifest = %d\n%s\nwant\n%s", rec.Code, rec.Body, want)
 	}

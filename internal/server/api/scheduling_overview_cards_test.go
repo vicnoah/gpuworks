@@ -28,7 +28,7 @@ func TestSchedulingOverviewOfAReplicaSpanningCardsBesideASleeper(t *testing.T) {
 		}
 	}
 	mk := func(name, policy string) *store.Deployment {
-		dep, err := rig.st.CreateDeployment(presetDeployment(&store.Deployment{ModelID: 1, NodeID: n.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, policy))
+		dep, err := createDeployment(rig.st, presetDeployment(&store.Deployment{ModelID: 1, NodeID: n.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, policy))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestSchedulingOverviewOfAReplicaSpanningCardsBesideASleeper(t *testing.T) {
 		{UUID: "side-d", DeploymentID: side.ID, NodeID: n.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 1, SleepResidueBytes: 2 * gib, DesiredStateJSON: `{"desired_sleep":1,"memory_claim_bytes":` + fmt.Sprint(12*gib) + `}`},
 	} {
 		in := in
-		in.CreatedAt = time.Now().UTC().Add(-2 * time.Hour)
+		in.CreatedAt, in.TenantID = time.Now().UTC().Add(-2*time.Hour), store.DefaultTenantID
 		if err := rig.st.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)
 		}

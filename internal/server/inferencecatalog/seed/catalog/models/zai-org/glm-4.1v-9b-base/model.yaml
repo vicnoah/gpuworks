@@ -46,7 +46,7 @@ specs:
     TRANSFORMERS_OFFLINE: '1'
   assets:
   - file: assets/gpuworks-vision_remote-runtime.tar.gz
-    sha256: 96a58516ab8a27abdc685b38062c1d8a9691283c6ece1a34fb7412acf4479f38
+    sha256: 50f10572a2a8a23dcbeccf4f3ea6e85d4f86ccd1486e5eb14e5a5e27b3beff1c
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3

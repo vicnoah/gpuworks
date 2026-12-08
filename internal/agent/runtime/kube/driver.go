@@ -168,6 +168,9 @@ func New(o Options) *Driver {
 		idleReturn: o.IdleReturn, now: time.Now, log: o.Log, poll: o.Poll,
 		hamiScheduler: cmp.Or(o.HAMiScheduler, DefaultHAMiScheduler), podsTTL: 10 * time.Second,
 	}
+	if o.CardDevices != nil && o.Images != nil {
+		d.cards.holdCards = d.holdCardIndexes
+	}
 	return d
 }
 

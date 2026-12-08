@@ -42,8 +42,8 @@ func writeErr(w http.ResponseWriter, code int, err error) { writeErrWith(w, code
 func writeErrWith(w http.ResponseWriter, code int, err error, extra map[string]any) {
 	// Both mean "not here, now": a closed member, or a follower asked for a
 	// write only the scheduling leader may commit. Nothing committed, so 503
-	// lets the edge try the next member instead of surfacing a server error
-	// for a healthy cluster.
+	// tells the client it may send the request again, instead of surfacing a
+	// server error for a healthy cluster; the entry does not replay it.
 	if errors.Is(err, store.ErrBusinessWritesClosed) || errors.Is(err, store.ErrStaleSchedulingGeneration) {
 		code = http.StatusServiceUnavailable
 	}
@@ -55,9 +55,13 @@ func writeErrWith(w http.ResponseWriter, code int, err error, extra map[string]a
 		code = http.StatusInsufficientStorage
 	}
 	// Both mean "not here, now": a closed member, or a follower asked for a
-	// write only the scheduling leader may commit. 503 lets the edge try the
-	// next member instead of surfacing a server error for a healthy cluster.
-	if errors.Is(err, store.ErrBusinessWritesClosed) || errors.Is(err, store.ErrStaleSchedulingGeneration) {
+	// write only the scheduling leader may commit. 503 tells the client it may
+	// send the request again instead of surfacing a server error for a healthy
+	// cluster; the entry does not replay it. So does a statement the cluster
+	// database leader refused for a checkpoint for longer than the storage
+	// tier waits: it did not run.
+	if errors.Is(err, store.ErrBusinessWritesClosed) || errors.Is(err, store.ErrStaleSchedulingGeneration) ||
+		checkpointBusy(err) {
 		code = http.StatusServiceUnavailable
 	}
 	response := map[string]any{"error": err.Error()}
@@ -129,6 +133,30 @@ type productErrorNoter interface {
 	NoteProductError(code string, params map[string]any)
 }
 
+// credentialNoter is a response writer that records the credential a
+// request used: the server's access log, which writes it on the request's
+// line next to the client address. signIn marks a request that opened the
+// session it names, whose line carries the address whatever the method.
+type credentialNoter interface {
+	NoteCredential(ref string, signIn bool)
+}
+
+// noteCredential hands ref to the first writer in w's wrapping chain that
+// records it.
+func noteCredential(w http.ResponseWriter, ref string, signIn bool) {
+	for w != nil {
+		if noter, ok := w.(credentialNoter); ok {
+			noter.NoteCredential(ref, signIn)
+			return
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = unwrapper.Unwrap()
+	}
+}
+
 // noteProductError hands code and params to the first writer in w's wrapping
 // chain that records them.
 func noteProductError(w http.ResponseWriter, code string, params map[string]any) {
@@ -148,3 +176,11 @@ func noteProductError(w http.ResponseWriter, code string, params map[string]any)
 // errStreamingUnsupported answers a streaming route whose response writer
 // cannot flush.
 var errStreamingUnsupported = errors.New("streaming unsupported")
+
+// checkpointBusy is CLUSTER_DATABASE_CHECKPOINT_BUSY: the cluster database
+// leader refused a statement for a checkpoint for as long as the storage
+// tier waits, and the statement never ran.
+func checkpointBusy(err error) bool {
+	var product *messages.ProductError
+	return errors.As(err, &product) && product.Code() == messages.ErrorClusterDatabaseCheckpointBusy
+}

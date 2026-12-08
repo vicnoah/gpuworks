@@ -21,6 +21,8 @@ const (
 const (
 	BlockerOnline    = "online"
 	BlockerInstances = "instances"
+	// BlockerDeployments: a deployment names one of the entry's nodes.
+	BlockerDeployments = "deployments"
 )
 
 // View is what the server derives of an entry for its list and detail.
@@ -191,6 +193,8 @@ func (m *Memory) Views(st ViewStore, rows []store.SlurmCluster, computeNodes fun
 			v.DeleteBlocker = BlockerOnline
 		case b.Instances > 0:
 			v.DeleteBlocker = BlockerInstances
+		case b.Deployments > 0:
+			v.DeleteBlocker = BlockerDeployments
 		}
 		out[c.ID] = v
 	}

@@ -9,9 +9,7 @@ import (
 	"path/filepath"
 
 	"gpuworks.ai/gpuworks/internal/debuglog"
-	"gpuworks.ai/gpuworks/internal/securefile"
 	"gpuworks.ai/gpuworks/internal/server/api"
-	"gpuworks.ai/gpuworks/internal/server/bus"
 
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/hub"
@@ -103,30 +101,39 @@ func (s diagnosticsScope) UnknownNode(uuids []string) (string, bool) {
 type OfflineDiagnosticsRequest struct {
 	DataDir string
 	DBPath  string
-	LogFile string
+	// Store is the main database, opened by the caller on the backend the
+	// build serves, the way every maintenance command opens it
+	// (docs/adr/0107); the collection reads it and leaves it open. Nil
+	// only with RecordsUnread.
+	Store *store.Store
+	// RecordsUnread is why the caller could not open the main database:
+	// the collection then holds the files and logs, and db fails with it.
+	RecordsUnread error
+	LogFile       string
 	// WorkDir is where the collection is staged and packed; empty means the
 	// data directory's diagnostics/bundles, which a full disk refuses.
 	WorkDir string
 	Request diagnostics.BundleRequest
-	// Extensions are the build's modules: their migrations run when the
-	// store opens, as they do in New.
-	Extensions Extensions
 }
 
 // CollectDiagnosticsOffline builds the collection and answers its archive.
-func CollectDiagnosticsOffline(ctx context.Context, in OfflineDiagnosticsRequest, log *slog.Logger, policies ...securefile.Policy) (diagnostics.Bundle, string, error) {
-	st, err := store.OpenWith(in.DBPath, bus.New(), store.OpenOptions{Policies: policies, Extensions: MigrationSets(in.Extensions)})
-	if err != nil {
-		return diagnostics.Bundle{}, "", err
+func CollectDiagnosticsOffline(ctx context.Context, in OfflineDiagnosticsRequest, log *slog.Logger) (diagnostics.Bundle, string, error) {
+	var m *diagnostics.Manager
+	if in.Store == nil {
+		if in.RecordsUnread == nil {
+			return diagnostics.Bundle{}, "", errors.New("an offline collection needs the main database or why it could not be opened")
+		}
+		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, noRecordsScope{}, log)
+		m.SetSources(recordlessSources{files: diagnosticsSources{logFile: in.LogFile, dataDir: in.DataDir}, why: in.RecordsUnread})
+	} else {
+		obs, err := openObservability(in.DataDir)
+		if err != nil {
+			return diagnostics.Bundle{}, "", err
+		}
+		defer obs.Close()
+		m = diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, diagnosticsScope{in.Store}, log)
+		m.SetSources(diagnosticsSources{st: in.Store, logs: obs.Logs(), ux: obs.UX(), logFile: in.LogFile, dataDir: in.DataDir})
 	}
-	defer st.Close()
-	obs, err := openObservability(in.DataDir)
-	if err != nil {
-		return diagnostics.Bundle{}, "", err
-	}
-	defer obs.Close()
-	m := diagnostics.NewManager(filepath.Join(in.DataDir, "diagnostics"), debuglog.New(slog.DiscardHandler), offlineNodes{}, diagnosticsScope{st}, log)
-	m.SetSources(diagnosticsSources{st: st, logs: obs.Logs(), ux: obs.UX(), logFile: in.LogFile, dataDir: in.DataDir})
 	if unclassified := unclassifiedCluster(Config{DataDir: in.DataDir, DBPath: in.DBPath, LogFile: in.LogFile}); unclassified != nil {
 		// The command said so on its way here; the archive says so too.
 		m.SetCluster(unclassified)

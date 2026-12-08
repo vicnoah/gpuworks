@@ -54,7 +54,7 @@ func TestExecRunnerEscalatesThroughSudo(t *testing.T) {
 	noop := filepath.Join(dir, "noop")
 	writeFile(t, noop, "#!/bin/sh\nexit 0\n", 0o755)
 
-	runner := ExecRunner{Euid: func() int { return 1000 }, Stderr: io.Discard}
+	runner := ExecRunner{Euid: func() int { return 1000 }, Stderr: io.Discard, SudoPath: filepath.Join(dir, "sudo")}
 	if err := runner.Run(context.Background(), Command{Path: noop, Args: []string{"--flag"}, Sudo: true}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

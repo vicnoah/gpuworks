@@ -176,6 +176,21 @@ func (f *fakeStore) EnableLinkedAccount(_, subject string) (User, error) {
 	return f.find(subject)
 }
 
+// LockLinkedAccount refuses, as the core does, a reason a connector may
+// not write (admin, or one outside the set) before it reads the link.
+func (f *fakeStore) LockLinkedAccount(_, subject, reason string, _ *time.Time) (User, error) {
+	f.calls = append(f.calls, "lock:"+reason)
+	if reason != "policy" && reason != "security" {
+		return User{}, messages.NewProductError(messages.ErrorStateReasonInvalid, "an extension locks with policy or security", map[string]any{"reason": reason})
+	}
+	return f.find(subject)
+}
+
+func (f *fakeStore) UnlockLinkedAccount(_, subject string) (User, error) {
+	f.calls = append(f.calls, "unlock")
+	return f.find(subject)
+}
+
 func (f *fakeStore) RevokeLinkedAccountSessions(_, subject string) (User, int, error) {
 	f.calls = append(f.calls, "revoke")
 	u, err := f.find(subject)
@@ -200,10 +215,12 @@ func (f *fakeStore) IssueSignInTicket(_, _ uint, _, _ string, ttl time.Duration)
 
 // A sign-in signs the linked account in without renaming it, creates an
 // account for an unlinked identity only when the site provisions accounts,
-// refuses a disabled account, and passes a store refusal on unchanged.
+// refuses a disabled or locked account with the refusal the store read, and
+// passes a store refusal on unchanged.
 func TestASignInFindsOrCreatesTheAccountAndNeverRenamesIt(t *testing.T) {
 	handle := strings.Repeat("a", 64)
-	st := &fakeStore{linked: map[string]User{"corp:1": {ID: 1, Username: "alice"}, "corp:2": {ID: 2, Username: "bob", Disabled: true}}}
+	st := &fakeStore{linked: map[string]User{"corp:1": {ID: 1, Username: "alice"}, "corp:2": {ID: 2, Username: "bob", Disabled: true, SignInRefusal: messages.UserDisabled()},
+		"corp:3": {ID: 3, Username: "dan", SignInRefusal: messages.AccountLocked("security", nil)}}}
 	r := NewRegistry(st, serverconfig.ProvisionAuto, nil)
 	if err := r.Declare("m", "acme"); err != nil {
 		t.Fatal(err)
@@ -222,6 +239,12 @@ func TestASignInFindsOrCreatesTheAccountAndNeverRenamesIt(t *testing.T) {
 	st.calls = nil
 	if _, err := a.SignIn("acme", "corp:2", Profile{Username: "bob"}, handle); code(err) != messages.ErrorUserDisabled || strings.Join(st.calls, ",") != "linked" {
 		t.Fatalf("a disabled account's sign-in = %v, calls %v", err, st.calls)
+	}
+	st.calls = nil
+	var pe *messages.ProductError
+	if _, err := a.SignIn("acme", "corp:3", Profile{Username: "dan"}, handle); !errors.As(err, &pe) || pe.Code() != messages.ErrorAccountLocked ||
+		pe.Params()["reason"] != "security" || strings.Join(st.calls, ",") != "linked" {
+		t.Fatalf("a locked account's sign-in = %v, calls %v", err, st.calls)
 	}
 
 	refusal := messages.NewProductError(messages.ErrorIdentityUsernameTaken, "taken", map[string]any{"username": "carol"})
@@ -564,5 +587,46 @@ func TestARefusalNamesTheEntryOfTheOwnersSource(t *testing.T) {
 	out, owned := r.Refusal("other", "acme", cause)
 	if owned || out.Refusal != messages.ErrorServiceUnavailable || out.Params != nil || out.Err != nil {
 		t.Fatalf("a refusal for another's source = %+v %v", out, owned)
+	}
+}
+
+// Lock and Unlock act only on the module's own sources, pass the store's
+// refusals on unchanged (an admin reason, an administrator, an unlinked
+// identity) and log what they changed.
+func TestLockAndUnlockActOnTheModulesSourcesOnly(t *testing.T) {
+	var logs strings.Builder
+	st := &fakeStore{linked: map[string]User{"corp:1": {ID: 1, Username: "alice"}}}
+	r := NewRegistry(st, serverconfig.ProvisionAuto, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err := r.Declare("m", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	a := r.For("m")
+	if err := a.Lock("other", "corp:1", nil, "policy"); code(err) != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("lock in another source = %v", err)
+	}
+	if err := a.Unlock("other", "corp:1"); code(err) != messages.ErrorIdentitySourceConflict {
+		t.Fatalf("unlock in another source = %v", err)
+	}
+	if len(st.calls) != 0 {
+		t.Fatalf("a refused source reached the store: %v", st.calls)
+	}
+	if err := a.Lock("acme", "corp:1", nil, "admin"); code(err) != messages.ErrorStateReasonInvalid {
+		t.Fatalf("lock with admin = %v", err)
+	}
+	if err := a.Lock("acme", "nobody", nil, "policy"); code(err) != messages.ErrorExternalIdentityNotFound {
+		t.Fatalf("lock an unlinked identity = %v", err)
+	}
+	until := time.Now().Add(time.Hour)
+	if err := a.Lock("acme", "corp:1", &until, "security"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Unlock("acme", "corp:1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(st.calls, ","); got != "lock:admin,lock:policy,lock:security,unlock" {
+		t.Fatalf("calls = %s", got)
+	}
+	if !strings.Contains(logs.String(), "action=lock") || !strings.Contains(logs.String(), "action=unlock") || strings.Contains(logs.String(), "corp:1") {
+		t.Fatalf("logs = %s", logs.String())
 	}
 }

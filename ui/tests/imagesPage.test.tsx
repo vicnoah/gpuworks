@@ -28,15 +28,14 @@ function WhereAmI() {
 }
 const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const { default: userEvent } = await import("@testing-library/user-event");
-const { message } = await import("antd");
 const { default: ImagesPage } = await import("../src/pages/ImagesPage.tsx");
-const { Toaster } = await import("../src/components/ui/toast.tsx");
+const { toast, Toaster } = await import("../src/components/ui/toast.tsx");
 
 const z = zhImages;
 let restoreFetch = () => {};
 afterEach(() => {
   cleanup();
-  message.destroy();
+  toast.dismiss();
   restoreFetch();
 });
 
@@ -61,8 +60,6 @@ const SYNC_RESULT = {
 };
 const RESULT_TOAST = "新增 3 · 更新 22 · 删除 71 · 转为旧版本 1";
 
-// antd keeps closing toasts in the DOM under jsdom (no transition end), so a
-// toast is proven by the count of its text going up, not by its presence.
 async function expectNewToast(text: string, action: () => Promise<void>) {
   const before = screen.queryAllByText(text).length;
   await action();
@@ -74,7 +71,7 @@ async function openSeries(user: ReturnType<typeof userEvent.setup>, name: string
   // (pointer-events: none) lifts; a slow run would click into the veil.
   const row = await waitFor(() => {
     const button = screen.getByRole("button", { name });
-    assert.ok(!button.closest(".ant-spin-blur"), "the series list is still loading");
+    assert.ok(button.closest("table")?.getAttribute("aria-busy") !== "true", "the series list is still loading");
     return button;
   });
   await user.click(row);
@@ -86,10 +83,10 @@ async function openSeries(user: ReturnType<typeof userEvent.setup>, name: string
 async function expandNodeRows(user: ReturnType<typeof userEvent.setup>, drawer: HTMLElement) {
   const pane = await waitFor(() => {
     const active = within(drawer).queryByRole("tabpanel");
-    assert.ok(active && within(active).queryAllByRole("button", { name: z.nodeTable.expand }).length > 0, "the node rows are listed");
+    assert.ok(active && within(active).queryAllByRole("button", { name: zhCommon.resourceTable.expandRow }).length > 0, "the node rows are listed");
     return active;
   });
-  for (const button of within(pane).getAllByRole("button", { name: z.nodeTable.expand })) await user.click(button);
+  for (const button of within(pane).getAllByRole("button", { name: zhCommon.resourceTable.expandRow })) await user.click(button);
 }
 
 test("the page names three image sources and offers no offline package or manifest URL", async () => {
@@ -229,7 +226,7 @@ test("system images are read-only and an older one shows its references", async 
   assert.equal(within(drawer).queryByRole("button", { name: /删除系列/ }) !== null, false);
   await user.click(within(drawer).getByRole("link", { name: "gpustack/runner:cuda12.9-vllm0.25.1" }));
   // Picking the version opens the node tab on it.
-  await waitFor(() => assert.ok(drawer.querySelector('.ant-select-selection-item[title="gpustack/runner:cuda12.9-vllm0.25.1"]')));
+  await waitFor(() => assert.equal(within(drawer).getByRole("combobox", { name: z.detail.version }).textContent, "gpustack/runner:cuda12.9-vllm0.25.1"));
   assert.equal(within(drawer).queryByRole("button", { name: /删除版本/ }) !== null, false);
   assert.equal(within(drawer).queryByText(/常用候选|常用参数/) !== null, false, "no series defaults editor");
 });
@@ -240,12 +237,7 @@ test("a community series is deleted from its detail drawer after confirming", as
   await user.click(screen.getByRole("tab", { name: "社区镜像" }));
   const drawer = await openSeries(user, communitySeries.name);
   await user.click(within(drawer).getByRole("button", { name: /删除系列/ }));
-  const confirm = await waitFor(() => {
-    const button = [...document.querySelectorAll(".ant-popover:not(.ant-popover-hidden) button")]
-      .find((node) => node.textContent?.replace(/\s/g, "") === "删除");
-    assert.ok(button);
-    return button as HTMLElement;
-  });
+  const confirm = await screen.findByRole("button", { name: z.common.delete, exact: true });
   await user.click(confirm);
   await waitFor(() => assert.ok(calls.some((call) => call.method === "DELETE" && call.path === "/api/v1/image-series/3")));
 });
@@ -319,7 +311,7 @@ test("the catalog list carries counts only: version coverage and the summary rea
   });
   assert.ok(within(row).getByText("1 / 3"), "present / total from the counts");
   await user.click(within(drawer).getByRole("link", { name: systemVersion.image_ref }));
-  await waitFor(() => assert.ok(drawer.querySelector(".detail-section .ant-spin-spinning"), "the node table waits for the detail"));
+  await waitFor(() => assert.ok(within(drawer).getByRole("table", { busy: true }), "the node table waits for the detail"));
   assert.equal(within(drawer).queryByText("gpu-01") !== null, false, "no node row comes from the list");
   release?.();
   await within(drawer).findByText("gpu-01");
@@ -407,8 +399,8 @@ test("while a node of the open series is transferring, the detail is polled fast
     const shownProgress = () => {
       // Only gpu-03 is transferring; read its row alone.
       const row = within(drawer).queryByText("gpu-03")?.closest("tr");
-      const cell = row ? within(row as HTMLElement).queryByText(/^[\d.]+ (?:KiB|MiB) \//) : null;
-      const done = /^([\d.]+) (KiB|MiB) \//.exec(cell?.textContent ?? "");
+      const cell = row ? within(row as HTMLElement).queryByText(/^[\d.]+ (?:KiB|MiB)$/) : null;
+      const done = /^([\d.]+) (KiB|MiB)$/.exec(cell?.textContent ?? "");
       return done ? Number.parseFloat(done[1]) * (done[2] === "MiB" ? 1024 : 1) : -1;
     };
     await waitFor(() => assert.ok(shownProgress() >= 0, "progress is shown"));

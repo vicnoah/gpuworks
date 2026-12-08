@@ -51,11 +51,11 @@ func attentionFixture(t *testing.T) *networkAPI {
 	must(err)
 	model, err := n.store.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/attention", Revision: "main", Name: "org/attention"})
 	must(err)
-	failed, err := n.store.CreateDeployment(&store.Deployment{Name: "broken", ModelID: model.ID, NodeID: nodes[0].ID, Replicas: 1})
+	failed, err := createDeployment(n.store, &store.Deployment{Name: "broken", ModelID: model.ID, NodeID: nodes[0].ID, Replicas: 1})
 	must(err)
 	_, err = n.store.CreateInstance(&store.Instance{UUID: "inst-broken", DeploymentID: failed.ID, NodeID: nodes[0].ID, State: proto.InstFailed})
 	must(err)
-	_, err = n.store.CreateDeployment(&store.Deployment{Name: "fine", ModelID: model.ID, NodeID: nodes[0].ID, Replicas: 1, State: store.DeployStopped})
+	_, err = createDeployment(n.store, &store.Deployment{Name: "fine", ModelID: model.ID, NodeID: nodes[0].ID, Replicas: 1, State: store.DeployStopped})
 	must(err)
 	for _, p := range []store.Provider{
 		{Name: "runpod-ok", Kind: "runpod", State: "valid"},

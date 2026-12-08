@@ -3,8 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -15,43 +13,26 @@ import (
 
 // ---- deployments ----
 
+// cloneDeployment copies a deployment (deployment.Service.Clone).
 func (a *apiHandlers) cloneDeployment(w http.ResponseWriter, r *http.Request) {
-	id := parseUint(chi.URLParam(r, "id"))
-	original, err := a.d.Store.GetDeployment(id)
-	if err != nil {
+	cloning, err := a.storeDeployments().Clone(a.deploymentCaller(r), parseUint(chi.URLParam(r, "id")))
+	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	clone := *original
-	clone.ID = 0
-	clone.Name = original.Name + "-clone"
-	clone.ServedName = withServedNameSuffix(original.ServedName)
-	clone.State = store.DeployActive
-	clone.DesiredSleep = 0
-	clone.CreatedAt = time.Time{}
-	clone.UpdatedAt = time.Time{}
+	if err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	var override struct {
 		Name string `json:"name"`
 	}
 	if !decodeJSONBodyAs(w, r, &override, jsonBody{Optional: true}) {
 		return
 	}
-	if strings.TrimSpace(override.Name) != "" {
-		clone.Name = strings.TrimSpace(override.Name)
-		clone.ServedName = clone.Name
-	}
-	if !validateName(w, clone.Name) || !validateTextField(w, "served_name", clone.ServedName, deployment.MaxNameRunes) {
-		return
-	}
-	var created *store.Deployment
-	// The copy runs where the original may: its requirements are rows of
-	// their own, which copying the row does not carry.
-	reqs, err := a.d.Store.DeploymentRequirements(original.ID)
-	if err == nil {
-		created, err = a.d.Store.CreateDeploymentWithRequirements(&clone, reqs)
-	}
+	created, err := cloning.Create(override.Name)
 	if err != nil {
-		writeUseCaseErr(w, deployment.CreateRowError(err))
+		writeUseCaseErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, a.deploymentDTO(created, true))

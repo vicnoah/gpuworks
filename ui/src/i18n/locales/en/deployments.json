@@ -113,6 +113,7 @@
       "yieldOk": "Put to sleep and wake",
       "yieldCancel": "Cancel",
       "theOccupants": "the occupants",
+      "hintWaitOnly": "Waiting wakes what fits now and wakes the rest when the GPUs free up (it gives up after {{limit}}).",
       "hint": "Waiting wakes what fits now and wakes the rest when the GPUs free up (it gives up after {{limit}}). Putting the occupants to sleep frees the GPUs first; if an occupant cannot sleep, nothing is changed.",
       "heldOutside": "A process outside the platform holds the GPU"
     },
@@ -206,7 +207,9 @@
       "confirmOk": "Restart",
       "cancel": "Cancel",
       "started": "Restart requested",
-      "failed": "Failed to restart: {{detail}}"
+      "failed": "Failed to restart: {{detail}}",
+      "outdated_one": "{{count}} instance still runs the configuration from before {{time}}; a restart (replacing every replica) applies it.",
+      "outdated_other": "{{count}} instances still run the configuration from before {{time}}; a restart (replacing every replica) applies it."
     },
     "retry": {
       "exhausted": "A replica stopped being rebuilt after {{attempts}} failed attempts: {{reason}}",
@@ -316,6 +319,7 @@
       },
       "roleSummary": "{{role}} · TP {{tp}} · {{ready}}/{{desired}} ready",
       "roleAsleep": "{{count}} asleep",
+      "placementWait": "{{role}} replica {{index}} is waiting to be placed",
       "scale": {
         "action": "Scale roles",
         "title": "Scale PD roles",
@@ -442,6 +446,7 @@
       "container_launch": "Starting Container",
       "health_check": "Waiting for Engine Readiness",
       "optimizing": "Optimizing",
+      "headless_up": "Container up; rank 0 decides when the group is ready",
       "sleep": "Sleep / wake failed",
       "image_pull_retry": "Image Source Failed",
       "default": "Preparing"
@@ -452,6 +457,7 @@
       "INSTANCE_STATE_CHANGED": "State changed to {{state}}",
       "INSTANCE_STATUS_UPDATED": "State reported as {{state}}",
       "INSTANCE_SLEEP_RESULT": "Sleep transition {{result}} (L{{level}})",
+      "INSTANCE_EARLIER_ATTEMPT_ENDED": "An earlier container ({{container}}) ended as {{state}}; this instance runs a newer one",
       "PD_HANDOFF_VERIFIED": "KV handoff verified: {{bytes}} over {{transport}}",
       "PD_HANDOFF_NOT_RDMA": "KV handoff did not use RDMA: {{bytes}} moved, only {{rdmaBytes}} counted on the RDMA ports",
       "PD_HANDOFF_FAILED": "KV handoff failed ({{reason}})",
@@ -480,12 +486,14 @@
       "WAKE_WAIT_TIMEOUT": "Stopped waiting for room to wake instance {{instances}} after {{waited}}",
       "SCHEDULE_ACTION_FAILED": "Scheduled {{action}} failed: {{reason}}",
       "SCHEDULE_ACTION_FAILED_preempt": "Failed to {{action}} to give up GPUs: {{reason}}",
+      "SCHEDULE_ACTION_SKIPPED": "Scheduled {{action}} skipped: the server's limit refuses it now; the next occurrence is judged again",
       "YIELDED_FOR_WAKE": "Put to sleep (L{{level}}) to make room for waking {{deployment}}",
       "NODE_REPLACED": "Reschedule on node loss: node {{from}} stayed offline for over {{after}}, {{what}} {{target}}",
       "NODE_REPLACE_REVERTED": "Node {{to}} came back before {{what}} ran on {{from}}: the rescheduling is undone",
       "NODE_REPLACE_NO_CANDIDATE": "Nodes {{nodes}} stayed offline, but no other node can take their replicas",
       "NODE_DRAIN_MOVED": "{{what}} moved off a draining node",
-      "UNIT_PLACED": "Automatic placement: {{what}} placed on {{to}}{{from}}{{cause}}"
+      "UNIT_PLACED": "Automatic placement: {{what}} placed on {{to}}{{from}}{{cause}}",
+      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "No node meets the driver image {{image}} needs (≥ {{minimum_driver}}); a replica was placed on {{node}}, driver {{driver}}"
     },
     "actorNote": " (by {{actor}})",
     "reasonNote": "; it failed with: {{reason}}",
@@ -581,6 +589,7 @@
     },
     "diagnoseButton": "AI Diagnosis",
     "previousAttempt": "Previous attempt",
+    "outdatedConfig": "Earlier configuration",
     "commandMode": {
       "manual": "Manual command"
     },
@@ -1146,7 +1155,9 @@
   },
   "instanceNote": {
     "INSTANCE_CARD_SHARED_OUTSIDE": "Shares GPU {{gpu_indexes}} with processes outside the platform ({{foreign_gib}} GiB), which can slow inference.",
-    "INSTANCE_CARD_SHARED_OUTSIDE_UNKNOWN": "Shares GPU {{gpu_indexes}} with processes outside the platform (memory unknown), which can slow inference."
+    "INSTANCE_CARD_SHARED_OUTSIDE_UNKNOWN": "Shares GPU {{gpu_indexes}} with processes outside the platform (memory unknown), which can slow inference.",
+    "INSTANCE_NODE_RUNTIME_UNREACHABLE": "The container runtime on {{node}} does not answer; until it does, this instance can be neither started, checked nor removed.",
+    "INSTANCE_NODE_RUNTIME_SETUP_FAILED": "The container runtime on {{node}} could not be set up, so this instance can be neither started, checked nor removed."
   },
   "imagePreparation": {
     "label": "Image preparation progress",
@@ -1161,5 +1172,13 @@
     "unavailable": "Progress unavailable",
     "transferred": "Transferred {{size}}",
     "reload": "Reload"
+  },
+  "wakeRefusalError": {
+    "listSeparator": ", ",
+    "sleepers": "GPU {{gpu_indexes}} on {{node}} cannot take the sleeping instance back: {{shortfall_gib}} GiB short. The sleeping deployments {{sleepers}} keep part of its memory; stopping them frees it.",
+    "unknown": "GPU {{gpu_indexes}} on {{node}} cannot take the sleeping instance back: {{shortfall_gib}} GiB short."
+  },
+  "runtimeFailure": {
+    "oomKilledAtLimitError": "The container was killed at its memory limit of {{limit}} (code {{exit_code}}). Raise the deployment's memory limit."
   }
 }

@@ -243,7 +243,7 @@ func TestMultiNodeManualCommandPortTakenOnlyOnTheServingRank(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			held, err := r.st.CreateDeployment(&store.Deployment{Name: "holder", ModelID: r.modelID, NodeID: node.ID, Replicas: 1, PlacementStrategy: store.PlacementSpread})
+			held, err := createDeployment(r.st, &store.Deployment{Name: "holder", ModelID: r.modelID, NodeID: node.ID, Replicas: 1, PlacementStrategy: store.PlacementSpread})
 			if err != nil {
 				t.Fatal(err)
 			}

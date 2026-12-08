@@ -1,5 +1,5 @@
 import { afterEach } from "node:test";
-import { fireEvent, render, screen, waitFor, within, userEvent, installFetch, z, ARCHIVE_URL, openNightly, spaced, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, cleanup, message } from "./helpers/imagePullRequest.tsx";
+import { render, screen, waitFor, within, userEvent, installFetch, z, ARCHIVE_URL, openNightly, spaced, PULL, posts, ACCEPTED, assert, test, I18nextProvider, dom, i18n, json, nightlyVersion, zhCommon, React, makeRenderPage, cleanup, toast } from "./helpers/imagePullRequest.tsx";
 // What the image page sends when a node pulls an image, part two: an archive URL import, a
 // manual copy from a node, and the outbound policy and upstream errors an archive address
 // raises. The shared fixture is in helpers/imagePullRequest.tsx.
@@ -7,7 +7,7 @@ import { fireEvent, render, screen, waitFor, within, userEvent, installFetch, z,
 let restoreFetch = () => {};
 afterEach(() => {
   cleanup();
-  message.destroy();
+  toast.dismiss();
   restoreFetch();
 });
 const renderPage = makeRenderPage((restore) => { restoreFetch = restore; });
@@ -20,13 +20,20 @@ test("an archive URL import still names the url source with its relay choice", a
     if (call.method === "PATCH" && call.path === "/api/v1/images/versions/31") return json(200, { ...nightlyVersion, registry_sources: [ARCHIVE_URL] });
     return ACCEPTED(call);
   });
-  const { row } = await openNightly(user);
-  fireEvent.mouseDown(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
-  await user.click(await screen.findByText(z.nodeTable.sourceFromURL, { selector: ".ant-select-item-option-content" }));
-  await user.click(within(row).getByRole("button", { name: z.nodeTable.pullFromURL }));
-  await user.type(await screen.findByLabelText(z.import.url.label), ARCHIVE_URL);
-  await user.click(screen.getByRole("button", { name: spaced(z.import.url.resolve) }));
+  const { row, drawer } = await openNightly(user);
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await user.click(await screen.findByRole("option", { name: z.nodeTable.sourceFromURL }));
+  const openArchive = within(row).getByRole("button", { name: z.nodeTable.pullFromURL });
+  await user.click(openArchive);
+  const address = await screen.findByRole("textbox", { name: z.import.url.label });
+  await user.click(address);
+  await user.keyboard("{Escape}");
+  await waitFor(() => assert.equal(address.isConnected, false));
+  assert.ok(drawer.isConnected, "Escape on the archive dialog keeps the node distribution open");
+  await user.click(openArchive);
+  await user.type(await screen.findByRole("textbox", { name: z.import.url.label }), ARCHIVE_URL + "{Enter}");
   await screen.findByText("1.0 MiB");
+  assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync").length, 0, "Enter resolves the archive before the operator confirms acquisition");
   await user.click(screen.getByRole("checkbox", { name: z.nodeTable.relay }));
   await user.click(screen.getByRole("button", { name: PULL }));
   await waitFor(() => assert.equal(posts(calls, "/api/v1/images/31/nodes/n3/sync").length, 1));
@@ -42,14 +49,13 @@ test("a manual copy from a node still names source_node and its rate", async () 
   const { calls, user } = renderPage({ state: "absent" }, (call) =>
     call.method === "POST" && call.path === "/api/v1/images/31/nodes/n3/sync/probe" ? json(200, { state: "ready" }) : ACCEPTED(call));
   const { row } = await openNightly(user);
-  fireEvent.mouseDown(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
-  await user.click(await screen.findByText(z.nodeTable.peerOption, { selector: ".ant-select-item-option-content" }));
+  await user.click(within(row).getByRole("combobox", { name: z.nodeTable.column.source }));
+  await user.click(await screen.findByRole("option", { name: z.nodeTable.peerOption }));
   await user.click(within(row).getByRole("button", { name: z.nodeTable.peerAction }));
   const dialog = z.nodeTable.peerDialog;
   await screen.findByText(dialog.description);
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: dialog.source }));
-  await waitFor(() => assert.ok(screen.getAllByText("gpu-01").length > 1));
-  await user.click(screen.getAllByText("gpu-01").at(-1)!);
+  await user.click(screen.getByRole("combobox", { name: dialog.source }));
+  await user.click(await screen.findByRole("option", { name: "gpu-01" }));
   await user.click(screen.getByRole("button", { name: z.nodeTable.testTransport }));
   await screen.findByText(dialog.probeOk);
   await user.click(screen.getByRole("button", { name: dialog.start }));

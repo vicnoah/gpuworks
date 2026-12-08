@@ -9,14 +9,12 @@ Each invocation owns a fresh server/SQLite; no agent, GPU or external registry.
 Tagged references are metadata, not downloaded images. Artifacts, private state
 and cleanup use image_catalog_runner; optional --server-bin/--artifact-dir.
 """
-import json
-import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
-from image_catalog import button, cleanup, observe, open_custom, read_detail, strings
+from image_catalog_helpers import archive_method, button, cleanup, imported_series, observe, open_custom, read_detail, select, strings
 from image_catalog_runner import run
 from platform_token_read_revoke import check, collection
 
@@ -26,34 +24,27 @@ FRAMEWORKS = [("cuda", "CUDA"), ("cann", "CANN"), ("rocm", "ROCm"),
 ARCHITECTURES = [(value, value) for value in ("multi", "amd64", "arm64")]
 
 
-def choose(control, label):
-    control.focus()
-    control.press("ArrowDown")
-    expect(control).to_have_attribute("aria-expanded", "true")
-    # AntD virtual options have a separate ARIA mirror. Click the visible label;
-    # the form is new/empty or we select a different value from its default.
-    control.page.get_by_text(label, exact=True).filter(visible=True).click()
-    expect(control).to_have_attribute("aria-expanded", "false")
-
-
 def option_labels(control, count):
-    """Visit the live virtual ARIA options with the keyboard, including wrap."""
-    control.focus()
+    """Traverse each listbox option with the keyboard and return its visible label."""
     control.press("ArrowDown")
     expect(control).to_have_attribute("aria-expanded", "true")
+    page = control.page
+    choices = page.get_by_role("listbox").get_by_role("option")
+    expect(choices).to_have_count(count)
+    page.keyboard.press("Home")
     labels = []
-    for _ in range(count + 1):
-        active_id = control.get_attribute("aria-activedescendant")
-        check(active_id, "open select has no active option")
-        active = control.page.locator('[id="' + active_id + '"]')
-        expect(active).to_have_attribute("role", "option")
-        labels.append(active.get_attribute("aria-label") or active.inner_text())
-        control.press("ArrowDown")
-    control.press("Escape")
+    for index in range(count):
+        option = choices.nth(index)
+        expect(option).to_be_focused()
+        labels.append(option.inner_text())
+        page.keyboard.press("ArrowDown")
+    expect(choices.last).to_be_focused()
+    page.keyboard.press("Home")
+    expect(choices.first).to_be_focused()
+    page.keyboard.press("Escape")
     expect(control).to_have_attribute("aria-expanded", "false")
-    check(labels[-1] == labels[0] and len(set(labels[:-1])) == count,
-          f"visible enum option count/order changed: {labels}")
-    return labels[:-1]
+    expect(control).to_be_focused()
+    return labels
 
 
 # Contracts: gpuworks/image-catalog/engine-options, gpuworks/image-catalog/framework-options,
@@ -86,31 +77,27 @@ def test_image_enum_options(page, server, artifacts, report, locale):
         trigger.click()
         dialog = page.get_by_role("dialog", name=form["title"]["custom"], exact=True)
         expect(dialog).to_be_in_viewport(ratio=1)
+        archive_method(dialog, form)
         if index == 0:
-            labels = option_labels(dialog.get_by_label(form[field], exact=True), len(options))
+            labels = option_labels(dialog.get_by_role("combobox", name=form[field], exact=True), len(options))
             check(set(labels) == {item[1] for item in options}, "UI enum differs from declared contract")
             report["evidence"].append({"layer": "ui", "dimension": dimension, "visible_options": labels})
-        dialog.get_by_label(form["seriesName"], exact=True).fill(name)
-        dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+        dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(name)
+        dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
         engine = value if dimension == "engines" else engines[0]["name"]
         engine_label = next(e["label"] for e in engines if e["name"] == engine)
         framework = value if dimension == "frameworks" else "cuda"
         framework_label = dict(FRAMEWORKS)[framework]
         arch = value if dimension == "architectures" else "multi"
-        choose(dialog.get_by_label(form["engine"], exact=True), engine_label)
-        choose(dialog.get_by_label(form["framework"], exact=True), framework_label)
-        architecture = dialog.get_by_label(form["hostArch"], exact=True)
-        if arch != "multi":
-            choose(architecture, arch)
-        else:
-            # Explicitly select even the default; keyboard selection avoids
-            # ambiguous duplicate text in the selected value and popup.
-            architecture.focus()
-            architecture.press("ArrowDown")
-            architecture.press("Enter")
-        expect(dialog.get_by_text(arch, exact=True).filter(visible=True)).to_be_visible()
-        dialog.get_by_label(form["frameworkVersion"], exact=True).fill("1.2.3")
-        dialog.get_by_label(form["engineVersion"], exact=True).fill("4.5.6")
+        engine_control = dialog.get_by_role("combobox", name=form["engine"], exact=True)
+        framework_control = dialog.get_by_role("combobox", name=form["framework"], exact=True)
+        architecture = dialog.get_by_role("combobox", name=form["hostArch"], exact=True)
+        select(engine_control, engine_label)
+        select(framework_control, framework_label)
+        select(architecture, arch)
+        expect(architecture).to_have_text(arch)
+        dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("1.2.3")
+        dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("4.5.6")
         rolling = dialog.get_by_role("switch", name=form["rollingTag"], exact=True)
         expect(rolling).not_to_be_checked()
         rolling.click()
@@ -122,8 +109,8 @@ def test_image_enum_options(page, server, artifacts, report, locale):
             rolling.click()
             expect(rolling).to_be_checked()
         # Selected labels are asserted before submitting; then exact wire values.
-        expect(dialog.get_by_text(engine_label, exact=True).filter(visible=True)).to_be_visible()
-        expect(dialog.get_by_text(framework_label, exact=True).filter(visible=True)).to_be_visible()
+        expect(engine_control).to_have_text(engine_label)
+        expect(framework_control).to_have_text(framework_label)
         with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/images/import"
                                   and r.request.method == "POST") as imported:
             button(dialog, form["addImage"]).click()
@@ -134,7 +121,7 @@ def test_image_enum_options(page, server, artifacts, report, locale):
                                "source": "custom", "versions": [version_body]}]}
         check(response.status == 200 and urlsplit(response.url).query == "", "import response differs")
         check(response.request.post_data_json == payload, "selected enum wire value differs")
-        created = collection(response)
+        created = imported_series(response)
         check(len(created) == 1, "import returned multiple series")
         series_id = created[0]["id"]
         saved.append(series_id)
@@ -155,26 +142,12 @@ def test_image_enum_options(page, server, artifacts, report, locale):
         # lands finds no row and the detail dialog never opens.
         expect(button(page, name)).to_be_visible()
         button(page, name).click()
-        # The drawer names the series and puts engine/framework on a subtitle
-        # (ImageDetailDrawer.tsx:131-132); it no longer renders a "name · Details"
-        # title, so the accessible name is the series name plus that subtitle.
-        detail = page.get_by_role("dialog", name=re.compile('^' + re.escape(name)))
+        detail = page.get_by_role("dialog", name=name, exact=True)
         expect(detail).to_be_in_viewport(ratio=1)
-        # The drawer shows a version as a picker entry, not a table row
-        # (ImageDetailDrawer.tsx:220-232): the created reference is the only
-        # option, and choosing it reveals that version's own distribution table,
-        # whose single row carries the three enum values that were submitted.
-        # The version list is a table keyed by image tag (ImageDetailDrawer.tsx
-        # :220-260): one row per version, carrying the reference that was created
-        # from these three enum values. The engine/framework/arch strings appear
-        # on that row's detail affordance, and the picker only appears when a
-        # series owns more than one version.
-        tag = detail.locator('[aria-label=' + json.dumps(ref) + ']')
+        tag = detail.get_by_role("link", name=ref, exact=True)
         expect(tag).to_have_count(1)
-        expect(tag.first).to_be_visible()
-        # The row that owns it is the version entry; its text is what a reader
-        # sees for that version, so it has to name the reference the create sent.
-        entry = tag.first.locator('xpath=ancestor::tr[1]')
+        expect(tag).to_be_visible()
+        entry = tag.locator('xpath=ancestor::tr[1]')
         expect(entry).to_have_count(1)
         shown = entry.inner_text()
         report['enum_version_row'] = shown
@@ -203,5 +176,5 @@ def test_image_enum_options(page, server, artifacts, report, locale):
 if __name__ == "__main__":
     raise SystemExit(run({"engines": test_image_enum_options, "frameworks": test_image_enum_options,
                           "architectures": test_image_enum_options}, entry_path=Path(__file__),
-                         product_sources=["test/e2e/image_catalog.py", "ui/src/pages/ImagesPage.tsx", "ui/src/pages/images/ImageVersionColumns.tsx",
+                         product_sources=["ui/src/pages/ImagesPage.tsx", "ui/src/pages/images/ImageVersionColumns.tsx",
                                           "internal/server/api/images_catalog_import.go"]))

@@ -56,6 +56,16 @@ test("localizing a legacy report preserves metric identifiers and user-provided 
 	assert.match(reportText("best measured point in this run: arrival rate 2 req/s; objective=output_tps; output throughput 1.000 tok/s; interactivity 3 tok/s/user (decode only); comparison warnings and declared constraints apply; no capacity upper bound", true), /本轮已测点最佳：到达率 2 req\/s/);
 });
 
+// The report's queue rows read in Chinese with the wait and its clocks kept.
+test("the queue wait rows of a report are localized with their source", () => {
+	assert.equal(reportText("Queue wait", true), "排队等待");
+	assert.equal(reportText("Admitted", true), "准入时间");
+	assert.equal(reportText("90.500 s (observed; created_at from the server that accepted the create, admitted_at from the admitting server's clock)", true), "90.500 秒（观测值；创建时间取自接受创建的 server，准入时间取自准入它的 server 的时钟）");
+	assert.equal(reportText("unknown (no admission recorded)", true), "未知（没有准入记录）");
+	assert.equal(reportText("still queued", true), "仍在排队");
+	assert.equal(reportText("queued", true), "排队中");
+});
+
 test("report menu exposes Markdown, CSV, and standalone HTML downloads", () => {
 	assert.equal(benchmarkReportURL(7, "markdown"), "/api/v1/benchmarks/7/report?format=markdown");
 	assert.deepEqual(benchmarkReportDownloads(7), [

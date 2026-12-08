@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A new deployment's tokenize routes are open unless the request turns them
@@ -30,7 +31,7 @@ func TestCreateDeploymentTokenize(t *testing.T) {
 		rec := httptest.NewRecorder()
 		creates++
 		body := fmt.Sprintf(`{"name":"tok","served_name":"tok-%d","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","quick_params":{}%s}`, creates, modelID, extra)
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("body is not JSON: %s", rec.Body)
@@ -77,7 +78,7 @@ func TestCreateDeploymentTokenize(t *testing.T) {
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", strconv.FormatUint(uint64(closed[0].ID), 10))
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-	h.cloneDeployment(rec, req)
+	h.cloneDeployment(rec, asDeploymentCaller(req))
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"tokenize_enabled":false`) {
 		t.Fatalf("clone = %d %s", rec.Code, rec.Body)
 	}
@@ -127,7 +128,7 @@ func TestSetTokenizeRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:tokenize_route?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "tokenize_route"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestSetTokenizeRoute(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec.Code, rec.Body.String()
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "tok", ServedName: "tok", State: store.DeployActive})
+	dep, err := createDeployment(st, &store.Deployment{Name: "tok", ServedName: "tok", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,11 +8,12 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNodeSchedulingMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +82,7 @@ func TestNodeSchedulingMigration(t *testing.T) {
 // Cordoning and draining are one write announced as a node change other than
 // a routine status report, so every deployment is reconciled at once.
 func TestSetNodeScheduling(t *testing.T) {
-	st, err := Open("file:store_node_scheduling?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_node_scheduling"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

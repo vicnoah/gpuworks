@@ -3,9 +3,12 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -189,6 +192,23 @@ func supportedLayerMedia(mediaType string) error {
 	return nil
 }
 
+// errManifestMismatch: a manifest fetched by digest does not hash to that
+// digest. The registry (or a mirror in front of it) served other content, so
+// nothing it returned for this reference is used.
+var errManifestMismatch = errors.New("manifest does not match its digest")
+
+// manifest fetches the manifest or index reference names. A digest reference
+// is content addressed: the body must hash to it, as docker and containerd
+// check, or the pull would register whatever the registry chose to send under
+// a digest that promises something else. That covers both the digest a
+// reference pins and the per-platform digest an index points to.
+//
+// A tag names no digest in advance. The registry states the digest of what it
+// serves in Docker-Content-Digest, and a sha256 value there must match the
+// body too, as containerd requires when it resolves a tag; a body cut short or
+// altered on the way is refused rather than registered. Without that header
+// there is nothing to compare, and the image is known by the hash of the body
+// it arrived with (Layout.ImageID).
 func (c *Client) manifest(ctx context.Context, ref Ref, reference string) ([]byte, error) {
 	url := c.baseURL(ctx, ref.Registry) + "/v2/" + ref.Remote + "/manifests/" + reference
 	resp, err := c.get(ctx, ref, url, map[string]string{"Accept": manifestAccept})
@@ -199,7 +219,21 @@ func (c *Client) manifest(ctx context.Context, ref Ref, reference string) ([]byt
 	if resp.StatusCode != http.StatusOK {
 		return nil, &statusError{msg: fmt.Sprintf("manifest %s: %s", reference, resp.Status), status: resp.StatusCode}
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	want, pinned := strings.CutPrefix(reference, "sha256:")
+	if !pinned {
+		want, pinned = strings.CutPrefix(strings.TrimSpace(resp.Header.Get("Docker-Content-Digest")), "sha256:")
+	}
+	if pinned {
+		sum := sha256.Sum256(body)
+		if got := hex.EncodeToString(sum[:]); got != strings.ToLower(want) {
+			return nil, fmt.Errorf("%w: %s/%s manifest %s is sha256:%s, not sha256:%s", errManifestMismatch, ref.Registry, ref.Remote, reference, got, want)
+		}
+	}
+	return body, nil
 }
 
 // BlobURL is the download endpoint for one blob.

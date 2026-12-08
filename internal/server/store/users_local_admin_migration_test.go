@@ -8,13 +8,14 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // usersOnlyDB is a database holding schema_migrations and a users table in
 // the shape before migration 225, plus extraColumns.
 func usersOnlyDB(t *testing.T, extraColumns string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestUsersLocalAdminMigrationRollsBackAndCanRetry(t *testing.T) {
 // console leaves the flag alone, and the offline recovery restores it for
 // an administrator only.
 func TestLocalAdminOnNewDatabaseAndPasswordRecovery(t *testing.T) {
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,10 +161,10 @@ func TestLocalAdminOnNewDatabaseAndPasswordRecovery(t *testing.T) {
 	if _, _, created, err := st.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil || !created {
 		t.Fatalf("EnsureAdmin = %v, %v", created, err)
 	}
-	if err := st.DB().Create(&User{Username: "ops", Role: "admin"}).Error; err != nil {
+	if err := st.DB().Create(&User{TenantID: DefaultTenantID, Username: "ops", Role: "admin"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&User{Username: "alice", Role: "user"}).Error; err != nil {
+	if err := st.DB().Create(&User{TenantID: DefaultTenantID, Username: "alice", Role: "user"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := localAdmins(t, st.DB()); !got["admin"] || got["ops"] || got["alice"] {

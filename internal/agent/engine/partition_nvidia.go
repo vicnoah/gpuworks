@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/dgpucache"
@@ -40,25 +42,32 @@ func (nvidiaPartitionInjector) apply(e *Engine, _ context.Context, ws *agentrunt
 		return false, "GPU partitioning requested but libvgpu unavailable: " + err.Error()
 	}
 	const libInContainer = accelerator.DGPULibraryTarget
-	cacheHost := filepath.Join(e.stateDir, "dgpu-cache")
-	cacheMode := os.FileMode(0o777) | os.ModeSticky
-	if err := os.MkdirAll(cacheHost, cacheMode); err != nil {
+	// HAMi-core takes the limits and usage it enforces from this cache file
+	// on every allocation and checks nothing but its magic, so the file is
+	// the slice's isolation boundary: the container gets its own file bound
+	// at the path libvgpu opens, never the directory holding every slice's
+	// cache. Nothing inside a container creates files here any more, so the
+	// directory is the agent's alone; Chmod also tightens the world-writable
+	// directory an older agent left behind (MkdirAll keeps an existing mode).
+	cacheDir := filepath.Dir(e.DGPUCachePath(spec.UUID))
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return false, "GPU partitioning requested but cache directory is unavailable: " + err.Error()
 	}
-	// The image may run as a UID that does not exist on the host. A sticky,
-	// world-writable directory lets libvgpu create its per-instance cache while
-	// preventing one container user from removing another user's file. Chmod is
-	// required because MkdirAll preserves the mode of an existing directory.
-	if err := os.Chmod(cacheHost, cacheMode); err != nil {
+	if err := os.Chmod(cacheDir, 0o755); err != nil {
 		return false, "GPU partitioning requested but cache permissions cannot be set: " + err.Error()
 	}
 	// Fresh cache per (re)start avoids stale-limit inheritance.
-	cachePath := filepath.Join(cacheHost, spec.UUID+".cache")
-	_ = os.Remove(cachePath)
-	// Pre-create the file as the agent user. Rootless udocker/PRoot can reject
-	// libvgpu's O_CREAT across a bind mount even when the directory is writable;
-	// opening an existing 0666 file avoids that runtime-specific edge.
-	cacheFile, err := os.OpenFile(cachePath, os.O_CREATE|os.O_RDWR, 0o666)
+	cachePath := e.DGPUCachePath(spec.UUID)
+	if err := os.Remove(cachePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, "GPU partitioning requested but the previous cache cannot be removed: " + err.Error()
+	}
+	// The file must exist before the container starts: a missing bind source
+	// is created as a directory by Docker and kube hostPath. Mode 0666 because
+	// the image may run as a UID that does not exist on the host; only this
+	// slice's container sees the file. Pre-creating it as the agent user also
+	// keeps rootless udocker/PRoot clear of libvgpu's O_CREAT, which it can
+	// reject across a bind mount: libvgpu opens the existing file instead.
+	cacheFile, err := os.OpenFile(cachePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o666)
 	if err != nil {
 		return false, "GPU partitioning requested but cache file is unavailable: " + err.Error()
 	}
@@ -69,14 +78,18 @@ func (nvidiaPartitionInjector) apply(e *Engine, _ context.Context, ws *agentrunt
 	if err := cacheFile.Close(); err != nil {
 		return false, "GPU partitioning requested but cache file cannot be closed: " + err.Error()
 	}
-
-	ws.Mounts = append(ws.Mounts,
-		agentruntime.Mount{Source: libHost, Target: libInContainer, ReadOnly: true},
-		agentruntime.Mount{Source: cacheHost, Target: accelerator.DGPUCacheTarget},
-	)
+	for k := range ws.Env {
+		if libvgpuLimitKey(k, spec.SMLimitPct) {
+			delete(ws.Env, k)
+		}
+	}
 	for k, v := range buildLibvgpuInjection(libInContainer, spec.UUID, accelerator.DGPUCacheTarget, len(spec.GPUIndexes), spec.VRAMLimitBytes, spec.SMLimitPct) {
 		ws.Env[k] = v
 	}
+	ws.Mounts = append(ws.Mounts,
+		agentruntime.Mount{Source: libHost, Target: libInContainer, ReadOnly: true},
+		agentruntime.Mount{Source: cachePath, Target: ws.Env[accelerator.DGPUEnvMemoryCache]},
+	)
 	return true, ""
 }
 
@@ -101,13 +114,20 @@ func (nvidiaPartitionInjector) usage(e *Engine, spec proto.InstanceDesiredState)
 	return snapshot.Devices, nil
 }
 
-// libvgpu keeps no per-instance host state outside the cache directory, which
-// is rebuilt on every start.
-func (nvidiaPartitionInjector) cleanupInstance(*Engine, string) error { return nil }
+// The cache file is the instance's only host state: it is created fresh at
+// every start and removed once the container is confirmed gone (cleanup runs
+// for every backend, so a missing file is normal).
+func (nvidiaPartitionInjector) cleanupInstance(e *Engine, uuid string) error {
+	if err := os.Remove(e.DGPUCachePath(uuid)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
 
 // buildLibvgpuInjection assembles the env a container needs for memory
 // limiting. The shared-cache path is unique per instance (changing the limit
-// = new path, avoiding the stale-cache inheritance pitfall).
+// = new path, avoiding the stale-cache inheritance pitfall), and it is also
+// the target of the single-file bind that carries the instance's own cache.
 func buildLibvgpuInjection(libvgpuPath, instanceUUID, cacheDir string, gpuCount int, vramLimitBytes int64, smLimitPct int) map[string]string {
 	slog.Debug("dGPU injection built", "instance", instanceUUID, "gpu_count", gpuCount, "vram_limit_bytes", vramLimitBytes, "sm_limit_pct", smLimitPct)
 	env := map[string]string{
@@ -120,12 +140,38 @@ func buildLibvgpuInjection(libvgpuPath, instanceUUID, cacheDir string, gpuCount 
 	for i := 0; i < gpuCount; i++ {
 		env[accelerator.DGPUEnvMemoryLimitPrefix+strconv.Itoa(i)] = fmt.Sprintf("%d", vramLimitBytes)
 	}
-	if smLimitPct > 0 && smLimitPct < 100 {
+	if libvgpuComputeLimited(smLimitPct) {
 		// HAMi-core switches its limiter on by itself when it creates the
 		// shared region; the limit is the only thing it needs.
 		env[accelerator.DGPUEnvSMLimit] = strconv.Itoa(smLimitPct)
 	}
 	return env
+}
+
+// libvgpuComputeLimited reports whether the platform limits the instance's
+// compute; at 0 or 100 per cent it does not.
+func libvgpuComputeLimited(smLimitPct int) bool { return smLimitPct > 0 && smLimitPct < 100 }
+
+// libvgpuLimitKey reports whether HAMi-core reads key for a limit the
+// platform sets on this instance, so that the workload's own value is
+// dropped rather than lifting it: a per-card key wins over the global one
+// (CUDA_DEVICE_*_LIMIT_<i>), GPU_CORE_UTILIZATION_POLICY=DISABLE turns the
+// compute limiter off, and the shared-region path decides which limits are
+// read; CUDA_REDIRECT names the library HAMi-core resolves the CUDA driver
+// calls from, so a real libcuda there skips every limit. Memory is always
+// the platform's; compute only when it is limited. Checked against the
+// HAMi-core source the embedded library is built from (5496322): it reads
+// no other key that sets or lifts a limit.
+func libvgpuLimitKey(key string, smLimitPct int) bool {
+	switch {
+	case key == accelerator.DGPUEnvMemoryCache, key == accelerator.DGPUEnvMemoryLimit, key == accelerator.DGPUEnvRedirect,
+		strings.HasPrefix(key, accelerator.DGPUEnvMemoryLimitPrefix):
+		return true
+	case key == accelerator.DGPUEnvSMLimit, strings.HasPrefix(key, accelerator.DGPUEnvSMLimit+"_"),
+		key == accelerator.DGPUEnvSMPolicy:
+		return libvgpuComputeLimited(smLimitPct)
+	}
+	return false
 }
 
 // DGPUCachePath returns the agent-host libvgpu usage-cache path for an instance.

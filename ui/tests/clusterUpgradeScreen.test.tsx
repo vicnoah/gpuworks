@@ -108,6 +108,15 @@ test("the screen follows the states, survives unreadable progress, and reloads o
   assert.equal(calls.length, after, "polling continued after the reload");
 });
 
+test("a rolling upgrade is named in the reader's language, with the members on the new build", async () => {
+  serve({ [CLUSTER_UPGRADE_PROGRESS_PATH]: [{ status: 200, body: doc("rolling", false, 248, 248, 2) }] });
+  notifyClusterUpgrade();
+  await mount("zh");
+  assert.ok(await screen.findByText(locales.zh.states.rolling));
+  assert.equal(screen.queryByText("rolling"), null);
+  assert.ok(screen.getByText("2 / 3"));
+});
+
 test("an unknown state code is shown as the code, and a server without the document reloads when it is ready", async () => {
   let reloads = 0;
   serve({ [CLUSTER_UPGRADE_PROGRESS_PATH]: [{ status: 200, body: doc("draining", false) }, { status: 404 }], "/api/v1/readyz": [{ status: 503 }, { status: 200, body: { status: "ready" } }] });

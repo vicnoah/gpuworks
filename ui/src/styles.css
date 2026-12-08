@@ -421,13 +421,9 @@ tbody tr[data-state="selected"]:hover > .resource-table-pinned { background-imag
 .image-version-disabled > td { color: var(--fg-subtle) !important; background: var(--surface-base); }
 .image-version-disabled a { opacity: 0.65; }
 .image-version-selected > td { background: var(--info-surface) !important; }
-.image-version-pick { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.image-version-pick .ant-select { flex: 1; min-width: 0; max-width: 420px; }
 /* A header that explains itself on hover: a dotted underline, the usual hint,
    costs no width where an icon would push a column out of a narrow table. */
 .header-help { cursor: help; text-decoration: underline dotted var(--fg-subtle); text-underline-offset: 3px; }
-.image-version-ref { display: flex; flex-direction: column; line-height: 1.4; }
-.image-version-ref > .ant-typography { font-size: 12px; }
 
 .gpu-page > .ant-tabs > .ant-tabs-nav { margin-bottom: 12px; }
 .gpu-page > .ant-tabs > .ant-tabs-nav::before { border-bottom-color: var(--border); }

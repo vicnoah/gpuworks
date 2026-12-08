@@ -109,7 +109,12 @@ func TestRootCauseLooksPastVLLMWrapperExceptions(t *testing.T) {
 }
 
 func TestRootCauseKeepsTheFinalErrorUnlessItIsAWrapper(t *testing.T) {
+	const pointer = "(APIServer pid=1) ERROR 12-01 16:17:27 [async_llm.py:906] vllm.v1.engine.exceptions.EngineDeadError: EngineCore encountered an issue. See stack trace (above) for the root cause."
+	const offload = "(EngineCore pid=107) ERROR 12-01 16:17:27 [core.py:1750] RuntimeError: offload failed"
+
 	for name, tc := range map[string]struct{ logs, want string }{
+		"engine death points to an earlier exception": {offload + "\n" + pointer, "RuntimeError: offload failed"},
+		"engine death has no earlier exception":       {pointer, pointer},
 		// An exception handled long before the end is not the cause of an
 		// argparse failure.
 		"final error is not a wrapper": {"ValueError: handled during load\nusage: vllm\nvllm: error: unrecognized arguments: --x\n", "vllm: error: unrecognized arguments: --x"},
@@ -124,5 +129,106 @@ func TestRootCauseKeepsTheFinalErrorUnlessItIsAWrapper(t *testing.T) {
 		if got := RootCause(tc.logs); got != tc.want {
 			t.Errorf("%s: RootCause = %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+func TestPrewarmSleepCause(t *testing.T) {
+	const core = "(EngineCore pid=107) ERROR 12-01 16:24:56 [core.py:1750] "
+	const start = core + "Invocation of sleep method failed\n"
+	const access = `INFO: 127.0.0.1:43770 - "POST /sleep?level=1 HTTP/1.1" 500 Internal Server Error`
+	const oom = core + "torch.OutOfMemoryError: allocate_host_memory_slowpath: aclrtMallocHostWithCfg, error code is 207001\n"
+	const native = core + "[PID: 107] 2026-12-01-16:24:56 Resource_Error_Insufficient_Host_Memory(EL0018): Failed to allocate 67108864 bytes host memory requested by the RUNTIME module.\n"
+	const outer = "\nException in ASGI application\nvllm.v1.engine.exceptions.EngineDeadError: See stack trace above for the root cause"
+	const other = core + "RuntimeError: sleep is disabled\n"
+	const health = `INFO: 127.0.0.1:43770 - "GET /health HTTP/1.1" 200 OK` + "\n"
+	for _, tc := range []struct {
+		name, log, want string
+	}{
+		{"Ascend host allocation from GWKS-626", start + oom + native + access + outer, "failed to allocate 64 MiB of pinned host memory (EL0018)"},
+		{"size belongs to this attempt", start + oom + strings.Replace(native, "67108864", "33554432", 1) + access, "failed to allocate 32 MiB of pinned host memory (EL0018)"},
+		{"different engine exception", start + other + access + outer, "RuntimeError: sleep is disabled"},
+		{"ordinary Python exception", start + core + "Exception: offload unavailable\n" + access, "Exception: offload unavailable"},
+		{"metrics scrape after access", start + other + access + "\n" + strings.Replace(health, "/health", "/metrics", 1), "RuntimeError: sleep is disabled"},
+		{"other process interleaved", start + other + strings.Replace(oom, "pid=107", "pid=3", 1) + access, "RuntimeError: sleep is disabled"},
+		{"unrelated method alone supplies no evidence", start + core + "Invocation of profile method failed\n" + oom + native + access, ""},
+		{"access emitted first", access + "\n" + start + oom + native, "failed to allocate 64 MiB of pinned host memory (EL0018)"},
+		{"access interleaved with traceback", start + oom + access + "\n" + native, "failed to allocate 64 MiB of pinned host memory (EL0018)"},
+		{"native allocation message first", start + native + oom + access, "failed to allocate 64 MiB of pinned host memory (EL0018)"},
+		{"indented exception line", start + core + "  RuntimeError: sleep is disabled\n" + access, "RuntimeError: sleep is disabled"},
+		{"other logger from same process has the only exception", start + strings.Replace(other, "core.py:1750", "other.py:42", 1) + access, ""},
+		{"overlapping failed sleep requests", start + other + start + oom + native + access + "\n" + access, ""},
+		{"unpaired sleep exceptions", start + other + start + oom + native + access, ""},
+		{"new failure after previous sleep", start + oom + native + access + "\n" + start + other + access, "RuntimeError: sleep is disabled"},
+		{"previous request", start + oom + native + access + "\n" + health + access, ""},
+		{"old startup exception", oom + native + access, ""},
+		{"no access record", start + oom + native, ""},
+		{"later unrelated operation", start + other + core + "Invocation of profile method failed\n" + oom + native + access, "RuntimeError: sleep is disabled"},
+		{"wake response", start + other + strings.Replace(access, "/sleep?level=1", "/wake_up", 1), ""},
+		{"manual sleep", start + other + strings.Replace(access, "level=1", "level=1&mode=wait", 1), ""},
+		{"successful sleep", start + other + strings.Replace(access, "500 Internal Server Error", "200 OK", 1), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, cause := SleepFailureCause(tc.log, "/sleep?level=1", 500)
+			if cause != nil {
+				got = cause.Fallback()
+			}
+			if got != tc.want {
+				t.Errorf("cause = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrewarmSleepCauseIgnoresUnrelatedOutput(t *testing.T) {
+	const core = "(EngineCore pid=107) ERROR 12-01 16:24:56 [core.py:1750] "
+	trace := []string{
+		core + "Invocation of sleep method failed",
+		core + "torch.OutOfMemoryError: aclrtMallocHostWithCfg, error code is 207001",
+		core + "Resource_Error_Insufficient_Host_Memory(EL0018): Failed to allocate 67108864 bytes host memory requested by the RUNTIME module.",
+		`INFO: client - "POST /sleep?level=1 HTTP/1.1" 500 Internal Server Error`,
+	}
+	for _, noise := range []string{
+		`INFO: client - "GET /metrics2 HTTP/1.1" 200 OK`,
+		`INFO: client - "GET /health HTTP/1.1" 200 OK`,
+		`INFO: client - "POST /v1/completions HTTP/1.1" 500 Internal Server Error`,
+		"(EngineCore pid=107) ERROR 12-01 16:24:56 [other.py:42] RuntimeError: unrelated operation",
+		"(Worker pid=5) ERROR 12-01 16:24:56 [core.py:1750] Invocation of profile method failed",
+	} {
+		for at := 0; at <= len(trace); at++ {
+			lines := append([]string{}, trace[:at]...)
+			lines = append(lines, noise)
+			lines = append(lines, trace[at:]...)
+			detail, cause := SleepFailureCause(strings.Join(lines, "\n"), "/sleep?level=1", 500)
+			if detail != "" || cause == nil || cause.Code != CodePinnedHostAllocationFailed || cause.NeededBytes != 64<<20 || cause.NativeCode != "EL0018" {
+				t.Errorf("insert %q at %d: detail %q, cause %+v", noise, at, detail, cause)
+			}
+		}
+	}
+}
+
+func TestPrewarmSleepCauseWithoutSource(t *testing.T) {
+	const marker = "Invocation of sleep method failed"
+	const current = "RuntimeError: offload failed"
+	const other = "ValueError: unrelated background task"
+	const access = `INFO: client - "POST /sleep?level=1 HTTP/1.1" 500`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"single exception", []string{marker, current, access}, current},
+		{"background before invocation", []string{other, marker, current, access}, current},
+		{"background inside invocation", []string{marker, other, current, access}, ""},
+		{"background after exception", []string{marker, current, other, access}, ""},
+		{"background after access", []string{marker, current, access, other}, ""},
+		{"access first and ambiguous exceptions", []string{access, marker, other, current}, ""},
+		{"unrelated access between records", []string{marker, `"GET /metrics2 HTTP/1.1" 200`, current, access}, current},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, cause := SleepFailureCause(strings.Join(tc.lines, "\n"), "/sleep?level=1", 500)
+			if got != tc.want || cause != nil {
+				t.Fatalf("got detail %q, cause %+v; want detail %q", got, cause, tc.want)
+			}
+		})
 	}
 }

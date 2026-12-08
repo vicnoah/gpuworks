@@ -60,17 +60,17 @@ func TestScopedAPIKeyResolvesItsDeploymentsOnBothPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		id, ok := st.ResolveAPIKey(key)
-		if !ok || !id.Restricted || id.UserID != 3 || !id.Allows(a) || id.Allows(b) {
-			t.Fatalf("scoped identity = %+v %v", id, ok)
+		id, resolveErr := st.ResolveAPIKey(key)
+		if resolveErr != nil || !id.Restricted || id.UserID != 3 || !id.Allows(a) || id.Allows(b) {
+			t.Fatalf("scoped identity = %+v %v", id, resolveErr == nil)
 		}
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("slow checks = %d, the second resolve must be cached", calls.Load())
 	}
-	id, ok := st.ResolveAPIKey(open)
-	if !ok || id.Restricted || !id.Allows(a) || !id.Allows(b) || !id.Allows(12345) {
-		t.Fatalf("unrestricted identity = %+v %v", id, ok)
+	id, resolveErr := st.ResolveAPIKey(open)
+	if resolveErr != nil || id.Restricted || !id.Allows(a) || !id.Allows(b) || !id.Allows(12345) {
+		t.Fatalf("unrestricted identity = %+v %v", id, resolveErr == nil)
 	}
 	grants, err := st.APIKeyGrants()
 	scopedID, _ := st.ResolveAPIKey(key)
@@ -155,14 +155,14 @@ func TestDeletingADeploymentDropsItsGrants(t *testing.T) {
 	if err := st.DeleteDeployment(a); err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := st.ResolveAPIKey(both); !ok || id.Allows(a) || !id.Allows(b) {
-		t.Fatalf("both after delete = %+v %v", id, ok)
+	if id, resolveErr := st.ResolveAPIKey(both); resolveErr != nil || id.Allows(a) || !id.Allows(b) {
+		t.Fatalf("both after delete = %+v %v", id, resolveErr == nil)
 	}
 	// Losing its last grant leaves the key restricted to nothing, never
 	// widened to everything.
-	id, ok := st.ResolveAPIKey(onlyA)
-	if !ok || !id.Restricted || id.Allows(a) || id.Allows(b) {
-		t.Fatalf("only-a after delete = %+v %v", id, ok)
+	id, resolveErr := st.ResolveAPIKey(onlyA)
+	if resolveErr != nil || !id.Restricted || id.Allows(a) || id.Allows(b) {
+		t.Fatalf("only-a after delete = %+v %v", id, resolveErr == nil)
 	}
 	var grants []APIKeyDeployment
 	st.db.Find(&grants)

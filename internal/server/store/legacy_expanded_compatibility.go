@@ -57,6 +57,10 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 				return 0, currentErr
 			}
 			pending, err := pendingSchemaMigrations(tx)
+			if err != nil && retryableClassificationRead(err) {
+				// Not observed: the schema behind may well be pending.
+				return 0, err
+			}
 			if err != nil || pending == 0 {
 				return 0, currentErr
 			}
@@ -77,9 +81,10 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 }
 
 // These errors mean the snapshot was not observed, rather than that its
-// migration markers or current admission were incompatible.
+// migration markers or current admission were incompatible. On the
+// replicated database that includes its busy and interrupted answers.
 func retryableClassificationRead(err error) bool {
-	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)
+	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || classificationReadUnanswered(err)
 }
 
 func checkLegacyExpandedSchema(db *gorm.DB) error {

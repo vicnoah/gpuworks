@@ -223,6 +223,7 @@ const publishConfigAliasScript = `set -eu
 cd "$1"
 ln -s -- "$3" content
 mv "$4" -- content "$2"
+echo ` + privilegedScriptDone + `
 `
 
 func (i *Installer) publishSharedConfigAlias(ctx context.Context) error {
@@ -243,6 +244,6 @@ func (i *Installer) publishSharedConfigAlias(ctx context.Context) error {
 		return err
 	}
 	return i.withPrivilegedStage(ctx, alias, func(stage, target, rename string) error {
-		return i.deps.Run.Run(ctx, Command{Path: "sh", Args: []string{"-c", publishConfigAliasScript, "gpuworks-config-alias", stage, target, sharedConfigAlias, rename}, Sudo: true})
+		return i.runConfirmed(ctx, Command{Path: "sh", Args: []string{"-c", publishConfigAliasScript, "gpuworks-config-alias", stage, target, sharedConfigAlias, rename}, Sudo: true})
 	})
 }

@@ -242,12 +242,14 @@ func (a *apiHandlers) signInComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := a.d.Extensions.Accounts.RedeemSignInTicket(ticket, source, a.signInHandle(source, binding))
+	// Disabled, or locked with the lock named (ADR 0100 decision 1).
+	if pe, refused := store.AccountRefusalError(err); refused {
+		fail(pe.Code(), pe.Params())
+		return
+	}
 	switch {
 	case errors.Is(err, store.ErrSignInTicketInvalid):
 		fail(messages.ErrorIdentityTicketInvalid, nil)
-		return
-	case errors.Is(err, store.ErrUserDisabled):
-		fail(messages.ErrorUserDisabled, nil)
 		return
 	case err != nil:
 		a.signInFault(fail, "redeem a sign-in ticket", source, err)
@@ -255,11 +257,18 @@ func (a *apiHandlers) signInComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	policy := a.sessionPolicy.Normalized()
 	credential, session, err := a.d.Store.CreateManagementSession(u, policy.IdleTimeout, policy.MaxLifetime)
+	// Disabled or locked between the redemption and the session: the same
+	// refusal the redemption would have given.
+	if pe, refused := store.AccountRefusalError(err); refused {
+		fail(pe.Code(), pe.Params())
+		return
+	}
 	if err != nil {
 		a.signInFault(fail, "create the session of a sign-in", source, err)
 		return
 	}
 	a.setManagementCookie(w, r, credential, session.AbsoluteExpiresAt)
+	noteCredential(w, auth.SessionRef(session.TokenHash), true)
 	a.clearSignInRefusal(w, r)
 	a.usageCounters().Inc(usagereport.KindLogin, "ok")
 	http.Redirect(w, r, "/", http.StatusFound)

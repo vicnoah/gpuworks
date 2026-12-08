@@ -12,10 +12,11 @@ import (
 	agentconn "gpuworks.ai/gpuworks/internal/agent/conn"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPerNodeTokenHandshakePersistsAgentInfo(t *testing.T) {
-	st, err := store.Open("file:hub_agent_management_handshake?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_agent_management_handshake"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestPerNodeTokenHandshakePersistsAgentInfo(t *testing.T) {
 }
 
 func TestRejectedTokenReturnsExplicitRejectError(t *testing.T) {
-	st, err := store.Open("file:hub_agent_management_reject?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_agent_management_reject"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestRejectedTokenReturnsExplicitRejectError(t *testing.T) {
 }
 
 func TestRejectedTokenDoesNotTrustUnverifiedUUID(t *testing.T) {
-	st, err := store.Open("file:hub_agent_management_reject_uuid?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_agent_management_reject_uuid"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestRejectedTokenDoesNotTrustUnverifiedUUID(t *testing.T) {
 }
 
 func TestSmokeHandshakeDoesNotRegisterSession(t *testing.T) {
-	st, err := store.Open("file:hub_agent_management_smoke?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_agent_management_smoke"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

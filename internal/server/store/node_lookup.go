@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"time"
 
 	"gorm.io/gorm"
@@ -46,8 +47,14 @@ func (s *Store) CountNodesUnseenSince(at time.Time) (int, error) {
 }
 
 func (s *Store) CountNodes() (int, error) {
+	return s.CountNodesContext(context.Background())
+}
+
+// CountNodesContext is CountNodes for a caller that must not outlive ctx: the
+// read ends with an error when ctx does, however long the database stalls.
+func (s *Store) CountNodesContext(ctx context.Context) (int, error) {
 	var n int64
-	err := s.reader().Model(&Node{}).Count(&n).Error
+	err := s.reader().WithContext(ctx).Model(&Node{}).Count(&n).Error
 	return int(n), err
 }
 

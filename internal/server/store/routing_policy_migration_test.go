@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDeploymentRoutingPolicyMigrationIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:routing-policy-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "routing-policy-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +38,7 @@ func TestDeploymentRoutingPolicyMigrationIsIdempotent(t *testing.T) {
 }
 
 func TestDeploymentRoutingPolicyMigrationRollsBackSchemaAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:routing-policy-migration-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "routing-policy-migration-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -67,3 +67,21 @@ func TestDeployRequestRefusesADuplicatePlacementKey(t *testing.T) {
 		}
 	}
 }
+
+// A field read through the ,string option takes its value as a JSON string:
+// another type is refused by its path, as for any field.
+func TestDecodeJSONBodyRefusesAQuotedFieldOfTheWrongType(t *testing.T) {
+	for _, body := range []string{`{"count":3}`, `{"count":true}`, `{"count":[]}`} {
+		rec, _, ok := decodeProbe(t, body, jsonBody{})
+		if ok || rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %v %d %s, want 400", body, ok, rec.Code, rec.Body)
+		}
+		answer := answerOf(t, rec)
+		if answer.Code != ErrorRequestFieldType || answer.Params["field"] != "count" || answer.Params["expected"] != "string" {
+			t.Fatalf("%s: answer %+v, want %s on count expecting string", body, answer, ErrorRequestFieldType)
+		}
+	}
+	if rec, out, ok := decodeProbe(t, `{"count":"3"}`, jsonBody{}); !ok || out.Count != 3 {
+		t.Fatalf("a quoted number = %v %d %s", ok, out.Count, rec.Body)
+	}
+}

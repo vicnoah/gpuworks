@@ -67,3 +67,13 @@ test("stopped deployments can go with the node, once, while the deletion runs", 
   finish();
   await waitFor(() => assert.equal((screen.getAllByRole("button", { name: common.actions.close }).at(-1) as HTMLButtonElement).disabled, false));
 });
+
+// A refusal that came after the agent was uninstalled says so, whatever the
+// deployments are (GWKS-588).
+test("a refusal after the agent was uninstalled says the node stays offline", () => {
+  show({ agentUninstalled: true, deployments: [{ id: 9, name: "live", state: "active", instances: 1 }] });
+  assert.ok(screen.getByText(nodes.inUse.agentUninstalled));
+  cleanup();
+  show({ deployments: [{ id: 9, name: "live", state: "active", instances: 1 }] });
+  assert.equal(screen.queryByText(nodes.inUse.agentUninstalled), null);
+});

@@ -325,3 +325,23 @@ func TestTargetDesiredRefusesARuntimeTheVendorDoesNotList(t *testing.T) {
 		}
 	}
 }
+
+// An Ascend agent refuses a launch whose snapshot asks for CPU weight
+// offload, which vllm-ascend would refuse only once the weights load, and
+// still admits a command the server could not read (GWKS-817).
+func TestAscendTargetDesiredRefusesCPUWeightOffloadOnly(t *testing.T) {
+	e := NewWithProber(&headlessTestDriver{name: "docker"}, nil, nil, t.TempDir(), &gpu.FixedProber{VendorName: "ascend"})
+	err := e.validateTargetDesired(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{RequestedFeatures: &proto.RequestedFeatures{CommandKnown: true, CPUWeightOffload: true}}})
+	failure := failureOf(err, "", "")
+	if err == nil || failure.Code != proto.ErrorAcceleratorFeatureUnsupported || failure.Vendor != "ascend" || failure.Feature != "cpu_weight_offload" {
+		t.Fatalf("CPU weight offload on Ascend = %v (%+v)", err, failure)
+	}
+	for name, snapshot := range map[string]*proto.RequestedFeatures{
+		"unreadable command":   {CommandKnown: false},
+		"known, other feature": {CommandKnown: true, PipelineParallel: true},
+	} {
+		if err := e.validateTargetDesired(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{RequestedFeatures: snapshot}}); err != nil {
+			t.Fatalf("%s refused on Ascend: %v", name, err)
+		}
+	}
+}

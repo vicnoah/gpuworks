@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The tables as migration 110 left them: image rows with the launch-default
@@ -13,7 +15,7 @@ import (
 // copies, deployments with the RunSpec-era override column.
 func openLaunchConfigSchema(t *testing.T, name string, withNewDeploymentColumn bool) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

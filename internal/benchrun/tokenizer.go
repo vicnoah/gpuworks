@@ -92,7 +92,7 @@ func tokenizerLoadError(err error) error {
 		return fmt.Errorf("tokenizer file not found; evaluation was not started: %s", loadgen.RedactErrorText(cause.Error()))
 	}
 	if errors.Is(err, tokenizer.ErrEngineTokenize) {
-		return fmt.Errorf("the target does not serve /v1/tokenize and /v1/detokenize, so its tokenizer cannot be used; choose another tokenizer source; evaluation was not started: %s", loadgen.RedactErrorText(cause.Error()))
+		return fmt.Errorf("the target serves neither /v1/tokenize nor /tokenize, so its tokenizer cannot be used; choose another tokenizer source; evaluation was not started: %s", loadgen.RedactErrorText(cause.Error()))
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {

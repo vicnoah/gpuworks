@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/canonical/go-dqlite/v3/client"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // fakeHelper installs a shell script as the database process. Each script
@@ -29,7 +31,7 @@ func fakeHelper(t *testing.T, script string) {
 	if err := os.WriteFile(path, []byte("#!/bin/bash\n"+script+"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(helperBinaryEnv, path)
+	t.Setenv(HelperBinaryEnv, path)
 }
 
 func expectHelperDeath(t *testing.T) <-chan error {
@@ -53,7 +55,7 @@ func TestHelperReportsIdentityAndStopsOnInterrupt(t *testing.T) {
 	if info != (helperIdentity{ID: 7, Address: "127.0.0.1:9001", Protocol: HelperProtocolVersion}) {
 		t.Fatalf("identity=%+v", info)
 	}
-	args, err := os.ReadFile(os.Getenv(helperBinaryEnv) + ".args")
+	args, err := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".args")
 	if err != nil || strings.TrimSpace(string(args)) != "--dir /d --address 127.0.0.1:9001" {
 		t.Fatalf("args=%q err=%v", args, err)
 	}
@@ -149,7 +151,7 @@ if [ "$n" -lt 2 ]; then echo "lock /d.helper.lock: file lock is held by another 
 		t.Fatal(err)
 	}
 	defer process.stop(0)
-	attempts, _ := os.ReadFile(os.Getenv(helperBinaryEnv) + ".n")
+	attempts, _ := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".n")
 	if strings.TrimSpace(string(attempts)) != "3" {
 		t.Fatalf("attempts=%q", attempts)
 	}
@@ -160,7 +162,7 @@ func TestHelperStartDoesNotRetryOtherFailuresOrOutliveItsContext(t *testing.T) {
 	if _, _, err := startHelperUntilReady(t.Context(), nil); err == nil {
 		t.Fatal("start succeeded")
 	}
-	if attempts, _ := os.ReadFile(os.Getenv(helperBinaryEnv) + ".n"); strings.TrimSpace(string(attempts)) != "1" {
+	if attempts, _ := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".n"); strings.TrimSpace(string(attempts)) != "1" {
 		t.Fatalf("attempts=%q", attempts)
 	}
 	fakeHelper(t, `echo $$ > "$0.pid"; exec sleep 60`)
@@ -169,7 +171,7 @@ func TestHelperStartDoesNotRetryOtherFailuresOrOutliveItsContext(t *testing.T) {
 	if _, _, err := startHelperUntilReady(ctx, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err=%v", err)
 	}
-	raw, err := os.ReadFile(os.Getenv(helperBinaryEnv) + ".pid")
+	raw, err := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".pid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +223,38 @@ func TestHelperDeathIsReportedOnlyWhileGuarded(t *testing.T) {
 	}
 }
 
+// A child that stopped its node after its own log write failed is reported
+// with the code and the directory it serves, so the server's last words name
+// the disk; the exit status stays reachable under the code.
+func TestHelperLocalWriteStopIsReportedWithItsDirectory(t *testing.T) {
+	died := expectHelperDeath(t)
+	dir := t.TempDir()
+	fakeHelper(t, fakeReady+`sleep 0.2; exit 75`)
+	process, _, err := startHelperUntilReady(t.Context(), []string{"--dir", dir, "--address", "127.0.0.1:9001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	process.guard()
+	select {
+	case err := <-died:
+		var product *messages.ProductError
+		if !errors.As(err, &product) || product.Code() != messages.ErrorClusterDatabaseLocalWriteFailed || product.Params()["path"] != dir {
+			t.Fatalf("death=%v", err)
+		}
+		if _, ok := product.Params()["available_bytes"]; !ok {
+			t.Fatalf("statfs of %s was not read: %v", dir, product.Params())
+		}
+		var exit interface{ ExitCode() int }
+		if !errors.As(err, &exit) || exit.ExitCode() != HelperExitLocalWriteFailed {
+			t.Fatalf("exit status lost: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("unexpected exit was not reported")
+	}
+}
+
 func TestHelperBinaryMustExist(t *testing.T) {
-	t.Setenv(helperBinaryEnv, filepath.Join(t.TempDir(), "absent"))
+	t.Setenv(HelperBinaryEnv, filepath.Join(t.TempDir(), "absent"))
 	if _, _, err := startHelperUntilReady(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "start dqlite helper") {
 		t.Fatalf("err=%v", err)
 	}
@@ -230,7 +262,7 @@ func TestHelperBinaryMustExist(t *testing.T) {
 		t.Fatal("offline command ran without a binary")
 	}
 	// Without the override the binary is looked up beside this executable.
-	t.Setenv(helperBinaryEnv, "")
+	t.Setenv(HelperBinaryEnv, "")
 	if _, err := helperBinary(); err == nil || !strings.Contains(err.Error(), "not installed beside the server executable") {
 		t.Fatalf("err=%v", err)
 	}
@@ -247,7 +279,7 @@ func TestStartDatabaseRejectsChildOnAnotherAddress(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `stored database address "127.0.0.1:9777" differs`) {
 		t.Fatalf("err=%v", err)
 	}
-	raw, _ := os.ReadFile(os.Getenv(helperBinaryEnv) + ".pid")
+	raw, _ := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".pid")
 	var pid int
 	for _, c := range strings.TrimSpace(string(raw)) {
 		pid = pid*10 + int(c-'0')
@@ -330,7 +362,7 @@ esac`)
 	if err := describeLastRaftEntry(ctx, "/d"); err == nil || err.Error() != "raft segment is corrupt" {
 		t.Fatalf("err=%v", err)
 	}
-	args, _ := os.ReadFile(os.Getenv(helperBinaryEnv) + ".args")
+	args, _ := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".args")
 	want := "id --address 10.0.0.1:9001\ninspect --dir /d --id 9 --address 10.0.0.1:9001 --name gpuworks.db\nreconfigure --dir /d --id 9 --address 10.0.0.1:9001 --role voter\ndescribe-last --dir /d\n"
 	if string(args) != want {
 		t.Fatalf("args:\n%s", args)
@@ -508,7 +540,7 @@ echo 'raft directory is damaged' >&2; exit 3`)
 	if err == nil {
 		t.Fatal("start succeeded")
 	}
-	told, readErr := os.ReadFile(os.Getenv(helperBinaryEnv) + ".env")
+	told, readErr := os.ReadFile(os.Getenv(HelperBinaryEnv) + ".env")
 	if readErr != nil || strings.TrimSpace(string(told)) != "1" {
 		t.Fatalf("the child was started with %s=%q (%v), want 1", roleRecordsEnv, told, readErr)
 	}

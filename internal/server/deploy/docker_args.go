@@ -27,6 +27,11 @@ const (
 	// ErrorDockerArgUseEntrypointField reports --entrypoint, which the
 	// deployment's entrypoint override states.
 	ErrorDockerArgUseEntrypointField = "DOCKER_ARG_USE_ENTRYPOINT_FIELD"
+	// ErrorDockerArgUseResourceField reports a CPU or memory limit (--cpus,
+	// --cpu-quota, --cpu-period, -m/--memory, --memory-swap,
+	// --memory-reservation), which the deployment's and the template spec's
+	// container limit fields state (ADR 0121).
+	ErrorDockerArgUseResourceField = "DOCKER_ARG_USE_RESOURCE_FIELD"
 	// ErrorShmSizeWithHostIPC reports a shared memory size together with
 	// --ipc=host: the container then uses the host's /dev/shm and the size
 	// would have no effect.
@@ -54,13 +59,20 @@ var managedDockerOptions = map[string]string{
 	"--volume":      ErrorDockerArgUseMountField,
 	"--mount":       ErrorDockerArgUseMountField,
 	"--entrypoint":  ErrorDockerArgUseEntrypointField,
+	// Pinning (--cpuset-cpus) is placement, not a limit, and stays allowed.
+	"--cpus":               ErrorDockerArgUseResourceField,
+	"--cpu-quota":          ErrorDockerArgUseResourceField,
+	"--cpu-period":         ErrorDockerArgUseResourceField,
+	"--memory":             ErrorDockerArgUseResourceField,
+	"--memory-swap":        ErrorDockerArgUseResourceField,
+	"--memory-reservation": ErrorDockerArgUseResourceField,
 }
 
 // managedDockerShortOptions are the single-letter spellings of the managed
 // options above, and shortValueOptions the docker run letters that take a
 // value, after which the rest of a combined short token is that value.
 var (
-	managedDockerShortOptions = map[byte]string{'d': "--detach", 'a': "--attach", 'p': "--publish", 'P': "--publish-all", 'e': "--env", 'v': "--volume"}
+	managedDockerShortOptions = map[byte]string{'d': "--detach", 'a': "--attach", 'p': "--publish", 'P': "--publish-all", 'e': "--env", 'v': "--volume", 'm': "--memory"}
 	shortValueOptions         = "acehlmpuvw"
 )
 
@@ -72,9 +84,10 @@ var (
 // are judged: arguments the launch adds itself (the compute network's RDMA
 // options) are the platform's, not a restatement of them.
 //
-// Options that hand the container the host (--privileged, --pid) are not
-// refused: deployments are written by administrators, and some images need
-// them. DockerArgHostAccessWarnings names them on the preview instead.
+// Options that hand the container the host (--privileged, --pid, ...) are
+// not judged here: whether they are refused depends on who wrote the layer
+// and on the platform security setting (ADR 0129), so DockerArgHostAccess
+// lists them and the deployment layer decides.
 func ValidateDockerArgs(args []string, shmBytes int64) error {
 	if errs := DockerArgErrors(args, shmBytes); len(errs) > 0 {
 		return errs[0]
@@ -104,32 +117,16 @@ func DockerArgErrors(args []string, shmBytes int64) []error {
 	return errs
 }
 
-// DockerArgHostAccessWarnings names each docker arg that hands the container
-// the host: --privileged (every device, the host's kernel interfaces) and
-// --pid (the host's or another container's processes, which the container can
-// then read and signal). They are allowed, so the preview says what they do.
-func DockerArgHostAccessWarnings(args []string) []messages.Warning {
-	var warnings []messages.Warning
-	for index, arg := range args {
-		token := strings.TrimSpace(arg)
-		var code string
-		switch dockerOptionName(token) {
-		case "--privileged":
-			if value, stated := inlineDockerOptionValue(token); stated && value == "false" {
-				continue
-			}
-			code = messages.WarningDockerArgPrivileged
-		case "--pid":
-			if dockerOptionValue(args, index) == "" {
-				continue
-			}
-			code = messages.WarningDockerArgSharedPID
-		default:
-			continue
+// DockerArgsStateResourceLimits reports whether args state a CPU or memory
+// limit option. A launch resolved before limits became typed fields carried
+// them this way, and its record still does.
+func DockerArgsStateResourceLimits(args []string) bool {
+	for _, arg := range args {
+		if managedDockerOptions[dockerOptionName(strings.TrimSpace(arg))] == ErrorDockerArgUseResourceField {
+			return true
 		}
-		warnings = append(warnings, messages.NewWarning(code, map[string]any{"arg": token, "option": dockerOptionName(token)}))
 	}
-	return warnings
+	return false
 }
 
 // DockerArgsShareHostIPC answers whether docker args put the container in the
@@ -219,16 +216,4 @@ func dockerOptionValue(args []string, index int) string {
 		return strings.TrimSpace(args[index+1])
 	}
 	return ""
-}
-
-// inlineDockerOptionValue answers the value a token carries itself, after "="
-// or a space, for a flag option such as --privileged=false.
-func inlineDockerOptionValue(token string) (string, bool) {
-	if _, value, ok := strings.Cut(token, "="); ok {
-		return strings.TrimSpace(value), true
-	}
-	if _, value, ok := strings.Cut(token, " "); ok {
-		return strings.TrimSpace(value), true
-	}
-	return "", false
 }

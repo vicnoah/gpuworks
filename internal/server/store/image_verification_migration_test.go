@@ -7,10 +7,11 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageIDVerificationColumnsAreDropped(t *testing.T) {
-	gdb, err := gorm.Open(sqlite.Open("file:image_verification_migration?mode=memory&cache=shared"), &gorm.Config{})
+	gdb, err := gorm.Open(sqlite.Open(memdb.DSN(t, "image_verification_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

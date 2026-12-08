@@ -54,8 +54,7 @@ export function editPayload(
   if (image) body.image = image;
   else delete body.image;
 
-  // The yield policy is changed on the deployment's scheduling policy, not by
-  // an edit (the server ignores it there), so an edit never states one.
+  // An existing deployment's yield policy has a dedicated endpoint.
   delete body.yield_policy;
 
   const storedQuick = isObject(base.request.quick_params) ? base.request.quick_params : {};

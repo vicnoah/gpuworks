@@ -26,7 +26,22 @@ const (
 	WarningImagePartitionProfileUnverified = "IMAGE_PARTITION_PROFILE_UNVERIFIED"
 	WarningImageCatalogNoMatchDomestic     = "IMAGE_CATALOG_NO_MATCH_DOMESTIC"
 	WarningImageCatalogUnavailableDomestic = "IMAGE_CATALOG_UNAVAILABLE_DOMESTIC"
-	WarningImageDriverCompatibility        = "IMAGE_DRIVER_COMPATIBILITY"
+	// WarningImageDriverCompatibility: the node's driver is outside what
+	// the image's framework version asks for. Advisory (ADR 0019). Params:
+	// framework, framework_version, driver, driver_requirement; level and
+	// the English reason are a fallback only.
+	WarningImageDriverCompatibility = "IMAGE_DRIVER_COMPATIBILITY"
+	// WarningImageDriverUnverified: the automatically chosen image's
+	// framework ({framework} {framework_version}) cannot be checked against
+	// the node's driver: the driver or the version is not reported, or no
+	// compatibility rule covers it. Advisory; level and reason are a
+	// fallback only.
+	WarningImageDriverUnverified = "IMAGE_DRIVER_UNVERIFIED"
+	// WarningImageDriverTooOld: the platform's own CUDA image ({image},
+	// {framework} {framework_version}) needs driver {minimum_driver} or
+	// newer and the node reports {driver}; it cannot start there, so the
+	// resolution is blocking (ADR 0019, 2026-12-02 amendment).
+	WarningImageDriverTooOld = "IMAGE_DRIVER_TOO_OLD"
 	// WarningTemplateImagePinnedByRuntimePatch: the request runs a template
 	// spec that patches its own runtime - a pre-start script or assets
 	// pinned to the engine sources of its own image ({image}) - on another
@@ -43,9 +58,19 @@ const (
 	// their own, but not all share it, so the group runs over the management
 	// network.
 	WarningComputeNetworkFallback = "COMPUTE_NETWORK_FALLBACK"
+	// WarningDistributedArchMixed: the ranks of a manual multi-node replica
+	// are of one vendor but not one GPU architecture (the key automatic
+	// placement groups by). Not refused: tensor parallelism across
+	// architectures is known to hang at initialization, pipeline parallelism
+	// may work. Params: rank, node, arch, expected_arch.
+	WarningDistributedArchMixed = "DISTRIBUTED_ARCH_MIXED"
 	// WarningPlanningKVBelowContext is an uncertain KV capacity prediction,
 	// not a startup/resource refusal. Params: kv_tokens, max_model_len.
 	WarningPlanningKVBelowContext = "PLANNING_KV_BELOW_CONTEXT"
+	// WarningPlanningGPUsCrossCPU is a plan whose cards share a model while
+	// some pair of them talks across CPU sockets (SYS); it runs, limited by
+	// that link. Params: gpus, numa, pairs, pair_count.
+	WarningPlanningGPUsCrossCPU = "PLANNING_GPUS_CROSS_CPU"
 	// WarningDGPUStartupMemory flags a tested configuration that may fail
 	// Decode graph capture. Params: quota_gib, utilization, max_utilization.
 	WarningDGPUStartupMemory = "DGPU_STARTUP_MEMORY"
@@ -55,15 +80,27 @@ const (
 	// device names of two nodes, say). The command cannot be edited from the
 	// form; no params.
 	WarningManualDraftUnavailable = "MANUAL_DRAFT_UNAVAILABLE"
-	// WarningDockerArgPrivileged: a docker arg runs the container privileged
-	// (every device, the host's kernel interfaces). It is allowed; the warning
-	// says what it does. Params: arg (the token as written), option.
-	WarningDockerArgPrivileged = "DOCKER_ARG_PRIVILEGED"
-	// WarningDockerArgSharedPID: a docker arg (--pid) puts the container in
-	// the host's or another container's process namespace, whose processes it
-	// can then read and signal. Allowed and warned the same way. Params: arg,
-	// option.
-	WarningDockerArgSharedPID = "DOCKER_ARG_SHARED_PID"
+	// WarningDockerArgHostAccess: a docker arg takes host access (ADR 0129
+	// decision 2) and is accepted: the template layer states it, the
+	// platform setting container_host_access allows it, or an edit keeps
+	// what the deployment already states. Params: arg (the token as
+	// written), option. Its refusal is ErrorDockerArgHostAccessRefused.
+	WarningDockerArgHostAccess = "DOCKER_ARG_HOST_ACCESS"
+	// WarningMountHostPathHostAccess: an extra mount of a protected host
+	// directory (ADR 0129 decision 3), accepted the same ways. Params:
+	// host_path, protected. Its refusal is
+	// ErrorMountHostPathHostAccessRefused.
+	WarningMountHostPathHostAccess = "MOUNT_HOST_PATH_HOST_ACCESS"
+	// Container CPU and memory limit warnings (ADR 0121; their error
+	// siblings are in container_resources.go).
+	// WarningContainerMemoryLimitTight: the memory limit {limit_gib} GiB
+	// leaves less than {want_gib} GiB, the floor plus the /dev/shm headroom
+	// and the engine's process overhead.
+	WarningContainerMemoryLimitTight = "CONTAINER_MEMORY_LIMIT_TIGHT"
+	// WarningContainerCPULimitBelowEngineNeed: the CPU limit {limit_cores}
+	// cores is below the {required_cores} the API servers, DP ranks and GPU
+	// workers need; the engine starts, only slower.
+	WarningContainerCPULimitBelowEngineNeed = "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED"
 )
 
 // WarningKubeEnginePortsOutside: an edit of a Kubernetes entry's engine_ports

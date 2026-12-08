@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,9 +15,47 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
+
+func requireDirHTTPError(t *testing.T, w *httptest.ResponseRecorder, status int, code string) []dto.ModelDirFinding {
+	t.Helper()
+	var response struct {
+		Code   string `json:"code"`
+		Params struct {
+			Findings []dto.ModelDirFinding `json:"findings"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != status || response.Code != code {
+		t.Fatalf("want HTTP %d %s, got %d %s", status, code, w.Code, w.Body.String())
+	}
+	return response.Params.Findings
+}
+
+func requireDirError(t *testing.T, err error, code string) []dto.ModelDirFinding {
+	t.Helper()
+	var productErr *messages.ProductError
+	if !errors.As(err, &productErr) || productErr.Code() != code {
+		t.Fatalf("want %s, got %v", code, err)
+	}
+	findings, _ := productErr.Params()["findings"].([]dto.ModelDirFinding)
+	return findings
+}
+
+func requireFailedFinding(t *testing.T, findings []dto.ModelDirFinding, check, path, detail string) {
+	t.Helper()
+	for _, f := range findings {
+		if f.Check == check && f.Status == proto.CheckFail && f.Path == path && strings.Contains(f.Detail, detail) {
+			return
+		}
+	}
+	t.Fatalf("missing failed check %q at %q with detail %q: %+v", check, path, detail, findings)
+}
 
 func TestLocalRegistrationRejectsKnownMissingShard(t *testing.T) {
 	root := t.TempDir()
@@ -39,14 +78,19 @@ func TestLocalRegistrationRejectsKnownMissingShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := apiHandlers{d: Deps{Store: st, CallNode: func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-		if method != proto.RPCRegisterPath {
+		if method != proto.RPCModelInspectDir {
 			t.Fatalf("unexpected %s", method)
 		}
-		size, err := modelscan.ValidateModelDir(root)
+		p := params.(map[string]any)
+		mount := ""
+		if _, scoped := p["storage_id"]; scoped {
+			mount = filepath.Dir(root)
+		}
+		in, err := modelscan.InspectDir(ctx, mount, p["path"].(string))
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(registerPathResponse{Path: root, SizeBytes: size, Metadata: &report})
+		return json.Marshal(in)
 	}}}
 	body, _ := json.Marshal(map[string]string{"node_uuid": node.UUID, "path": root})
 	w := httptest.NewRecorder()
@@ -56,30 +100,30 @@ func TestLocalRegistrationRejectsKnownMissingShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = h.importOne(context.Background(), shared, node, filepath.Dir(root), dto.StorageImportItem{RelPath: filepath.Base(root), Source: "local", SourceID: "incomplete"})
-	if err == nil || !strings.Contains(err.Error(), "part-b.safetensors") {
-		t.Fatalf("storage import lost missing shard: %v", err)
-	}
-	models, _ := st.ListModels()
-	if w.Code != http.StatusBadRequest || len(models) != 0 || !strings.Contains(w.Body.String(), "part-b.safetensors") {
-		t.Errorf("known incomplete report ignored: HTTP=%d persisted_models=%d missing=%v", w.Code, len(models), report.Entries[0].Missing)
+	storageFindings := requireDirError(t, err, messages.ErrorModelDirectoryRejected)
+	requireFailedFinding(t, storageFindings, modelmetadata.CheckDeclaredFileMissing, "part-b.safetensors", "")
+	localFindings := requireDirHTTPError(t, w, http.StatusBadRequest, messages.ErrorModelDirectoryRejected)
+	requireFailedFinding(t, localFindings, modelmetadata.CheckDeclaredFileMissing, "part-b.safetensors", "")
+	if models, err := st.ListModels(); err != nil || len(models) != 0 {
+		t.Fatalf("models = %+v, err = %v", models, err)
 	}
 }
 
 func TestImportAdmissionAcrossEntrypoints(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		report             *modelmetadata.Report
-		localOK, storageOK bool
-		cause              string
+		name                string
+		report              *modelmetadata.Report
+		localOK, storageOK  bool
+		check, path, detail string
 	}{
 		{name: "complete", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}}, localOK: true, storageOK: true},
-		{name: "missing shard", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true, Missing: []string{"part-b.safetensors"}}}}, cause: "part-b.safetensors"},
-		{name: "unreadable nested index", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true}}, Issues: []modelmetadata.Issue{{Path: "encoder/model.safetensors.index.json", Code: "metadata_unreadable", Detail: "unexpected EOF"}}}, cause: "unexpected EOF"},
-		{name: "unknown component", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true}}, Issues: []modelmetadata.Issue{{Path: "encoder", Code: "unverified_component", Detail: "custom.Encoder"}}}, cause: "custom.Encoder"},
-		{name: "component only", report: &modelmetadata.Report{Component: true}, cause: "component"},
-		{name: "multiple entries", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: "a"}, {Path: "b"}}}, cause: "exactly one"},
-		{name: "unknown explicit layout", report: &modelmetadata.Report{}, cause: "exactly one"},
-		{name: "older agent", cause: "upgrade the agent"},
+		{name: "missing shard", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true, Missing: []string{"part-b.safetensors"}}}}, check: modelmetadata.CheckDeclaredFileMissing, path: "part-b.safetensors"},
+		{name: "unreadable nested index", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true}}, Issues: []modelmetadata.Issue{{Path: "encoder/model.safetensors.index.json", Code: "metadata_unreadable", Detail: "unexpected EOF"}}}, check: "metadata_unreadable", path: "encoder/model.safetensors.index.json", detail: "unexpected EOF"},
+		{name: "unknown component", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Incomplete: true}}, Issues: []modelmetadata.Issue{{Path: "encoder", Code: "unverified_component", Detail: "custom.Encoder"}}}, check: "unverified_component", path: "encoder", detail: "custom.Encoder"},
+		{name: "component only", report: &modelmetadata.Report{Component: true}, check: modelmetadata.CheckModelComponent},
+		{name: "multiple entries", report: &modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: "a"}, {Path: "b"}}}, check: modelmetadata.CheckMultipleModelEntries, path: "a"},
+		{name: "unknown explicit layout", report: &modelmetadata.Report{}, check: modelmetadata.CheckNoModelEntry},
+		{name: "older agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, entrance := range []string{"local", "storage"} {
@@ -103,48 +147,47 @@ func TestImportAdmissionAcrossEntrypoints(t *testing.T) {
 						if uuid != node.UUID {
 							t.Fatalf("wrong node %s", uuid)
 						}
-						switch method {
-						case proto.RPCRegisterPath:
-							p := params.(map[string]any)
-							if p["path"] != modelPath || p["inspect_metadata"] != true {
-								t.Fatalf("bad metadata parsing request: %v", p)
-							}
-							wantStorage := uint(0)
-							if entrance == "storage" {
-								wantStorage = shared.ID
-							}
-							if p["storage_id"] != wantStorage {
-								t.Fatalf("bad storage scope: %v", p)
-							}
-							return json.Marshal(registerPathResponse{Path: modelPath, SizeBytes: 123, Metadata: tc.report})
-						case proto.RPCFSReadFile:
-							if tc.report != nil {
-								t.Fatal("unnecessary legacy metadata call")
-							}
-							return json.RawMessage(`{"missing":true}`), nil
-						default:
+						if method != proto.RPCModelInspectDir {
 							t.Fatalf("unexpected RPC %s", method)
-							return nil, nil
 						}
+						p := params.(map[string]any)
+						if p["path"] != modelPath {
+							t.Fatalf("unexpected path: %v", p)
+						}
+						if entrance == "storage" {
+							if len(p) != 2 || p["storage_id"] != shared.ID {
+								t.Fatalf("unexpected storage scope: %v", p)
+							}
+						} else if len(p) != 1 {
+							t.Fatalf("unexpected local inspection params: %v", p)
+						}
+						if tc.report == nil {
+							return nil, proto.UnknownRPCMethod(method)
+						}
+						return inspectionAnswer(t, modelPath, 123, *tc.report), nil
 					}}}
 					accepted := tc.localOK
-					var failure string
+					code := messages.ErrorModelDirectoryRejected
+					if tc.report == nil {
+						code = messages.ErrorAgentUpgradeRequired
+					}
+					var findings []dto.ModelDirFinding
 					if entrance == "local" {
-						_, previewErr := h.buildLocalModelPreview(context.Background(), node.UUID, modelPath)
+						_, _, previewErr := h.buildLocalModelPreview(context.Background(), node.UUID, modelPath, admitStrict)
 						if (previewErr == nil) != accepted {
 							t.Fatalf("preview error=%v accepted=%v", previewErr, accepted)
+						}
+						if !accepted {
+							requireDirError(t, previewErr, code)
 						}
 						body, _ := json.Marshal(map[string]string{"node_uuid": node.UUID, "path": modelPath})
 						w := httptest.NewRecorder()
 						h.registerLocalModel(w, httptest.NewRequest(http.MethodPost, "/api/v1/models/local", strings.NewReader(string(body))))
-						wantCode := http.StatusBadRequest
-						if accepted {
-							wantCode = http.StatusCreated
-						}
-						if w.Code != wantCode {
+						if !accepted {
+							findings = requireDirHTTPError(t, w, http.StatusBadRequest, code)
+						} else if w.Code != http.StatusCreated {
 							t.Fatalf("HTTP=%d body=%s", w.Code, w.Body.String())
 						}
-						failure = w.Body.String()
 					} else {
 						accepted = tc.storageOK
 						_, err := h.importOne(context.Background(), shared, node, root, dto.StorageImportItem{RelPath: "model", Source: "local", SourceID: "model"})
@@ -152,7 +195,7 @@ func TestImportAdmissionAcrossEntrypoints(t *testing.T) {
 							t.Fatalf("import error=%v accepted=%v", err, accepted)
 						}
 						if err != nil {
-							failure = err.Error()
+							findings = requireDirError(t, err, code)
 						}
 					}
 					models, err := st.ListModels()
@@ -166,8 +209,11 @@ func TestImportAdmissionAcrossEntrypoints(t *testing.T) {
 					if len(models) != wantCount {
 						t.Fatalf("persisted %d models, want %d", len(models), wantCount)
 					}
-					if !accepted && !strings.Contains(failure, tc.cause) {
-						t.Fatalf("cause %q lost: %s", tc.cause, failure)
+					if tc.check != "" {
+						requireFailedFinding(t, findings, tc.check, tc.path, tc.detail)
+						if tc.check == modelmetadata.CheckMultipleModelEntries {
+							requireFailedFinding(t, findings, tc.check, "b", "")
+						}
 					}
 					var fileCount int64
 					if err := st.DB().Model(&store.ModelFile{}).Count(&fileCount).Error; err != nil {

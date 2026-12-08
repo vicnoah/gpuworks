@@ -7,6 +7,7 @@ import { engineDisplayName } from "../../engineLabels";
 import { Badge } from "../../components/ui/badge";
 import { Tooltip } from "../../components/ui/tooltip";
 import { compactModelMetadata } from "../inferenceTemplateFlat";
+import { TemplateMasterStateIcon } from "./TemplateMasterStateIcon";
 import { inputModalitiesOf, inputModalityLabelKey } from "../../modelInference";
 import { useVendorDictionary } from "../../hooks/useVendorDictionary";
 import { compareVendors, vendorFallbackName } from "../../vendors";
@@ -59,6 +60,7 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
   const columns: ResourceColumn<InferenceTemplate>[] = [
     { key: "model", role: "name", title: t("columns.model"), width: 260, render: (_, model) => <>
       <Link className="text-fg-brand font-normal" to={templateDetailPath(model.model_id, catalogQuery)} title={model.display_title || model.model_id}>{model.display_title || model.model_id.split("/").pop()}</Link>
+      <TemplateMasterStateIcon state={model.master_state} />
       <span className="resource-table-sub" title={model.model_id}>{compactModelMetadata(model) || model.model_id}</span>
     </> },
     { key: "vendor", title: t("columns.vendor"), width: 230,

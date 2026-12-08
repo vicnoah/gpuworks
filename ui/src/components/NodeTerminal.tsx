@@ -12,7 +12,7 @@ import {
   type TerminalTarget,
 } from "../terminal";
 import { useTranslation } from "react-i18next";
-import { apiErrorText } from "../apiError";
+import { apiErrorText, productMessageText } from "../apiError";
 import { terminalPreflightReason } from "../terminalMessages";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -34,7 +34,8 @@ interface Props {
 type Status =
   | { kind: "connecting" }
   | { kind: "open" }
-  | { kind: "exited"; code: number; reason: string }
+  // cause: why a session the shell did not end was ended (stated on the page)
+  | { kind: "exited"; code: number; reason: string; cause?: string }
   | { kind: "error"; message: string };
 
 export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_ }: Props) {
@@ -100,13 +101,16 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
             term.write(bytes);
           },
           onInfo: (i) => setInfo(i),
-          onExit: (code, reason) => {
-            setStatus({ kind: "exited", code, reason });
+          onExit: (code, reason, cause) => {
+            setStatus({ kind: "exited", code, reason, cause: cause ? productMessageText(tCommon, cause) : undefined });
             term.write(`\r\n\x1b[33m[${t("terminalView.sessionEnded")}] code=${code}${reason ? ` (${reason})` : ""}\x1b[0m\r\n`);
           },
           onError: (message) => setStatus({ kind: "error", message }),
           onClose: () => {
-            setStatus((s) => (s.kind === "open" || s.kind === "connecting" ? { kind: "exited", code: -1, reason: t("terminalView.connectionClosed") } : s));
+            // A close no exit message announced: the connection to the
+            // control plane itself was lost (a member restart, the network).
+            setStatus((s) => (s.kind === "open" || s.kind === "connecting"
+              ? { kind: "exited", code: -1, reason: t("terminalView.connectionClosed"), cause: t("terminalView.connectionLost") } : s));
           },
         });
         sockRef.current = sock;
@@ -151,6 +155,11 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
 
   const label = hostname || nodeUUID;
   const closed = status.kind === "exited" || status.kind === "error";
+  const reconnect = (
+    <Button size="sm" variant="tertiary" leadingIcon={ReloadIcon} onClick={() => { setInfo(null); setStatus({ kind: "connecting" }); setAttempt((n) => n + 1); }}>
+      {t("terminalView.reconnect")}
+    </Button>
+  );
 
   return (
     <div className="node-terminal" style={{ background: terminalOptions.theme.background }}>
@@ -173,15 +182,14 @@ export default function NodeTerminal({ nodeUUID, hostname, target = "host", ref_
           )}
           {info?.shell && <span className="text-label text-fg-subtle">{info.shell}</span>}
         </span>
-        {closed && (
-          <Button size="sm" variant="tertiary" leadingIcon={ReloadIcon} onClick={() => { setInfo(null); setStatus({ kind: "connecting" }); setAttempt((n) => n + 1); }}>
-            {t("terminalView.reconnect")}
-          </Button>
-        )}
+        {closed && !(status.kind === "exited" && status.cause) && reconnect}
       </div>
 
       {status.kind === "error" && (
         <Notice tone="danger" className="rounded-none" title={status.message} />
+      )}
+      {status.kind === "exited" && status.cause && (
+        <Notice tone="warning" role="alert" className="rounded-none" title={status.cause} action={reconnect} />
       )}
       {target === "container" && containerRuntime === "udocker" && status.kind !== "error" && (
         <Notice tone="info" role="alert" className="rounded-none" title={t("terminalView.runveilShell")} />

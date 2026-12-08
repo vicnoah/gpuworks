@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // gpusSchemaAt116 is the gpus table exactly as store.Open created it at
@@ -53,7 +54,7 @@ var gpuIdentityAt117 = map[int64][2]string{
 
 func openGPUSchemaAt116(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestGPUIdentityMigrationRollsBackWithItsMarker(t *testing.T) {
 }
 
 func TestGPUIdentityMigrationSkipsAMissingTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:gpu-identity-no-table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "gpu-identity-no-table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

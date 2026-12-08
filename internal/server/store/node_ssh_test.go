@@ -7,10 +7,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNodeSSHCredentialEncryptedRoundTripAndRecoveryQueries(t *testing.T) {
-	st, err := Open("file:node_ssh_roundtrip?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "node_ssh_roundtrip"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestMigration51AddsOutOfBandRecoverySchema(t *testing.T) {
 
 func TestNodeRecoveryTransitionsPublishTimelineEvents(t *testing.T) {
 	b := bus.New()
-	st, err := Open("file:node_recovery_events?mode=memory&cache=shared", b)
+	st, err := Open(memdb.DSN(t, "node_recovery_events"), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func timePtrStore(value time.Time) *time.Time { return &value }
 // An endpoint without a password or key is valid: the server then logs in
 // with the default keys in its own ~/.ssh, and recovery must still find it.
 func TestNodeSSHCredentialWithoutSecretsUsesServerDefaultKeys(t *testing.T) {
-	st, err := Open("file:node_ssh_default_keys?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "node_ssh_default_keys"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestNodeSSHCredentialWithoutSecretsUsesServerDefaultKeys(t *testing.T) {
 // Hosts behind one jump gateway share its address; the forwarded port is what
 // tells them apart, and a missing port means OpenSSH's 22.
 func TestNodesWithSSHEndpointMatchesHostAndPort(t *testing.T) {
-	st, err := Open("file:node_ssh_endpoint_match?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "node_ssh_endpoint_match"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

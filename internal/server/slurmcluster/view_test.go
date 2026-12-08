@@ -144,6 +144,23 @@ func TestViewOfAnEntry(t *testing.T) {
 	}
 }
 
+// An entry whose nodes a deployment names is not offered for deletion with
+// them: the list says so instead of the deletion answering 409 (GWKS-588).
+func TestViewOfAnEntryANodeOfWhichADeploymentNames(t *testing.T) {
+	m, now := atClock(t)
+	st := &fakeViewStore{
+		counts:   map[uint]store.SlurmNodeCounts{1: {Enrolled: 2}},
+		blockers: map[uint]store.SlurmDeleteBlockers{1: {Deployments: 1}},
+	}
+	views, err := m.Views(st, []store.SlurmCluster{{ID: 1, SlurmClusterName: "c", CreatedAt: *now}}, func(store.SlurmCluster) *int { return intp(0) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[1]; v.DeleteAllowed || v.DeleteBlocker != BlockerDeployments {
+		t.Fatalf("entry = allowed %v, blocker %q; want %q", v.DeleteAllowed, v.DeleteBlocker, BlockerDeployments)
+	}
+}
+
 // States says what Views says of each entry, and reads the node counts only
 // when an entry could be stalled.
 func TestStatesAreTheViewsStates(t *testing.T) {

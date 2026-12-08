@@ -40,7 +40,7 @@ test("a shortened community tag remains readable and keyboard selection preserve
   await user.hover(button);
   assert.equal((await screen.findByRole("tooltip")).textContent, tag);
   await user.unhover(button);
-  await user.click(screen.getByRole("textbox", { name: zhImages.import.community.search }));
+  await user.click(screen.getByRole("searchbox", { name: zhImages.import.community.search }));
   await user.tab();
   assert.equal(document.activeElement === button, true);
   await waitFor(() => assert.equal(within(screen.getByRole("tooltip")).getByText(tag).textContent, tag));

@@ -1,31 +1,13 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { afterEach, test } from "node:test";
-import { JSDOM } from "jsdom";
+import { createI18n, dom } from "./helpers/dom.ts";
 import React from "react";
-import { createInstance } from "i18next";
-import { I18nextProvider, initReactI18next } from "react-i18next";
+import { I18nextProvider } from "react-i18next";
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLBodyElement", "HTMLInputElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot"] as const) {
-  Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
-}
-Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
-Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
-Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
+const { i18n, locale } = await createI18n(["images"]);
+const imagesLocale = locale.images;
 
-const imagesLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/images.json", import.meta.url), "utf8"));
-const i18n = createInstance();
-await i18n.use(initReactI18next).init({
-  lng: "en",
-  fallbackLng: "en",
-  resources: { en: { images: imagesLocale } },
-  defaultNS: "images",
-  interpolation: { escapeValue: false },
-});
-
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
 const userEventModule = await import("@testing-library/user-event");
 const userEvent = userEventModule.default ?? userEventModule;
 const ImageNodeTable = (await import("../src/pages/images/ImageNodeTable.tsx")).default;
@@ -98,10 +80,8 @@ test("peer sync is chosen, probed and rate limited in a dialog", async () => {
   assert.equal(startButton().disabled, true, "nothing starts before a source is chosen and probed");
 
   // Two holders are connected, so the operator picks which one serves.
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: dialogText.source }));
-  // The node table lists it too, so the option is the last match.
-  await waitFor(() => assert.ok(screen.getAllByText("nogpu-host").length > 1));
-  await user.click(screen.getAllByText("src-host").at(-1)!);
+  await user.click(screen.getByRole("combobox", { name: dialogText.source }));
+  await user.click(await screen.findByRole("option", { name: "src-host" }));
   assert.equal(startButton().disabled, true, "a chosen but unprobed source is still locked");
 
   await user.click(screen.getByRole("button", { name: imagesLocale.nodeTable.testTransport }));

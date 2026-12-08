@@ -9,6 +9,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { fakeFleet } from "./helpers/fakeFleet.ts";
 import { fakeModels } from "./helpers/fakeModels.ts";
+import { engineProfiles } from "./helpers/engineFixture.ts";
 import { list } from "./helpers/listPage.ts";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 
@@ -375,4 +376,54 @@ test("an edit that restarts nothing offers no way to apply and saves with a plai
   await user.click(within(dialog).getByRole("button", { name: deployLocale.edit.ok.save }));
   await waitFor(() => assert.equal(calls.saves.length, 1));
   assert.ok(!("apply" in calls.saves[0].body), "no apply is sent where none is offered");
+});
+
+// The edit of a sleeping Ascend deployment (GWKS-548), against the server's
+// own answers on both sides: the draft is the one the server's handler
+// writes (internal/server/api/deployments_edit_ui_body_test.go), the engine
+// dictionary is the one it serves, and the body the form sends is pinned to
+// sleeping-ascend-edit-body.json, which the server's test replays and must
+// accept as exactly this one change. GPUWORKS_UPDATE_UI_FIXTURES=1 rewrites
+// the body after a deliberate change to what the form sends.
+const editFixtureURL = (name: string) => new URL(`./fixtures/edit/${name}`, import.meta.url);
+
+test("the body the form sends for one change to a sleeping Ascend deployment is the one the server accepts", async () => {
+  const served = JSON.parse(fs.readFileSync(editFixtureURL("sleeping-ascend-draft.json"), "utf8"));
+  const wanted = served.deployment;
+  draftAnswer = async () => structuredClone(served);
+  const npu = {
+    uuid: wanted.node_uuid, hostname: wanted.node_uuid, state: "online", gpu_count: 1, gpu_vendor: "ascend",
+    gpus: [{ index: 0, name: "Ascend 910C", vendor: "ascend", schedulable: true }],
+  };
+  const fleet = fakeFleet([npu] as never);
+  for (const name of ["nodes", "nodesPage", "node", "nodeFacets"] as const) stub(name, fleet[name]);
+  const models = fakeModels([{
+    id: wanted.model_id, name: "org/qwen", source: "huggingface", source_id: "org/qwen", input_modalities: ["text"],
+    weight_bytes: 4 << 30, operations: [{ type: "openai.chat", endpoint: "/v1/chat/completions" }],
+    nodes: [{ node_uuid: wanted.node_uuid, state: "present" }],
+  }] as never);
+  stub("models", models.models_all);
+  for (const name of ["modelsPage", "model"] as const) stub(name, models[name]);
+  stub("engines", async () => list(engineProfiles));
+  stub("deployment", async () => ({ id: 5, name: wanted.name, runtime_state: "running", desired_state: "active", desired_sleep: 1 }));
+  planAnswer = async () => plan({ changes: [{ field: "replicas", layer: "live", from: "1", to: "2" }], revision: served.revision });
+
+  const user = await loaded();
+  await waitFor(() => assert.ok(calls.evaluate.length > 0));
+  await waitFor(() => assert.equal(replicasInput().value, "1"));
+  await user.clear(replicasInput());
+  await user.type(replicasInput(), "2");
+  await waitFor(() => assert.equal(reviewButton().disabled, false));
+  await user.click(reviewButton());
+  await screen.findByRole("dialog");
+
+  assert.equal(calls.dryRuns.length, 1);
+  const sent = JSON.parse(JSON.stringify(calls.dryRuns[0].body));
+  const path = editFixtureURL("sleeping-ascend-edit-body.json");
+  if (process.env.GPUWORKS_UPDATE_UI_FIXTURES) {
+    fs.writeFileSync(path, `${JSON.stringify(sent, null, 2)}\n`);
+    return;
+  }
+  assert.deepEqual(sent, JSON.parse(fs.readFileSync(path, "utf8")),
+    "the form's body differs from the one the server's test replays: rerun with GPUWORKS_UPDATE_UI_FIXTURES=1 and then the Go test");
 });

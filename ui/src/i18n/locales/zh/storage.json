@@ -102,8 +102,17 @@
       "writable": "可写",
       "capacity": "容量",
       "cache": "缓存",
-      "updated": "状态持续自"
+      "updated": "状态持续自",
+      "mountOptions": "挂载选项"
     }
+  },
+  "remount": {
+    "action": "重新挂载",
+    "confirmTitle": "在 {{node}} 上重新挂载存储？",
+    "confirmHelp": "节点会卸下这个存储的挂载，再用存储现在的选项挂上。期间节点上不能有东西在使用这个存储：有在用的就拒绝，将要启动的实例等挂载恢复后再启动。",
+    "done": "已在 {{node}} 上重新挂载",
+    "doneWith": "已用 {{options}} 重新挂载。",
+    "noAnswer": "服务器没有返回重新挂载的结果，刷新后查看节点状态。"
   },
   "files": {
     "column": {

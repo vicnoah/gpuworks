@@ -53,6 +53,12 @@ export interface InferenceTemplate {
   source: "upstream" | "user" | string;
   unsupported?: InferenceTemplateUnsupported[];
   specs: InferenceSpec[];
+  /**
+   * Set by the list only: whether a registered model the specs' weight
+   * sources offer has its files in place ("present"), is registered without
+   * them ("absent"), or none is registered ("unregistered").
+   */
+  master_state?: "present" | "absent" | "unregistered";
 }
 /** One role of a PD-only spec's layout: one instance's shape and how many instances to start with (server-filled defaults). */
 export interface InferencePdRoleShape {

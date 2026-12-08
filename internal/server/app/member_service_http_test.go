@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -34,10 +36,9 @@ func TestHealthyFollowerAcceptsTheEngineCatalog(t *testing.T) {
 	leader := false
 	st.SetLocalSchedulingLeader(func(context.Context) (bool, error) { return leader, nil })
 	signer, token := memberAdminSession(t, st, "member-service-entry")
-	member := &App{store: st}
 	refusals := &businessRefusals{recoveryEvery: time.Nanosecond}
 	refusals.log.Store(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	entry := memberServiceHandler(api.Router(api.Deps{Store: st, AuthSigner: signer}), member, refusals)
+	member, entry := memberHealthEntry(t, st, signer, refusals)
 
 	public := requestMemberEntry(entry, http.MethodGet, "/healthz", "")
 	if public.Code != http.StatusOK {
@@ -184,8 +185,8 @@ func TestFailedEntryCheckLeavesTheCandidateSet(t *testing.T) {
 	leader := false
 	st.SetLocalSchedulingLeader(func(context.Context) (bool, error) { return leader, nil })
 	signer, token := memberAdminSession(t, st, "entry-check")
-	member := &App{store: st}
-	entry := memberServiceHandler(api.Router(api.Deps{Store: st, AuthSigner: signer}), member, nil)
+	refusals, _ := newTestRefusals(time.Nanosecond)
+	member, entry := memberHealthEntry(t, st, signer, refusals)
 
 	public := requestMemberEntry(entry, http.MethodGet, "/healthz", "")
 	if public.Code != http.StatusOK || strings.Contains(public.Body.String(), "entry_candidate") {
@@ -322,4 +323,120 @@ type memberHealthWire struct {
 	BusinessReady  *bool  `json:"business_ready"`
 	Schedulable    *bool  `json:"schedulable"`
 	EntryCandidate *bool  `json:"entry_candidate"`
+}
+
+// memberHealthEntry is a business-ready member's handler in front of its API
+// router, wired as the member's business App is.
+func memberHealthEntry(t *testing.T, st *store.Store, signer *auth.TokenSigner, refusals *businessRefusals) (*App, http.Handler) {
+	t.Helper()
+	member := &App{store: st}
+	member.ha = &memberRuntime{business: member, refusals: refusals}
+	return member, member.memberHandler(api.Router(api.Deps{Store: st, AuthSigner: signer, Health: api.HealthHooks{MemberAnswers: member.memberHealthAnswers()}}))
+}
+
+// A member whose database node has lost the majority answers readyz 503
+// no_known_leader (ADR 0109 decision 14), so its authenticated health does not
+// say it is ready or an entry candidate either (GWKS-674); a node that knows
+// its leader again, or one that is no voter, leaves both as they were.
+func TestMemberHealthFollowsTheNodeLeaderVerdict(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	st.SetLocalSchedulingLeader(func(context.Context) (bool, error) { return false, nil })
+	signer, token := memberAdminSession(t, st, "node-leader")
+	refusals, _ := newTestRefusals(time.Nanosecond)
+	member, entry := memberHealthEntry(t, st, signer, refusals)
+	now := time.Now()
+	var node atomic.Pointer[cluster.NodeLeader]
+	node.Store(&cluster.NodeLeader{Known: true})
+	runtime := member.ha.(*memberRuntime)
+	runtime.forward = &memberForward{readiness: &memberReadiness{
+		node: func() cluster.NodeLeader { return *node.Load() },
+		hold: 2 * time.Second,
+		now:  func() time.Time { return now },
+	}}
+	for _, tc := range []struct {
+		name  string
+		node  cluster.NodeLeader
+		ready bool
+	}{
+		{"a node that knows its leader", cluster.NodeLeader{Known: true}, true},
+		{"a node within the hold", cluster.NodeLeader{Since: now.Add(-time.Second)}, true},
+		{"a node past the hold", cluster.NodeLeader{Since: now.Add(-3 * time.Second)}, false},
+		{"a node that stepped down for want of a majority", cluster.NodeLeader{Since: now, NoMajority: true}, false},
+		{"a node that is no voter", cluster.NodeLeader{Since: now.Add(-time.Hour), NonVoter: true}, true},
+	} {
+		node.Store(&tc.node)
+		got := readEntryHealth(t, entry, token)
+		if !got.Live || got.BusinessReady != tc.ready || got.EntryCandidate != tc.ready || got.Schedulable {
+			t.Errorf("%s: %+v, want business_ready and entry_candidate %t", tc.name, got, tc.ready)
+		}
+	}
+}
+
+// A member's authenticated health says business_ready and entry_candidate
+// only while its background business read is ready, as readyz answers
+// (ADR 0109 decision 3, GWKS-674): a failed, late or not yet running reader
+// makes both false.
+func TestMemberHealthFollowsTheReadsVerdict(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "member.db"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	st.SetLocalSchedulingLeader(func(context.Context) (bool, error) { return false, nil })
+	signer, token := memberAdminSession(t, st, "reads-verdict")
+	refusals, _ := newTestRefusals(time.Nanosecond)
+	member, entry := memberHealthEntry(t, st, signer, refusals)
+	base := time.Now()
+	const bound = time.Second
+	probe := newBusinessReadsProbe(func(context.Context) error { return nil }, bound)
+	probe.now = func() time.Time { return base }
+	runtime := member.ha.(*memberRuntime)
+	runtime.forward = &memberForward{readiness: &memberReadiness{
+		node:  func() cluster.NodeLeader { return cluster.NodeLeader{Known: true} },
+		hold:  2 * time.Second,
+		reads: probe,
+		now:   func() time.Time { return base },
+	}}
+	for _, tc := range []struct {
+		name    string
+		running bool
+		state   func(p *businessReadsProbe)
+		ready   bool
+	}{
+		{"a reader that has not started", false, func(p *businessReadsProbe) {}, false},
+		{"a reader whose last read succeeded", true, func(p *businessReadsProbe) {
+			p.finished, p.verdict, p.started = true, businessReadsReady, time.Time{}
+		}, true},
+		{"a reader whose last read failed", true, func(p *businessReadsProbe) {
+			p.finished, p.verdict, p.started = true, businessReadsFailed, time.Time{}
+		}, false},
+		{"a stopped reader whose last read was ready", false, func(p *businessReadsProbe) {
+			p.finished, p.verdict, p.started = true, businessReadsReady, time.Time{}
+		}, false},
+		{"a reader whose read is past its bound", true, func(p *businessReadsProbe) {
+			p.finished, p.started = false, base.Add(-bound-time.Millisecond)
+		}, false},
+	} {
+		probe.mu.Lock()
+		probe.finished, probe.verdict, probe.started = false, businessReadsFailed, time.Time{}
+		tc.state(probe)
+		probe.mu.Unlock()
+		runtime.forward.readiness.running.Store(tc.running)
+		got := readEntryHealth(t, entry, token)
+		if !got.Live || got.BusinessReady != tc.ready || got.EntryCandidate != tc.ready {
+			t.Errorf("%s: %+v, want business_ready and entry_candidate %t", tc.name, got, tc.ready)
+		}
+	}
 }

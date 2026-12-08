@@ -38,7 +38,7 @@ func openStoreWithLegacyRow(t *testing.T, dbPath string) (*store.Store, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(legacyDeployment())
+	dep, err := createDeployment(st, legacyDeployment())
 	if err != nil {
 		_ = st.Close()
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestNormalizeLaunchConfigsRejectsAnUnreadableStoredConfiguration(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if _, err := st.CreateDeployment(&store.Deployment{
+	if _, err := createDeployment(st, &store.Deployment{
 		Name: "broken", ServedName: "broken", Engine: "vllm", State: store.DeployActive,
 		QuickParams: `{"max_model_len":`,
 	}); err != nil {

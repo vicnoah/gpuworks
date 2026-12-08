@@ -33,6 +33,11 @@ func (b *Bridge) statePackagesLocked() []pushstate.Package {
 		p := pushstate.Package{ID: id}
 		if v := e.Verified; v != nil {
 			p.Publisher, p.Grants, p.Features = v.Manifest.Publisher, v.Grants, v.Manifest.Features
+			for _, r := range v.Manifest.Routes {
+				if !slices.Contains(p.Actions, r.Action) {
+					p.Actions = append(p.Actions, r.Action)
+				}
+			}
 			p.Verified = v.Revoked == nil
 		}
 		out = append(out, p)

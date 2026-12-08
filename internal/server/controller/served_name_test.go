@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // capsHub is a hub whose agents advertise caps, as hub.Hub.NodeCaps reports
@@ -37,7 +38,7 @@ func TestClearedAliasLaunchNamesTheModelUnlessTheHostAgentWouldTranslateIt(t *te
 		{"older host agent", proto.RuntimeDriverHost, []string{proto.CapImagePullCandidates}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:controller_cleared_alias_%d?mode=memory&cache=shared", i), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("controller_cleared_alias_%d", i)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +122,7 @@ func TestManualCommandNameIsNotExpectedFromAnOlderHostAgent(t *testing.T) {
 		{"host agent that keeps names", []string{proto.CapLaunchNameVerbatim}, "vllm serve /model --served-model-name /model --port 8000", "/model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:controller_manual_name_%d?mode=memory&cache=shared", i), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("controller_manual_name_%d", i)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -63,7 +63,7 @@ func TestCreateRefusesUnrunnableCompatLaunchesFromTheTemplateImage(t *testing.T)
 func TestCreateWireStillReportsTheKeptRefusalAsProductError(t *testing.T) {
 	rig := newCompatTemplateRig(t, "udocker", func(spec *store.InferenceSpecRow) { spec.PreStartArgv = `["prepare-tool"]` })
 	rec := httptest.NewRecorder()
-	rig.h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(rig.body(map[string]any{"node_uuid": rig.nodeID}))))
+	rig.h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(rig.body(map[string]any{"node_uuid": rig.nodeID})))))
 	var response struct {
 		Code   string         `json:"code"`
 		Error  string         `json:"error"`

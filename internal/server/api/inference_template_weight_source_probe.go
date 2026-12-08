@@ -71,7 +71,7 @@ func (a *apiHandlers) probeTemplateWeightSource(w http.ResponseWriter, r *http.R
 	provider := strings.ToLower(asked.Provider)
 	ctx, cancel := context.WithTimeout(r.Context(), weightSourceProbeTimeout)
 	defer cancel()
-	meta, err := a.deployments().FetchModelMeta(ctx, provider, asked.RepoID, asked.Revision, asked.Subfolder, "")
+	meta, err := a.storeDeployments().FetchModelMeta(ctx, provider, asked.RepoID, asked.Revision, asked.Subfolder, "")
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

@@ -35,6 +35,8 @@ func BatchTerminal(status string) bool {
 // on disk under the data directory (internal/server/batch), named by ID. The
 // owner is the user who created it, through an API key or the console; a
 // caller sees the files of its own user, the console's administrators see all.
+//
+// Ownership: tenant.
 type BatchFile struct {
 	ID       string `gorm:"primaryKey;size:48;index:idx_batch_files_user_created,priority:3;index:idx_batch_files_created,priority:2"`
 	UserID   uint   `gorm:"not null;default:0;index:idx_batch_files_user_created,priority:1"`
@@ -54,6 +56,8 @@ type BatchFile struct {
 // and CheckpointOffset move with the executor's checkpoints, not per request:
 // CheckpointOffset is the byte length of the partial result file that is
 // durably written, the truncation point a resumed run starts from.
+//
+// Ownership: tenant.
 type Batch struct {
 	ID               string `gorm:"primaryKey;size:48;index:idx_batches_user_created,priority:3;index:idx_batches_created,priority:2"`
 	UserID           uint   `gorm:"not null;default:0;index:idx_batches_user_created,priority:1"`
@@ -91,6 +95,8 @@ type Batch struct {
 }
 
 // BatchMetadata is one key of a batch's caller-supplied metadata.
+//
+// Ownership: tenant, from Batch.
 type BatchMetadata struct {
 	BatchID string `gorm:"primaryKey;size:48"`
 	Key     string `gorm:"primaryKey;size:64"`

@@ -37,7 +37,7 @@ after(() => closeChannels());
 
 function status(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
   return {
-    channel: "nightly", channel_editable: true, checked_at: "2026-10-11T02:00:00Z", available: true, sources: [],
+    channel: "nightly", channel_editable: true, has_channel: true, checked_at: "2026-10-11T02:00:00Z", available: true, sources: [],
     server: { current: "a", latest: "a", update_available: false, installable: true, self_upgrade: true },
     image_catalog: { current: "x", latest: "x", update_available: false, compatible: true },
     template_catalog: { current: "y", latest: "y", update_available: false, compatible: true },

@@ -50,8 +50,8 @@ func TestUninstallInventoryOfFreshMigratedDatabasePasses(t *testing.T) {
 func TestUninstallInventoryReportsMigratedInstanceRows(t *testing.T) {
 	st, path := migratedInventoryStore(t)
 	for _, in := range []Instance{
-		{UUID: "instance-running", DeploymentID: 8, NodeID: 7, State: proto.InstRunning, ContainerID: "gpuworks-running", APIPort: 8000, GPUIndexes: "[0,1]"},
-		{UUID: "instance-stopped", DeploymentID: 8, NodeID: 7, State: proto.InstStopped, GPUIndexes: "[]"},
+		{TenantID: DefaultTenantID, UUID: "instance-running", DeploymentID: 8, NodeID: 7, State: proto.InstRunning, ContainerID: "gpuworks-running", APIPort: 8000, GPUIndexes: "[0,1]"},
+		{TenantID: DefaultTenantID, UUID: "instance-stopped", DeploymentID: 8, NodeID: 7, State: proto.InstStopped, GPUIndexes: "[]"},
 	} {
 		if err := st.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)

@@ -17,7 +17,7 @@ func historicalEngineArgsDeployment(t *testing.T) (*apiHandlers, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := h.d.Store.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(h.d.Store, &store.Deployment{
 		Name: "historical-edit", ServedName: "historical-edit", ModelID: modelID, NodeID: node.ID,
 		Engine: "sglang", Image: "lmsysorg/sglang:v0.5.21", Replicas: 1,
 		QuickParams: `{}`, ExtraArgs: "--kv-cache-dtype future_dtype", Placement: `{"tp":1,"gpus":[0]}`,

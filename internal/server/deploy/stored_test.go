@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -47,14 +48,25 @@ func TestNormalizeStoredLaunchConfigRenamesValuesPerEngine(t *testing.T) {
 		}
 	}
 
-	// A user-typed SGLang token is not a stored dictionary value: it stays in
-	// the command exactly as written, for SGLang to judge.
+	// A user-typed SGLang token is not a stored dictionary value: the command
+	// keeps the word as written, for SGLang to judge.
 	typed, _, err := NormalizeStoredLaunchConfig(StoredLaunchConfig{Engine: EngineSGLang, ExtraArgsText: "--speculative-algorithm mtp"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if typed.ExtraArgsText != "--speculative-algorithm mtp" {
-		t.Fatalf("typed token rewritten: %q (quick %s)", typed.ExtraArgsText, typed.QuickParamsJSON)
+	var typedQuick LaunchConfig
+	if strings.TrimSpace(typed.QuickParamsJSON) != "" {
+		if err := json.Unmarshal([]byte(typed.QuickParamsJSON), &typedQuick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	typedExtra, err := ParseArgsText(typed.ExtraArgsText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typedBuilt := sglang.Build(Params{ModelPath: "/model", APIPort: 30000, Quick: typedQuick, ExtraArgs: typedExtra})
+	if !argvHas(append(append([]string{}, typedBuilt.Entrypoint...), typedBuilt.Argv...), "--speculative-algorithm", "mtp") {
+		t.Fatalf("typed token rewritten: extra %q quick %s argv %v", typed.ExtraArgsText, typed.QuickParamsJSON, typedBuilt.Entrypoint)
 	}
 
 	vllm, _, err := NormalizeStoredLaunchConfig(StoredLaunchConfig{Engine: EngineVLLM, QuickParamsJSON: `{"speculative_algorithm":"mtp"}`})

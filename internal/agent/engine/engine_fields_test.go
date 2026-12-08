@@ -68,12 +68,13 @@ var perInstanceEngineFields = map[string]bool{
 }
 
 var notPerInstanceEngineFields = map[string]string{
-	"driver": "a dependency", "hostRuntimeFacts": "a dependency", "prober": "a dependency",
+	"resourceLimits": "the current runtime's answer on container limits; it goes with the driver",
+	"driver":         "a dependency", "hostRuntimeFacts": "a dependency", "prober": "a dependency",
 	"report": "a dependency", "log": "a dependency", "runtimeMounts": "a dependency",
 	"extractLibvgpu": "a dependency", "checkPorts": "a dependency",
 	"captureObservationConnection": "a dependency", "reportRuntimeObservation": "a dependency",
 	"networkInterfaceName": "a dependency", "networkConfig": "a dependency", "logDrain": "a dependency",
-	"puller": "a dependency", "otherRuntimes": "a dependency", "cardGate": "a dependency", "cardLeaser": "a dependency", "canRebind": "a dependency",
+	"puller": "a dependency", "otherRuntimes": "a dependency", "cardGate": "a dependency", "cardLeaser": "a dependency", "canRebind": "a dependency", "enterStorage": "a dependency",
 	"startStall": "how long a start may show no progress before it is failed; the watch itself lives in the health wait of one start",
 	"owner":      "the agent's own identity, labelled on every container it launches",
 	"stateDir":   "configuration", "hostRoot": "configuration", "residueSettle": "configuration",

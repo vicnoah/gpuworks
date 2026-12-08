@@ -155,7 +155,7 @@ func TestSelfUpgradeRefusals(t *testing.T) {
 		"local build":    {archive: releaseArchive(t, "dev"), code: api.ErrorServerUpgradeArchiveInvalid},
 		"not an archive": {archive: []byte("<html>"), code: api.ErrorServerUpgradeArchiveInvalid},
 		// It would never confirm or roll back its own start; the CLI installs it.
-		"release from before console upgrades": {archive: legacyReleaseArchive(t, "v0.9.0"), code: api.ErrorServerUpgradeArchiveInvalid},
+		"release from before console upgrades": {archive: legacyReleaseArchive(t, "v0.9.0"), code: messages.ErrorServerUpgradeConsoleProtocolTooOld},
 	} {
 		t.Run(name, func(t *testing.T) {
 			settings, dir, restarts := installedTree(t)
@@ -325,5 +325,37 @@ func TestInstallIDIsAOneWayDerivativeOfTheMasterSecret(t *testing.T) {
 	a, again, b := installIDOf("secret-a"), installIDOf("secret-a"), installIDOf("secret-b")
 	if a != again || a == b || len(a) != 16 || strings.Contains(a, "secret") {
 		t.Fatalf("ids = %q %q %q", a, again, b)
+	}
+}
+
+// docs/adr/0108: over the replicated database the server takes no live copy
+// (the new release copies the stopped replica at its first start), and a
+// release that would not do that is refused with its own code.
+func TestSelfUpgradeOnTheReplicatedDatabase(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v1.0.0"
+
+	settings, dir, restarts := installedTree(t)
+	settings.replicated = true
+	settings.snapshot = func(string) error { t.Fatal("a live snapshot was taken of the replicated database"); return nil }
+	_, err := settings.Upgrade(context.Background(), bytes.NewReader(releaseArchive(t, "v2.0.0")), "admin", dto.ServerUpgradeSelection{})
+	var settingsErr *api.ServerSettingsError
+	if !errors.As(err, &settingsErr) || settingsErr.Code != messages.ErrorServerUpgradeConsoleProtocolTooOld ||
+		settingsErr.Params["release"] != "v2.0.0" || settingsErr.Params["required"] != 2 {
+		t.Fatalf("protocol 1 over the replica: err = %v", err)
+	}
+	if *restarts != 0 {
+		t.Fatal("a refused upgrade restarted the server")
+	}
+
+	protocol2 := releaseArchiveWith(t, "v2.0.0", `  `+selfinstall.ConsoleUpgradeProtocolCommand+`) echo 2 ;;`+"\n")
+	started, err := settings.Upgrade(context.Background(), bytes.NewReader(protocol2), "admin", dto.ServerUpgradeSelection{})
+	if err != nil || *restarts != 1 {
+		t.Fatalf("protocol 2 over the replica: %+v, %v", started, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "tmp", "upgrade-pending.json"))
+	if err != nil || !strings.Contains(string(raw), `"replica_pending": true`) {
+		t.Fatalf("marker = %s, %v", raw, err)
 	}
 }

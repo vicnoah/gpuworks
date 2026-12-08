@@ -19,11 +19,21 @@ func (a *apiHandlers) configuredCommunityRepos() ([]community.Repo, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	var catalog community.Catalog
-	if err := json.Unmarshal([]byte(raw), &catalog); err != nil {
-		return nil, err
+	catalog, err := decodeCommunityCatalog(raw)
+	if err != nil {
+		return nil, store.InvalidSettingError(store.SettingImageCommunityCatalog, err)
 	}
 	return catalog.Repos, nil
+}
+
+// decodeCommunityCatalog reads an image_community_catalog value: a JSON
+// object with the schema version and the repositories.
+func decodeCommunityCatalog(raw string) (community.Catalog, error) {
+	var catalog community.Catalog
+	if err := json.Unmarshal([]byte(raw), &catalog); err != nil {
+		return community.Catalog{}, errors.New("image_community_catalog must be a JSON object with a schema_version and a list of repos")
+	}
+	return catalog, nil
 }
 
 // listImageEngines is the engine dictionary of the image form: every deploy

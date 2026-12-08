@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
@@ -24,25 +22,68 @@ import (
 // "check for updates" against the distribution channel (ADR 0040).
 
 type imageInput struct {
-	SeriesName       string               `json:"series_name" yaml:"series_name"`
-	Purpose          string               `json:"purpose" yaml:"purpose"`
-	Name             string               `json:"name" yaml:"name"`
-	Engine           string               `json:"engine" yaml:"engine"`
-	EngineVersion    string               `json:"engine_version" yaml:"engine_version"`
-	Framework        string               `json:"framework" yaml:"framework"`
-	FrameworkVersion string               `json:"framework_version" yaml:"framework_version"`
-	Variant          string               `json:"-" yaml:"-"`
-	Arch             string               `json:"arch" yaml:"arch"`
-	ImageRef         string               `json:"image_ref" yaml:"image_ref"`
-	Source           string               `json:"source" yaml:"source"`
-	RegistrySources  []string             `json:"registry_sources" yaml:"registry_sources"`
-	RollingTag       bool                 `json:"rolling_tag" yaml:"rolling_tag"`
-	Deprecated       bool                 `json:"deprecated" yaml:"deprecated"`
-	DeprecatedSince  string               `json:"deprecated_since" yaml:"deprecated_since"`
-	CommonArgs       []dto.ImageCommonArg `json:"common_args" yaml:"common_args"`
-	CommonEnv        []dto.ImageCommonEnv `json:"common_env" yaml:"common_env"`
-	Notes            string               `json:"notes" yaml:"notes"`
-	Enabled          *bool                `json:"enabled" yaml:"enabled"`
+	SeriesName              string               `json:"series_name" yaml:"series_name"`
+	Purpose                 string               `json:"purpose" yaml:"purpose"`
+	Name                    string               `json:"name" yaml:"name"`
+	Engine                  string               `json:"engine" yaml:"engine"`
+	EngineVersion           string               `json:"engine_version" yaml:"engine_version"`
+	Framework               string               `json:"framework" yaml:"framework"`
+	FrameworkVersion        string               `json:"framework_version" yaml:"framework_version"`
+	Variant                 string               `json:"-" yaml:"-"`
+	Arch                    string               `json:"arch" yaml:"arch"`
+	ImageRef                string               `json:"image_ref" yaml:"image_ref"`
+	Source                  string               `json:"source" yaml:"source"`
+	RegistrySources         []string             `json:"registry_sources" yaml:"registry_sources"`
+	RollingTag              bool                 `json:"rolling_tag" yaml:"rolling_tag"`
+	Deprecated              bool                 `json:"deprecated" yaml:"deprecated"`
+	DeprecatedSince         string               `json:"deprecated_since" yaml:"deprecated_since"`
+	CommonArgs              []dto.ImageCommonArg `json:"common_args" yaml:"common_args"`
+	CommonEnv               []dto.ImageCommonEnv `json:"common_env" yaml:"common_env"`
+	Notes                   string               `json:"notes" yaml:"notes"`
+	Enabled                 *bool                `json:"enabled" yaml:"enabled"`
+	retiredImageVersionKeys `yaml:",inline"`
+}
+
+// retiredImageVersionKeys are keys an import file written for an older
+// release states per version, which a version no longer carries: the
+// adaptation keys (vendors, supported_gpus, unsupported_gpus) and the launch
+// defaults ADR 0031 moved off the catalog. They are declared so the strict
+// JSON and YAML readers take such a file, and never read: the import keeps
+// the version facts, the keys reach nothing, and the answer names each one a
+// file stated (ignored_keys), so a key written expecting it to apply is not
+// dropped without a word. They are kept until the releases before ADR 0031
+// leave support; then these declarations go and the keys are
+// REQUEST_FIELD_UNKNOWN like any other.
+type retiredImageVersionKeys struct {
+	Vendors           any `json:"vendors,omitempty" yaml:"vendors,omitempty"`
+	SupportedGPUs     any `json:"supported_gpus,omitempty" yaml:"supported_gpus,omitempty"`
+	UnsupportedGPUs   any `json:"unsupported_gpus,omitempty" yaml:"unsupported_gpus,omitempty"`
+	CommandMode       any `json:"command_mode,omitempty" yaml:"command_mode,omitempty"`
+	ModelMountPath    any `json:"model_mount_path,omitempty" yaml:"model_mount_path,omitempty"`
+	EntrypointDisplay any `json:"entrypoint_display,omitempty" yaml:"entrypoint_display,omitempty"`
+	CmdDisplay        any `json:"cmd_display,omitempty" yaml:"cmd_display,omitempty"`
+	Env               any `json:"env,omitempty" yaml:"env,omitempty"`
+	DockerArgs        any `json:"docker_args,omitempty" yaml:"docker_args,omitempty"`
+	ExtraMounts       any `json:"extra_mounts,omitempty" yaml:"extra_mounts,omitempty"`
+}
+
+// stated is the retired keys the version states, in declaration order.
+func (k retiredImageVersionKeys) stated() []string {
+	var out []string
+	for _, key := range []struct {
+		name  string
+		value any
+	}{
+		{"vendors", k.Vendors}, {"supported_gpus", k.SupportedGPUs}, {"unsupported_gpus", k.UnsupportedGPUs},
+		{"command_mode", k.CommandMode}, {"model_mount_path", k.ModelMountPath},
+		{"entrypoint_display", k.EntrypointDisplay}, {"cmd_display", k.CmdDisplay},
+		{"env", k.Env}, {"docker_args", k.DockerArgs}, {"extra_mounts", k.ExtraMounts},
+	} {
+		if key.value != nil {
+			out = append(out, key.name)
+		}
+	}
+	return out
 }
 
 type manifestSeriesInput struct {
@@ -56,11 +97,33 @@ type manifestSeriesInput struct {
 	CommonArgs []dto.ImageCommonArg `json:"common_args" yaml:"common_args"`
 	CommonEnv  []dto.ImageCommonEnv `json:"common_env" yaml:"common_env"`
 	Versions   []imageInput         `json:"versions" yaml:"versions"`
+	// Vendors is the older adaptation key a series stated
+	// (retiredImageVersionKeys); declared, never read, named back in
+	// ignored_keys.
+	Vendors any `json:"vendors,omitempty" yaml:"vendors,omitempty"`
 }
 
 type imageImportPayload struct {
 	RuntimeImage *selectedNodeImage    `json:"runtime_image,omitempty" yaml:"runtime_image,omitempty"`
 	Series       []manifestSeriesInput `json:"series" yaml:"series"`
+}
+
+// ignoredKeys is the path of every retired key the payload states, in file
+// order; empty, never nil, when it states none.
+func (p imageImportPayload) ignoredKeys() []string {
+	out := []string{}
+	for s, series := range p.Series {
+		prefix := "series[" + strconv.Itoa(s) + "]"
+		if series.Vendors != nil {
+			out = append(out, prefix+".vendors")
+		}
+		for v, version := range series.Versions {
+			for _, key := range version.stated() {
+				out = append(out, prefix+".versions["+strconv.Itoa(v)+"]."+key)
+			}
+		}
+	}
+	return out
 }
 
 // importImages accepts two bodies. A versioned manifest is the
@@ -85,7 +148,10 @@ func (a *apiHandlers) importImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req imageImportPayload
-	if err := decodeImageImport(body, r.Header.Get("Content-Type"), &req); err != nil {
+	if field, refused, err := decodeImageImport(body, r.Header.Get("Content-Type"), &req); refused {
+		writeJSONFieldError(w, field)
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -100,7 +166,7 @@ func (a *apiHandlers) importImages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.RuntimeImage != nil {
-		a.registerRuntimeImage(w, r, *req.RuntimeImage, inputs)
+		a.registerRuntimeImage(w, r, *req.RuntimeImage, inputs, req.ignoredKeys())
 		return
 	}
 	result, err := a.upsertImageInputs(inputs)
@@ -108,7 +174,7 @@ func (a *apiHandlers) importImages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.NewList(a.imageSeriesResult(result)))
+	writeJSON(w, http.StatusOK, dto.NewImageImportResult(a.imageSeriesResult(result), req.ignoredKeys()))
 }
 
 // imageImportMaxBytes bounds an uploaded catalog body. The system manifest is
@@ -123,7 +189,7 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 	result, err := imagecatalog.ImportManifest(a.d.Store, body)
 	switch {
 	case errors.Is(err, imagecatalog.ErrLegacyProjection):
-		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v4.path in the signed channel index", map[string]any{"path": "image_catalog_v4.path"})
+		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v5.path in the signed channel index", map[string]any{"path": "image_catalog_v5.path"})
 		return
 	case errors.Is(err, imagecatalog.ErrManifestInvalid):
 		writeProductError(w, http.StatusBadRequest, ErrorImageManifestInvalid, err.Error(), map[string]any{"detail": err.Error()})
@@ -162,24 +228,37 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 	})
 }
 
-func decodeImageImport(body []byte, contentType string, out any) error {
+// decodeImageImport reads a custom import, JSON or YAML. The JSON form is
+// read by the request body rules (decodeJSONBodyBytes): a key it does not
+// declare, a value of the wrong type or a key stated twice is refused by its
+// path (refused, field). A body that is not JSON, or one sent with a YAML
+// content type, is read as YAML.
+func decodeImageImport(body []byte, contentType string, out any) (field jsonFieldError, refused bool, err error) {
 	var payload imageImportPayload
 	contentType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	var jsonErr error
 	if contentType != "application/yaml" && contentType != "text/yaml" && contentType != "application/x-yaml" {
-		jsonErr = json.Unmarshal(body, &payload)
-		if jsonErr == nil {
-			return assignImageImportPayload(out, payload)
+		field, refused, jsonErr = decodeJSONBodyBytes(body, &payload, true)
+		if refused {
+			return field, true, nil
 		}
+		if jsonErr == nil {
+			return jsonFieldError{}, false, assignImageImportPayload(out, payload)
+		}
+		payload = imageImportPayload{}
 	}
-	if err := yaml.Unmarshal(body, &payload); err != nil {
+	field, refused, err = decodeYAMLBodyStrictly(body, &payload)
+	if refused {
+		return field, true, nil
+	}
+	if err != nil {
 		if jsonErr != nil {
 			detail := fmt.Sprintf("json: %v; yaml: %v", jsonErr, err)
-			return wrapProductError(ErrorImageImportInvalid, "invalid image import JSON/YAML: "+detail, map[string]any{"detail": detail}, err)
+			return jsonFieldError{}, false, wrapProductError(ErrorImageImportInvalid, "invalid image import JSON/YAML: "+detail, map[string]any{"detail": detail}, err)
 		}
-		return err
+		return jsonFieldError{}, false, err
 	}
-	return assignImageImportPayload(out, payload)
+	return jsonFieldError{}, false, assignImageImportPayload(out, payload)
 }
 
 func assignImageImportPayload(out any, payload imageImportPayload) error {

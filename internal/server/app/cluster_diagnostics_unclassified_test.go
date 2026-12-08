@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A single server's collection made without the server, on a data directory
@@ -27,7 +29,12 @@ func TestAnOfflineCollectionSaysWhenTheDirectoryCannotBeClassified(t *testing.T)
 		if err := os.WriteFile(logFile, []byte("time="+at+` level=WARN msg="cluster database role event" event=loop_late late_ms=1819`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		bundle, _, err := CollectDiagnosticsOffline(t.Context(), OfflineDiagnosticsRequest{DataDir: data, DBPath: filepath.Join(data, "gpuworks.db"), LogFile: logFile, WorkDir: t.TempDir(),
+		st, err := store.Open(filepath.Join(data, "gpuworks.db"), bus.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		bundle, _, err := CollectDiagnosticsOffline(t.Context(), OfflineDiagnosticsRequest{DataDir: data, DBPath: filepath.Join(data, "gpuworks.db"), Store: st, LogFile: logFile, WorkDir: t.TempDir(),
 			Request: diagnostics.BundleRequest{RequestedBy: "support-bundle"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil || bundle.State != "ready" {
 			t.Fatalf("collection = %q, %v", bundle.State, err)

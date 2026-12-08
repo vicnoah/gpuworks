@@ -36,6 +36,11 @@ func TestParseRefSplitsLocalAndRemoteNames(t *testing.T) {
 		{"swr.cn-south-1.myhuaweicloud.com/gpustack/runner:v1", "swr.cn-south-1.myhuaweicloud.com", "gpustack/runner", "swr.cn-south-1.myhuaweicloud.com/gpustack/runner", "v1"},
 		{"library/ubuntu", DockerHub, "library/ubuntu", "library/ubuntu", "latest"},
 		{"ubuntu@sha256:abc", DockerHub, "library/ubuntu", "ubuntu", "sha256:abc"},
+		// A tag written before the digest names nothing the digest does not:
+		// the digest is what is fetched and what the image is stored under.
+		{"quay.io/ascend/vllm-ascend:v0.9.1@sha256:abc", "quay.io", "ascend/vllm-ascend", "quay.io/ascend/vllm-ascend", "sha256:abc"},
+		{"registry:5000/team/img:v1@sha256:abc", "registry:5000", "team/img", "registry:5000/team/img", "sha256:abc"},
+		{"ubuntu:24.04@sha256:abc", DockerHub, "library/ubuntu", "ubuntu", "sha256:abc"},
 	}
 	for _, tc := range tests {
 		got := ParseRef(tc.image)

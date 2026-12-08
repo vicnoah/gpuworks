@@ -27,8 +27,10 @@ type quorumSQLConnector struct {
 	owner *quorumSQLSockets
 }
 
+// Connect returns a connection whose statements are sent past a checkpoint
+// of the leader it reads (checkpointConn).
 func (c *quorumSQLConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	return c.Connector.Connect(context.WithValue(ctx, quorumSQLSocketKey{}, c.owner))
+	return pastCheckpoint(c.Connector.Connect(context.WithValue(ctx, quorumSQLSocketKey{}, c.owner)))
 }
 
 // Every operation receives a fresh connector, so a protocol donated to the

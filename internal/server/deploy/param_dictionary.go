@@ -71,9 +71,6 @@ func engineParams(engine string) map[string]engineParam {
 		spec.Aliases = definition.Aliases
 		spec.Options = definition.optionsFor(engine)
 		spec.Enum = optionValues(spec.Options)
-		if containsString(definition.ClosedFor, engine) {
-			spec.Type, spec.Control = "enum", "select"
-		}
 		value := definition.Default
 		if override, ok := definition.DefaultByEngine[engine]; ok {
 			value = override
@@ -350,18 +347,36 @@ func structuredParams(engine string, dict map[string]string) []ParamDefinition {
 	return out
 }
 
-// refusePlacementOwnedParams refuses a request's quick_params key that the
-// placement states (REQUEST_FIELD_MISPLACED, params.field the key's path and
-// params.use the placement field). Before, the key was dropped without a
-// word and the deployment ran with the placement's degree instead.
-func refusePlacementOwnedParams(raw map[string]any) error {
+// refuseFieldOwnedParams refuses a request's quick_params key that a field
+// of its own states (fieldOwnedParams): REQUEST_FIELD_MISPLACED, params.field
+// the key's path and params.use the field. Before, the key was dropped
+// without a word, or reached the engine past the field it belongs to.
+func refuseFieldOwnedParams(raw map[string]any) error {
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		if use, owned := placementOwnedParams[strings.TrimSpace(key)]; owned {
+		if param, owned := fieldOwnedParams[strings.TrimSpace(key)]; owned {
 			field := "quick_params." + key
 			return messages.NewProductError(messages.ErrorRequestFieldMisplaced,
-				fmt.Sprintf("%s is not a quick parameter; state it as %s", field, use),
-				map[string]any{"field": field, "use": use})
+				fmt.Sprintf("%s is not a quick parameter; state it as %s", field, param.use),
+				map[string]any{"field": field, "use": param.use})
 		}
 	}
 	return nil
+}
+
+// RequestQuickParams is a stored launch configuration as a request states it
+// (the draft an edit starts from): without the keys a field of the request
+// states instead (fieldOwnedParams), which the request would be refused for
+// and which the edit keeps from the stored configuration (MaterializeInput.
+// Base). The map is a copy; nil stays nil.
+func RequestQuickParams(stored map[string]any) map[string]any {
+	if stored == nil {
+		return nil
+	}
+	out := make(map[string]any, len(stored))
+	for key, value := range stored {
+		if _, owned := fieldOwnedParams[strings.TrimSpace(key)]; !owned {
+			out[key] = value
+		}
+	}
+	return out
 }

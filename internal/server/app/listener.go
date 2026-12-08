@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -13,7 +14,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/expose"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
+	"gpuworks.ai/gpuworks/internal/server/proxyproto"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
@@ -36,15 +40,17 @@ func newTrackingListener(inner net.Listener, functions []string) *trackingListen
 
 // listenAll opens every binding, or none: a server that could bind only some
 // of its addresses would serve a subset of its functions without saying so.
-func listenAll(bindings []serverconfig.Binding) ([]*trackingListener, error) {
+// Each socket reads PROXY protocol headers by entries (listener_proxy.go).
+func listenAll(bindings []serverconfig.Binding, entries proxyproto.Sources, log *slog.Logger) ([]*trackingListener, error) {
 	var lns []*trackingListener
+	refusals := newProxyRefusalLog(log)
 	for _, b := range bindings {
 		raw, err := net.Listen("tcp", b.Addr)
 		if err != nil {
 			closeAll(lns)
 			return nil, fmt.Errorf("listen on %s: %w", b.Addr, err)
 		}
-		lns = append(lns, newTrackingListener(raw, b.Functions))
+		lns = append(lns, newTrackingListener(proxyListener(raw, entries, refusals), b.Functions))
 	}
 	return lns, nil
 }
@@ -76,7 +82,9 @@ func exposeOrigin(lns []*trackingListener) string {
 type listenerFunctionsKey struct{}
 
 // connFunctions tags each connection with the functions of the socket that
-// accepted it; routeByFunction reads the tag.
+// accepted it; servedHere reads the tag. It runs on the accepting goroutine,
+// so it reads nothing from the connection: what the socket's own local
+// address says, never what a PROXY protocol header may say.
 func connFunctions(ctx context.Context, c net.Conn) context.Context {
 	if secure, ok := c.(*tls.Conn); ok {
 		c = secure.NetConn()
@@ -87,23 +95,69 @@ func connFunctions(ctx context.Context, c net.Conn) context.Context {
 			// A wildcard socket also accepts loopback, which serves everything.
 			fns = serverconfig.Functions
 		}
-		return context.WithValue(ctx, listenerFunctionsKey{}, fns)
+		return context.WithValue(withProxyConn(ctx, tc.Conn), listenerFunctionsKey{}, fns)
 	}
 	return ctx
 }
 
-// routeByFunction answers 404 for a path whose function this socket does not
-// serve, as if the route did not exist.
-func (a *App) routeByFunction(next http.Handler) http.Handler {
+// servedHere classifies r by its path and reports whether the socket that
+// accepted it serves that function. A request without a socket's tag, such as
+// one another member forwarded, was classified where it arrived.
+func servedHere(r *http.Request) (fn string, served bool) {
+	fns, ok := r.Context().Value(listenerFunctionsKey{}).([]string)
+	fn = serverconfig.FunctionOf(r.URL.Path)
+	return fn, !ok || fn == "" || slices.Contains(fns, fn)
+}
+
+// listenerEntry is the outermost handler of a public listener: what the
+// address serves is decided once, on the member that accepted the
+// connection, before anything else. A path the address does not serve goes
+// to refuse and never reaches next, which may forward the request to the
+// leader, relay an agent's connection, or answer it as business, open or
+// closed. The leader cannot decide it: a forwarded request no longer carries
+// the address it arrived on.
+func listenerEntry(refuse, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fns, ok := r.Context().Value(listenerFunctionsKey{}).([]string)
-		fn := serverconfig.FunctionOf(r.URL.Path)
-		if ok && fn != "" && !slices.Contains(fns, fn) {
-			notServedHere(w, r, fn)
+		r = withArrival(r)
+		if _, served := servedHere(r); !served {
+			refuse.ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// businessChain is what every public answer passes through: the security
+// headers and the access log around next.
+func businessChain(proxies *auth.ProxyTrust, log *slog.Logger, dataDir string, next http.Handler) http.Handler {
+	return api.WithSecurityHeaders(proxies, serverAccessLog(log, dataDir, proxies, next))
+}
+
+// notServedAnswer answers a path the address does not serve through the
+// same chain as any business answer.
+func notServedAnswer(proxies *auth.ProxyTrust, log *slog.Logger, dataDir string) http.Handler {
+	return businessChain(proxies, log, dataDir, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fn, _ := servedHere(r)
+		notServedHere(w, r, fn)
+	}))
+}
+
+// publicProxyTrust is whom a server's public listeners trust to say who the
+// client is: the listed proxies, and the public entry point's connector on
+// this host while `gpuworks expose` has it enabled (ADR 0049).
+func publicProxyTrust(cfg Config) (*auth.ProxyTrust, []string) {
+	return auth.NewProxyTrust(cfg.TrustedProxies, expose.NewStore(cfg.DataDir).WatchEnabled().Enabled)
+}
+
+// publicHandler composes a business App's public handler: the member layer
+// in front of the business chain, and the listener-function check in front
+// of both. A generation of a closed member is installed behind that member's
+// gate, whose listenerEntry has already decided, so it gets no second check.
+func publicHandler(chain http.Handler, member func(http.Handler) http.Handler, refuse http.Handler, generation bool) http.Handler {
+	if generation {
+		return member(chain)
+	}
+	return listenerEntry(refuse, member(chain))
 }
 
 // notServedHere answers 404 for a path whose function this socket does not

@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type nodeUninstallerStub struct {
@@ -31,7 +32,7 @@ func (s nodeUninstallerStub) UninstallAgent(ctx context.Context, req provision.S
 
 func nodeDeleteFixture(t *testing.T) (*store.Store, *store.Node) {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestDeleteNodeStillRejectsInstances(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := st.CreateInstance(&store.Instance{UUID: "busy", NodeID: node.ID, State: proto.InstRunning}); err != nil {
+			if _, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "busy", NodeID: node.ID, State: proto.InstRunning}); err != nil {
 				t.Fatal(err)
 			}
 			h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {

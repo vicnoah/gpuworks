@@ -13,6 +13,24 @@ import (
 // deployments is the deployment use cases over the handlers' dependencies.
 // The service keeps no state, so the handlers build it per request.
 func (a *apiHandlers) deployments() *deployment.Service {
+	d := a.storeDeploymentDeps()
+	d.Online, d.UCXNetlinkHang, d.NodeSync, d.CallNode = a.d.Online, a.ucxNetlinkHangOf(), a.d.NodeSync, a.d.CallNode
+	d.ImageExists, d.CatalogPackages, d.Networks, d.AfterAutomaticPick = a.d.ImageExists, a.d.CatalogPackages, a.d.Networks, afterAutomaticPick
+	d.NodeCaps, d.HostMemory, d.ResourceLimitsUnavailable = a.d.NodeCaps, a.hostMemory, a.resourceLimitsUnavailableOf()
+	return deployment.New(d)
+}
+
+// storeDeployments is the deployment service for what reads only the store
+// and the model sources: a model's metadata (FetchModelMeta) and the nodes
+// requirements name (CandidateNodes). It is built without the agent
+// sessions, so a catalog route or a list that needs only these does not
+// reach them (ADR 0126 decision 3); a use case that needs more takes
+// deployments.
+func (a *apiHandlers) storeDeployments() *deployment.Service {
+	return deployment.New(a.storeDeploymentDeps())
+}
+
+func (a *apiHandlers) storeDeploymentDeps() deployment.Deps {
 	// Without the app's fetcher the server reads a source itself, through
 	// the outbound policy every request it makes obeys; a model diagnostic
 	// still probes only with the app's fetcher, as it always has.
@@ -21,12 +39,7 @@ func (a *apiHandlers) deployments() *deployment.Service {
 		defer client.CloseIdleConnections()
 		return modelmeta.FetchFrom(ctx, source, repo, revision, subfolder, candidates, client, planning.ModelLogins(a.d.Store))
 	}
-	return deployment.New(deployment.Deps{
-		Store: a.d.Store, Log: a.d.Log, Online: a.d.Online, UCXNetlinkHang: a.ucxNetlinkHangOf(), NodeSync: a.d.NodeSync, CallNode: a.d.CallNode,
-		ImageExists: a.d.ImageExists, CatalogPackages: a.d.CatalogPackages, FetchModelMeta: a.d.FetchModelMeta, ReadModelMeta: readMeta,
-		Networks: a.d.Networks, AfterAutomaticPick: afterAutomaticPick, NodeCaps: a.d.NodeCaps,
-		HostMemory: a.hostMemory,
-	})
+	return deployment.Deps{Store: a.d.Store, Log: a.d.Log, FetchModelMeta: a.d.FetchModelMeta, ReadModelMeta: readMeta}
 }
 
 // useCaseStatus is the HTTP status of a use case's refusal.
@@ -58,7 +71,7 @@ func (a *apiHandlers) createDeployment(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	created, err := a.deployments().Create(r.Context(), req)
+	created, err := a.deployments().Create(r.Context(), a.deploymentCaller(r), req)
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return

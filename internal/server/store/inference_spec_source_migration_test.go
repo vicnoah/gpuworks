@@ -7,10 +7,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceSpecSourceMigrationBackfillsIdentityAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:spec_source_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "spec_source_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestInferenceSpecSourceMigrationBackfillsIdentityAndIsIdempotent(t *testing
 }
 
 func TestInferenceSpecSourceMigrationRollsBackSchemaAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:spec_source_migration_rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "spec_source_migration_rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

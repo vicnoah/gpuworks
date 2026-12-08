@@ -154,7 +154,7 @@ func modelFilesInUse(db *gorm.DB, rows []ModelFile) (map[uint][]uint, error) {
 			modelIDs = append(modelIDs, id)
 		}
 		var deployments []Deployment
-		if err := db.Select("id", "model_id", "node_id", "node_ids").
+		if err := acrossTenants(db).db.Select("id", "model_id", "node_id", "node_ids").
 			Where("model_id IN ? AND desired_state = ?", modelIDs, DeployActive).Find(&deployments).Error; err != nil {
 			return nil, err
 		}
@@ -169,7 +169,7 @@ func modelFilesInUse(db *gorm.DB, rows []ModelFile) (map[uint][]uint, error) {
 				DeploymentID uint
 				NodeID       uint
 			}
-			if err := db.Model(&Instance{}).Distinct("deployment_id", "node_id").
+			if err := acrossTenants(db).db.Model(&Instance{}).Distinct("deployment_id", "node_id").
 				Where("deployment_id IN ? AND state NOT IN ?", depIDs, endedInstanceStates).Scan(&live).Error; err != nil {
 				return nil, err
 			}

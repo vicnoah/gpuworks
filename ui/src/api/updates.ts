@@ -31,6 +31,12 @@ export interface UpdateStatus {
   /** The console can switch the channel (the server keeps it in server.yaml). */
   channel_editable: boolean;
   /**
+   * False when this server's edition publishes no online channel: nothing is
+   * checked, picked or downloaded from one, and updates come from files
+   * (unavailable_reason is no_channel).
+   */
+  has_channel: boolean;
+  /**
    * Whether the server checks the channel by itself and tells it the fleet's
    * size and makeup (node count, GPU models, agent versions) while doing so.
    * False: it asks only on "check for updates", and says nothing then.
@@ -41,8 +47,9 @@ export interface UpdateStatus {
   available: boolean;
   // Why no source served the channel's index when available is false:
   // the channel is reachable but empty, a source served an index that did
-  // not verify, or none could be reached.
-  unavailable_reason?: "unpublished" | "invalid" | "unreachable";
+  // not verify, none could be reached, or the edition has no online channel
+  // and none was asked.
+  unavailable_reason?: "unpublished" | "invalid" | "unreachable" | "no_channel";
   source?: string;
   sources: UpdateSourceStatus[];
   server: {

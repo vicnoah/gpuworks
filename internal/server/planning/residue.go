@@ -30,10 +30,14 @@ func newResidues(st *store.Store) *residues {
 	return &residues{st: st, params: map[uint]float64{}}
 }
 
-// of is the per-GPU residue of a sleeping instance.
+// of is the per-GPU residue of a sleeping instance: what its agent measured,
+// else the estimate, whose model size is read only when it is needed.
 func (r *residues) of(in *store.Instance) int64 {
+	if in.SleepResidueBytes > 0 {
+		return sleep.ResidueBytes(in.SleepResidueBytes, 0)
+	}
 	gpus := max(len(parseInts(in.GPUIndexes)), 1) * max(in.NNodes, 1)
-	return sleep.ResidueBytes(in.SleepResidueBytes, sleep.EstimateResidueBytes(r.paramsOf(in.DeploymentID), gpus))
+	return sleep.ResidueBytes(0, sleep.EstimateResidueBytes(r.paramsOf(in.DeploymentID), gpus))
 }
 
 // paramsOf is the deployment's model's total parameter count, 0 when the

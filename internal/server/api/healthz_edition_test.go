@@ -43,6 +43,26 @@ func TestHealthzWireCarriesTheEdition(t *testing.T) {
 	}
 }
 
+// A server whose business is closed (a control-plane member's gate) answers
+// /healthz with the liveness part alone: the same keys and values the open
+// answer starts with, as JSON, and no counts it has nothing to read from.
+func TestLivenessWireIsTheHealthWithoutCounts(t *testing.T) {
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "v9.9.9"
+	setEdition(t, "oem-x")
+	rec := httptest.NewRecorder()
+	WriteLiveness(rec)
+	want := `{"status":"ok","version":"v9.9.9","edition":"oem-x"}` + "\n"
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+		t.Fatalf("liveness = %d %q %q, want %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+	}
+	var round dto.Health
+	if err := json.Unmarshal(rec.Body.Bytes(), &round); err != nil || round.Liveness != Liveness() || round.Nodes != 0 || round.Sessions != 0 {
+		t.Fatalf("a Health reader gets %+v (%v)", round, err)
+	}
+}
+
 // Only the running build has a known edition; a target build named by a
 // preview is another binary and carries none.
 func TestServerBuildInfoNamesTheEditionOfTheRunningBuildOnly(t *testing.T) {

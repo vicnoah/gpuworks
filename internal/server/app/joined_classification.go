@@ -5,11 +5,13 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -50,6 +52,7 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 		}
 	}
 	announced := false
+	waiting := classificationWait{log: a.log, step: "classification"}
 	for {
 		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
 		st, legacy, err := classifier.OpenClassifiedStore(attempt, b)
@@ -64,6 +67,7 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 			if st == nil {
 				return errors.New("joined classification returned no owned Store")
 			}
+			waiting.done()
 			// Even cancellation after successful transfer cannot discard the
 			// Store: Close now owns it, rather than a replacement runtime.
 			st.SetLogger(a.log)
@@ -73,16 +77,21 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 				// The classified store opened without this server's extension
 				// schemas. A member applies none itself: it waits for the
 				// cluster upgrade to apply the ones that are missing.
+				adopting := classificationWait{log: a.log, step: "extension_schemas"}
 				for {
 					err := a.adoptExtensionSchemas(ctx)
 					if err == nil {
+						adopting.done()
 						break
 					}
-					if !errors.Is(err, store.ErrExtensionSchemaNotApplied) {
-						return err
+					if errors.Is(err, store.ErrExtensionSchemaNotApplied) {
+						if !a.waitForClusterUpgrade(ctx, &announced) {
+							return ctx.Err()
+						}
+						continue
 					}
-					if !a.waitForClusterUpgrade(ctx, &announced) {
-						return ctx.Err()
+					if !store.StartupClassificationUnanswered.Unanswered(err) || !adopting.wait(ctx, err) {
+						return err
 					}
 				}
 				// Say which executable this member runs now, so an upgrade
@@ -107,7 +116,81 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 			}
 			continue
 		}
-		if !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, context.DeadlineExceeded) && !store.StartupClassificationUnanswered.Unanswered(err) {
+			return err
+		}
+		// No majority yet, or a transient answer of the database: the member
+		// stays up with its business closed and classifies again.
+		if !waiting.wait(ctx, err) {
+			return err
+		}
+	}
+}
+
+// classificationWait paces and reports one of a member's startup reads
+// (step) repeated while the database cannot answer it yet.
+type classificationWait struct {
+	log      *slog.Logger
+	step     string
+	attempts int
+	since    time.Time
+	reported time.Time
+	pause    time.Duration
+}
+
+// classificationReportEvery is how often a member that is still waiting
+// says so again.
+const classificationReportEvery = 30 * time.Second
+
+// wait reports err and waits before the next attempt: an attempt that used
+// its whole deadline is repeated at once, a transient answer after a pause
+// that doubles up to five seconds. It returns false when ctx ended.
+func (w *classificationWait) wait(ctx context.Context, err error) bool {
+	now := time.Now()
+	w.attempts++
+	if w.attempts == 1 {
+		w.since = now
+	}
+	if w.reported.IsZero() || now.Sub(w.reported) >= classificationReportEvery {
+		w.reported = now
+		w.log.Warn("cluster database cannot answer this member's startup read yet; business stays closed and the member retries",
+			"step", w.step, "attempts", w.attempts, "waiting", now.Sub(w.since).Round(time.Millisecond).String(), "err", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		w.pause = 0
+		return ctx.Err() == nil
+	}
+	w.pause = min(max(2*w.pause, 250*time.Millisecond), 5*time.Second)
+	timer := time.NewTimer(w.pause)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// done reports a read that succeeded after waiting.
+func (w *classificationWait) done() {
+	if w.attempts > 0 {
+		w.log.Info("cluster database answered this member's startup read after waiting",
+			"step", w.step, "attempts", w.attempts+1, "waited", time.Since(w.since).Round(time.Millisecond).String())
+	}
+}
+
+// retryStartupRead runs op until it succeeds or fails with something other
+// than a transient answer of the database (StartupClassificationUnanswered),
+// pausing and reporting as the classification does. step names op in the log.
+func (a *App) retryStartupRead(ctx context.Context, step string, op func() error) error {
+	waiting := classificationWait{log: a.log, step: step}
+	for {
+		err := op()
+		if err == nil {
+			waiting.done()
+			return nil
+		}
+		if !store.StartupClassificationUnanswered.Unanswered(err) || !waiting.wait(ctx, err) {
 			return err
 		}
 	}
@@ -116,8 +199,9 @@ func (a *App) classifyJoinedStore(ctx context.Context) error {
 // waitForClusterUpgrade reports this member's executable for the cluster
 // upgrade and waits one interval. It returns false when ctx ended.
 func (a *App) waitForClusterUpgrade(ctx context.Context, announced *bool) bool {
+	a.markClusterUpgrade(true)
 	if a.businessHTTP != nil {
-		a.businessHTTP.clusterUpgrade.Store(true)
+		a.businessHTTP.hold.awaitSchema()
 	}
 	if !*announced {
 		*announced = true
@@ -133,6 +217,27 @@ func (a *App) waitForClusterUpgrade(ctx context.Context, announced *bool) bool {
 		return true
 	}
 }
+
+// markClusterUpgrade says whether this member keeps business closed for a
+// cluster upgrade: to the business gate, which refuses with
+// CLUSTER_UPGRADE_IN_PROGRESS while it is set, and, while it waits, to the
+// storage stall window, which leaves out the stalls of that time and of the
+// 75 s after it last waited
+// (docs/adr/0125-storage-stalls-against-the-election-timeout.md).
+func (a *App) markClusterUpgrade(upgrading bool) {
+	if a.businessHTTP != nil {
+		a.businessHTTP.clusterUpgrade.Store(upgrading)
+	}
+	if upgrading {
+		markStorageStallsAwaiting()
+	}
+}
+
+// markStorageStallsAwaiting is cluster.StorageStallsAwaitUpgrade; a variable
+// so that a test can see the calls the app makes. A test that swaps it must
+// not run in parallel with another test that marks an upgrade, and must put
+// the original back when it ends.
+var markStorageStallsAwaiting = cluster.StorageStallsAwaitUpgrade
 
 // reportClusterUpgradeCapability records which executable this member runs,
 // for the cluster upgrade. A failure is retried by the next report.
@@ -179,13 +284,18 @@ func (a *App) prepareJoinedMaterialRuntime(ctx context.Context) error {
 		return nil
 	}
 	for {
-		phase, err := a.store.ReadMaintenancePhase(ctx)
-		if err != nil {
+		var phase store.MaintenancePhaseState
+		if err := a.retryStartupRead(ctx, "maintenance_phase", func() (err error) {
+			phase, err = a.store.ReadMaintenancePhase(ctx)
+			return err
+		}); err != nil {
 			return err
 		}
+		// A phase other than serving is a cluster upgrade under way. Its
+		// end reopens: the refusals until business opens still say so.
+		a.markClusterUpgrade(phase.Phase != store.MaintenanceServing)
 		if a.businessHTTP != nil {
-			// A phase other than serving is a cluster upgrade under way.
-			a.businessHTTP.clusterUpgrade.Store(phase.Phase != store.MaintenanceServing)
+			a.businessHTTP.hold.observePhase(phase.Phase, processMaterialProofTiming().window())
 		}
 		if phase.Phase != store.MaintenanceServing {
 			// Keep the report fresh until the upgrade finishes.
@@ -202,7 +312,7 @@ func (a *App) prepareJoinedMaterialRuntime(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
-	if err := installVerifiedJoinedCatalog(ctx, a.cfg, a.store); err != nil {
+	if err := a.installJoinedCatalog(ctx); err != nil {
 		return err
 	}
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
@@ -219,12 +329,31 @@ func (a *App) prepareJoinedMaterialRuntime(ctx context.Context) error {
 	return a.assembleClosedMemberMaterials(ctx, bundle, joinErr == nil)
 }
 
+// installJoinedCatalog installs the verified joined catalog. Its two
+// database reads wait out a transient answer of the database; reading and
+// publishing the packages on disk do not, so a damaged package still fails
+// startup at once.
+func (a *App) installJoinedCatalog(ctx context.Context) error {
+	return installVerifiedJoinedCatalogReading(ctx, a.cfg, a.store, func(op func() error) error {
+		return a.retryStartupRead(ctx, "joined_catalog", op)
+	})
+}
+
 // installVerifiedJoinedCatalog publishes the packages received during join to
 // their consumer directory before the material sender scans current references.
 // It does not open business admission or replace a missing material proof.
-func installVerifiedJoinedCatalog(ctx context.Context, cfg Config, st *store.Store) (resultErr error) {
-	phase, err := st.ReadMaintenancePhase(ctx)
-	if err != nil || phase.Phase != store.MaintenanceServing {
+func installVerifiedJoinedCatalog(ctx context.Context, cfg Config, st *store.Store) error {
+	return installVerifiedJoinedCatalogReading(ctx, cfg, st, func(op func() error) error { return op() })
+}
+
+// installVerifiedJoinedCatalogReading is installVerifiedJoinedCatalog with
+// its database reads made through read.
+func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *store.Store, read func(func() error) error) (resultErr error) {
+	var phase store.MaintenancePhaseState
+	if err := read(func() (err error) {
+		phase, err = st.ReadMaintenancePhase(ctx)
+		return err
+	}); err != nil || phase.Phase != store.MaintenanceServing {
 		return err
 	}
 	root, err := os.OpenRoot(cfg.DataDir)
@@ -258,8 +387,11 @@ func installVerifiedJoinedCatalog(ctx context.Context, cfg Config, st *store.Sto
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	digests, err := st.CompleteCatalogPackageReferences(ctx)
-	if err != nil {
+	var digests []string
+	if err := read(func() (err error) {
+		digests, err = st.CompleteCatalogPackageReferences(ctx)
+		return err
+	}); err != nil {
 		return err
 	}
 	for _, digest := range digests {

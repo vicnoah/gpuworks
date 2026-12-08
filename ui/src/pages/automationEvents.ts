@@ -18,6 +18,7 @@ export const automationEventCodes = [
   "WAKE_WAITING",
   "WAKE_WAIT_TIMEOUT",
   "SCHEDULE_ACTION_FAILED",
+  "SCHEDULE_ACTION_SKIPPED",
   "YIELDED_FOR_WAKE",
 ] as const;
 

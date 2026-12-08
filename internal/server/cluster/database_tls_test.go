@@ -102,12 +102,16 @@ func (tt *testTransport) issue(t *testing.T, host string) *testTransportMember {
 		t.Fatal(err)
 	}
 	// This process dials with the same rule the database process applies.
+	// The check runs on whatever goroutine dials (the database's own leader
+	// query among them) while publish replaces tt.policy, so it reads the
+	// policy file only, and the identity publish never changes is taken now.
+	clusterID, caFingerprint, policyPath := tt.policy.ClusterID, tt.policy.CAFingerprint, tt.policyPath
 	listen, dial, err := tt.trust.TLSConfigs(certificate, key, now, func(peer string) error {
-		policy, err := identity.LoadTransportPolicy(tt.policyPath)
+		policy, err := identity.LoadTransportPolicy(policyPath)
 		if err != nil {
 			return err
 		}
-		authorize, err := policy.Authorizer(tt.policy.ClusterID, tt.policy.CAFingerprint)
+		authorize, err := policy.Authorizer(clusterID, caFingerprint)
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // raceStoreSeq keeps in-memory DSNs unique across test invocations so repeated
@@ -18,7 +19,7 @@ var raceStoreSeq int64
 // invocation, so repeated runs (-count=N) never observe rows from earlier ones.
 func newRaceTestStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := fmt.Sprintf("file:%s-%d?mode=memory&cache=shared", t.Name(), atomic.AddInt64(&raceStoreSeq, 1))
+	dsn := memdb.DSN(t, fmt.Sprintf("%s-%d", t.Name(), atomic.AddInt64(&raceStoreSeq, 1)))
 	s, err := Open(dsn, bus.New())
 	if err != nil {
 		t.Fatalf("open: %v", err)

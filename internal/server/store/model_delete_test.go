@@ -37,7 +37,7 @@ func TestAModelGoesWithTheStoppedDeploymentsThatNameIt(t *testing.T) {
 	}
 
 	for _, leftover := range []string{proto.InstFailed, proto.InstStopped, proto.InstRunning} {
-		if err := s.DB().Create(&Instance{UUID: "left-" + leftover, DeploymentID: stopped[0].ID, State: leftover}).Error; err != nil {
+		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "left-" + leftover, DeploymentID: stopped[0].ID, State: leftover}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DeleteModel(model.ID, true); !errors.As(err, &refused) || refused.AllIdle() || refused.Deployments[0].Instances != 1 {

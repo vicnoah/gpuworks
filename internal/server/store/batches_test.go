@@ -141,7 +141,7 @@ func TestBatchLifecycleTransitions(t *testing.T) {
 	if ok, _ := st.StartBatch("batch_x", now); ok {
 		t.Fatal("a second start took effect")
 	}
-	if err := st.SaveBatchProgress("batch_x", BatchProgress{Completed: 4, Failed: 1, Offset: 321}); err != nil {
+	if err := st.SaveBatchProgress(context.Background(), "batch_x", BatchProgress{Completed: 4, Failed: 1, Offset: 321}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := st.GetBatch("batch_x")
@@ -170,7 +170,7 @@ func TestBatchLifecycleTransitions(t *testing.T) {
 	if err := st.FinishBatch("batch_x", BatchFinish{Status: BatchCancelled, At: now}); !errors.Is(err, ErrBatchTerminal) {
 		t.Fatalf("finish twice = %v", err)
 	}
-	if err := st.SaveBatchProgress("batch_x", BatchProgress{Completed: 99}); err != nil {
+	if err := st.SaveBatchProgress(context.Background(), "batch_x", BatchProgress{Completed: 99}); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ = st.GetBatch("batch_x"); b.Completed != 9 {

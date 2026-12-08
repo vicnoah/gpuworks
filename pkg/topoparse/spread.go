@@ -1,0 +1,121 @@
+package topoparse
+
+import "sort"
+
+// Tier is how a link between two cards performs for traffic between them,
+// coarser than LinkClass and named for what a person can do about it.
+type Tier string
+
+const (
+	// TierFast is a dedicated accelerator interconnect (NVLink, HCCS, xGMI…).
+	TierFast Tier = "fast"
+	// TierSwitch is PCIe through one or more switches, never the host
+	// bridge (PIX, PXB): the cards reach each other without the CPU.
+	TierSwitch Tier = "switch"
+	// TierHost is PCIe through a host bridge of the same CPU (PHB, NODE).
+	TierHost Tier = "host"
+	// TierCrossCPU is PCIe plus the link between CPU sockets or NUMA nodes
+	// (SYS): the slowest way two cards of one host can talk.
+	TierCrossCPU Tier = "cross_cpu"
+	// TierSelf is a card's own cell on the matrix diagonal.
+	TierSelf Tier = "self"
+	// TierUnknown is a link the probe did not describe.
+	TierUnknown Tier = "unknown"
+)
+
+// TierOf is a link class's tier.
+func TierOf(class LinkClass) Tier {
+	switch class {
+	case LinkSelf:
+		return TierSelf
+	case LinkNVLink:
+		return TierFast
+	case LinkPIX, LinkPXB:
+		return TierSwitch
+	case LinkNODE, LinkPHB:
+		return TierHost
+	case LinkSYS:
+		return TierCrossCPU
+	}
+	return TierUnknown
+}
+
+// NUMAGroup is the cards of one NUMA node.
+type NUMAGroup struct {
+	NUMA int
+	GPUs []int
+}
+
+// Spread is how a set of cards sits on the host: the NUMA nodes they are
+// attached to and the pairs among them whose link crosses CPUs.
+type Spread struct {
+	// NUMA lists the NUMA nodes the cards are attached to, in order, with
+	// the cards of each; cards whose node is unknown are left out.
+	NUMA []NUMAGroup
+	// CrossCPUPairs are the pairs (lower index first, in order) whose link
+	// is TierCrossCPU.
+	CrossCPUPairs [][2]int
+}
+
+// CrossesCPU reports whether some pair of the cards talks across CPUs.
+func (s Spread) CrossesCPU() bool { return len(s.CrossCPUPairs) > 0 }
+
+// SpreadOf is how the given cards sit on the host; nil cards means every card
+// the topology lists. Cards the topology does not know are ignored.
+func (t *Topology) SpreadOf(cards []int) Spread {
+	var s Spread
+	if t == nil {
+		return s
+	}
+	known := map[int]GPU{}
+	for _, g := range t.GPUs {
+		known[g.Index] = g
+	}
+	if cards == nil {
+		for _, g := range t.GPUs {
+			cards = append(cards, g.Index)
+		}
+	}
+	chosen := make([]int, 0, len(cards))
+	seen := map[int]bool{}
+	for _, c := range cards {
+		if _, ok := known[c]; ok && !seen[c] {
+			seen[c] = true
+			chosen = append(chosen, c)
+		}
+	}
+	sort.Ints(chosen)
+	byNUMA := map[int][]int{}
+	for _, c := range chosen {
+		if numa := known[c].NUMANode; numa >= 0 {
+			byNUMA[numa] = append(byNUMA[numa], c)
+		}
+	}
+	for numa, gpus := range byNUMA {
+		s.NUMA = append(s.NUMA, NUMAGroup{NUMA: numa, GPUs: gpus})
+	}
+	sort.Slice(s.NUMA, func(i, j int) bool { return s.NUMA[i].NUMA < s.NUMA[j].NUMA })
+	for i, a := range chosen {
+		for _, b := range chosen[i+1:] {
+			if TierOf(t.LinkBetween(a, b).Class) == TierCrossCPU {
+				s.CrossCPUPairs = append(s.CrossCPUPairs, [2]int{a, b})
+			}
+		}
+	}
+	return s
+}
+
+// LinkBetween is the link between cards a and b as the matrix states it, in
+// either direction; the zero Link when neither direction is known.
+func (t *Topology) LinkBetween(a, b int) Link {
+	if t == nil {
+		return Link{}
+	}
+	if a >= 0 && a < len(t.Matrix) && b >= 0 && b < len(t.Matrix[a]) && t.Matrix[a][b].Raw != "" {
+		return t.Matrix[a][b]
+	}
+	if b >= 0 && b < len(t.Matrix) && a >= 0 && a < len(t.Matrix[b]) {
+		return t.Matrix[b][a]
+	}
+	return Link{}
+}

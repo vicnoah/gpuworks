@@ -56,11 +56,10 @@ type pushedBanners struct {
 	admin, other bannerCache
 }
 
-// adminRole is the role that sees administrator banners.
-const adminRole = "admin"
-
+// Banners answers the administrator banners to a platform administrator
+// (the role ceiling's, ADR 0101 decision 3) and the others to anyone else.
 func (b *pushedBanners) Banners(_ context.Context, viewer auth.Claims) []dto.ConsoleBanner {
-	if viewer.Role == adminRole {
+	if viewer.PlatformAdministrator() {
 		return b.admin.convert(b.state.Banners(true))
 	}
 	return b.other.convert(b.state.Banners(false))

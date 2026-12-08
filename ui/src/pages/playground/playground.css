@@ -107,7 +107,7 @@
 .playground-message { max-width: 88%; margin-bottom: 18px; padding: 10px 12px; background: #fff; }
 .playground-message.is-user { width: fit-content; max-width: 76%; margin-left: auto; border-radius: 6px; background: #eaf3ff; }
 .playground-message.is-assistant { padding: 10px 0 16px; border-bottom: 1px solid #edf0f2; }
-.playground-message-meta { display: flex; min-height: 18px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.playground-message-meta { display: flex; min-height: 18px; align-items: center; gap: 8px; margin-bottom: 6px; }
 .playground-message-meta .ant-typography { color: #73777c; font-size: 12px; font-weight: 500; }
 .playground-message .markdown-content { overflow-wrap: anywhere; }
 .markdown-content { color: #33373d; font-size: 14px; line-height: 1.7; word-break: break-word; }
@@ -144,8 +144,12 @@
 .markdown-code-block { margin: 10px 0; }
 .markdown-code-header { display: flex; min-height: 30px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 0 12px; border: 1px solid #2d333b; border-bottom: 0; border-radius: 4px 4px 0 0; background: #22272e; color: #9aa4af; font: var(--font-size-body)/var(--line-height-code) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .markdown-code-actions { display: inline-flex; align-items: center; gap: 2px; }
-.markdown-code-header .ant-btn.ant-btn-text { color: #c9d1d9; }
-.markdown-code-header .ant-btn.ant-btn-text:not(:disabled):hover { background: #373e47; color: #fff; }
+/* The header is dark: its antd text buttons and the Zeron copy button both take
+   the light icon color, or the copy icon keeps the muted gray of a light page. */
+.markdown-code-header .ant-btn.ant-btn-text,
+.markdown-code-header button:not(.ant-btn) { color: #c9d1d9; }
+.markdown-code-header .ant-btn.ant-btn-text:not(:disabled):hover,
+.markdown-code-header button:not(.ant-btn):not(:disabled):hover { background: #373e47; color: #fff; }
 .markdown-content .markdown-code-block > pre { margin: 0; border-radius: 0 0 4px 4px; }
 .markdown-content table { display: block; width: max-content; max-width: 100%; margin: 10px 0 14px; overflow-x: auto; border-spacing: 0; border-collapse: collapse; font-size: 13px; }
 .markdown-content:not(.markdown-content--allow-html) th,
@@ -169,9 +173,13 @@
   padding-top: 8px;
   border-top: 1px solid #edf0f2;
 }
-.playground-metrics span { display: inline-flex; min-width: 0; align-items: baseline; gap: 4px; white-space: nowrap; }
-.playground-metrics small { color: #92969b; font-size: 10px; line-height: 1; }
-.playground-metrics strong { color: #60646a; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; }
+/* The 24px copy button overhangs the row's 8px top padding instead of growing
+   it, so the metrics do not move down when it appears at the end of a reply. */
+.playground-metrics .playground-message-copy { margin-block: -5px; }
+.playground-metrics .playground-message-copy-slot { width: 24px; height: 14px; }
+.playground-metrics > span { display: inline-flex; min-width: 0; align-items: baseline; gap: 4px; white-space: nowrap; }
+.playground-metrics > span > small { color: #92969b; font-size: 10px; line-height: 1; }
+.playground-metrics > span > strong { color: #60646a; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; }
 .playground-code {
   max-width: 100%;
   margin: 0;
@@ -225,11 +233,11 @@
 .playground-transcript-header .ant-typography { margin: 0; }
 .playground-transcript > .ant-empty { margin-top: 150px; }
 .playground-transcript-text { padding: 22px; font-size: 15px; line-height: 1.8; white-space: pre-wrap; }
-.playground-operation-page { min-height: 520px; border: 1px solid #dbdde0; background: #fff; }
-.playground-operation-toolbar { width: 100%; min-height: 54px; padding: 9px 14px; border-bottom: 1px solid #dbdde0; }
+.playground-operation-page { min-height: 520px; border: 1px solid var(--border); background: var(--surface-floating); }
+.playground-operation-toolbar { width: 100%; min-height: 54px; padding: 9px 14px; border-bottom: 1px solid var(--border); }
 .playground-operation-grid { display: grid; min-height: 465px; grid-template-columns: minmax(320px, .85fr) minmax(360px, 1.15fr); }
 .playground-operation-grid > section { display: flex; min-width: 0; flex-direction: column; gap: 14px; padding: 22px; }
-.playground-operation-grid > section + section { border-left: 1px solid #e6e9ed; background: #fafbfc; }
+.playground-operation-grid > section + section { border-left: 1px solid var(--border-subtle); background: var(--surface-base); }
 .playground-operation-grid h5.ant-typography { margin: 0; }
 .playground-operation-grid pre { max-height: 420px; overflow: auto; padding: 14px; border-radius: 5px; background: #15181c; color: #e9edf2; white-space: pre-wrap; }
 .playground-generated-image, .playground-generated-video { width: 100%; max-height: 430px; border-radius: 6px; background: #111; object-fit: contain; }
@@ -258,7 +266,7 @@
   .playground-audio-workbench, .playground-transcript { min-height: 420px; }
   .playground-audio-input { min-height: 350px; padding: 16px; }
   .playground-operation-grid { grid-template-columns: 1fr; }
-  .playground-operation-grid > section + section { border-top: 1px solid #e6e9ed; border-left: 0; }
+  .playground-operation-grid > section + section { border-top: 1px solid var(--border-subtle); border-left: 0; }
 }
 
 .playground-preview-drawer .ant-drawer-body { display: flex; min-height: 0; padding: 12px 16px 16px; }
@@ -275,3 +283,14 @@
 .playground-reference-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .playground-reference-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .playground-reference-hint { margin: 0 0 8px; color: var(--fg-muted); font-size: 12px; }
+
+.playground-vector-line { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.playground-vector-docs h5, .playground-vector-scores p { margin: 0; }
+.playground-vector-list, .playground-vector-field { display: grid; gap: 8px; }
+.playground-vector-list { margin-top: 8px; max-height: 32rem; overflow-y: auto; padding: 3px; }
+.playground-vector-list textarea { width: 100%; resize: vertical; }
+.playground-vector-scores { list-style: none; padding: 0; margin: 0; }
+.playground-vector-scores li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.playground-vector-scores span { font-variant-numeric: tabular-nums; }
+.playground-vector-scores p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.playground-vector-grid details summary { cursor: pointer; color: var(--foreground); }

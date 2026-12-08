@@ -15,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // proxiedURL names the archive by a host only the proxy reaches: loopback is
@@ -61,7 +62,7 @@ func archiveProxy(t *testing.T, origin string, st *store.Store) *atomic.Int64 {
 }
 
 func TestImageArchiveRelayUsesGlobalProxy(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_proxy?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_proxy"), "/image.tar")
 	hits := archiveProxy(t, h.url, h.store)
 	n, err := h.hub.CopyImageArchiveURL(context.Background(), proxiedURL(h.url), h.node.UUID, h.image.ImageRef, "proxy-transfer", nil)
 	if err != nil || n != int64(len(h.archive)) {
@@ -81,7 +82,7 @@ func TestImageArchiveRelayUsesGlobalProxy(t *testing.T) {
 }
 
 func TestImageArchiveAdmissionHEADUsesGlobalProxy(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_archive_head_proxy?mode=memory&cache=shared", nil)
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_archive_head_proxy"), nil)
 	hits := archiveProxy(t, h.url, h.store)
 	_, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceURL, ArchiveURL: proxiedURL(h.url)})
 	if err != nil {

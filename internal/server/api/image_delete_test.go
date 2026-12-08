@@ -14,10 +14,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestDeleteImageAPIRejectsRunningReference(t *testing.T) {
-	st, err := store.Open("file:api_delete_image?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_image"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestDeleteImageAPIRejectsRunningReference(t *testing.T) {
 	if err := st.DB().Create(image).Error; err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestDeleteImageAPIRejectsRunningReference(t *testing.T) {
 }
 
 func TestDeleteImageAPIRefusesAnOfficialImageWithItsCode(t *testing.T) {
-	st, err := store.Open("file:api_delete_official_image?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_official_image"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

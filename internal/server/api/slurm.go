@@ -13,6 +13,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/slurmboot"
@@ -220,7 +221,7 @@ func (a *apiHandlers) listSlurmClusters(w http.ResponseWriter, r *http.Request) 
 	claims, _ := a.claimsFromRequest(r)
 	// The assistant reads this list as the asking administrator but never
 	// gets the commands: they carry the enrollment token.
-	admin := claims.Role == "admin" && !isAssistantRead(r)
+	admin := claims.May(auth.ActionClustersManage) && !isAssistantRead(r)
 	views, err := a.slurmViews(r.Context(), rows)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

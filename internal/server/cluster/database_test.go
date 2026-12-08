@@ -47,3 +47,23 @@ func TestDatabaseConfigRejectsUnspecifiedTLSAddress(t *testing.T) {
 		}
 	}
 }
+
+// A database process run as another account serves only a single member
+// without transport: the transport files this process writes would be
+// unreadable to it (docs/adr/0107).
+func TestDatabaseConfigRefusesRunAsWithTransportOrSeeds(t *testing.T) {
+	base := DatabaseConfig{Dir: t.TempDir(), Address: "127.0.0.1:9001", Name: "gpuworks.db", RunAs: &HelperAccount{UID: 990, GID: 991}}
+	if err := base.validate(); err != nil {
+		t.Fatalf("single member run as another account: %v", err)
+	}
+	seeded := base
+	seeded.Seeds = []string{"127.0.0.1:9002"}
+	if err := seeded.validate(); err == nil {
+		t.Fatal("accepted seeds for a database process run as another account")
+	}
+	secured := base
+	secured.ListenTLS, secured.DialTLS = &tls.Config{}, &tls.Config{}
+	if err := secured.validate(); err == nil {
+		t.Fatal("accepted transport for a database process run as another account")
+	}
+}

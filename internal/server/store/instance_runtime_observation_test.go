@@ -7,10 +7,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestUpdateInstanceObservationIsNodeBoundAndDoesNotChangeLifecycle(t *testing.T) {
-	st, err := Open("file:instance-runtime-observation?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "instance-runtime-observation"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestUpdateInstanceObservationIsNodeBoundAndDoesNotChangeLifecycle(t *testin
 	if err := st.DB().Create(&nodeB).Error; err != nil {
 		t.Fatal(err)
 	}
-	instance, err := st.CreateInstance(&Instance{
+	instance, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st),
 		UUID: "instance-observed", NodeID: nodeA.ID, State: proto.InstRunning, ContainerID: "lifecycle-container-value",
 	})
 	if err != nil {
@@ -70,7 +71,7 @@ func TestUpdateInstanceObservationIsNodeBoundAndDoesNotChangeLifecycle(t *testin
 // agent observes it, for an image the catalog knows or not; an observation
 // that did not see the container leaves the recorded one alone.
 func TestRuntimeObservationRecordsTheImageTheReplicaRuns(t *testing.T) {
-	st, err := Open("file:instance-runtime-image?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "instance-runtime-image"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestRuntimeObservationRecordsTheImageTheReplicaRuns(t *testing.T) {
 	if err := st.DB().Create(&node).Error; err != nil {
 		t.Fatal(err)
 	}
-	instance, err := st.CreateInstance(&Instance{UUID: "replica-img", NodeID: node.ID, State: proto.InstRunning, Image: "vllm/vllm-openai:v1", ImageDigestID: "sha256:from-ledger"})
+	instance, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "replica-img", NodeID: node.ID, State: proto.InstRunning, Image: "vllm/vllm-openai:v1", ImageDigestID: "sha256:from-ledger"})
 	if err != nil {
 		t.Fatal(err)
 	}

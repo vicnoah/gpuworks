@@ -19,9 +19,9 @@ import (
 // admitted": no error is a refusal, nothing reports one, and every member
 // writes again once a leader is back.
 func TestNativeLeaderChangeDuringGuardedWritesIsNotARefusal(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	key := store.SettingKey("leader-change-guard")
 	var refused, failed, written atomic.Int64

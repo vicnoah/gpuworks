@@ -20,13 +20,13 @@ func hasRequiredBenchmarkText(text localization.Text) bool {
 func TestDictionaryHasCompleteLocalizedTextAndStableValues(t *testing.T) {
 	meta := Dictionary()
 	for section, options := range map[string][]Option{
-		"modes": meta.Modes, "datasets": meta.Datasets, "retired datasets": meta.RetiredDatasets, "objectives": meta.Objectives, "statuses": meta.Statuses,
+		"modes": meta.Modes, "datasets": meta.Datasets, "retired datasets": meta.RetiredDatasets, "objectives": meta.Objectives, "statuses": meta.Statuses, "conflict kinds": meta.ConflictKinds,
 	} {
 		for _, option := range options {
 			if option.Value == "" || !hasRequiredBenchmarkText(option.Label) {
 				t.Errorf("%s contains an incomplete option: %#v", section, option)
 			}
-			if (section == "modes" || section == "datasets") && !hasRequiredBenchmarkText(option.Description) {
+			if (section == "modes" || section == "datasets" || section == "conflict kinds") && !hasRequiredBenchmarkText(option.Description) {
 				t.Errorf("%s option %q has an incomplete description: %#v", section, option.Value, option.Description)
 			}
 		}

@@ -76,6 +76,8 @@ export ENPU_ASCEND_DRIVER_PATH="${fake_driver}"
 export LDFLAGS="-Wl,--allow-shlib-undefined ${LDFLAGS:-}"
 
 bash make_build.sh
+cmake --build build --target acl_memory_adapter_test
+./build/acl_memory_adapter_test
 
 mkdir -p "${out}/lib" "${out}/tools"
 install -m 0644 build/libvruntime.so "${out}/lib/libvruntime.so"

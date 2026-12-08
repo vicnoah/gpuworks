@@ -265,7 +265,7 @@ func (m *memRepo) Start(id string, at time.Time) (bool, error) {
 	return ok, nil
 }
 
-func (m *memRepo) SaveProgress(id string, p Progress) error {
+func (m *memRepo) SaveProgress(_ context.Context, id string, p Progress) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.progress++
@@ -305,6 +305,22 @@ func (m *memRepo) BeginFinalize(id string, at time.Time) error {
 			return false
 		}
 		b.Status, b.FinalizingAt = StatusFinalizing, &at
+		return true
+	})
+	return nil
+}
+
+func (m *memRepo) Hold(id, code, message string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.batches[id]; !ok {
+		return ErrNotFound
+	}
+	m.update(id, func(b *Batch) bool {
+		if Terminal(b.Status) {
+			return false
+		}
+		b.ErrorCode, b.ErrorMessage = code, message
 		return true
 	})
 	return nil

@@ -1,5 +1,7 @@
 package accelerator
 
+import "slices"
+
 // Feature is a platform capability requested beyond ordinary engine inference.
 type Feature string
 
@@ -16,9 +18,23 @@ const (
 	// backend's own allow-list, so this is only the requested-feature
 	// identity.
 	FeatureExternalKVCache Feature = "external_kv_cache"
+	// FeatureCPUWeightOffload: the engine keeps part of the model weights in
+	// host memory and streams them to the card (vLLM's --cpu-offload-gb).
+	// vllm-ascend refuses it when the weights load ("not supported in:
+	// npu"), so a vendor offers it only by listing it.
+	FeatureCPUWeightOffload Feature = "cpu_weight_offload"
 )
 
-var Features = []Feature{FeatureEngineSleep, FeatureMultiNode, FeaturePD, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache}
+var Features = []Feature{FeatureEngineSleep, FeatureMultiNode, FeaturePD, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache, FeatureCPUWeightOffload}
+
+// refusedByTheEngine are the features whose engine fails a launch that asks
+// for one on a card that lacks it, with its own error, instead of starting in
+// a state the platform cannot see. Leaving one of them out therefore does
+// not make a vendor's launch restrictions partial (RequiresKnownLaunchFeatures).
+// A feature joins this set only with evidence from real hardware that every
+// vendor leaving it out has an engine that fails the launch with its own
+// error; otherwise an unreadable command could start in that unseen state.
+var refusedByTheEngine = map[Feature]bool{FeatureCPUWeightOffload: true}
 
 // Supports reports whether a vendor's definition declares a feature. A vendor
 // supports what it lists and nothing else, so one added without a list
@@ -76,9 +92,21 @@ func RequiresDeviceSelection(vendor string) bool {
 // RequiresKnownLaunchFeatures marks explicit partial launch restrictions. A
 // vendor that supports none (Apple) rejects requested features but preserves
 // ordinary unknown-dialect inference; it does not claim an engine dialect.
+// A vendor that leaves out only features its engine refuses by itself
+// (refusedByTheEngine, Ascend) still runs a command the platform cannot read:
+// such a command meets the engine's own error, as it did before the feature
+// was listed.
 func RequiresKnownLaunchFeatures(vendor string) bool {
 	spec, known := vendorSpecOf(vendor)
-	return known && len(spec.supports) > 0 && len(spec.supports) < len(Features)
+	if !known || len(spec.supports) == 0 {
+		return false
+	}
+	for _, feature := range Features {
+		if !refusedByTheEngine[feature] && !slices.Contains(spec.supports, feature) {
+			return true
+		}
+	}
+	return false
 }
 
 // RequiresCollectiveInterface reports whether the target's collective runtime

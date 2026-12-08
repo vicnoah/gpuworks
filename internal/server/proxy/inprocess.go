@@ -45,10 +45,19 @@ type InProcessReply struct {
 
 // Identify names the caller of a request from its API key, as the /v1 entry
 // does: a key is required unless an administrator turned open access on.
-// False when the key is missing or invalid.
-func (p *Proxy) Identify(r *http.Request) (uxrecord.Caller, bool) {
-	caller, _, ok := p.identifyKey(r)
-	return caller, ok
+// The error is store.ErrInvalidAPIKey when the key is missing or invalid (and
+// also store.ErrUserDisabled when the key is valid but its account is
+// disabled), and another error when the key could not be checked (send the
+// request again).
+func (p *Proxy) Identify(r *http.Request) (uxrecord.Caller, error) {
+	caller, _, err := p.identifyKey(r)
+	return caller, err
+}
+
+// IdentifyKey is Identify that also returns the key's identity: its owner's
+// role and tenant, which the /v1 batch routes check their actions with.
+func (p *Proxy) IdentifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, error) {
+	return p.identifyKey(r)
 }
 
 // identifyKey is Identify that also returns the key's identity, whose scope
@@ -57,22 +66,27 @@ func (p *Proxy) Identify(r *http.Request) (uxrecord.Caller, bool) {
 // A presented key is always verified, even when open access is on: open access
 // answers "may a request arrive without a key", not "is every key accepted".
 // A request without a key is refused unless an administrator explicitly opened
-// the gateway, and an unreadable setting counts as closed.
-func (p *Proxy) identifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, bool) {
+// the gateway, and an unreadable setting counts as closed. A key the store
+// could not check is logged here, rate-limited, since the client is only told
+// to retry.
+func (p *Proxy) identifyKey(r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, error) {
 	caller := uxrecord.Caller{Source: uxrecord.SourceAPI, ReceivedMS: time.Now().UnixMilli()}
 	key := auth.BearerToken(r.Header.Get("Authorization"))
 	if key == "" {
 		if !p.inferenceOpenAccess() {
-			return caller, store.APIKeyIdentity{}, false
+			return caller, store.APIKeyIdentity{}, store.ErrInvalidAPIKey
 		}
-		return caller, store.APIKeyIdentity{}, true
+		return caller, store.APIKeyIdentity{}, nil
 	}
-	identity, ok := p.store.ResolveAPIKey(key)
-	if !ok {
-		return caller, store.APIKeyIdentity{}, false
+	identity, err := p.store.ResolveAPIKey(key)
+	if err != nil {
+		if !errors.Is(err, store.ErrInvalidAPIKey) {
+			p.keyCheckLog.failed(p.log, r, err)
+		}
+		return caller, store.APIKeyIdentity{}, err
 	}
 	caller.APIKeyID, caller.UserID = identity.KeyID, identity.UserID
-	return caller, identity, true
+	return caller, identity, nil
 }
 
 // DoOption adjusts an in-process request.

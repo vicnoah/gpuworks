@@ -44,6 +44,12 @@ func registerCompletions(mux *http.ServeMux, opts Options, stats *engineStats, s
 				writeAPIError(w, http.StatusBadRequest, "invalid_request_error", name+" is required")
 				return
 			}
+			if chat {
+				if err := checkChatMessages(input); err != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+					return
+				}
+			}
 			if request.StreamOptions != nil && !request.Stream {
 				writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "stream_options requires stream=true")
 				return

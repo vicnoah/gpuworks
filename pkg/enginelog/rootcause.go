@@ -22,16 +22,20 @@ var (
 	// Preserve both spellings emitted by engine builds; the code alone does
 	// not imply a wrapper when its message describes a concrete failure.
 	genericApplicationExceptionRE = regexp.MustCompile(`(?i)\bERR99999\s+UNKNOWN\s+appli(?:cation|caiton)\s+exception[.!]?\s*$`)
+	// A bare pointer to the traceback, optionally wrapped in vLLM's EngineDeadError.
+	tracePointerRE = regexp.MustCompile(`(?i)^(?:[\w.]*EngineDeadError:\s*)?(?:EngineCore encountered an issue\.\s*)?See stack trace (?:above|\(above\)) for the root cause[.!]?$`)
 	// The line a Python traceback ends with: an exception class, optionally
 	// dotted (torch.OutOfMemoryError), then its message.
 	exceptionLineRE = regexp.MustCompile(`^(?:[A-Za-z_][\w]*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|Warning)(?::\s|$)`)
 )
 
+const checkStackTraceAbove = "check the stack trace above for the root cause"
+
 // wrapperCauses are exceptions engines raise to say a failure happened
 // elsewhere: they point at the root cause instead of being it.
 var wrapperCauses = []string{
 	"see root cause above",
-	"check the stack trace above for the root cause",
+	checkStackTraceAbove,
 	"see stack trace for root cause",
 	"engine core initialization failed",
 	"enginecore failed to start",
@@ -102,7 +106,7 @@ func stripLinePrefix(line string) string {
 }
 
 func isWrapperCause(line string) bool {
-	if genericApplicationExceptionRE.MatchString(line) {
+	if genericApplicationExceptionRE.MatchString(line) || tracePointerRE.MatchString(stripLinePrefix(line)) {
 		return true
 	}
 	text := strings.ToLower(line)

@@ -303,3 +303,25 @@ func HeadCount(cfg *modelconfig.Config) int {
 	}
 	return cfg.NumAttentionHeads
 }
+
+// NonExpertWeightShare is the part of a MoE checkpoint assumed to sit outside
+// the routed experts (attention, embeddings, shared experts, dense layers)
+// when sizing expert parallelism across data-parallel replicas. Measured
+// shares sit below it - about 3% for DeepSeek-V3, 4–5% for Mixtral, gpt-oss
+// and Qwen3-30B-A3B, 8% for Amazon Ergo - so the estimate errs towards more
+// memory per card. A model whose non-expert part is larger is slightly
+// underestimated; its template can state the measured need instead
+// (placement accept(gpu_memory_mib_per_device=…)).
+const NonExpertWeightShare = 0.10
+
+// ExpertParallelReplicaWeightBytes is the weight one data-parallel replica's
+// tensor-parallel group holds when the routed experts are spread over all
+// replicas: the non-expert share whole, the experts divided by the replica
+// count. One replica, or none stated, holds the whole weight.
+func ExpertParallelReplicaWeightBytes(weightBytes int64, replicas int) int64 {
+	if replicas <= 1 || weightBytes <= 0 {
+		return weightBytes
+	}
+	nonExpert := int64(float64(weightBytes) * NonExpertWeightShare)
+	return nonExpert + (weightBytes-nonExpert)/int64(replicas)
+}

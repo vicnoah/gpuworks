@@ -111,7 +111,7 @@ func newReplicationInvalidationFixture(t *testing.T, ctx context.Context, interc
 			if _, err := st.InitializeClusterSeedAdmission(ctx, clusterID, f.keys[0], configs[0].Address); err != nil {
 				t.Fatal(err)
 			}
-			admin := store.User{Username: "grant-proof-admin", Role: "admin"}
+			admin := store.User{TenantID: store.DefaultTenantID, Username: "grant-proof-admin", Role: "admin"}
 			if err := st.DB().Create(&admin).Error; err != nil {
 				t.Fatal(err)
 			}

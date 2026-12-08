@@ -12,8 +12,25 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
+// packageFileOperations is nil outside tests. A test sets it to count the
+// stats and opens a publication makes, which is how it proves the work grows
+// with the package rather than with its square.
+var packageFileOperations func()
+
+func countPackageFileOperation() {
+	if packageFileOperations != nil {
+		packageFileOperations()
+	}
+}
+
+// lstatPackageEntry is the one stat every package tree check goes through.
+func lstatPackageEntry(root *os.Root, name string) (fs.FileInfo, error) {
+	countPackageFileOperation()
+	return root.Lstat(name)
+}
+
 func openPlainPackageRoot(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
-	info, err := parent.Lstat(name)
+	info, err := lstatPackageEntry(parent, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -31,7 +48,7 @@ func openPlainPackageRoot(parent *os.Root, name string) (*os.Root, fs.FileInfo, 
 }
 
 func checkPackageRoot(parent *os.Root, name string, child *os.Root, expected fs.FileInfo) error {
-	current, err := parent.Lstat(name)
+	current, err := lstatPackageEntry(parent, name)
 	if err != nil {
 		return err
 	}
@@ -55,7 +72,7 @@ func snapshotPlainPackageTree(root *os.Root) (map[string]fs.FileInfo, error) {
 		if err != nil {
 			return err
 		}
-		info, err := root.Lstat(name)
+		info, err := lstatPackageEntry(root, name)
 		if err != nil {
 			return err
 		}
@@ -94,7 +111,7 @@ func checkOwnedPackageEntries(root *os.Root, expected map[string]fs.FileInfo, na
 		if before == nil {
 			return fmt.Errorf("catalog package entry was not captured: %s", name)
 		}
-		after, err := root.Lstat(name)
+		after, err := lstatPackageEntry(root, name)
 		if err != nil {
 			return err
 		}
@@ -122,7 +139,7 @@ func cleanOwnedPackageStage(parent *os.Root, name string, child *os.Root, info f
 	for _, leaf := range names {
 		// Never recursively delete a replaced directory or unrecorded child.
 		directory := directories[path.Dir(leaf)]
-		current, err := directory.Lstat(path.Base(leaf))
+		current, err := lstatPackageEntry(directory, path.Base(leaf))
 		if err != nil {
 			return err
 		}
@@ -189,6 +206,7 @@ func syncRootPackage(ctx context.Context, root *os.Root) error {
 }
 
 func syncRootPackagePath(root *os.Root, name string) error {
+	countPackageFileOperation()
 	file, err := root.Open(name)
 	if err != nil {
 		return err

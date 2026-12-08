@@ -98,12 +98,12 @@ func (s *State) OwnerReport(owner string) OwnerReport {
 	now := s.clock.nowMS()
 	r := OwnerReport{Owner: owner, Grace: s.graceLocked(owner), Now: time.UnixMilli(now).UTC()}
 	r.Installed, r.Verified = s.reg.installed(owner)
-	for _, kind := range extapi.TableKinds() {
-		p := s.parts[ownerKind{owner, kind}]
+	for _, k := range kindList {
+		p := s.parts[ownerKind{owner, k.name}]
 		if p == nil {
 			continue
 		}
-		t := TableReport{Kind: kind, Schema: p.schema, Generation: p.gen, Digest: p.digest, Entries: EntriesOf(p.table),
+		t := TableReport{Kind: k.name, Schema: p.schema, Generation: p.gen, Digest: p.digest, Entries: EntriesOf(p.table),
 			PushedAt: time.UnixMilli(p.pushedAt).UTC()}
 		if next := p.nextStep(now); next != math.MaxInt64 {
 			t.NextStep = time.UnixMilli(next).UTC()
@@ -127,19 +127,8 @@ func (s *State) OwnerReport(owner string) OwnerReport {
 // nextStep is the earliest instant after now at which one of p's timelines
 // takes a step, or math.MaxInt64.
 func (p *part) nextStep(now int64) int64 {
-	next := int64(math.MaxInt64)
-	take := func(n int, at func(int) int64) { next = min(next, nextAfter(n, at, now)) }
-	switch {
-	case p.avail != nil:
-		for _, row := range p.avail.rows {
-			take(len(row.steps), func(i int) int64 { return row.steps[i].at })
-		}
-	case p.capacity != nil:
-		take(len(p.capacity.steps), func(i int) int64 { return p.capacity.steps[i].at })
-	case p.banners != nil:
-		for _, b := range p.banners {
-			take(len(b.steps), func(i int) int64 { return b.steps[i].at })
-		}
+	if k := kindNamed(p.kind); k != nil && k.next != nil {
+		return k.next(p, now)
 	}
-	return next
+	return math.MaxInt64
 }

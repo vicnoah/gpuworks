@@ -54,8 +54,9 @@ const pluginsModuleName = "plugins"
 // state before the router is built, declares the installed packages'
 // feature keys in the dynamic feature set (answered by pushed state, and
 // replaced whenever the installed packages change), and registers the node
-// insert guard, the scheduling holder and a banner source; its service
-// starts the plugins. It runs after every compiled module, so the static
+// insert guard, the scheduling holder and a banner source; it opens pushed
+// state to the compiled modules that declared tables (Host.PushState), with
+// the identities their declarations build; its service starts the plugins. It runs after every compiled module, so the static
 // feature keys are all declared when it makes the dynamic set.
 type pluginsModule struct {
 	cfg    Config
@@ -79,12 +80,16 @@ func (m *pluginsModule) Init(ctx context.Context, h *Host) error {
 	if err != nil {
 		return err
 	}
+	modules, err := h.reg.pushingModules()
+	if err != nil {
+		return err
+	}
 	cgRoot, cgParent := pluginCgroups(h.Log(), pluginexec.DetectCgroup, pluginexec.EnterServerLeaf)
 	bus := h.Bus()
 	h.reg.dynamic = featuregate.NewDynamicSet(h.reg.features)
 	b, err := pluginbridge.Open(ctx, pluginbridge.Config{
 		Packages: pkgs,
-		State: pushstate.Config{Store: m.st, Fleet: PushedStateFleet(m.st), Bus: bus, FleetTopic: store.NodeFleetTopic,
+		State: pushstate.Config{Store: m.st, Fleet: PushedStateFleet(m.st), Bus: bus, FleetTopic: store.NodeFleetTopic, Modules: modules,
 			CoreVersion: version.Version, Clock: rt.Clock, TickInterval: rt.TickInterval, MaxDownGrace: maxGrace,
 			Effects: pushstate.Effects{
 				ReapplyHolds: func(nodes []uint) {
@@ -117,11 +122,16 @@ func (m *pluginsModule) Init(ctx context.Context, h *Host) error {
 	}
 	h.AddBannerSource(hooks.Banners())
 	h.AddBannerSource(&healthBanners{list: b.HealthBanners})
+	h.reg.state.Store(b.State())
 	m.bridge = b
 	return nil
 }
 
 func (m *pluginsModule) Run(ctx context.Context) error { return m.bridge.Run(ctx) }
+
+// Placement: plugin processes serve the routes and hooks of business
+// requests, which only the leader answers, and write pushed state.
+func (m *pluginsModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
 
 // pluginCgroups gives plugins cgroups of their own when systemd delegates
 // the server's unit cgroup to it (Delegate=yes, which install writes): the
@@ -145,14 +155,15 @@ func pluginCgroups(log *slog.Logger, detect func(unit string) (root, parent stri
 }
 
 // healthBanners are the plugin health banners (crashloop, revoked,
-// incompatible), for administrators only; converted once per change.
+// incompatible), for platform administrators only (the role ceiling's);
+// converted once per change.
 type healthBanners struct {
 	list  func() []pushstate.Banner // pluginbridge.Bridge.HealthBanners
 	cache bannerCache
 }
 
 func (h *healthBanners) Banners(_ context.Context, viewer auth.Claims) []dto.ConsoleBanner {
-	if viewer.Role != adminRole {
+	if !viewer.PlatformAdministrator() {
 		return nil
 	}
 	return h.cache.convert(h.list())

@@ -18,6 +18,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestTransientClusterReadErrorClasses(t *testing.T) {
@@ -134,7 +135,7 @@ func failSettingsQueries(t *testing.T, st *store.Store, n int32, err error) *ato
 }
 
 func TestGetSettingsRetriesTransientReadFailure(t *testing.T) {
-	st, err := store.Open("file:api_settings_read_retry?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_read_retry"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestGetSettingsRetriesTransientReadFailure(t *testing.T) {
 }
 
 func TestGetSettingsExhaustsRetryBudgetWithLastError(t *testing.T) {
-	st, err := store.Open("file:api_settings_read_retry_exhausted?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_read_retry_exhausted"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestGetSettingsExhaustsRetryBudgetWithLastError(t *testing.T) {
 }
 
 func TestGetSettingsKeepsNonTransientReadError(t *testing.T) {
-	st, err := store.Open("file:api_settings_read_retry_plain?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_read_retry_plain"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

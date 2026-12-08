@@ -45,7 +45,8 @@
     },
     "shm_bytes": 17179869184,
     "requested_features": {
-      "command_known": true
+      "command_known": true,
+      "kv_disk_tier": true
     },
     "reverse_params": {
       "enable_cache_report": true,

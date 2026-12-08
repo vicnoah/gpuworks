@@ -41,18 +41,31 @@ func (s *fakeSource) Availability(featuregate.Key) featuregate.Availability {
 	return featuregate.Availability{Access: featuregate.Access(s.access.Load()), Link: "https://example.com/fake"}
 }
 
-// fakeHolder holds every node with cards while on, and counts how often it
-// was asked.
+// fakeHolder holds every node with cards while on, or only the nodes (by
+// UUID) it was told to (holdOnly), and counts how often it was asked.
 type fakeHolder struct {
 	on    atomic.Bool
+	only  atomic.Pointer[map[string]bool]
 	asked atomic.Int64
 }
 
 func (h *fakeHolder) Source() store.SchedulingSource { return "fakehold" }
 
+// holdOnly makes the holder hold only these nodes while on.
+func (h *fakeHolder) holdOnly(uuids ...string) {
+	only := map[string]bool{}
+	for _, uuid := range uuids {
+		only[uuid] = true
+	}
+	h.only.Store(&only)
+}
+
 func (h *fakeHolder) Hold(f store.NodeHoldFacts) store.NodeHold {
 	h.asked.Add(1)
 	if !h.on.Load() || f.OwnedCards == 0 {
+		return store.NodeHold{}
+	}
+	if only := h.only.Load(); only != nil && !(*only)[f.UUID] {
 		return store.NodeHold{}
 	}
 	return store.NodeHold{Code: "FAKE_HOLD", Fallback: "the fake module holds this node", Params: map[string]any{"cards": f.OwnedCards}}
@@ -238,6 +251,11 @@ func (m *fakeModule) Run(ctx context.Context) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
+
+// Placement runs the fake service only while the server leads scheduling: a
+// single server leads its cluster of one, so it runs whenever the server
+// does, as the contract tests expect.
+func (m *fakeModule) Placement() (app.ServicePlacement, string) { return app.OnLeader, "" }
 
 type errFake string
 

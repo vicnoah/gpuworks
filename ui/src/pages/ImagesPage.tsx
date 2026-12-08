@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Form, message } from "antd";
+import { useForm } from "react-hook-form";
 import { toast } from "../components/ui/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -17,7 +17,7 @@ import {
 } from "../api";
 import { APIError, apiErrorText } from "../apiError";
 import ReplaceUploadedCatalogDialog from "../components/ReplaceUploadedCatalogDialog";
-import ImageImportDrawer from "./images/ImageImportDrawer";
+import ImageImportDrawer, { imageImportDefaults, type ImageImportFields } from "./images/ImageImportDrawer";
 import type { NodeArchive } from "./images/ImageNodeArchiveFields";
 import ImageDetailDrawer from "./images/ImageDetailDrawer";
 import { buildVersionColumns } from "./images/ImageVersionColumns";
@@ -39,7 +39,7 @@ function hasExplicitTag(ref: string) {
 export default function ImagesPage() {
   const { t } = useTranslation("images");
   const { t: tCommon } = useTranslation("common");
-  const [importForm] = Form.useForm();
+  const importForm = useForm<ImageImportFields>({ defaultValues: imageImportDefaults, shouldFocusError: false });
   const query = usePolling<List<ImageSeries>>(api.images, 10000);
   const { data, loading, error, refetch, updatedAt } = query;
   const imageRefreshRef = useRef(query.refresh);
@@ -110,7 +110,7 @@ export default function ImagesPage() {
     try {
       const result = await run();
       setCatalogVersion(result.catalog_version || "");
-      message.success(
+      toast.success(
         (["created", "updated", "deleted", "deprecated"] as const)
           .map((key) => t(`page.catalog.result.${key}`, { n: result[key] ?? 0 }))
           .join(" · "),
@@ -119,7 +119,7 @@ export default function ImagesPage() {
       versions.refetch();
     } catch (e) {
       if (e instanceof APIError && e.code === "IMAGE_CATALOG_UPLOADED") setReplacingUpload(e.params ?? {});
-      else message.error(e instanceof Error ? e.message : t("page.catalog.updateFailed"));
+      else toast.error(e instanceof Error ? e.message : t("page.catalog.updateFailed"));
     } finally {
       setBusy(false);
     }
@@ -133,7 +133,7 @@ export default function ImagesPage() {
       if (detailRef.current?.id === id) setDetail(next);
     } catch (e) {
       if (!quiet)
-        message.error(e instanceof Error ? e.message : t("action.detailFailed"));
+        toast.error(e instanceof Error ? e.message : t("action.detailFailed"));
     }
   };
   const refreshDetailRef = useRef(refreshDetail);
@@ -184,16 +184,16 @@ export default function ImagesPage() {
       // anything moves, so the node table opens a dialog for each.
       if (force) {
         await api.syncImage(version.id, nodeUUID, undefined, { force: true });
-        message.success(t("action.repullSubmitted"));
+        toast.success(t("action.repullSubmitted"));
       } else {
         if (retry && nodeRow(version, nodeUUID)?.source !== "local") await api.retryImage(version.id, nodeUUID);
         else await api.syncImage(version.id, nodeUUID);
-        message.success(t("action.pullSubmitted"));
+        toast.success(t("action.pullSubmitted"));
       }
     } catch (e) {
       const msg = apiErrorText(tCommon, e) || t("action.pullFailed");
       setSourceError(msg);
-      message.error(msg);
+      toast.error(msg);
     } finally {
       await refreshDetail(version.series_id || detail?.id || 0);
       versions.refetch();
@@ -212,7 +212,7 @@ export default function ImagesPage() {
     try {
       if (target?.state === "failed") await api.retryImage(version.id, nodeUUID, undefined, fetch);
       else await api.syncImage(version.id, nodeUUID, undefined, fetch);
-      message.success(t("action.submitted", { source: t("action.source.peer") }));
+      toast.success(t("action.submitted", { source: t("action.source.peer") }));
     } finally {
       await refreshDetail(version.series_id || detail?.id || 0);
       versions.refetch();
@@ -224,9 +224,9 @@ export default function ImagesPage() {
   const cancelTransfer = async (version: ImageCatalogEntry, nodeUUID: string) => {
     try {
       const row = await api.cancelImage(version.id, nodeUUID);
-      message.success(t("action.cancelled", { state: row.state }));
+      toast.success(t("action.cancelled", { state: row.state }));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.cancelFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.cancelFailed"));
     } finally {
       await refreshDetail(version.series_id || detail?.id || 0);
       versions.refetch();
@@ -238,9 +238,9 @@ export default function ImagesPage() {
   const removeFromNode = async (version: ImageCatalogEntry, nodeUUID: string) => {
     try {
       await api.removeImage(version.id, nodeUUID);
-      message.success(t("action.removed"));
+      toast.success(t("action.removed"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.removeFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.removeFailed"));
     } finally {
       await refreshDetail(version.series_id || detail?.id || 0);
       versions.refetch();
@@ -269,7 +269,7 @@ export default function ImagesPage() {
     } else {
       await api.syncImage(version.id, nodeUUID, "url", fetchOptions);
     }
-    message.success(t("action.submitted", { source: archiveURLHost(url) }));
+    toast.success(t("action.submitted", { source: archiveURLHost(url) }));
     await refreshDetail(version.series_id || detail?.id || 0);
     versions.refetch();
   };
@@ -302,7 +302,7 @@ export default function ImagesPage() {
           registry_sources: [...existing, preview.url],
         });
       }
-      message.success(t("import.url.recorded", { ref: version.image_ref }));
+      toast.success(t("import.url.recorded", { ref: version.image_ref }));
       setImportOpen(false);
       const series = (data?.items ?? []).find((row) => row.id === version.series_id);
       if (series) {
@@ -313,18 +313,12 @@ export default function ImagesPage() {
       setSelectedVersionID(version.id);
       versions.refetch();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("import.url.failed"));
+      toast.error(e instanceof Error ? e.message : t("import.url.failed"));
     }
   };
-  const importCustom = async (source?: NodeArchive | NodeImageSelection) => {
+  const importCustom = async (value: ImageImportFields, source?: NodeArchive | NodeImageSelection) => {
     const selected = source && "node_uuid" in source ? source : undefined;
     const archive = source && "path" in source ? source : undefined;
-    let value;
-    try {
-      value = await importForm.validateFields();
-    } catch {
-      return; // the form shows what is missing
-    }
     setImporting(true);
     try {
       const importSource = sourceTab === "custom" ? "custom" : "community";
@@ -333,7 +327,7 @@ export default function ImagesPage() {
       const imageRef = String(value.image_ref || "").trim();
       const imported = await api.importImages([
         {
-          name: value.series_name,
+          name: value.series_name || undefined,
           engine: value.engine,
           framework: value.framework || "",
           source: importSource,
@@ -350,7 +344,7 @@ export default function ImagesPage() {
           ],
         },
       ], selected);
-      importForm.resetFields();
+      importForm.reset();
       setImportOpen(false);
       refetch();
       versions.refetch();
@@ -376,12 +370,12 @@ export default function ImagesPage() {
           toast.error(t("import.local.startFailed", { ref: imageRef, reason: apiErrorText(tCommon, e) || t("action.pullFailed") }));
         }
       } else {
-        message.success(t("action.imported", {
+        toast.success(t("action.imported", {
           source: t(`action.sourceType.${importSource}`),
         }));
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.importFailed"));
+      importForm.setError("root.server", { message: e instanceof Error ? e.message : t("action.importFailed") });
     } finally {
       setImporting(false);
     }
@@ -391,9 +385,9 @@ export default function ImagesPage() {
       const updated = await api.setImageSeriesEnabled(row.id, enabled);
       if (detail?.id === row.id) setDetail(updated);
       refetch();
-      message.success(t(enabled ? "action.seriesEnabled" : "action.seriesDisabled"));
+      toast.success(t(enabled ? "action.seriesEnabled" : "action.seriesDisabled"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.updateFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.updateFailed"));
     }
   };
   const deleteSeries = async (row: ImageSeries) => {
@@ -402,9 +396,9 @@ export default function ImagesPage() {
       if (detail?.id === row.id) setDetail(null);
       refetch();
       versions.refetch();
-      message.success(t("action.seriesDeleted"));
+      toast.success(t("action.seriesDeleted"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.deleteSeriesFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.deleteSeriesFailed"));
     }
   };
   const toggleVersion = async (row: ImageCatalogEntry, enabled: boolean) => {
@@ -412,9 +406,9 @@ export default function ImagesPage() {
       await api.setImageVersionEnabled(row.id, enabled);
       if (detail?.id) await refreshDetail(detail.id);
       versions.refetch();
-      message.success(t(enabled ? "action.versionEnabled" : "action.versionDisabled"));
+      toast.success(t(enabled ? "action.versionEnabled" : "action.versionDisabled"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.updateFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.updateFailed"));
     }
   };
   const deleteVersion = async (row: ImageCatalogEntry) => {
@@ -424,9 +418,9 @@ export default function ImagesPage() {
       if (detail?.id) await refreshDetail(detail.id);
       refetch();
       versions.refetch();
-      message.success(t("action.versionDeleted"));
+      toast.success(t("action.versionDeleted"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.deleteVersionFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.deleteVersionFailed"));
     }
   };
   const inspectVersion = async (
@@ -438,10 +432,10 @@ export default function ImagesPage() {
     try {
       const result = await api.inspectImage(version.id, nodeUUID);
       setInspection({ versionID: version.id, nodeUUID, result });
-      message.success(t("action.inspectUpdated"));
+      toast.success(t("action.inspectUpdated"));
       await refreshDetail(version.series_id || detail?.id || 0);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t("action.inspectFailed"));
+      toast.error(e instanceof Error ? e.message : t("action.inspectFailed"));
     } finally {
       setInspecting(null);
     }
@@ -468,7 +462,7 @@ export default function ImagesPage() {
     onToggle: (row, enabled) => void toggleVersion(row, enabled),
   }, t);
   return (
-    <div className="resource-page">
+    <div className="resource-page image-typography">
       <ReplaceUploadedCatalogDialog versions={replacingUpload} onCancel={() => setReplacingUpload(null)}
         onConfirm={() => { setReplacingUpload(null); void applyCatalog(() => api.syncImages(true), setSyncingCatalog); }} />
       <ImagesPageOverview

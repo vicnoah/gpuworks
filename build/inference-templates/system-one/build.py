@@ -3,7 +3,8 @@
 
 The System One templates start gpuworks_serve.py with an adapter per model
 family: Intern-Decision (0.8B, 2B, 4B) with systemone_adapter.py, Laya (English,
-multilingual, typed-decisions) with laya_adapter.py. Every file comes from
+multilingual, typed-decisions) with laya_adapter.py, and Qwen-Audio-3.1-Jev
+(Tiny, 35B-A3B) with qwen_audio_jev_adapter.py. Every file comes from
 test/runtime-wrapper-assets, where it is unit-tested. This packs each family's
 files reproducibly (fixed mtime, USTAR, sorted names) into its models' assets
 directories and writes the bundle's SHA-256 back into each model.yaml.
@@ -24,6 +25,11 @@ BUNDLES = {
         "sources": ("gpuworks_serve.py", "laya_adapter.py"),
         "models": ("convaiinnovations/laya", "convaiinnovations/laya-multilingual",
                    "convaiinnovations/laya-typed-decisions"),
+    },
+    "gpuworks-qwen-audio-jev-runtime.tar.gz": {
+        "sources": ("gpuworks_serve.py", "qwen_audio_jev_adapter.py", "qwen_audio_jev_chat.py",
+                    "qwen_audio_jev_request.py"),
+        "models": ("funaudiollm/qwen-audio-3.1-jev-tiny", "funaudiollm/qwen-audio-3.1-jev"),
     },
 }
 

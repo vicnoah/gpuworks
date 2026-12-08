@@ -13,10 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSweepRemovesOnlyNodesTheirClusterNoLongerHas(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func TestSweepRemovesOnlyNodesTheirClusterNoLongerHas(t *testing.T) {
 // A node found gone once and then back is not removed by the next answer
 // that it is gone again: the two must be in a row.
 func TestSweepNeedsTwoAnswersInARow(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestSweepNeedsTwoAnswersInARow(t *testing.T) {
 // it would leave the deployment pointing at a node that no longer exists, and
 // what becomes of that deployment is the operator's to decide (GWKS-558).
 func TestSweepKeepsANodeADeploymentNames(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestSweepKeepsANodeADeploymentNames(t *testing.T) {
 	}
 	enroll("peer", store.NodeStateOnline, now)
 	gone := enroll("gone", store.NodeStateOffline, now.Add(-time.Hour))
-	if _, err := st.CreateDeployment(&store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: gone.ID, State: store.DeployStopped}); err != nil {
+	if _, err := createDeployment(st, &store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: gone.ID, State: store.DeployStopped}); err != nil {
 		t.Fatal(err)
 	}
 	call := func(context.Context, string, string, any) (json.RawMessage, error) {

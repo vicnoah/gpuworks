@@ -42,12 +42,7 @@ type exitOutput struct {
 // vramLimitBytes (0: a whole GPU): under a limit, the engine's own report of
 // running out of memory on a device as large as the limit is the limit.
 func (e *Engine) readExitOutput(ctx context.Context, id string, vramLimitBytes int64) (exitOutput, bool) {
-	rc, err := e.Driver().Logs(ctx, id, false, exitTailLines)
-	if err != nil {
-		return exitOutput{}, false
-	}
-	defer rc.Close()
-	text, err := readEnd(rc, exitTailBytes)
+	text, err := e.containerLogTail(ctx, id)
 	if err != nil {
 		return exitOutput{}, false
 	}
@@ -63,6 +58,16 @@ func (e *Engine) readExitOutput(ctx context.Context, id string, vramLimitBytes i
 		out.waiting = append(out.waiting, commandlog.Redact(line))
 	}
 	return out, true
+}
+
+// containerLogTail reads a bounded tail while the instance's container still exists.
+func (e *Engine) containerLogTail(ctx context.Context, id string) (string, error) {
+	rc, err := e.Driver().Logs(ctx, id, false, exitTailLines)
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	return readEnd(rc, exitTailBytes)
 }
 
 // readEnd reads r to its end and returns the last limit bytes of it, from
@@ -99,14 +104,7 @@ func readEnd(r io.Reader, limit int) (string, error) {
 // attach puts the output's causes and root-cause line on failure.
 func (o exitOutput) attach(failure *proto.RuntimeFailure) {
 	for _, c := range o.causes {
-		cause := proto.FailureCause{Code: c.Code, Evidence: c.Lines(), GLIBC: c.GLIBC}
-		if c.Code == enginelog.CodeDGPUMemoryLimit {
-			cause.NeededBytes, cause.LimitBytes = c.NeededBytes, c.LimitBytes
-			if device := c.Device; device >= 0 {
-				cause.Device = &device
-			}
-		}
-		failure.Causes = append(failure.Causes, cause)
+		failure.Causes = append(failure.Causes, runtimeCause(c))
 	}
 	switch {
 	case o.root != "":
@@ -114,6 +112,17 @@ func (o exitOutput) attach(failure *proto.RuntimeFailure) {
 	case len(o.tail) > 0:
 		failure.Evidence = o.tail
 	}
+}
+
+// runtimeCause maps a classified engine error to the cause carried by the agent report.
+func runtimeCause(c enginelog.Cause) proto.FailureCause {
+	cause := proto.FailureCause{Code: c.Code, Evidence: c.Lines(), GLIBC: c.GLIBC,
+		NeededBytes: c.NeededBytes, LimitBytes: c.LimitBytes, NativeCode: c.NativeCode}
+	if c.Code == enginelog.CodeDGPUMemoryLimit && c.Device >= 0 {
+		device := c.Device
+		cause.Device = &device
+	}
+	return cause
 }
 
 // message is the English fallback for an exit: a missing glibc replaces it

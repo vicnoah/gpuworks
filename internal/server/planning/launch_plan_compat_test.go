@@ -8,10 +8,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPlanLaunchPassesTheEffectiveImageToCompatibilityResolution(t *testing.T) {
-	st, err := store.Open("file:planning_launch_compat?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_launch_compat"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestPlanLaunchPassesTheEffectiveImageToCompatibilityResolution(t *testing.T
 	controller.Source = LaunchSourceFromDeployment(&store.Deployment{ID: 71, Image: image})
 	preview := request
 	preview.Preview = true
-	preview.Source = LaunchSourceFromRequest(image, deploy.ContainerOverrides{})
+	preview.Source = LaunchSourceFromRequest(image, deploy.ContainerOverrides{}, deploy.ResourceLayer{})
 	for name, req := range map[string]LaunchRequest{"controller": controller, "preview": preview} {
 		plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), req)
 		if err != nil {

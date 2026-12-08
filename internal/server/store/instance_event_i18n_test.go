@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceEventCodeMigrationAndHistoricalCompatibility(t *testing.T) {
-	st, err := Open("file:instance_event_i18n?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "instance_event_i18n"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,8 +22,12 @@ func TestInstanceEventCodeMigrationAndHistoricalCompatibility(t *testing.T) {
 		t.Fatalf("instance event code migration missing: version=%d", version)
 	}
 
-	st.AddInstanceEventCode(&Instance{ID: 1, UUID: "uuid-1", DeploymentID: 7}, "state", instanceEventStateChanged, map[string]any{"state": "running"})
-	st.AddInstanceEvent(1, "state", "historical free text", "legacy-data")
+	dep := fixtureDeploymentID(t, st)
+	st.AddInstanceEventCode(&Instance{ID: 1, UUID: "uuid-1", DeploymentID: dep, TenantID: DefaultTenantID}, "state", instanceEventStateChanged, map[string]any{"state": "running"})
+	// A row written before events carried codes: free text, no params.
+	if err := st.DB().Create(&InstanceEvent{InstanceID: 1, DeploymentID: dep, Kind: "state", Message: "historical free text", Data: "legacy-data"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	events, err := st.InstanceEvents(1, 0)
 	if err != nil {
 		t.Fatal(err)

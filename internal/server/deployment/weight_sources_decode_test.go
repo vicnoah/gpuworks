@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // weightSourcesColumnValues are the shapes an inference_specs.weight_sources
@@ -50,7 +51,7 @@ func TestSelectExplicitWeightRejectsAnUndecodableColumn(t *testing.T) {
 // request fails at the declared-source selection, before an explicit provider
 // is considered, with the text the deploy and evaluate handlers return as 400.
 func TestApplyTemplateDefaultsRejectsAnUnusableWeightSourcesColumn(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

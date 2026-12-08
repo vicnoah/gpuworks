@@ -7,5 +7,11 @@ import "gorm.io/gorm"
 // user_identities.source that pages one identity source's links in id order.
 // Both are new, so nothing is backfilled.
 func addSignInTickets(db *gorm.DB) error {
-	return db.AutoMigrate(&SignInTicket{}, &UserIdentity{})
+	if err := db.AutoMigrate(&SignInTicket{}); err != nil {
+		return err
+	}
+	if !db.Migrator().HasTable("user_identities") {
+		return nil
+	}
+	return addIdentitySourceIndex(db)
 }

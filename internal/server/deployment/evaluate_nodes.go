@@ -8,8 +8,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -44,7 +46,13 @@ const (
 //
 // The third result is the nodes the answer was read from, with their cards,
 // in the order of the first.
-func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[string][]string, reqsErr error, automatic bool, loadTargetRequests func(*store.Node) map[int]planning.TargetCardRequest) ([]dto.EligibleNode, *proto.PartitionCapability, []*store.Node) {
+//
+// floor is the driver floor of the draft's image (planning.LoadImageDriverFloor):
+// a node otherwise eligible whose NVIDIA driver is below it is not, with the
+// reason scheduler.ReasonImageDriverTooOld - always for the platform's own
+// image, and for a user's image only while another node meets it (ADR 0019,
+// 2026-12-02 amendment).
+func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[string][]string, reqsErr error, automatic bool, loadTargetRequests func(*store.Node) map[int]planning.TargetCardRequest, floor *deploy.DriverFloor) ([]dto.EligibleNode, *proto.PartitionCapability, []*store.Node) {
 	nodes, err := s.d.Store.ListNodes()
 	if err != nil || len(nodes) == 0 {
 		return nil, nil, nil
@@ -78,6 +86,7 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 	}
 	out := make([]dto.EligibleNode, 0, len(nodes))
 	var poolPartition *proto.PartitionCapability
+	var belowFloor []belowAdvisoryFloor
 	for _, node := range all {
 		name := node.Name
 		if name == "" {
@@ -135,6 +144,15 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 				reason(refusal.Code, refusal.Params)
 			}
 		}
+		if entry.Eligible {
+			if refusal := planning.DriverFloorRefusal(floor, node); refusal != nil {
+				if floor.Hard {
+					reason(refusal.Code, refusal.Params)
+				} else {
+					belowFloor = append(belowFloor, belowAdvisoryFloor{index: len(out), refusal: refusal})
+				}
+			}
+		}
 		if automatic && entry.Eligible && poolPartition == nil {
 			if capability, ok := partitioncap.Preferred(node); ok {
 				poolPartition = &capability
@@ -142,7 +160,31 @@ func (s *Service) evaluateEligibleNodes(selection templateSelection, reqs map[st
 		}
 		out = append(out, entry)
 	}
+	// A user's image keeps the nodes below its floor while no other node is
+	// eligible; otherwise they are left out like the platform's image's.
+	if len(belowFloor) > 0 && eligibleCount(out) > len(belowFloor) {
+		for _, below := range belowFloor {
+			out[below.index].Eligible = false
+			out[below.index].Reasons = append(out[below.index].Reasons, dto.ScheduleReason{Code: below.refusal.Code, Params: below.refusal.Params})
+		}
+	}
 	return out, poolPartition, all
+}
+
+// belowAdvisoryFloor is an eligible node below a user image's driver floor.
+type belowAdvisoryFloor struct {
+	index   int
+	refusal *scheduler.Reason
+}
+
+func eligibleCount(nodes []dto.EligibleNode) int {
+	n := 0
+	for _, node := range nodes {
+		if node.Eligible {
+			n++
+		}
+	}
+	return n
 }
 
 // nodeMatchesChipPredicate answers whether any reported GPU satisfies the

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestPickPortSkipsReportedHostTCPListeners(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestPickPortSkipsReportedHostTCPListeners(t *testing.T) {
 }
 
 func TestPickPortReportsExhaustedRange(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestPickPortReportsExhaustedRange(t *testing.T) {
 }
 
 func TestReconcileDeploymentReportsExhaustedEnginePorts(t *testing.T) {
-	st, err := store.Open("file:controller_engine_ports_exhausted?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_engine_ports_exhausted"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestVendorAndArchIDOfGPUPreferPersistedFields(t *testing.T) {
 }
 
 func TestDeploymentRetryRemovesPriorContainersAndKeepsTerminalFailure(t *testing.T) {
-	st, err := store.Open("file:controller_retry_cleanup?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_retry_cleanup"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestDeploymentRetryRemovesPriorContainersAndKeepsTerminalFailure(t *testing
 	}
 	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestVendorAndArchIDOfGPUFallback(t *testing.T) {
 }
 
 func TestReconcileDeploymentPersistsAndPushesManualGPUPlacement(t *testing.T) {
-	st, err := store.Open("file:controller_manual_gpu_placement?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_manual_gpu_placement"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +373,7 @@ func TestScheduleInstanceTreatsUnusableTPAsUnpinned(t *testing.T) {
 		{"negative tp", `{"tp":-1,"gpus":[0]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:controller_"+strings.ReplaceAll(tc.name, " ", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "controller_"+strings.ReplaceAll(tc.name, " ", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -449,7 +450,7 @@ func engineTensorParallel(t *testing.T, spec proto.InstanceDesiredState) int {
 }
 
 func TestReconcileDeploymentRejectsPinnedGPUAfterHardwareDrift(t *testing.T) {
-	st, err := store.Open("file:controller_template_gpu_drift?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_template_gpu_drift"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +503,7 @@ func TestReconcileDeploymentRejectsPinnedGPUAfterHardwareDrift(t *testing.T) {
 }
 
 func TestReconcileDeploymentEnforcesUnsupportedRuleWithoutGPUPredicate(t *testing.T) {
-	st, err := store.Open("file:controller_template_unsupported_without_predicate?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_template_unsupported_without_predicate"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +556,7 @@ func TestReconcileDeploymentEnforcesUnsupportedRuleWithoutGPUPredicate(t *testin
 }
 
 func TestReconcileDeploymentUsesCurrentModelOperationsOverTemplateContract(t *testing.T) {
-	st, err := store.Open("file:controller_current_operations?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_current_operations"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +614,7 @@ func TestReconcileDeploymentUsesCurrentModelOperationsOverTemplateContract(t *te
 }
 
 func TestReconcileDeploymentEmptyModelOperationsFallBackToTemplate(t *testing.T) {
-	st, err := store.Open("file:controller_cleared_operations?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_cleared_operations"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +663,7 @@ func TestReconcileDeploymentEmptyModelOperationsFallBackToTemplate(t *testing.T)
 }
 
 func TestPickPortUsesTheNodesOwnRange(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

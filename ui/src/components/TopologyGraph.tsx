@@ -3,11 +3,13 @@ import { Badge } from "./ui/badge";
 import type { GPU, Topology, TopoHighlight } from "../api";
 import { colors } from "../theme/tokens";
 import { useTranslation } from "react-i18next";
+import { spreadBadge } from "./TopologyMatrix";
 import type { TFunction } from "i18next";
 
 const CARD_W = 120;
 const CARD_H = 66;
-const CARD_GAP_X = 14;
+// Wide enough for a link label (NV12, PIX) to sit between two cards.
+const CARD_GAP_X = 32;
 const CARD_GAP_Y = 12;
 const BAND_PAD_X = 18;
 const BAND_PAD_TOP = 18;
@@ -174,6 +176,7 @@ export default function TopologyGraph({
   }
 
   const groups = buildGroups(topology);
+  const spread = spreadBadge(topology, t);
   const { matrix, isFast } = classifyLinks(topology);
   const gpuMap = new Map<number, GPU>();
   for (const gpu of gpus ?? []) gpuMap.set(gpu.index, gpu);
@@ -240,9 +243,12 @@ export default function TopologyGraph({
       const hl = isHlLink(i, j);
       const p1 = positions[i];
       const p2 = positions[j];
-      const stroke = hl ? colors.chartPrimary : fast ? colors.success : colors.border;
-      const width = hl ? (fast ? 4.5 : 3.25) : fast ? 3.25 : 1.5;
-      const dash = fast ? undefined : "4 4";
+      // A link through a PCIe switch (the server's tier) is drawn solid and
+      // named: such pairs reach each other without the CPU.
+      const viaSwitch = !fast && link.tier === "switch";
+      const stroke = hl ? colors.chartPrimary : fast ? colors.success : viaSwitch ? colors.chartTeal : colors.border;
+      const width = hl ? (fast ? 4.5 : 3.25) : fast ? 3.25 : viaSwitch ? 2 : 1.5;
+      const dash = fast || viaSwitch ? undefined : "4 4";
       edges.push(
         <path
           key={`e-${i}-${j}`}
@@ -256,7 +262,7 @@ export default function TopologyGraph({
         />,
       );
 
-      if (fast) {
+      if (fast || viaSwitch) {
         const { x, y } = edgeLabelPos(p1, p2);
         labels.push(
           <text
@@ -266,10 +272,10 @@ export default function TopologyGraph({
             textAnchor="middle"
             fontSize={10}
             fontWeight={600}
-            fill={hl ? colors.chartPrimary : colors.successText}
+            fill={hl ? colors.chartPrimary : fast ? colors.successText : colors.chartTeal}
             style={{ paintOrder: "stroke", stroke: colors.white, strokeWidth: 3 }}
           >
-            {fastLabel(link)}
+            {fast ? fastLabel(link) : link.raw}
           </text>,
         );
       }
@@ -291,6 +297,7 @@ export default function TopologyGraph({
           <Badge color="blue">GPU {topology.gpus.length}</Badge>
           <Badge color="indigo">NUMA {groups.length}</Badge>
           <Badge color="green">{t("topology.fastLinkCount", { count: countFastLinks(topology) })}</Badge>
+          {spread && <Badge status={spread.cross ? "warning" : "success"}>{spread.text}</Badge>}
         </div>
         {highlight && (highlight.gpus.length || highlight.links.length || highlight.numa.length) ? (
           <Badge status="info">{t("topology.scheduleHighlight")}</Badge>
@@ -299,7 +306,7 @@ export default function TopologyGraph({
         )}
       </div>
 
-      <svg viewBox={`0 0 ${vbW} ${vbH}`} width="100%" style={{ minWidth: vbW, display: "block", fontFamily: "inherit" }}>
+      <svg viewBox={`0 0 ${vbW} ${vbH}`} width="100%" style={{ minWidth: Math.round(vbW * 0.85), maxWidth: Math.round(vbW * 1.35), display: "block", fontFamily: "inherit" }}>
         <defs>
           <filter id="gpu-glow" x="-40%" y="-40%" width="180%" height="180%">
             <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor={colors.chartPrimary} floodOpacity="0.22" />
@@ -440,6 +447,7 @@ function Legend() {
   return (
     <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
       {item(colors.success, 3.25, t("topology.legend.fast"))}
+      {item(colors.chartTeal, 2, t("topology.legend.switch"))}
       {item(colors.border, 1.5, t("topology.legend.other"))}
       {item(colors.chartPrimary, 3.25, t("topology.legend.selected"))}
       <span className="text-fg-muted text-label">

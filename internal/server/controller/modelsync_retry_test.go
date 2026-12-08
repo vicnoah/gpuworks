@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -166,4 +167,45 @@ func TestPeerRelayBusyRestorationPreservesFirstAutomaticGroupRate(t *testing.T) 
 	}
 	_, _ = nextController.Transfers().Cancel(context.Background(), model.ID, dst.UUID)
 	waitForModelSyncIdle(t, nextController, store.ModelFileKey(file.ID))
+}
+
+// GWKS-779: a copy restarted after the relay was busy is asked for at the
+// relative path too, though the target's report left the row holding its
+// absolute one, which the receiver refuses.
+func TestARelayBusyRestartAsksForTheRelativePath(t *testing.T) {
+	st, model, src, dst, file := setupModelSyncController(t)
+	ref := store.FileRef{ModelID: file.ModelID, StorageID: file.StorageID, NodeID: file.NodeID}
+	if err := st.BeginModelSync(ref, src.ID, "before-busy", file.SizeBytes); err != nil {
+		t.Fatal(err)
+	}
+	key := store.ModelFileKey(file.ID)
+	rel := relModelPath(model)
+	if err := st.UpdateModelFileStatus(dst.ID, proto.ModelFileStatus{Key: key, State: proto.MFSyncing, TransferID: "before-busy", Path: "/var/lib/gpuworks/models/" + rel, Acquisition: proto.ModelAcquirePeer}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := st.MarkModelSyncWaiting(ref, "before-busy", "busy", messages.ErrorPeerRelayBusy); err != nil || !changed {
+		t.Fatalf("wait=%v %v", changed, err)
+	}
+	file, _ = st.ModelFileByID(file.ID)
+	if !filepath.IsAbs(file.Path) || file.TransferErrorCode != messages.ErrorPeerRelayBusy {
+		t.Fatalf("row before the restart = %+v, want the absolute path waiting on the relay", file)
+	}
+	h := &modelSyncHub{online: map[string]bool{"src": true, "dst": true}, called: make(chan struct{}), release: make(chan struct{})}
+	c := New(st, h, nil)
+	if !c.trySyncModelFromPeer(context.Background(), dst, model, file) {
+		t.Fatal("busy restart not handled")
+	}
+	select {
+	case <-h.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no restarted attempt")
+	}
+	h.mu.Lock()
+	req := h.requests[0]
+	h.mu.Unlock()
+	if req.TransferID == "before-busy" || req.TargetPath != rel {
+		t.Fatalf("restarted attempt = %+v, want a new id at %q", req, rel)
+	}
+	_, _ = c.Transfers().Cancel(context.Background(), model.ID, dst.UUID)
+	waitForModelSyncIdle(t, c, key)
 }

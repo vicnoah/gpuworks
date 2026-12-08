@@ -7,10 +7,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestManualSelectionMigrationPreservesExistingPolicy(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:manual-only-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "manual-only-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestManualSelectionMigrationPreservesExistingPolicy(t *testing.T) {
 func TestImageAutoSelectionUpgradesRecorded249(t *testing.T) {
 	for _, column := range []string{"manual_only BOOLEAN", "auto_select TEXT"} {
 		t.Run(column, func(t *testing.T) {
-			db, err := gorm.Open(sqlite.Open("file:selection-"+strings.Fields(column)[0]+"?mode=memory&cache=shared"), &gorm.Config{})
+			db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "selection-"+strings.Fields(column)[0])), &gorm.Config{})
 			if err != nil {
 				t.Fatal(err)
 			}

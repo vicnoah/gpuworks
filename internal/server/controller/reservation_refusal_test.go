@@ -36,7 +36,7 @@ func (h *refusingInferenceNodeHandler) BeforeCreate(context.Context, provider.In
 func TestARefusedExternalReservationIsRecordedAndBackedOff(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "reservation_refused", 1, 2)
 	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, map[string][]string{"gpuworks.ai/node": {nodes[0].UUID}})
-	handler := &refusingInferenceNodeHandler{err: errors.New("Cloud GPU gpu-1 no longer matches its resource leases")}
+	handler := &refusingInferenceNodeHandler{err: provider.ReservationRefused(errors.New("Cloud GPU gpu-1 no longer matches its resource leases"))}
 	c := New(st, hub, nil)
 	c.SetInferenceNodeLifecycleHandler(handler)
 	now := time.Now()
@@ -101,4 +101,29 @@ type cancellingInferenceNodeHandler struct {
 func (h *cancellingInferenceNodeHandler) BeforeCreate(ctx context.Context, _ provider.InferenceNodeCreateRequest) error {
 	h.cancel()
 	return ctx.Err()
+}
+
+// A reservation that fails on this side - the local database, a ledger
+// conflict, a request the server could not build - is not the platform
+// refusing the cards: the pass fails with the error, which the log has, and
+// the deployment is reconciled again on its next trigger; the timeline does
+// not blame the platform. Only a
+// provider.ReservationRefusedError is a refusal (GWKS-587). Nothing is
+// written and the compensations of earlier ranks run as on a refusal.
+func TestALocalReservationFailureFailsThePassInsteadOfBlamingThePlatform(t *testing.T) {
+	st, hub, nodes, model := poolFixture(t, "reservation_local_failure", 1, 2)
+	dep := poolDeployment(t, st, model, nodes[0].ID, 1, store.PlacementSpread, map[string][]string{"gpuworks.ai/node": {nodes[0].UUID}})
+	local := errors.New("database is locked")
+	handler := &refusingInferenceNodeHandler{err: local}
+	c := New(st, hub, nil)
+	c.SetInferenceNodeLifecycleHandler(handler)
+	if err := c.reconcileDeployment(context.Background(), dep.ID); !errors.Is(err, local) {
+		t.Fatalf("err = %v, want the local failure", err)
+	}
+	if insts, _ := st.InstancesForDeployment(dep.ID); len(insts) != 0 {
+		t.Fatalf("instances written for a failed reservation: %+v", insts)
+	}
+	if events := eventCodes(t, st, dep.ID, store.EventDeploymentUnschedulable); len(events) != 0 {
+		t.Fatalf("a local failure was recorded as the platform's: %v", events)
+	}
 }

@@ -13,8 +13,8 @@ await i18n.init({
   lng: "en",
   fallbackLng: "en",
   resources: {
-    en: { deploy: locale("en"), deployments: locale("en", "deployments"), common: locale("en", "common") },
-    zh: { deploy: locale("zh"), deployments: locale("zh", "deployments"), common: locale("zh", "common") },
+    en: { deploy: locale("en"), deployments: locale("en", "deployments"), common: locale("en", "common"), acceleratorFeature: locale("en", "acceleratorFeature") },
+    zh: { deploy: locale("zh"), deployments: locale("zh", "deployments"), common: locale("zh", "common"), acceleratorFeature: locale("zh", "acceleratorFeature") },
   },
   defaultNS: "deploy",
   interpolation: { escapeValue: false },
@@ -40,6 +40,18 @@ test("structured scheduler messages translate with interpolation params", () => 
 test("historical scheduler strings remain unchanged", () => {
   const t = (() => "unexpected") as never;
   assert.equal(scheduleText(t, "历史调度说明"), "历史调度说明");
+});
+
+test("dGPU startup refusals distinguish the quota from the startup budget", () => {
+  for (const language of ["en", "zh"]) {
+    const text = scheduleText(i18n.getFixedT(language, "deploy"), {
+      code: "dgpu_startup_budget_exceeded",
+      params: { required_gib: "8.8", budget_gib: "7.2", quota_gib: "8.0" },
+    });
+    for (const value of ["8.8", "7.2", "8.0"]) {
+      assert.ok(text.includes(`${value} GiB`), text);
+    }
+  }
 });
 
 test("persisted dGPU startup refusals still translate in Chinese", () => {
@@ -287,7 +299,7 @@ for (const { name, reason, zh, en } of heldCases) {
 test("hardware refusals share feature translations across API and placement", () => {
  for (const lng of ["en", "zh"]) {
   for (const feature of ["pipeline_parallelism", "data_parallelism", "partition", "future_feature"]) {
-   const name = i18n.getFixedT(lng, "common")(`acceleratorFeature.names.${feature}`, { defaultValue: feature });
+   const name = i18n.getFixedT(lng, "acceleratorFeature")(`names.${feature}`, { defaultValue: feature });
    const params = { vendor: "AMD", feature };
    const placement = scheduleText(i18n.getFixedT(lng, "deploy"), { code: "accelerator_feature_unsupported", params });
    const api = apiErrorText(i18n.getFixedT(lng, "common"), new APIError("ACCELERATOR_FEATURE_UNSUPPORTED", params, "fallback", 400));
@@ -353,4 +365,17 @@ test("a runtime refusal states the host only when the vendor restricts it", () =
     apiErrorText(common, new APIError("ACCELERATOR_RUNTIME_UNSUPPORTED", { ...node, vendor: "Apple", runtime: "docker", required_os: "", required_arch: "", required_runtime: "host" }, "refused", 409)),
     "Apple 需要 host；节点当前为 linux/amd64 和 docker。",
   );
+});
+
+test("a node whose runtime cannot enforce container limits says so instead of asking for an agent upgrade, in both languages", () => {
+  const cgroup = { code: "agent_capability_missing", params: { capability: "launch.resource_limits", node: "gpu-a", unavailable_code: "RESOURCE_LIMITS_CGROUP_UNAVAILABLE", runtime: "nerdctl" } };
+  const en = scheduleText(i18n.getFixedT("en", "deploy"), cgroup);
+  assert.match(en, /^The node's nerdctl runtime cannot apply CPU or memory limits/);
+  assert.doesNotMatch(en, /Upgrade/);
+  assert.match(scheduleText(i18n.getFixedT("zh", "deploy"), cgroup), /^节点的 nerdctl 运行时无法设置 CPU 或内存上限/);
+  const runveil = { code: "agent_capability_missing", params: { ...cgroup.params, unavailable_code: "RESOURCE_LIMITS_RUNTIME_UNSUPPORTED", runtime: "runveil" } };
+  assert.match(scheduleText(i18n.getFixedT("en", "deploy"), runveil), /^The node's runveil runtime cannot limit a container's CPU or memory/);
+  // An agent that names no reason predates the capability: upgrade it.
+  const { unavailable_code: _code, runtime: _runtime, ...old } = cgroup.params;
+  assert.match(scheduleText(i18n.getFixedT("en", "deploy"), { code: "agent_capability_missing", params: old }), /older than this launch needs: it does not provide launch\.resource_limits/);
 });

@@ -4,6 +4,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import AppSidebar from "./app/AppSidebar";
 import ConsoleBanners from "./app/ConsoleBanners";
+import ChangeStreamNotice from "./app/ChangeStreamNotice";
 import ConsoleManifestWait from "./app/ConsoleManifestWait";
 import { lazyPage } from "./app/lazyPage";
 import { ConsoleIcon } from "./ui-kit/consoleIcons";
@@ -127,6 +128,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
       <div className="app-body">
         <AppSidebar />
         <main className="app-content"><div className="app-page">
+          <ChangeStreamNotice />
           <ConsoleBanners />
           <ConsoleManifestWait>
           <Suspense fallback={<PageLoading />}>

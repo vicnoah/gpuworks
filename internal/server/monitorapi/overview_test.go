@@ -544,7 +544,11 @@ func TestServiceOverviewOrdersServicesByHealth(t *testing.T) {
 		{ID: 4, Name: "d-failed", HealthCheck: true, HealthCheckThresholdSec: 60},
 		{ID: 5, Name: "e-failed", HealthCheck: true, HealthCheckThresholdSec: 60},
 		{ID: 6, Name: "f-asleep", HealthCheck: true, HealthCheckThresholdSec: 60},
-	}}
+	},
+		// The healthy one has a replica running: an ok with none ready
+		// reads no_replica (TestHealthOkNeedsAReadyReplica).
+		Instances: []monitor.InstanceRef{{UUID: "i1", DeploymentID: 1, State: proto.InstRunning}},
+	}
 	found := map[uint]healthcheck.Health{
 		1: {Status: healthcheck.StatusOK, Recent: []healthcheck.Probe{{AtMS: 1, Status: healthcheck.StatusOK, LatencyMS: 80, InstanceUUID: "i1"}}},
 		3: {Status: healthcheck.StatusTimeout, Recent: []healthcheck.Probe{{AtMS: 1, Status: healthcheck.StatusTimeout, LatencyMS: 30000}}},

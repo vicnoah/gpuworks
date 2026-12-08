@@ -86,6 +86,28 @@ export interface StorageNodeStatus {
   cache?: StorageNodeCache;
   /** A local storage's directory sits on a shared filesystem on this node, as its mountinfo names it (type "network" when it did not say). */
   shared_fs?: { type: string; source?: string };
+  /** The server's checks of the storage on this node; mount_options says whether the node's mount has the storage's options now. */
+  checks: StorageNodeCheck[];
+  /** Whether an admin can remount the storage on this node now, as the server decides; only a storage's detail carries it. */
+  can_remount?: boolean;
+  /** Why the storage cannot be remounted on this node now. */
+  remount_blocked?: ProductMessage;
+}
+
+/** How a remount went on one node: remounted with mount_options, or the server's or the agent's refusal. */
+export interface StorageRemountResult {
+  node_uuid: string;
+  remounted: boolean;
+  mount_options?: string;
+  error?: ProductMessage;
+}
+
+/** One check of a storage on a node, as the server derived it: a code and its params for warn, fail or skip. */
+export interface StorageNodeCheck {
+  id: string;
+  /** pass | warn | fail | skip | na */
+  status: string;
+  message?: ProductMessage;
 }
 
 export interface StorageNodes {
@@ -204,7 +226,23 @@ export interface StorageScanResult {
   complete: boolean;
 }
 
+/** One finding of a node directory's registration check (dto.ModelDirFinding):
+ * status fail refused the registration, warn is what a forced one went past. */
+export interface ModelDirFinding {
+  check: string;
+  status: "fail" | "warn";
+  path?: string;
+  detail?: string;
+}
+
+/** A deletion's answer: files_kept is set when the record went but the
+ * directory stayed, as it is no longer one model GPUWorks can confirm. */
+export interface ModelFilesDeleted {
+  files_kept?: boolean;
+}
+
 export interface StorageImportItem {
+  force?: boolean;
   rel_path: string;
   model_id?: number;
   source?: string;
@@ -216,6 +254,8 @@ export interface StorageImportItem {
 }
 
 export interface StorageImported {
+  /** What a forced import went past. */
+  registration_findings?: ModelDirFinding[];
   rel_path: string;
   model_id?: number;
   created?: boolean;

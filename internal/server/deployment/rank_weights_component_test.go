@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // rankScopedComponentTemplate is the GB10 TensorFold shape: a primary pack the
@@ -21,7 +22,7 @@ import (
 // rank-scoped too.
 func rankScopedComponentTemplate(t *testing.T, name, primarySubfolder string) (*store.Store, *Service, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

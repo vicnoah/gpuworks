@@ -261,7 +261,10 @@ func validatePD(p *PDPlacement, engine string, running bool) (pdmode.Mode, error
 		return mode, err
 	}
 	if !mode.ValidFallback(p.Fallback) {
-		return mode, pdError(messages.ErrorPDFallbackInvalid, fmt.Sprintf("unknown PD fallback %q", p.Fallback), map[string]any{"value": p.Fallback})
+		allowed := strings.Join(mode.Fallbacks(), ", ")
+		return mode, pdError(messages.ErrorPDFallbackInvalid,
+			fmt.Sprintf("PD mode %s does not support fallback %q; allowed values: %s", mode.Name, p.Fallback, allowed),
+			map[string]any{"mode": mode.Name, "value": p.Fallback, "allowed": allowed})
 	}
 	if !mode.ValidKVLoadFailure(p.KVLoadFailure) {
 		return mode, pdError(messages.ErrorPDKVLoadFailureInvalid, fmt.Sprintf("unknown KV load failure policy %q", p.KVLoadFailure), map[string]any{"value": p.KVLoadFailure})

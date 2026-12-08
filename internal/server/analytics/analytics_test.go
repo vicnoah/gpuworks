@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type fixture struct {
@@ -29,7 +29,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{st: st, stats: stats, loc: loc, now: time.Date(2026, 10, 22, 22, 0, 0, 0, loc)}
 	f.svc = &Service{Store: st, Stats: stats, Retention: func() store.DataRetention { return retention },
 		LiveSinceMS: time.Date(2026, 10, 21, 0, 0, 0, 0, loc).UnixMilli(), Now: func() time.Time { return f.now }}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "glm", ServedName: "nvidia/GLM", State: store.DeployActive})
+	dep, err := createDeployment(st, &store.Deployment{Name: "glm", ServedName: "nvidia/GLM", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestQualityGPUAndCardTime(t *testing.T) {
 func TestUsageByDeploymentMatchesTheUsageGroups(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	other, err := f.st.CreateDeployment(&store.Deployment{Name: "qwen", ServedName: "Qwen/Qwen3", State: store.DeployActive})
+	other, err := createDeployment(f.st, &store.Deployment{Name: "qwen", ServedName: "Qwen/Qwen3", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

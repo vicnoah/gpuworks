@@ -19,9 +19,9 @@ import (
 // soak). When this member leads again its controller starts at once and the
 // scheduling generation advances exactly once for the new term.
 func TestControllerLeadershipLossToAnotherMemberReturnsOnRealVoters(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	leader := -1
 	for i, db := range f.databases {
 		l, err := db.Leader(ctx)

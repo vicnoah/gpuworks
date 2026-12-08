@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // pullRig serves the real router over a store with one admin and one member
@@ -32,7 +33,7 @@ type pullRig struct {
 
 func newPullRig(t *testing.T) *pullRig {
 	t.Helper()
-	st, err := store.Open("file:pull_rig_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "pull_rig_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

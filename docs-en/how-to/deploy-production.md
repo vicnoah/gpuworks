@@ -111,6 +111,47 @@ reverse proxy, load balancer, or client SDK. Each token in a streaming request r
 **non-streaming** requests send no bytes until generation ends. For generations of tens of thousands of tokens, set the timeout longer than the longest generation time.
 Using `stream: true` for all long generations is preferable.
 
+### Layer-4 Entry (HAProxy TCP Mode)
+
+When the entry passes TCP through (HAProxy `mode tcp`, a cloud network load balancer, an F5 layer-4 virtual server), TLS terminates on the server, and the entry does not touch HTTP and cannot add `X-Forwarded-For`. Have the entry send a PROXY protocol header ahead of each connection instead; the server records the client as the header's source: the login throttle counts each client separately, `client_addr` in the access log is the client and `peer_addr` the entry, and a node's source address is the node's own.
+
+1. List in `server.yaml` the source addresses the entry connects to the server from (not the VIP, not the clients' networks), then restart the server:
+
+   ```yaml
+   proxy_protocol_from: [192.0.2.21, 192.0.2.22]
+   ```
+
+2. Add `send-proxy-v2` to HAProxy's server lines, with the header on health checks too (`check-send-proxy`), then reload:
+
+   ```text
+   backend gpuworks
+       mode tcp
+       option httpchk GET /healthz
+       server s1 192.0.2.10:8800 check send-proxy-v2 check-send-proxy
+   ```
+
+   When the server has `tls_cert_file` set, the check must speak TLS as well: also add `check-ssl verify none` to the server line (or verify the certificate with `ca-file`):
+
+   ```text
+       server s1 192.0.2.10:8800 check check-ssl verify none send-proxy-v2 check-send-proxy
+   ```
+
+Switch both ends on together. When the server lists the entry but the entry sends no header, the server closes the connection; when the entry sends a header the server does not list, the server closes the connection as well and logs a warning that says which end to change. As long as the health check sends bytes (`option httpchk` with `check-send-proxy`), it fails in either case and the backend is taken out, instead of being served under the wrong client address. HAProxy's default layer-4 check only connects and disconnects without sending a byte, so the server cannot tell whether it carries a header: the backend shows UP while all real traffic is closed. Always use a check that sends a request, as above. With several servers, switch one at a time: change one server's configuration and restart it while changing HAProxy's matching server line and reloading; the others keep serving, and the nodes on the switched server reconnect once.
+
+- `proxy_protocol_from` cannot list loopback, the unspecified address or the all-addresses range. This host's own commands (the health probes of install/upgrade, the confirmation of a console upgrade, the `gpuworks expose` connector) reach the server over loopback, and neither need nor may send a header.
+- When the entry runs on the same host as the server, it connects from this host's address, which must then be listed; after that, calls from this host to the server through that address are closed (for example a node whose server address is this host's NIC address, or `expose up --origin` pointing at the host's NIC address). Have them use loopback or go through the entry.
+- `proxy_protocol_from` and `trusted_proxies` are independent, and no `X-Forwarded-*` header is believed on a connection a layer-4 entry relayed, even when the address in its header is in `trusted_proxies`. With Nginx in front of HAProxy, the server sees Nginx as the client; to see the browser, the layer in front must send a PROXY header too (received with `accept-proxy` on HAProxy's `bind`), or forward to the server directly. When TLS terminates at an Nginx in front of the layer-4 entry, the server does not believe Nginx's `X-Forwarded-Proto` and computes the origin as `http://…`, which does not match the browser's `Origin: https://…`, so console write requests (sign-in, changes) fail the origin check (`MANAGEMENT_ORIGIN_REJECTED`); in that topology have Nginx forward to the server directly, or leave TLS to terminate on the server.
+- In a control-plane cluster the client is resolved on the member that accepted the connection and carried along when the request is handed to the leader; it does not matter which member the request lands on ([ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md)).
+
+### The Entry Must Pass the Client Address
+
+The login throttle counts per client address (and separately per account name): after 5 failed logins from one address in all (the count clears only 30 minutes after the last attempt that was not refused), logins from that address get 429 `LOGIN_THROTTLED`, and the backoff doubles with each further failure up to 15 minutes; logins in flight plus uncleared failures reaching 5 also get 429, and past that only one login at a time is let through. A successful login does not clear the address's count, so that a known account cannot cover guesses at other accounts. So when the server is behind an entry that opens its own connection to the server (or source-NATs), so that the server sees the entry's address (a reverse proxy, a load balancer, a VIP that forwards connections; a single server or a control-plane cluster alike), the entry must hand the real client address to the server, in one of two ways:
+
+- A layer-7 entry (Nginx, a layer-7 load balancer) carries the client in `X-Forwarded-For` (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` in the Nginx configuration above), and the source address the entry connects to the server from is listed in `trusted_proxies` (`--trusted-proxies`).
+- A layer-4 entry sends the PROXY protocol header, and the entry's source address is listed in `proxy_protocol_from` (`--proxy-protocol-from`); see the previous section.
+
+With neither, the server takes the entry for the client: everyone behind that entry shares one throttle count: failures from anyone add up and do not clear while someone logs in within 30 minutes, and after 5 in all everyone's logins are refused, for 1 second at first and doubling with each failure up to 15 minutes, and every `client_addr` in the access log is the entry. This is a deployment requirement, not an optional improvement. A VIP that only moves an address and does not forward connections, such as keepalived, and a load balancer that keeps the client's source address (for example LVS in direct-routing mode) do not change the source address and need no configuration; the `gpuworks expose` connector runs on the server's host and is covered by same-host trust, so it needs none either. In a control-plane cluster the member that accepts a connection resolves the client and carries it to the leader, so every member's `server.yaml` needs the same `trusted_proxies` or `proxy_protocol_from` ([ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md) decisions 7 and 11).
+
 ## Gateway Capacity and Host Tuning
 
 All `/v1` data-plane traffic passes through the server process: authentication, replica selection, and forwarding request bodies and streaming responses through agent tunnels.
@@ -178,8 +219,8 @@ Environment="TMPDIR=/srv/gpuworks-tmp"
 2. Repeat the read commands above to obtain the new process PID, and check `sysctl` and `/proc/$pid/limits` to confirm that the limits have taken effect. If you changed the temporary directory, confirm that it is writable.
 3. Retest the original load and observe listen queue overflows, memory, and disk usage to confirm that the corresponding issues have improved.
 
-API keys: the gateway caches validated keys in memory for 5 minutes. Revoking a key through the management API invalidates it immediately; only changes
-made directly to the database, bypassing the server, need to wait for cache expiry. Use a separate key for each caller to simplify revocation and troubleshooting with `last_used`
+API keys: the gateway caches validated keys in memory for 5 minutes and reads each key's record, owner and scope again every 5 seconds meanwhile. Revoking a key through the management API invalidates it immediately on the server that handles the request,
+and within 5 seconds on other server processes (the other members of a control-plane cluster) and for changes made directly to the database. Use a separate key for each caller to simplify revocation and troubleshooting with `last_used`
 (at minute granularity).
 
 `/v1` requires an API key by default, and production should keep that default. Keyless access is an exception an administrator turns on explicitly:
@@ -228,10 +269,12 @@ If verification fails, first check the server and reverse proxy logs. Check trus
 <!-- translation-source-sha256: 49d448e1b11f585bd14259753dfa3117298c110a5b483fe2d51f6cb9b1141645 ### Native HTTPS -->
 <!-- translation-source-sha256: 52c3d90bcf19135dd81c9ab7bd2f85a8c2476ea4abd47d7abdf8b6ad495f22bc ### Reverse Proxy Configuration Essentials (Console) -->
 <!-- translation-source-sha256: 014cc43e38831fc511bbc43b79ca1f735a916664bd9f0332a4c1f5bcadd9d849 ### Reverse Proxy Configuration Essentials (/v1 Gateway) -->
+<!-- translation-source-sha256: 9158a1925942c1f405d56136a523969834a06a0546213ae7011af2aea959eff3 ### Layer-4 Entry (HAProxy TCP Mode) -->
+<!-- translation-source-sha256: 786e541014d599980435ffa945e3e64b813dbccd18a30cb5a893b266b2f24471 ### The Entry Must Pass the Client Address -->
 <!-- translation-source-sha256: 0a60dc338ef02b0fafac6d0e24ec2489ee2c6c8f95d465c76469798668e9284a ## Gateway Capacity and Host Tuning -->
 <!-- translation-source-sha256: 4d69d1d973719f6d91cb02314f3d91590793c01de843ca82b35fdd1feb0497b8 ### Read the Current Configuration -->
 <!-- translation-source-sha256: 434ca176ac1bd3ffdbf0ef18ec39e36857610ce725594c333537996a529711b2 ### Select Changes Based on Load -->
-<!-- translation-source-sha256: f0166ad7d9650f244a7abe21b74d3c2ccb839530c3f7abec87caf8411dcc68e7 ### Apply Changes and Retest -->
+<!-- translation-source-sha256: 0c5e50fc5543c7b6ba7499ae2c123d50d668241308bab1f1c66cd6b5e1628e36 ### Apply Changes and Retest -->
 <!-- translation-source-sha256: 408608807f3943735d745698f7891db5eb2de06cba6b88349cef76bfd1dccb83 ## Credentials and Backups -->
 <!-- translation-source-sha256: bf25e6ef25bb8383db7f6e9c1718903ff2da37a5e181cbee3758371cdb6f05de ## Operation and Upgrades -->
 <!-- translation-source-sha256: 11e71812cfb7e4cda4dfffa9d2b6ba55ea172b68153d80db49d53ae76f82ce4c ## Verify the Entry Points -->

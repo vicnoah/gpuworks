@@ -32,11 +32,11 @@ type RuntimeImageList struct {
 }
 
 type RuntimeImageSelection struct {
-	Runtime         string `json:"runtime"`
-	TargetNamespace string `json:"target_namespace"`
-	Namespace       string `json:"namespace"`
-	Ref             string `json:"ref"`
-	Identity        string `json:"identity"`
+	Runtime         string `json:"runtime" yaml:"runtime"`
+	TargetNamespace string `json:"target_namespace" yaml:"target_namespace"`
+	Namespace       string `json:"namespace" yaml:"namespace"`
+	Ref             string `json:"ref" yaml:"ref"`
+	Identity        string `json:"identity" yaml:"identity"`
 }
 
 type RuntimeImageCopyRequest struct {

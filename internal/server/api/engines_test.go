@@ -33,7 +33,7 @@ func TestRouterHandsEveryV1PathToTheDataPlane(t *testing.T) {
 }
 
 func TestEnginesEndpointReturnsProfiles(t *testing.T) {
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	signer, err := auth.NewTokenSigner("engines-test-secret", time.Hour)
 	if err != nil {
 		t.Fatal(err)

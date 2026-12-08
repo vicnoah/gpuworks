@@ -104,7 +104,11 @@ test("a loading state shows until the first page answers", async () => {
   const gate = new Promise<void>((resolve) => { release = resolve; });
   batchApi.list = async () => { await gate; return page([batch()]); };
   mount();
-  assert.ok(screen.getByRole("status"), "the table shows its loading status");
+  assert.equal(screen.getByRole("status").textContent, b.list.loading);
+  assert.equal(document.querySelectorAll("[data-loading-row]").length, 6);
+  assert.equal(screen.getAllByRole("columnheader").length, 7);
+  assert.ok(!screen.queryByRole("combobox", { name: c.resourceTable.rowsPerPage }), "unknown total is not shown as zero");
+  assert.ok(screen.getByRole("button", { name: b.api.action }), "help stays available while loading");
   release();
   await screen.findByRole("button", { name: b.action.open.replace("{{id}}", "batch_aaa111") });
   // A boolean, never the element: a failed assert.equal prints its operands, and printing a jsdom node walks the whole document.
@@ -119,11 +123,40 @@ test("a failed load shows the error and retries on request", async () => {
     return page([batch()]);
   };
   const user = mount();
-  assert.ok(await screen.findByText(c.dataTable.loadFailed));
-  assert.ok(screen.getByText("batches unavailable"));
-  await user.click(screen.getByRole("button", { name: c.actions.retry }));
+  assert.ok(await screen.findByText(b.list.loadFailed));
+  assert.ok(screen.getByRole("alert").textContent?.includes(b.list.loadFailedDescription));
+  assert.equal(screen.getAllByRole("columnheader").length, 7, "a failed first load keeps the table frame");
+  assert.ok(!screen.queryByText(b.empty.all));
+  assert.ok(!screen.queryByRole("combobox", { name: c.resourceTable.rowsPerPage }));
+  screen.getByRole("button", { name: b.list.retry }).focus();
+  await user.keyboard("{Enter}");
   await screen.findByRole("button", { name: b.action.open.replace("{{id}}", "batch_aaa111") });
-  assert.ok(!screen.queryByText(c.dataTable.loadFailed));
+  assert.ok(!screen.queryByRole("alert"));
+});
+
+test("refreshing and retrying keep the last successful rows and timestamp until a new page arrives", async () => {
+  serve([batch({ status: "completed" })]);
+  let phase: "initial" | "pending" | "latest" = "initial";
+  let reject!: (reason: Error) => void;
+  batchApi.list = () => phase === "pending" ? new Promise((_resolve, fail) => { reject = fail; }) : Promise.resolve(page([batch({ id: phase === "latest" ? "batch_latest" : "batch_aaa111", status: "completed" })]));
+  const user = mount();
+  await screen.findByRole("button", { name: b.action.open.replace("{{id}}", "batch_aaa111") });
+  const updated = document.querySelector(".resource-table-updated")!.getAttribute("title");
+  phase = "pending";
+  await user.click(screen.getByRole("button", { name: c.dataTable.refresh }));
+  assert.equal(screen.getByRole("status").textContent, b.list.updating);
+  assert.ok(row("batch_aaa111"));
+  assert.equal(document.querySelectorAll("[data-loading-row]").length, 0);
+  assert.equal((screen.getByRole("button", { name: c.dataTable.refresh }) as HTMLButtonElement).disabled, true);
+  reject(new Error("temporary failure"));
+  await screen.findByText(b.list.updateFailed);
+  assert.ok(row("batch_aaa111"), "a network error does not erase previously loaded jobs");
+  assert.equal(document.querySelector(".resource-table-updated")!.getAttribute("title"), updated);
+  assert.ok(screen.getByRole("combobox", { name: c.resourceTable.rowsPerPage }));
+  phase = "latest";
+  await user.click(screen.getByRole("button", { name: b.list.retry }));
+  await screen.findByRole("button", { name: b.action.open.replace("{{id}}", "batch_latest") });
+  assert.ok(!screen.queryByText(b.list.updateFailed));
 });
 
 test("an empty list says so and offers to create the first batch", async () => {
@@ -377,12 +410,15 @@ test("cancel is only offered while the batch can still be stopped, and only to a
 test("a user who is not an admin cannot cancel or create", async () => {
   stubAdmin("viewer");
   serve([batch({ id: "batch_run" })]);
-  mount("/batches?detail=batch_run");
+  const user = mount("/batches?detail=batch_run");
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByRole("link", { name: named(b.detail.download.input) });
   assert.ok(!within(dialog).queryByRole("button", { name: b.action.cancel }));
   // The open drawer hides the page behind it from the accessibility tree.
   assert.equal((screen.getByRole("button", { name: named(b.action.create), hidden: true }) as HTMLButtonElement).disabled, true);
+  await closeDrawer(user);
+  await user.click(screen.getByRole("button", { name: b.api.action }));
+  await screen.findByRole("dialog", { name: b.api.drawerTitle });
 });
 
 const confirmation = () => screen.findByRole("dialog", { name: b.action.cancelTitle });

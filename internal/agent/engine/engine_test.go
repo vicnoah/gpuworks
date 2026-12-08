@@ -688,6 +688,13 @@ func TestHeadlessWorkerUsesContainerReadinessWithoutHTTP(t *testing.T) {
 	if st.State != proto.InstRunning || st.DirectAddr != "" || len(st.Ports) != 0 || len(st.Measured) != 0 {
 		t.Fatalf("headless status = %+v", st)
 	}
+	// A follower's running report says only that its container is up, as a
+	// code the UI localizes: whether the group is ready is the leader's
+	// health with the server's all-ranks gate (GWKS-615). No English
+	// "ready" text goes with it.
+	if st.Phase != proto.PhaseHeadlessUp || st.Message != "" {
+		t.Fatalf("headless running report = phase %q message %q, want phase %q and no message", st.Phase, st.Message, proto.PhaseHeadlessUp)
+	}
 	if driver.calls < 2 {
 		t.Fatalf("status calls = %d, want sustained readiness checks", driver.calls)
 	}
@@ -1151,18 +1158,6 @@ func TestAdoptRunningContainerSkipsPrewarm(t *testing.T) {
 	}
 	if !e.processOfLocked(spec.UUID).prewarmed {
 		t.Fatal("adopted container was not marked prewarmed")
-	}
-}
-
-func TestProbeAndReportPrewarmFailureReportsFailed(t *testing.T) {
-	h := newSleepHTTPServer(t)
-	h.status["/sleep"] = http.StatusInternalServerError
-	reported := make(chan proto.InstanceStatus, 16)
-	e := newHermeticEngine(&headlessTestDriver{status: runtime.Status{Exists: true, Running: true}}, func(st proto.InstanceStatus) { reported <- st }, slog.Default(), t.TempDir())
-	e.probeAndReport(context.Background(), proto.InstanceDesiredState{UUID: "prewarm-fail", Sleepable: true, APIPort: h.port(t), StartTimeout: 1}, "container")
-	got := []proto.InstanceStatus{<-reported, <-reported}
-	if got[0].State != proto.InstOptimizing || got[1].State != proto.InstFailed || !strings.Contains(got[1].Message, "sleep prewarm failed") {
-		t.Fatalf("prewarm failure reports = %+v", got)
 	}
 }
 

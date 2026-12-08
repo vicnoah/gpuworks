@@ -27,6 +27,8 @@ const (
 )
 
 // Node is a compute host. Dynamic per-GPU metrics live in tsdb, not here.
+//
+// Ownership: platform.
 type Node struct {
 	ID   uint   `gorm:"primaryKey"`
 	UUID string `gorm:"uniqueIndex;size:64"`
@@ -123,12 +125,15 @@ type Node struct {
 	RuntimeDriver     string `gorm:"size:16"`  // docker | nerdctl | udocker | kube | host (detected)
 	RuntimePreference string `gorm:"size:16"`  // auto | docker | nerdctl | udocker (desired)
 	RuntimePlugin     string `gorm:"size:128"` // selected vendor runtime plugin display name/version
-	// RuntimeGPUBlocked is the agent's code for why the selected container
-	// runtime cannot give a container this node's accelerators
-	// (accelerator.RuntimeGPUBlocked*), and empty when it can. While it is
-	// set the platform keeps the node cordoned: the cards are fine and
-	// every deployment would still fail at container start. A code, so
-	// the operator reads it in their own language.
+	// RuntimeGPUBlocked is the agent's code for why this node's container
+	// runtime cannot run instances, and empty when it can: the selected
+	// runtime cannot give a container the node's accelerators
+	// (accelerator.RuntimeGPUBlocked*), or the runtime the agent was told
+	// to use never came up (proto.RuntimeUnavailable*, ADR 0097; the
+	// report then names no runtime and RuntimeDriver keeps the last one).
+	// While it is set the platform keeps the node cordoned: the cards are
+	// fine and no deployment placed here could start. A code, so the
+	// operator reads it in their own language.
 	RuntimeGPUBlocked string `gorm:"size:64"`
 	// PeerMemory is whether the node's RDMA NICs can register its cards'
 	// memory (proto.PeerMemoryLoaded / PeerMemoryMissing), empty when the
@@ -360,6 +365,8 @@ func (n *Node) ArchOf(g GPU) accelerator.Arch {
 // architecture is stored as raw facts only: ComputeCapability for NVIDIA,
 // ArchID for every other vendor (empty for NVIDIA, whose sm_XY follows from
 // the capability); Node.ArchOf derives the rest.
+//
+// Ownership: platform.
 type GPU struct {
 	ID     uint `gorm:"primaryKey"`
 	NodeID uint `gorm:"index:idx_node_card,unique,priority:1"`

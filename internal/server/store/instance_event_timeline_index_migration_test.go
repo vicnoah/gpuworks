@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func timelineIndexMigration(t *testing.T) migration {
@@ -33,7 +35,7 @@ func timelineIndexNames(t *testing.T, db *gorm.DB) map[string]bool {
 }
 
 func TestInstanceEventTimelineIndexMigrationCreatesBothIndexesIdempotently(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:timeline-index-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "timeline-index-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func TestInstanceEventTimelineIndexMigrationCreatesBothIndexesIdempotently(t *te
 // A database whose instance_events table has not been created yet (a fixture
 // carrying only the tables it exercises) must be left alone rather than fail.
 func TestInstanceEventTimelineIndexMigrationSkipsAMissingTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:timeline-index-no-table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "timeline-index-no-table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestInstanceEventTimelineIndexMigrationSkipsAMissingTable(t *testing.T) {
 // The second index failing must leave neither the first index nor the marker
 // behind, so a corrected retry starts from the same place.
 func TestInstanceEventTimelineIndexMigrationRollsBackBothOnFailure(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:timeline-index-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "timeline-index-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

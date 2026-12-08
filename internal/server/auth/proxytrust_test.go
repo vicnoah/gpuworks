@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +89,61 @@ func TestProxyTrustAsksSameHostOnlyForLocalPeers(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("sameHost asked %d times for listed or remote peers", calls)
+	}
+}
+
+func TestProxyTrustClientAddr(t *testing.T) {
+	p, _ := NewProxyTrust("192.0.2.10, 192.0.2.11", nil)
+	for _, tc := range []struct {
+		name, peer, xff, want string
+		proxies               *ProxyTrust
+	}{
+		{name: "listed proxy forwards the client", peer: "192.0.2.10:41000", xff: "198.51.100.9", want: "198.51.100.9", proxies: p},
+		{name: "unlisted peer is the client", peer: "192.0.2.20:41000", xff: "198.51.100.9", want: "192.0.2.20", proxies: p},
+		{name: "forged leftmost hop is not believed", peer: "192.0.2.10:41000", xff: "203.0.113.1, 198.51.100.9", want: "198.51.100.9", proxies: p},
+		{name: "chain through two listed proxies", peer: "192.0.2.10:41000", xff: "198.51.100.9, 192.0.2.11", want: "198.51.100.9", proxies: p},
+		{name: "bad hop stops the walk", peer: "192.0.2.10:41000", xff: "198.51.100.9, junk", want: "192.0.2.10", proxies: p},
+		{name: "no trusted proxies", peer: "192.0.2.10:41000", xff: "198.51.100.9", want: "192.0.2.10", proxies: nil},
+		{name: "unparsable peer", peer: "not-an-ip", want: "unknown", proxies: p},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+			r.RemoteAddr = tc.peer
+			if tc.xff != "" {
+				r.Header.Set("X-Forwarded-For", tc.xff)
+			}
+			if got := tc.proxies.ClientAddr(r); got != tc.want {
+				t.Fatalf("ClientAddr = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPeerAddrIsTheSocketPeer(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.RemoteAddr = "[2001:db8::1]:443"
+	r.Header.Set("X-Forwarded-For", "198.51.100.9")
+	if got := PeerAddr(r); got != "2001:db8::1" {
+		t.Fatalf("PeerAddr = %q", got)
+	}
+	r.RemoteAddr = "garbage"
+	if got := PeerAddr(r); got != "unknown" {
+		t.Fatalf("PeerAddr(garbage) = %q", got)
+	}
+}
+
+func TestSessionRefNamesTheSessionWithoutItsHash(t *testing.T) {
+	hash := "0123456789abcdef0123456789abcdef"
+	ref := SessionRef(hash)
+	if ref != SessionRef(hash) || ref == SessionRef(hash+"x") {
+		t.Fatalf("SessionRef not a stable per-session name: %q", ref)
+	}
+	if len(ref) != len("s:")+12 || ref[:2] != "s:" {
+		t.Fatalf("SessionRef = %q, want s:<12 hex>", ref)
+	}
+	for i := 0; i+6 <= len(hash); i++ {
+		if strings.Contains(ref, hash[i:i+6]) {
+			t.Fatalf("SessionRef %q carries part of the hash", ref)
+		}
 	}
 }

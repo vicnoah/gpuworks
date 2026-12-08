@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/nettest"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // networkTestHub answers net.bench.* and net.probe like the agents do, and
@@ -47,7 +48,7 @@ func (h *networkTestHub) CallNode(ctx context.Context, uuid, method string, para
 
 func networkTestStore(t *testing.T, name string) (*store.Store, *store.Network) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestNetworkTestEndpointsReportMissingNodesAndAddresses(t *testing.T) {
 }
 
 func TestRDMAToolEndpointsCarryRailsAndGaps(t *testing.T) {
-	st, err := store.Open("file:controller_rdma_tool_endpoints?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_rdma_tool_endpoints"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestRDMAToolEndpointsCarryRailsAndGaps(t *testing.T) {
 // a management address, tested at that address even where dedicated networks
 // carry every role.
 func TestManagementNetworkTestEndpoints(t *testing.T) {
-	st, err := store.Open("file:controller_management_test_endpoints?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_management_test_endpoints"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +355,7 @@ func TestManagementNetworkTestEndpoints(t *testing.T) {
 // A ring runs in node-name order whatever order the run stored its nodes in,
 // and RoCE rails carry their interface addresses for pairing by subnet.
 func TestRingEndpointsRunInNameOrder(t *testing.T) {
-	st, err := store.Open("file:controller_ring_endpoints?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_ring_endpoints"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func (h *cardTestHub) CallNode(_ context.Context, uuid, method string, params an
 }
 
 func TestControllerRunsACardMatrix(t *testing.T) {
-	st, err := store.Open("file:controller_card_matrix?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_card_matrix"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

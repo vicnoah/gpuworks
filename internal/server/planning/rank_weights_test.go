@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func rankSelection() deploy.CatalogSelection {
@@ -87,7 +88,7 @@ func TestRankModelIDsFollowTheRank(t *testing.T) {
 // that already holds rank 1's subfolder needs no disk for it, although it
 // has none of rank 0's. The estimate holds every rank's share.
 func TestRankScopedAdmissionCountsTheRanksArtifact(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

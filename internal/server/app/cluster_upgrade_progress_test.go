@@ -128,7 +128,8 @@ func TestClosedGateServesUpgradeProgressAndPage(t *testing.T) {
 	for _, path := range []string{"/", "/settings", "/deployments/7"} {
 		w := answer(http.MethodGet, path, browser)
 		body := w.Body.String()
-		if w.Code != http.StatusServiceUnavailable || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Retry-After") != "5" || w.Header().Get("Cache-Control") != "no-store" {
+		if w.Code != http.StatusServiceUnavailable || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Retry-After") != "5" || w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get(businessRefusalHeader) != refusalClusterUpgrade {
 			t.Fatalf("%s: %d %v", path, w.Code, w.Header())
 		}
 		if !strings.Contains(body, ClusterUpgradeProgressPath) || !strings.Contains(body, "控制面正在升级") || !strings.Contains(body, "The control plane is being upgraded") {
@@ -163,5 +164,92 @@ func TestOpenGateReportsBusinessOpen(t *testing.T) {
 	gate.ServeHTTP(w, httptest.NewRequest(http.MethodGet, ClusterUpgradeProgressPath, nil))
 	if reached || w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"state":"idle","business_open":true`) {
 		t.Fatalf("open member: reached business %v, %d %s", reached, w.Code, w.Body.String())
+	}
+}
+
+// A schema-unchanged upgrade replaces the members while they serve: the
+// document says rolling while the members that answer run two builds, and
+// counts those on the answering member's build.
+func TestClusterUpgradeProgressReportsARollingUpgrade(t *testing.T) {
+	on := store.ClusterUpgradeMember{Reported: true, Markers: 246, Extensions: 2, Fresh: true}
+	serving := func() *fakeUpgradeProgress {
+		return &fakeUpgradeProgress{status: upgradeFacts(store.MaintenanceServing, 246, 246, on, on, on)}
+	}
+	cases := []struct {
+		name   string
+		builds func(context.Context) (int, int, bool)
+		source *fakeUpgradeProgress
+		want   string
+	}{
+		{"two builds", func(context.Context) (int, int, bool) { return 2, 1, true }, serving(),
+			`{"state":"rolling","business_open":true,"schema":{"applied":248,"known":248},"members":{"total":3,"on_target":2,"fresh":3}}`},
+		{"one build", func(context.Context) (int, int, bool) { return 3, 0, true }, serving(),
+			`{"state":"idle","business_open":true,"schema":{"applied":248,"known":248},"members":{"total":3,"on_target":3,"fresh":3}}`},
+		// The replaced member restarts and does not answer: the two that
+		// answer agree, so idle, but on_target counts only them.
+		{"one member silent", func(context.Context) (int, int, bool) { return 2, 0, true }, serving(),
+			`{"state":"idle","business_open":true,"schema":{"applied":248,"known":248},"members":{"total":3,"on_target":2,"fresh":3}}`},
+		{"no route to ask", func(context.Context) (int, int, bool) { return 0, 0, false }, serving(),
+			`{"state":"idle","business_open":true,"schema":{"applied":248,"known":248},"members":{"total":3,"on_target":3,"fresh":3}}`},
+		// While the schema changes the reports decide; builds are not asked.
+		{"waiting", func(context.Context) (int, int, bool) { panic("asked") },
+			&fakeUpgradeProgress{status: upgradeFacts(store.MaintenanceServing, 245, 246, on, on, on)},
+			`{"state":"waiting","business_open":true,"schema":{"applied":247,"known":248},"members":{"total":3,"on_target":3,"fresh":3}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			progress := newClusterUpgradeProgress(tc.source)
+			progress.builds = tc.builds
+			w := httptest.NewRecorder()
+			progress.serve(w, httptest.NewRequest(http.MethodGet, ClusterUpgradeProgressPath, nil), true)
+			if got := strings.TrimSpace(w.Body.String()); got != tc.want {
+				t.Fatalf("wire\n got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// The builds come from the other members over the member route: each says
+// which build it runs, a member that is down is not counted.
+func TestMemberRouteCountsTheBuildsTheMembersRun(t *testing.T) {
+	c := newForwardCluster(t, 1, 2, 3)
+	c.members[3].forward.build = "next-release abc123"
+	route := &memberRoute{}
+	if _, _, ok := route.builds(t.Context()); ok {
+		t.Fatal("a member with no route serving counted builds")
+	}
+	route.current.Store(c.members[1].forward)
+	if same, other, ok := route.builds(t.Context()); !ok || same != 2 || other != 1 {
+		t.Fatalf("builds = %d same, %d other, %t; want 2, 1", same, other, ok)
+	}
+	_ = c.members[3].forward.CloseMemberSessions(context.Background())
+	if same, other, ok := route.builds(t.Context()); !ok || same != 2 || other != 0 {
+		t.Fatalf("with member 3 down: %d same, %d other, %t; want 2, 0", same, other, ok)
+	}
+}
+
+// A route that cannot ask the others yet (no transport, or no other member
+// known) counts nothing: the document keeps every member on target in
+// idle instead of reporting this member alone.
+func TestARouteThatCannotAskYetCountsNoBuilds(t *testing.T) {
+	alone := newForwardCluster(t, 1)
+	route := &memberRoute{}
+	route.current.Store(alone.members[1].forward)
+	if same, other, ok := route.builds(t.Context()); ok {
+		t.Fatalf("a member that knows no other counted %d same, %d other", same, other)
+	}
+	unconfigured := newMemberForward(nil, newBusinessRefusals(), func(context.Context) (uint64, error) { return 0, nil }, func() int { return 0 }, func() {})
+	unconfigured.SetMemberRoute(2, "127.0.0.1:1")
+	route.current.Store(unconfigured)
+	if _, _, ok := route.builds(t.Context()); ok {
+		t.Fatal("a route without its transport counted builds")
+	}
+	on := store.ClusterUpgradeMember{Reported: true, Markers: 246, Extensions: 2, Fresh: true}
+	progress := newClusterUpgradeProgress(&fakeUpgradeProgress{status: upgradeFacts(store.MaintenanceServing, 246, 246, on, on, on)})
+	progress.builds = route.builds
+	w := httptest.NewRecorder()
+	progress.serve(w, httptest.NewRequest(http.MethodGet, ClusterUpgradeProgressPath, nil), true)
+	if want := `{"state":"idle","business_open":true,"schema":{"applied":248,"known":248},"members":{"total":3,"on_target":3,"fresh":3}}`; strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("wire\n got %s\nwant %s", strings.TrimSpace(w.Body.String()), want)
 	}
 }

@@ -48,6 +48,9 @@ func (a *apiHandlers) matchChannel(w http.ResponseWriter, channel string) bool {
 }
 
 func (a *apiHandlers) serverVersionChoices(w http.ResponseWriter, r *http.Request) {
+	if !a.requireChannel(w) {
+		return
+	}
 	channel := r.URL.Query().Get("channel")
 	if !a.matchChannel(w, channel) {
 		return

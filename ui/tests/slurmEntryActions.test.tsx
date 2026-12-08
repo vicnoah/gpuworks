@@ -215,7 +215,7 @@ test("an entry with nodes can be deleted only together with them, and the option
   await waitFor(() => assert.deepEqual(calls.delete, [["s-1", true]]));
 });
 
-for (const [blocker, text] of [["online", s.delete.blocker.online], ["instances", s.delete.blocker.instances]] as const) {
+for (const [blocker, text] of [["online", s.delete.blocker.online], ["instances", s.delete.blocker.instances], ["deployments", s.delete.blocker.deployments]] as const) {
   test(`when the server says deleting with the nodes would fail (${blocker}), the option is shown disabled with its reason and nothing can be deleted`, async () => {
     const calls = stubApi();
     const { user } = renderActions(slurmEntry({ node_count: 3, delete_with_nodes_allowed: false, delete_with_nodes_blocker: blocker }));

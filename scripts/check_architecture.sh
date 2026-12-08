@@ -58,6 +58,45 @@ failures=0
 warnings=0
 waivers=0
 
+# scripts/sessionreach (ADR 0126 decision 3) loads and type-checks the api
+# and proxy packages, so it runs once: its four measure lines feed the
+# api_route_session_* budgets and its report the "agent sessions" section.
+sessionreach_dir=$(mktemp -d)
+trap 'rm -rf "$sessionreach_dir"' EXIT
+run_sessionreach() {
+  if [ -f "$sessionreach_dir/status" ]; then
+    return 0
+  fi
+  if ! CGO_ENABLED=0 go build -o "$sessionreach_dir/sessionreach" ./scripts/sessionreach >"$sessionreach_dir/out" 2>&1; then
+    echo BROKEN >"$sessionreach_dir/status"
+    return 0
+  fi
+  if "$sessionreach_dir/sessionreach" >"$sessionreach_dir/out" 2>&1; then
+    echo 0 >"$sessionreach_dir/status"
+  else
+    echo $? >"$sessionreach_dir/status"
+  fi
+}
+# sessionreach_measure prints one of its measurements, or BROKEN when it did
+# not build and REFUSED when the packages did not load (status 2), with the
+# reason on stderr the first time; a status of 1 is a violation, which
+# still measures.
+sessionreach_measure() {
+  run_sessionreach
+  sr_status=$(cat "$sessionreach_dir/status")
+  case "$sr_status" in
+  0 | 1)
+    awk -v k="$1" '$1 == "measure" && $2 == k {print $3; found = 1} END {if (!found) print "NOTFOUND"}' "$sessionreach_dir/out"
+    return 0
+    ;;
+  esac
+  if [ ! -f "$sessionreach_dir/told" ]; then
+    : >"$sessionreach_dir/told"
+    sed 's/^/    /' "$sessionreach_dir/out" >&2
+  fi
+  if [ "$sr_status" = BROKEN ]; then echo BROKEN; else echo REFUSED; fi
+}
+
 # --- source file sets ------------------------------------------------------
 # Production Go: internal/, pkg/, cmd/ minus *_test.go.
 go_prod_files() {
@@ -83,6 +122,88 @@ ui_prod_files() {
 # Production store sources: internal/server/store minus *_test.go.
 store_prod_files() {
   find internal/server/store -type f -name '*.go' ! -name '*_test.go' | sort
+}
+
+# tenant_table_skip matches the production store files that both static
+# measures of the tenant handles leave out (ADR 0094 decision 5):
+# tenant_store*.go and cross_tenant*.go (the handles themselves, whose raw
+# SQL on a child table binds its parents, ADR 0099 decision 2),
+# tenant_guard*.go (the dynamic check), the migrations (migration*.go,
+# migrations.go, which run before the checks), the import
+# (import_sqlite*.go, which copies whole tables and must write tenant_id) and
+# the uninstall inventory (uninstall_inventory.go, which counts every
+# tenant's rows on a read-only snapshot through database/sql before the
+# installation is removed, outside GORM and so outside both handles).
+tenant_table_skip='^(tenant_store[a-z_]*|cross_tenant[a-z_]*|tenant_guard[a-z_]*|migrations|migration[a-z0-9_]*|import_sqlite[a-z0-9_]*|uninstall_inventory)\.go$'
+
+# The tables and entity types both static measures of the tenant handles
+# check (ADR 0094 decision 5): tenant_handle_tables store tenant_id and are
+# scoped by the tenant helpers; tenant_handle_child_tables are tenant child
+# tables (ADR 0099 decision 2), which store no tenant and are scoped only by
+# their own child-table helpers, the handle methods that bind the parent rows
+# they read, given as Type:helper pairs (InstanceEvent:events). Each list
+# grows with the tables a commit moves onto the handles, in that commit; the dynamic check's lists (tenantOwnedTables and
+# tenantChildTables in internal/server/store/entities_tenant.go) grow with it.
+# acrossTenants, the cross-tenant handle, is a helper of every table: a
+# statement it issues is one of its listed call sites (cross_tenant_sites).
+tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances"
+tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance"
+# The cross-tenant query builders start their statement on acrossTenants
+# and are listed call sites themselves; a chain from one is the handle's.
+tenant_handle_across_builders="liveInstancesQuery,ledgerDeploymentsQuery,yieldEventsQuery,recentScheduleEventsQuery,residencyBoundaryQuery,residencyRemovedQuery,residencyWindowQuery,residencyPriorQuery,activityReplayQuery,historyKindQuery"
+tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks,tenantDeployments,tenantInstances,tenantDeletedDeployments,acrossTenants,$tenant_handle_across_builders"
+tenant_handle_child_tables="deployment_node_requirements,lifecycle_schedules,instance_events,instance_model_files"
+tenant_handle_child_types="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile"
+tenant_handle_child_helpers="DeploymentNodeRequirement:acrossTenants,LifecycleSchedule:acrossTenants,InstanceEvent:acrossTenants,InstanceEvent:eventsUnder,InstanceModelFile:acrossTenants$(printf '%s' "$tenant_handle_across_builders" | tr ',' '\n' | sed 's/^/,InstanceEvent:/' | tr -d '\n')"
+
+# tenant_table_hits prints "file:line:text" for every production store line
+# that names a table of tenant_handle_tables or tenant_handle_child_tables in
+# text outside the tenant and cross-tenant handles: Table("users"...), or SQL
+# text that reads or writes one, in any case and after a comma of a FROM or
+# JOIN list. A line inside a function that uses the cross-tenant handle is
+# one of that handle's listed call sites (cross_tenant_sites, checked
+# against the inventory below) and is not counted: its SQL is issued
+# through the handle (ADR 0099, implementation step 3). Statements that
+# reach the tables through a GORM model or destination are counted by type
+# instead (structcount -measure tenantqueries).
+tenant_table_hits() {
+  tenant_tables_re=$(printf '%s,%s' "$tenant_handle_tables" "$tenant_handle_child_tables" | tr ',' '\n' | grep . | paste -sd'|' -)
+  across_sites=$(cross_tenant_sites)
+  store_prod_files \
+    | grep -vE "/${tenant_table_skip#^}" \
+    | xargs grep -nHiE "Table\(\"[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)|(FROM|INTO|UPDATE|JOIN)[[:space:]]+[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)|(FROM|JOIN)[^\"\`]*,[[:space:]]*[\`\"]?($tenant_tables_re)([^a-z0-9_]|\$)" 2>/dev/null \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
+    | while IFS= read -r hit; do
+        file=${hit%%:*}; rest=${hit#*:}; line=${rest%%:*}
+        fn=$(awk -v n="$line" 'NR < n && /^}/ { fn = "" } NR <= n && /^func / { fn = $0; sub(/^func (\([^)]*\) )?/, "", fn); sub(/[[(].*/, "", fn) } NR == n { print fn; exit }' "$file")
+        if [ -n "$fn" ] && printf '%s\n' "$across_sites" | grep -qxF "$(basename "$file") $fn"; then continue; fi
+        printf '%s\n' "$hit"
+      done || true
+}
+
+# cross_tenant_sites prints "file function" for every production store
+# function that uses the cross-tenant handle (acrossTenants), cross_tenant.go
+# itself excluded; each function counts once however many calls it makes.
+cross_tenant_sites() {
+  store_prod_files | grep -v '/cross_tenant\.go$' | while read -r f; do
+    awk -v file="$(basename "$f")" '
+      /^func / { fn = $0; sub(/^func (\([^)]*\) )?/, "", fn); sub(/[[(].*/, "", fn) }
+      /acrossTenants\(/ && !/^[[:space:]]*\/\// { print file " " fn }
+    ' "$f"
+  done | sort -u
+}
+
+# cross_tenant_inventory prints "file function" for every entry of the
+# inventory in scripts/arch-constraints.md ("### 跨租户句柄的调用点"), and
+# "MALFORMED <line>" for an entry without its kind.
+cross_tenant_inventory() {
+  sed -n '/^### 跨租户句柄的调用点/,/^### /p' scripts/arch-constraints.md | grep '^- `' | while read -r line; do
+    if printf '%s\n' "$line" | grep -qE '^- `[a-z0-9_]+\.go` `[A-Za-z0-9_]+`（[abc]）'; then
+      printf '%s\n' "$line" | sed -E 's/^- `([^`]+)` `([^`]+)`.*/\1 \2/'
+    else
+      printf 'MALFORMED %s\n' "$line"
+    fi
+  done | sort -u
 }
 
 # store_json_column_lines prints "<documented|undocumented>\t<file>:<line>" for
@@ -186,6 +307,25 @@ controller_struct_count() {
 }
 
 # --- measurements ----------------------------------------------------------
+
+# The files account_state_reads_outside_refusal does not read: the refusal
+# function's own file, the migrations (each named migration_<what>.go, and
+# the list migrations.go) and the test environment helpers.
+state_reads_skip='^internal/(testenv/|server/store/(account_state|migration_[a-z0-9_]+|migrations)\.go$)'
+# The closed lists of ADR 0094 decision 9, classified by ADR 0099 decision 1,
+# per package (store, store/zstack/cloud, store/pstate): the tenant data
+# that stores tenant_id, the tenant child tables (which take the tenant from
+# a parent row and name it in `// Ownership: tenant, from <parent>.`), and
+# the platform data. store_entities_without_ownership compares each entity's
+# `// Ownership:` line with them, and a child's parents with the tenant list.
+# A new entity type goes into a list here, into the ADRs, and gets its
+# comment, in the same change.
+ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
+ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,APIKeyDeployment,NoticeRead"
+ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession"
+ownership_cloud="CloudHost,CloudResourceLease"
+ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,ActionRestriction,NoticeParam,Down,Override,Clock,Marker"
+
 measure() {
   key="$1"
   case "$key" in
@@ -287,9 +427,126 @@ measure() {
       | awk -F'\t' '$2 ~ /gpuworks\/internal\/server\/store( |$)/ {print $1}' \
       | sort -u | grep -c . || true
     ;;
+  store_tenant_tables_outside_handles)
+    # ADR 0094 decision 5, static layer: statements on a tenant-owned table
+    # or a tenant child table outside the handles, named in text
+    # (tenant_table_hits) or reached through a GORM model or destination of
+    # their entity types (tenant_handle_types, tenant_handle_child_types),
+    # found with go/types in the default and the dqlite build. Intent and
+    # the -v command that lists them: scripts/arch-constraints.md.
+    text=$(tenant_table_hits | grep -c . || true)
+    tq_err=$(mktemp)
+    if typed=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure tenantqueries \
+      -type "$tenant_handle_types" -helpers "$tenant_handle_helpers" \
+      -child "$tenant_handle_child_types" -childhelpers "$tenant_handle_child_helpers" \
+      -tags dqlite -skip "$tenant_table_skip" 2>"$tq_err"); then
+      echo $((text + typed))
+    else
+      sed 's/^/    /' "$tq_err" >&2
+      echo REFUSED
+    fi
+    rm -f "$tq_err"
+    ;;
+  account_state_reads_outside_refusal)
+    # ADR 0100 decision 7: an account's (and later a tenant's) state is read
+    # only in store/account_state.go, the one refusal function's file:
+    # selectors of the state fields, those fields as keys of a store.User
+    # or store.Tenant literal, and string literals naming the state columns
+    # elsewhere in internal and cmd, migrations, test helpers and tests
+    # excepted, read from the syntax tree. Intent:
+    # scripts/arch-constraints.md.
+    sr_err=$(mktemp)
+    if ! CGO_ENABLED=0 go run ./scripts/structcount -dir internal,cmd -measure statereads \
+      -fields DisabledAt,LockedAt,LockedUntil,LockReason,DisableReason \
+      -columns disabled_at,locked_at,locked_until,lock_reason,disable_reason \
+      -type store.User,store.Tenant \
+      -skip "$state_reads_skip" 2>"$sr_err"; then
+      sed 's/^/    /' "$sr_err" >&2
+      echo REFUSED
+    fi
+    rm -f "$sr_err"
+    ;;
+  store_credential_owner_reads)
+    # ADR 0094 decision 4: the account behind a credential read in the
+    # default tenant until the credential stores its tenant.
+    store_prod_files | grep -v '/tenant_store\.go$' \
+      | xargs grep -hE 'credentialOwner(s|Links)\(' 2>/dev/null \
+      | grep -vE '^[[:space:]]*//' | grep -c . || true
+    ;;
+  store_default_tenant_uses)
+    store_prod_files | grep -v '/tenant_store\.go$' \
+      | xargs grep -hE 'defaultTenant\(\)' 2>/dev/null \
+      | grep -vE '^[[:space:]]*//' | grep -c . || true
+    ;;
   store_db_accessor_callers)
-    grep -rnE '\.DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
+    grep -rnE '\.(Readiness)?DB\(\)' internal cmd pkg scripts test --include='*.go' 2>/dev/null \
       | grep -v '_test\.go' | grep -v '^internal/server/store/' | grep -c . || true
+    ;;
+  store_entities_without_ownership)
+    # Exported GORM entity types of store, store/zstack/cloud and store/pstate
+    # whose doc comment lacks its `// Ownership:` line or disagrees with the
+    # closed lists (above), and children whose parents are not on the tenant
+    # list. Intent: scripts/arch-constraints.md.
+    a=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure ownership \
+      -tenant "$ownership_tenant" -child "$ownership_tenant_child" -platform "$ownership_platform" 2>/dev/null) || a=NOTFOUND
+    b=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/zstack/cloud -measure ownership \
+      -platform "$ownership_cloud" 2>/dev/null) || b=NOTFOUND
+    c=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store/pstate -measure ownership \
+      -platform "$ownership_pstate" 2>/dev/null) || c=NOTFOUND
+    if [ "$a" = NOTFOUND ] || [ "$b" = NOTFOUND ] || [ "$c" = NOTFOUND ]; then echo NOTFOUND; else echo $((a + b + c)); fi
+    ;;
+  store_deployment_inserts_outside_use_cases)
+    # ADR 0099 decision 3: a deployment is made only by the deployment
+    # package's create and clone use cases, which copy the caller's
+    # account into owner_account_id. Two parts: inserts of Deployment in
+    # the store outside the tenant handle's create (structcount -measure
+    # inserts), and calls of that create outside the two use cases in the
+    # server's production code (internal, cmd, pkg; not tests or the
+    # allocation tests' shared fixtures). Intent: scripts/arch-constraints.md.
+    di_err=$(mktemp)
+    if di=$(CGO_ENABLED=0 go run ./scripts/structcount -dir internal/server/store -measure inserts -type Deployment \
+      -allow tenant_store_deployments.go:createDeployment -tags dqlite \
+      -skip '^(migrations|migration[a-z0-9_]*|import_sqlite[a-z0-9_]*)\.go$' 2>"$di_err"); then
+      calls=$(grep -rnE '\.CreateDeployment(WithRequirements|FromTemplate)\(' internal cmd pkg --include='*.go' 2>/dev/null \
+        | grep -v '_test\.go:' \
+        | grep -v '^internal/integrationtest/gpuallocation/internal/fixtures/' \
+        | grep -vE '^internal/server/store/tenant_store_deployments\.go:' \
+        | while IFS= read -r hit; do
+            file=${hit%%:*}; rest=${hit#*:}; line=${rest%%:*}
+            fn=$(awk -v n="$line" 'NR <= n && /^func / { fn = $0; sub(/^func (\([^)]*\) )?/, "", fn); sub(/[[(].*/, "", fn) } NR == n { print fn; exit }' "$file")
+            case "$file:$fn" in
+              internal/server/deployment/create.go:persist|internal/server/deployment/clone_deployment.go:Create) ;;
+              *) printf '%s\n' "$hit" ;;
+            esac
+          done | grep -c . || true)
+      echo $((di + calls))
+    else
+      sed 's/^/    /' "$di_err" >&2
+      echo REFUSED
+    fi
+    rm -f "$di_err"
+    ;;
+  store_global_unique_account_keys)
+    # Text columns of the account entities that a unique key holds without
+    # the tenant, from their GORM tags and from raw DDL on their tables, read
+    # from the syntax tree (ADR 0094 decision 9.2). When it refuses input it
+    # cannot read, its reason goes to stderr and REFUSED fails the check.
+    # Intent: scripts/arch-constraints.md.
+    # The tool is built first, so a build failure (BROKEN) is told apart from
+    # a refusal; stdout carries only the number, and stderr is shown only
+    # when either fails.
+    uk_dir=$(mktemp -d)
+    if ! CGO_ENABLED=0 go build -o "$uk_dir/structcount" ./scripts/structcount 2>"$uk_dir/err"; then
+      sed 's/^/    /' "$uk_dir/err" >&2
+      echo BROKEN
+    elif ! "$uk_dir/structcount" -dir internal/server/store \
+      -type User,UserIdentity,SignInTicket,APIKey,APIKeyDeployment,ManagementSession,PlatformToken,Deployment,DeletedDeployment,Instance \
+      -measure uniquekeys \
+      -exempt APIKey.Prefix,PlatformToken.Hash,ManagementSession.TokenHash,SignInTicket.TokenHash,Instance.UUID 2>"$uk_dir/err"; then
+      sed 's/^/    /' "$uk_dir/err" >&2
+      echo REFUSED
+    fi
+    rm -rf "$uk_dir"
     ;;
   controller_struct_fields)
     # One per field line (a, b int is one), embedded fields included.
@@ -360,6 +617,12 @@ measure() {
     go list -e -f '{{join .Imports "\n"}}' ./internal/server/api 2>/dev/null \
       | grep '^gpuworks\.ai/gpuworks/' | sort -u | grep -c . || true
     ;;
+  api_route_session_violations | api_routes_unclassified | api_deps_members_unclassified | api_routes_session)
+    # ADR 0126 decision 3: routes whose class toward agent sessions the
+    # reference graph breaks, routes and Deps members without a class, and
+    # the routes classed session. Intent: scripts/arch-constraints.md.
+    sessionreach_measure "$key"
+    ;;
   api_deps_fields)
     awk '/^type Deps struct/ {inside=1; next}
          inside && /^}/ {exit}
@@ -376,6 +639,12 @@ measure() {
   api_handwritten_json_decoders)
     grep -rn 'json\.NewDecoder(' internal/server/api --include='*.go' 2>/dev/null \
       | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' | grep -c . || true
+    ;;
+  api_raw_request_body_reads)
+    grep -rnE '[A-Za-z_]\.Body\b|\breadJSONBody\(' internal/server/api --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' \
+      | grep -vE '\b(resp|file|document)\.Body\b' \
+      | grep -vE '\.Body = |\.Body == nil|\.Body != nil' | grep -c . || true
     ;;
   store_domain_imports)
     grep -rnE '"gpuworks\.ai/gpuworks/(pkg/bench|pkg/topoparse|pkg/modelrepo|internal/server/imagecatalog/manifest|internal/server/monitor)' \
@@ -457,6 +726,28 @@ measure() {
     # assigned to a featuregate.Key constant, set as a route's Feature, or
     # given as a feature declaration's Key in a file importing featuregate.
     feature_key_literal_hits | grep -c . || true
+    ;;
+  pushstate_kind_refs_outside_descriptors)
+    # A pushed table kind is described once, in its descriptor file
+    # (internal/server/pushstate/kind_*.go, ADR 0084 decision 5); the rest
+    # of the package reads kinds through the descriptors and names none.
+    # Counts every reference to an extapi.Kind* constant or a table body
+    # type (extapi.NodeHoldsV1, ...) there, whatever the construct (a switch
+    # case, a type switch, a map key, an argument).
+    grep -rnoE 'extapi\.(Kind[A-Z][A-Za-z0-9]*|[A-Z][A-Za-z0-9]*V[0-9]+)\b' internal/server/pushstate --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/pushstate/kind_[a-z0-9_]+\.go:' | grep -c . || true
+    ;;
+  role_checks_outside_ceiling)
+    # Comparisons of an account's role with the administrator's (the literal
+    # or a constant named for it, such as auth.RoleAdmin or a local
+    # adminRole; with == or !=, in a case clause or with strings.EqualFold,
+    # whatever the role variable is called), outside the role ceiling (internal/server/auth/
+    # action_ceiling.go, ADR 0101): every other caller asks the ceiling
+    # (auth.Claims.May, Ceiling, PlatformAdministrator) or the two
+    # store.User methods that define the stored role (IsAdmin,
+    # IsLocalAdmin), which are the two counted.
+    grep -rnE '\b[A-Za-z_.]*[Rr]ole *(==|!=) *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)\b)|("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *(==|!=) *[A-Za-z_.]*[Rr]ole\b|\bcase +("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))( *,[^:]*)? *:|EqualFold\([^)]*[Rr]ole[^)]*, *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))\)|EqualFold\( *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *,[^)]*[Rr]ole[^)]*\)' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -v '^internal/server/auth/action_ceiling\.go:' | grep -c . || true
     ;;
   published_tags_outside_grammar)
     # Published runner tags outside the release tag grammar. The image
@@ -640,6 +931,16 @@ while IFS= read -r line || [ -n "$line" ]; do
   fi
   if [ "$measured" = "NOTFOUND" ]; then
     echo "  FAIL: $key: the declaration it measures was not found; move the measurement with it" >&2
+    failures=$((failures + 1))
+    continue
+  fi
+  if [ "$measured" = "BROKEN" ]; then
+    echo "  FAIL: $key: the measuring tool did not build (errors above)" >&2
+    failures=$((failures + 1))
+    continue
+  fi
+  if [ "$measured" = "REFUSED" ]; then
+    echo "  FAIL: $key: the measurement refused input it cannot read (reason above); fix the code it names" >&2
     failures=$((failures + 1))
     continue
   fi
@@ -863,6 +1164,23 @@ else
   echo "  ok: deployment imports none of net/http, api, hub, controller, proxy"
 fi
 
+# Remounting a storage on demand (ADR 0116) is decided and fanned out in
+# storageremount; the API reads the rows for it and maps its answers. It
+# knows neither HTTP, the handlers nor the store: the facts come through a
+# narrow interface.
+remount_imports=$(pkg_imports ./internal/server/storageremount)
+remount_bad=$(printf '%s\n' "$remount_imports" | grep -xE 'net/http|gpuworks\.ai/gpuworks/internal/server/(api(/.*)?|store)' || true)
+if [ -z "$remount_imports" ]; then
+  echo "  FAIL: storageremount has no imports to check (package missing or broken)" >&2
+  failures=$((failures + 1))
+elif [ -n "$remount_bad" ]; then
+  echo "  FAIL: storageremount imports none of net/http, api, store" >&2
+  echo "$remount_bad" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+else
+  echo "  ok: storageremount imports none of net/http, api, store"
+fi
+
 # Network decisions live in netplan (pure) and the network service; the store
 # only keeps the rows, so it must not reach back for either.
 forbid_import ./internal/server/store \
@@ -1020,6 +1338,30 @@ tree_forbids ./internal/server/mcp 'gpuworks/' 'mcp speaks the protocol only: it
 tree_forbids ./internal/agent/gpu/cardsmoke 'gpuworks/' 'cardsmoke schedules attempts and knows no vendor'
 tree_forbids ./internal/agent/gpu/pcicards 'gpuworks/internal/agent' 'pcicards reads sysfs and knows nothing of the agent'
 tree_forbids ./internal/server/slurmboot 'gpuworks/' 'slurmboot imports nothing from this repository (a leaf: parameters in, script text out)'
+tree_forbids ./internal/server/proxyproto 'gpuworks/' 'proxyproto imports nothing from this repository (a leaf: the PROXY protocol parser and listener, ADR 0117; serverconfig imports it)'
+tree_forbids ./internal/server/leaderterm 'gpuworks/' 'leaderterm imports nothing from this repository (a leaf: it runs workers for a term and knows nothing of how leadership is observed)'
+tree_forbids ./internal/server/benchqueue 'gpuworks/' 'benchqueue imports nothing from this repository (a leaf: the queue rule the store and the read model share, ADR 0124)'
+
+# --- agent sessions -----------------------------------------------------------
+# ADR 0126 decision 3: every route keeps its class toward agent sessions
+# (internal/server/api/route_sessions.go) through the reference graph of its
+# handler to the members of Deps (deps_sessions.go); the api package does
+# not import the hub; the gateway's model list and per-key authentication
+# reach no Tunneler. Not a budget: any violation fails, with its path.
+echo "agent sessions (scripts/sessionreach, ADR 0126):"
+run_sessionreach
+sessionreach_status=$(cat "$sessionreach_dir/status")
+if [ "$sessionreach_status" = 0 ]; then
+  echo "  ok: $(grep '^sessionreach:' "$sessionreach_dir/out" | sed 's/^sessionreach: //')"
+else
+  case "$sessionreach_status" in
+  BROKEN) echo "  FAIL: scripts/sessionreach did not build" >&2 ;;
+  1) echo "  FAIL: a route reaches more of the agent sessions than its class allows, or a route or member has no class (go run ./scripts/sessionreach -route 'METHOD /path' prints every path of one route)" >&2 ;;
+  *) echo "  FAIL: scripts/sessionreach could not load the api and proxy packages" >&2 ;;
+  esac
+  grep -v '^measure ' "$sessionreach_dir/out" | sed 's/^/    /' >&2
+  failures=$((failures + 1))
+fi
 
 # --- public wire module ------------------------------------------------------
 # pkg/extapi is a module of its own: the wire formats plugins import without
@@ -1151,6 +1493,32 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   else
     echo "  ok: no tracked console overlay under ui/src/extensions/"
   fi
+fi
+
+# --- cross-tenant handle --------------------------------------------------------
+# The cross-tenant handle (ADR 0094 decision 5) is not a budget: its call
+# sites grow over the steps of the ADR. Each one is listed with its kind in
+# scripts/arch-constraints.md instead, and the list must name exactly the
+# functions that use it.
+echo "cross-tenant handle:"
+cross_tenant_code=$(cross_tenant_sites)
+cross_tenant_doc=$(cross_tenant_inventory)
+malformed=$(printf '%s\n' "$cross_tenant_doc" | grep '^MALFORMED ' || true)
+cross_tenant_doc=$(printf '%s\n' "$cross_tenant_doc" | grep -v '^MALFORMED ' | grep . || true)
+cross_tenant_tmp=$(mktemp -d)
+printf '%s\n' "$cross_tenant_code" | grep . > "$cross_tenant_tmp/code" || true
+printf '%s\n' "$cross_tenant_doc" | grep . > "$cross_tenant_tmp/doc" || true
+unlisted=$(comm -23 "$cross_tenant_tmp/code" "$cross_tenant_tmp/doc")
+stale=$(comm -13 "$cross_tenant_tmp/code" "$cross_tenant_tmp/doc")
+rm -rf "$cross_tenant_tmp"
+if [ -n "$malformed$unlisted$stale" ]; then
+  echo "  FAIL: the cross-tenant handle's call sites must match the inventory in scripts/arch-constraints.md (### 跨租户句柄的调用点)" >&2
+  if [ -n "$malformed" ]; then printf '%s\n' "$malformed" | sed 's/^MALFORMED /    entry without its kind (a, b or c): /' >&2; fi
+  if [ -n "$unlisted" ]; then printf '%s\n' "$unlisted" | sed 's/^/    uses it but is not listed: /' >&2; fi
+  if [ -n "$stale" ]; then printf '%s\n' "$stale" | sed 's/^/    listed but no longer uses it: /' >&2; fi
+  failures=$((failures + 1))
+else
+  echo "  ok: $(printf '%s\n' "$cross_tenant_code" | grep -c .) function(s) use the cross-tenant handle, each listed with its kind"
 fi
 
 # --- verdict ---------------------------------------------------------------

@@ -14,13 +14,13 @@ import (
 func TestAwakeGPUHolders(t *testing.T) {
 	st := newTestStore(t)
 	for _, inst := range []Instance{
-		{UUID: "a", NodeID: 1, State: proto.InstRunning, GPUIndexes: "[0,1]"},
-		{UUID: "b", NodeID: 1, State: proto.InstDraining, GPUIndexes: "[3]"},
-		{UUID: "c", NodeID: 2, State: proto.InstStarting, GPUIndexes: "[2]"},
-		{UUID: "asleep", NodeID: 2, State: proto.InstRunning, SleepLevel: 1, GPUIndexes: "[0]"},
-		{UUID: "stopped", NodeID: 3, State: proto.InstStopped, GPUIndexes: "[0]"},
-		{UUID: "failed", NodeID: 3, State: proto.InstFailed, GPUIndexes: "[1]"},
-		{UUID: "unreadable", NodeID: 3, State: proto.InstRunning, GPUIndexes: "not json"},
+		{TenantID: DefaultTenantID, UUID: "a", NodeID: 1, State: proto.InstRunning, GPUIndexes: "[0,1]"},
+		{TenantID: DefaultTenantID, UUID: "b", NodeID: 1, State: proto.InstDraining, GPUIndexes: "[3]"},
+		{TenantID: DefaultTenantID, UUID: "c", NodeID: 2, State: proto.InstStarting, GPUIndexes: "[2]"},
+		{TenantID: DefaultTenantID, UUID: "asleep", NodeID: 2, State: proto.InstRunning, SleepLevel: 1, GPUIndexes: "[0]"},
+		{TenantID: DefaultTenantID, UUID: "stopped", NodeID: 3, State: proto.InstStopped, GPUIndexes: "[0]"},
+		{TenantID: DefaultTenantID, UUID: "failed", NodeID: 3, State: proto.InstFailed, GPUIndexes: "[1]"},
+		{TenantID: DefaultTenantID, UUID: "unreadable", NodeID: 3, State: proto.InstRunning, GPUIndexes: "not json"},
 	} {
 		if err := st.db.Create(&inst).Error; err != nil {
 			t.Fatal(err)

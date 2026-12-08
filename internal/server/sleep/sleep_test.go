@@ -163,3 +163,32 @@ func TestHostBackingNeed(t *testing.T) {
 		}
 	}
 }
+
+// A card short because other sleepers keep their residue on it, with nothing
+// awake there, names those sleepers (GWKS-686): a refusal that names no
+// occupant gave the operator nothing to act on. The instances being woken
+// are not named, though they sleep on the card too.
+func TestAdmitWakeNamesTheSleepersWhoseResidueIsInTheWay(t *testing.T) {
+	const giB = int64(1) << 30
+	card := GPUState{Index: 0, MemoryTotal: 24 * giB, SleepingBytes: giB + 6*giB + 2*giB, Sleepers: []Sleeper{
+		{Instance: "waking-1", DeploymentID: 1},
+		{Instance: "big-1", DeploymentID: 2},
+		{Instance: "big-2", DeploymentID: 2},
+	}}
+	v := AdmitWake([]GPUState{card}, []Claim{{GPUIndex: 0, Instance: "waking-1", Bytes: 216 * giB / 10, ResidueBytes: giB}})
+	if v.OK() || len(v.Shortfalls) != 1 {
+		t.Fatalf("wake admitted over the other sleepers' residue: %+v", v)
+	}
+	s := v.Shortfalls[0]
+	if len(s.Occupants) != 0 || len(s.SleeperDeployments) != 1 || s.SleeperDeployments[0] != 2 {
+		t.Fatalf("shortfall names occupants %v and sleepers %v, want none and [2]", s.Occupants, s.SleeperDeployments)
+	}
+	if HeldBy(s.Occupants, []string{"big"}) != HeldBySleepers || CanYield(HeldBySleepers) || !CanYield(HeldByOccupants) || CanYield(HeldByUnknown) {
+		t.Fatal("only awake occupants can be yielded")
+	}
+	// Once nothing else sleeps there, the card has room and nobody is named.
+	card.SleepingBytes, card.Sleepers = giB, card.Sleepers[:1]
+	if v := AdmitWake([]GPUState{card}, []Claim{{GPUIndex: 0, Instance: "waking-1", Bytes: 216 * giB / 10, ResidueBytes: giB}}); !v.OK() {
+		t.Fatalf("lone sleeper refused: %+v", v.Shortfalls)
+	}
+}

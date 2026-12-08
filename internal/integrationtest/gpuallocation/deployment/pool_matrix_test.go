@@ -82,7 +82,7 @@ func TestPoolStrategyByEligibilityAndReplicaShape(t *testing.T) {
 					if !found {
 						t.Fatal("preview omitted the preferred node's admission result")
 					}
-					created, err := svc.Create(context.Background(), req)
+					created, err := svc.Create(context.Background(), fixtureCaller, req)
 					if err != nil || created == nil || created.NodeID != want.ID {
 						t.Fatalf("create=%+v err=%v, want node %s", created, err, want.UUID)
 					}

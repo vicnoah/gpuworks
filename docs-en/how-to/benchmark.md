@@ -27,13 +27,13 @@ For external endpoints, prepare the address, model name, and required API key. S
 3. In **Configure Load**, select a **Dataset** and enter the applicable input / output lengths, concurrency list or arrival rates, and requests per point.
    To import a dataset, first upload JSONL (up to 5 MiB). Multi-turn conversations send requests in session order, and the output length is an upper limit. Each sample is converted to the conversation format the benchmark carries;
    plain-text and `prompt` lines grow a lot in that conversion, and when the converted dataset is larger than a benchmark takes, the import reports `BENCHMARK_DATASET_TOO_LARGE` (with the sample and byte counts): import fewer samples.
-   Random token-length and Agentic datasets require a loadable tokenizer. **Automatic** tries, in order: the inference service's own `/v1/tokenize` and `/v1/detokenize`
-   (served by vLLM and SGLang and on by default for a deployment; sampling uses the engine's tokenizer, so lengths match the engine's count whatever the tokenizer format),
+   Random token-length and Agentic datasets require a loadable tokenizer. **Automatic** tries, in order: the inference service's own tokenize endpoints
+   (`/v1/tokenize` and `/v1/detokenize` through the gateway, which a server-origin evaluation of a managed deployment reaches through the console playground's routes of the same names, under the same rules; for an instance reached directly or an external endpoint, under `/v1` first and then at the root, the only place vLLM serves them; served by vLLM and SGLang and on by default for a deployment; sampling uses the engine's tokenizer, so lengths match the engine's count whatever the tokenizer format),
    the `tokenizer.json` or `tiktoken.model` already on the target machine, then the tokenizer repository explicitly declared by the template; without that declaration, it uses the weight repository.
    A GGUF weight repository may lack independent tokenizer files. For example, the Strata template uses a commit-pinned `api.tokenizer_ref` to name the base model's tokenizer.
    The evaluation saves the resolved reference; a template never overrides a manually selected source. For an external endpoint, **Automatic** uses only the endpoint's own tokenize endpoints.
    You can also use only the **Inference service (de)tokenize endpoints** (if it is unavailable the evaluation stops before inference rather than switching sources), name a model repository (`org/repo`),
-   or upload `tokenizer.json` / `tiktoken.model`.
+   or upload `tokenizer.json` / `tiktoken.model`. When a run created through the API is sent from the server, the file can only be the path `POST /api/v1/benchmarks/tokenizers/import` answered; any other server path answers 400 `BENCHMARK_TOKENIZER_NOT_MANAGED`. A run sent from a node may name an absolute path on that node.
 4. Review warmup, request timeout, output policy, experience thresholds, and per-request details in **Advanced Settings**. To view individual timelines in the report, enable **Keep per-request details** and set the capacity.
    If every warmup request fails transiently (network interruption, 408/429, or recoverable 5xx),
    recovery waits up to 6 minutes (or the request timeout, if longer), sending one probe every 5 seconds. Authentication and parameter errors stop immediately.
@@ -141,8 +141,12 @@ Long records are paginated, with the current page and retained record count stat
 
 In HTML, turn on **Show full metrics** to see the original columns on the same point rows. Expand the detailed results below the preview for all retained points, percentiles, samples and warnings.
 
-Metrics with the same name use consistent count accounting, grouping, and statistical definitions across formats. Disabled, unavailable, or truncated per-request details are explicitly indicated.
+Metrics with the same name use consistent count accounting, grouping, and statistical definitions across formats. Disabled, unavailable, truncated, or incomplete per-request details are explicitly indicated.
 Core session and turn summaries do not depend on detail files; unobserved events remain unknown. CLI and existing report API exports remain compatible.
+
+The detail status `incomplete` means the evaluation has ended but the point has no whole per-request detail. The usual cause is a leader change in the control-plane cluster during the few seconds of the detail upload,
+so some detail parts did not reach the member that stores them; the evaluation then carries the warning `BENCHMARK_DETAIL_PARTS_MISSING`, a usable prefix is shown as `truncated`,
+and the timeline states how many requests it shows and how many were attempted ("The timeline shows m of N attempted requests"). Older records without this warning show "cause unknown". Point aggregates are unaffected; to keep per-request detail, use Run Again.
 
 Enable **Keep per-request details** to download compressed JSONL from a point or the evidence panel. It contains Run, point, session, and turn identities,
 finish_reason, error text, HTTP status, timing, raw usage, and local estimates. Bodies may contain sensitive information,
@@ -156,10 +160,10 @@ Information that cannot be obtained automatically from external endpoints, such 
 images, and startup arguments. Configuration values cannot substitute for logs or profiler evidence of the kernel actually running.
 
 <!-- translation-source-sha256: f9739b38f9f61cd86aadbd5a826ad69c9d2be2d06af88ef48c6ce0da975faf06 # Run Evaluations and Interpret Reports -->
-<!-- translation-source-sha256: f0edfa37cd04f9dfe0be64f577997bfdad097b4469ad4d3e302005c5a60ca031 ## Create and Complete an Evaluation Run -->
+<!-- translation-source-sha256: 4d76189558953b56f82ef6b7e3d48f33a24175b87b913f7403082a2f613302c8 ## Create and Complete an Evaluation Run -->
 <!-- translation-source-sha256: 31e536c2a0ab236e8edb522663d6ea858d86f46947b21739891a061b81312a0e ## Metric Definitions -->
 <!-- translation-source-sha256: 871cc2986b1a6760bc8e1ecc6f88d9a205d64ae4ead29ea543600667846329a3 ## Advanced Settings -->
 <!-- translation-source-sha256: ccc5f7a7ffa359583469d7f8fbb4edb89fc3eb27359ca9031ad7ce3825f316ba ### Choose a Load Mode -->
 <!-- translation-source-sha256: c5b36f04f4e5e599581d9aab784a1b91ed28bd76d637cf34e519a5fcbbb50973 ### Set Experience Thresholds -->
 <!-- translation-source-sha256: c3b231348f08f97ababe242abec0e4617299abc20e50ce15ffeb73d2ea31f888 ## Request and Session Evidence -->
-<!-- translation-source-sha256: 9a602f5c6614aa956670c2b2240f069094d97b51555ec2e08a6b9d723167c497 ## Export and Compare -->
+<!-- translation-source-sha256: bf8205bb60e59f34d9b5606ead5d639917299324a16464051faba4898933ccc2 ## Export and Compare -->

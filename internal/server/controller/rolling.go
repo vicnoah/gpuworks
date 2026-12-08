@@ -32,7 +32,7 @@ func (c *Controller) rollRestart(dep *store.Deployment, insts []store.Instance, 
 		inst := slot.Inst
 		if inst == nil || inst.State != proto.InstRunning || incomplete[inst.UUID] {
 			unavailable++
-			if inst == nil && len(planning.ChargedAttempts(match.Failed[slot.Key])) >= c.maxAttempts {
+			if inst == nil && planning.AttemptsExhausted(match.Failed[slot.Key], c.attemptCap()) {
 				stalled = &match.Slots[i]
 			}
 		}
@@ -86,7 +86,7 @@ func (c *Controller) recordRollStalled(dep *store.Deployment, since time.Time, s
 	if nodes, err := c.store.NodeUUIDsOfInstances(uuids); err == nil && len(nodes) > 0 {
 		params[store.EventParamNodeUUIDs] = nodes
 	}
-	c.store.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentRollingStalled, params)
+	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentRollingStalled, params)
 }
 
 // rollReplacementRefused checks, before a rolling restart drains a

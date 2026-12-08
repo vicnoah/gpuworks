@@ -61,8 +61,8 @@ export interface SlurmClusterSource {
 /** Why the platform cannot set an entry up or remove it (dto.SlurmCluster.OperationBlocked). */
 export type SlurmOperationBlocked = "no_source" | "no_provider" | "provider_unsupported" | "cluster_unknown" | "cluster_listing_pending" | "cluster_listing_failed" | "not_slurm_cluster" | "revoked";
 
-/** Why deleting an entry together with its nodes is not possible now: an agent is connected, or a node has instances. */
-export type SlurmDeleteBlocker = "online" | "instances";
+/** Why deleting an entry together with its nodes is not possible now: an agent is connected, a node has instances, or a deployment names a node. */
+export type SlurmDeleteBlocker = "online" | "instances" | "deployments";
 
 /** A Slurm cluster whose GPU nodes join through a health check in its slurm.conf (dto.SlurmCluster). */
 export interface SlurmCluster {

@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Rank-scoped weights (ADR 0076): each rank of a multi-node replica downloads
@@ -18,7 +19,7 @@ import (
 // rank 1's subfolder and none for rank 0's; the replica waits for it, and
 // once it is there each rank records and mounts its own files.
 func TestRankScopedWeightsEachRankReadsItsOwnArtifact(t *testing.T) {
-	st, err := store.Open("file:rank_scoped_weights_own_artifact?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "rank_scoped_weights_own_artifact"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

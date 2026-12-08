@@ -61,7 +61,7 @@ func RunDetached(ctx context.Context, r DetachedRun) (string, error) {
 		timeout = DefaultRunTimeout
 	}
 	loggedArgs := commandlog.RedactArgv(r.Args)
-	slog.Info("runtime command", "runtime", r.CLI, "args", loggedArgs)
+	slog.Info("runtime command", "runtime", r.CLI, "args", commandlog.Argv(loggedArgs))
 	cmd := exec.Command(r.CLI, r.Args...)
 	var stdout, stderr lockedBuffer
 	cmd.Stdout = &stdout
@@ -96,7 +96,7 @@ func RunDetached(ctx context.Context, r DetachedRun) (string, error) {
 		}
 		if err != nil {
 			message := strings.TrimSpace(stderr.String())
-			slog.Warn("runtime command failed", "runtime", r.CLI, "args", loggedArgs, "err", err, "stderr_tail", tailText(message, 400))
+			slog.Warn("runtime command failed", "runtime", r.CLI, "args", commandlog.Argv(loggedArgs), "err", err, "stderr_tail", tailText(message, 400))
 			cleanupErr := errors.Join(recordErr, removeCreatedRun(r, createdID))
 			if r.CreatedID != nil && createdID == "" && runWasKilled(err) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("%s run client was killed before container creation could be confirmed", r.CLI))

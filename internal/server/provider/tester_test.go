@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider/testconn"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 var testerNow = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
@@ -399,7 +400,7 @@ func TestCredentialRedactor(t *testing.T) {
 
 func savedTesterService(t *testing.T, drv Driver, network *testerNet) (*Service, *store.Store) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

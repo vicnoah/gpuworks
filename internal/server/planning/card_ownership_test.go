@@ -6,6 +6,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // nodeWithForeignCards is a node of four cards where only two are its own:
@@ -52,7 +53,7 @@ func TestCapacityCountsOnlyTheNodesOwnCards(t *testing.T) {
 // The scheduler never sees the cards this node does not own, so no plan can
 // name one.
 func TestNodeSnapshotHidesCardsOwnedElsewhere(t *testing.T) {
-	st, err := store.Open("file:planning_card_ownership?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_card_ownership"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

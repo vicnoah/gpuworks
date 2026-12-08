@@ -36,25 +36,33 @@ func (s *storageRuntime) parkedLocked(key string) (proto.ModelFileTask, bool) {
 }
 
 func (n *NodeRuntime) parkedModelFile(key string) (proto.ModelFileTask, bool) {
-	if n.storage == nil {
+	return n.storageWork().parked(key)
+}
+
+func (s *storageRuntime) parked(key string) (proto.ModelFileTask, bool) {
+	if s == nil {
 		return proto.ModelFileTask{}, false
 	}
-	n.storage.mu.RLock()
-	defer n.storage.mu.RUnlock()
-	return n.storage.parkedLocked(key)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.parkedLocked(key)
 }
 
 func (n *NodeRuntime) parkedModelFiles() []proto.ModelFileTask {
-	if n.storage == nil {
+	return n.storageWork().allParked()
+}
+
+func (s *storageRuntime) allParked() []proto.ModelFileTask {
+	if s == nil {
 		return nil
 	}
-	n.storage.mu.RLock()
-	defer n.storage.mu.RUnlock()
-	tasks := make([]proto.ModelFileTask, 0, len(n.storage.waiting)+len(n.storage.writerWaiting))
-	for _, task := range n.storage.waiting {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	tasks := make([]proto.ModelFileTask, 0, len(s.waiting)+len(s.writerWaiting))
+	for _, task := range s.waiting {
 		tasks = append(tasks, task)
 	}
-	for _, task := range n.storage.writerWaiting {
+	for _, task := range s.writerWaiting {
 		tasks = append(tasks, task)
 	}
 	return tasks
@@ -71,10 +79,13 @@ func (n *NodeRuntime) modelFileParked(task proto.ModelFileTask) bool {
 // while it is still the key's parked task, so it cannot put an outdated task
 // back over a newer one or over an eviction.
 func (n *NodeRuntime) parkModelFile(task proto.ModelFileTask, writer, retry bool) bool {
-	if n.storage == nil {
+	return n.storageWork().park(task, writer, retry)
+}
+
+func (s *storageRuntime) park(task proto.ModelFileTask, writer, retry bool) bool {
+	if s == nil {
 		return false
 	}
-	s := n.storage
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if retry {
@@ -108,10 +119,13 @@ var parkWriterModelFileForTask = (*NodeRuntime).parkWriterModelFile
 // and the caller must do nothing. A fresh task is never refused; it removes only
 // an entry with its own TransferID.
 func (n *NodeRuntime) settleParkedModelFile(task proto.ModelFileTask, retry bool) bool {
-	if n.storage == nil {
+	return n.storageWork().settle(task, retry)
+}
+
+func (s *storageRuntime) settle(task proto.ModelFileTask, retry bool) bool {
+	if s == nil {
 		return true
 	}
-	s := n.storage
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.parkedLocked(task.Key)
@@ -128,21 +142,28 @@ func (n *NodeRuntime) settleParkedModelFile(task proto.ModelFileTask, retry bool
 // dropWaiting forgets the task parked for key, so it does not run when its
 // storage recovers after the model was deleted meanwhile.
 func (n *NodeRuntime) dropWaiting(key string) {
-	if n.storage == nil {
+	n.storageWork().drop(key)
+}
+
+func (s *storageRuntime) drop(key string) {
+	if s == nil {
 		return
 	}
-	n.storage.mu.Lock()
-	delete(n.storage.waiting, key)
-	delete(n.storage.writerWaiting, key)
-	n.storage.mu.Unlock()
+	s.mu.Lock()
+	delete(s.waiting, key)
+	delete(s.writerWaiting, key)
+	s.mu.Unlock()
 }
 
 // dropParkedModelFile forgets task if it is still the key's parked task.
 func (n *NodeRuntime) dropParkedModelFile(task proto.ModelFileTask) {
-	if n.storage == nil {
+	n.storageWork().dropTask(task)
+}
+
+func (s *storageRuntime) dropTask(task proto.ModelFileTask) {
+	if s == nil {
 		return
 	}
-	s := n.storage
 	s.mu.Lock()
 	if current, ok := s.parkedLocked(task.Key); ok && sameModelFileTask(current, task) {
 		delete(s.waiting, task.Key)
@@ -155,10 +176,13 @@ func (n *NodeRuntime) dropParkedModelFile(task proto.ModelFileTask) {
 // transferID. A stop for an earlier transfer arrives late and must not remove
 // the task of the transfer that replaced it.
 func (n *NodeRuntime) dropParkedTransfer(key, transferID string) {
-	if n.storage == nil {
+	n.storageWork().dropTransfer(key, transferID)
+}
+
+func (s *storageRuntime) dropTransfer(key, transferID string) {
+	if s == nil {
 		return
 	}
-	s := n.storage
 	s.mu.Lock()
 	if current, ok := s.parkedLocked(key); ok && current.TransferID == transferID {
 		delete(s.waiting, key)
@@ -182,16 +206,10 @@ func (n *NodeRuntime) retryParkedModelFile(ctx context.Context, snapshot proto.M
 // wakeModelWriters retries the tasks waiting for a path owner or a copy slot
 // after a writer returned.
 func (n *NodeRuntime) wakeModelWriters(ctx context.Context) {
-	if n.storage == nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
-	s := n.storage
-	s.mu.RLock()
-	waiting := make([]proto.ModelFileTask, 0, len(s.writerWaiting))
-	for _, task := range s.writerWaiting {
-		waiting = append(waiting, task)
-	}
-	s.mu.RUnlock()
+	waiting := n.storageWork().writersParked()
 	if len(waiting) == 0 {
 		return
 	}
@@ -203,4 +221,18 @@ func (n *NodeRuntime) wakeModelWriters(ctx context.Context) {
 			n.retryParkedModelFile(ctx, task)
 		}
 	}()
+}
+
+// writersParked is the tasks waiting for a path owner or a copy slot.
+func (s *storageRuntime) writersParked() []proto.ModelFileTask {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	waiting := make([]proto.ModelFileTask, 0, len(s.writerWaiting))
+	for _, task := range s.writerWaiting {
+		waiting = append(waiting, task)
+	}
+	return waiting
 }

@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A new memory limit reaches a running slice in place: the instance the
@@ -18,7 +19,7 @@ import (
 // change left out keeps its limit and is not replaced for it either; it takes
 // the deployment's limit at its next restart.
 func TestDGPULimitChangeIsPushedInPlace(t *testing.T) {
-	st, err := store.Open("file:controller_quota_change_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_quota_change_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestDGPULimitChangeIsPushedInPlace(t *testing.T) {
 }
 
 func TestPartitionBackendDriftTriggersInstanceReplacement(t *testing.T) {
-	st, err := store.Open("file:controller_backend_drift_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_backend_drift_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestPartitionBackendDriftTriggersInstanceReplacement(t *testing.T) {
 // generation's teardown, every retry finds the instance already marked:
 // the timeline gets one entry for it, not one per retry.
 func TestPartitionChangeMarksRemovalOnce(t *testing.T) {
-	st, err := store.Open("file:controller_partition_once_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_partition_once_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
@@ -32,26 +31,27 @@ func manyModelPackageFixture(t *testing.T, n int) fstest.MapFS {
 // The copy compared the whole staged tree after every entry, so a package of
 // a thousand entries took most of a minute to publish and a joining member
 // spent that inside its join. Four times the entries must cost about four
-// times the work, not sixteen.
+// times the work, not sixteen. The work is the stats and opens the
+// publication makes, counted rather than timed: a shared runner's load moves
+// a wall-clock ratio, never this count.
 func TestPackageRootContextCopyScalesWithThePackage(t *testing.T) {
-	publish := func(n int) time.Duration {
-		best := time.Duration(0)
-		for range 2 {
-			root, _ := packageRootFixture(t)
-			source := manyModelPackageFixture(t, n)
-			started := time.Now()
-			if _, published, err := PutRootContext(t.Context(), root, source); err != nil || !published {
-				t.Fatalf("publishing %d models: published=%v err=%v", n, published, err)
-			}
-			if took := time.Since(started); best == 0 || took < best {
-				best = took
-			}
+	t.Cleanup(func() { packageFileOperations = nil })
+	publish := func(n int) int {
+		root, _ := packageRootFixture(t)
+		source := manyModelPackageFixture(t, n)
+		operations := 0
+		packageFileOperations = func() { operations++ }
+		_, published, err := PutRootContext(t.Context(), root, source)
+		packageFileOperations = nil
+		if err != nil || !published {
+			t.Fatalf("publishing %d models: published=%v err=%v", n, published, err)
 		}
-		return best
+		return operations
 	}
 	small, large := publish(150), publish(600)
-	if large > 9*small {
-		t.Fatalf("600 models took %s and 150 took %s: the copy grows faster than the package", large, small)
+	t.Logf("file operations: 150 models %d, 600 models %d", small, large)
+	if small == 0 || large > 5*small {
+		t.Fatalf("600 models made %d file operations and 150 made %d: the copy grows faster than the package", large, small)
 	}
 }
 

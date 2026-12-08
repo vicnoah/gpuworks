@@ -42,11 +42,16 @@ export type PreviewMessage =
   | { type: "open"; url: string };
 
 /**
- * looksLikeHTMLDocument reports a reply that is itself an HTML document
- * rather than Markdown with a fenced block.
+ * documentPreviewLanguage names the preview language of a reply that is
+ * itself a document rather than Markdown with a fenced block: an HTML page,
+ * or an SVG image (what image-to-SVG models such as Unlimited-SVG answer,
+ * optionally after an XML declaration and an SVG doctype).
  */
-export function looksLikeHTMLDocument(content: string): boolean {
-  return /^(<!doctype\s+html|<html[\s>])/i.test(content.trimStart());
+export function documentPreviewLanguage(content: string): "html" | "svg" | undefined {
+  const head = content.trimStart();
+  if (/^(<!doctype\s+html|<html[\s>])/i.test(head)) return "html";
+  if (/^(<\?xml[^>]*\?>\s*)?(<!doctype\s+svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return "svg";
+  return undefined;
 }
 
 /**
@@ -122,6 +127,15 @@ export function buildPreviewDocument(source: string, { allowNetwork }: { allowNe
   script.textContent = bootstrapScript(!allowNetwork);
   injected.push(script);
   doc.head.prepend(...injected);
+  // A bare <svg> (an image-to-SVG model's whole reply) carries its own pixel
+  // size, often larger than the drawer: scale it into the frame by its
+  // viewBox instead of making the reader scroll around it.
+  const [only, ...rest] = [...doc.body.children];
+  if (only?.tagName.toLowerCase() === "svg" && !rest.length) {
+    const fit = doc.createElement("style");
+    fit.textContent = "html,body{margin:0;height:100%}body>svg{display:block;width:100%;height:100%}";
+    doc.head.append(fit);
+  }
   return `<!doctype html>\n${doc.documentElement.outerHTML}`;
 }
 

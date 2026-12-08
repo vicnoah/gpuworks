@@ -17,7 +17,7 @@ afterEach(cleanup);
 for (const language of ["en", "zh"] as const) {
   test(`a failed forced re-fetch over a held image reads as a failure with its reason (${language})`, async () => {
     const { i18n, locale } = await createI18n(["images"], language);
-    const nodeText = locale.images.nodeTable as Record<string, string>;
+    const expand = locale.common.resourceTable.expandRow;
     const version = {
       id: 9, series_id: 3, name: "runner", image_ref: "canonical.example/team/runner:v1",
       source: "custom", enabled: true, reference_count: 0, registry_sources: [],
@@ -37,14 +37,14 @@ for (const language of ["en", "zh"] as const) {
 
     const failed = screen.getByRole("row", { name: /(^|\s)host-refetch / });
     assert.equal(within(failed).queryByText("URL", { exact: true }), null, "the failed attempt is not where the held image came from");
-    fireEvent.click(within(failed).getByRole("button", { name: nodeText.expand }));
+    fireEvent.click(within(failed).getByRole("button", { name: expand }));
     const want = language === "en"
       ? "The re-fetch failed; this node keeps the image it already had. Reason: load image archive: unexpected EOF"
       : "重新获取失败，该节点保留原有镜像。原因：load image archive: unexpected EOF";
     screen.getByText(want, { exact: true });
 
     const ok = screen.getByRole("row", { name: /(^|\s)host-ok / });
-    fireEvent.click(within(ok).getByRole("button", { name: nodeText.expand }));
+    fireEvent.click(within(ok).getByRole("button", { name: expand }));
     screen.getByText("image archive loaded", { exact: true });
   });
 }

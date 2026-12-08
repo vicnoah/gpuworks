@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // RuntimeDeviceGroup owns accelerator device nodes that the host leaves
@@ -102,7 +103,7 @@ func hostDeviceGroupOps() deviceGroupOps {
 		stat:        os.Stat,
 		lookupGroup: user.LookupGroup,
 		addGroup: func(ctx context.Context, name string) error {
-			slog.Info("runtime command", "runtime", "udocker", "args", []string{"groupadd", "--system", name})
+			slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"groupadd", "--system", name}))
 			if out, err := exec.CommandContext(ctx, "groupadd", "--system", name).CombinedOutput(); err != nil {
 				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 			}

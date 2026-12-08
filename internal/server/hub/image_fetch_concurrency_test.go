@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Both callers finish their real reads before either may write. This controls
@@ -41,7 +42,7 @@ func TestConcurrentLocalImageImportsStartOneAttempt(t *testing.T) {
 		for _, existing := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-%s/existing=%v", pair[0], pair[1], existing), func(t *testing.T) {
 				calls := make(chan string, 4)
-				h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(env proto.Envelope) string {
+				h := newArchiveURLHub(t, memdb.DSN(t, ""), func(env proto.Envelope) string {
 					var req struct {
 						Method string `json:"method"`
 						Params struct {
@@ -119,7 +120,7 @@ func TestConcurrentLocalImageImportsStartOneAttempt(t *testing.T) {
 func TestPeerImageStartCannotReplaceConcurrentLocalImport(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
-			h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", nil)
+			h := newArchiveURLHub(t, memdb.DSN(t, ""), nil)
 			source, err := h.store.RegisterNode("peer", store.HashToken("peer-token"), "peer")
 			if err != nil {
 				t.Fatal(err)

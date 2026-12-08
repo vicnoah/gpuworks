@@ -14,9 +14,10 @@ var (
 	// ErrUserDisabled: the account is disabled; sign-in, platform tokens and
 	// inference API keys of this user are refused (USER_DISABLED).
 	ErrUserDisabled = errors.New("user is disabled")
-	// ErrLastLocalAdmin: disabling this account would leave no enabled local
-	// administrator, the floor of ADR 0071 decision 11.
-	ErrLastLocalAdmin = errors.New("the last enabled local administrator cannot be disabled")
+	// ErrLastLocalAdmin: disabling or locking this account would leave no
+	// local administrator who can sign in (enabled and not locked), the
+	// floor of ADR 0071 decision 11 as ADR 0100 decision 4 counts it.
+	ErrLastLocalAdmin = errors.New("the last local administrator who can sign in cannot be disabled or locked")
 	// ErrIdentityTaken: the (source, subject) pair is already linked, to this
 	// user or another one.
 	ErrIdentityTaken = errors.New("the external identity is already linked")
@@ -30,54 +31,72 @@ var identitySourcePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
 // free-form description.
 const maxIdentitySubject = 256
 
-// UserByID is one account, disabled or not.
-func (s *Store) UserByID(id uint) (*User, error) {
+// UserByID is TenantStore.UserByID in the default tenant.
+func (s *Store) UserByID(id uint) (*User, error) { return s.defaultTenant().UserByID(id) }
+
+// UserByID is one account of the tenant, disabled or not.
+func (t *TenantStore) UserByID(id uint) (*User, error) {
 	var u User
-	if err := s.reader().First(&u, id).Error; err != nil {
+	if err := t.users(t.reader()).First(&u, id).Error; err != nil {
 		return nil, sessionLookupError(err)
 	}
 	return &u, nil
 }
 
-// ListUsers is every account in id order, disabled ones included: an
-// administrator manages the accounts the platform holds.
-func (s *Store) ListUsers() ([]User, error) {
+// ListUsers is TenantStore.ListUsers in the default tenant.
+func (s *Store) ListUsers() ([]User, error) { return s.defaultTenant().ListUsers() }
+
+// ListUsers is every account of the tenant in id order, disabled ones
+// included: an administrator manages the accounts the platform holds.
+func (t *TenantStore) ListUsers() ([]User, error) {
 	var out []User
-	if err := s.reader().Order("id").Find(&out).Error; err != nil {
+	if err := t.users(t.reader()).Order("id").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// FindUserByIdentity answers the enabled account linked to (source, subject):
-// ErrNotFound when no account is linked, and ErrUserDisabled, with no account,
-// when the linked one is disabled, so a sign-in through an identity source
-// cannot skip the disabled check (ADR 0085 decisions 5 and 7). The pair is the
+// FindUserByIdentity answers the account linked to (source, subject) when it
+// may sign in: ErrNotFound when no account is linked, and, with no account,
+// ErrUserDisabled when the linked one is disabled or an AccountLockedError
+// when it is locked, so a sign-in through an identity source cannot skip the
+// state check (ADR 0085 decisions 5 and 7, ADR 0100 decision 1). The pair is the
 // only key, never a username or an email. An administrator who needs the
 // account whatever its state reads it with ExternalIdentities and UserByID.
 func (s *Store) FindUserByIdentity(source, subject string) (*User, error) {
+	return s.defaultTenant().FindUserByIdentity(source, subject)
+}
+
+// FindUserByIdentity is Store.FindUserByIdentity within the tenant: the same
+// (source, subject) in another tenant is another person's link (ADR 0094).
+func (t *TenantStore) FindUserByIdentity(source, subject string) (*User, error) {
 	if !identitySourcePattern.MatchString(source) || subject == "" || len(subject) > maxIdentitySubject {
 		return nil, ErrNotFound
 	}
 	var identity UserIdentity
-	if err := s.reader().Where("source = ? AND subject = ?", source, subject).First(&identity).Error; err != nil {
+	if err := t.identities(t.reader()).Where("source = ? AND subject = ?", source, subject).First(&identity).Error; err != nil {
 		return nil, sessionLookupError(err)
 	}
-	u, err := s.UserByID(identity.UserID)
+	u, err := t.UserByID(identity.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if u.DisabledAt != nil {
-		return nil, ErrUserDisabled
+	if err := AccountRefusalWithLock(u, AccountUseSignIn, time.Now().UTC()); err != nil {
+		return nil, err
 	}
 	return u, nil
 }
 
-// ExternalIdentities is the accounts' links to outside identity sources, in
-// creation order.
+// ExternalIdentities is TenantStore.ExternalIdentities in the default tenant.
 func (s *Store) ExternalIdentities(userID uint) ([]UserIdentity, error) {
+	return s.defaultTenant().ExternalIdentities(userID)
+}
+
+// ExternalIdentities is the account's links to outside identity sources, in
+// creation order.
+func (t *TenantStore) ExternalIdentities(userID uint) ([]UserIdentity, error) {
 	var out []UserIdentity
-	if err := s.reader().Where("user_id = ?", userID).Order("id").Find(&out).Error; err != nil {
+	if err := t.identities(t.reader()).Where("user_id = ?", userID).Order("id").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -87,6 +106,12 @@ func (s *Store) ExternalIdentities(userID uint) ([]UserIdentity, error) {
 // creates an account and never changes its role: an identity connector cannot
 // make anyone an administrator (ADR 0085 decision 5).
 func (s *Store) LinkIdentity(userID uint, source, subject string) (*UserIdentity, error) {
+	return s.defaultTenant().LinkIdentity(userID, source, subject)
+}
+
+// LinkIdentity is Store.LinkIdentity within the tenant: the account and the
+// link are both the tenant's.
+func (t *TenantStore) LinkIdentity(userID uint, source, subject string) (*UserIdentity, error) {
 	if !identitySourcePattern.MatchString(source) {
 		return nil, fmt.Errorf("identity source %q: %w", source, ErrInvalidIdentity)
 	}
@@ -94,20 +119,21 @@ func (s *Store) LinkIdentity(userID uint, source, subject string) (*UserIdentity
 		return nil, fmt.Errorf("identity subject length %d: %w", len(subject), ErrInvalidIdentity)
 	}
 	var out UserIdentity
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := t.db().Transaction(func(tx *gorm.DB) error {
 		var u User
-		if err := tx.First(&u, userID).Error; err != nil {
+		if err := t.users(tx).First(&u, userID).Error; err != nil {
 			return sessionLookupError(err)
 		}
 		var existing UserIdentity
-		err := tx.Where("source = ? AND subject = ?", source, subject).First(&existing).Error
+		err := t.identities(tx).Where("source = ? AND subject = ?", source, subject).First(&existing).Error
 		if err == nil {
 			return ErrIdentityTaken
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		out = UserIdentity{UserID: userID, Source: source, Subject: subject, CreatedAt: time.Now().UTC()}
+		// The link copies its tenant from the user row (ADR 0094 decision 4).
+		out = UserIdentity{UserID: userID, TenantID: u.TenantID, Source: source, Subject: subject, CreatedAt: time.Now().UTC()}
 		return identityWriteError(tx.Create(&out).Error)
 	})
 	if err != nil {
@@ -116,7 +142,7 @@ func (s *Store) LinkIdentity(userID uint, source, subject string) (*UserIdentity
 	return &out, nil
 }
 
-// identityWriteError maps the unique (source, subject) index to
+// identityWriteError maps the unique (tenant, source, subject) index to
 // ErrIdentityTaken: two links of the same pair racing past the read above
 // meet it on insert. It reads SQLite's typed extended result code, like
 // syncGroupWriteError, and never the driver's English text.
@@ -136,12 +162,17 @@ var ErrInvalidIdentity = errors.New("invalid external identity")
 // removed. A link of another account is ErrNotFound, so an administrator
 // cannot take one away by guessing its id.
 func (s *Store) UnlinkIdentity(userID, identityID uint) (*UserIdentity, error) {
+	return s.defaultTenant().UnlinkIdentity(userID, identityID)
+}
+
+// UnlinkIdentity is Store.UnlinkIdentity within the tenant.
+func (t *TenantStore) UnlinkIdentity(userID, identityID uint) (*UserIdentity, error) {
 	var removed UserIdentity
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND user_id = ?", identityID, userID).First(&removed).Error; err != nil {
+	err := t.db().Transaction(func(tx *gorm.DB) error {
+		if err := t.identities(tx).Where("id = ? AND user_id = ?", identityID, userID).First(&removed).Error; err != nil {
 			return sessionLookupError(err)
 		}
-		return tx.Delete(&UserIdentity{}, removed.ID).Error
+		return t.identities(tx).Where("id = ?", removed.ID).Delete(&UserIdentity{}).Error
 	})
 	if err != nil {
 		return nil, err
@@ -153,97 +184,51 @@ func (s *Store) UnlinkIdentity(userID, identityID uint) (*UserIdentity, error) {
 // deleted at once, sign-in, platform tokens and inference API keys are refused
 // with USER_DISABLED, and its data and keys are kept. Running workloads are
 // not interrupted. Disabling an already disabled account changes nothing.
-func (s *Store) DisableUser(id uint) (*User, error) {
-	var out User
-	var sessions []ManagementSession
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&out, id).Error; err != nil {
-			return sessionLookupError(err)
-		}
-		var err error
-		sessions, err = disableUserTx(tx, &out)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.userDisabled(id, sessions)
-	return &out, nil
-}
+func (s *Store) DisableUser(id uint) (*User, error) { return s.defaultTenant().DisableUser(id) }
 
-// disableUserTx disables u, read in tx, and answers the sessions it deleted.
-// An account already disabled is left as it is.
-func disableUserTx(tx *gorm.DB, u *User) ([]ManagementSession, error) {
-	if u.DisabledAt != nil {
-		return nil, nil
-	}
-	if u.IsLocalAdmin() {
-		var remaining int64
-		if err := tx.Model(&User{}).
-			Where("role = ? AND local_admin = ? AND disabled_at IS NULL AND id <> ?", "admin", true, u.ID).
-			Count(&remaining).Error; err != nil {
-			return nil, err
-		}
-		if remaining == 0 {
-			return nil, ErrLastLocalAdmin
-		}
-	}
-	now := time.Now().UTC()
-	if err := tx.Model(&User{}).Where("id = ?", u.ID).Update("disabled_at", now).Error; err != nil {
-		return nil, err
-	}
-	u.DisabledAt = &now
-	var sessions []ManagementSession
-	if err := tx.Where("user_id = ?", u.ID).Find(&sessions).Error; err != nil {
-		return nil, err
-	}
-	return sessions, tx.Where("user_id = ?", u.ID).Delete(&ManagementSession{}).Error
-}
-
-// userDisabled runs after the commit that disabled an account.
-func (s *Store) userDisabled(id uint, sessions []ManagementSession) {
-	// An open stream re-checks its credential on this topic and ends before
-	// it forwards another change.
-	for _, session := range sessions {
-		s.publishManagementSession(session.TokenHash, "user-disabled")
-	}
-	// New requests in this process see the disablement at once; other
-	// processes follow within their caches' TTLs (ADR 0085 decision 7).
-	s.apiKeys.forgetUser(id)
-	s.platformTokens.forgetUser(id)
+// DisableUser is Store.DisableUser within the tenant.
+func (t *TenantStore) DisableUser(id uint) (*User, error) {
+	return t.changeUser(id, func(tx *gorm.DB, u *User) (accountChange, error) { return t.disableUserTx(tx, u) })
 }
 
 // EnableUser restores a disabled account; its data and keys work again.
-// Enabling an already enabled account changes nothing.
-func (s *Store) EnableUser(id uint) (*User, error) {
+// Enabling an already enabled account changes nothing, and a lock stays.
+func (s *Store) EnableUser(id uint) (*User, error) { return s.defaultTenant().EnableUser(id) }
+
+// EnableUser is Store.EnableUser within the tenant.
+func (t *TenantStore) EnableUser(id uint) (*User, error) {
+	return t.changeUser(id, func(tx *gorm.DB, u *User) (accountChange, error) { return t.enableUserTx(tx, u) })
+}
+
+// changeUser reads the tenant's account id and applies a state write to it
+// in one transaction, then runs what follows its commit.
+func (t *TenantStore) changeUser(id uint, write func(*gorm.DB, *User) (accountChange, error)) (*User, error) {
 	var out User
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&out, id).Error; err != nil {
+	var change accountChange
+	err := t.db().Transaction(func(tx *gorm.DB) error {
+		if err := t.users(tx).First(&out, id).Error; err != nil {
 			return sessionLookupError(err)
 		}
-		return enableUserTx(tx, &out)
+		var err error
+		change, err = write(tx, &out)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.userEnabled(id)
+	t.s.accountChanged(t.id, out.ID, change)
 	return &out, nil
 }
 
-// enableUserTx enables u, read in tx; an enabled account is left as it is.
-func enableUserTx(tx *gorm.DB, u *User) error {
-	if u.DisabledAt == nil {
-		return nil
-	}
-	if err := tx.Model(&User{}).Where("id = ?", u.ID).Update("disabled_at", nil).Error; err != nil {
+// updateUserTx writes columns of u's row in tx together with updated_at,
+// set to now, and puts now on u: an account a write answers carries the
+// updated_at the write stored. Left to GORM, updated_at would be stamped in
+// the row only, and the caller would answer the value read before the write.
+func (t *TenantStore) updateUserTx(tx *gorm.DB, u *User, columns map[string]any, now time.Time) error {
+	columns["updated_at"] = now
+	if err := t.users(tx).Where("id = ?", u.ID).Updates(columns).Error; err != nil {
 		return err
 	}
-	u.DisabledAt = nil
+	u.UpdatedAt = now
 	return nil
-}
-
-// userEnabled runs after the commit that enabled an account.
-func (s *Store) userEnabled(id uint) {
-	s.apiKeys.forgetUser(id)
-	s.platformTokens.forgetUser(id)
 }

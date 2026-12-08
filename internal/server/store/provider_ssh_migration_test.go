@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestProviderSSHConnectionsMigration(t *testing.T) {
-	st, err := Open("file:provider_ssh_connections_migration?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "provider_ssh_connections_migration"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +25,7 @@ func TestProviderSSHConnectionsMigration(t *testing.T) {
 }
 
 func TestUpsertProviderInstanceClearsRemovedSSHConnections(t *testing.T) {
-	st, err := Open("file:provider_ssh_connections_clear?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "provider_ssh_connections_clear"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,6 +42,14 @@ func (c Command) String() string {
 	return strings.Join(parts, " ")
 }
 
+// SudoProgram is the sudo the installer runs privileged commands through, by
+// its absolute path and never looked up on PATH: a login can put a wrapper
+// named sudo ahead of the real one. The gcc-toolset wrapper that EL8's
+// /etc/bashrc enables is one; it empties every argument that contains a
+// single quote, so a privileged `sh -c SCRIPT` ran an empty script and
+// succeeded having done nothing. Root runs the commands itself.
+const SudoProgram = "/usr/bin/sudo"
+
 // Runner executes commands. Tests inject a recording runner; production uses
 // ExecRunner.
 type Runner interface {
@@ -54,9 +62,16 @@ type ExecRunner struct {
 	// Euid reports the effective uid; nil means os.Geteuid. Tests set it to
 	// exercise the sudo path without being root.
 	Euid func() int
+	// SudoPath is the sudo privileged commands run through; empty means
+	// SudoProgram. Tests point it at a stand-in.
+	SudoPath string
 	// Stderr receives command output when a Command carries no explicit writer,
 	// so the operator sees what the install is doing.
 	Stderr io.Writer
+	// KeepProcessGroup keeps a command run as an account (Command.As) in
+	// this process's group instead of one of its own: `service-stopped-steps
+	// apply`, itself in a group of its own, runs its steps' commands so.
+	KeepProcessGroup bool
 }
 
 // Run executes cmd and discards its stdout.
@@ -87,6 +102,13 @@ func (r ExecRunner) stderr(cmd Command) io.Writer {
 	return io.Discard
 }
 
+func (r ExecRunner) sudo() string {
+	if r.SudoPath != "" {
+		return r.SudoPath
+	}
+	return SudoProgram
+}
+
 func (r ExecRunner) euid() int {
 	if r.Euid != nil {
 		return r.Euid()
@@ -110,7 +132,7 @@ func (r ExecRunner) exec(ctx context.Context, cmd Command, stdout, stderr io.Wri
 		// cached ticket and fails on its own without one, so an unattended run
 		// errors loudly instead of hanging.
 		args = append([]string{path}, args...)
-		path = "sudo"
+		path = r.sudo()
 	}
 	c := exec.CommandContext(ctx, path, args...)
 	c.Dir = cmd.Dir

@@ -72,6 +72,8 @@ func (c *Conn) handleStream(ctx context.Context, stream *yamux.Stream) {
 		c.handleStorageUpload(ctx, hdr, stream)
 	case proto.StreamStorageDownload:
 		c.handleStorageDownload(ctx, hdr, stream)
+	case proto.StreamLaneRetire:
+		c.handleLaneRetire(stream)
 	default:
 		_ = stream.Close()
 	}

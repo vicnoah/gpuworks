@@ -12,6 +12,10 @@ import (
 // evaluate shows it and create persists it.
 type rankImageResolver func(*store.Node) string
 
+// imageKVResolver answers what an image declares about the engine's native KV
+// offload (ADR 0098), so each rank's launch is held to its own image.
+type imageKVResolver func(image string) deploy.ImageKVOffload
+
 // preflightCreateRuntimes replays the launch of every rank on its own node
 // before any model, image or deployment write, with the image that rank
 // resolves to. The controller still performs its own authoritative per-rank
@@ -19,7 +23,7 @@ type rankImageResolver func(*store.Node) string
 // avoid fail the create atomically. Warnings are for evaluate and are dropped
 // here. An unpinned node (automatic placement) has no runtime yet, so the
 // checks that depend on one wait for the controller.
-func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver) error {
+func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, imageKV imageKVResolver) error {
 	resolve := func(input deploy.ResolveLaunchInput, node *store.Node, context string) error {
 		if node != nil {
 			input.Params.RuntimeDriver = node.RuntimeDriver
@@ -30,6 +34,9 @@ func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[st
 			if image := imageFor(node); image != "" {
 				input.Image = image
 			}
+		}
+		if imageKV != nil {
+			input.Params.ImageKV = imageKV(input.Image)
 		}
 		if _, _, err := resolveRequestLaunch(input, rawOverrides, components, modelMount); err != nil {
 			if context == "" {

@@ -17,7 +17,7 @@ import (
 // detail. A later transition clears it.
 func TestSetInstanceFailedRequiresAndRecordsItsReason(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.CreateInstance(&Instance{UUID: "server-failed", DeploymentID: 3, State: proto.InstPending}); err != nil {
+	if _, err := s.CreateInstance(&Instance{UUID: "server-failed", DeploymentID: fixtureDeploymentID(t, s), State: proto.InstPending}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetInstanceState("server-failed", proto.InstFailed, "no reason"); !errors.Is(err, ErrFailedNeedsReason) {
@@ -74,7 +74,7 @@ func TestSetInstanceFailedRequiresAndRecordsItsReason(t *testing.T) {
 func TestServerFailureDoesNotKeepTheStartsProgressPhase(t *testing.T) {
 	s := newTestStore(t)
 	for _, uuid := range []string{"leader", "asleep"} {
-		if _, err := s.CreateInstance(&Instance{UUID: uuid, DeploymentID: 3, State: proto.InstPending}); err != nil {
+		if _, err := s.CreateInstance(&Instance{UUID: uuid, DeploymentID: fixtureDeploymentID(t, s), State: proto.InstPending}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +115,7 @@ func TestServerFailureDoesNotKeepTheStartsProgressPhase(t *testing.T) {
 // wire allows, is read the way a current one is.
 func TestReportedRuntimeFailureIsNormalizedAndBounded(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.CreateInstance(&Instance{UUID: "reported", State: proto.InstStarting}); err != nil {
+	if _, err := s.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, s), UUID: "reported", State: proto.InstStarting}); err != nil {
 		t.Fatal(err)
 	}
 	failure := &proto.RuntimeFailure{Code: "engine_port_refused", Port: 30000, Evidence: []string{"a", "b", "c", "d", "e"}}
@@ -183,7 +183,7 @@ func TestOldAgentPortRefusalReadsAsItsCode(t *testing.T) {
 // of the ended phase is on the failure's own event.
 func TestServerFailureEventSummarizesThePhaseItEnds(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.CreateInstance(&Instance{UUID: "leader", DeploymentID: 3, State: proto.InstPending}); err != nil {
+	if _, err := s.CreateInstance(&Instance{UUID: "leader", DeploymentID: fixtureDeploymentID(t, s), State: proto.InstPending}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateInstanceStatus(proto.InstanceStatus{UUID: "leader", State: proto.InstStarting, Phase: proto.PhaseContainerUnpack, Progress: 0.4, BytesDone: 40, BytesTotal: 100}); err != nil {
@@ -214,7 +214,7 @@ func TestServerFailureEventSummarizesThePhaseItEnds(t *testing.T) {
 // keeps its sleep phase, which is what holds its GPU claim.
 func TestServerFailureKeepsASleepReportedAfterTheRowWasRead(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.CreateInstance(&Instance{UUID: "racing", DeploymentID: 3, State: proto.InstPending}); err != nil {
+	if _, err := s.CreateInstance(&Instance{UUID: "racing", DeploymentID: fixtureDeploymentID(t, s), State: proto.InstPending}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateInstanceStatus(proto.InstanceStatus{UUID: "racing", State: proto.InstRunning, Phase: proto.PhaseHealthCheck}); err != nil {

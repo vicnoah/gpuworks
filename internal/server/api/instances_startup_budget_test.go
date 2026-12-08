@@ -14,7 +14,7 @@ import (
 // rewriting the old attempt to today's automatic policy.
 func TestLegacyInstanceStartupBudgetIsExplainedOverHTTP(t *testing.T) {
 	h := newLaunchFactsHarness(t, "legacy-startup-budget")
-	_, err := h.store.CreateInstance(&store.Instance{UUID: "legacy-startup", DeploymentID: 999, State: proto.InstFailed,
+	_, err := h.store.CreateInstance(&store.Instance{UUID: "legacy-startup", DeploymentID: fixtureDeploymentID(t, h.store), State: proto.InstFailed,
 		DesiredStateJSON: `{"uuid":"legacy-startup","engine":"vllm","start_timeout_seconds":1800,"launch":{"command_mode":"engine","entrypoint":["vllm","serve","/model"],"argv":[],"env":{"VLLM_ENGINE_READY_TIMEOUT_S":"36000"}}}`,
 	})
 	if err != nil {

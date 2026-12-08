@@ -43,8 +43,29 @@ Letting multi-node and PD place automatically runs into one structural fact: acr
 - The units of an automatically placed PD deployment cannot span nodes; such units are still written by hand.
 - What changes is only who writes the nodes: switching the placement mode neither restarts anything nor changes any node.
 
+## Revision (2026-12-02): Vendor and Architecture of Manual Multi-Node Replicas
+
+**Background.** Every group the platform picks itself (automatic placement, the recommendation for manual replicas, node-loss rescheduling) has always required a replica's ranks to share one vendor and one architecture, but nodes written by hand were not checked. A replica that spans GPU vendors cannot start: its ranks use different collective libraries. A TP group that spans architectures within one vendor hangs in the engine as well: on vLLM 0.34 a TP=2 group of an H20 and an RTX 3090 waits forever, because the sm_86 rank skips symmetric memory and the sm_90 rank waits for it. Such groups end only at the start timeout, which some sites set to two hours. The line that explains the failure is often in a follower's output, while the failure record carried only the leader's (GWKS-590).
+
+1. **A manual multi-node replica cannot span vendors.** Create, evaluate, and editing the node list return 400 `DISTRIBUTED_VENDOR_MISMATCH` with `rank`, `node`, `vendor` and `expected_vendor`; rank 0's vendor is the expected one. A replica that a manual replica list (`units`) adds or changes returns 400 `REPLICA_UNIT_VENDOR_MISMATCH`, which also carries `replica`. A replica the list keeps unchanged stays as it is, as with the offline and node-requirement rules. Vendor identity comes only from `internal/accelerator`, and the check uses the same key that automatic placement groups by. A node whose vendor is unknown does not count as a mismatch.
+2. **Mixed architectures within one vendor get a warning, not a refusal.** Evaluate returns the non-blocking warning `DISTRIBUTED_ARCH_MIXED` with `rank`, `node`, `arch` and `expected_arch`; the architecture is the same key that automatic placement groups by. The warning says that TP across architectures is known to hang during initialization. The platform has no table of which engine and architecture combinations work, and a PP-only group across generations of one vendor may work, so it is not refused.
+3. **When a generation fails during startup, the failure record carries the other ranks' last output lines.** The record is a new `RuntimeFailure` field, `peers`, listing `rank`, `node` and `evidence` per rank. Each rank gets at most `MaxFailureEvidence` lines of at most `MaxFailureEvidenceChars` bytes each, the same bound as the leader's own evidence. The lines come from the instance logs the server has already received. They are read once, at the moment the generation is judged failed, as one bounded tail read per rank, never on heartbeats or progress reports. A follower is removed with its failed generation and logs expire by daily partition, so the lines cannot be reliably recovered later; that is why they are stored as a typed field. Older records have no such field and read as empty.
+
+**Trade-offs.**
+
+- Refusing mixed architectures too: it would change this ADR's "manual means the operator decides" more deeply and block same-vendor cross-generation PP groups that may work, while the platform cannot say which combinations do.
+- Only improving the failure without refusing anything: a cross-vendor group would still wait the full start timeout, although it never starts.
+- Relaying follower output continuously during startup: every rank would be read and written on every progress report, which conflicts with the 1000-node, 3000-instance scale target. One read at failure is enough to locate the cause.
+
+**Consequences.**
+
+- Two new error codes and one new warning code, each with en/zh text and a troubleshooting table row.
+- Automatic placement, the recommendation, and node-loss rescheduling behave as before.
+- Manual cross-vendor deployments stored before the upgrade are left alone; they are refused only when their node list or replica list is changed.
+
 <!-- translation-source-sha256: 9eeaf0ed98d52088fe1466e886ca3b8b119bf1e52a302d97833b6e46edf685de # ADR 0057: The Platform Places Multi-Node and PD Units by Writing the Pick Back into the Units -->
 <!-- translation-source-sha256: 97e3efa9411a520b82d6d4e5b81156d734444be26145f68674607a95893529cf ## Background -->
 <!-- translation-source-sha256: 9158fdbf8248f7fdc4c0bcf8e08992bb45b0c582cda834c9f5a693ecc82acd0e ## Decisions -->
 <!-- translation-source-sha256: ab7763d05a6a8f5fd8c336fd5fd23f3ddb223c615c87d016452d92619c8ddcc6 ## Trade-offs -->
-<!-- translation-source-sha256: 1e4867ecbb66aa4d964e60e806d7b9a27f786c6c4a1f261a84915cfc085f6074 ## Consequences -->
+<!-- translation-source-sha256: 919ed266e7ad0396518bfcd18787df9c809680b38689a8c66211658e70ff3f01 ## Consequences -->
+<!-- translation-source-sha256: 218cc7f438768f3b2155729e383eb1e01ae103a8712856341fbeef6cc97f8438 ## Revision (2026-12-02): Vendor and Architecture of Manual Multi-Node Replicas -->

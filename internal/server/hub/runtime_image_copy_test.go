@@ -9,11 +9,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestRuntimeImageCopyTransfer(t *testing.T) {
 	requests := make(chan proto.RuntimeImageCopyRequest, 2)
-	h := newArchiveURLHub(t, "file:hub_runtime_copy?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_runtime_copy"), func(env proto.Envelope) string {
 		var req struct {
 			Method string
 			Params proto.RuntimeImageCopyRequest

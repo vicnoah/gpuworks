@@ -17,6 +17,7 @@ import (
 // every other client reads.
 const (
 	ErrorInvalidAPIKey               = "INVALID_API_KEY"
+	ErrorUserDisabled                = messages.ErrorUserDisabled
 	ErrorModelAccessDenied           = "MODEL_ACCESS_DENIED"
 	ErrorModelRequired               = "MODEL_REQUIRED"
 	ErrorRequestTooLarge             = messages.ErrorRequestTooLarge
@@ -46,6 +47,7 @@ const (
 	ErrorDistributedLeaderOffline    = "DISTRIBUTED_LEADER_OFFLINE"
 	ErrorWakeRequestEnded            = "WAKE_REQUEST_ENDED"
 	ErrorServerRestarting            = "SERVER_RESTARTING"
+	ErrorServiceUnavailable          = messages.ErrorServiceUnavailable
 	ErrorUpstreamUnavailable         = "UPSTREAM_UNAVAILABLE"
 	ErrorDataLaneUnavailable         = "DATA_LANE_UNAVAILABLE"
 	ErrorInstanceUnavailable         = "INSTANCE_UNAVAILABLE"
@@ -81,7 +83,9 @@ type gatewayError struct {
 }
 
 var gatewayErrors = map[string]gatewayError{
-	ErrorInvalidAPIKey:         {http.StatusUnauthorized, typeAuthentication, "", "invalid or missing API key"},
+	ErrorInvalidAPIKey: {http.StatusUnauthorized, typeAuthentication, "", "invalid or missing API key"},
+	// The key verified, but its account is disabled (ADR 0085 decision 7).
+	ErrorUserDisabled:          {http.StatusForbidden, typePermission, "", "this account is disabled; ask an administrator to enable it"},
 	ErrorModelAccessDenied:     {http.StatusForbidden, typePermission, "model", "this API key may not call model {model}"},
 	ErrorModelRequired:         {http.StatusBadRequest, typeInvalidRequest, "model", "request body must specify a model"},
 	ErrorRequestTooLarge:       {http.StatusRequestEntityTooLarge, typeInvalidRequest, "", "request body exceeds {max_bytes} bytes"},
@@ -116,6 +120,7 @@ var gatewayErrors = map[string]gatewayError{
 	ErrorWakeRequestEnded:         {http.StatusServiceUnavailable, typeServer, "", "the request ended while the model woke"},
 	// The server stops: the request is safe to send again.
 	ErrorServerRestarting:            {http.StatusServiceUnavailable, typeServer, "", "the server is restarting; send the request again"},
+	ErrorServiceUnavailable:          {http.StatusServiceUnavailable, typeServer, "", "the service cannot answer right now; send the request again"},
 	ErrorUpstreamUnavailable:         {http.StatusBadGateway, typeServer, "", "upstream error: {detail}"},
 	ErrorDataLaneUnavailable:         {http.StatusServiceUnavailable, typeServer, "", "upstream error: {detail}"},
 	ErrorInstanceUnavailable:         {http.StatusServiceUnavailable, typeServer, "", "upstream error: {detail}"},

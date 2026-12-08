@@ -49,7 +49,7 @@ func resyncSession(t *testing.T, h *Hub, read <-chan struct{}) (*Session, <-chan
 			frames <- frame
 		}
 	}()
-	t.Cleanup(func() { s.Close(); _ = right.Close() })
+	t.Cleanup(func() { s.End(endRevoked); _ = right.Close() })
 	return s, frames, began
 }
 
@@ -140,7 +140,7 @@ func TestARequestedSyncForAGoneSessionIsDropped(t *testing.T) {
 	read := make(chan struct{})
 	close(read)
 	s, frames, _ := resyncSession(t, h, read)
-	s.Close()
+	s.End(endRevoked)
 	h.RequestSync(s.NodeUUID)
 	if got := fullSyncs(frames, 300*time.Millisecond); got != 0 {
 		t.Fatalf("%d replays to a closed session", got)

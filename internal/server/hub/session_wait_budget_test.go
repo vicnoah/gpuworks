@@ -85,7 +85,7 @@ func registerForTest(t *testing.T, h *Hub, s *Session) {
 	h.register(s)
 	t.Cleanup(func() {
 		h.deregister(s)
-		s.Close()
+		s.End(endRevoked)
 	})
 }
 
@@ -103,7 +103,7 @@ func TestOpenTunnel_NoReplacementWithinBudget(t *testing.T) {
 	done := openTunnelAsync(context.Background(), h, uuid)
 	parked(waitSiteDataLane)
 	h.deregister(old)
-	old.Close()
+	old.End(endRevoked)
 	parked(waitSiteSession)
 
 	requireBudgetSpent(t, awaitBudgetResult(t, done), h.waits.tunnelBudget, "has no live agent session")

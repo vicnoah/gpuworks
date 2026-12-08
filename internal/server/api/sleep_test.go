@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/sleep"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The policy package produces the capability and admission codes. API-only
@@ -40,7 +41,7 @@ type sleepFixture struct {
 
 func newSleepFixture(t *testing.T) sleepFixture {
 	t.Helper()
-	st, err := store.Open("file:api_sleep_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_sleep_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func (f sleepFixture) deployment(t *testing.T, dep *store.Deployment) *store.Dep
 	dep.ModelID = 1
 	dep.NodeID = f.node.ID
 	dep.State = store.DeployActive
-	created, err := f.st.CreateDeployment(dep)
+	created, err := createDeployment(f.st, dep)
 	if err != nil {
 		t.Fatal(err)
 	}

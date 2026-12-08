@@ -47,7 +47,7 @@ test("offline points retain the preview column order, selected row and detail na
 	const visible = ["point", "max_output", "request", "detail"];
 	const order = [...visible, ...POINT_COLUMN_KEYS.filter(key => !visible.includes(key))];
 	localStorage.setItem(POINT_COLUMNS_STORAGE_KEY, JSON.stringify({ order, visible }));
-	const run = { id: 4, mode: "grid", state: "done", points: [
+	const run = { id: 4, mode: "grid", state: "done", ended: true, points: [
 		point({seq: 1, max_output_tput: 321.5, request_tput: 7.5, detail_path: "/private/retained.gz"}),
 		point({seq: 2}),
 	] } as BenchmarkRun;
@@ -73,7 +73,7 @@ function columnValues(container: HTMLElement, title: string) {
 
 test("interactivity is 1000 / TPOT P50 and E2E latency is a default column", () => {
 	// 2 s TTFT, 20 ms TPOT: throughput ÷ concurrency would read 36 tok/s/user.
-	const run = { id: 1, mode: "grid", state: "done", points: [point({ seq: 1, concurrency: 8, output_tput: 288, p50_tpot: 20 }), point({ seq: 2, concurrency: 16, output_tput: 300, p50_tpot: 0 })] } as BenchmarkRun;
+	const run = { id: 1, mode: "grid", state: "done", ended: true, points: [point({ seq: 1, concurrency: 8, output_tput: 288, p50_tpot: 20 }), point({ seq: 2, concurrency: 16, output_tput: 300, p50_tpot: 0 })] } as BenchmarkRun;
 	const table = renderTable(run);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.interactivity), ["50 tok/s/user", "—"]);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.latency_p99), ["9,000 ms", "9,000 ms"]);
@@ -84,7 +84,7 @@ test("interactivity is 1000 / TPOT P50 and E2E latency is a default column", () 
 });
 
 test("open-loop points show their arrival rate and in-flight cap", () => {
-	const run = { id: 2, mode: "grid", state: "done", points: [point({ seq: 1, concurrency: 0, request_rate: 2.5, output_tput: 100, p50_tpot: 10 }), point({ seq: 2, concurrency: 16, request_rate: 5, output_tput: 180, p50_tpot: 12.5 })] } as BenchmarkRun;
+	const run = { id: 2, mode: "grid", state: "done", ended: true, points: [point({ seq: 1, concurrency: 0, request_rate: 2.5, output_tput: 100, p50_tpot: 10 }), point({ seq: 2, concurrency: 16, request_rate: 5, output_tput: 180, p50_tpot: 12.5 })] } as BenchmarkRun;
 	const table = renderTable(run);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.request_rate), ["2.5 req/s", "5 req/s"]);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.concurrency), [zh.pointTable.unlimited, "≤16"]);
@@ -93,7 +93,7 @@ test("open-loop points show their arrival rate and in-flight cap", () => {
 
 test("metric headers explain themselves on hover", async () => {
 	const user = userEvent.setup();
-	const run = { id: 3, mode: "grid", state: "done", points: [point({ seq: 1, concurrency: 1, output_tput: 10, p50_tpot: 10 })] } as BenchmarkRun;
+	const run = { id: 3, mode: "grid", state: "done", ended: true, points: [point({ seq: 1, concurrency: 1, output_tput: 10, p50_tpot: 10 })] } as BenchmarkRun;
 	renderTable(run);
 	const help = screen.getAllByLabelText(zh.metricHelp.interactivity)[0];
 	await user.hover(help);
@@ -114,7 +114,7 @@ test("unrepresentable token aggregates stay unknown without hiding observed zero
 	const zero = observed(3, 2, 2);
 	zero.long_tail!.evidence!.all.tokens.input.total = 0;
 	zero.long_tail!.evidence!.all.tokens.output.total = 0;
-	const table = renderTable({ id: 1, mode: "grid", state: "failed", points: [observed(1, 0, 2), observed(2, 2, 0), zero] } as BenchmarkRun);
+	const table = renderTable({ id: 1, mode: "grid", state: "failed", ended: true, points: [observed(1, 0, 2), observed(2, 2, 0), zero] } as BenchmarkRun);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.request), ["2 req/s", "2 req/s", "2 req/s"]);
 	assert.deepEqual(columnValues(table, "ISL / OSL"), ["— / 1", "1 / —", "0 / 0"]);
 	assert.deepEqual(columnValues(table, zh.pointTable.column.avg_output), ["—", "—", "0 tok/s"]);

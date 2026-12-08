@@ -95,3 +95,47 @@ test("the vendor filter lists vendors in the server's order once the dictionary 
     setVendorDictionary(served.items);
   }
 });
+
+test("a template's model name carries the server's master state: green in place, grey not in place, nothing unregistered", async () => {
+  const user = userEvent.setup();
+  renderTable([
+    { ...model("org/present", "Present", [spec({})]), master_state: "present" },
+    { ...model("org/absent", "Absent", [spec({})]), master_state: "absent" },
+    { ...model("org/unregistered", "Unregistered", [spec({})]), master_state: "unregistered" },
+    model("org/unsaid", "Unsaid", [spec({})]),
+  ]);
+  const present = screen.getByRole("img", { name: "Model files in place" });
+  const absent = screen.getByRole("img", { name: "Model registered, files not in place" });
+  assert.equal(present.closest("tr")?.querySelector("a")?.textContent, "Present");
+  assert.equal(absent.closest("tr")?.querySelector("a")?.textContent, "Absent");
+  assert.match(present.className, /text-fg-success/);
+  assert.match(absent.className, /text-fg-muted/);
+  assert.equal(screen.getAllByRole("img", { name: /Model files in place|Model registered/ }).length, 2, "no icon without a registered model");
+  for (const name of ["Unregistered", "Unsaid"]) {
+    const row = screen.getByRole("link", { name }).closest("tr");
+    assert.equal(row?.querySelector("[role=img][data-state]"), null, `${name} shows no icon`);
+  }
+  // The keyboard reaches the icon, and focus opens the same text as a tooltip.
+  for (let step = 0; step < 50 && document.activeElement !== present; step++) await user.tab();
+  assert.equal(document.activeElement, present, "Tab reaches the icon");
+  assert.equal((await screen.findByRole("tooltip")).textContent, "Model files in place");
+});
+
+test("hovering the grey icon tells that the model is registered without its files", async () => {
+  const user = userEvent.setup();
+  renderTable([{ ...model("org/absent", "Absent", [spec({})]), master_state: "absent" }]);
+  await user.hover(screen.getByRole("img", { name: "Model registered, files not in place" }));
+  assert.equal((await screen.findByRole("tooltip")).textContent, "Model registered, files not in place");
+});
+
+test("the master state icon is named in Chinese too", async () => {
+  const { i18n: zh } = await createI18n(["inferenceTemplates", "common"], "zh");
+  render(<I18nextProvider i18n={zh}><MemoryRouter>
+    <TemplateCatalogTable models={[
+      { ...model("org/present", "Present", [spec({})]), master_state: "present" },
+      { ...model("org/absent", "Absent", [spec({})]), master_state: "absent" },
+    ] as never} catalogQuery="" onRefresh={() => {}} />
+  </MemoryRouter></I18nextProvider>);
+  assert.ok(screen.getByRole("img", { name: "模型文件已就位" }));
+  assert.ok(screen.getByRole("img", { name: "模型已登记，文件未就位" }));
+});

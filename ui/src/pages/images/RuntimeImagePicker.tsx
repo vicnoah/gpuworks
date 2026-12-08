@@ -76,14 +76,14 @@ export default function RuntimeImagePicker({ disabled, onClear, onSelect }: Prop
       <OptionSelect id="local-image-namespace" value={list.namespace} disabled={disabled}
         options={(list.namespaces ?? []).map(ns => ({ value: ns, label: ns }))}
         onChange={ns => void scan(node, ns)} />
-      <small>{t("import.runtime.target", { ns: list.target_namespace })}</small>
+      <span className="text-body text-fg-muted">{t("import.runtime.target", { ns: list.target_namespace })}</span>
     </div>}
     {node && <section aria-busy={busy} className="grid gap-2">
       <div className="flex items-center justify-between">
-        <strong>{t("import.runtime.list", { runtime: list?.runtime || "" })}</strong>
+        <span className="font-medium">{t("import.runtime.list", { runtime: list?.runtime || "" })}</span>
         <Button type="button" size="sm" disabled={disabled} onClick={() => void scan(node, list?.namespace || "")}>{t("page.refresh")}</Button>
       </div>
-      {!!list?.items.length && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-sm">
+      {!!list?.items.length && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-body [&_th]:font-medium">
         <thead><tr><th>{t("import.runtime.name")}</th><th>{t("import.runtime.tag")}</th><th>{t("import.runtime.size")}</th></tr></thead>
         <tbody>{list.items.map(row => {
           const colon = row.ref.lastIndexOf(":");

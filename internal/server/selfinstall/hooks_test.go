@@ -46,7 +46,7 @@ func (f *fakeHook) Install(ctx context.Context, run Runner, layout Layout, servi
 		return f.failInstall
 	}
 	if f.dropIn != "" {
-		if err := WriteDropIn(ctx, run, layout, f.name, f.dropIn); err != nil {
+		if err := WriteDropIn(ctx, run, layout, f, f.name, f.dropIn); err != nil {
 			return err
 		}
 	}
@@ -65,6 +65,19 @@ func (f *fakeHook) Uninstall(ctx context.Context, run Runner, layout Layout) err
 	}
 	return run.Run(ctx, Command{Path: "hook-" + f.name, Args: []string{"uninstall"}, Sudo: true})
 }
+
+// DropIns declares the drop-in the hook writes, when it writes one.
+func (f *fakeHook) DropIns() []string {
+	if f.dropIn == "" {
+		return nil
+	}
+	return []string{f.name}
+}
+
+// declaredDropIns is a writer that declares the names it holds.
+type declaredDropIns []string
+
+func (d declaredDropIns) DropIns() []string { return d }
 
 // groupHook is a fakeHook that asks for supplementary groups.
 type groupHook struct{ *fakeHook }
@@ -96,6 +109,7 @@ ExecStartPre=/usr/bin/test -x /opt/gpuworks/server/gpuworks
 Restart=always
 RestartSec=3
 TimeoutStopSec=30
+KillMode=mixed
 Delegate=yes
 
 [Install]
@@ -116,7 +130,7 @@ func TestInstallRunsHooksInOrderBeforeTheService(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.installSelf("gpuworks binary v1")
 	log := &hookLog{}
-	first := &fakeHook{name: "first", log: log, dropIn: "[Service]\nDeviceAllow=char-usb_device rw\n"}
+	first := &fakeHook{name: "first", log: log, dropIn: "[Service]\nExecStartPre=-+/usr/bin/true\n"}
 	second := groupHook{&fakeHook{name: "second", log: log, groups: []string{"ukey", "plugdev", "ukey"}}}
 	h.installer.WithHooks(first, second)
 	req := h.quiet()
@@ -203,7 +217,11 @@ func TestInstallNohupRunsHooksWithoutAServiceUser(t *testing.T) {
 	}
 }
 
-func TestUpgradeReappliesHooksBeforeStoppingTheService(t *testing.T) {
+// The unit is rendered again and reloaded before the stop; the hooks run
+// after the snapshot, which then holds what they replace (docs/adr/0108
+// decision 2, amended 2026-12-04), and systemd is reloaded again so a
+// drop-in they wrote takes effect at the restart.
+func TestUpgradeReappliesHooksAfterTheSnapshot(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")
 	h.offline()
@@ -217,27 +235,61 @@ func TestUpgradeReappliesHooksBeforeStoppingTheService(t *testing.T) {
 	if got := log.list(); len(got) != 1 || !strings.HasPrefix(got[0], "install ukey user="+DefaultServiceUser) {
 		t.Fatalf("hook calls = %q", got)
 	}
-	if !h.run.ranInOrder("sudo hook-ukey install", "sudo systemctl daemon-reload", "sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
+	if !h.run.ranInOrder("sudo systemctl daemon-reload", "sudo systemctl stop gpuworks", "sudo hook-ukey install", "sudo systemctl daemon-reload", "sudo systemctl restart gpuworks") {
 		t.Fatalf("upgrade order: %v", h.run.executed())
+	}
+	if h.run.ranInOrder("sudo hook-ukey install", "sudo systemctl stop gpuworks") {
+		t.Fatalf("a hook ran before the snapshot: %v", h.run.executed())
 	}
 	if unit := h.unitFile(); !strings.Contains(unit, "\nSupplementaryGroups=ukey\n") {
 		t.Fatalf("the unit was not rewritten with the hook's group:\n%s", unit)
 	}
 }
 
-func TestUpgradeStopsAtAFailingHookWithTheOldBinary(t *testing.T) {
+// A unit rendered before KillMode=mixed is rewritten with it, and systemd
+// reloaded, before the upgrade stops the service: that stop already reaches
+// the server alone (ADR 0112).
+func TestUpgradeRewritesAUnitWithoutKillModeBeforeStopping(t *testing.T) {
+	h := newHarness(t, t.TempDir())
+	h.writeExistingInstall("v1.0.0")
+	old := strings.Replace(readFile(t, h.layout.UnitPath()), "KillMode=mixed\n", "", 1)
+	if strings.Contains(old, "\nKillMode=") {
+		t.Fatalf("the old unit still has a KillMode:\n%s", old)
+	}
+	writeFile(t, h.layout.UnitPath(), old, 0o644)
+	h.offline()
+	archive := h.writeArchive("v2.0.0", []byte("new binary"))
+	h.installer.WithHooks(&fakeHook{name: "core", log: &hookLog{}})
+
+	if _, err := h.installer.Upgrade(context.Background(), archiveReq(archive)); err != nil {
+		t.Fatalf("upgrade: %v (stderr: %s)", err, h.errOut.String())
+	}
+	if !h.run.ranInOrder("sudo systemctl daemon-reload", "sudo systemctl stop gpuworks") {
+		t.Fatalf("the unit was not reloaded before the stop: %v", h.run.executed())
+	}
+	if unit := h.unitFile(); strings.Count(unit, "\nKillMode=") != 1 || !strings.Contains(unit, "\nKillMode=mixed\n") {
+		t.Fatalf("the unit was not rewritten with KillMode=mixed:\n%s", unit)
+	}
+}
+
+// A hook that fails after the snapshot rolls the upgrade back: the old
+// binary runs again, and the history records the rollback.
+func TestUpgradeRollsBackAtAFailingHookWithTheOldBinary(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")
 	h.offline()
 	archive := h.writeArchive("v2.0.0", []byte("new binary"))
 	h.installer.WithHooks(&fakeHook{name: "ukey", log: &hookLog{}, failInstall: errors.New("udevadm failed")})
 
-	_, err := h.installer.Upgrade(context.Background(), archiveReq(archive))
-	if err == nil || !strings.Contains(err.Error(), "udevadm failed") || !strings.Contains(err.Error(), "not replaced") {
-		t.Fatalf("err = %v", err)
+	report, err := h.installer.Upgrade(context.Background(), archiveReq(archive))
+	if err == nil || !strings.Contains(err.Error(), "udevadm failed") || !strings.Contains(err.Error(), "before the binary was replaced") || !report.RolledBack {
+		t.Fatalf("upgrade = %+v, %v", report, err)
 	}
-	if got := readFile(t, h.layout.Binary()); got != "old binary" || h.run.ran("sudo systemctl stop gpuworks") {
+	if got := readFile(t, h.layout.Binary()); got != "old binary" || !h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
 		t.Fatalf("binary = %q, commands = %v", got, h.run.executed())
+	}
+	if entries := historyOf(t, h); len(entries) != 1 || !entries[0].RolledBack {
+		t.Fatalf("history = %+v", entries)
 	}
 }
 
@@ -311,7 +363,7 @@ func TestDropInRefusesBadNamesAndRunnerFailures(t *testing.T) {
 	layout := Layout{UnitDir: t.TempDir()}
 	ctx := context.Background()
 	for _, name := range []string{"", "../escape", "Upper", "a/b", strings.Repeat("a", 65)} {
-		if err := WriteDropIn(ctx, run, layout, name, "x"); err == nil {
+		if err := WriteDropIn(ctx, run, layout, declaredDropIns{name}, name, "[Service]\n"); err == nil {
 			t.Errorf("WriteDropIn(%q) accepted a bad name", name)
 		}
 		if err := RemoveDropIn(ctx, run, layout, name); err == nil {
@@ -322,7 +374,7 @@ func TestDropInRefusesBadNamesAndRunnerFailures(t *testing.T) {
 		t.Fatalf("a refused name ran commands: %v", run.executed())
 	}
 	run.fail["sudo tee "+layout.DropInPath("ukey")] = errors.New("read-only file system")
-	if err := WriteDropIn(ctx, run, layout, "ukey", "[Service]\n"); err == nil || !strings.Contains(err.Error(), "read-only") {
+	if err := WriteDropIn(ctx, run, layout, declaredDropIns{"ukey"}, "ukey", "[Service]\n"); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("err = %v", err)
 	}
 	if run.ran("sudo chmod") {

@@ -43,6 +43,8 @@ export function fakeModels(models: FixtureModel[]) {
         page_size: query.page_size,
         total: matched.length,
         summary: { registered: models.length, ready_files: 0, sources: 0, weight_gib: 0 },
+        batch_delete_limit: 200,
+        batch_delete_filter_selectable: matched.length > 0 && matched.length <= 200,
       };
     },
     weightLookups: [] as Array<[number, string, string]>,

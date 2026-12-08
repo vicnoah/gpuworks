@@ -38,6 +38,10 @@ func watchDatabase(db *gorm.DB) {
 	pool := &watchedPool{ConnPool: db.ConnPool}
 	db.ConnPool = pool
 	db.Statement.ConnPool = pool
+	// Every database the store opens passes here, so this is where the
+	// dynamic tenant check of ADR 0094 decision 5 is installed; it is
+	// compiled in only with the tenantguard build tag.
+	installTenantGuard(db)
 }
 
 // watchedConnection runs fn on one connection of db's pool, as

@@ -5,13 +5,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // refetchFailedRow is a node that holds sha256:old and whose forced re-fetch
 // from a URL failed, written the way the hub and the agent write it.
 func refetchFailedRow(t *testing.T) (*Store, *Image, *Node) {
 	t.Helper()
-	st, err := Open("", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestADifferentImageAfterAMarkedRefetchFailureClearsIt(t *testing.T) {
 
 // A cancelled forced peer re-sync keeps its own, more precise code.
 func TestACancelledRefetchKeepsItsCancelCode(t *testing.T) {
-	st, err := Open("", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

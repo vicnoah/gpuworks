@@ -174,8 +174,8 @@ func TestGatewayRecordsAStreamedVLLMRequest(t *testing.T) {
 	upstream := &vllmUpstream{t: t}
 	p, _, key, depID, closeUpstream := newAccountingProxy(t, upstream)
 	defer closeUpstream()
-	keyID, ok := storeOf(p.store).ResolveAPIKey(key)
-	if !ok {
+	keyID, resolveErr := storeOf(p.store).ResolveAPIKey(key)
+	if resolveErr != nil {
 		t.Fatal("test key does not resolve")
 	}
 	records := make(chan uxrecord.Request, 4)

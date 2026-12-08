@@ -130,6 +130,8 @@ export interface ChatMessage {
   owner?: string;
   // Generation was cut off by a reload or a closed tab.
   interrupted?: boolean;
+  // The reply stopped at its token limit (finish_reason "length").
+  truncated?: boolean;
 }
 
 export interface CompletionMessage {

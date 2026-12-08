@@ -37,10 +37,16 @@ func TestRenderUnitQuotesEverythingThatNeedsIt(t *testing.T) {
 	if strings.Contains(unit, "Environment") {
 		t.Fatalf("the unit carries settings:\n%s", unit)
 	}
-	// The server owns no containers, so its children must die with it, unlike
-	// the agent's unit.
-	if strings.Contains(unit, "KillMode") {
-		t.Fatalf("the server unit must keep the default KillMode:\n%s", unit)
+	// No child outlives the server, unlike the agent's unit, and none is
+	// signalled before the server has stopped it: systemctl stop sends SIGTERM
+	// to the server alone, which drains, withdraws a member and stops its
+	// database helper last; systemd SIGKILLs what is left once the server has
+	// exited (ADR 0112).
+	if strings.Count(unit, "\nKillMode=") != 1 || !strings.Contains(unit, "\nKillMode=mixed\n") {
+		t.Fatalf("the unit must carry exactly one KillMode=mixed line:\n%s", unit)
+	}
+	if !strings.Contains(unit, "\nTimeoutStopSec=30\n") {
+		t.Fatalf("the unit's stop timeout changed:\n%s", unit)
 	}
 	// The server places its plugins in cgroups of their own, which systemd
 	// allows only in a delegated unit cgroup.
@@ -238,9 +244,11 @@ func TestServiceActiveChecksBothSupervisionModes(t *testing.T) {
 	}
 }
 
-// An installation upgraded from a unit without Delegate=yes keeps that unit:
-// upgrade rewrites the unit only to move an installation onto server.yaml,
-// so its plugins stay bounded by the RSS watchdog until the next install.
+// An installer without install hooks keeps a unit without Delegate=yes on
+// upgrade: it rewrites the unit only to move an installation onto
+// server.yaml, so its plugins stay bounded by the RSS watchdog. The server's
+// own build always has a hook, so its command-line upgrades rewrite the unit
+// (TestUpgradeRewritesAUnitWithoutKillModeBeforeStopping).
 func TestUpgradeKeepsAUnitWithoutDelegation(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.writeExistingInstall("v1.0.0")
@@ -252,5 +260,17 @@ func TestUpgradeKeepsAUnitWithoutDelegation(t *testing.T) {
 	}
 	if got := readFile(t, h.layout.UnitPath()); got != old || strings.Contains(got, "Delegate") {
 		t.Fatalf("upgrade rewrote the unit:\n%s", got)
+	}
+}
+
+// The drop-in the cluster upgrade writes into a member's unit is the line
+// RenderUnit writes, under its section, byte for byte.
+func TestKillModeDropInIsTheUnitsKillMode(t *testing.T) {
+	if KillModeDropIn != "[Service]\nKillMode=mixed\n" {
+		t.Fatalf("KillModeDropIn = %q", KillModeDropIn)
+	}
+	unit := RenderUnit(UnitConfig{Binary: "/b", ConfigPath: "/c", DataDir: "/d"})
+	if !strings.Contains(unit, "\n"+strings.TrimPrefix(KillModeDropIn, "[Service]\n")) {
+		t.Fatalf("the drop-in's line is not the unit's:\n%s", unit)
 	}
 }

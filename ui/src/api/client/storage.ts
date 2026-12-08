@@ -1,4 +1,4 @@
-import type { Storage, StorageControlPlane, StorageImportItem, StorageImportResult, StorageModelFile, StorageProbeRequest, StorageProbeResult, StorageRequest, StorageScanResult, StorageSettings, StorageNodeOverrideRequest, StorageFileList } from "../../storageTypes";
+import type { Storage, StorageRemountResult, StorageControlPlane, StorageImportItem, StorageImportResult, StorageModelFile, StorageProbeRequest, StorageProbeResult, StorageRequest, StorageScanResult, StorageSettings, StorageNodeOverrideRequest, StorageFileList } from "../../storageTypes";
 import { getJSON, sendJSON, type List } from "../http";
 import { storageFilesQuery, type StorageNodeUsage } from "../storage";
 
@@ -15,6 +15,8 @@ export const storageApi = {
     sendJSON<Storage>("PATCH", `/api/v1/storages/${id}/node-overrides`, body),
   reconcileStorageCache: (id: number, nodeUUIDs: string[], mode: "trim" | "clear") =>
     sendJSON<unknown>("POST", `/api/v1/storages/${id}/cache/reconcile`, { node_uuids: nodeUUIDs, mode }),
+  remountStorage: (id: number, nodeUUIDs: string[]) =>
+    sendJSON<{ results: StorageRemountResult[] }>("POST", `/api/v1/storages/${id}/remount`, { node_uuids: nodeUUIDs }),
   deleteStorage: (id: number) => sendJSON<void>("DELETE", `/api/v1/storages/${id}`),
   probeStorage: (body: StorageProbeRequest) =>
     sendJSON<StorageProbeResult>("POST", "/api/v1/storages/probe", body),

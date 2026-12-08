@@ -17,7 +17,7 @@ func TestDeploymentPagePDReplicaCountsAndSort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ordinary, err := st.CreateDeployment(&store.Deployment{Name: "ordinary", ModelID: created.ModelID, NodeID: nodeA.ID, Replicas: 2, State: store.DeployActive, Engine: "vllm"})
+	ordinary, err := createDeployment(st, &store.Deployment{Name: "ordinary", ModelID: created.ModelID, NodeID: nodeA.ID, Replicas: 2, State: store.DeployActive, Engine: "vllm"})
 	if err != nil {
 		t.Fatal(err)
 	}

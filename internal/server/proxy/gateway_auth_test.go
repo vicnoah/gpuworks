@@ -198,15 +198,15 @@ func TestBatchEntryRequiresAKeyByDefault(t *testing.T) {
 	rig := newKeyScopeRig(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"alpha","messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
-	if _, ok := rig.p.Identify(req); ok {
-		t.Fatal("Identify accepted a request with no key")
+	if _, err := rig.p.Identify(req); !errors.Is(err, store.ErrInvalidAPIKey) {
+		t.Fatalf("Identify answered %v for a request with no key, want store.ErrInvalidAPIKey", err)
 	}
 	live, err := rig.st.CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+live)
-	if _, ok := rig.p.Identify(req); !ok {
-		t.Fatal("Identify refused a valid key")
+	if _, err := rig.p.Identify(req); err != nil {
+		t.Fatalf("Identify refused a valid key: %v", err)
 	}
 }

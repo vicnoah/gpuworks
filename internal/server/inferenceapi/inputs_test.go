@@ -39,6 +39,26 @@ func TestNormalizeRequestDeclarationsRejectsConflictingOrInvalidFields(t *testin
 		{"primary default", OperationChat, "messages", InputField{Name: "parameter", Kind: "text"}, map[string]any{"messages": []any{}}},
 		{"input default collision", OperationChat, "parameter", InputField{Name: "parameter", Kind: "text"}, map[string]any{"parameter": "value"}},
 		{"non JSON default", OperationChat, "request_defaults", InputField{Name: "parameter", Kind: "text"}, map[string]any{"value": math.Inf(1)}},
+		{"multiple on text", OperationDecide, "extra", InputField{Name: "extra", Kind: "text", Multiple: true}, nil},
+		{"multiple on number", OperationDecide, "extra", InputField{Name: "extra", Kind: "number", Multiple: true}, nil},
+		{"multiple on json", OperationDecide, "extra", InputField{Name: "extra", Kind: "json", Multiple: true}, nil},
+		{"negative max_items", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Multiple: true, MaxItems: -1}, nil},
+		{"max_items without multiple", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", MaxItems: 2}, nil},
+		{"negative max_bytes", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", MaxBytes: -1}, nil},
+		{"max_bytes on non-media", OperationDecide, "extra", InputField{Name: "extra", Kind: "text", MaxBytes: 1024}, nil},
+		{"formats on non-media", OperationDecide, "extra", InputField{Name: "extra", Kind: "text", Formats: []MediaFormat{{MIME: "audio/wav"}}}, nil},
+		{"wrong media major mime", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Formats: []MediaFormat{{MIME: "image/png"}}}, nil},
+		{"parameterized mime", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Formats: []MediaFormat{{MIME: "audio/wav; rate=16000"}}}, nil},
+		{"duplicate format mime", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Formats: []MediaFormat{{MIME: "audio/wav"}, {MIME: "AUDIO/WAV"}}}, nil},
+		{"extension missing dot", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Formats: []MediaFormat{{MIME: "audio/wav", Extensions: []string{"wav"}}}}, nil},
+		{"duplicate extension across formats", OperationDecide, "audios", InputField{Name: "audios", Kind: "audio", Encoding: "data_url", Formats: []MediaFormat{{MIME: "audio/wav", Extensions: []string{".wav"}}, {MIME: "audio/x-wav", Extensions: []string{".WAV"}}}}, nil},
+		{"defaults_by_count without multiple", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Options: []string{"input"}, DefaultsByCount: [][]string{{"input"}}}, nil},
+		{"defaults_by_count with default", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, Options: []string{"input"}, Default: []string{"input"}, DefaultsByCount: [][]string{{"input"}}}, nil},
+		{"defaults_by_count exceeds max_items", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 1, Options: []string{"input"}, DefaultsByCount: [][]string{{"input"}, {"input", "input"}}}, nil},
+		{"defaults_by_count wrong row length", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, Options: []string{"input", "reference"}, DefaultsByCount: [][]string{{"input"}, {"reference"}}}, nil},
+		{"defaults_by_count option mismatch", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, Options: []string{"input"}, DefaultsByCount: [][]string{{"unknown"}}}, nil},
+		{"empty multiple default", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, Options: []string{"input"}, Default: []string{}}, nil},
+		{"multiple default exceeds max_items", OperationDecide, "audio_roles", InputField{Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 1, Options: []string{"input"}, Default: []string{"input", "input"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NormalizeContract(Contract{Operations: []Operation{{Type: tc.op, Inputs: []InputField{tc.input}, RequestDefaults: tc.defaults}}})
@@ -81,5 +101,42 @@ func TestRequestDeclarationNormalizationPreservesOrderAndOwnsCopies(t *testing.T
 	}
 	if _, err := NormalizeContract(Contract{Operations: []Operation{{Type: OperationAudioTranscribe, Inputs: []InputField{{Name: "reference", Kind: "file", Encoding: "multipart"}}}}}); err != nil {
 		t.Fatal(err)
+	}
+
+	// Media formats and count-based select defaults normalize case and own deep copies.
+	audioContract := Contract{Operations: []Operation{{
+		Type: OperationDecide,
+		Inputs: []InputField{
+			{
+				Name: "audios", Kind: "audio", Encoding: "data_url", Required: true,
+				Multiple: true, MaxItems: 2, MaxBytes: 20 << 20,
+				Formats: []MediaFormat{{MIME: " AUDIO/WAV ", Extensions: []string{" .WAV ", ".wave"}}},
+			},
+			{
+				Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 2,
+				Options:         []string{"input", "reference", "comparison"},
+				DefaultsByCount: [][]string{{"input"}, {"reference", "comparison"}},
+			},
+		},
+	}}}
+	normalizedAudio, err := NormalizeContract(audioContract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalizedAudio.Operations[0].Inputs[0].Formats[0].MIME != "audio/wav" || normalizedAudio.Operations[0].Inputs[0].Formats[0].Extensions[0] != ".wav" {
+		t.Fatalf("normalized formats = %+v", normalizedAudio.Operations[0].Inputs[0].Formats)
+	}
+	normalizedAudio.Operations[0].Inputs[0].Formats[0].Extensions[0] = ".mutated"
+	normalizedAudio.Operations[0].Inputs[1].DefaultsByCount[1][0] = "mutated"
+	if audioContract.Operations[0].Inputs[0].Formats[0].Extensions[0] == ".mutated" || audioContract.Operations[0].Inputs[1].DefaultsByCount[1][0] == "mutated" {
+		t.Fatal("NormalizeContract aliased Formats or DefaultsByCount slices")
+	}
+
+	// Pre-existing Jev persisted operations (with example_input or empty inputs,
+	// without the new InputField attributes) continue normalizing identically.
+	legacyJevRaw := json.RawMessage(`{"operations":[{"type":"openai.chat","endpoint":"/v1/chat/completions","mode":"stream","request_encoding":"json","inputs":[],"example_input":{"message":"ask"}},{"type":"systemone.decide","endpoint":"/v1/systemone","mode":"sync","request_encoding":"json","inputs":[],"example_input":{"questions":"{\"q\":{\"type\":\"noul\",\"instructions\":\"Is anyone speaking?\"}}"}}]}`)
+	legacyJev, ok := contractFromJSON(legacyJevRaw)
+	if !ok || len(legacyJev.Operations) != 2 || len(legacyJev.Operations[1].Inputs) != 0 {
+		t.Fatalf("legacy Jev contract failed normalization: ok=%v contract=%+v", ok, legacyJev)
 	}
 }

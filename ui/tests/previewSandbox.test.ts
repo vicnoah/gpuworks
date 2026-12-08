@@ -6,7 +6,7 @@ const parserWindow = new JSDOM("").window;
 Object.defineProperty(globalThis, "DOMParser", { value: parserWindow.DOMParser, configurable: true });
 
 const {
-  blockedTarget, buildPreviewDocument, linkToOpen, looksLikeHTMLDocument, parsePreviewMessage,
+  blockedTarget, buildPreviewDocument, linkToOpen, documentPreviewLanguage, parsePreviewMessage,
   PREVIEW_MESSAGE_SOURCE, RESTRICTED_CSP,
 } = await import("../src/pages/playground/previewSandbox.ts");
 
@@ -39,6 +39,11 @@ test("the restrictive policy puts charset, CSP and bootstrap ahead of everything
   }
   const svgDoc = parse(buildPreviewDocument(cases.svg, restricted));
   assert.ok(svgDoc.body.querySelector("svg rect"), "a bare svg lands in the body");
+  // ...and is scaled into the frame; a page with its own markup is left as it is.
+  assert.match(svgDoc.head.lastElementChild?.textContent ?? "", /body>svg\{display:block;width:100%;height:100%\}/);
+  for (const source of [cases.document, cases.fragment, "<p>Here:</p><svg></svg>"]) {
+    assert.equal(parse(buildPreviewDocument(source, restricted)).head.querySelector("style"), null, source);
+  }
   const page = parse(buildPreviewDocument(cases.document, restricted));
   assert.equal(page.title, "Page");
   assert.equal(page.body.querySelector("h1")?.textContent, "Hi");
@@ -177,10 +182,17 @@ test("links open only over http(s); blocked targets are named by host", () => {
   assert.equal(blockedTarget("inline"), "inline");
 });
 
-test("a reply that is itself an HTML document is recognized", () => {
-  assert.equal(looksLikeHTMLDocument("<!DOCTYPE html>\n<html><body>x</body></html>"), true);
-  assert.equal(looksLikeHTMLDocument("  \n<html lang=\"en\"><body>x</body></html>"), true);
-  assert.equal(looksLikeHTMLDocument("<html>"), true);
-  assert.equal(looksLikeHTMLDocument("Here is a page:\n```html\n<html></html>\n```"), false);
-  assert.equal(looksLikeHTMLDocument("<htmlx>"), false);
+test("a reply that is itself an HTML document or an SVG image is recognized", () => {
+  assert.equal(documentPreviewLanguage("<!DOCTYPE html>\n<html><body>x</body></html>"), "html");
+  assert.equal(documentPreviewLanguage("  \n<html lang=\"en\"><body>x</body></html>"), "html");
+  assert.equal(documentPreviewLanguage("<html>"), "html");
+  assert.equal(documentPreviewLanguage("Here is a page:\n```html\n<html></html>\n```"), undefined);
+  assert.equal(documentPreviewLanguage("<htmlx>"), undefined);
+  // A reply that is an SVG image previews as one, with or without an XML
+  // declaration and doctype in front (image-to-SVG models answer this way).
+  assert.equal(documentPreviewLanguage("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\"/></svg>"), "svg");
+  assert.equal(documentPreviewLanguage("\n<svg>"), "svg");
+  assert.equal(documentPreviewLanguage("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\">\n<svg width=\"1\">"), "svg");
+  assert.equal(documentPreviewLanguage("<svgx>"), undefined);
+  assert.equal(documentPreviewLanguage("The SVG is <svg></svg>"), undefined);
 });

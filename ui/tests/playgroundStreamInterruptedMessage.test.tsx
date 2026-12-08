@@ -29,3 +29,18 @@ for (const lng of ['en', 'zh'] as const) {
     assert.equal(document.body.textContent?.includes(locale.playground.pane.streamInterrupted), false);
   });
 }
+
+// A reply kept without metrics (cut off by a reload, or saved by an older
+// version) still closes with its copy action under the text; an empty one
+// has nothing to copy and no row.
+test('a reply without metrics still ends with its copy action', async () => {
+  const { i18n, locale } = await createI18n(['playground'], 'en');
+  const { rerender } = render(<I18nextProvider i18n={i18n}><MessageBubble message={{ id: 'kept', role: 'assistant',
+    content: 'partial answer', streaming: false, interrupted: true }} /></I18nextProvider>);
+  const copy = screen.getByRole('button', { name: locale.playground.pane.copyReply });
+  assert.ok(document.querySelector('.playground-metrics')?.contains(copy));
+  assert.equal(document.querySelector('.playground-message-meta button'), null);
+  rerender(<I18nextProvider i18n={i18n}><MessageBubble message={{ id: 'empty', role: 'assistant',
+    content: '', streaming: false, interrupted: true }} /></I18nextProvider>);
+  assert.equal(document.querySelector('.playground-metrics'), null);
+});

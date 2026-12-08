@@ -1,22 +1,19 @@
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Button,
-  Popconfirm,
-  Select,
-  Table,
-  Typography,
-} from "antd";
-import { DeleteOutlined } from "@ant-design/icons";
 import { Link } from "react-router-dom";
-import type { ColumnsType } from "antd/es/table";
+import { Button } from "../../components/ui/button";
+import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
+import { ConfirmPopover } from "../../ui-kit/ConfirmPopover";
+import { ConsoleIcon } from "../../ui-kit/consoleIcons";
+import { Notice } from "../../ui-kit/Notice";
+import { OptionSelect } from "../../ui-kit/OptionSelect";
+import { Pager } from "../../ui-kit/Pager";
 import type {
   ImageCatalogEntry,
   ImageInspection,
   ImageSeries,
   ImageNode,
 } from "../../api";
-import DetailDrawer, { detailExpandable } from "../../components/detail/DetailDrawer";
+import DetailDrawer from "../../components/detail/DetailDrawer";
 import DetailSection from "../../components/detail/DetailSection";
 import ImageNodeTable from "./ImageNodeTable";
 import { VersionExtra } from "./ImageVersionColumns";
@@ -24,7 +21,7 @@ import ImageBuiltInConfig from "./ImageBuiltInConfig";
 import { digestMismatchNodes } from "./ImagePageHelpers";
 import { useTranslation } from "react-i18next";
 
-const { Text } = Typography;
+const VERSIONS_PER_PAGE = 8;
 type Props = {
   detail: ImageSeries | null;
   onClose: () => void;
@@ -35,7 +32,7 @@ type Props = {
   detailVersions: ImageCatalogEntry[];
   /** Set while the series detail, the only source of node rows, is being read. */
   nodesLoading: boolean;
-  versionColumns: ColumnsType<ImageCatalogEntry>;
+  versionColumns: ResourceColumn<ImageCatalogEntry>[];
   selectedVersion: ImageCatalogEntry | null;
   setSelectedVersion: (version: ImageCatalogEntry) => void;
   // The last node inspection of the selected version, if any: read on
@@ -110,6 +107,9 @@ export default function ImageDetailDrawer({
 }: Props) {
   const { t } = useTranslation("images");
   const [tab, setTab] = useState("versions");
+  const [page, setPage] = useState(1);
+  const versionPage = Math.min(page, Math.max(1, Math.ceil(detailVersions.length / VERSIONS_PER_PAGE)));
+  useEffect(() => setPage(1), [detail?.id]);
   // Picking a version, by its row or its link, is asking where it is: the
   // node tab opens on it. A series opened on a version (after an import)
   // opens there too.
@@ -128,6 +128,7 @@ export default function ImageDetailDrawer({
   };
   return (
     <DetailDrawer
+      className="image-typography"
       open={!!detail}
       onClose={onClose}
       title={detail ? detail.name : t("detail.fallbackTitle")}
@@ -135,16 +136,16 @@ export default function ImageDetailDrawer({
       extra={
         editable &&
         detail && (
-          <Popconfirm
+          <ConfirmPopover
+            destructive
             title={t("seriesTable.deleteTitle", { name: detail.name })}
-            description={t("seriesTable.deleteDescription")}
-            okText={t("common.delete")}
+            confirmText={t("common.delete")}
             cancelText={t("common.cancel")}
-            okButtonProps={{ danger: true }}
             onConfirm={() => deleteSeries(detail)}
+            trigger={<Button size="sm" variant="secondary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete}>{t("detail.deleteSeries")}</Button>}
           >
-            <Button danger size="small" icon={<DeleteOutlined />}>{t("detail.deleteSeries")}</Button>
-          </Popconfirm>
+            <p className="text-label text-fg-muted">{t("seriesTable.deleteDescription")}</p>
+          </ConfirmPopover>
         )
       }
       activeTab={tab}
@@ -160,38 +161,36 @@ export default function ImageDetailDrawer({
                 children: (
                   <>
                     {mismatched.map(({ version, nodes }) => (
-                      <Alert
+                      <Notice
                         key={version.id}
-                        type="warning"
-                        showIcon
-                        style={{ marginBottom: 10 }}
-                        message={t("detail.digestMismatch", { ref: version.image_ref, nodes })}
+                        tone="warning"
+                        className="mb-2"
+                        title={t("detail.digestMismatch", { ref: version.image_ref, nodes })}
                       />
                     ))}
-                    <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: "0 0 10px" }}>
+                    <p className="mb-2 text-label text-fg-muted">
                       {t("detail.versionHint")}
-                    </Typography.Paragraph>
-                    <Table
-                      className="detail-expandable"
+                    </p>
+                    <ResourceTable
+                      tableId="image-versions"
                       rowKey="id"
-                      size="small"
-                      dataSource={detailVersions}
+                      columnSettings={false}
                       columns={versionColumns}
-                      scroll={{ x: "max-content" }}
-                      // A row's click opens its node distribution; its chevron expands it.
-                      expandable={detailExpandable<ImageCatalogEntry>(
-                        (row) => <VersionExtra row={row} t={t} />,
-                        { expand: t("nodeTable.expand"), collapse: t("nodeTable.collapse") },
-                        { rowClick: false },
-                      )}
-                      pagination={{ defaultPageSize: 8, hideOnSinglePage: true }}
-                      rowClassName={(row) =>
-                        [row.effective_enabled === false ? "image-version-disabled" : "", row.id === selectedVersion?.id ? "image-version-selected" : ""]
-                          .filter(Boolean)
-                          .join(" ")
-                      }
-                      onRow={(row) => ({ onClick: () => openVersion(row) })}
+                      data={detailVersions.slice((versionPage - 1) * VERSIONS_PER_PAGE, versionPage * VERSIONS_PER_PAGE)}
+                      expandable={{ expandedRowRender: row => <VersionExtra row={row} t={t} /> }}
+                      pagination={false}
+                      onRow={row => ({
+                        onClick: () => openVersion(row),
+                        className: [
+                          "cursor-pointer",
+                          row.effective_enabled === false && "image-version-disabled",
+                          row.id === selectedVersion?.id && "image-version-selected",
+                        ].filter(Boolean).join(" "),
+                      })}
                     />
+                    {detailVersions.length > VERSIONS_PER_PAGE && (
+                      <Pager page={versionPage} pageSize={VERSIONS_PER_PAGE} total={detailVersions.length} onChange={setPage} />
+                    )}
                   </>
                 ),
               },
@@ -204,32 +203,34 @@ export default function ImageDetailDrawer({
                       title={t("detail.nodeDistribution")}
                       extra={
                         editable && selectedVersion ? (
-                          <Popconfirm
+                          <ConfirmPopover
+                            destructive
                             title={t("versionTable.deleteTitle", { ref: selectedVersion.image_ref })}
-                            description={t("versionTable.deleteDescription")}
-                            okText={t("common.delete")}
+                            confirmText={t("common.delete")}
                             cancelText={t("common.cancel")}
-                            okButtonProps={{ danger: true }}
                             onConfirm={() => deleteVersion(selectedVersion)}
+                            trigger={<Button size="sm" variant="secondary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete}>{t("detail.deleteVersion")}</Button>}
                           >
-                            <Button danger size="small" icon={<DeleteOutlined />}>{t("detail.deleteVersion")}</Button>
-                          </Popconfirm>
+                            <p className="text-label text-fg-muted">{t("versionTable.deleteDescription")}</p>
+                          </ConfirmPopover>
                         ) : null
                       }
                     >
-                      <div className="image-version-pick">
-                        <Text type="secondary">{t("detail.version")}</Text>
-                        <Select
-                          size="small"
-                          placeholder={t("detail.selectVersion")}
-                          aria-label={t("detail.version")}
-                          value={selectedVersion?.id}
-                          onChange={(id: number) => {
-                            const version = detailVersions.find((item) => item.id === id);
-                            if (version) setSelectedVersion(version);
-                          }}
-                          options={detailVersions.map((version) => ({ value: version.id, label: version.image_ref }))}
-                        />
+                      <div className="mb-3 flex items-center gap-2">
+                        <span className="shrink-0 text-body text-fg-muted">{t("detail.version")}</span>
+                        <div className="min-w-0 flex-1">
+                          <OptionSelect
+                            size="sm"
+                            placeholder={t("detail.selectVersion")}
+                            aria-label={t("detail.version")}
+                            value={selectedVersion ? String(selectedVersion.id) : undefined}
+                            onChange={id => {
+                              const version = detailVersions.find((item) => String(item.id) === id);
+                              if (version) setSelectedVersion(version);
+                            }}
+                            options={detailVersions.map((version) => ({ value: String(version.id), label: version.image_ref }))}
+                          />
+                        </div>
                       </div>
                       {/* With no version chosen the picker's placeholder is the prompt. */}
                       {selectedVersion && (
@@ -251,9 +252,9 @@ export default function ImageDetailDrawer({
                             removeFromNode={removeFromNode}
                             repullVersion={repullVersion}
                           />
-                          <Text type="secondary" style={{ display: "block", marginTop: 8, fontSize: 12 }}>
-                            {t("nodeTable.autoNote")} <Link to="/settings">{t("nodeTable.autoNoteLink")}</Link>
-                          </Text>
+                          <p className="mt-2 text-label text-fg-muted">
+                            {t("nodeTable.autoNote")} <Link className="text-fg-brand underline" to="/settings">{t("nodeTable.autoNoteLink")}</Link>
+                          </p>
                         </>
                       )}
                     </DetailSection>

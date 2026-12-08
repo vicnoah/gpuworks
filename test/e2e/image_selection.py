@@ -22,8 +22,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect
 from dialog_checks import assert_drawer_shell, regions_stacked
-from image_catalog import button, cleanup, read_detail, select, strings
+from image_catalog_helpers import archive_method, button, cleanup, close_button, imported_series, read_detail, select, strings
 from image_catalog_runner import run
+from local_browser_fixture import ROOT
 from image_selection_fixture import ImageSelectionFixture
 from platform_token_read_revoke import check, collection
 
@@ -31,43 +32,35 @@ fixture = None
 
 
 def _form_item(control):
-    return control.locator(
-        "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]")
-
-
-def _select_root(control):
-    return control.locator(
-        "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-select ')][1]")
+    return control.locator("xpath=ancestor::*[@data-form-field][1]")
 
 
 def _reject_field(dialog, form, imports, control, message, quiet):
     before = len(imports)
     button(dialog, form["addImage"]).click()
-    errors = _form_item(control).locator(".ant-form-item-explain-error")
+    errors = _form_item(control).get_by_role("alert")
     expect(errors).to_have_count(1)
     expect(errors).to_have_text(message)
     for other in quiet:
-        expect(_form_item(other).locator(".ant-form-item-explain-error")).to_have_count(0)
+        expect(_form_item(other).get_by_role("alert")).to_have_count(0)
     check(len(imports) == before, "required-field rejection sent an image import")
 
 
 def _clear_select(control):
-    root = _select_root(control)
-    root.hover()
-    clear = root.locator(".ant-select-clear")
+    clear = _form_item(control).get_by_role("button")
     expect(clear).to_be_visible()
     clear.click()
-    expect(root.locator(".ant-select-selection-item")).to_have_count(0)
+    expect(control.locator('[data-slot="select-value"][data-placeholder]')).to_be_visible()
 
 
 def exercise_required_fields(page, dialog, form, imports, report, base, step):
     """Each required field rejects an empty value, and each text field rejects whitespace, with no import."""
     options = collection(page.request.get(base + "/api/v1/images/engines"))
     engine_label = next(row["label"] for row in options if row["name"] == "vllm")
-    reference = dialog.get_by_label(form["imageRef"], exact=True)
-    engine = dialog.get_by_label(form["engine"], exact=True)
-    framework = dialog.get_by_label(form["framework"], exact=True)
-    framework_version = dialog.get_by_label(form["frameworkVersion"], exact=True)
+    reference = dialog.get_by_role("textbox", name=form["imageRef"], exact=True)
+    engine = dialog.get_by_role("combobox", name=form["engine"], exact=True)
+    framework = dialog.get_by_role("combobox", name=form["framework"], exact=True)
+    framework_version = dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)
     reference.fill("registry.example/team/required:v1")
     select(engine, engine_label)
     select(framework, "CUDA")
@@ -89,8 +82,8 @@ def exercise_required_fields(page, dialog, form, imports, report, base, step):
     _reject_field(dialog, form, imports, framework_version, form["frameworkVersionRequired"], [reference, engine, framework])
     framework_version.fill("12.8")
 
-    check(engine.get_attribute("readonly") is not None, "the engine combobox accepts typed text")
-    check(framework.get_attribute("readonly") is not None, "the framework combobox accepts typed text")
+    check(engine.evaluate("el => el.tagName === 'BUTTON' && !el.isContentEditable"), "the engine combobox accepts typed text")
+    check(framework.evaluate("el => el.tagName === 'BUTTON' && !el.isContentEditable"), "the framework combobox accepts typed text")
     _clear_select(engine)
     report["last_step"] = step + "-required-engine-empty"
     _reject_field(dialog, form, imports, engine, form["engineRequired"], [reference, framework, framework_version])
@@ -108,10 +101,14 @@ def exercise_required_fields(page, dialog, form, imports, report, base, step):
 def exercise_archive_required(page, dialog, form, imports, report, base):
     """The archive URL row is one compact space, then each required field rejects empty and whitespace."""
     report["last_step"] = "archive-url-compact"
-    compact = dialog.locator(".ant-space-compact")
-    expect(compact).to_have_count(1)
-    expect(compact).to_have_class(re.compile(r"\bant-space-compact\b"))
-    expect(compact.locator("#image-archive-url")).to_have_count(1)
+    address = dialog.get_by_role("textbox", name=form["url"]["label"], exact=True)
+    row = address.locator("..")
+    resolve = row.get_by_role("button", name=form["url"]["resolve"], exact=True)
+    expect(resolve).to_be_visible()
+    address_box, resolve_box = address.bounding_box(), resolve.bounding_box()
+    check(address_box["x"] + address_box["width"] <= resolve_box["x"]
+          and abs(address_box["y"] - resolve_box["y"]) < address_box["height"],
+          "the archive URL and its resolve action must share one row")
     report["archive_url_compact"] = True
     exercise_required_fields(page, dialog, form, imports, report, base, "archive")
 
@@ -123,13 +120,14 @@ def exercise_archive_minimum(page, server, text, form, source, report):
     button(page, text["page"]["addCustom"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    archive_method(dialog, form)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    expect(dialog.get_by_label(form["seriesName"], exact=True)).to_have_value("")
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value("")
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value("")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("")
     rolling = dialog.get_by_role("switch")
     expect(rolling).to_have_count(1)
     expect(rolling).not_to_be_checked()
@@ -141,7 +139,7 @@ def exercise_archive_minimum(page, server, text, form, source, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "minimum import failed")
     check(imported.value.request.post_data_json == expected, "minimum import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "minimum import must create one series")
     series = created[0]
     check(series["name"] == derived and series["purpose"] == "inference" and series["enabled"] is True
@@ -178,26 +176,25 @@ def exercise_archive_full(page, server, text, form, source, report):
     button(page, text["page"]["addCustom"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["seriesName"], exact=True).fill(series_name)
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    archive_method(dialog, form)
+    dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(series_name)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    dialog.get_by_label(form["engineVersion"], exact=True).fill("9.9.9")
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    # The architecture select already shows its default, so the selection item
-    # covers the combobox and a direct click never lands.
-    arch = dialog.get_by_label(form["hostArch"], exact=True)
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("9.9.9")
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    arch = dialog.get_by_role("combobox", name=form["hostArch"], exact=True)
     arch.focus()
     arch.press("ArrowDown")
     expect(arch).to_have_attribute("aria-expanded", "true")
-    page.get_by_text("amd64", exact=True).filter(visible=True).click()
+    page.get_by_role("option", name="amd64", exact=True).click()
     expect(arch).to_have_attribute("aria-expanded", "false")
     rolling = dialog.get_by_role("switch", name=form["rollingTag"], exact=True)
     expect(rolling).not_to_be_checked()
     rolling.click()
     expect(rolling).to_be_checked()
-    sources = dialog.get_by_label(form["registrySources"], exact=True)
+    sources = dialog.get_by_role("combobox", name=form["registrySources"], exact=True)
     sources.click()
     sources.fill(address)
     sources.press("Enter")
@@ -210,7 +207,7 @@ def exercise_archive_full(page, server, text, form, source, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "full import failed")
     check(imported.value.request.post_data_json == expected, "full import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "full import must create one series")
     series = created[0]
     check(series["name"] == series_name and series["purpose"] == "inference" and series["enabled"] is True
@@ -235,7 +232,7 @@ def exercise_archive_full(page, server, text, form, source, report):
     reopened = page.get_by_role("dialog", name=series_name, exact=True)
     expect(reopened.get_by_role("link", name=ref, exact=True)).to_be_visible()
     check(read_detail(page, server.base, series["id"]) == detail, "full reload differs")
-    reopened.locator(".ant-drawer-close").click()
+    close_button(reopened).click()
     expect(reopened).to_be_hidden()
     report["archive_full_create"] = True
     exercise_registry_binding(page, server, series["id"], series["versions"][0]["id"], address, report)
@@ -291,13 +288,13 @@ def exercise_community_minimum(page, server, text, form, source, report):
     button(page, text["page"]["addCommunity"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    expect(dialog.get_by_label(form["seriesName"], exact=True)).to_have_value("")
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value("")
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value("")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("")
     rolling = dialog.get_by_role("switch")
     expect(rolling).to_have_count(1)
     expect(rolling).not_to_be_checked()
@@ -309,7 +306,7 @@ def exercise_community_minimum(page, server, text, form, source, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "minimum import failed")
     check(imported.value.request.post_data_json == expected, "minimum import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "minimum import must create one series")
     series = created[0]
     check(series["name"] == derived and series["purpose"] == "inference" and series["enabled"] is True
@@ -346,26 +343,24 @@ def exercise_community_full(page, server, text, form, source, report):
     button(page, text["page"]["addCommunity"]).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
-    dialog.get_by_label(form["seriesName"], exact=True).fill(series_name)
-    dialog.get_by_label(form["imageRef"], exact=True).fill(ref)
+    dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(series_name)
+    dialog.get_by_role("textbox", name=form["imageRef"], exact=True).fill(ref)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
-    dialog.get_by_label(form["engineVersion"], exact=True).fill("9.9.9")
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    # The architecture select already shows its default, so the selection item
-    # covers the combobox and a direct click never lands.
-    arch = dialog.get_by_label(form["hostArch"], exact=True)
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(item["label"] for item in options if item["name"] == "vllm"))
+    dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("9.9.9")
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    arch = dialog.get_by_role("combobox", name=form["hostArch"], exact=True)
     arch.focus()
     arch.press("ArrowDown")
     expect(arch).to_have_attribute("aria-expanded", "true")
-    page.get_by_text("amd64", exact=True).filter(visible=True).click()
+    page.get_by_role("option", name="amd64", exact=True).click()
     expect(arch).to_have_attribute("aria-expanded", "false")
     rolling = dialog.get_by_role("switch", name=form["rollingTag"], exact=True)
     expect(rolling).not_to_be_checked()
     rolling.click()
     expect(rolling).to_be_checked()
-    sources = dialog.get_by_label(form["registrySources"], exact=True)
+    sources = dialog.get_by_role("combobox", name=form["registrySources"], exact=True)
     sources.click()
     sources.fill(address)
     sources.press("Enter")
@@ -378,7 +373,7 @@ def exercise_community_full(page, server, text, form, source, report):
         button(dialog, form["addImage"]).click()
     check(imported.value.status == 200, "full import failed")
     check(imported.value.request.post_data_json == expected, "full import body differs")
-    created = collection(imported.value)
+    created = imported_series(imported.value)
     check(len(created) == 1, "full import must create one series")
     series = created[0]
     check(series["name"] == series_name and series["purpose"] == "inference" and series["enabled"] is True
@@ -403,7 +398,7 @@ def exercise_community_full(page, server, text, form, source, report):
     reopened = page.get_by_role("dialog", name=series_name, exact=True)
     expect(reopened.get_by_role("link", name=ref, exact=True)).to_be_visible()
     check(read_detail(page, server.base, series["id"]) == detail, "full reload differs")
-    reopened.locator(".ant-drawer-close").click()
+    close_button(reopened).click()
     expect(reopened).to_be_hidden()
     report["community_full_create"] = True
     return series["id"]
@@ -432,7 +427,7 @@ def exercise_cancellations(page, opener, text, form, imports, source, report):
     # offers are the close control and Escape. Both are walked; a cancel walk would be testing a control
     # that does not exist.
     walks = [
-        ("close", lambda: drawer.locator(".ant-drawer-close").click()),
+        ("close", lambda: close_button(drawer).click()),
         ("escape", lambda: page.keyboard.press("Escape")),
     ]
     evidence = []
@@ -440,8 +435,8 @@ def exercise_cancellations(page, opener, text, form, imports, source, report):
         # A draft is typed first. Closing an empty form proves nothing about what a close discards, so
         # the value has to exist before the dismissal for the reopen check to mean anything.
         typed = "e2e-discarded-" + label
-        drawer.get_by_label(form["imageRef"], exact=True).fill(typed)
-        check(drawer.get_by_label(form["imageRef"], exact=True).input_value() == typed,
+        drawer.get_by_role("textbox", name=form["imageRef"], exact=True).fill(typed)
+        check(drawer.get_by_role("textbox", name=form["imageRef"], exact=True).input_value() == typed,
               f"the draft for {label} was not accepted")
         before = len(imports)
         dismiss()
@@ -450,7 +445,7 @@ def exercise_cancellations(page, opener, text, form, imports, source, report):
               f"dismissing with {label} sent the import: {imports[before:]}")
         opener()
         expect(page.get_by_role("dialog")).to_be_visible(timeout=10000)
-        reference = page.get_by_role("dialog").get_by_label(form["imageRef"], exact=True)
+        reference = page.get_by_role("dialog").get_by_role("textbox", name=form["imageRef"], exact=True)
         # What the contract is about is that the dismissal wrote nothing, not that it wiped the form:
         # this drawer keeps its draft across a close, so the reopened field is required to still hold
         # exactly what was typed and the server to have heard nothing. Asserting an empty field would
@@ -463,8 +458,8 @@ def exercise_cancellations(page, opener, text, form, imports, source, report):
     # The draft this walk deliberately left behind is cleared, so the prefill checks that follow start
     # from an empty field rather than inheriting the probe.
     final = page.get_by_role("dialog")
-    final.get_by_label(form["imageRef"], exact=True).fill("")
-    check(final.get_by_label(form["imageRef"], exact=True).input_value() == "",
+    final.get_by_role("textbox", name=form["imageRef"], exact=True).fill("")
+    check(final.get_by_role("textbox", name=form["imageRef"], exact=True).input_value() == "",
           "the probe draft could not be cleared")
     return final
 
@@ -484,19 +479,18 @@ def exercise_viewport_layout(page, dialog, form, report, source):
             return {top: box.top, left: box.left, right: box.right, bottom: box.bottom,
                     width: box.width, height: box.height};
         };
-        const wrapper = element.closest('.ant-drawer-content-wrapper');
-        return {header: rect(element.querySelector('.ant-drawer-header')),
-                body: rect(element.querySelector('.ant-drawer-body')),
+        return {header: rect(element.querySelector('[data-slot=dialog-header]')),
+                body: rect(element.querySelector('.detail-body')),
                 submit: rect([...element.querySelectorAll('button')]
                              .find(node => node.textContent.trim() === form['addImage'])),
-                box: rect(wrapper)};
+                box: rect(element)};
     }""".replace("form['addImage']", json.dumps(form["addImage"])))
     check(all(drawer_box.get(k) for k in ("header", "body", "submit", "box")),
           f"the drawer did not expose its parts: {drawer_box}")
     check(regions_stacked([drawer_box["header"], drawer_box["body"]], drawer_box["box"]),
           f"drawer header and body overlap or leave the drawer: {drawer_box}")
     button(dialog, form["addImage"]).scroll_into_view_if_needed()
-    page.wait_for_timeout(300)
+    expect(button(dialog, form["addImage"])).to_be_in_viewport()
     reachable = dialog.evaluate("""() => {
         const node = [...document.querySelectorAll('button')]
             .find(el => el.textContent.trim() === form['addImage']);
@@ -534,7 +528,8 @@ def test_community_prefill(page, server, artifacts, report, locale):
     # already, and a summary that silently matches nothing would read as a passing empty set.
     stats = page.locator('[data-testid^="image-summary-"]:not([data-testid="image-summary-value"])')
     expect(stats).to_have_count(3, timeout=12000)
-    expect(stats.first).to_have_class(re.compile(r"\bmodel-summary-item\b"))
+    for item in stats.all():
+        expect(item).to_have_attribute("data-slot", "info-item")
     # Each item is required to carry a rendered value, so three empty items cannot pass as a summary.
     values = page.get_by_test_id("image-summary-value")
     expect(values).to_have_count(3, timeout=12000)
@@ -555,7 +550,7 @@ def test_community_prefill(page, server, artifacts, report, locale):
     dialog = exercise_cancellations(
         page, lambda: button(page, text["page"]["addCommunity"]).click(),
         text, form, imports, source, report)
-    dialog.locator(".ant-drawer-close").focus()
+    close_button(dialog).focus()
     from image_community_inventory import exercise_community_inventory
     report["community_inventory"] = exercise_community_inventory(
         page, dialog, form, [fixture.repo_a, fixture.repo_b], imports)
@@ -570,23 +565,23 @@ def test_community_prefill(page, server, artifacts, report, locale):
     check(a["engine"] == "vllm" and a["framework"] == "cuda", "catalog metadata lost")
     check({tag["tag"] for tag in a["tags"]} == {"nightly", "v1.2.3"}, "upstream tags differ")
     report["last_step"] = "community-tag-table"
-    table = dialog.locator(".ant-table-small")
+    table = dialog.get_by_role("table")
     expect(table).to_have_count(1)
-    expect(table).to_have_class(re.compile(r"\bant-table-small\b"))
+    expect(button(table, "nightly")).to_be_visible()
     report["community_tag_table"] = True
     button(dialog, "nightly").click()
-    expect(dialog.get_by_label(form["imageRef"], exact=True)).to_have_value(fixture.repo_a + ":nightly")
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value("")
+    expect(dialog.get_by_role("textbox", name=form["imageRef"], exact=True)).to_have_value(fixture.repo_a + ":nightly")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("")
     expect(dialog.get_by_role("switch", name=form["rollingTag"], exact=True)).to_be_checked()
     expect(dialog.get_by_text(labels["vllm"], exact=True)).to_be_visible()
     expect(dialog.get_by_text("CUDA", exact=True)).to_be_visible()
     # Editing is intentional; a tag search does not choose a new image or reset the draft.
-    dialog.get_by_label(form["engineVersion"], exact=True).fill("operator-version")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
-    search = dialog.get_by_role("textbox", name=form["community"]["search"], exact=True)
+    dialog.get_by_role("textbox", name=form["engineVersion"], exact=True).fill("operator-version")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
+    search = dialog.get_by_role("searchbox", name=form["community"]["search"], exact=True)
     search.fill("missing-tag")
     expect(dialog.get_by_text(form["community"]["noMatch"], exact=True)).to_be_visible()
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value("operator-version")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value("operator-version")
     search.fill("")
     expect(button(dialog, "nightly")).to_be_visible()
     with page.expect_response(lambda r: "/images/community/browse" in r.url) as second:
@@ -597,11 +592,11 @@ def test_community_prefill(page, server, artifacts, report, locale):
     chosen = next(tag for tag in b["tags"] if tag["tag"] == "v4.5.6")
     check(b["engine"] == "sglang" and b["framework"] == "cuda" and chosen["engine_version"] == "4.5.6", "second authoritative metadata differs")
     button(dialog, chosen["tag"]).click()
-    expect(dialog.get_by_label(form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
+    expect(dialog.get_by_role("textbox", name=form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
     expect(dialog.get_by_text(labels[b["engine"]], exact=True)).to_be_visible()
     expect(dialog.get_by_role("switch", name=form["rollingTag"], exact=True)).not_to_be_checked()
-    expect(dialog.get_by_label(form["frameworkVersion"], exact=True)).to_have_value("12.8")
+    expect(dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)).to_have_value("12.8")
     # 5.5: switching back to the first source must not leave the second one's values behind. A and B
     # disagree on the engine and on the rolling-tag flag, so a stale value is visible rather than
     # indistinguishable - the engine is required to return to A's and the flag to A's, and the
@@ -613,11 +608,11 @@ def test_community_prefill(page, server, artifacts, report, locale):
     check(parse_qs(urlsplit(third.value.url).query) == {"repo": [fixture.repo_a]},
           "the return visit asked for a different repository")
     button(dialog, "nightly").click()
-    expect(dialog.get_by_label(form["imageRef"], exact=True)).to_have_value(fixture.repo_a + ":nightly")
+    expect(dialog.get_by_role("textbox", name=form["imageRef"], exact=True)).to_have_value(fixture.repo_a + ":nightly")
     expect(dialog.get_by_text(labels[a["engine"]], exact=True)).to_be_visible()
     expect(dialog.get_by_text(labels[b["engine"]], exact=True)).to_have_count(0)
     expect(dialog.get_by_role("switch", name=form["rollingTag"], exact=True)).to_be_checked()
-    expect(dialog.get_by_label(form["frameworkVersion"], exact=True)).to_have_value("12.8")
+    expect(dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)).to_have_value("12.8")
     report["source_switch_back"] = {"from": fixture.repo_b, "to": fixture.repo_a,
                                     "engine": a["engine"], "stale_engine_absent": b["engine"],
                                     "rolling_tag_restored": True, "manual_value_kept": "12.8"}
@@ -626,9 +621,9 @@ def test_community_prefill(page, server, artifacts, report, locale):
         button(dialog, fixture.repo_b).click()
     check(fourth.value.status == 200, "second return to the replacement repository failed")
     button(dialog, chosen["tag"]).click()
-    expect(dialog.get_by_label(form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
-    dialog.get_by_label(form["seriesName"], exact=True).fill(name)
+    expect(dialog.get_by_role("textbox", name=form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
+    dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(name)
     expected = {"series": [{"name": name, "engine": b["engine"], "framework": b["framework"], "source": source,
         "versions": [{"engine_version": chosen["engine_version"], "framework_version": "12.8", "arch": "multi",
         "image_ref": fixture.refs[1], "source": source, "rolling_tag": False, "registry_sources": []}]}]}
@@ -647,8 +642,9 @@ def test_community_prefill(page, server, artifacts, report, locale):
     page.route(import_route, hold_import)
     add.click()
     report["last_step"] = "community-import-inflight"
-    expect(add).to_have_class(re.compile(r"\bant-btn-loading\b"))
-    add.click()
+    expect(add).to_have_attribute("aria-busy", "true")
+    expect(add).to_be_disabled()
+    add.evaluate("button => button.click()")
     check(len(held) == 1, "duplicate image import while the first request is held")
     check(held[0].request.post_data_json == expected, "held import body differs")
     check(urlsplit(held[0].request.url).query == "", "unexpected import query")
@@ -657,18 +653,18 @@ def test_community_prefill(page, server, artifacts, report, locale):
     page.unroute(import_route, hold_import)
     check(refused.value.status == 502, "forced image import failure did not surface")
     expect(dialog).to_be_visible()
-    expect(page.locator(".ant-message").get_by_text(reason, exact=True)).to_be_visible()
-    expect(dialog.get_by_label(form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
-    expect(dialog.get_by_label(form["seriesName"], exact=True)).to_have_value(name)
-    expect(dialog.get_by_label(form["frameworkVersion"], exact=True)).to_have_value("12.8")
-    expect(dialog.get_by_label(form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
+    expect(page.get_by_role("alert").filter(has_text=reason)).to_be_visible()
+    expect(dialog.get_by_role("textbox", name=form["imageRef"], exact=True)).to_have_value(fixture.refs[1])
+    expect(dialog.get_by_role("textbox", name=form["seriesName"], exact=True)).to_have_value(name)
+    expect(dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)).to_have_value("12.8")
+    expect(dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)).to_have_value(chosen["engine_version"])
     check(not any(row.get("name") == name for row in collection(page.request.get(server.base + "/api/v1/images"))), "refused import persisted a series")
-    expect(add).not_to_have_class(re.compile(r"\bant-btn-loading\b"))
+    expect(add).to_have_attribute("aria-busy", "false")
     with page.expect_response(lambda r: urlsplit(r.url).path == import_path and r.request.method == "POST") as imported:
         add.click()
     check(imported.value.request.post_data_json == expected, "selection submitted stale or incorrect metadata")
     check(urlsplit(imported.value.url).query == "", "unexpected import query")
-    result = collection(imported.value)
+    result = imported_series(imported.value)
     check(len(result) == 1, "must create exactly one series")
     detail = read_detail(page, server.base, result[0]["id"])
     check(detail["engine"] == "sglang" and detail["framework"] == "cuda" and detail["source"] == source, "persisted series differs")
@@ -688,17 +684,17 @@ def test_community_prefill(page, server, artifacts, report, locale):
     expect(series_switch).to_be_checked()
     report["community_series_switch"] = True
     button(page, name).click()
-    # DetailDrawer names the dialog from the series plus its engine and framework.
     details = page.get_by_role("dialog", name=f"{name} sglang · cuda", exact=True)
     expect(details).to_be_in_viewport(ratio=1)
     expect(details.get_by_role("link", name=fixture.refs[1], exact=True)).to_be_visible()
     check(read_detail(page, server.base, result[0]["id"]) == detail, "refresh changed metadata")
     report["last_step"] = "community-reference-copy"
-    details.get_by_role("button", name=text["nodeTable"]["expand"], exact=True).click()
-    copy = details.locator(".ant-typography-copy")
+    common = json.loads((ROOT / f"ui/src/i18n/locales/{locale}/common.json").read_text())
+    details.get_by_role("button", name=common["resourceTable"]["expandRow"], exact=True).click()
+    copy = details.get_by_role("button", name=text["versionTable"]["copyRef"], exact=True)
     expect(copy).to_have_count(1, timeout=12000)
-    expect(copy).to_have_class(re.compile(r"\bant-typography-copy\b"))
-    expect(details.locator(".detail-extra").get_by_text(fixture.refs[1], exact=True)).to_be_visible()
+    expect(copy).to_be_visible()
+    expect(details.locator("code").filter(has_text=fixture.refs[1])).to_be_visible()
     report["community_reference_copy"] = True
     check(all(re.fullmatch(r"Failed to load resource: the server responded with a status of 502 \(Bad Gateway\)", error["text"]) for error in console_errors), "unexpected console error")
     check(not errors and failures == [{"path": import_path, "status": 502}] and imports == [expected, expected], "unexpected browser error, HTTP failure or duplicate import")
@@ -708,7 +704,7 @@ def test_community_prefill(page, server, artifacts, report, locale):
         "inflight_posts": 1, "confirm_loading": True, "failure_status": 502, "draft_retained": True, "failure_reason_visible": True},
         {"layer": "request", "status": imported.value.status, "body": expected, "browse": [a, b], "external_requests": fixture.records},
         {"layer": "persistence", "detail": detail, "reload": True}])
-    details.locator(".ant-drawer-close").click()
+    close_button(details).click()
     expect(details).to_be_hidden()
     full_id = exercise_community_full(page, server, text, form, source, report)
     minimum_id = exercise_community_minimum(page, server, text, form, source, report)
@@ -737,22 +733,23 @@ def test_archive_prefill(page, server, artifacts, report, locale):
     add_custom.click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_in_viewport(ratio=1)
+    archive_method(dialog, form)
     report["last_step"] = "archive-registry-sources"
-    multiple = dialog.locator(".ant-select-multiple")
+    multiple = dialog.locator('[data-slot="combobox-chips"]')
     expect(multiple).to_have_count(1, timeout=12000)
-    expect(multiple).to_have_class(re.compile(r"\bant-select-multiple\b"))
+    expect(multiple.get_by_role("combobox", name=form["registrySources"], exact=True)).to_be_visible()
     report["archive_registry_sources"] = True
     report["evidence"].append(assert_drawer_shell(
         page, dialog, form["title"][source],
-        dialog.get_by_text(form["url"]["title"], exact=True),
+        dialog.get_by_role("textbox", name=form["url"]["label"], exact=True),
         dialog.get_by_text(form["community"]["title"], exact=True)))
     exercise_viewport_layout(page, dialog, form, report, source)
-    dialog.locator(".ant-drawer-close").focus()
+    close_button(dialog).focus()
     from image_archive_inventory import exercise_archive_inventory
     report["archive_inventory"] = exercise_archive_inventory(page, dialog, form, imports)
     exercise_archive_required(page, dialog, form, imports, report, server.base)
     address = dialog.get_by_role("textbox", name=form["url"]["label"], exact=True)
-    reference = dialog.get_by_label(form["imageRef"], exact=True)
+    reference = dialog.get_by_role("textbox", name=form["imageRef"], exact=True)
     url_a, url_b = fixture.origin + "/a.tar", fixture.origin + "/b.tar?download=1"
     address.fill(url_a)
     with page.expect_response(lambda r: "/images/preview-archive-url" in r.url) as first:
@@ -783,11 +780,11 @@ def test_archive_prefill(page, server, artifacts, report, locale):
     expect(reference).to_have_value(fixture.refs[1])
     expect(dialog.get_by_text(url_b, exact=True)).to_be_visible()
     expect(dialog.get_by_text(url_a, exact=True)).to_have_count(0)
-    dialog.get_by_label(form["seriesName"], exact=True).fill(name)
+    dialog.get_by_role("textbox", name=form["seriesName"], exact=True).fill(name)
     options = collection(page.request.get(server.base + "/api/v1/images/engines"))
-    select(dialog.get_by_label(form["engine"], exact=True), next(v["label"] for v in options if v["name"] == "vllm"))
-    select(dialog.get_by_label(form["framework"], exact=True), "CUDA")
-    dialog.get_by_label(form["frameworkVersion"], exact=True).fill("12.8")
+    select(dialog.get_by_role("combobox", name=form["engine"], exact=True), next(v["label"] for v in options if v["name"] == "vllm"))
+    select(dialog.get_by_role("combobox", name=form["framework"], exact=True), "CUDA")
+    dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True).fill("12.8")
     expected = {"series": [{"name": name, "engine": "vllm", "framework": "cuda", "source": source,
         "versions": [{"engine_version": "", "framework_version": "12.8", "arch": "multi", "image_ref": fixture.refs[1], "source": source,
         "rolling_tag": False, "registry_sources": [url_b]}]}]}
@@ -805,15 +802,16 @@ def test_archive_prefill(page, server, artifacts, report, locale):
     page.route(import_route, hold_import)
     add.click()
     report["last_step"] = "archive-import-inflight"
-    expect(add).to_have_class(re.compile(r"\bant-btn-loading\b"))
-    add.click()
+    expect(add).to_have_attribute("aria-busy", "true")
+    expect(add).to_be_disabled()
+    add.evaluate("button => button.click()")
     check(len(held) == 1, "duplicate image import while the first request is held")
     check(held[0].request.post_data_json == expected, "held import body differs")
     with page.expect_response(lambda r: urlsplit(r.url).path == import_path and r.request.method == "POST") as imported:
         held[0].continue_()
     page.unroute(import_route, hold_import)
     check(imported.value.request.post_data_json == expected, "archive import submitted stale A source or wrong fields")
-    result = collection(imported.value)
+    result = imported_series(imported.value)
     check(len(result) == 1, "archive import must create one series")
     detail = read_detail(page, server.base, result[0]["id"])
     check(detail["engine"] == "vllm" and detail["framework"] == "cuda" and len(detail["versions"]) == 1, "archive series differs")
@@ -824,7 +822,6 @@ def test_archive_prefill(page, server, artifacts, report, locale):
     page.reload()
     page.get_by_role("tab", name=text["page"]["tab"][source], exact=True).click()
     button(page, name).click()
-    # DetailDrawer names the dialog from the series plus its engine and framework.
     details = page.get_by_role("dialog", name=name, exact=True)
     expect(details).to_be_in_viewport(ratio=1)
     expect(details.get_by_role("link", name=fixture.refs[1], exact=True)).to_be_visible()
@@ -840,7 +837,7 @@ def test_archive_prefill(page, server, artifacts, report, locale):
         "failure_reason_visible": True},
         {"layer": "request", "body": expected, "status": imported.value.status, "preview": preview, "failed_status": 502, "external_requests": fixture.records},
         {"layer": "persistence", "detail": detail, "reload": True}])
-    details.locator(".ant-drawer-close").click()
+    close_button(details).click()
     expect(details).to_be_hidden()
     full_id = exercise_archive_full(page, server, text, form, source, report)
     minimum_id = exercise_archive_minimum(page, server, text, form, source, report)
@@ -859,7 +856,7 @@ if __name__ == "__main__":
         os.environ["SSL_CERT_FILE"] = str(fixture.cert)
         try:
             result = run({"community-prefill": test_community_prefill, "archive-prefill": test_archive_prefill},
-                entry_path=__file__, product_sources=("test/e2e/image_selection_fixture.py", "test/e2e/image_catalog.py",
+                entry_path=__file__, product_sources=("test/e2e/image_selection_fixture.py",
                 "ui/src/pages/images/ImageCommunityBrowser.tsx", "ui/src/pages/images/ImageArchiveURLImport.tsx",
                 "ui/src/pages/images/ImageSeriesTable.tsx", "ui/src/pages/images/ImagesPageOverview.tsx",
                 "ui/src/pages/images/ImageVersionColumns.tsx", "ui/src/pages/images/ImageImportDrawer.tsx",

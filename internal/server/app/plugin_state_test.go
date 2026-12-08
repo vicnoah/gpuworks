@@ -42,8 +42,14 @@ func TestNewRefusesNewerPluginState(t *testing.T) {
 		t.Fatalf("database still held after the refusal: %v", err)
 	}
 	got, err := st.PluginMarkers()
-	if err != nil || len(got) != 1 || got[0] != marker {
-		t.Fatalf("markers after the refusal = %v %v", got, err)
+	kept := false
+	for _, m := range got {
+		if m.Name == marker.Name {
+			kept = m == marker
+		}
+	}
+	if err != nil || !kept {
+		t.Fatalf("markers after the refusal = %v %v, want %v kept", got, err, marker)
 	}
 	if err := st.DeletePluginMarker(marker.Name); err != nil {
 		t.Fatal(err)

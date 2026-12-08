@@ -213,17 +213,17 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 	n, _, now := checksNode(t)
 	var busy bool
 	fail := error(nil)
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:   func(context.Context, cardsmoke.Card) error { return fail },
 		Busy:  func(cardsmoke.Card) bool { return busy },
 		Now:   func() time.Time { return *now },
-	})
+	})})
 	if c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]; c.Status != proto.CheckSkip || c.Code != proto.CardCheckNotRunYet {
 		t.Fatalf("before any round = %+v", c)
 	}
 
-	n.cardSmoke.RunOnce(context.Background())
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	*now = now.Add(2 * time.Minute)
 	c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]
 	if c.Status != proto.CheckPass || c.AgeS != 120 {
@@ -232,7 +232,7 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 
 	busy = true
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.RunOnce(context.Background())
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	if c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]; c.Status != proto.CheckSkip || c.Code != proto.CardCheckSkipBusy {
 		t.Fatalf("serving card = %+v", c)
 	}
@@ -246,9 +246,9 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 
 	busy, fail = false, errors.New("cuda runtime smoke failed: cuCtxCreate=999")
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.RunOnce(context.Background())
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	*now = now.Add(15 * time.Minute)
-	n.cardSmoke.RunOnce(context.Background()) // inside the backoff: not asked
+	n.cardSmoke.Load().runner.RunOnce(context.Background()) // inside the backoff: not asked
 	card := reportChecks(n, nil, true)
 	if c := checksOf(card)[accelerator.CheckRuntime]; c.Status != proto.CheckFail || c.Code != accelerator.HealthRuntimeUnusable {
 		t.Fatalf("failing card = %+v", c)
@@ -263,12 +263,12 @@ func TestTheRuntimeCheckFollowsTheRunner(t *testing.T) {
 func TestRecheckingACardRecordsItsAnswer(t *testing.T) {
 	n, _, now := checksNode(t)
 	fail := errors.New("cuda runtime smoke failed: cuCtxCreate=999")
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:   func(context.Context, cardsmoke.Card) error { return fail },
 		Now:   func() time.Time { return *now },
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 	if c := checksOf(reportChecks(n, nil, true))[accelerator.CheckRuntime]; c.Status != proto.CheckFail {
 		t.Fatalf("before the recheck = %+v", c)
 	}

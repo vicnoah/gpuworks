@@ -45,8 +45,9 @@ func (s *Store) retractMissingModelFiles(inst *Instance, path string) {
 		return
 	}
 	var rows []ModelFile
-	if err := s.db.Where("node_id = ? AND id IN (?)", inst.NodeID,
-		s.db.Model(&InstanceModelFile{}).Select("model_file_id").Where("instance_id = ? AND host_path = ?", inst.ID, path)).Find(&rows).Error; err != nil {
+	db := acrossTenants(s.db).db
+	if err := db.Where("node_id = ? AND id IN (?)", inst.NodeID,
+		db.Model(&InstanceModelFile{}).Select("model_file_id").Where("instance_id = ? AND host_path = ?", inst.ID, path)).Find(&rows).Error; err != nil {
 		return
 	}
 	for i := range rows {

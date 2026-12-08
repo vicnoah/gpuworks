@@ -7,6 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/cardhealth"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -39,9 +40,14 @@ func (c *cardHealth) Detail(ctx context.Context, nodeUUID, ident, check string) 
 	return c.details.Detail(ctx, nodeUUID, ident, check)
 }
 
-// run writes the failure records as they fall due, prunes the old ones once a
-// day, and writes everything still pending when ctx ends.
+// run is one leadership term of the card records: it starts from the open
+// episodes in the store, writes the records as they fall due, prunes the
+// old ones once a day, and writes everything still pending, within the
+// tier's final-write limit (termFinalWriteFor), when ctx ends.
 func (c *cardHealth) run(ctx context.Context) {
+	if err := c.Reload(); err != nil {
+		c.log.Warn("open card health records not read; this term continues from memory", "err", err)
+	}
 	flush := time.NewTicker(cardHealthFlushEvery)
 	defer flush.Stop()
 	prune := time.NewTicker(cardHealthPruneEvery)
@@ -50,12 +56,15 @@ func (c *cardHealth) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if err := c.Flush(true); err != nil {
-				c.log.Warn("card health records not written at shutdown", "err", err)
+			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), termFinalWriteFor(cluster.ProcessStorageTier()))
+			err := c.Flush(final, true)
+			cancel()
+			if err != nil {
+				c.log.Warn("card health records not written at the end of the term", "err", err)
 			}
 			return
 		case <-flush.C:
-			if err := c.Flush(false); err != nil {
+			if err := c.Flush(ctx, false); err != nil {
 				c.log.Warn("card health records not written; retried", "err", err)
 			}
 		case <-prune.C:
@@ -84,13 +93,13 @@ func (e episodeStore) OpenEpisodes() ([]cardhealth.Episode, error) {
 	return out, err
 }
 
-func (e episodeStore) SaveEpisodes(eps []*cardhealth.Episode) error {
+func (e episodeStore) SaveEpisodes(ctx context.Context, eps []*cardhealth.Episode) error {
 	rows := make([]*store.CardHealthEpisode, len(eps))
 	for i, ep := range eps {
 		row := toEpisodeRow(*ep)
 		rows[i] = &row
 	}
-	if err := e.st.SaveCardHealthEpisodes(rows); err != nil {
+	if err := e.st.SaveCardHealthEpisodes(ctx, rows); err != nil {
 		return err
 	}
 	for i, row := range rows {

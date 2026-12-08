@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -101,6 +100,11 @@ type Config struct {
 type Agent struct {
 	cfg Config
 	log *slog.Logger
+	// wait waits before the next connect; nil waits on a timer. now reads
+	// the clock a session's served time is measured on; nil is time.Now. A
+	// test sets both to see the schedule without waiting it out.
+	wait func(context.Context, time.Duration) bool
+	now  func() time.Time
 }
 
 // New builds an Agent.
@@ -181,6 +185,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		// gets its own short-lived context instead of reusing it.
 		defer releaseUnselectedKubeCards(kd)
 	}
+	if a.cfg.Driver == nil {
+		// A kube node whose API server did not answer keeps asking and
+		// restarts once it does (runtime_missing.go). An injected driver
+		// means a test.
+		node.runtimeChoice.watchForced(ctx, a.log, strings.ToLower(strings.TrimSpace(a.cfg.ForceDriver)), node.stateDir, prober)
+	}
 	// What the server of the current connection accepts, for the Slurm
 	// rebinding of an instance to the cards Slurm gave.
 	var serverAccepts atomic.Pointer[func(string) bool]
@@ -212,6 +222,12 @@ func (a *Agent) Run(ctx context.Context) error {
 	node.SetNodeToken(nodeToken)
 	defer node.servingForward.close()
 	node.dcgmMode = a.cfg.DCGM
+	if node.engine != nil {
+		// Ask the runtime whether it can enforce container limits while the
+		// connection dials, so the first hello finds the answer kept instead
+		// of waiting for the probe (bounded by its command timeout).
+		go node.engine.ResourceLimitsUnavailable(ctx)
+	}
 
 	// Start metrics/log background loops once the node identity is known.
 	var bgOnce sync.Once
@@ -239,8 +255,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		return a.runServerDial(ctx, serverURL, nodeToken, &nodeUUID, node, prober, startBG)
 	}
 
-	backoff := newBackoff(1*time.Second, 30*time.Second)
+	policy := newReconnectPolicy()
+	failures := &repeatedFailureLog{}
 	connectionLog := connectionDiagnosticLogger(a.log)
+	// The data lanes a connection retires outlive it until their streams
+	// end (ADR 0096); they belong to the process, and end with it.
+	retiring := conn.NewRetiringLanes(connectionLog)
+	defer retiring.Close()
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -255,7 +276,12 @@ func (a *Agent) Run(ctx context.Context) error {
 			HostSystemUUID: a.cfg.HostSystemUUID,
 			EnginePorts:    a.cfg.EnginePorts,
 		}
+		// registeredAt is when the server accepted this connection (it sent
+		// Registered); zero while it has not. Run calls onReg on its own
+		// goroutine, so it is read once Run returns.
+		var registeredAt time.Time
 		onReg := func(uuid, issuedToken string) error {
+			registeredAt = a.clock()
 			nodeUUID = uuid
 			if strings.TrimSpace(issuedToken) != "" {
 				nodeToken = issuedToken
@@ -266,9 +292,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 
 		c := conn.New(creds, onReg, a.handlers(node), prober, connectionLog)
+		c.SetRetiringLanes(retiring)
 		accepts := c.ServerAccepts
 		serverAccepts.Store(&accepts)
-		start := time.Now()
 		err := c.Run(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -285,27 +311,54 @@ func (a *Agent) Run(ctx context.Context) error {
 				d := 5 * time.Minute
 				c.RecordReconnect(d)
 				a.log.Info("reconnecting", "in", d.String())
-				select {
-				case <-ctx.Done():
+				if !a.sleep(ctx, d) {
 					return nil
-				case <-time.After(d):
 				}
 				continue
 			}
-			logConnectionFailure(a.log, c, false)
+			failures.warn(a.log, a.clock(), c, !registeredAt.IsZero())
 		} else {
 			a.log.Info("connection closed")
 		}
-		// A session that lasted a while resets backoff — transient drops recover
-		// fast, but a server that rejects us immediately backs off.
-		d := reconnectDelay(backoff, time.Since(start))
-		c.RecordReconnect(d)
-		a.log.Info("reconnecting", "in", d.String())
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(d):
+		// A session the server accepted and served resets backoff — a leader
+		// change or another transient drop recovers fast, but a server that
+		// refuses us, or drops us right after accepting, backs off — and a
+		// server that says when to come back is taken at its word
+		// (reconnectPolicy.next).
+		now := a.clock()
+		var served time.Duration
+		if !registeredAt.IsZero() {
+			served = now.Sub(registeredAt)
 		}
+		d := policy.next(now, !registeredAt.IsZero(), served, err)
+		c.RecordReconnect(d)
+		logReconnect(a.log, d, err)
+		if !a.sleep(ctx, d) {
+			return nil
+		}
+	}
+}
+
+// clock is the time a session's served time is measured on.
+func (a *Agent) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+// sleep waits d before the next connect; false when ctx ended first.
+func (a *Agent) sleep(ctx context.Context, d time.Duration) bool {
+	if a.wait != nil {
+		return a.wait(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
@@ -382,55 +435,6 @@ func connectMode(mode string) string {
 		return "server_dial"
 	}
 	return "agent_dial"
-}
-
-// backoff is a simple jittered exponential backoff.
-type backoff struct {
-	base, max, cur time.Duration
-}
-
-func newBackoff(base, max time.Duration) *backoff {
-	return &backoff{base: base, max: max, cur: base}
-}
-
-func (b *backoff) next() time.Duration {
-	d := b.cur
-	b.cur *= 2
-	if b.cur > b.max {
-		b.cur = b.max
-	}
-	return d
-}
-
-func (b *backoff) reset() { b.cur = b.base }
-
-const (
-	// longSessionBeforeFastReconnect is how long a ctrl session must have
-	// lasted for its drop to be treated as a loss rather than a rejection: a
-	// served session's agent redials at once, while one the server keeps
-	// refusing still backs off.
-	longSessionBeforeFastReconnect = 60 * time.Second
-	// fastReconnectJitter bounds the first reconnect delay after a session
-	// that lasted. The agent's data lane already reconnects at once after a
-	// lane that served (internal/agent/conn/datalane.go), and its backoff
-	// comment asks for the two to be kept in step: this is the ctrl side of
-	// that, short enough to close the window a request can wait through, and
-	// jittered so a fleet dropped at once does not dial back in lockstep.
-	fastReconnectJitter = 250 * time.Millisecond
-)
-
-// reconnectDelay is the wait before a ctrl reconnect. A session that served
-// for longer than longSessionBeforeFastReconnect gets a short jittered delay
-// (0-250ms) and only then the exponential sequence, so a transient drop
-// recovers without a full second of outage; a session the server rejected or
-// that failed fast keeps the existing sequence, resetting it only once it has
-// lasted — so a server that refuses every attempt still backs off.
-func reconnectDelay(b *backoff, lasted time.Duration) time.Duration {
-	if lasted > longSessionBeforeFastReconnect {
-		b.reset()
-		return time.Duration(rand.Int64N(int64(fastReconnectJitter)))
-	}
-	return b.next()
 }
 
 // simulatedNetwork reports a configured network inventory instead of the

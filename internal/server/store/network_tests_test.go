@@ -8,6 +8,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestRecentNetworkCardTestRuns(t *testing.T) {
@@ -152,7 +154,7 @@ func TestNetworkTestRunLifecycle(t *testing.T) {
 }
 
 func TestNetworkTestRunsMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-test-runs-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-test-runs-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +184,7 @@ func TestNetworkTestRunsMigration(t *testing.T) {
 }
 
 func TestNetworkTestRunKindMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-test-run-kind-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-test-run-kind-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestNetworkTestRunKindMigration(t *testing.T) {
 }
 
 func TestNetworkTestRunPullImageMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-test-run-pull-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-test-run-pull-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +241,7 @@ func TestNetworkTestRunPullImageMigration(t *testing.T) {
 }
 
 func TestDropNCCLNetworkTestsMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-nccl-network-tests?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-nccl-network-tests")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +295,7 @@ func TestDropNCCLNetworkTestsMigration(t *testing.T) {
 }
 
 func TestRDMANetworkInferredMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:rdma-network-inferred?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "rdma-network-inferred")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +344,7 @@ func TestRDMANetworkInferredMigration(t *testing.T) {
 }
 
 func TestNetworkTestRunPatternMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:network-test-run-pattern?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "network-test-run-pattern")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

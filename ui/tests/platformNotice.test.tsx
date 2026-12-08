@@ -49,6 +49,7 @@ function renderGate(path: string, withI18n = i18n) {
 
 const locked = (extra: Partial<ConsolePlatform> = {}): ConsolePlatform => ({ access: "locked", message: { code: "PLATFORM_LOCKED", message: "locked" }, ...extra });
 const readOnly = (extra: Partial<ConsolePlatform> = {}): ConsolePlatform => ({ access: "read_only", message: { code: "PLATFORM_READ_ONLY", message: "read-only" }, ...extra });
+const growthRefused = (extra: Partial<ConsolePlatform> = {}): ConsolePlatform => ({ access: "growth_refused", message: { code: "ACME_OVER_QUOTA", message: "new nodes and deployments are refused" }, ...extra });
 
 test("a link is a console path only when it starts with one slash", () => {
   assert.equal(consolePath("/x/acme"), "/x/acme");
@@ -146,4 +147,25 @@ test("a limit without an action uses the console's own wording, in Chinese too",
   const status = await screen.findByRole("status");
   assert.ok(status.textContent?.includes(zhCommon.apiError.PLATFORM_READ_ONLY));
   assert.ok(screen.getByRole("link", { name: zhCommon.consoleBanners.details }));
+});
+
+test("a server that refuses growth shows the page under a status notice with the server's text and its control", async () => {
+  stub(growthRefused({ link: "/x/acme", action: { code: "ACME_RENEW", message: "Renew" } }));
+  const user = renderGate("/nodes");
+  assert.ok(await screen.findByRole("heading", { name: "page" }));
+  const status = await screen.findByRole("status");
+  assert.ok(status.textContent?.includes("new nodes and deployments are refused"), "the server's own text, since the console has none for its code");
+  assert.equal(screen.queryByRole("alert"), null, "refusing growth is not shown as locked");
+  await user.tab();
+  assert.equal(document.activeElement, screen.getByRole("link", { name: "Renew" }));
+  await user.keyboard("{Enter}");
+  await waitFor(() => assert.equal(screen.getByTestId("where").textContent, "/x/acme"));
+  assert.equal(screen.queryByRole("status"), null, "the page that lifts the limit states the matter itself");
+});
+
+test("a limit with an access this console does not know is shown as locked", async () => {
+  stub({ ...readOnly(), access: "unheard_of" as ConsolePlatform["access"] });
+  renderGate("/nodes");
+  assert.ok(await screen.findByRole("heading", { name: "page" }));
+  assert.ok(await screen.findByRole("alert"), "the strictest notice");
 });

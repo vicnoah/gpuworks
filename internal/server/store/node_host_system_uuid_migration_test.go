@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The machine's firmware UUID arrives as one typed column, empty for every
@@ -87,7 +88,7 @@ func TestNodeHostSystemUUIDMigrationRollsBackAndCanRetry(t *testing.T) {
 // The setter normalizes, writes only a change, and never erases a value
 // with an empty or unusable one.
 func TestSetNodeHostSystemUUID(t *testing.T) {
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

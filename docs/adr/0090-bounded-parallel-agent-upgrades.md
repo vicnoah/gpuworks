@@ -70,6 +70,7 @@
       - `draining` 中被取消的，协程放弃偏好后留在 `draining`，下一次以领导者身份启动的 `RecoverAgentUpgrades`，或下一轮的 `drain.go:requeueAbandonedDrains` 把它放回队列；
       - 等待注册与观察中的升级按存储的截止时间判定（`runner.go:reconcile`）；`RecoverAgentUpgrades` 把 `transferring`、`waiting_registration` 改为 `observing_recovery`。
     - 新的领导者不接管任何协程。名额由阶段计数，所以领导者变化前后的占用相同。调度轮先结算某个升级时（截止时间到记为结果未知、观察到成功或 Agent 报告失败、批次停止），同时取消它的协程。排空偏好只在取得它的进程内存里（`drain.go` 的说明）：重启或领导者变化后不重新登记，网关照常路由，与串行时相同。
+    - 固定制品的封存副本在封存它的成员自己的数据目录里（`agent-upgrades/artifacts/<SHA-256>`），批次与清单在共享的库里，所以新的领导者没有前任的副本。它在第一次读这个制品时（推送前，或较早 agent 的 `/dl` 下载），用自己构建里的同名 agent 二进制封存自己的副本，前提是长度与 SHA-256 都等于清单里固定的值；不相等就不封存、不发送，这台节点照旧以 `artifact_unavailable` 失败并暂停批次。构建不同的成员在以领导者身份启动时已经按 `artifact_changed` 中断批次（`artifacts.go:recoverArtifacts`）。
 
 ## 取舍
 

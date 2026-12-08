@@ -12,8 +12,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // partitionPoolFixture registers one node per vendor. A node given a backend
@@ -21,7 +21,7 @@ import (
 // dGPU capability ready.
 func partitionPoolFixture(t *testing.T, nodes map[string]string) (*apiHandlers, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func partitionPoolFixture(t *testing.T, nodes map[string]string) (*apiHandlers, 
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/partition-pool", Revision: "main", Name: "partition-pool", WeightBytes: 4 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestEvaluateAutoPartitionPoolFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "whole-card", ModelID: modelID, NodeID: node.ID, Engine: "vllm", Replicas: 1})
+	dep, err := createDeployment(st, &store.Deployment{Name: "whole-card", ModelID: modelID, NodeID: node.ID, Engine: "vllm", Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

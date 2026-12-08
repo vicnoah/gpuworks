@@ -86,9 +86,13 @@ type ResolveLaunchInput struct {
 	StoredLaunch bool
 	HealthPath   string
 	// ModelWeightBytes is the estimator's weight total for this deployment. It
-	// is the only input to the KV disk tier's automatic capacity ceiling, and
-	// nothing else reads it; a caller that has no estimate leaves it zero and
-	// the mount goes out without a size hint.
+	// is the input to the KV disk tier's automatic capacity ceiling and to the
+	// decision to skip the startup sleep prewarm under a memory limit
+	// (skipSleepPrewarm), which the L1 sleep refusal repeats from the same
+	// figure as the controller records it with the instance
+	// (planning.LaunchWeightBytes); a caller that has no estimate leaves it
+	// zero, and the mount goes out without a size hint and the prewarm is not
+	// skipped.
 	ModelWeightBytes int64
 	// TemplateShmBytes is the /dev/shm size the selected template spec states
 	// (shm_bytes); zero when the deployment has no template or the spec states
@@ -111,6 +115,10 @@ type ResolveLaunchInput struct {
 	// ManagedDirGroup is the deployment's managed directory group key
 	// (proto.ManagedDirGroupKey); empty for a deployment not created yet.
 	ManagedDirGroup string
+	// Resources are the layers the container's CPU and memory limits come
+	// from (ADR 0121): the deployment's, its template snapshot's and the
+	// site default per card, resolved for Params.AssignedGPUs cards.
+	Resources ResourceLayers
 }
 
 // ResolveLaunch is the only public path that merges catalog facts, image
@@ -206,7 +214,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	manualScript := manualScriptOf(overrides)
 	var commandArgv []string
 	if manualScript == "" {
-		commandArgv, err = parseOptionalCommand(overrides.CmdDisplay)
+		commandArgv, err = parseOptionalCommand(ParamFieldContainerCmd, overrides.CmdDisplay)
 		if err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch command: %w", err)
 		}
@@ -309,11 +317,18 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	}
 	// The CPU KV tier lives in /dev/shm, so the size follows the tier the
 	// command was built with; see launchShmBytes for the rule.
-	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides,
-		launchKVCPUTierBytes(input.Engine, params.Quick, command, overrides))
+	kvCPUTier := launchKVCPUTierBytes(input.Engine, params.Quick, command, overrides)
+	launch.ShmBytes, err = launchShmBytes(shmDefault, input.TemplateShmBytes, input.TemplateDockerArgs, overrides, kvCPUTier)
 	if err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
+	var resourceWarnings []messages.Warning
+	launch.Resources, resourceWarnings, err = launchResources(input.Resources, input.Engine.Name(), params, launch.ShmBytes, kvCPUTier,
+		launchCPUOffloadBytes(input.Engine, params.Quick, command, overrides))
+	if err != nil {
+		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
+	}
+	launch.SkipSleepPrewarm = skipSleepPrewarm(params, launch.Resources, input.Engine.Name(), input.ModelWeightBytes, kvCPUTier)
 	launch.Mounts = convertMounts(overrides.ExtraMounts, input.ModelPaths)
 	launch.Mounts = append(launch.Mounts, input.ComponentMounts...)
 	// The disk KV tier writes into a container path that has to survive the
@@ -386,7 +401,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	if targetErr != nil {
 		return ResolvedLaunch{}, nil, targetErr
 	}
-	warnings := launchWarnings(launch, params, input.Image, compat, engram)
+	warnings := append(launchWarnings(launch, params, input.Image, compat, engram), resourceWarnings...)
 	if warning, ok := allocatorRewrite.warning(launch.Env); ok {
 		warnings = append(warnings, warning)
 	}
@@ -484,11 +499,11 @@ func reservedMountTarget(target string, reserved []string) error {
 	return nil
 }
 
-func parseOptionalCommand(value string) ([]string, error) {
+func parseOptionalCommand(field, value string) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
 		return nil, nil
 	}
-	return ParseCommandDisplay(value)
+	return ParseCommandDisplay(field, value)
 }
 
 func cloneVariables(values map[string]any) map[string]any {

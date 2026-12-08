@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
@@ -84,7 +85,7 @@ func (a *apiHandlers) pluginLogs(w http.ResponseWriter, r *http.Request) {
 			case <-r.Context().Done():
 				return
 			case <-authTicker.C:
-				if !a.managementStreamAllowed(r, true) {
+				if !a.managementStreamAllowed(r, auth.ActionPluginsRead) {
 					return
 				}
 				if changed == nil {
@@ -93,7 +94,7 @@ func (a *apiHandlers) pluginLogs(w http.ResponseWriter, r *http.Request) {
 					break wait
 				}
 			case <-sessions:
-				if !a.managementStreamAllowed(r, true) {
+				if !a.managementStreamAllowed(r, auth.ActionPluginsRead) {
 					return
 				}
 			case <-keepalive.C:

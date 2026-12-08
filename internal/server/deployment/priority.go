@@ -91,36 +91,51 @@ func engineNameOf(name string) string {
 // PrioritySchedulingStore is what TurnOffUnrunPriorityScheduling reads and
 // writes (*store.Store satisfies it).
 type PrioritySchedulingStore interface {
+	DataStepDone(name string) (bool, error)
 	DeploymentsWithPrioritySchedulingOn() ([]store.Deployment, error)
 	DeploymentRequirementsFor(ids []uint) (map[uint]nodelabel.Requirements, error)
-	TurnOffDeploymentPriorityScheduling(reasons map[uint]store.PriorityOffReason) (int64, error)
+	CompletePrioritySchedulingStep(reasons map[uint]store.PriorityOffReason) (int64, error)
 }
 
-// TurnOffUnrunPriorityScheduling stores the priority switch off on every
-// deployment whose launch leaves it out (StoredPriorityScheduling), so the
-// stored switch is the one the deployment runs with; each such deployment
-// gets a timeline event naming why. Create and edit store only that value;
-// rows an earlier create judged without the named node's vendor (an Ascend
-// deployment stored on) are brought to it here.
+// TurnOffUnrunPriorityScheduling is a one-time data step
+// (store.DataStepPriorityScheduling): it stores the priority switch off on
+// every deployment whose launch leaves it out (StoredPriorityScheduling), so
+// the stored switch is the one the deployment runs with, and each such
+// deployment gets a timeline event naming why. Create and edit store only
+// that value; rows an earlier create judged without the named node's vendor
+// (an Ascend deployment stored on) are brought to it here.
 //
-// It runs at every server start, before anything reads the rows, and is
-// idempotent: once a row is off it is not read again. A row whose placement
-// or launch cannot be read is left as stored and returned in skipped with
-// why, so one such row does not keep the server from starting; the error is
-// for the store failing. The first result is how many deployments it turned
-// off.
+// It runs at the start of a server that owns its store (applyStartupState),
+// before anything reads the rows, until it has run once on the database; a
+// business generation of a multi-member cluster skips the startup steps, as
+// it does normalizeLaunchConfigs, so it does not run there. Its writes and
+// its record are one transaction, and once the record is there it reads
+// nothing. A fresh database has it
+// recorded by its migration, with nothing to judge. A row whose placement or
+// launch cannot be read is left as stored and returned in skipped with why,
+// for the caller to log; the step still completes - an edit of that row
+// judges its switch - so one such row neither keeps the server from
+// starting nor makes every start read the table. The error is for the store
+// failing, and leaves the step to the next start. The first result is how
+// many deployments it turned off.
 func TurnOffUnrunPriorityScheduling(st PrioritySchedulingStore) (int64, map[uint]error, error) {
+	done, err := st.DataStepDone(store.DataStepPriorityScheduling)
+	if err != nil || done {
+		return 0, nil, err
+	}
 	deps, err := st.DeploymentsWithPrioritySchedulingOn()
-	if err != nil || len(deps) == 0 {
+	if err != nil {
 		return 0, nil, err
 	}
 	ids := make([]uint, len(deps))
 	for index := range deps {
 		ids[index] = deps[index].ID
 	}
-	reqs, err := st.DeploymentRequirementsFor(ids)
-	if err != nil {
-		return 0, nil, err
+	reqs := map[uint]nodelabel.Requirements{}
+	if len(ids) > 0 {
+		if reqs, err = st.DeploymentRequirementsFor(ids); err != nil {
+			return 0, nil, err
+		}
 	}
 	off := map[uint]store.PriorityOffReason{}
 	skipped := map[uint]error{}
@@ -140,6 +155,6 @@ func TurnOffUnrunPriorityScheduling(st PrioritySchedulingStore) (int64, map[uint
 			off[dep.ID] = store.PriorityOffReason{Code: refusal.Code, Params: refusal.Params}
 		}
 	}
-	changed, err := st.TurnOffDeploymentPriorityScheduling(off)
+	changed, err := st.CompletePrioritySchedulingStep(off)
 	return changed, skipped, err
 }

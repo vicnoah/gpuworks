@@ -97,8 +97,12 @@ func (s *Store) IssueClusterInvitationWithOrigin(ctx context.Context, clusterID 
 		if err := requireClusterIdentity(tx, clusterID); err != nil {
 			return err
 		}
+		// The administrator who issues an invitation is one of the
+		// installation's, an account of the default tenant (ADR 0094
+		// decision 3).
 		var administrator User
-		err := tx.Where("id = ? AND role = ?", issuedBy, "admin").First(&administrator).Error
+		admins := s.defaultTenant()
+		err := admins.users(admins.mark(tx)).Where("id = ? AND role = ?", issuedBy, "admin").First(&administrator).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrClusterAdministratorRequired
 		}

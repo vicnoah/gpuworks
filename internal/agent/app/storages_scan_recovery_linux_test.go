@@ -32,7 +32,7 @@ func TestStorageScanRecoversAfterTimedOutReadFinishes(t *testing.T) {
 
 	request := mustRaw(t, proto.StorageScanParams{StorageID: 2, TimeoutSeconds: 1})
 	done := make(chan error, 1)
-	go func() { _, err := r.rpcStorageScan(context.Background(), request); done <- err }()
+	go func() { _, err := r.OnRPC(context.Background(), proto.RPCStorageScan, request); done <- err }()
 	var fd int
 	until := time.Now().Add(5 * time.Second)
 	for {
@@ -57,7 +57,7 @@ func TestStorageScanRecoversAfterTimedOutReadFinishes(t *testing.T) {
 		t.Fatal("scan did not return at its guard deadline")
 	}
 	// The old read continues, so retries must not pile up another scan.
-	if _, err := r.rpcStorageScan(context.Background(), request); !errors.Is(err, storagemount.ErrUnresponsive) {
+	if _, err := r.OnRPC(context.Background(), proto.RPCStorageScan, request); !errors.Is(err, storagemount.ErrUnresponsive) {
 		t.Fatalf("scan still in progress: %v", err)
 	}
 	if err := os.Remove(marker); err != nil {
@@ -69,7 +69,7 @@ func TestStorageScanRecoversAfterTimedOutReadFinishes(t *testing.T) {
 	}
 	until = time.Now().Add(5 * time.Second)
 	for {
-		raw, err := r.rpcStorageScan(context.Background(), request)
+		raw, err := r.OnRPC(context.Background(), proto.RPCStorageScan, request)
 		if err == nil {
 			page := raw.(proto.StorageScanResult)
 			if !page.Complete || len(page.Candidates) != 1 || page.Candidates[0].RelPath != "org/model" {

@@ -60,7 +60,7 @@ func TestAscendDGPUStartupMemoryWarning(t *testing.T) {
 			}
 			wantDeployments := 0
 			if tc.busy {
-				holder, err := st.CreateDeployment(&store.Deployment{Name: "whole-card", ModelID: holderModel, NodeID: cardNode.ID, Engine: "sglang", Replicas: 1})
+				holder, err := createDeployment(st, &store.Deployment{Name: "whole-card", ModelID: holderModel, NodeID: cardNode.ID, Engine: "sglang", Replicas: 1})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -88,7 +88,7 @@ func TestAscendDGPUStartupMemoryWarning(t *testing.T) {
 				}
 			}
 			created := httptest.NewRecorder()
-			h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create = %d %s, want accepted", created.Code, created.Body)
 			}

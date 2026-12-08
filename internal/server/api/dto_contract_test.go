@@ -202,7 +202,7 @@ func TestAPIKeyDTOContractCannotExposeSecret(t *testing.T) {
 }
 
 func TestFlatSpecAndMatchedByDTOUseLiteralWireJSON(t *testing.T) {
-	specWire := `{"id":7,"source":"upstream","name":"blackwell","display_name_zh_cn":"Blackwell · NVFP4","display_name_en":"Blackwell · NVFP4","engine":"vllm","image":"vllm:latest","weight_sources":[{"provider":"huggingface","repo_id":"org/model","revision":"commit","subfolder":"runtime"}],"weight_bytes":2000,"runtime_weight_bytes":1000,"shm_bytes":429496729600,"memlock_unlimited":true,"start_timeout_sec":5400,"docker_args":["--cap-add=SYS_PTRACE"],"gpus":{"vendor":"nvidia","cc":">=10.0"}}`
+	specWire := `{"id":7,"source":"upstream","name":"blackwell","display_name_zh_cn":"Blackwell · NVFP4","display_name_en":"Blackwell · NVFP4","engine":"vllm","image":"vllm:latest","weight_sources":[{"provider":"huggingface","repo_id":"org/model","revision":"commit","subfolder":"runtime"}],"weight_bytes":2000,"runtime_weight_bytes":1000,"shm_bytes":429496729600,"memlock_unlimited":true,"start_timeout_sec":5400,"cpu_limit_millis":-1,"memory_limit_bytes":549755813888,"docker_args":["--cap-add=SYS_PTRACE"],"gpus":{"vendor":"nvidia","cc":">=10.0"}}`
 	var spec dto.InferenceSpecDTO
 	if err := json.Unmarshal([]byte(specWire), &spec); err != nil {
 		t.Fatal(err)
@@ -235,6 +235,11 @@ func TestFlatSpecAndMatchedByDTOUseLiteralWireJSON(t *testing.T) {
 	spec.StartTimeoutSec = 0
 	if raw, err := json.Marshal(spec); err != nil || strings.Contains(string(raw), "start_timeout_sec") {
 		t.Fatalf("flat spec DTO without start_timeout_sec wire=%s err=%v", raw, err)
+	}
+	// The container limits are left out when the spec states none.
+	spec.CPULimitMillis, spec.MemoryLimitBytes = 0, 0
+	if raw, err := json.Marshal(spec); err != nil || strings.Contains(string(raw), "limit_") {
+		t.Fatalf("flat spec DTO without limits wire=%s err=%v", raw, err)
 	}
 	// And docker_args is left out when the spec states none.
 	spec.DockerArgs = nil

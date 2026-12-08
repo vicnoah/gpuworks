@@ -24,6 +24,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
+// prometheusAccept is the Accept header Prometheus itself sends for the text
+// exposition format.
+const prometheusAccept = "text/plain;version=0.0.4;q=1,*/*;q=0.1"
+
 // dcgmSampler is the collector's view of an optional DCGM probe: exactly one
 // command per Sample call, returning per-GPU-index fractions. *gpu.DCGMProbe
 // implements it; tests inject a fake to count calls without touching PATH.
@@ -328,11 +332,20 @@ func (c *Collector) inferSamples(ctx context.Context, now int64) []proto.MetricS
 			path = "/" + path
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(in.scrapePort())+path, nil)
+		jsonFormat := in.Observation != nil && in.Observation.MetricFormat == "json"
+		// Ask for the format the declaration parses, as a Prometheus scraper
+		// does: an endpoint that negotiates (Strata 0.2 answers JSON by default
+		// and Prometheus text when asked) must not answer the other one.
+		if jsonFormat {
+			req.Header.Set("Accept", "application/json")
+		} else {
+			req.Header.Set("Accept", prometheusAccept)
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}
-		if in.Observation != nil && in.Observation.MetricFormat == "json" {
+		if jsonFormat {
 			samples = append(samples, parseJSONMetrics(resp.Body, in, c.nodeUUID, now, c.log, &c.jsonCounters)...)
 		} else {
 			samples = append(samples, parsePrometheus(resp.Body, in, c.nodeUUID, now, c.log, c.warnGaugeDuplicateOnce)...)

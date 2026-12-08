@@ -6,13 +6,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // --model-endpoint becomes one site rule per hub that never reaches the hub;
 // running it again adds nothing, and a hub the operator already wrote a rule
 // for keeps it.
 func TestModelEndpointBecomesSiteRulesOnce(t *testing.T) {
-	st, err := store.Open("file:app_model_endpoint_rules?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "app_model_endpoint_rules"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

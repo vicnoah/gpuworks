@@ -29,6 +29,15 @@ type Claims struct {
 	// from the database on every request; it is never signed into a token
 	// nor read from one, and a platform token never carries it.
 	LocalAdmin bool `json:"-"`
+	// TenantID is the tenant of the user's account (ADR 0094), filled by
+	// the server from the database like LocalAdmin and never signed; zero
+	// is read as the default tenant (InDefaultTenant).
+	TenantID uint `json:"-"`
+	// Restrictions are the action restrictions in force when the server
+	// authenticated the request (ADR 0101 decision 6), filled by the
+	// server like TenantID and never signed; nil restricts nothing.
+	// Decide reads them.
+	Restrictions *ActionRestrictions `json:"-"`
 }
 
 // TokenSigner creates and validates compact HMAC-SHA256 bearer tokens.

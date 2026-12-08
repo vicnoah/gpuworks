@@ -9,11 +9,12 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/priority"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPriorityClassesMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,8 +145,8 @@ func TestPriorityClassLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, ok := st.ResolveAPIKey(full)
-	if !ok || identity.Priority.ClassID != 0 || identity.Priority.Policy != priority.DefaultPolicy {
+	identity, resolveErr := st.ResolveAPIKey(full)
+	if resolveErr != nil || identity.Priority.ClassID != 0 || identity.Priority.Policy != priority.DefaultPolicy {
 		t.Fatalf("unbound identity = %+v", identity)
 	}
 	keys, _ := st.ListAPIKeys()
@@ -301,7 +302,7 @@ func TestPriorityClassesHeldByBatchesAndRuns(t *testing.T) {
 		}
 	}
 	for _, run := range []*BenchmarkRun{{Name: "active", State: "running", PriorityClass: "iron"}, {Name: "done", State: "succeeded", PriorityClass: "zinc"}} {
-		if _, err := st.CreateBenchmarkRun(run); err != nil {
+		if _, err := st.CreateBenchmarkRun(run, BenchmarkConflictStart); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -341,14 +342,14 @@ func TestRowsNamingAGoneClassAreRefused(t *testing.T) {
 	if _, err := st.GetBatch("batch_gone"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a refused batch was written: %v", err)
 	}
-	if _, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "gone", PriorityClass: "gone"}); !errors.Is(err, ErrPriorityClassGone) {
+	if _, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "gone", PriorityClass: "gone"}, BenchmarkConflictStart); !errors.Is(err, ErrPriorityClassGone) {
 		t.Fatalf("run err = %v", err)
 	}
 	// A class that exists, and none at all, are written.
 	if err := st.CreateBatch(&Batch{ID: "batch_high", Endpoint: "/v1/chat/completions", InputFileID: "f", CompletionWindow: "24h", Status: BatchValidating, PriorityClass: priority.High, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "none"}); err != nil {
+	if _, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "none"}, BenchmarkConflictStart); err != nil {
 		t.Fatal(err)
 	}
 }

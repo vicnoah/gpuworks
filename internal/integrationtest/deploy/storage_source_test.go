@@ -83,7 +83,7 @@ func TestReplicasReadWhicheverCopyTheirNodeHas(t *testing.T) {
 		return err == nil && state.State == proto.StorageStateReady
 	})
 
-	dep, err := env.Store().CreateDeploymentWithRequirements(&store.Deployment{
+	dep, err := createDeploymentWithRequirements(env.Store(), &store.Deployment{
 		Name: "q05", ModelID: model.ID, NodeID: teamNode.ID, ServedName: "q05", Engine: "vllm", Image: "example/vllm:test", Replicas: 2, State: store.DeployActive,
 		PlacementStrategy: store.PlacementSpread, SaveToStorageID: team.ID,
 	}, nodelabel.Requirements{nodelabel.KeyVendor: {"nvidia"}})

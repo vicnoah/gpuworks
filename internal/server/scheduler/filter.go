@@ -1,6 +1,9 @@
 package scheduler
 
-import "gpuworks.ai/gpuworks/internal/accelerator"
+import (
+	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/engines"
+)
 
 // runFilters applies the hard admission filters in order. Returns the first
 // failure reason, or ok=true.
@@ -14,6 +17,11 @@ func runFilters(req Request, node NodeSnapshot) (bool, Reason) {
 	}
 	if req.StorageRefusal != nil {
 		return false, *req.StorageRefusal
+	}
+	if req.KVDiskMinKernel != "" {
+		if below, known := engines.KernelBelow(node.Kernel, req.KVDiskMinKernel); known && below {
+			return false, Reason{Code: ReasonKVDiskKernelTooOld, Params: map[string]any{"kernel": node.Kernel, "min_kernel": req.KVDiskMinKernel}}
+		}
 	}
 	if !node.DtypeSupported {
 		if node.DtypeReason != "" {
@@ -71,6 +79,7 @@ var featureReason = map[accelerator.Feature]string{
 	accelerator.FeaturePipelineParallel: ReasonAcceleratorFeatureUnsupported,
 	accelerator.FeatureDataParallel:     ReasonAcceleratorFeatureUnsupported,
 	accelerator.FeatureExternalKVCache:  ReasonKVBackendUnsupportedOnNode,
+	accelerator.FeatureCPUWeightOffload: ReasonAcceleratorFeatureUnsupported,
 }
 
 // FeatureReason returns the scheduler refusal code for an unsupported

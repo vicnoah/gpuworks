@@ -91,7 +91,17 @@ type Client struct {
 	http *http.Client
 	// stream has no client timeout: a streamed answer is bounded by its
 	// context, and a fixed timeout would cut a long answer mid-sentence.
+	// What bounds it instead is upstream silence (StreamIdleTimeout).
 	stream *http.Client
+	// idle overrides StreamIdleTimeout; zero keeps it.
+	idle time.Duration
+}
+
+func (c *Client) streamIdle() time.Duration {
+	if c.idle > 0 {
+		return c.idle
+	}
+	return StreamIdleTimeout
 }
 
 // NewClient builds a client for an endpoint.

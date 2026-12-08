@@ -3,10 +3,13 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
@@ -110,6 +113,10 @@ func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testin
 	if oldDigest == "" {
 		t.Fatal("published transport policy absent from original inventory")
 	}
+	scanned, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The actual writer publishes a new inode after the original scan.
 	policy.Revision++
 	policy.SourceRevision++
@@ -117,8 +124,51 @@ func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testin
 		t.Fatal(err)
 	}
 	local, err := persistLocalMaterialInventory(t.Context(), root, st, 7, inventory)
-	if err == nil || !strings.Contains(err.Error(), "material transfer digest mismatch") || local != nil {
+	if !errors.Is(err, errMaterialTransferDigestMismatch) || local != nil {
 		t.Fatalf("stale identity snapshot was accepted: local=%v err=%v", local, err)
+	}
+	// GWKS-835: the failure says which file changed between the scan and the
+	// copy, with the scan's facts beside the file's current ones.
+	var mismatch *materialLocalDigestMismatch
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("the mismatch carries no account of the file: %v", err)
+	}
+	current, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	// The republished file differs in size or time, so it is not hashed
+	// again: its current digest stays unknown.
+	if mismatch.Class != MaterialMemberIdentity || mismatch.Path != path || mismatch.ScanSHA256 != oldDigest ||
+		mismatch.ScanSize != scanned.Size() || !mismatch.ScanModTime.Equal(scanned.ModTime()) ||
+		mismatch.CurrentSize != current.Size() || !mismatch.CurrentModTime.Equal(current.ModTime()) ||
+		(mismatch.CurrentSize == mismatch.ScanSize && mismatch.CurrentModTime.Equal(mismatch.ScanModTime)) || mismatch.CurrentSHA256 != "" {
+		t.Fatalf("mismatch account %+v; want class %s, path %s, scan %s/%d/%v, current %d/%v", mismatch, MaterialMemberIdentity, path,
+			oldDigest, scanned.Size(), scanned.ModTime(), current.Size(), current.ModTime())
+	}
+	// It still fails the pass as a verdict, exactly as before.
+	if !materialReplicationFailureInvalidates(fmt.Errorf("replicate: %w", err)) {
+		t.Fatalf("the explained mismatch is no longer a verdict: %v", err)
+	}
+	fields := map[string]any{}
+	raw := materialLocalDigestMismatchFields(fmt.Errorf("pass: %w", err))
+	for i := 0; i+1 < len(raw); i += 2 {
+		fields[raw[i].(string)] = raw[i+1]
+	}
+	want := map[string]any{"failure_stage": "persist_local_digest_mismatch", "material_class": string(MaterialMemberIdentity),
+		"material_path": path, "scan_sha256": oldDigest, "scan_size": scanned.Size(), "scan_mtime": scanned.ModTime(),
+		"current_sha256": "", "current_size": current.Size(), "current_mtime": current.ModTime()}
+	if len(fields) != len(want) {
+		t.Fatalf("log fields %v, want %v", fields, want)
+	}
+	for key, value := range want {
+		if got, ok := fields[key]; !ok || (key == "scan_mtime" || key == "current_mtime") && !got.(time.Time).Equal(value.(time.Time)) ||
+			key != "scan_mtime" && key != "current_mtime" && got != value {
+			t.Fatalf("log field %s = %v, want %v", key, fields[key], value)
+		}
+	}
+	if extra := materialLocalDigestMismatchFields(errors.New("other")); extra != nil {
+		t.Fatalf("another failure logged mismatch fields: %v", extra)
 	}
 	for _, model := range []any{&store.MaterialReplica{}, &store.MaterialManifestRecord{}} {
 		var count int64
@@ -145,5 +195,44 @@ func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testin
 	var oldReferences int64
 	if err := st.DB().Model(&store.MaterialReplica{}).Where("digest = ?", oldDigest).Count(&oldReferences).Error; err != nil || oldReferences != 0 {
 		t.Fatalf("stale policy gained a reference: count=%d err=%v", oldReferences, err)
+	}
+}
+
+// A file rewritten in place with the same size and time is hashed again, so
+// its new digest is shown; a file that is gone has no current facts.
+func TestLocalDigestMismatchAccountOfAnUnchangedLookingOrMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "member.key")
+	if err := os.WriteFile(path, []byte("scanned bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanDigest, err := hashMaterialFile(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := MaterialFile{Class: MaterialMemberIdentity, Path: path, SHA256: scanDigest, ScanSize: info.Size(), ScanModTime: info.ModTime()}
+	if err := os.WriteFile(path, []byte("written bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	nowDigest, err := hashMaterialFile(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := newMaterialLocalDigestMismatch(t.Context(), file, errMaterialTransferDigestMismatch)
+	if same.CurrentSize != info.Size() || !same.CurrentModTime.Equal(info.ModTime()) || same.CurrentSHA256 != nowDigest || nowDigest == scanDigest {
+		t.Fatalf("in-place rewrite: %+v, want current digest %s", same, nowDigest)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	gone := newMaterialLocalDigestMismatch(t.Context(), file, errMaterialTransferDigestMismatch)
+	if gone.CurrentSize != -1 || gone.CurrentSHA256 != "" || !gone.CurrentModTime.IsZero() || !errors.Is(gone, errMaterialTransferDigestMismatch) {
+		t.Fatalf("missing file: %+v", gone)
 	}
 }

@@ -7,9 +7,11 @@ import (
 	"os"
 	"strings"
 
+	sqlitedriver "github.com/glebarez/go-sqlite"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
@@ -94,3 +96,28 @@ func (sqliteRuntimeDatabase) leaderUnavailable(error) bool { return false }
 // readInterrupted is always false: a local SQLite read has no leadership
 // transfer to retry across.
 func (sqliteRuntimeDatabase) readInterrupted(error) bool { return false }
+
+// writerBusy reports SQLITE_BUSY: the write lock stayed taken through the
+// connection's busy_timeout, by another process holding the file (a
+// maintenance command, a copy of the server) since this one has a single
+// writer connection.
+func (sqliteRuntimeDatabase) writerBusy(err error) bool {
+	var coded *sqlitedriver.Error
+	return errors.As(err, &coded) && coded.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+// openMaintenance is OpenWith: a maintenance command opens SQLite the way it
+// always has, and OpenWith refuses to create a file beside a replicated
+// database.
+func (sqliteRuntimeDatabase) openMaintenance(ctx context.Context, path string, b *bus.Bus, o OpenOptions) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return OpenWith(path, b, o)
+}
+
+// readMaintenance is never reached: the SQLite reads of a maintenance
+// command keep their own read-only openers.
+func (sqliteRuntimeDatabase) readMaintenance(context.Context, string, OpenOptions, func(context.Context, *gorm.DB) error) error {
+	return errors.New("maintenance reads of SQLite use their own read-only openers")
+}

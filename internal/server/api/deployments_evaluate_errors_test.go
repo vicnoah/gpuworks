@@ -11,9 +11,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // evaluateForFieldErrors runs one evaluate call and decodes the wire object,
@@ -66,7 +67,7 @@ func TestFieldErrorWireShape(t *testing.T) {
 // A clean evaluation carries no errors key at all: the field is omitempty, so
 // old clients see the response they always saw.
 func TestEvaluateErrorsOmittedWhenClean(t *testing.T) {
-	st, err := store.Open("file:evaluate_errors_omitted?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_errors_omitted"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestEvaluateErrorsOmittedWhenClean(t *testing.T) {
 // each rule is the fixture's clean evaluation above and the create cases the
 // 400 contract tests already cover.
 func TestEvaluateCollectsFieldErrorsInsteadOfRejecting(t *testing.T) {
-	st, err := store.Open("file:evaluate_field_errors?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_field_errors"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,13 +105,28 @@ func TestEvaluateCollectsFieldErrorsInsteadOfRejecting(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := evaluateFieldErrorFixture(t, st)
+	// Host IPC is container host access (ADR 0129); allowed here, so the
+	// cases about it reach the rule they are about.
+	if err := st.SetSecurityPolicy(store.SecurityPolicy{ContainerHostAccess: true}); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		body string
 		want dto.FieldError
 	}{
 		"unterminated quote in extra_args": {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","extra_args":"--foo 'bar"}`, model.ID),
-			want: dto.FieldError{Field: "extra_args", Code: ErrorExtraArgsInvalid},
+			want: dto.FieldError{Field: "extra_args", Code: ErrorExtraArgsInvalid, Params: map[string]any{"reason": "unterminated_quote", "detail": "argument text has an unterminated quote"}},
+		},
+		// The command and entrypoint text boxes read text with the extra_args
+		// rules, and what they cannot read lands on their own control (GWKS-627).
+		"unterminated quote in the command override": {
+			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"cmd_display":"vllm serve /model --served-model-name \"my model"}}`, model.ID),
+			want: dto.FieldError{Field: "container_cmd", Code: ErrorFieldInvalid, Params: map[string]any{"field": "container_overrides.cmd_display", "reason": "unterminated_quote", "detail": "argument text has an unterminated quote"}},
+		},
+		"unterminated quote in the entrypoint override": {
+			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"entrypoint_display":"python3 -c 'import vllm"}}`, model.ID),
+			want: dto.FieldError{Field: "container_entrypoint", Code: ErrorFieldInvalid, Params: map[string]any{"field": "container_overrides.entrypoint_display", "reason": "unterminated_quote", "detail": "argument text has an unterminated quote"}},
 		},
 		"unknown engine": {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"nosuchengine"}`, model.ID),
@@ -246,7 +262,7 @@ func TestEvaluateRefusesAPlacementKeyItDoesNotTake(t *testing.T) {
 // mount is carried into the assembled response, proving the validator is a
 // gate and not a blanket rejection.
 func TestEvaluateAcceptsValidExtraMounts(t *testing.T) {
-	st, err := store.Open("file:evaluate_mounts_valid?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_mounts_valid"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +299,7 @@ func TestEvaluateAcceptsValidExtraMounts(t *testing.T) {
 // plus the CPU KV tier when the draft enables one (the engine keeps that tier in
 // /dev/shm). Under --ipc=host the launch states no size at all.
 func TestEvaluatePreviewCarriesTheResolvedShmSize(t *testing.T) {
-	st, err := store.Open("file:evaluate_shm?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_shm"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +309,11 @@ func TestEvaluatePreviewCarriesTheResolvedShmSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := evaluateFieldErrorFixture(t, st)
+	// Host IPC is container host access (ADR 0129); allowed here, so the
+	// cases about it reach the rule they are about.
+	if err := st.SetSecurityPolicy(store.SecurityPolicy{ContainerHostAccess: true}); err != nil {
+		t.Fatal(err)
+	}
 	for body, want := range map[string]string{
 		fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm"}`, model.ID):                                                 "17179869184",
 		fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"shm_bytes":34359738368}}`, model.ID): "34359738368",
@@ -314,7 +335,7 @@ func TestEvaluatePreviewCarriesTheResolvedShmSize(t *testing.T) {
 // Two independent rule violations are reported together, because the form
 // shows every field's error in one round trip.
 func TestEvaluateCollectsIndependentFieldErrors(t *testing.T) {
-	st, err := store.Open("file:evaluate_errors_combined?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_errors_combined"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,6 +362,40 @@ func TestEvaluateCollectsIndependentFieldErrors(t *testing.T) {
 	}
 }
 
+func TestEvaluateReportsAllContainerEnvConflictsWithOtherErrors(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	modelID := automaticPlacementModel(t, st)
+	body := fmt.Sprintf(`{"model_id":%d,"node_uuid":"auto-big","engine":"vllm","container_overrides":{
+		"env":{"KEEP":"","DROP":"yes"},
+		"env_unset":[" DROP ","KEEP","DROP"],
+		"extra_mounts":[{"host_path":"relative","container_path":"/mnt"}],
+		"docker_args":["--network=host"]
+	}}`, modelID)
+	status, raw := evaluateForFieldErrors(t, h, body)
+	errors := fieldErrorsOf(t, raw)
+	if status != http.StatusOK || string(raw["ok"]) != "false" || len(errors) != 4 {
+		t.Fatalf("preview status=%d ok=%s errors=%+v, want 4 field errors", status, raw["ok"], errors)
+	}
+	var conflicts []string
+	var mountError, dockerError bool
+	for _, item := range errors {
+		switch item.Field {
+		case deployment.FieldContainerEnv:
+			if item.Code != messages.ErrorContainerEnvSetAndUnset {
+				t.Fatalf("unexpected environment error: %+v", item)
+			}
+			conflicts = append(conflicts, fmt.Sprint(item.Params["key"]))
+		case deployment.FieldContainerMounts:
+			mountError = item.Code == ErrorMountHostPath
+		case deployment.FieldContainerDocker:
+			dockerError = item.Code == ErrorDockerArgPlatformManaged
+		}
+	}
+	if fmt.Sprint(conflicts) != "[DROP KEEP]" || !mountError || !dockerError {
+		t.Fatalf("preview errors = %+v, want each conflicting key plus the mount and Docker errors", errors)
+	}
+}
+
 func evaluateFieldErrorFixture(t *testing.T, st *store.Store) *apiHandlers {
 	t.Helper()
 	if _, err := st.RegisterNode("field-errors-node", store.HashToken("token"), "field-errors-node"); err != nil {
@@ -352,7 +407,7 @@ func evaluateFieldErrorFixture(t *testing.T, st *store.Store) *apiHandlers {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &apiHandlers{d: Deps{Store: st}}
 }
 
@@ -360,7 +415,7 @@ func evaluateFieldErrorFixture(t *testing.T, st *store.Store) *apiHandlers {
 // dictionary defaults already merged, plus the argument text after the moved
 // flags left it. Literal key/value assertions keep the projection honest.
 func TestEvaluateFormValuesAndDefaultsWire(t *testing.T) {
-	st, err := store.Open("file:evaluate_form_values?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_form_values"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +471,7 @@ func TestEvaluateFormValuesAndDefaultsWire(t *testing.T) {
 // needs before the first keystroke: form_values holds the dictionary defaults
 // and defaults holds the mount/port/engine constants.
 func TestEvaluateFormValuesCarryDictionaryDefaults(t *testing.T) {
-	st, err := store.Open("file:evaluate_form_defaults?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_form_defaults"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

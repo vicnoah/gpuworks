@@ -18,8 +18,9 @@ import (
 )
 
 // writeFileAtomic replaces path in one step: readers either see the old file or
-// the new one, never a half-written one. The temporary file is created next to
-// the target so the rename stays within one filesystem.
+// the new one, never a half-written one, and a power loss never leaves path
+// empty (publishTemp). The temporary file is created next to the target so
+// the rename stays within one filesystem.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp*")
@@ -36,11 +37,32 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		tmp.Close()
 		return err
 	}
+	return publishTemp(tmp, path)
+}
+
+// publishTemp puts the written temporary file tmp, in path's directory, at
+// path, so that it survives a power loss: its content reaches the disk before
+// the rename, and the rename before publishTemp returns. Without the first
+// sync a filesystem may persist the rename before the data, which leaves an
+// empty file under the new name; without the second the rename itself may be
+// lost. tmp is closed either way; removing it on failure is the caller's.
+func publishTemp(tmp *os.File, path string) error {
+	if err := syncFile(tmp); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
 }
+
+// syncFile flushes f, a file or a directory, to the disk. It is a test seam:
+// tests wrap it to see the order of what is synced and to make a sync fail.
+var syncFile = (*os.File).Sync
 
 // The tree is handed to the service group at the end of an install, so the
 // first install into a fresh /opt happens while the operator cannot write
@@ -49,7 +71,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 
 // canSudo reports whether a failed direct write has anywhere to fall back to.
 func (i *Installer) canSudo() bool {
-	return i.deps.Euid() == 0 || i.deps.hasBinary("sudo")
+	return i.deps.Euid() == 0 || i.deps.hasSudo()
 }
 
 // writeInstalled stores content at path, falling back to a private sudo stage.
@@ -94,7 +116,13 @@ const privilegedStagePrefix = ".gpuworks-write."
 
 // Positional parameters are paths, mode and expected size; all content stays
 // on stdin. The empty file is private before cat starts, even with umask022.
-// A short/failed input must never replace the old destination.
+// A short/failed input must never replace the old destination. As in
+// publishTemp, the content reaches the disk before it is published and the
+// publication before the script returns. `sync FILE` flushes just that file
+// or directory with coreutils 8.24 and later; a sync that takes no file
+// argument (an older coreutils) ignores it and flushes everything, which is
+// as durable. A sync that fails fails the write. Both paths are a plain name
+// or absolute, so neither needs `--`.
 const privilegedStageContentScript = `set -eu
 umask 077
 cd "$1"
@@ -109,16 +137,43 @@ cat > content
 actual=$(wc -c < content)
 [ "$actual" -eq "$4" ]
 chmod "$3" content
+sync content
 `
 const privilegedWriteScript = privilegedStageContentScript + `mv "$5" -- content "$2"
+sync "$(dirname "$2")"
+echo ` + privilegedScriptDone + `
 `
+
+// privilegedScriptDone is the line the privileged scripts print at their end.
+// A sudo that does not run a script as given (one that empties arguments
+// containing a single quote runs an empty script) exits 0 without it, so
+// runConfirmed requires the line, not only the exit status.
+const privilegedScriptDone = "gpuworks-privileged-done"
+
+// ErrPrivilegedStepUnconfirmed is a privileged script that exited 0 without
+// its closing line: it did not run as given, and wrote nothing.
+var ErrPrivilegedStepUnconfirmed = errors.New("a privileged step exited without confirming its work: its script did not run as given")
+
+// runConfirmed runs a privileged `sh -c SCRIPT NAME ...` whose script ends by
+// printing privilegedScriptDone, and fails when it exits 0 without it.
+func (i *Installer) runConfirmed(ctx context.Context, cmd Command) error {
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := i.deps.Run.Run(ctx, cmd); err != nil {
+		return err
+	}
+	if strings.TrimSpace(out.String()) != privilegedScriptDone {
+		return fmt.Errorf("%s: %w", cmd.Args[2], ErrPrivilegedStepUnconfirmed)
+	}
+	return nil
+}
 
 // writePrivileged is intentionally limited to a tree writable only by root,
 // this operator, or the already authorized platform group. A private stage in
 // an untrusted writable parent could itself be renamed/replaced by a symlink.
 func (i *Installer) writePrivileged(ctx context.Context, path string, content io.Reader, size int64, mode os.FileMode) error {
 	return i.withPrivilegedStage(ctx, path, func(stage, target, rename string) error {
-		return i.deps.Run.Run(ctx, Command{Path: "sh", Args: []string{"-c", privilegedWriteScript, "gpuworks-atomic-write", stage, target, fmt.Sprintf("%04o", mode.Perm()), strconv.FormatInt(size, 10), rename}, Sudo: true, Stdin: content})
+		return i.runConfirmed(ctx, Command{Path: "sh", Args: []string{"-c", privilegedWriteScript, "gpuworks-atomic-write", stage, target, fmt.Sprintf("%04o", mode.Perm()), strconv.FormatInt(size, 10), rename}, Sudo: true, Stdin: content})
 	})
 }
 
@@ -240,8 +295,9 @@ func trustedWriteParent(parent string, group int) (os.FileInfo, error) {
 	}
 }
 
-// copyFileAtomic copies src to dst through a temporary file, so a failure never
-// leaves a partial program where the service expects one. The copy preserves
+// copyFileAtomic copies src to dst through a temporary file, so a failure or a
+// power loss never leaves a partial program where the service expects one
+// (publishTemp). The copy preserves
 // only mode, which is what an installed binary needs.
 func copyFileAtomic(src, dst string, mode os.FileMode) error {
 	in, err := os.Open(src)
@@ -267,10 +323,7 @@ func copyFileAtomic(src, dst string, mode os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, dst)
+	return publishTemp(tmp, dst)
 }
 
 // fileExists reports whether path exists as a regular file or directory.

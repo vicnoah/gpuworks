@@ -10,9 +10,9 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // yieldEvaluate is a node of one 80 GiB card held awake by batch (yield
@@ -27,7 +27,7 @@ type yieldEvaluate struct {
 
 func newYieldEvaluate(t *testing.T) *yieldEvaluate {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +42,12 @@ func newYieldEvaluate(t *testing.T) *yieldEvaluate {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/yield", Revision: "main", Name: "yield", WeightBytes: 20 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := st.CreateDeployment(&store.Deployment{Name: "batch", ModelID: model.ID, NodeID: node.ID, ServedName: "batch", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
+	batch, err := createDeployment(st, &store.Deployment{Name: "batch", ModelID: model.ID, NodeID: node.ID, ServedName: "batch", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

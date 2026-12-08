@@ -99,6 +99,12 @@ type StorageStatus struct {
 	// not say. Empty on a local disk and for other storage types.
 	SharedFSType   string `json:"shared_fs_type,omitempty"`
 	SharedFSSource string `json:"shared_fs_source,omitempty"`
+	// MountOptions are the options the agent passed to mount -o when it
+	// mounted the storage's export: the storage's options with the defaults
+	// (storagerules.EffectiveMountOptions). Empty when the agent uses a mount
+	// it did not make or made before it kept them, and for an agent that
+	// predates them (ADR 0116).
+	MountOptions string `json:"mount_options,omitempty"`
 }
 
 // StorageStatusReport is the payload of status.storage. It is the node's full

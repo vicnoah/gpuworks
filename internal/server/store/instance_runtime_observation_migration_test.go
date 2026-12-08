@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceRuntimeObservationMigrationAddsColumnsAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:runtime-observation-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "runtime-observation-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +40,7 @@ func TestInstanceRuntimeObservationMigrationAddsColumnsAndIsIdempotent(t *testin
 }
 
 func TestInstanceRuntimeObservationMigrationRollsBackColumnsAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:runtime-observation-migration-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "runtime-observation-migration-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestInstanceRuntimeObservationMigrationRollsBackColumnsAndMarker(t *testing
 }
 
 func TestInstanceRuntimeObservationMigrationRollsBackWhenMarkerInsertFailsAndRetries(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:runtime-observation-marker-failure?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "runtime-observation-marker-failure")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

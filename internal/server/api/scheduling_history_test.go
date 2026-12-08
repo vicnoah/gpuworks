@@ -36,10 +36,10 @@ func historyCodesOf(items []map[string]any) string {
 
 func TestSchedulingHistoryWire(t *testing.T) {
 	rig := newScheduleRig(t)
-	rig.st.AddDeploymentEventCode(rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "idle", "level": 2, "idle_sec": 900})
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindLifecycle, store.EventReplicasChanged, map[string]any{"from": 1, "to": 3, "actor": "alice"})
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindSchedule, store.EventDeploymentEdited, map[string]any{"fields": "name"}) // not scheduling
-	rig.st.AddDeploymentEventCode(rig.multi.ID, store.EventKindLifecycle, store.EventReplicaRebuilt, map[string]any{"replica": 1, "attempt": 2, "reason": "oom", "node": "gpu-1"})
+	rig.st.AddDeploymentEventCode(rig.sleepable.TenantID, rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "idle", "level": 2, "idle_sec": 900})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindLifecycle, store.EventReplicasChanged, map[string]any{"from": 1, "to": 3, "actor": "alice"})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindSchedule, store.EventDeploymentEdited, map[string]any{"fields": "name"}) // not scheduling
+	rig.st.AddDeploymentEventCode(rig.multi.TenantID, rig.multi.ID, store.EventKindLifecycle, store.EventReplicaRebuilt, map[string]any{"replica": 1, "attempt": 2, "reason": "oom", "node": "gpu-1"})
 
 	status, items, body := rig.history(t, rig.session, "")
 	if status != http.StatusOK || historyCodesOf(items) != "REPLICA_REBUILT,REPLICAS_CHANGED,AUTO_SLEEP" {
@@ -72,7 +72,7 @@ func TestSchedulingHistoryWire(t *testing.T) {
 func TestSchedulingHistoryFiltersAndCursor(t *testing.T) {
 	rig := newScheduleRig(t)
 	add := func(dep *store.Deployment, kind, code string, params map[string]any) {
-		rig.st.AddDeploymentEventCode(dep.ID, kind, code, params)
+		rig.st.AddDeploymentEventCode(dep.TenantID, dep.ID, kind, code, params)
 	}
 	add(rig.sleepable, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "schedule"})
 	add(rig.plain, store.EventKindSchedule, store.EventUnitRetried, map[string]any{})
@@ -139,7 +139,7 @@ func TestSchedulingHistoryRefusals(t *testing.T) {
 // The history outlives the deployment: a deleted one still reads by name.
 func TestSchedulingHistoryOfADeletedDeployment(t *testing.T) {
 	rig := newScheduleRig(t)
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindLifecycle, store.EventReplicasChanged, map[string]any{"from": 1, "to": 2})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindLifecycle, store.EventReplicasChanged, map[string]any{"from": 1, "to": 2})
 	if err := rig.st.DeleteDeployment(rig.plain.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +153,10 @@ func TestSchedulingHistoryOfADeletedDeployment(t *testing.T) {
 // names its own: live by name, gone with deleted set, unknown by id alone.
 func TestSchedulingHistoryNamesTheDeploymentAYieldWasFor(t *testing.T) {
 	rig := newScheduleRig(t)
-	rig.st.AddDeploymentEventCode(rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": rig.plain.ID, "level": 1})
-	rig.st.AddDeploymentEventCode(rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": rig.multi.ID, "level": 1})
-	rig.st.AddDeploymentEventCode(rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": 9999, "level": 1})
-	rig.st.AddDeploymentEventCode(rig.sleepable.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "request"})
+	rig.st.AddDeploymentEventCode(rig.sleepable.TenantID, rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": rig.plain.ID, "level": 1})
+	rig.st.AddDeploymentEventCode(rig.sleepable.TenantID, rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": rig.multi.ID, "level": 1})
+	rig.st.AddDeploymentEventCode(rig.sleepable.TenantID, rig.sleepable.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": 9999, "level": 1})
+	rig.st.AddDeploymentEventCode(rig.sleepable.TenantID, rig.sleepable.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "request"})
 	if err := rig.st.DeleteDeployment(rig.multi.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestSchedulingHistoryNamesTheNodesOfEachEntry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := rig.st.DB().Create(&store.Instance{UUID: "hist-inst-a", DeploymentID: rig.plain.ID, NodeID: gpuA.ID}).Error; err != nil {
+	if err := rig.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "hist-inst-a", DeploymentID: rig.plain.ID, NodeID: gpuA.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// Rows as they were written before events kept their nodes.
@@ -269,10 +269,10 @@ func TestSchedulingHistoryNamesTheNodesOfEachEntry(t *testing.T) {
 	legacy("AUTO_WAKE", store.EventKindAutomation, `{"trigger":"request","instances":["hist-inst-gone"]}`)
 	legacy(store.EventReplicaRebuilt, store.EventKindLifecycle, `{"replica":1,"node":"gpu-old"}`)
 	legacy("NODE_REPLACE_NO_CANDIDATE", store.EventKindAutomation, `{"nodes":["gpu-x","gpu-y"]}`)
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"node": gpuB.UUID})
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindAutomation, "NODE_REPLACED", map[string]any{store.EventParamNodeUUIDs: []string{"0123456789abcdef", gpuA.UUID}})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"node": gpuB.UUID})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindAutomation, "NODE_REPLACED", map[string]any{store.EventParamNodeUUIDs: []string{"0123456789abcdef", gpuA.UUID}})
 	// Written now, an event naming an instance keeps the instance's node.
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindLifecycle, store.EventWakeOrdered, map[string]any{"instances": []string{"hist-inst-a"}})
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindLifecycle, store.EventWakeOrdered, map[string]any{"instances": []string{"hist-inst-a"}})
 
 	status, items, body := rig.history(t, rig.session, "")
 	if status != http.StatusOK || len(items) != 7 {
@@ -312,7 +312,7 @@ func TestSchedulingHistoryPointsFailedAttemptsAtTheirLogs(t *testing.T) {
 	failed := &store.Instance{UUID: "attempt-1", DeploymentID: rig.multi.ID}
 	rig.st.AddInstanceEventCode(failed, store.EventKindLifecycle, store.EventReplicaRebuilt, map[string]any{"replica": 1, "attempt": 2, "reason": "ValueError: max_num_seqs", "node": "gpu-1"})
 	rig.st.AddInstanceEventCode(failed, store.EventKindSchedule, store.EventUnitRetryExhausted, map[string]any{"attempts": 3, "reason": "ValueError: max_num_seqs"})
-	rig.st.AddDeploymentEventCode(rig.multi.ID, store.EventKindLifecycle, store.EventReplicaRebuilt, map[string]any{"replica": 1, "attempt": 2, "reason": "oom", "node": "gpu-1"})
+	rig.st.AddDeploymentEventCode(rig.multi.TenantID, rig.multi.ID, store.EventKindLifecycle, store.EventReplicaRebuilt, map[string]any{"replica": 1, "attempt": 2, "reason": "oom", "node": "gpu-1"})
 	rig.st.AddInstanceEventCode(failed, store.EventKindSchedule, store.EventReplicaRestarted, map[string]any{"replica": 1})
 
 	status, items, body := rig.history(t, rig.session, "")

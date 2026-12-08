@@ -3,10 +3,27 @@ package hub
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 	"sync"
+	"sync/atomic"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 var errSessionsStopped = errors.New("agent sessions are stopped")
+
+// refuseSessionsStopped answers an agent connect that arrives once this hub
+// stopped taking sessions: the process or the business generation that
+// admitted it is stopping. A restart, the next generation or another member
+// serves soon, so the answer says when to come back (proto.RefusalHeader).
+func refuseSessionsStopped(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(proto.RefusalHeader, proto.RefusalStopping)
+	w.Header().Set("Retry-After", strconv.Itoa(proto.ConnectRetryAfterSeconds))
+	messages.WriteHTTPError(w, http.StatusServiceUnavailable, errSessionsStopped)
+}
 
 // sessionLifetime extends the existing work counter with an admission gate and
 // cancellation. A node session exists only after authentication, so its table
@@ -17,6 +34,9 @@ type sessionLifetime struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	stopped chan struct{}
+	// serverStopping is Hub.MarkStopping: the server process stops, so a
+	// session whose connection ends from now on ends as stopping.
+	serverStopping atomic.Bool
 }
 
 func (l *sessionLifetime) begin() (context.Context, func(), bool) {
@@ -41,6 +61,7 @@ func (l *sessionLifetime) start() {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.serverStopping.Store(false)
 	if l.stopped == done && (l.ctx == nil || l.ctx.Err() != nil) {
 		l.ctx, l.cancel = context.WithCancel(context.Background())
 		l.stopped = nil
@@ -66,8 +87,8 @@ func (l *sessionLifetime) stop() {
 }
 
 // StartSessions reopens session admission after the previous StopSessions has
-// drained, and watches again the image transfers the previous run left in
-// flight. The App calls it before serving a new Run.
+// drained, clears MarkStopping, and watches again the image transfers the
+// previous run left in flight. The App calls it before serving a new Run.
 func (h *Hub) StartSessions() {
 	h.sessionWork.start()
 	h.restoreImageTransferWatches()
@@ -78,3 +99,13 @@ func (h *Hub) StartSessions() {
 // its stores. Parent connections register before doing work; their children
 // register synchronously while a parent is still counted.
 func (h *Hub) StopSessions() { h.sessionWork.stop() }
+
+// MarkStopping records that the server process is stopping, a restart or an
+// upgrade included. From then on a session whose connection ends, whether the
+// App closes it or the agent goes first, ends as stopping, which leaves the
+// node's stored state as it is: the agent comes back to the next process, and
+// until it does its deployments keep their last state (ADR 0074, 2026-12-04
+// amendment; ADR 0110 decision 2). The App calls it before it closes any
+// connection. StopSessions alone does not imply it: a business generation that
+// closes on a member that keeps running ends its sessions as before.
+func (h *Hub) MarkStopping() { h.sessionWork.serverStopping.Store(true) }

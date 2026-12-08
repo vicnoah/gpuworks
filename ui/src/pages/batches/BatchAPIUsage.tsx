@@ -1,11 +1,11 @@
-import { AccordionGroup, AccordionItem, AccordionTrigger, AccordionContent } from "../../components/ui/accordion";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { Tabs, TabsList, TabItem, TabPanel } from "../../components/ui/tabs";
+import { SideDrawer } from "../../ui-kit/SideDrawer";
+import CopyButton from "../../components/CopyButton";
+import { ConsoleIcon } from "../../ui-kit/consoleIcons";
 
-/**
- * batchAPISteps are the OpenAI-compatible calls a client makes to run a batch
- * through the gateway, with the address the console was opened from.
- */
 export function batchAPISteps(gateway: string): { key: string; code: string }[] {
   return [
     {
@@ -39,22 +39,31 @@ print(client.batches.retrieve(b.id).status)`,
   ];
 }
 
-/**
- * BatchAPIUsage tells the reader batches are an API first: the same
- * OpenAI-compatible /v1/files and /v1/batches any client calls with an API
- * key, of which this page is one view.
- */
-export default function BatchAPIUsage() {
+export default function BatchAPIUsage({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation("batches");
-  const gateway = window.location.origin;
-  return (
-    <AccordionGroup className="batch-api-usage" collapsible>
-      <AccordionItem value="api"><AccordionTrigger>{t("api.title")}</AccordionTrigger>
-        <AccordionContent><div className="batch-api-steps">
-          <p className="text-fg-muted">{t("api.description")} <Link to="/apikeys">{t("api.keys")}</Link></p>
-          {batchAPISteps(gateway).map(step => <div key={step.key}><strong>{t(`api.steps.${step.key}`)}</strong><pre className="code-block">{step.code}</pre></div>)}
-        </div></AccordionContent>
-      </AccordionItem>
-    </AccordionGroup>
+  const [tab, setTab] = useState("curl");
+  const steps = batchAPISteps(window.location.origin);
+  const renderStep = (step: { key: string; code: string }) => (
+    <section key={step.key} className="batch-api-step" aria-label={t(`api.steps.${step.key}`)}>
+      <div className="batch-api-step-heading">
+        <h3>{t(`api.steps.${step.key}`)}</h3>
+        <CopyButton text={step.code} label={t("api.copy", { step: t(`api.steps.${step.key}`) })} />
+      </div>
+      <pre className="code-block">{step.code}</pre>
+    </section>
   );
+  return <SideDrawer open={open} onClose={onClose} title={t("api.drawerTitle")}>
+    <div className="batch-api-intro">
+      <p className="text-fg-muted">{t("api.summary")}</p>
+      <Link to="/apikeys" onClick={onClose} className="inline-flex items-center gap-1">{t("api.tokenLink")}<ConsoleIcon.external size={14} aria-hidden /></Link>
+    </div>
+    <Tabs value={tab} onValueChange={setTab} variant="underline" color="brand">
+      <TabsList aria-label={t("api.examples")}>
+        <TabItem value="curl" label="cURL" />
+        <TabItem value="python" label="Python SDK" />
+      </TabsList>
+      <TabPanel value="curl"><div className="batch-api-drawer-steps">{steps.filter(step => step.key !== "sdk").map(renderStep)}</div></TabPanel>
+      <TabPanel value="python"><div className="batch-api-drawer-steps">{steps.filter(step => step.key === "sdk").map(renderStep)}</div></TabPanel>
+    </Tabs>
+  </SideDrawer>;
 }

@@ -34,7 +34,7 @@ func TestFailedDeploymentRetryIsBounded(t *testing.T) {
 	if _, err := env.Store().UpsertModelFile(&store.ModelFile{ModelID: model.ID, NodeID: nodes[0].ID, State: proto.MFPresent, Path: testenv.ModelDir(t, "y")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.Store().CreateDeployment(&store.Deployment{Name: "failing", ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "y", Replicas: 1, State: "active"}); err != nil {
+	if _, err := createDeployment(env.Store(), &store.Deployment{Name: "failing", ModelID: model.ID, NodeID: nodes[0].ID, ServedName: "y", Replicas: 1, State: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Second)

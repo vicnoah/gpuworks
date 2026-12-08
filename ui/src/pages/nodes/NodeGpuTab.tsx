@@ -9,6 +9,7 @@ import GPUHealthTag from "../../components/GPUHealth";
 import { CardSchedulingControl, CardSchedulingTag } from "./CardScheduling";
 import PartitionCapability from "../../components/PartitionCapability";
 import TopologyGraph from "../../components/TopologyGraph";
+import TopologyMatrix, { TopologySpreadNotice } from "../../components/TopologyMatrix";
 import { formatTime } from "../../i18n/datetime";
 import { cardHasDetail, cardKey } from "../../nodes/cardIdentity";
 import { useGpuTelemetry, type GpuSnapshot } from "../../nodes/useGpuTelemetry";
@@ -102,7 +103,9 @@ export default function NodeGpuTab({
 
       {gpus.length > 0 && (
         <DetailSection title={t("accelerators.topology")}>
+          <TopologySpreadNotice topology={topology} />
           <TopologyGraph topology={topology} highlight={highlight} gpus={gpus} />
+          <TopologyMatrix topology={topology} />
         </DetailSection>
       )}
     </>

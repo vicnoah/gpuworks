@@ -66,10 +66,13 @@ func healthCheckOf(model *store.Model) (healthcheck.Kind, string, bool) {
 	return healthcheck.KindChat, op.Endpoint, true
 }
 
-// healthSender sends checks through the gateway, unaccounted.
+// healthSender sends checks through the gateway, unaccounted, and tells the
+// checker from the gateway's route snapshot whether a replica is ready.
 type healthSender struct {
 	proxy *proxy.Proxy
 }
+
+func (s healthSender) Ready(id uint) (ready, known bool) { return s.proxy.ServesNow(id) }
 
 func (s healthSender) Probe(ctx context.Context, id uint, path string, payload map[string]any) healthcheck.Reply {
 	r := s.proxy.Probe(ctx, id, path, payload)

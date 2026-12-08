@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // acquisitionMigrations are the settings migrations introduced when deployment
@@ -25,7 +26,7 @@ func acquisitionMigrations() []migration {
 
 func openAcquisitionMigrationDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestAcquisitionMigrationsSucceedWithNoSettingsAtAll(t *testing.T) {
 // A legacy database may reach these migrations before the settings table
 // exists. They must no-op rather than abort startup.
 func TestAcquisitionMigrationsNoOpWithoutASettingsTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:acq-migrate-no-settings?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "acq-migrate-no-settings")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

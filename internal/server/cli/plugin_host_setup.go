@@ -183,6 +183,9 @@ func hostSetupLeftover(id string) string {
 // (ServiceGroups), so the hook leaves the account itself alone.
 type hostSetupHook struct{ opt Options }
 
+// hostSetupWarnings takes the hook's warnings. Tests replace it.
+var hostSetupWarnings io.Writer = os.Stderr
+
 // ServiceGroups is the device group the service runs with.
 func (hostSetupHook) ServiceGroups() []string { return []string{hostsetup.Group} }
 
@@ -194,6 +197,14 @@ func (k hostSetupHook) Install(ctx context.Context, run selfinstall.Runner, l se
 			p.config = cfg
 		}
 		h, st, err := k.opt.openHost(p)
+		if err != nil && k.opt.servingBackend().Replicated() && replicatedReadRefused(err) {
+			// A replicated database belongs to the running server while
+			// install and upgrade run this hook. Applying nothing with
+			// prune would remove every package's host setup, and failing
+			// would fail the whole install: keep what is applied.
+			fmt.Fprintf(hostSetupWarnings, "plugin host setup kept as applied: the database could not be read (%v); with the server stopped, run `sudo gpuworks plugin host-setup`\n", err)
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("plugin host setup: %w", err)
 		}

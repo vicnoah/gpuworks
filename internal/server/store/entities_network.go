@@ -5,6 +5,8 @@ import "time"
 // Network is a user-declared node-to-node network. Its selector is only the
 // default: a node attachment may override the interface, IP and HCAs. What the
 // fields mean is decided in internal/server/netplan; the store only keeps them.
+//
+// Ownership: platform.
 type Network struct {
 	ID          uint   `gorm:"primaryKey"`
 	Name        string `gorm:"size:64;uniqueIndex"`
@@ -20,6 +22,8 @@ type Network struct {
 // NetworkAttachment binds a network to one node (NodeID set) or to every node
 // carrying a label (LabelKey set). Node attachments outrank label ones; within
 // one rank the earliest attachment wins, which is why ID order matters.
+//
+// Ownership: platform.
 type NetworkAttachment struct {
 	ID         uint   `gorm:"primaryKey"`
 	NetworkID  uint   `gorm:"index"`
@@ -44,6 +48,8 @@ const (
 
 // NetworkTestRun is one internal connectivity test of a network. Results are
 // measurements, so they are stored rather than derived.
+//
+// Ownership: platform.
 type NetworkTestRun struct {
 	ID          uint   `gorm:"primaryKey"`
 	NetworkID   uint   `gorm:"index"`

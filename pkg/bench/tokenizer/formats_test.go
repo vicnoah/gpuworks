@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -87,16 +88,42 @@ func TestRepositoryRefFallsBackToTiktokenOnlyWhenTokenizerJSONIsMissing(t *testi
 	}
 }
 
-// fakeEngine serves /v1/tokenize and /v1/detokenize as vLLM or SGLang do
-// over a vocabulary of size entries: id 198 is the newline, an id past the
+// fakeEngine serves tokenize and detokenize as vLLM or SGLang do over a
+// vocabulary of size entries: id 198 is the newline, an id past the
 // vocabulary is refused with the engine's own status, and detokenize answers
-// in the engine's own field.
+// in the engine's own field. Where it serves them is the target's: vLLM
+// itself only at the root (its OpenAPI, testdata/openapi in the fake
+// engine, lists /tokenize and /detokenize and no /v1 path for them), SGLang
+// at the root and under /v1, and the platform's gateway in front of either
+// only under /v1 (inferenceapi's auxiliary routes). A path it does not serve
+// answers FastAPI's 404.
 type fakeEngine struct {
 	sglang   bool
+	direct   bool // reached without the gateway: vLLM serves the root only
 	size     int
 	disabled bool // the gateway's answer for a deployment with tokenize off
 	requests atomic.Int32
 	auth     atomic.Value
+	paths    sync.Map // every path asked
+}
+
+// endpoint is the endpoint path names ("tokenize", "detokenize"), or ""
+// when this target does not serve it there.
+func (f *fakeEngine) endpoint(path string) string {
+	name, root := strings.CutPrefix(path, "/")
+	if v1, ok := strings.CutPrefix(path, "/v1/"); ok {
+		name, root = v1, false
+	}
+	if name != "tokenize" && name != "detokenize" {
+		return ""
+	}
+	switch {
+	case f.sglang:
+		return name
+	case f.direct && root, !f.direct && !root:
+		return name
+	}
+	return ""
 }
 
 func (f *fakeEngine) token(id int) string {
@@ -109,6 +136,14 @@ func (f *fakeEngine) token(id int) string {
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.requests.Add(1)
 	f.auth.Store(r.Header.Get("Authorization"))
+	f.paths.Store(r.URL.Path, true)
+	endpoint := f.endpoint(r.URL.Path)
+	if endpoint == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"detail":"Not Found"}`)
+		return
+	}
 	if f.disabled {
 		http.Error(w, `{"error":{"message":"deployment m does not expose POST /v1/tokenize: tokenize is turned off for it"}}`, http.StatusNotFound)
 		return
@@ -127,14 +162,14 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"object":"error","message":"bad request"}`, http.StatusBadRequest)
 		return
 	}
-	switch r.URL.Path {
-	case "/v1/tokenize":
+	switch endpoint {
+	case "tokenize":
 		tokens := []int{}
 		if body.Prompt == "\n" {
 			tokens = []int{198}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"count": len(tokens), "max_model_len": 262144, "tokens": tokens, "token_strs": nil})
-	case "/v1/detokenize":
+	case "detokenize":
 		var b strings.Builder
 		for _, id := range body.Tokens {
 			if id < 0 || id >= f.size {
@@ -152,15 +187,24 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_ = json.NewEncoder(w).Encode(map[string]any{"prompt": b.String()})
 		}
-	default:
-		http.NotFound(w, r)
 	}
 }
 
+// The target's tokenizer is found where the target serves it: under /v1 on
+// the platform's gateway, at the root on a vLLM instance reached directly,
+// either on SGLang; detokenize is asked where tokenize answered.
 func TestEngineVocabularyComesFromTheTargetsOwnDetokenizer(t *testing.T) {
-	for _, sglang := range []bool{false, true} {
-		t.Run(map[bool]string{false: "vllm", true: "sglang"}[sglang], func(t *testing.T) {
-			engine := &fakeEngine{sglang: sglang, size: 151_669}
+	for _, tc := range []struct {
+		name           string
+		engine         *fakeEngine
+		asked, unasked []string
+	}{
+		{"vllm through the gateway", &fakeEngine{size: 151_669}, []string{"/v1/tokenize", "/v1/detokenize"}, []string{"/tokenize", "/detokenize"}},
+		{"vllm reached directly", &fakeEngine{direct: true, size: 151_669}, []string{"/v1/tokenize", "/tokenize", "/detokenize"}, []string{"/v1/detokenize"}},
+		{"sglang reached directly", &fakeEngine{sglang: true, direct: true, size: 151_669}, []string{"/v1/tokenize", "/v1/detokenize"}, []string{"/tokenize", "/detokenize"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := tc.engine
 			srv := httptest.NewServer(engine)
 			defer srv.Close()
 			tok, err := LoadEngine(context.Background(), Engine{BaseURL: srv.URL, APIKey: "sk-test", Model: "m"}, 7)
@@ -185,6 +229,16 @@ func TestEngineVocabularyComesFromTheTargetsOwnDetokenizer(t *testing.T) {
 			if text := tok.Sample(rand.New(rand.NewSource(1)), 50); !strings.HasPrefix(text, " w") || strings.Count(text, " w") != 50 {
 				t.Fatalf("sample = %q, want 50 vocabulary tokens joined as they are", text)
 			}
+			for _, path := range tc.asked {
+				if _, ok := engine.paths.Load(path); !ok {
+					t.Errorf("%s was not asked", path)
+				}
+			}
+			for _, path := range tc.unasked {
+				if _, ok := engine.paths.Load(path); ok {
+					t.Errorf("%s was asked", path)
+				}
+			}
 		})
 	}
 }
@@ -192,8 +246,25 @@ func TestEngineVocabularyComesFromTheTargetsOwnDetokenizer(t *testing.T) {
 func TestEngineThatDoesNotServeTokenizeSaysSo(t *testing.T) {
 	srv := httptest.NewServer(&fakeEngine{size: 1000, disabled: true})
 	defer srv.Close()
-	if _, err := LoadEngine(context.Background(), Engine{BaseURL: srv.URL, Model: "m"}, 1); !errors.Is(err, ErrEngineTokenize) {
-		t.Fatalf("err = %v, want ErrEngineTokenize", err)
+	if _, err := LoadEngine(context.Background(), Engine{BaseURL: srv.URL, Model: "m"}, 1); !errors.Is(err, ErrEngineTokenize) || !strings.Contains(err.Error(), "/v1/tokenize answered HTTP 404, /tokenize answered HTTP 404") {
+		t.Fatalf("err = %v, want ErrEngineTokenize naming both paths", err)
+	}
+	// A refusal other than "no such path" is the endpoint's answer: the
+	// root is not tried after it.
+	refusing := &fakeEngine{direct: true, size: 1000}
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/tokenize" {
+			http.Error(w, `{"error":{"message":"invalid api key"}}`, http.StatusUnauthorized)
+			return
+		}
+		refusing.ServeHTTP(w, r)
+	}))
+	defer refused.Close()
+	if _, err := LoadEngine(context.Background(), Engine{BaseURL: refused.URL, Model: "m"}, 1); !errors.Is(err, ErrEngineTokenize) || !strings.Contains(err.Error(), "/v1/tokenize answered HTTP 401") {
+		t.Fatalf("err = %v, want the 401 of /v1/tokenize", err)
+	}
+	if n := refusing.requests.Load(); n != 0 {
+		t.Fatalf("the root was tried after a 401: %d requests", n)
 	}
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/tokenize" {

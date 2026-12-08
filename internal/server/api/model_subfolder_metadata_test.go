@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The sizes below are the real ones of ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF,
@@ -104,7 +105,7 @@ func TestQuickRegisterSubfolderRefreshStoresTheSubfolderWeightSize(t *testing.T)
 	hub := quantizationHub(t)
 	for _, source := range []string{"huggingface", "modelscope"} {
 		t.Run(source, func(t *testing.T) {
-			st, err := store.Open("file:api_quick_register_subfolder_"+source+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "api_quick_register_subfolder_"+source), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +145,7 @@ func TestQuickRegisterSubfolderRefreshStoresTheSubfolderWeightSize(t *testing.T)
 // stored from the whole repository.
 func TestRefreshModelMetadataKeepsTheSubfolderScope(t *testing.T) {
 	hub := quantizationHub(t)
-	st, err := store.Open("file:api_refresh_subfolder_scope?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_refresh_subfolder_scope"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestRefreshModelMetadataKeepsTheSubfolderScope(t *testing.T) {
 // The browser can only size a whole repository, so a browser-supplied size
 // must not replace the stored size of a model registered from a subfolder.
 func TestBrowserMetadataRefreshDoesNotReplaceASubfolderWeightSize(t *testing.T) {
-	st, err := store.Open("file:api_refresh_subfolder_browser?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_refresh_subfolder_browser"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestBrowserMetadataRefreshDoesNotReplaceASubfolderWeightSize(t *testing.T) 
 // source; for a subfolder source that is the subfolder's size.
 func TestInferenceTemplateImportBackfillsSubfolderWeightBytes(t *testing.T) {
 	hub := quantizationHub(t)
-	st, err := store.Open("file:flat_api_weight_backfill_subfolder?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_weight_backfill_subfolder"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

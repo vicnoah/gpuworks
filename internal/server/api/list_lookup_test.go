@@ -59,7 +59,7 @@ func newListFixture(t *testing.T, extraDeployments int) listFixture {
 	must(err)
 
 	deployment := func(d store.Deployment) *store.Deployment {
-		created, err := st.CreateDeployment(&d)
+		created, err := createDeployment(st, &d)
 		must(err)
 		return created
 	}
@@ -80,10 +80,10 @@ func newListFixture(t *testing.T, extraDeployments int) listFixture {
 	_, err = st.CreateInstance(&store.Instance{UUID: "inst-scheduled-away-stopped", DeploymentID: scheduledAway.ID, NodeID: a.ID, State: proto.InstStopped})
 	must(err)
 	waiting := deployment(store.Deployment{Name: "waiting", ModelID: model.ID, NodeID: b.ID})
-	st.AddDeploymentEventCode(waiting.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
+	st.AddDeploymentEventCode(waiting.TenantID, waiting.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
 	must(st.DB().Model(&store.InstanceEvent{}).Where("deployment_id = ?", waiting.ID).
 		Update("created_at", time.Now().Add(-48*time.Hour)).Error)
-	st.AddDeploymentEventCode(waiting.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
+	st.AddDeploymentEventCode(waiting.TenantID, waiting.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
 	deployment(store.Deployment{Name: "no-model-file", ModelID: doomed.ID, NodeID: b.ID})
 	orphan := deployment(store.Deployment{Name: "node-gone", ModelID: model.ID, NodeID: gone.ID})
 	instance(orphan, gone.ID, "inst-orphan")

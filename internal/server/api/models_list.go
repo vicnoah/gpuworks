@@ -57,6 +57,15 @@ func compareTime(a, b *time.Time) int {
 	return a.Compare(*b)
 }
 
+// modelFilesReady reports whether a model's own files are in place: a ready
+// copy on a node of a local storage or in a shared storage. A node's cache of
+// a shared copy does not count. It is what the deploy form's model choices
+// show as in place (ready_nodes and ready_storages) and what the model list's
+// ready-file count adds up.
+func modelFilesReady(s dto.ModelPresenceSummary) bool {
+	return s.ReadyNodes+s.ReadyStorages > 0
+}
+
 // modelPresenceSummary sums a model's file locations the way the list cell
 // shows them: ready node copies (caches apart), ready shared copies,
 // transfers in flight with their mean progress, and locations in trouble.
@@ -120,6 +129,13 @@ func (f modelListFilter) matches(m dto.Model) bool {
 		(len(f.sourceIDs) == 0 || f.sourceIDs[strings.ToLower(m.SourceID)])
 }
 
+// modelMatches is whether a model is among the list's results for query's
+// search and filter: the one matcher of GET /models, paged or not, and of a
+// batch over the current filter results.
+func modelMatches(m dto.Model, query listQuery, filter modelListFilter) bool {
+	return query.matchesSearch(m.Name, m.SourceID, m.Revision) && filter.matches(m)
+}
+
 // modelPage answers a paged GET /models: q (a substring of the name, source
 // id or revision), source, operation and source_id (comma separated
 // alternatives) and
@@ -138,7 +154,7 @@ func modelPage(models []dto.Model, query listQuery, filter modelListFilter, orde
 			seenSource[m.Source] = true
 			summary.Sources++
 		}
-		if !query.matchesSearch(m.Name, m.SourceID, m.Revision) || !filter.matches(m) {
+		if !modelMatches(m, query, filter) {
 			continue
 		}
 		row := m
@@ -147,7 +163,7 @@ func modelPage(models []dto.Model, query listQuery, filter modelListFilter, orde
 	}
 	modelListSorters.apply(matched, order)
 	page := pageOf(matched, query, func(rows []dto.ModelListItem) []dto.ModelListItem { return append([]dto.ModelListItem(nil), rows...) })
-	return dto.ModelPage{ListPage: page, Summary: summary}
+	return dto.ModelPage{ListPage: page, Summary: summary, BatchDeleteLimit: batchLimit, BatchDeleteFilterSelectable: page.Total > 0 && page.Total <= batchLimit}
 }
 
 // modelsMatching is every model the query's filters match, in the requested
@@ -156,7 +172,7 @@ func modelsMatching(models []dto.Model, query listQuery, filter modelListFilter,
 	rows := make([]dto.ModelListItem, 0, len(models))
 	full := make(map[uint]dto.Model, len(models))
 	for _, m := range models {
-		if !query.matchesSearch(m.Name, m.SourceID, m.Revision) || !filter.matches(m) {
+		if !modelMatches(m, query, filter) {
 			continue
 		}
 		full[m.ID] = m

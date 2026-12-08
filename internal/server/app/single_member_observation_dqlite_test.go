@@ -104,6 +104,13 @@ func TestASingleMemberAnswersTheMemberQuestions(t *testing.T) {
 		if counted, err := client.ClusterUpgrade(ctx, cert, key, enrollment.ClusterUpgradeStatus); err != nil || counted.AgentConnections == nil || *counted.AgentConnections != 0 {
 			t.Fatalf("%s: upgrade status after the agent left: %+v, %v; want agent_connections 0", start, counted, err)
 		}
+		// The member knows the storage stall question and answers it. Whether
+		// a warning stands depends on this host's storage under the test
+		// load, so only a coded answer is required.
+		if stalls, err := client.ClusterStorageStalls(ctx, cert, key, self.KeyFingerprint); err != nil || (stalls != nil && stalls.Code == "") {
+			t.Fatalf("%s: storage stalls: %+v, %v; want an answer", start, stalls, err)
+		}
+		storageStallsQuestionRefusesOtherRequests(t, a.EnrollmentAddr(), files)
 		refusedWithoutAnAdmittedKey(t, a.EnrollmentAddr(), cfg, files)
 		// The prepared routes still answer behind the observation routes.
 		if policy, err := client.FetchTransportPolicy(ctx, cert, key); err != nil || len(policy.AllowedKeys) == 0 {
@@ -219,6 +226,7 @@ func refusedWithoutAnAdmittedKey(t *testing.T, listen string, cfg Config, files 
 			enrollment.ClusterQuorumDiscoveryPath: `{"nonce":"` + strings.Repeat("b", 64) + `"}`,
 			enrollment.ClusterUpgradePath:         `{"action":"status"}`,
 			enrollment.ClusterDiagnosticsPath:     `{}`,
+			enrollment.ClusterStorageStallsPath:   `{}`,
 		} {
 			response, err := client.Post("https://"+listen+path, "application/json", strings.NewReader(body))
 			if err != nil {
@@ -273,5 +281,40 @@ func connectObservedAgent(t *testing.T, ctx context.Context, a *App, start strin
 		<-done
 		ended = true
 		sessions(0)
+	}
+}
+
+// storageStallsQuestionRefusesOtherRequests asks the storage stall question
+// as an admitted member, but with another method and with a body past its
+// limit: the listener refuses both.
+func storageStallsQuestionRefusesOtherRequests(t *testing.T, listen string, files map[string]string) {
+	t.Helper()
+	pair, err := tls.X509KeyPair([]byte(files["server.pem"]), []byte(files["server.key"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(files["ca.pem"])) {
+		t.Fatal("CA unavailable")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	url := "https://" + listen + enrollment.ClusterStorageStallsPath
+	response, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET: HTTP %d, want 405", response.StatusCode)
+	}
+	response, err = client.Post(url, "application/json", strings.NewReader(`{"pad":"`+strings.Repeat("x", 2<<10)+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Errorf("a body past the limit: HTTP %d, want 400", response.StatusCode)
 	}
 }

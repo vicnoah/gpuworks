@@ -44,6 +44,7 @@ var PerPackageArtifacts = []Artifact{
 	{Name: "db:pstate_notice_param", Where: ArtifactDB},
 	{Name: "db:pstate_down", Where: ArtifactDB},
 	{Name: "db:pstate_override", Where: ArtifactDB},
+	{Name: "db:pstate_action_restriction", Where: ArtifactDB},
 	// The data marker plugin.<id>.data (Q14: purge only).
 	{Name: "db:plugin_markers", Where: ArtifactDB, Purge: true},
 

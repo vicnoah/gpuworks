@@ -4,7 +4,7 @@ function normalizeLanguage(language: string): string {
   return language.trim().replace(/_/g, "-").toLowerCase();
 }
 
-/** Resolve a server-owned multilingual string for the current UI language. */
+/** Resolve a multilingual string for the current UI language. */
 export function localizedText(value: LocalizedText | undefined, language: string): string {
   if (typeof value === "string") return value;
   if (!value) return "";

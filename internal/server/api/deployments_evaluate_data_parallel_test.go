@@ -11,12 +11,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A pinned one-card preview rejects DP2. An unselected preview has no GPU
 // allocation to validate; EverFits separately verifies pool admission.
 func TestEvaluateRefusesQuickDataParallelBeyondTheAssignedGPUs(t *testing.T) {
-	st, err := store.Open("file:evaluate_data_parallel?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_data_parallel"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestEvaluateRefusesQuickDataParallelBeyondTheAssignedGPUs(t *testing.T) {
 func TestAutomaticDataParallelPreviewAndCreateAdmission(t *testing.T) {
 	for _, cards := range []int{1, 2} {
 		t.Run(fmt.Sprintf("cards_%d", cards), func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:auto_dp_%d?mode=memory&cache=shared", cards), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("auto_dp_%d", cards)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +130,7 @@ func TestAutomaticDataParallelPreviewAndCreateAdmission(t *testing.T) {
 			}
 			create := httptest.NewRecorder()
 			request := fmt.Sprintf(`{"name":"auto-dp-%d","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","node_uuid":%q,"quick_params":{"data_parallel_size":2}}`, cards, model.ID, selected.UUID)
-			h.createDeployment(create, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(request)))
+			h.createDeployment(create, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(request))))
 			if create.Code != http.StatusCreated {
 				t.Fatalf("two-card create = %d %s", create.Code, create.Body.String())
 			}

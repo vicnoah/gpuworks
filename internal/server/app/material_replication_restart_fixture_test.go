@@ -149,7 +149,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 	if _, err := f.st.InitializeClusterSeedAdmission(t.Context(), clusterID, f.members[0].KeyFingerprint, f.members[0].Address); err != nil {
 		t.Fatal(err)
 	}
-	admin := store.User{Username: "restart-fixture-admin", Role: "admin"}
+	admin := store.User{TenantID: store.DefaultTenantID, Username: "restart-fixture-admin", Role: "admin"}
 	if err := f.st.DB().Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +174,16 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fault == "published-logo" {
+		// A model logo the source already published, as after a completed
+		// pass that followed the model's registration.
+		body := []byte("restart published model logo")
+		name := materialTestDigest(body) + ".png"
+		bodies["model-logos/"+name] = body
+		if err := f.st.DB().Create(&store.Model{Source: "modelscope", SourceID: "restart/published-logo", Revision: "main", Name: "published-logo", LogoPath: name}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,12 +246,13 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 			t.Fatal(err)
 		}
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/installed") {
+			if strings.HasSuffix(r.URL.Path, "/installed") || strings.HasSuffix(r.URL.Path, "/verify") {
 				f.requests.Add(1)
 			} else {
 				f.transfers.Add(1)
 			}
-			if r.Method != http.MethodPost || r.URL.Path != materialManifestPath+"/"+digest+"/installed" || r.URL.RawQuery != "" || r.ContentLength > 0 || r.Header.Get("Authorization") != "" {
+			// The periodic probe verifies; the restart check asks installed.
+			if r.Method != http.MethodPost || (r.URL.Path != materialManifestPath+"/"+digest+"/installed" && r.URL.Path != materialManifestPath+"/"+digest+"/verify") || r.URL.RawQuery != "" || r.ContentLength > 0 || r.Header.Get("Authorization") != "" {
 				http.Error(w, "invalid installed request", 400)
 				return
 			}
@@ -256,6 +267,11 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 			}
 			if _, err := f.st.GrantClusterMaterials(r.Context(), clusterID, key); err != nil {
 				http.Error(w, "grant denied", 503)
+				return
+			}
+			if f.fault == "first-interrupted" && receiver.memberID == f.members[1].ID {
+				// Its check lost the database before a verdict.
+				refuseMaterialManifest(w, manifestInterrupted, nil)
 				return
 			}
 			if f.fault == "http-cancel" {
@@ -278,7 +294,8 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				err = checkInstalledMaterialManifest(r.Context(), receiver, checked)
 			}
 			if err != nil {
-				http.Error(w, "current bytes missing", 503)
+				// The receiver's own refusal, as its manifest handler answers.
+				refuseMaterialManifest(w, manifestNotCurrent, err)
 				return
 			}
 			if f.afterHTTP != nil {

@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Every rank of a multi-node instance is planned on its own node, so a
@@ -17,7 +18,7 @@ import (
 // rank of a two-node group. The plan tells it how many nodes the instance
 // spans, and the rank is refused by the resolver's own reason.
 func TestAResolverIsToldHowManyNodesTheInstanceSpans(t *testing.T) {
-	st, err := store.Open("file:planning_resolver_nnodes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_resolver_nnodes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestAResolverIsToldHowManyNodesTheInstanceSpans(t *testing.T) {
 // command, so a single-GPU template never reaches the engine as
 // --tensor-parallel-size 2 --nnodes 2 over two nodes with a card apiece.
 func TestPlanLaunchAssemblesNoRankOfAGroupTheResolverRefuses(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch_nnodes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch_nnodes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

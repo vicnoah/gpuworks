@@ -1,5 +1,5 @@
-import { openChangeStream } from "../events/changeStream";
-import { useEffect, useRef } from "react";
+import { openChangeStream, type ChangeStreamState } from "../events/changeStream";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { apiResponseError } from "../apiError";
 import { isSessionExpired, subscribeSessionChanges } from "../session";
 
@@ -9,6 +9,14 @@ import { isSessionExpired, subscribeSessionChanges } from "../session";
 let sharedEventSource: ReturnType<typeof openChangeStream> | null = null;
 let sharedEventSubscribers = 0;
 let eventSessionCheck: Promise<void> | null = null;
+// Whether the shared stream is reconnecting, for the console's notice.
+let streamState: ChangeStreamState = "open";
+const streamStateListeners = new Set<() => void>();
+function setStreamState(next: ChangeStreamState) {
+  if (next === streamState) return;
+  streamState = next;
+  for (const listener of streamStateListeners) listener();
+}
 
 function acquireEventSource(): ReturnType<typeof openChangeStream> {
   if (!sharedEventSource) {
@@ -21,7 +29,7 @@ function acquireEventSource(): ReturnType<typeof openChangeStream> {
         .then(async (response) => { if (!response.ok) await apiResponseError(response, ""); })
         .catch(() => { /* A network failure does not establish session expiry. */ })
         .finally(() => { eventSessionCheck = null; });
-    });
+    }, setStreamState);
   }
   sharedEventSubscribers += 1;
   return sharedEventSource;
@@ -32,7 +40,21 @@ function releaseEventSource(source: ReturnType<typeof openChangeStream>) {
   if (sharedEventSubscribers === 0 && sharedEventSource === source) {
     source.close();
     sharedEventSource = null;
+    setStreamState("open");
   }
+}
+
+/**
+ * useChangeStreamState is "down" while the console's change stream is
+ * reconnecting (pages then show data that no longer updates by itself), else
+ * "open". retryNow asks it to reconnect at once.
+ */
+export function useChangeStreamState(): { state: ChangeStreamState; retryNow: () => void } {
+  const state = useSyncExternalStore(
+    (listener) => { streamStateListeners.add(listener); return () => { streamStateListeners.delete(listener); }; },
+    () => streamState,
+  );
+  return { state, retryNow: () => sharedEventSource?.retryNow() };
 }
 
 // useEvents subscribes to the shared SSE stream and invokes onChange whenever

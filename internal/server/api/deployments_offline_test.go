@@ -62,7 +62,7 @@ func TestDeploymentDistributedOfflineFollower(t *testing.T) {
 	}
 	a, _ := f.st.NodeByUUID("list-a")
 	b, _ := f.st.NodeByUUID("list-b")
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "distributed", State: store.DeployActive, NodeID: a.ID, NodeIDs: fmt.Sprintf("[%d,%d]", a.ID, b.ID), NNodes: 2, Replicas: 1})
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "distributed", State: store.DeployActive, NodeID: a.ID, NodeIDs: fmt.Sprintf("[%d,%d]", a.ID, b.ID), NNodes: 2, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,14 +154,24 @@ func TestDeploymentViewsUseLiveConnectionsBeforePersistedStateCatchesUp(t *testi
 	connected := false
 	f.handler.d.Online = func(uuid string) bool { return uuid != "list-b" || connected }
 	f.handler.d.Lists = deployment.NewListsWithConnections(f.st, nil, nil, f.handler.d.Online)
+	// ADR 0074 as amended on 2026-12-04: a node stored online that this
+	// process holds no session for awaits reconnection, and its running
+	// instance keeps the deployment running while ready replicas follow the
+	// live connection; once the disconnect is written the deployment reads
+	// offline.
 	for _, tc := range []struct {
-		live  bool
-		want  string
-		ready int
+		live   bool
+		stored string
+		want   string
+		ready  int
 	}{
-		{false, "offline", 0}, {true, "running", 1}, {false, "offline", 0},
+		{false, store.NodeStateOnline, "running", 0}, {true, store.NodeStateOnline, "running", 1}, {false, store.NodeStateOnline, "running", 0},
+		{false, store.NodeStateOffline, "offline", 0}, {true, store.NodeStateOffline, "running", 1},
 	} {
 		connected = tc.live
+		if err := f.st.SetNodeState("list-b", tc.stored); err != nil {
+			t.Fatal(err)
+		}
 		for range 2 {
 			page := decodeDeploymentPage(t, f.get(t, f.handler.listDeployments, "/api/v1/deployments?page=1&page_size=100&q=scheduled-away"))
 			if len(page.Items) != 1 {

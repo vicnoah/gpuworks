@@ -39,7 +39,18 @@ func (p *replicatedWriterPool) ownsWriterAtBegin() bool {
 	return p.queued && cluster.OwnsWriterAtBegin(p.DB)
 }
 
+// BeginTx begins a transaction whose commit a stopping member classifies
+// (writerGuard.classify). Its begin is where it waits for a leader.
 func (p *replicatedWriterPool) BeginTx(ctx context.Context, options *sql.TxOptions) (gorm.ConnPool, error) {
+	write := options == nil || !options.ReadOnly
+	tx, err := p.beginTx(ctx, options)
+	if err != nil {
+		return nil, p.guard.classify(err, write, false, "BEGIN")
+	}
+	return &stopClassifiedTx{stopBoundTxPool: tx, guard: p.guard, write: write}, nil
+}
+
+func (p *replicatedWriterPool) beginTx(ctx context.Context, options *sql.TxOptions) (stopBoundTxPool, error) {
 	tx, err := p.begin(ctx, options)
 	if err != nil {
 		return nil, err
@@ -161,28 +172,38 @@ func (t readOnlyTx) PrepareContext(ctx context.Context, query string) (*sql.Stmt
 // ExecContext is a statement outside any transaction. On a member it runs in
 // a transaction of its own, so that it carries the admission read too.
 func (p *replicatedWriterPool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	result, committing, err := p.exec(ctx, query, args...)
+	return result, p.guard.classify(err, true, committing, statementVerb(query))
+}
+
+// exec reports with its error whether the statement may have reached the
+// commit: a statement outside a transaction commits on its own.
+func (p *replicatedWriterPool) exec(ctx context.Context, query string, args ...any) (sql.Result, bool, error) {
 	// VACUUM cannot run inside a transaction and changes no row.
 	key, ok := p.guard.applies(ctx)
 	if !ok || (statementVerb(query) == "VACUUM" && singleStatement(query)) {
-		return p.DB.ExecContext(ctx, query, args...)
+		// One statement that commits on its own: a failure on its round
+		// trip leaves its outcome unknown.
+		result, err := p.DB.ExecContext(ctx, query, args...)
+		return result, true, err
 	}
 	tx, err := p.begin(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := p.guard.check(ctx, tx, key, p.ownsWriterAtBegin()); err != nil {
 		_ = tx.Rollback()
-		return nil, err
+		return nil, false, err
 	}
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		_ = tx.Rollback()
-		return nil, err
+		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	return result, nil
+	return result, false, nil
 }
 
 // QueryContext and QueryRowContext are statements outside any transaction. A
@@ -192,13 +213,17 @@ func (p *replicatedWriterPool) QueryContext(ctx context.Context, query string, a
 	if _, ok := p.guard.applies(ctx); ok && !readStatement(query) {
 		return nil, errWriteNeedsTransaction
 	}
-	return p.DB.QueryContext(ctx, query, args...)
+	rows, err := p.DB.QueryContext(ctx, query, args...)
+	return rows, p.guard.classify(err, false, false, statementVerb(query))
 }
 
 func (p *replicatedWriterPool) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if _, ok := p.guard.applies(ctx); ok && !readStatement(query) {
 		ctx = refusedContext(ctx)
 	}
+	// A row carries its error to Scan, past this pool, so a read a stop
+	// gave up is not counted or logged here; its error still wraps
+	// cluster.ErrStopNotSent.
 	return p.DB.QueryRowContext(ctx, query, args...)
 }
 

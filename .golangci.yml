@@ -2,6 +2,11 @@
 run:
   timeout: 5m
   tests: true
+  # The tags the test lanes compile in (Makefile TEST_TAGS), so the code they
+  # add, such as the store's tenant check (tenant_guard.go), is linted too;
+  # make vet covers the untagged build.
+  build-tags:
+    - tenantguard
 
 linters:
   enable:

@@ -9,13 +9,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The branding wire: anyone (the sign-in page) reads it, only an admin writes
 // it, a patch changes only the fields it names, an empty string restores the
 // default, and the generic settings routes neither list nor accept it.
 func TestBrandingAPI(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

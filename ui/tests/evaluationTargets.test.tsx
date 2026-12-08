@@ -79,7 +79,7 @@ const node = (uuid: string, name: string): Node => ({ uuid, name, hostname: uuid
 const fleet = Array.from({ length: 60 }, (_, i) => item(i + 1, `svc-${i + 1}`));
 const run = {
   id: 5, name: "nightly", target_kind: "instance", deployment_id: 3, model: "m", load_origin: "auto", num_gpus: 1, mode: "saturation",
-  state: "done", created_at: "2026-10-03T00:00:00Z", dataset: { kind: "random" }, search: {},
+  state: "done", ended: true, created_at: "2026-10-03T00:00:00Z", dataset: { kind: "random" }, search: {},
   target_snapshot: { target_kind: "instance", deployment_id: 3, deployment_name: "svc-3 at the time", model: "m" },
 } as unknown as BenchmarkRun;
 

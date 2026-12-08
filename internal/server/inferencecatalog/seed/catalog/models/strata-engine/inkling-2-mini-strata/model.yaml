@@ -1,0 +1,141 @@
+# Inkling-2-Mini (Thinking Machines, Apache-2.0) in Strata's native .strata
+# packs (https://huggingface.co/strata-engine/Inkling-2-Mini-Strata, the commit
+# Strata 0.2.24 pins as STRATA_PACK_COMMIT in strata_control/inkling_family.py),
+# served by the strata-inkling engine bundled in the official image.
+# Values:
+#   - weight_bytes: the whole pinned repository (SQ-20, its SQv2-20 re-upload,
+#     SQ-15, SQ-10, both Vision shards, tokenizer files), 64,840,642,832 bytes;
+#     the platform downloads a repository, not one file, and setup picks the
+#     size named by --model=. SQ-20 is served from Inkling-2-Mini-SQv2-20.strata.
+#   - the Vision shard (Inkling-2-Mini-Vision-v2.strata) comes with the
+#     repository; the DFlash 2 drafter (0.55 GB) is fetched by setup on the first
+#     start from its pinned commit when the node reaches Hugging Face, and the
+#     model runs without a drafter otherwise.
+#   - architecture / context: thinkingmachines/Inkling-2-Mini config.json
+#     (inkling2_loop, max_position_embeddings 1048576).
+model_id: strata-engine/inkling-2-mini-strata
+source: upstream
+display_title: TML Inkling-2-Mini (Strata)
+parameter_count: 26B
+architecture: moe
+context_length: 1048576
+release_date: '2026-11-20'
+specs:
+- &inkling_strata
+  name: sq15-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-15 · 14.3 GB · Strata 0.2（并发）
+  display_name_en: Turing+ · SQ-15 · 14.3 GB · Strata 0.2 (parallel)
+  scenario: balanced
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3
+  weights:
+    quantization: strata
+    sources:
+    - huggingface:
+        repo_id: strata-engine/Inkling-2-Mini-Strata
+        revision: 5623ceb47d7a01db827460ce1c23e7818a75661b
+    # The ModelScope copy holds the same .strata files byte for byte (the
+    # SHA-256 values Strata pins in inkling_family.py), reachable from the
+    # mainland without a proxy.
+    - modelscope:
+        repo_id: strata-engine/Inkling-2-Mini-Strata
+        revision: dd9efa59da02859450e82762a89553eb41e9bc87
+  weight_bytes: 64840642832
+  gpus:
+    vendor: nvidia
+    cc: '>=7.5'
+  # The callable engine runs the template's entrypoint (gpuworks-callable
+  # when none is given), not the image's ENTRYPOINT: name the adapter.
+  entrypoint:
+  - /opt/strata/gpuworks-entrypoint.sh
+  # --parallel: Inkling's engine keeps a slot's fixed state small (about
+  # 164 MiB at a 64K context, docs/BATCHING.md upstream) and setup plans the
+  # experts with room for the slots it is given. One under 20 GiB, where the
+  # pack does not stay whole on the card; 4 from 20 GiB, 8 from 30 GiB.
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.min_memory_gib < 8:
+              return reject("Strata's Inkling engine needs at least 8 GiB VRAM on every card")
+          parallel = 1
+          if gpu.min_memory_gib >= 30:
+              parallel = 8
+          elif gpu.min_memory_gib >= 20:
+              parallel = 4
+          return accept(gpu_memory_mib_per_device=8192, variables={"STRATA_PARALLEL": parallel})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # The same Strata 0.2 server as Qwen3.8-Flash-Next: vLLM-named Prometheus
+    # text when the scraper asks for text/plain.
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - inkling-2-mini
+  - --model=SQ-15
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+- name: sq10-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-10 · 10.5 GB · Strata 0.2（并发）
+  display_name_en: Turing+ · SQ-10 · 10.5 GB · Strata 0.2 (parallel)
+  <<: *inkling_strata
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - inkling-2-mini
+  - --model=SQ-10
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+- name: sq20-strata-nvidia
+  display_name_zh_cn: Turing 及以上 · SQ-20 · 19.4 GB · Strata 0.2（并发）
+  display_name_en: Turing+ · SQ-20 · 19.4 GB · Strata 0.2 (parallel)
+  <<: *inkling_strata
+  args:
+  - --model
+  - ${MODEL_PATH}
+  - --host
+  - ${API_HOST}
+  - --port
+  - ${API_PORT}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME}
+  - --family
+  - inkling-2-mini
+  - --model=SQ-20
+  - --vision
+  - "yes"
+  - --parallel
+  - ${GPUWORKS_STRATA_PARALLEL}
+input_modalities: [text, image]

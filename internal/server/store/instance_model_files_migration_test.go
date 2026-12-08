@@ -57,7 +57,7 @@ func beforeReads(t *testing.T) (*storageFixture, map[string]uint) {
 		{UUID: "gone", State: proto.InstRunning, DesiredStateJSON: spec("/opt/gpuworks/models/removed")},
 	} {
 		inst := inst
-		inst.DeploymentID, inst.NodeID = dep.ID, f.n1.ID
+		inst.DeploymentID, inst.NodeID, inst.TenantID = dep.ID, f.n1.ID, DefaultTenantID
 		if err := st.DB().Create(&inst).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +109,7 @@ func TestInstanceModelFilesMigrationRecordsWhatEachInstanceMounts(t *testing.T) 
 		t.Fatalf("marker = %+v err=%v", marker, err)
 	}
 	// Run again (no marker, as after a restore): nothing is recorded twice.
-	if err := db.Transaction(migrateInstanceModelFiles); err != nil {
+	if err := uncheckedDB(db).Transaction(migrateInstanceModelFiles); err != nil {
 		t.Fatal(err)
 	}
 	var total int64

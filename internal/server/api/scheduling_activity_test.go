@@ -67,13 +67,13 @@ func TestSchedulingActivityWire(t *testing.T) {
 	other := r.node.UUID
 	// A preemption (rank) and an idle yield by the shared deployment off
 	// card 0, a wake that brought it back, and an unschedulable deployment.
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": r.plain.ID, "instances": []string{"inst-shared"}})
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": r.plain.ID, "instances": []string{"inst-shared"}})
-	r.st.AddDeploymentEventCode(r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "request", "instances": []string{"inst-shared"}})
-	r.st.AddDeploymentEventCode(r.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"node": other})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "rank", "for_deployment": r.plain.ID, "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_SLEEP", map[string]any{"trigger": "preempt", "reason": "idle", "for_deployment": r.plain.ID, "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.shared.TenantID, r.shared.ID, store.EventKindAutomation, "AUTO_WAKE", map[string]any{"trigger": "request", "instances": []string{"inst-shared"}})
+	r.st.AddDeploymentEventCode(r.plain.TenantID, r.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"node": other})
 	// A replica placed and one moved off a drained node: placement.
-	r.st.AddDeploymentEventCode(r.plain.ID, store.EventKindAutomation, "UNIT_PLACED", map[string]any{"node": other, "replica": 1})
-	r.st.AddDeploymentEventCode(r.plain.ID, store.EventKindAutomation, "NODE_DRAIN_MOVED", map[string]any{"node": other, "instance": "inst-plain"})
+	r.st.AddDeploymentEventCode(r.plain.TenantID, r.plain.ID, store.EventKindAutomation, "UNIT_PLACED", map[string]any{"node": other, "replica": 1})
+	r.st.AddDeploymentEventCode(r.plain.TenantID, r.plain.ID, store.EventKindAutomation, "NODE_DRAIN_MOVED", map[string]any{"node": other, "instance": "inst-plain"})
 	rec := r.do(r.session, http.MethodGet, "/api/v1/scheduling/activity?window=1h", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("activity = %d %s", rec.Code, rec.Body)

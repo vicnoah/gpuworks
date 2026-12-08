@@ -11,7 +11,9 @@ import (
 // tests. A handler can have excellent unit coverage while accidentally being
 // omitted from Router or mounted under the wrong method/path.
 func TestRouterInventoryMatchesCompleteContract(t *testing.T) {
-	routes, err := RouteInventory(Router(Deps{}))
+	d := Deps{}
+	withEveryCoreMount(&d)
+	routes, err := RouteInventory(Router(d))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,434 +75,470 @@ func TestAPIKeyCreationRouteRequiresAuthenticationAndPost(t *testing.T) {
 }
 
 const fullRouteInventory = `
-DELETE /api/v1/ai/configs/{id}
-DELETE /api/v1/apikeys/{prefix}
-DELETE /api/v1/benchmarks/{id}
-DELETE /api/v1/deployments/{id}
-DELETE /api/v1/deployments/{id}/schedule/{sid}
-DELETE /api/v1/deployments/{id}/wake-waiting
-DELETE /api/v1/diagnostics/debug-session
-DELETE /api/v1/image-series/{id}
-DELETE /api/v1/images/{id}
-DELETE /api/v1/images/{id}/nodes/{uuid}
-DELETE /api/v1/inference-templates
-DELETE /api/v1/inference-templates/spec
-DELETE /api/v1/kube/clusters/{uuid}
-DELETE /api/v1/models/{id}
-DELETE /api/v1/models/{id}/nodes/{uuid}
-DELETE /api/v1/models/{id}/storages/{storage_id}
-DELETE /api/v1/networks/{id}
-DELETE /api/v1/networks/{id}/attachments/{attachmentID}
-DELETE /api/v1/nodes/{uuid}
-DELETE /api/v1/nodes/{uuid}/ssh
-DELETE /api/v1/platform-tokens/{id}
-DELETE /api/v1/plugins/overrides/{oid}
-DELETE /api/v1/plugins/{id}
-DELETE /api/v1/priority-classes/{name}
-DELETE /api/v1/providers/{id}
-DELETE /api/v1/providers/{id}/instances/{externalID}
-DELETE /api/v1/pull/credentials/{id}
-DELETE /api/v1/pull/proxies/{id}
-DELETE /api/v1/pull/registry-credentials/{id}
-DELETE /api/v1/pull/source-rules/{id}
-DELETE /api/v1/pull/sync-groups/{id}
-DELETE /api/v1/slurm/clusters/{uuid}
-DELETE /api/v1/storages/{id}
-DELETE /api/v1/storages/{id}/cache
-DELETE /api/v1/storages/{id}/files
-DELETE /api/v1/users/{id}/identities/{identityID}
+CONNECT /*
+CONNECT /api/v1/playground/v1/* [action=playground.use]
+CONNECT /v1/*
+DELETE /*
+DELETE /api/v1/ai/configs/{id} [action=ai.configure]
+DELETE /api/v1/apikeys/{prefix} [action=apikeys.manage]
+DELETE /api/v1/benchmarks/{id} [action=benchmarks.delete]
+DELETE /api/v1/deployments/{id} [action=deployments.delete]
+DELETE /api/v1/deployments/{id}/schedule/{sid} [action=deployments.update]
+DELETE /api/v1/deployments/{id}/wake-waiting [action=deployments.operate]
+DELETE /api/v1/diagnostics/debug-session [action=diagnostics.manage]
+DELETE /api/v1/image-series/{id} [action=images.manage]
+DELETE /api/v1/images/{id} [action=images.manage]
+DELETE /api/v1/images/{id}/nodes/{uuid} [action=images.manage]
+DELETE /api/v1/inference-templates [action=templates.manage]
+DELETE /api/v1/inference-templates/spec [action=templates.manage]
+DELETE /api/v1/kube/clusters/{uuid} [action=clusters.manage]
+DELETE /api/v1/models/{id} [action=models.delete]
+DELETE /api/v1/models/{id}/nodes/{uuid} [action=models.delete]
+DELETE /api/v1/models/{id}/storages/{storage_id} [action=models.delete]
+DELETE /api/v1/networks/{id} [action=networks.manage]
+DELETE /api/v1/networks/{id}/attachments/{attachmentID} [action=networks.manage]
+DELETE /api/v1/nodes/{uuid} [action=nodes.delete]
+DELETE /api/v1/nodes/{uuid}/ssh [action=nodes.access]
+DELETE /api/v1/platform-tokens/{id} [action=platform_tokens.manage]
+DELETE /api/v1/playground/v1/* [action=playground.use]
+DELETE /api/v1/plugins/overrides/{oid} [action=plugins.manage]
+DELETE /api/v1/plugins/{id} [action=plugins.manage]
+DELETE /api/v1/priority-classes/{name} [action=priority_classes.manage]
+DELETE /api/v1/providers/{id} [action=providers.manage]
+DELETE /api/v1/providers/{id}/instances/{externalID} [action=providers.instances]
+DELETE /api/v1/pull/credentials/{id} [action=pull_credentials.manage]
+DELETE /api/v1/pull/proxies/{id} [action=pull.manage]
+DELETE /api/v1/pull/registry-credentials/{id} [action=pull_credentials.manage]
+DELETE /api/v1/pull/source-rules/{id} [action=pull.manage]
+DELETE /api/v1/pull/sync-groups/{id} [action=pull.manage]
+DELETE /api/v1/slurm/clusters/{uuid} [action=clusters.manage]
+DELETE /api/v1/storages/{id} [action=storages.manage]
+DELETE /api/v1/storages/{id}/cache [action=storages.manage]
+DELETE /api/v1/storages/{id}/files [action=storages.files]
+DELETE /api/v1/users/{id}/identities/{identityID} [action=users.manage]
+DELETE /v1/*
+GET /*
 GET /api/v1/accelerator-vendors
-GET /api/v1/agent-upgrades
-GET /api/v1/agent-upgrades/summary
-GET /api/v1/agent-upgrades/{id}
-GET /api/v1/agent-upgrades/{id}/items
+GET /api/v1/agent-upgrades [action=agent_upgrades.read]
+GET /api/v1/agent-upgrades/summary [action=agent_upgrades.read]
+GET /api/v1/agent-upgrades/{id} [action=agent_upgrades.read]
+GET /api/v1/agent-upgrades/{id}/items [action=agent_upgrades.read]
 GET /api/v1/agent/connect
-GET /api/v1/agent/rejects
-GET /api/v1/agent/upgrade-errors
-GET /api/v1/ai/available
-GET /api/v1/ai/configs
-GET /api/v1/ai/instances/{uuid}/findings
-GET /api/v1/ai/models/{id}/fit
-GET /api/v1/ai/presets
-GET /api/v1/analytics/gpu-time
-GET /api/v1/analytics/gpus
-GET /api/v1/analytics/key-usage
-GET /api/v1/analytics/quality
-GET /api/v1/analytics/usage
-GET /api/v1/apikeys
+GET /api/v1/agent/rejects [action=nodes.read]
+GET /api/v1/agent/upgrade-errors [action=agent_upgrades.read]
+GET /api/v1/ai/available [action=ai.ask]
+GET /api/v1/ai/configs [action=ai.configure]
+GET /api/v1/ai/instances/{uuid}/findings [action=ai.ask]
+GET /api/v1/ai/models/{id}/fit [action=ai.ask]
+GET /api/v1/ai/presets [action=ai.configure]
+GET /api/v1/analytics/gpu-time [action=usage.read]
+GET /api/v1/analytics/gpus [action=fleet.read]
+GET /api/v1/analytics/key-usage [action=usage.read_keys]
+GET /api/v1/analytics/quality [action=usage.read]
+GET /api/v1/analytics/usage [action=usage.read]
+GET /api/v1/apikeys [action=apikeys.read]
 GET /api/v1/auth/complete
 GET /api/v1/auth/me
 GET /api/v1/auth/sign-in-options
 GET /api/v1/auth/sign-in/start
-GET /api/v1/batches
-GET /api/v1/batches/dictionary
-GET /api/v1/batches/{id}
-GET /api/v1/batches/{id}/files/{kind}
-GET /api/v1/benchmarks
-GET /api/v1/benchmarks/meta
-GET /api/v1/benchmarks/{id}
-GET /api/v1/benchmarks/{id}/curve
-GET /api/v1/benchmarks/{id}/points/{seq}/detail
-GET /api/v1/benchmarks/{id}/points/{seq}/timeline
-GET /api/v1/benchmarks/{id}/report
+GET /api/v1/batches [action=batches.read]
+GET /api/v1/batches/dictionary [action=batches.read]
+GET /api/v1/batches/{id} [action=batches.read]
+GET /api/v1/batches/{id}/files/{kind} [action=batches.read]
+GET /api/v1/benchmarks [action=benchmarks.read]
+GET /api/v1/benchmarks/meta [action=benchmarks.read]
+GET /api/v1/benchmarks/{id} [action=benchmarks.read]
+GET /api/v1/benchmarks/{id}/curve [action=benchmarks.read]
+GET /api/v1/benchmarks/{id}/points/{seq}/detail [action=benchmarks.read]
+GET /api/v1/benchmarks/{id}/points/{seq}/timeline [action=benchmarks.read]
+GET /api/v1/benchmarks/{id}/report [action=benchmarks.read]
 GET /api/v1/branding
 GET /api/v1/console/manifest
-GET /api/v1/dashboard/attention
-GET /api/v1/dashboard/summary
-GET /api/v1/data-retention
-GET /api/v1/data-retention/status
-GET /api/v1/deployments
-GET /api/v1/deployments/{id}
-GET /api/v1/deployments/{id}/candidates
-GET /api/v1/deployments/{id}/draft
-GET /api/v1/deployments/{id}/events
-GET /api/v1/deployments/{id}/schedule
-GET /api/v1/dgpus
-GET /api/v1/diagnostics/bundles
-GET /api/v1/diagnostics/bundles/{id}
-GET /api/v1/diagnostics/bundles/{id}/download
-GET /api/v1/diagnostics/debug-session
+GET /api/v1/dashboard/attention [action=fleet.read]
+GET /api/v1/dashboard/summary [action=fleet.read]
+GET /api/v1/data-retention [action=settings.read]
+GET /api/v1/data-retention/status [action=settings.read]
+GET /api/v1/deployments [action=deployments.read]
+GET /api/v1/deployments/{id} [action=deployments.read]
+GET /api/v1/deployments/{id}/candidates [action=deployments.read]
+GET /api/v1/deployments/{id}/draft [action=deployments.read]
+GET /api/v1/deployments/{id}/events [action=deployments.read]
+GET /api/v1/deployments/{id}/schedule [action=deployments.read]
+GET /api/v1/dgpus [action=fleet.read]
+GET /api/v1/diagnostics/bundles [action=diagnostics.manage]
+GET /api/v1/diagnostics/bundles/{id} [action=diagnostics.manage]
+GET /api/v1/diagnostics/bundles/{id}/download [action=diagnostics.manage]
+GET /api/v1/diagnostics/debug-session [action=diagnostics.manage]
 GET /api/v1/engines
 GET /api/v1/events
-GET /api/v1/experience
-GET /api/v1/gpus
+GET /api/v1/experience [action=server.configure]
+GET /api/v1/gpus [action=fleet.read]
 GET /api/v1/healthz
-GET /api/v1/images
-GET /api/v1/images/community/browse
-GET /api/v1/images/community/repos
-GET /api/v1/images/engines
-GET /api/v1/images/nodes/{uuid}/runtime-images
-GET /api/v1/images/versions
-GET /api/v1/images/{id}
-GET /api/v1/inference-templates
-GET /api/v1/inference-templates/chips
-GET /api/v1/inference-templates/export/{digest}
-GET /api/v1/inference-templates/index
-GET /api/v1/inference-templates/model/*
-GET /api/v1/inference-templates/my-chips
-GET /api/v1/inference-templates/organizations
-GET /api/v1/inference-templates/schema
-GET /api/v1/inference-templates/summary
-GET /api/v1/inference-templates/weight-models
-GET /api/v1/inference-templates/weight-source-probe
-GET /api/v1/inference-templates/yaml
-GET /api/v1/instances
-GET /api/v1/instances/{uuid}
-GET /api/v1/instances/{uuid}/events
-GET /api/v1/instances/{uuid}/launch-facts
-GET /api/v1/instances/{uuid}/logs
-GET /api/v1/kube/clusters
-GET /api/v1/kube/clusters/{uuid}/manifest
-GET /api/v1/kube/clusters/{uuid}/rollout
-GET /api/v1/kube/defaults
-GET /api/v1/logs/context
-GET /api/v1/logs/histogram
-GET /api/v1/logs/search
-GET /api/v1/mcp/status
-GET /api/v1/metrics/plugins
-GET /api/v1/metrics/query
-GET /api/v1/models
-GET /api/v1/models/catalog
-GET /api/v1/models/presence
-GET /api/v1/models/{id}
-GET /api/v1/models/{id}/logo
-GET /api/v1/monitor/deployments/{id}
-GET /api/v1/monitor/deployments/{id}/latency
-GET /api/v1/monitor/deployments/{id}/requests
-GET /api/v1/monitor/deployments/{id}/signals
-GET /api/v1/monitor/distributions
-GET /api/v1/monitor/metrics
-GET /api/v1/monitor/overview
-GET /api/v1/monitor/requests/lookup
-GET /api/v1/monitor/series
-GET /api/v1/networks
-GET /api/v1/networks/{id}
-GET /api/v1/networks/{id}/search
-GET /api/v1/nodes
-GET /api/v1/nodes/facets
-GET /api/v1/nodes/{uuid}
-GET /api/v1/nodes/{uuid}/fs
-GET /api/v1/nodes/{uuid}/health-checks
-GET /api/v1/nodes/{uuid}/health-checks/detail
-GET /api/v1/nodes/{uuid}/health-records
-GET /api/v1/nodes/{uuid}/network
-GET /api/v1/nodes/{uuid}/networks
-GET /api/v1/nodes/{uuid}/pull-proxy
-GET /api/v1/nodes/{uuid}/replicas
-GET /api/v1/nodes/{uuid}/ssh
-GET /api/v1/nodes/{uuid}/terminal
-GET /api/v1/nodes/{uuid}/terminal/settings
+GET /api/v1/images [action=images.read]
+GET /api/v1/images/community/browse [action=images.read]
+GET /api/v1/images/community/repos [action=images.read]
+GET /api/v1/images/engines [action=images.read]
+GET /api/v1/images/nodes/{uuid}/runtime-images [action=images.manage]
+GET /api/v1/images/versions [action=images.read]
+GET /api/v1/images/{id} [action=images.read]
+GET /api/v1/inference-templates [action=templates.read]
+GET /api/v1/inference-templates/chips [action=templates.read]
+GET /api/v1/inference-templates/export/{digest} [action=templates.manage]
+GET /api/v1/inference-templates/index [action=templates.read]
+GET /api/v1/inference-templates/model/* [action=templates.read]
+GET /api/v1/inference-templates/my-chips [action=templates.read]
+GET /api/v1/inference-templates/organizations [action=templates.read]
+GET /api/v1/inference-templates/schema [action=templates.read]
+GET /api/v1/inference-templates/summary [action=templates.read]
+GET /api/v1/inference-templates/weight-models [action=templates.read]
+GET /api/v1/inference-templates/weight-source-probe [action=templates.read]
+GET /api/v1/inference-templates/yaml [action=templates.read]
+GET /api/v1/instances [action=instances.read]
+GET /api/v1/instances/{uuid} [action=instances.read]
+GET /api/v1/instances/{uuid}/events [action=instances.read]
+GET /api/v1/instances/{uuid}/launch-facts [action=instances.read]
+GET /api/v1/instances/{uuid}/logs [action=logs.read]
+GET /api/v1/kube/clusters [action=clusters.read]
+GET /api/v1/kube/clusters/{uuid}/manifest [action=clusters.manage]
+GET /api/v1/kube/clusters/{uuid}/rollout [action=clusters.manage]
+GET /api/v1/kube/defaults [action=clusters.read]
+GET /api/v1/logs/context [action=logs.read]
+GET /api/v1/logs/histogram [action=logs.read]
+GET /api/v1/logs/search [action=logs.read]
+GET /api/v1/mcp/status [action=mcp.call]
+GET /api/v1/metrics/plugins [action=plugins.read]
+GET /api/v1/metrics/query [action=fleet.read]
+GET /api/v1/models [action=models.read]
+GET /api/v1/models/catalog [action=models.read]
+GET /api/v1/models/presence [action=models.read]
+GET /api/v1/models/{id} [action=models.read]
+GET /api/v1/models/{id}/logo [action=models.read]
+GET /api/v1/monitor/deployments/{id} [action=monitor.read]
+GET /api/v1/monitor/deployments/{id}/latency [action=monitor.read]
+GET /api/v1/monitor/deployments/{id}/requests [action=monitor.read]
+GET /api/v1/monitor/deployments/{id}/signals [action=monitor.read]
+GET /api/v1/monitor/distributions [action=monitor.read]
+GET /api/v1/monitor/metrics [action=monitor.read]
+GET /api/v1/monitor/overview [action=fleet.read]
+GET /api/v1/monitor/requests/lookup [action=monitor.read]
+GET /api/v1/monitor/series [action=monitor.read]
+GET /api/v1/networks [action=networks.read]
+GET /api/v1/networks/{id} [action=networks.read]
+GET /api/v1/networks/{id}/search [action=networks.read]
+GET /api/v1/nodes [action=nodes.read]
+GET /api/v1/nodes/facets [action=nodes.read]
+GET /api/v1/nodes/{uuid} [action=nodes.read]
+GET /api/v1/nodes/{uuid}/fs [action=nodes.read]
+GET /api/v1/nodes/{uuid}/health-checks [action=nodes.read]
+GET /api/v1/nodes/{uuid}/health-checks/detail [action=nodes.read]
+GET /api/v1/nodes/{uuid}/health-records [action=nodes.read]
+GET /api/v1/nodes/{uuid}/network [action=nodes.read]
+GET /api/v1/nodes/{uuid}/networks [action=networks.read]
+GET /api/v1/nodes/{uuid}/pull-proxy [action=pull.read]
+GET /api/v1/nodes/{uuid}/replicas [action=nodes.read]
+GET /api/v1/nodes/{uuid}/ssh [action=nodes.read]
+GET /api/v1/nodes/{uuid}/terminal [action=nodes.terminal]
+GET /api/v1/nodes/{uuid}/terminal/settings [action=nodes.terminal]
 GET /api/v1/notices
-GET /api/v1/peer-transfers
-GET /api/v1/platform-tokens
-GET /api/v1/playground/models
-GET /api/v1/playground/openapi.json
-GET /api/v1/plugins
-GET /api/v1/plugins/catalog
-GET /api/v1/plugins/overrides
-GET /api/v1/plugins/{id}/impact
-GET /api/v1/plugins/{id}/logs
-GET /api/v1/plugins/{id}/state
-GET /api/v1/priority-classes
-GET /api/v1/providers
-GET /api/v1/providers/kinds
-GET /api/v1/providers/{id}
-GET /api/v1/providers/{id}/clusters
-GET /api/v1/providers/{id}/hpc-clusters
-GET /api/v1/providers/{id}/instances
-GET /api/v1/pull/credentials
-GET /api/v1/pull/metadata-sources
-GET /api/v1/pull/proxies
-GET /api/v1/pull/registry-credentials
-GET /api/v1/pull/source-rules
-GET /api/v1/pull/sync-groups
+GET /api/v1/peer-transfers [action=fleet.read]
+GET /api/v1/platform-tokens [action=platform_tokens.manage]
+GET /api/v1/playground/models [action=playground.use]
+GET /api/v1/playground/openapi.json [action=playground.use]
+GET /api/v1/playground/v1/* [action=playground.use]
+GET /api/v1/plugins [action=plugins.read]
+GET /api/v1/plugins/catalog [action=plugins.read]
+GET /api/v1/plugins/overrides [action=plugins.read]
+GET /api/v1/plugins/{id}/impact [action=plugins.read]
+GET /api/v1/plugins/{id}/logs [action=plugins.read]
+GET /api/v1/plugins/{id}/state [action=plugins.read]
+GET /api/v1/priority-classes [action=priority_classes.read]
+GET /api/v1/providers [action=providers.read]
+GET /api/v1/providers/kinds [action=providers.read]
+GET /api/v1/providers/{id} [action=providers.read]
+GET /api/v1/providers/{id}/clusters [action=providers.read]
+GET /api/v1/providers/{id}/hpc-clusters [action=providers.read]
+GET /api/v1/providers/{id}/instances [action=providers.read]
+GET /api/v1/pull/credentials [action=pull_credentials.manage]
+GET /api/v1/pull/metadata-sources [action=pull.read]
+GET /api/v1/pull/proxies [action=pull.read]
+GET /api/v1/pull/registry-credentials [action=pull_credentials.manage]
+GET /api/v1/pull/source-rules [action=pull.read]
+GET /api/v1/pull/sync-groups [action=pull.read]
 GET /api/v1/readyz
-GET /api/v1/routing-policies
-GET /api/v1/scheduling/activity
-GET /api/v1/scheduling/board
-GET /api/v1/scheduling/history
-GET /api/v1/scheduling/overview
-GET /api/v1/scheduling/timeline
-GET /api/v1/scheduling/yield-policies
-GET /api/v1/security/settings
-GET /api/v1/server/listen
-GET /api/v1/server/outbound-policy
-GET /api/v1/settings
-GET /api/v1/slurm/clusters
-GET /api/v1/slurm/clusters/{uuid}/script
-GET /api/v1/slurm/clusters/{uuid}/setup
-GET /api/v1/slurm/defaults
-GET /api/v1/ssh-key
-GET /api/v1/storages
-GET /api/v1/storages/settings
-GET /api/v1/storages/usage
-GET /api/v1/storages/{id}
-GET /api/v1/storages/{id}/control-planes
-GET /api/v1/storages/{id}/files
-GET /api/v1/storages/{id}/files/download
-GET /api/v1/storages/{id}/model-files
-GET /api/v1/telemetry/export
-GET /api/v1/terminal/sessions
-GET /api/v1/updates
-GET /api/v1/updates/server/result
-GET /api/v1/updates/server/versions
-GET /api/v1/usage-report
-GET /api/v1/usage-report/preview
-GET /api/v1/users
-GET /api/v1/users/{id}/identities
+GET /api/v1/routing-policies [action=deployments.read]
+GET /api/v1/scheduling/activity [action=fleet.read]
+GET /api/v1/scheduling/board [action=fleet.read]
+GET /api/v1/scheduling/history [action=fleet.read]
+GET /api/v1/scheduling/overview [action=fleet.read]
+GET /api/v1/scheduling/timeline [action=fleet.read]
+GET /api/v1/scheduling/yield-policies [action=deployments.read]
+GET /api/v1/security/settings [action=settings.read]
+GET /api/v1/server/listen [action=server.configure]
+GET /api/v1/server/outbound-policy [action=server.configure]
+GET /api/v1/settings [action=settings.read]
+GET /api/v1/slurm/clusters [action=clusters.read]
+GET /api/v1/slurm/clusters/{uuid}/script [action=clusters.manage]
+GET /api/v1/slurm/clusters/{uuid}/setup [action=clusters.manage]
+GET /api/v1/slurm/defaults [action=clusters.read]
+GET /api/v1/ssh-key [action=nodes.read]
+GET /api/v1/storages [action=storages.read]
+GET /api/v1/storages/settings [action=storages.read]
+GET /api/v1/storages/usage [action=storages.read]
+GET /api/v1/storages/{id} [action=storages.read]
+GET /api/v1/storages/{id}/control-planes [action=storages.read]
+GET /api/v1/storages/{id}/files [action=storages.files]
+GET /api/v1/storages/{id}/files/download [action=storages.files]
+GET /api/v1/storages/{id}/model-files [action=storages.read]
+GET /api/v1/telemetry/export [action=settings.read]
+GET /api/v1/terminal/sessions [action=nodes.terminal]
+GET /api/v1/updates [action=server.upgrade]
+GET /api/v1/updates/server/result [action=server.upgrade]
+GET /api/v1/updates/server/versions [action=server.upgrade]
+GET /api/v1/usage-report [action=server.configure]
+GET /api/v1/usage-report/preview [action=server.configure]
+GET /api/v1/users [action=users.read]
+GET /api/v1/users/{id}/identities [action=users.read]
 GET /healthz
+GET /install.sh
 GET /kube/check.sh
 GET /kube/manifest.yaml
 GET /slurm/check.sh
 GET /slurm/setup.sh
 GET /slurm/token-status
-PATCH /api/v1/ai/configs/{id}
-PATCH /api/v1/branding
-PATCH /api/v1/images/versions/{id}
-PATCH /api/v1/images/{id}
-PATCH /api/v1/models/{id}
-PATCH /api/v1/models/{id}/inference-config
-PATCH /api/v1/nodes/management-roles
-PATCH /api/v1/nodes/{uuid}/accelerator
-PATCH /api/v1/nodes/{uuid}/name
-PATCH /api/v1/nodes/{uuid}/runtime
-PATCH /api/v1/security/settings
-PATCH /api/v1/storages/settings
-PATCH /api/v1/storages/{id}
-PATCH /api/v1/storages/{id}/node-overrides
-POST /api/v1/agent-upgrades
-POST /api/v1/agent-upgrades/preview
-POST /api/v1/agent-upgrades/{id}/continue-preview
-POST /api/v1/agent-upgrades/{id}/items/{uuid}/release
-POST /api/v1/agent-upgrades/{id}/stop
-POST /api/v1/ai/ask
-POST /api/v1/ai/configs
-POST /api/v1/ai/configs/test
-POST /api/v1/apikeys
+GET /v1/*
+HEAD /*
+HEAD /api/v1/playground/v1/* [action=playground.use]
+HEAD /v1/*
+OPTIONS /*
+OPTIONS /api/v1/playground/v1/* [action=playground.use]
+OPTIONS /v1/*
+PATCH /*
+PATCH /api/v1/ai/configs/{id} [action=ai.configure]
+PATCH /api/v1/branding [action=settings.manage]
+PATCH /api/v1/images/versions/{id} [action=images.manage]
+PATCH /api/v1/images/{id} [action=images.manage]
+PATCH /api/v1/models/{id} [action=models.update]
+PATCH /api/v1/models/{id}/inference-config [action=models.update]
+PATCH /api/v1/nodes/management-roles [action=networks.manage]
+PATCH /api/v1/nodes/{uuid}/accelerator [action=nodes.update]
+PATCH /api/v1/nodes/{uuid}/name [action=nodes.update]
+PATCH /api/v1/nodes/{uuid}/runtime [action=nodes.update]
+PATCH /api/v1/playground/v1/* [action=playground.use]
+PATCH /api/v1/security/settings [action=settings.manage]
+PATCH /api/v1/storages/settings [action=storages.manage]
+PATCH /api/v1/storages/{id} [action=storages.manage]
+PATCH /api/v1/storages/{id}/node-overrides [action=storages.manage]
+PATCH /v1/*
+POST /*
+POST /api/v1/agent-upgrades [action=agent_upgrades.manage]
+POST /api/v1/agent-upgrades/preview [action=agent_upgrades.manage]
+POST /api/v1/agent-upgrades/{id}/continue-preview [action=agent_upgrades.manage]
+POST /api/v1/agent-upgrades/{id}/items/{uuid}/release [action=agent_upgrades.manage]
+POST /api/v1/agent-upgrades/{id}/stop [action=agent_upgrades.manage]
+POST /api/v1/ai/ask [action=ai.ask]
+POST /api/v1/ai/configs [action=ai.configure]
+POST /api/v1/ai/configs/test [action=ai.configure]
+POST /api/v1/apikeys [action=apikeys.manage]
 POST /api/v1/auth/activity
 POST /api/v1/auth/login
 POST /api/v1/auth/logout
 POST /api/v1/auth/password
-POST /api/v1/batches
-POST /api/v1/batches/{id}/cancel
-POST /api/v1/benchmarks
-POST /api/v1/benchmarks/datasets/import
-POST /api/v1/benchmarks/models
-POST /api/v1/benchmarks/probe
-POST /api/v1/benchmarks/tokenizers/import
-POST /api/v1/benchmarks/{id}/cancel
-POST /api/v1/deployments
-POST /api/v1/deployments/preflight
-POST /api/v1/deployments/{id}/catalog-template
-POST /api/v1/deployments/{id}/clone
-POST /api/v1/deployments/{id}/restart
-POST /api/v1/deployments/{id}/schedule
-POST /api/v1/deployments/{id}/sleep
-POST /api/v1/deployments/{id}/start
-POST /api/v1/deployments/{id}/stop
-POST /api/v1/deployments/{id}/units/retry
-POST /api/v1/deployments/{id}/units/suggest
-POST /api/v1/deployments/{id}/wake
-POST /api/v1/deployments/{id}/wake-on-request
-POST /api/v1/diagnostics/bundles
-POST /api/v1/diagnostics/debug-session
-POST /api/v1/evaluate
-POST /api/v1/experience/password
-POST /api/v1/experience/reset
-POST /api/v1/images/import
-POST /api/v1/images/nodes/{uuid}/preview-archive-path
-POST /api/v1/images/nodes/{uuid}/runtime-images/inspect
-POST /api/v1/images/preview-archive-url
-POST /api/v1/images/sync
-POST /api/v1/images/{id}/nodes/{uuid}/cancel
-POST /api/v1/images/{id}/nodes/{uuid}/inspect
-POST /api/v1/images/{id}/nodes/{uuid}/sync
-POST /api/v1/images/{id}/nodes/{uuid}/sync/probe
-POST /api/v1/images/{id}/nodes/{uuid}/sync/retry
-POST /api/v1/inference-templates/clone
-POST /api/v1/inference-templates/evaluate
-POST /api/v1/inference-templates/import
-POST /api/v1/inference-templates/official
-POST /api/v1/inference-templates/sync
-POST /api/v1/instances/{uuid}/restart
-POST /api/v1/instances/{uuid}/sleep
-POST /api/v1/instances/{uuid}/wake
-POST /api/v1/kube/clusters
-POST /api/v1/kube/clusters/{uuid}/apply
-POST /api/v1/kube/clusters/{uuid}/remove
-POST /api/v1/kube/clusters/{uuid}/revoke
+POST /api/v1/batches [action=batches.create]
+POST /api/v1/batches/{id}/cancel [action=batches.cancel]
+POST /api/v1/benchmarks [action=benchmarks.run]
+POST /api/v1/benchmarks/datasets/import [action=benchmarks.run]
+POST /api/v1/benchmarks/models [action=benchmarks.run]
+POST /api/v1/benchmarks/probe [action=benchmarks.run]
+POST /api/v1/benchmarks/tokenizers/import [action=benchmarks.run]
+POST /api/v1/benchmarks/{id}/cancel [action=benchmarks.run]
+POST /api/v1/deployments [action=deployments.create]
+POST /api/v1/deployments/preflight [action=deployments.create]
+POST /api/v1/deployments/{id}/catalog-template [action=deployments.read]
+POST /api/v1/deployments/{id}/clone [action=deployments.create]
+POST /api/v1/deployments/{id}/restart [action=deployments.operate]
+POST /api/v1/deployments/{id}/schedule [action=deployments.update]
+POST /api/v1/deployments/{id}/sleep [action=deployments.operate]
+POST /api/v1/deployments/{id}/start [action=deployments.operate]
+POST /api/v1/deployments/{id}/stop [action=deployments.operate]
+POST /api/v1/deployments/{id}/units/retry [action=deployments.operate]
+POST /api/v1/deployments/{id}/units/suggest [action=deployments.read]
+POST /api/v1/deployments/{id}/wake [action=deployments.operate]
+POST /api/v1/deployments/{id}/wake-on-request [action=deployments.operate]
+POST /api/v1/diagnostics/bundles [action=diagnostics.manage]
+POST /api/v1/diagnostics/debug-session [action=diagnostics.manage]
+POST /api/v1/evaluate [action=deployments.create]
+POST /api/v1/experience/password [action=server.configure]
+POST /api/v1/experience/reset [action=server.configure]
+POST /api/v1/images/import [action=images.manage]
+POST /api/v1/images/nodes/{uuid}/preview-archive-path [action=images.manage]
+POST /api/v1/images/nodes/{uuid}/runtime-images/inspect [action=images.manage]
+POST /api/v1/images/preview-archive-url [action=images.manage]
+POST /api/v1/images/sync [action=images.manage]
+POST /api/v1/images/{id}/nodes/{uuid}/cancel [action=images.distribute]
+POST /api/v1/images/{id}/nodes/{uuid}/inspect [action=images.manage]
+POST /api/v1/images/{id}/nodes/{uuid}/sync [action=images.distribute]
+POST /api/v1/images/{id}/nodes/{uuid}/sync/probe [action=images.distribute]
+POST /api/v1/images/{id}/nodes/{uuid}/sync/retry [action=images.distribute]
+POST /api/v1/inference-templates/clone [action=templates.manage]
+POST /api/v1/inference-templates/evaluate [action=templates.manage]
+POST /api/v1/inference-templates/import [action=templates.manage]
+POST /api/v1/inference-templates/official [action=templates.manage]
+POST /api/v1/inference-templates/sync [action=templates.manage]
+POST /api/v1/instances/{uuid}/restart [action=instances.operate]
+POST /api/v1/instances/{uuid}/sleep [action=instances.operate]
+POST /api/v1/instances/{uuid}/wake [action=instances.operate]
+POST /api/v1/kube/clusters [action=clusters.manage]
+POST /api/v1/kube/clusters/{uuid}/apply [action=clusters.manage]
+POST /api/v1/kube/clusters/{uuid}/remove [action=clusters.manage]
+POST /api/v1/kube/clusters/{uuid}/revoke [action=clusters.manage]
 POST /api/v1/kube/enroll
-POST /api/v1/kube/precheck
-POST /api/v1/mcp
-POST /api/v1/models
-POST /api/v1/models/local
-POST /api/v1/models/local/preview
-POST /api/v1/models/preview-url
-POST /api/v1/models/quick-register
-POST /api/v1/models/register-url
-POST /api/v1/models/{id}/copy
-POST /api/v1/models/{id}/download
-POST /api/v1/models/{id}/download/cancel
-POST /api/v1/models/{id}/metadata/refresh
-POST /api/v1/models/{id}/nodes/{uuid}/cache/retry
-POST /api/v1/models/{id}/nodes/{uuid}/sync
-POST /api/v1/models/{id}/nodes/{uuid}/sync/cancel
-POST /api/v1/models/{id}/nodes/{uuid}/sync/probe
-POST /api/v1/models/{id}/register-path
-POST /api/v1/networks
-POST /api/v1/networks/{id}/attachments
-POST /api/v1/networks/{id}/attachments/batch
-POST /api/v1/networks/{id}/hcas
-POST /api/v1/networks/{id}/tests
-POST /api/v1/networks/{id}/tests/estimate
-POST /api/v1/nodes
-POST /api/v1/nodes/install
-POST /api/v1/nodes/precheck
-POST /api/v1/nodes/{uuid}/connection-diagnostics
-POST /api/v1/nodes/{uuid}/doctor
-POST /api/v1/nodes/{uuid}/evict
-POST /api/v1/nodes/{uuid}/gpus/recheck
-POST /api/v1/nodes/{uuid}/recovery/probe
-POST /api/v1/nodes/{uuid}/runtime/restart
-POST /api/v1/nodes/{uuid}/token/regenerate
-POST /api/v1/nodes/{uuid}/upgrade
+POST /api/v1/kube/precheck [action=clusters.manage]
+POST /api/v1/mcp [action=mcp.call]
+POST /api/v1/models [action=models.create]
+POST /api/v1/models/batch-delete [action=models.delete]
+POST /api/v1/models/local [action=models.create]
+POST /api/v1/models/local/preview [action=models.create]
+POST /api/v1/models/preview-url [action=models.create]
+POST /api/v1/models/quick-register [action=models.create]
+POST /api/v1/models/register-url [action=models.create]
+POST /api/v1/models/{id}/copy [action=models.distribute]
+POST /api/v1/models/{id}/download [action=models.distribute]
+POST /api/v1/models/{id}/download/cancel [action=models.distribute]
+POST /api/v1/models/{id}/metadata/refresh [action=models.update]
+POST /api/v1/models/{id}/nodes/{uuid}/cache/retry [action=models.distribute]
+POST /api/v1/models/{id}/nodes/{uuid}/sync [action=models.distribute]
+POST /api/v1/models/{id}/nodes/{uuid}/sync/cancel [action=models.distribute]
+POST /api/v1/models/{id}/nodes/{uuid}/sync/probe [action=models.distribute]
+POST /api/v1/models/{id}/register-path [action=models.distribute]
+POST /api/v1/networks [action=networks.manage]
+POST /api/v1/networks/{id}/attachments [action=networks.manage]
+POST /api/v1/networks/{id}/attachments/batch [action=networks.manage]
+POST /api/v1/networks/{id}/hcas [action=networks.manage]
+POST /api/v1/networks/{id}/tests [action=networks.test]
+POST /api/v1/networks/{id}/tests/estimate [action=networks.test]
+POST /api/v1/nodes [action=nodes.enroll]
+POST /api/v1/nodes/install [action=nodes.enroll]
+POST /api/v1/nodes/precheck [action=nodes.enroll]
+POST /api/v1/nodes/{uuid}/connection-diagnostics [action=nodes.access]
+POST /api/v1/nodes/{uuid}/doctor [action=nodes.operate]
+POST /api/v1/nodes/{uuid}/evict [action=nodes.operate]
+POST /api/v1/nodes/{uuid}/gpus/recheck [action=nodes.operate]
+POST /api/v1/nodes/{uuid}/recovery/probe [action=nodes.access]
+POST /api/v1/nodes/{uuid}/runtime/restart [action=pull.manage]
+POST /api/v1/nodes/{uuid}/token/regenerate [action=nodes.access]
+POST /api/v1/nodes/{uuid}/upgrade [action=nodes.operate]
 POST /api/v1/notices/read
-POST /api/v1/platform-tokens
-POST /api/v1/plugins/install
-POST /api/v1/plugins/overrides
-POST /api/v1/plugins/{id}/disable
-POST /api/v1/plugins/{id}/enable
-POST /api/v1/plugins/{id}/restart
-POST /api/v1/plugins/{id}/rollback
-POST /api/v1/plugins/{id}/upgrade
-POST /api/v1/priority-classes
-POST /api/v1/providers
-POST /api/v1/providers/test
-POST /api/v1/providers/{id}/install
-POST /api/v1/providers/{id}/instances
-POST /api/v1/providers/{id}/instances/{externalID}/power
-POST /api/v1/providers/{id}/instances/{externalID}/resize
-POST /api/v1/providers/{id}/sync
-POST /api/v1/providers/{id}/test
-POST /api/v1/pull/credentials
-POST /api/v1/pull/credentials/{id}/test
-POST /api/v1/pull/proxies
-POST /api/v1/pull/registry-credentials
-POST /api/v1/pull/registry-credentials/{id}/test
-POST /api/v1/pull/source-rules
-POST /api/v1/pull/source-rules/test
-POST /api/v1/pull/sync-groups
-POST /api/v1/server/outbound-policy/check
-POST /api/v1/server/restart
-POST /api/v1/slurm/clusters
-POST /api/v1/slurm/clusters/{uuid}/apply
-POST /api/v1/slurm/clusters/{uuid}/remove
-POST /api/v1/slurm/clusters/{uuid}/revoke
+POST /api/v1/platform-tokens [action=platform_tokens.manage]
+POST /api/v1/playground/v1/* [action=playground.use]
+POST /api/v1/plugins/install [action=plugins.manage]
+POST /api/v1/plugins/overrides [action=plugins.manage]
+POST /api/v1/plugins/{id}/disable [action=plugins.manage]
+POST /api/v1/plugins/{id}/enable [action=plugins.manage]
+POST /api/v1/plugins/{id}/restart [action=plugins.manage]
+POST /api/v1/plugins/{id}/rollback [action=plugins.manage]
+POST /api/v1/plugins/{id}/upgrade [action=plugins.manage]
+POST /api/v1/priority-classes [action=priority_classes.manage]
+POST /api/v1/providers [action=providers.manage]
+POST /api/v1/providers/test [action=providers.manage]
+POST /api/v1/providers/{id}/install [action=providers.instances]
+POST /api/v1/providers/{id}/instances [action=providers.instances]
+POST /api/v1/providers/{id}/instances/{externalID}/power [action=providers.instances]
+POST /api/v1/providers/{id}/instances/{externalID}/resize [action=providers.instances]
+POST /api/v1/providers/{id}/sync [action=providers.manage]
+POST /api/v1/providers/{id}/test [action=providers.manage]
+POST /api/v1/pull/credentials [action=pull_credentials.manage]
+POST /api/v1/pull/credentials/{id}/test [action=pull_credentials.manage]
+POST /api/v1/pull/proxies [action=pull.manage]
+POST /api/v1/pull/registry-credentials [action=pull_credentials.manage]
+POST /api/v1/pull/registry-credentials/{id}/test [action=pull_credentials.manage]
+POST /api/v1/pull/source-rules [action=pull.manage]
+POST /api/v1/pull/source-rules/test [action=pull.manage]
+POST /api/v1/pull/sync-groups [action=pull.manage]
+POST /api/v1/server/outbound-policy/check [action=server.configure]
+POST /api/v1/server/restart [action=server.configure]
+POST /api/v1/slurm/clusters [action=clusters.manage]
+POST /api/v1/slurm/clusters/{uuid}/apply [action=clusters.manage]
+POST /api/v1/slurm/clusters/{uuid}/remove [action=clusters.manage]
+POST /api/v1/slurm/clusters/{uuid}/revoke [action=clusters.manage]
 POST /api/v1/slurm/enroll
 POST /api/v1/slurm/gpu-nodes
-POST /api/v1/ssh-key/rotate
-POST /api/v1/storages
-POST /api/v1/storages/probe
-POST /api/v1/storages/{id}/cache/reconcile
-POST /api/v1/storages/{id}/files/mkdir
-POST /api/v1/storages/{id}/files/rename
-POST /api/v1/storages/{id}/import
-POST /api/v1/storages/{id}/scan
-POST /api/v1/telemetry/export/test
+POST /api/v1/ssh-key/rotate [action=nodes.access]
+POST /api/v1/storages [action=storages.manage]
+POST /api/v1/storages/probe [action=storages.manage]
+POST /api/v1/storages/{id}/cache/reconcile [action=storages.manage]
+POST /api/v1/storages/{id}/files/mkdir [action=storages.files]
+POST /api/v1/storages/{id}/files/rename [action=storages.files]
+POST /api/v1/storages/{id}/import [action=storages.manage]
+POST /api/v1/storages/{id}/remount [action=storages.manage]
+POST /api/v1/storages/{id}/scan [action=storages.manage]
+POST /api/v1/telemetry/export/test [action=settings.manage]
 POST /api/v1/updates/prefetch
-POST /api/v1/updates/server
-POST /api/v1/updates/server/upload
-POST /api/v1/users/{id}/disable
-POST /api/v1/users/{id}/enable
-POST /api/v1/users/{id}/identities
-PUT /api/v1/apikeys/{prefix}/priority
-PUT /api/v1/apikeys/{prefix}/scope
-PUT /api/v1/data-retention
-PUT /api/v1/deployments/{id}
-PUT /api/v1/deployments/{id}/dgpu
-PUT /api/v1/deployments/{id}/health-check
-PUT /api/v1/deployments/{id}/node-replacement
-PUT /api/v1/deployments/{id}/pd
-PUT /api/v1/deployments/{id}/placement-mode
-PUT /api/v1/deployments/{id}/replicas
-PUT /api/v1/deployments/{id}/requirements
-PUT /api/v1/deployments/{id}/routing
-PUT /api/v1/deployments/{id}/schedule/{sid}
-PUT /api/v1/deployments/{id}/tokenize
-PUT /api/v1/deployments/{id}/yield-policy
-PUT /api/v1/experience/enabled
-PUT /api/v1/kube/clusters/{uuid}
-PUT /api/v1/kube/clusters/{uuid}/pools
-PUT /api/v1/mcp/settings
-PUT /api/v1/networks/{id}
-PUT /api/v1/networks/{id}/attachments/{attachmentID}
-PUT /api/v1/networks/{id}/attachments/{attachmentID}/label
-PUT /api/v1/nodes/{uuid}/gpus/scheduling
-PUT /api/v1/nodes/{uuid}/labels
-PUT /api/v1/nodes/{uuid}/management-roles
-PUT /api/v1/nodes/{uuid}/network
-PUT /api/v1/nodes/{uuid}/scheduling
-PUT /api/v1/nodes/{uuid}/server-dial-address
-PUT /api/v1/nodes/{uuid}/server-url
-PUT /api/v1/nodes/{uuid}/ssh
-PUT /api/v1/priority-classes/{name}
-PUT /api/v1/priority-classes/{name}/default
-PUT /api/v1/providers/{id}
-PUT /api/v1/pull/credentials/{id}
-PUT /api/v1/pull/proxies/order
-PUT /api/v1/pull/proxies/{id}
-PUT /api/v1/pull/registry-credentials/{id}
-PUT /api/v1/pull/source-rules/order
-PUT /api/v1/pull/source-rules/{id}
-PUT /api/v1/pull/sync-groups/{id}
-PUT /api/v1/server/listen
-PUT /api/v1/server/outbound-policy
-PUT /api/v1/settings/{key}
-PUT /api/v1/slurm/clusters/{uuid}
-PUT /api/v1/ssh-key
-PUT /api/v1/storages/{id}/files/upload
-PUT /api/v1/telemetry/export
-PUT /api/v1/updates/auto-check
-PUT /api/v1/updates/channel
-PUT /api/v1/usage-report/enabled
+POST /api/v1/updates/server [action=server.upgrade]
+POST /api/v1/updates/server/upload [action=server.upgrade]
+POST /api/v1/users/{id}/disable [action=users.manage]
+POST /api/v1/users/{id}/enable [action=users.manage]
+POST /api/v1/users/{id}/identities [action=users.manage]
+POST /api/v1/users/{id}/lock [action=users.manage]
+POST /api/v1/users/{id}/revoke-api-keys [action=users.manage]
+POST /api/v1/users/{id}/unlock [action=users.manage]
+POST /v1/*
+PUT /*
+PUT /api/v1/apikeys/{prefix}/priority [action=priority_classes.assign]
+PUT /api/v1/apikeys/{prefix}/scope [action=apikeys.manage]
+PUT /api/v1/data-retention [action=settings.manage]
+PUT /api/v1/deployments/{id} [action=deployments.update]
+PUT /api/v1/deployments/{id}/dgpu [action=deployments.update]
+PUT /api/v1/deployments/{id}/health-check [action=deployments.update]
+PUT /api/v1/deployments/{id}/node-replacement [action=deployments.update]
+PUT /api/v1/deployments/{id}/pd [action=deployments.update]
+PUT /api/v1/deployments/{id}/placement-mode [action=deployments.update]
+PUT /api/v1/deployments/{id}/replicas [action=deployments.operate]
+PUT /api/v1/deployments/{id}/requirements [action=deployments.update]
+PUT /api/v1/deployments/{id}/routing [action=deployments.update]
+PUT /api/v1/deployments/{id}/schedule/{sid} [action=deployments.update]
+PUT /api/v1/deployments/{id}/tokenize [action=deployments.update]
+PUT /api/v1/deployments/{id}/yield-policy [action=deployments.update]
+PUT /api/v1/experience/enabled [action=server.configure]
+PUT /api/v1/kube/clusters/{uuid} [action=clusters.manage]
+PUT /api/v1/kube/clusters/{uuid}/pools [action=clusters.manage]
+PUT /api/v1/mcp/settings [action=mcp.configure]
+PUT /api/v1/networks/{id} [action=networks.manage]
+PUT /api/v1/networks/{id}/attachments/{attachmentID} [action=networks.manage]
+PUT /api/v1/networks/{id}/attachments/{attachmentID}/label [action=networks.manage]
+PUT /api/v1/nodes/{uuid}/gpus/scheduling [action=nodes.operate]
+PUT /api/v1/nodes/{uuid}/labels [action=nodes.update]
+PUT /api/v1/nodes/{uuid}/management-roles [action=networks.manage]
+PUT /api/v1/nodes/{uuid}/network [action=networks.manage]
+PUT /api/v1/nodes/{uuid}/scheduling [action=nodes.operate]
+PUT /api/v1/nodes/{uuid}/server-dial-address [action=nodes.access]
+PUT /api/v1/nodes/{uuid}/server-url [action=nodes.access]
+PUT /api/v1/nodes/{uuid}/ssh [action=nodes.access]
+PUT /api/v1/playground/v1/* [action=playground.use]
+PUT /api/v1/priority-classes/{name} [action=priority_classes.manage]
+PUT /api/v1/priority-classes/{name}/default [action=priority_classes.manage]
+PUT /api/v1/providers/{id} [action=providers.manage]
+PUT /api/v1/pull/credentials/{id} [action=pull_credentials.manage]
+PUT /api/v1/pull/proxies/order [action=pull.manage]
+PUT /api/v1/pull/proxies/{id} [action=pull.manage]
+PUT /api/v1/pull/registry-credentials/{id} [action=pull_credentials.manage]
+PUT /api/v1/pull/source-rules/order [action=pull.manage]
+PUT /api/v1/pull/source-rules/{id} [action=pull.manage]
+PUT /api/v1/pull/sync-groups/{id} [action=pull.manage]
+PUT /api/v1/server/listen [action=server.configure]
+PUT /api/v1/server/outbound-policy [action=server.configure]
+PUT /api/v1/settings/{key} [action=settings.manage]
+PUT /api/v1/slurm/clusters/{uuid} [action=clusters.manage]
+PUT /api/v1/ssh-key [action=nodes.access]
+PUT /api/v1/storages/{id}/files/upload [action=storages.files]
+PUT /api/v1/telemetry/export [action=settings.manage]
+PUT /api/v1/updates/auto-check [action=server.upgrade]
+PUT /api/v1/updates/channel [action=server.upgrade]
+PUT /api/v1/usage-report/enabled [action=server.configure]
+PUT /v1/*
+QUERY /*
+QUERY /api/v1/playground/v1/* [action=playground.use]
+QUERY /v1/*
+TRACE /*
+TRACE /api/v1/playground/v1/* [action=playground.use]
+TRACE /v1/*
 `

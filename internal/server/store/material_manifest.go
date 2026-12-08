@@ -13,6 +13,8 @@ import (
 // MaterialManifestRecord identifies an immutable path-to-digest inventory.
 // The manifest bytes live in each member's content-addressed material store.
 // This pointer alone is never evidence that a consumer path is ready.
+//
+// Ownership: platform.
 type MaterialManifestRecord struct {
 	SourceMemberID int64  `gorm:"primaryKey"`
 	ClusterID      string `gorm:"size:64;not null"`

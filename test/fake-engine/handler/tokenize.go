@@ -35,22 +35,26 @@ type chatMessage struct {
 	Content json.RawMessage `json:"content"`
 }
 
-func registerTokenize(mux *http.ServeMux, opts Options) {
-	served := func(model string) bool {
-		if model == "" {
+// serves reports whether the engine answers under model, as vLLM's
+// _is_model_supported does: an empty name is the served model.
+func (opts Options) serves(model string) bool {
+	if model == "" {
+		return true
+	}
+	names := []string{opts.Model}
+	if opts.Models != nil {
+		names = opts.Models()
+	}
+	for _, name := range names {
+		if name == "" || name == model {
 			return true
 		}
-		names := []string{opts.Model}
-		if opts.Models != nil {
-			names = opts.Models()
-		}
-		for _, name := range names {
-			if name == "" || name == model {
-				return true
-			}
-		}
-		return false
 	}
+	return false
+}
+
+func registerTokenize(mux *http.ServeMux, opts Options) {
+	served := opts.serves
 	mux.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePOSTLikeFastAPI(w, r) {
 			return

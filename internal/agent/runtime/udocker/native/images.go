@@ -27,6 +27,12 @@ func (l Layout) LoadImageConfig(ref Ref) (ImageConfig, error) {
 	if err != nil {
 		return ImageConfig{}, fmt.Errorf("read image config: %w", err)
 	}
+	return DecodeImageConfig(data)
+}
+
+// DecodeImageConfig reads the run defaults of an image config blob, the JSON
+// `udocker inspect <image>` prints as well.
+func DecodeImageConfig(data []byte) (ImageConfig, error) {
 	var blob struct {
 		Config struct {
 			Entrypoint []string            `json:"Entrypoint"`

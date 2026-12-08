@@ -96,6 +96,7 @@ type Meta struct {
 	SLAConstraints   []NumberField              `json:"sla_constraints"`
 	Objectives       []Option                   `json:"objectives"`
 	Statuses         []Option                   `json:"statuses"`
+	ConflictKinds    []Option                   `json:"conflict_kinds"`
 	TokenizerSchemes map[string]string          `json:"tokenizer_schemes"`
 	DetailCapMB      DetailCapMeta              `json:"detail_cap_mb"`
 	AgenticPresets   []dataset.AgenticPreset    `json:"agentic_presets"`
@@ -129,11 +130,15 @@ type LoadDefaultsMeta struct {
 }
 
 func Dictionary() Meta {
-	return localizeMeta(dictionaryDefinition())
+	meta := dictionaryDefinition()
+	meta.DatasetProfiles, _ = dataset.BuiltinProfiles()
+	return localizeMeta(meta)
 }
 
+// dictionaryDefinition is the dictionary without the dataset profiles. The
+// package init validates the locales against it at every process start, so it
+// must not read the embedded datasets; Dictionary adds their profiles.
 func dictionaryDefinition() Meta {
-	profiles, _ := dataset.BuiltinProfiles()
 	return Meta{
 		Modes: []Option{
 			{Value: "saturation"},
@@ -154,7 +159,6 @@ func dictionaryDefinition() Meta {
 		RetiredDatasets: []Option{{Value: "agenttrace"}},
 		AgenticPresets:  dataset.AgenticPresets(),
 		AgenticDefaults: AgenticDefaultsMeta{Preset: dataset.AgenticDefaultPreset, Turns: dataset.AgenticDefaultTurns, SubsequentTurnInputTokens: dataset.AgenticSubsequentTurnInputTokens, OutputTokens: dataset.AgenticOutputTokens, Seed: dataset.AgenticDefaultSeed, Concurrency: []int{1, 2, 4, 8}, SessionsPerPoint: map[string]int{"1": 4, "2": 8, "4": 8, "8": 16}, SessionsPerConcurrency: 2, MinSessionsPerPoint: 4},
-		DatasetProfiles: profiles,
 		SLAConstraints: []NumberField{
 			{Key: "max_avg_ttft", Unit: "ms", Direction: "max", Min: 0, Max: 3600000, Step: 1},
 			{Key: "max_p99_ttft", Unit: "ms", Direction: "max", Min: 0, Max: 3600000, Step: 1},
@@ -169,8 +173,11 @@ func dictionaryDefinition() Meta {
 			{Key: "min_interactivity", Unit: "tok/s/user", Direction: "min", Min: 0, Max: 100000, Step: .1},
 			{Key: "min_session_completion", Direction: "min", Min: 0, Max: 1, Step: .01},
 		},
-		Objectives:       []Option{{Value: "rps"}, {Value: "output_tps"}, {Value: "total_tps"}},
-		Statuses:         []Option{{Value: "pending", Color: "gold"}, {Value: "running", Color: "blue"}, {Value: "done", Color: "green"}, {Value: "failed", Color: "red"}, {Value: "canceled", Color: "default"}},
+		Objectives: []Option{{Value: "rps"}, {Value: "output_tps"}, {Value: "total_tps"}},
+		Statuses:   []Option{{Value: "queued", Color: "purple"}, {Value: "pending", Color: "gold"}, {Value: "running", Color: "blue"}, {Value: "done", Color: "green"}, {Value: "failed", Color: "red"}, {Value: "canceled", Color: "default"}},
+		// The ways two runs contend, in the order a conflict names them; the
+		// server's queue rule decides with the same values (ADR 0124).
+		ConflictKinds:    []Option{{Value: "load_origin"}, {Value: "deployment"}, {Value: "target_node"}},
 		TokenizerSchemes: map[string]string{"huggingface": "hf", "modelscope": "ms", "upload": "file"},
 		DetailCapMB:      DetailCapMeta{Default: DefaultDetailCapMB, Min: MinDetailCapMB, Max: MaxDetailCapMB, Unit: "MB"},
 		LoadDefaults: LoadDefaultsMeta{

@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The database lives in a tree shared with the operator, so opening it makes
@@ -45,9 +46,9 @@ func TestDBFilePath(t *testing.T) {
 	for dsn, want := range map[string]string{
 		"/var/gpuworks/gpuworks.db":                   "/var/gpuworks/gpuworks.db",
 		"file:/var/gpuworks/gpuworks.db?cache=shared": "/var/gpuworks/gpuworks.db",
-		":memory:":                          "",
-		"":                                  "",
-		"file:mem?mode=memory&cache=shared": "",
+		":memory:":          "",
+		"":                  "",
+		memdb.DSN(t, "mem"): "",
 		"file:/tmp/private%20database.db?cache=shared": "/tmp/private database.db",
 		"file://localhost/tmp/private.db":              "/tmp/private.db",
 	} {
@@ -60,7 +61,7 @@ func TestDBFilePath(t *testing.T) {
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	// Unique in-memory DB per test via a distinct shared-cache name.
-	dsn := "file:" + t.Name() + "?mode=memory&cache=shared"
+	dsn := memdb.DSN(t, "")
 	s, err := Open(dsn, bus.New())
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -97,7 +98,7 @@ func TestRegisterAndAuth(t *testing.T) {
 // neither a row nor a figure leaves the store alone, and a real figure is what
 // the next estimate reads.
 func TestSetModelWeightBytesBackfillsOneRow(t *testing.T) {
-	st, err := Open("file:store_set_model_weight_bytes?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_set_model_weight_bytes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestSetNodeState(t *testing.T) {
 
 func TestMarkStaleOfflinePublishesNodeEvent(t *testing.T) {
 	b := bus.New()
-	s, err := Open("file:stale_offline_event?mode=memory&cache=shared", b)
+	s, err := Open(memdb.DSN(t, "stale_offline_event"), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,11 +711,13 @@ func TestDeleteNodeRejectsNodeWithInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateInstance(&Instance{UUID: "inst-busy", NodeID: n.ID, State: proto.InstRunning}); err != nil {
+	if _, err := s.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, s), UUID: "inst-busy", NodeID: n.ID, State: proto.InstRunning}); err != nil {
 		t.Fatal(err)
 	}
+	// Every instance belongs to a deployment (ADR 0099 decision 1), so the
+	// node is refused for the deployment its instance serves.
 	err = s.DeleteNode("uuid-busy")
-	if err == nil || !strings.Contains(err.Error(), "has 1 instance") {
+	if err == nil || !strings.Contains(err.Error(), "used by 1 deployment") {
 		t.Fatalf("DeleteNode err = %v", err)
 	}
 	if _, err := s.NodeByUUID("uuid-busy"); err != nil {

@@ -75,7 +75,8 @@
       "qwen3": "Qwen3",
       "seed_oss": "seed_oss",
       "step3": "Step3",
-      "step3p5": "step3p5"
+      "step3p5": "step3p5",
+      "qwen4": "Qwen4"
     }
   },
   "tool_call_parser": {
@@ -131,7 +132,8 @@
       "seed_oss": "seed_oss",
       "step3": "step3",
       "step3p5": "step3p5",
-      "xlam": "xlam"
+      "xlam": "xlam",
+      "qwen4": "Qwen4"
     }
   },
   "enable_auto_tool_choice": {
@@ -257,7 +259,7 @@
   "speculative_algorithm": {
     "label": "投机解码算法",
     "placeholder": "选择算法",
-    "help": "vLLM 的列表只是建议，可直接输入引擎支持的任意方法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 只能从列表中选择。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。",
+    "help": "列表只是建议，可直接输入引擎支持的任意算法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 下大小写不同的已知名字会换成 SGLang 的写法，vLLM 的 mtp、draft_model 会换成 NEXTN、STANDALONE。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。",
     "options": {
       "eagle": "EAGLE",
       "eagle3": "EAGLE 3",
@@ -271,7 +273,10 @@
       "NEXTN": "NextN（MTP）",
       "DSPARK": "DSpark",
       "NGRAM": "N-gram",
-      "STANDALONE": "独立草稿模型"
+      "STANDALONE": "独立草稿模型",
+      "DFLASH": "DFlash",
+      "UNO": "UNO",
+      "FROZEN_KV_MTP": "Frozen KV MTP"
     }
   },
   "speculative_draft_model": {

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -37,6 +39,12 @@ type laneTestServer struct {
 	telemetry []string
 	dataSess  *yamux.Session // the current data lane, for tests to drop
 	holdData  bool           // reject data hellos (stale_session) while set
+	// dataStatus, while non-zero, answers data-lane dials with that HTTP
+	// status before any upgrade, as a member refusing with 503 does.
+	dataStatus int
+	// refuseData, while set, answers data-lane dials before any upgrade
+	// when it returns true, as a member refusing with its own headers does.
+	refuseData func(http.ResponseWriter) bool
 	// stallTelemetry, while open, keeps telemetry streams from being read,
 	// as a server waiting for ingest room does.
 	stallTelemetry chan struct{}
@@ -46,10 +54,38 @@ type laneTestServer struct {
 	dataHellos     []proto.DataHello
 	agentHellos    []proto.Hello // the agent's ctrl hello on each ctrl dial
 	helloTimes     []time.Time   // wall-clock arrival of each data hello, index-aligned with dataHellos
+	// ctrlEpoch counts ctrl registrations; dataEpoch is the one the current
+	// data lane attached under, so a ctrl connection that ends ends only the
+	// lane that belongs to it, as the hub's session does.
+	ctrlEpoch, dataEpoch int
+	// bareAck plays an older server: the data ack has no body, so the lane
+	// has no id. Otherwise each ack names its lane lane-<laneSeq>, and
+	// dataLaneID is the current lane's.
+	bareAck    bool
+	laneSeq    int
+	dataLaneID string
+	// ctrlWrite sends one envelope on the current ctrl stream.
+	ctrlWrite func(t string, d any)
 }
 
 func (s *laneTestServer) handle(w http.ResponseWriter, r *http.Request) {
 	lane := r.URL.Query().Get("lane")
+	if lane == proto.LaneData {
+		s.mu.Lock()
+		status, refuse := s.dataStatus, s.refuseData
+		if status != 0 {
+			s.dataHellos = append(s.dataHellos, proto.DataHello{})
+			s.helloTimes = append(s.helloTimes, time.Now())
+		}
+		s.mu.Unlock()
+		if status != 0 {
+			http.Error(w, "refused", status)
+			return
+		}
+		if refuse != nil && refuse(w) {
+			return
+		}
+	}
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -93,7 +129,10 @@ func (s *laneTestServer) serveCtrl(nc net.Conn, lane string) {
 	_ = json.Unmarshal(hello.D, &agentHello)
 	s.mu.Lock()
 	s.agentHellos = append(s.agentHellos, agentHello)
+	s.ctrlEpoch++
+	epoch := s.ctrlEpoch
 	s.mu.Unlock()
+	defer s.endDataLaneOf(epoch, slices.Contains(agentHello.Caps, proto.CapDataLaneRetire))
 	write := func(t string, d any) {
 		b, _ := json.Marshal(d)
 		line, _ := json.Marshal(proto.Envelope{T: t, D: b})
@@ -105,6 +144,9 @@ func (s *laneTestServer) serveCtrl(nc net.Conn, lane string) {
 	}
 	write(proto.TRegistered, proto.Registered{NodeUUID: "node-1", NodeToken: "secret", Proto: 1, SessionID: sid})
 	write(proto.THello, proto.Hello{ProtoMin: 1, ProtoMax: 1, Caps: s.caps})
+	s.mu.Lock()
+	s.ctrlWrite = write
+	s.mu.Unlock()
 	// Record status/heartbeats until the agent hangs up.
 	for {
 		var env proto.Envelope
@@ -115,6 +157,35 @@ func (s *laneTestServer) serveCtrl(nc net.Conn, lane string) {
 		s.ctrlKinds = append(s.ctrlKinds, env.T)
 		s.mu.Unlock()
 	}
+}
+
+// endDataLaneOf ends the data lane of the ctrl connection registered as
+// epoch once that connection ends, as the hub does for a session that ends
+// (hub/lane_retire.go endLaneOfEndedSession): a lane whose agent declared
+// datalane.retire is retired (a notice on it, closed once its server end has
+// no stream), any other is closed.
+func (s *laneTestServer) endDataLaneOf(epoch int, retires bool) {
+	s.mu.Lock()
+	lane := s.dataSess
+	if s.dataEpoch != epoch {
+		lane = nil
+	}
+	s.mu.Unlock()
+	if lane == nil || lane.IsClosed() {
+		return
+	}
+	if !retires {
+		_ = lane.Close()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if notice, err := lane.OpenStream(ctx); err == nil {
+		hdr, _ := json.Marshal(proto.StreamHeader{Kind: proto.StreamLaneRetire})
+		_, _ = notice.Write(append(hdr, '\n'))
+		_ = notice.CloseWrite() // as the hub: counted until the agent closes it
+	}
+	go closeAtZeroStreams(lane)
 }
 
 func (s *laneTestServer) serveData(nc net.Conn) {
@@ -139,9 +210,24 @@ func (s *laneTestServer) serveData(nc net.Conn) {
 		d, _ := json.Marshal(proto.Reject{Reason: reject})
 		env, _ := json.Marshal(proto.Envelope{T: proto.TReject, D: d})
 		_, _ = nc.Write(append(env, '\n'))
+		// As the hub does (flushBeforeClose): wait for the agent to read
+		// the reject and hang up, so it sees the reject and not an EOF.
+		_ = nc.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, _ = io.Copy(io.Discard, nc)
 		return
 	}
-	ack, _ := json.Marshal(proto.Envelope{T: proto.TDataAck})
+	// As the hub does: the ack names the lane, unless the test plays an
+	// older server, whose ack has no body.
+	ackEnv := proto.Envelope{T: proto.TDataAck}
+	s.mu.Lock()
+	s.laneSeq++
+	laneID := ""
+	if !s.bareAck {
+		laneID = fmt.Sprintf("lane-%d", s.laneSeq)
+		ackEnv.D, _ = json.Marshal(proto.DataAck{LaneID: laneID})
+	}
+	s.mu.Unlock()
+	ack, _ := json.Marshal(ackEnv)
 	if _, err := nc.Write(append(ack, '\n')); err != nil {
 		return
 	}
@@ -158,6 +244,8 @@ func (s *laneTestServer) serveData(nc net.Conn) {
 	}
 	s.mu.Lock()
 	s.dataSess = ys
+	s.dataLaneID = laneID
+	s.dataEpoch = s.ctrlEpoch
 	s.mu.Unlock()
 	for {
 		stream, err := ys.AcceptStream()
@@ -280,7 +368,8 @@ func waitHellos(s *laneTestServer, n int, d time.Duration) []proto.DataHello {
 
 // TestDataLane_OpensWithSessionIDAndFlag asserts the agent dials the ctrl lane
 // with ?lane=ctrl, opens the data lane with the issued SessionID and token, and
-// closes the data lane when Run returns.
+// lets go of the data lane when Run returns: the lane retires (ADR 0096), and
+// with no stream on it closes at once.
 func TestDataLane_OpensWithSessionIDAndFlag(t *testing.T) {
 	s := &laneTestServer{sessionID: "sess-1"}
 	c, stop := runAgainst(t, s, true)
@@ -303,14 +392,19 @@ func TestDataLane_OpensWithSessionIDAndFlag(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	lane := waitServerLane(t, s, nil)
 	if err := stop(); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run: %v", err)
 	}
 	c.dataMu.Lock()
-	defer c.dataMu.Unlock()
-	if c.dataSess != nil {
-		t.Fatal("data lane outlived Run")
+	held := c.dataSess
+	c.dataMu.Unlock()
+	if held != nil {
+		t.Fatal("the connection still holds its data lane after Run")
 	}
+	// Nothing runs on it, so retiring it closes it; a lane carrying a tunnel
+	// outlives Run (TestDataLaneRetire_CtrlReconnectRetiresTheLane).
+	waitFor(t, "the idle data lane to close after Run", lane.IsClosed)
 }
 
 // TestDataLane_DisabledFlagStaysSingleLane asserts --data-lane=false dials with

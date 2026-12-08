@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An instance's health budget is decided once, when its generation is
@@ -28,7 +29,7 @@ func TestInstanceStartTimeoutAtScheduling(t *testing.T) {
 		{name: "harness override wins", policy: 2400, deployment: 3600, harness: 5, want: 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:controller_start_timeout_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "controller_start_timeout_"+t.Name()), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

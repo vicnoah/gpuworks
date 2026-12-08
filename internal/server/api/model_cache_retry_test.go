@@ -36,12 +36,11 @@ func TestCacheRetryRouteContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prep := newTestPreparation()
-	prep.retry = func(ctx context.Context, got store.FileRef) error {
+	transfers := &fakeTransfers{retry: func(_ context.Context, got store.FileRef) error {
 		asked = append(asked, got)
 		return verdict
-	}
-	router := Router(Deps{Store: st, AuthSigner: signer, Preparation: prep})
+	}}
+	router := Router(Deps{Store: st, AuthSigner: signer, ModelTransfers: transfers})
 	path := fmt.Sprintf("/api/v1/models/%d/nodes/%s/cache/retry", model.ID, node.UUID)
 	body := fmt.Sprintf(`{"storage_id":%d}`, storage.ID)
 	request := func(method, path, body, auth string) *httptest.ResponseRecorder {

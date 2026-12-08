@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -81,14 +82,18 @@ func (h *connectionEventHandler) WithGroup(name string) slog.Handler {
 	return &connectionEventHandler{next: h.next.WithGroup(name), gate: h.gate}
 }
 
+// connectionFailureReason is the controlled reason a connection ended for.
+func connectionFailureReason(c *conn.Conn) string {
+	if reason := proto.ConnectionValue(c.ConnectionReport(), "connection.reason"); reason != "" {
+		return reason
+	}
+	return "transport"
+}
+
 // Log only controlled facts: the original error may echo a token, URL or an
 // untrusted server rejection detail. Classification remains in conn.
 func logConnectionFailure(log *slog.Logger, c *conn.Conn, rejected bool) {
-	report := c.ConnectionReport()
-	reason := proto.ConnectionValue(report, "connection.reason")
-	if reason == "" {
-		reason = "transport"
-	}
+	reason := connectionFailureReason(c)
 	if rejected {
 		if next := rejectionNextStep(reason); next != "" {
 			log.Error("server rejected connection", "reason", reason, "next", next)
@@ -109,4 +114,56 @@ func rejectionNextStep(reason string) string {
 		return "the server does not know this agent's node token: if the node was removed or added again, uninstall this agent (gpuworks-agent uninstall) or reinstall it with the node's current install command; if another agent already serves this host, stop this one"
 	}
 	return ""
+}
+
+// logReconnect says when the agent connects again; when the server said when
+// (conn.RetryLaterError), also that it did, with its status and refusal code.
+func logReconnect(log *slog.Logger, d time.Duration, err error) {
+	var later *conn.RetryLaterError
+	if errors.As(err, &later) {
+		log.Info("reconnecting", "in", d.String(), "server_asked", true, "status", later.Status, "refusal", later.Refusal)
+		return
+	}
+	log.Info("reconnecting", "in", d.String())
+}
+
+// repeatedFailureLogEvery is how often a run of failed connects writes its
+// warning. While the control plane refuses, the agent now retries every few
+// seconds instead of every 30, and every warning also ships to the server's
+// log center (selflog).
+const repeatedFailureLogEvery = time.Minute
+
+// repeatedFailureLog writes the warning for failed ctrl connects: a failure
+// whose reason differs from the last line's, or that follows a session the
+// server accepted, at once; others at most once every
+// repeatedFailureLogEvery, saying how many it held back since the last line.
+// A count still held back when the reason changes is written first, under
+// the reason it was held back for. The reconnecting line, at Info, still
+// says when each attempt comes.
+type repeatedFailureLog struct {
+	reason     string
+	at         time.Time
+	suppressed int
+}
+
+func (l *repeatedFailureLog) warn(log *slog.Logger, now time.Time, c *conn.Conn, registered bool) {
+	l.warnReason(log, now, connectionFailureReason(c), registered)
+}
+
+func (l *repeatedFailureLog) warnReason(log *slog.Logger, now time.Time, reason string, registered bool) {
+	same := reason == l.reason && !l.at.IsZero()
+	if !registered && same && now.Sub(l.at) < repeatedFailureLogEvery {
+		l.suppressed++
+		return
+	}
+	if l.suppressed > 0 && !same {
+		log.Warn("connection failures not logged", "reason", l.reason, "count", l.suppressed)
+		l.suppressed = 0
+	}
+	if l.suppressed > 0 {
+		log.Warn("connection ended", "reason", reason, "suppressed_since_last", l.suppressed)
+	} else {
+		log.Warn("connection ended", "reason", reason)
+	}
+	l.reason, l.at, l.suppressed = reason, now, 0
 }

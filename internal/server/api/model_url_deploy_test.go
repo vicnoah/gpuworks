@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/bench"
 )
 
@@ -20,7 +21,7 @@ import (
 // host that actually serves it, because "url" alone does not tell two mirrors
 // apart.
 func TestEvaluateOffersADirectoryModelAsAPublicDownloadNamedByItsHost(t *testing.T) {
-	st, err := store.Open("file:api_evaluate_url_candidate?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_url_candidate"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

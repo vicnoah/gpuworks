@@ -247,9 +247,7 @@ def make_handler(state: RuntimeState, max_request_bytes: int):
                 self.send_bytes(200, content_type, encode_result_body(result))
 
         def send_sse(self, result: dict[str, Any]) -> None:
-            body = result.get("body")
-            if isinstance(body, str):
-                body = {"choices": [{"delta": {"content": body}}]}
+            body = chat_sse_chunk(result.get("body"))
             encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
             data = b"data: " + encoded + b"\n\ndata: [DONE]\n\n"
             self.send_bytes(200, "text/event-stream", data, {"Cache-Control": "no-cache"})
@@ -328,6 +326,35 @@ def public_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
     if job is None:
         return None
     return {key: value for key, value in job.items() if key not in {"content", "content_type"}}
+
+
+def chat_sse_chunk(body: Any) -> Any:
+    if isinstance(body, str):
+        return {
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": body}, "finish_reason": "stop"}],
+        }
+    if not isinstance(body, dict):
+        return body
+    chunk = dict(body)
+    if chunk.get("object") == "chat.completion":
+        chunk["object"] = "chat.completion.chunk"
+    choices = chunk.get("choices")
+    if isinstance(choices, list):
+        converted = []
+        for choice in choices:
+            if isinstance(choice, dict) and "delta" not in choice and isinstance(choice.get("message"), dict):
+                item: dict[str, Any] = {}
+                for key, value in choice.items():
+                    if key == "message":
+                        item["delta"] = dict(value)
+                    else:
+                        item[key] = value
+                converted.append(item)
+            else:
+                converted.append(choice)
+        chunk["choices"] = converted
+    return chunk
 
 
 def encode_result_body(result: dict[str, Any]) -> bytes:

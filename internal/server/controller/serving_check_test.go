@@ -11,10 +11,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestServingPathIsCheckedBeforeAnInstanceStarts(t *testing.T) {
-	st, err := store.Open("file:controller_serving_check?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_serving_check"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestServingPathIsCheckedBeforeAnInstanceStarts(t *testing.T) {
 		t.Fatal("the scheduler would still place instances on the node")
 	}
 	// An instance placed there anyway is failed with the reason, coded.
-	inst, err := st.CreateInstance(&store.Instance{UUID: "no-serving-path", NodeID: plain.ID, State: proto.InstPending, DesiredStateJSON: `{"uuid":"no-serving-path","desired_state":"running"}`})
+	inst, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "no-serving-path", NodeID: plain.ID, State: proto.InstPending, DesiredStateJSON: `{"uuid":"no-serving-path","desired_state":"running"}`})
 	if err != nil {
 		t.Fatal(err)
 	}

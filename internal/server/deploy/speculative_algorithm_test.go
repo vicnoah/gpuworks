@@ -39,8 +39,9 @@ func TestVLLMSpeculativeMethodIsFreeTextWithSuggestions(t *testing.T) {
 }
 
 // The dictionary publishes the row per engine: a combobox of suggestions for
-// vLLM, which includes the draft-mounting methods, and SGLang's closed list.
-func TestSpeculativeAlgorithmRowIsOpenForVLLMAndClosedForSGLang(t *testing.T) {
+// each, vLLM's lower-case methods (including the draft-mounting ones) and
+// SGLang's upper-case algorithms. Neither list gates what can be typed.
+func TestSpeculativeAlgorithmRowIsASuggestionListForBothEngines(t *testing.T) {
 	vllm := engineParams(EngineVLLM)["speculative_algorithm"]
 	if vllm.Type != "string" || vllm.Control != "combobox" {
 		t.Fatalf("vLLM row type=%s control=%s, want a string combobox", vllm.Type, vllm.Control)
@@ -56,10 +57,10 @@ func TestSpeculativeAlgorithmRowIsOpenForVLLMAndClosedForSGLang(t *testing.T) {
 		}
 	}
 	sglang := engineParams(EngineSGLang)["speculative_algorithm"]
-	if sglang.Type != "enum" || sglang.Control != "select" {
-		t.Fatalf("SGLang row type=%s control=%s, want a closed enum", sglang.Type, sglang.Control)
+	if sglang.Type != "string" || sglang.Control != "combobox" {
+		t.Fatalf("SGLang row type=%s control=%s, want a string combobox", sglang.Type, sglang.Control)
 	}
-	if slices.Contains(sglang.Enum, "dflash") || !slices.Contains(sglang.Enum, "DSPARK") {
+	if slices.Contains(sglang.Enum, "dflash") || !slices.Contains(sglang.Enum, "DSPARK") || !slices.Contains(sglang.Enum, "DFLASH") {
 		t.Fatalf("SGLang options %v", sglang.Enum)
 	}
 }

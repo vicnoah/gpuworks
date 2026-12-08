@@ -21,6 +21,11 @@
       "title": "Container glibc too old",
       "fix": "Use an image with glibc 2.33 or newer, or deploy without a dGPU limit."
     },
+    "PINNED_HOST_ALLOCATION_FAILED": {
+      "title": "Pinned host memory allocation failed",
+      "title_allocation": "Failed to allocate {{size}} of pinned host memory ({{native_code}})",
+      "fix": "Check the available host memory and the runtime’s allocation error on the node."
+    },
     "DGPU_MEMORY_LIMIT_EXCEEDED": {
       "title": "dGPU memory limit reached",
       "fix": "Raise the dGPU memory limit, or lower the GPU memory utilization or --max-model-len."
@@ -28,6 +33,18 @@
     "KV_CACHE_INSUFFICIENT": {
       "title": "KV cache does not fit",
       "fix": "Lower --max-model-len, raise the GPU memory utilization, or use a larger tensor-parallel size."
+    },
+    "KV_OFFLOAD_UNSUPPORTED": {
+      "title": "This image's engine cannot run KV offload",
+      "fix": "Turn KV offload off, or choose another image."
+    },
+    "KV_DISK_TIER_UNSUPPORTED": {
+      "title": "This image's engine has no KV disk tier",
+      "fix": "Turn the KV disk tier off, or choose another image."
+    },
+    "KV_OFFLOAD_HMA_CONFLICT": {
+      "title": "This image needs HMA off for KV offload",
+      "fix": "Add --disable-hybrid-kv-cache-manager. If the template keeps HMA on, turn KV offload off instead."
     },
     "CUDA_OOM": {
       "title": "Out of GPU memory",

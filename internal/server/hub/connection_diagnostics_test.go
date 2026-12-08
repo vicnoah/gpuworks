@@ -92,7 +92,12 @@ func TestConnectionDiagnosticsDiscardsReplyFromReplacedSession(t *testing.T) {
 	replacementCtrl, replacementPeer := net.Pipe()
 	replacement := newSession(h, nil, replacementCtrl)
 	replacement.NodeUUID = uuid
-	t.Cleanup(func() { replacement.Close(); _ = replacementPeer.Close(); h.deregister(replacement); s.Close() })
+	t.Cleanup(func() {
+		replacement.End(endRevoked)
+		_ = replacementPeer.Close()
+		h.deregister(replacement)
+		s.End(endRevoked)
+	})
 	s.sendFn = func(kind string, id uint64, _ any) error {
 		if kind != proto.TRPCReq {
 			t.Errorf("unexpected envelope %s", kind)

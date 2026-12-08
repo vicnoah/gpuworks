@@ -58,7 +58,7 @@ def _regions(dialog):
             return {top: box.top, left: box.left, right: box.right, bottom: box.bottom};
         };
         const form = element.querySelector("form");
-        const body = element.querySelector(".ant-modal-body") ?? [...(form?.children ?? [])]
+        const body = element.querySelector('[data-slot="dialog-body"], .ant-modal-body') ?? [...(form?.children ?? [])]
             .find(child => !child.matches('[data-slot="dialog-header"], [data-slot="dialog-footer"]'));
         return {
             title: rect(element.querySelector(".ant-modal-title") ?? element.querySelector('[data-slot="dialog-header"]')),

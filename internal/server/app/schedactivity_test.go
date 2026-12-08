@@ -15,13 +15,13 @@ import (
 func TestOpsStatsCountsTheSchedulingActivity(t *testing.T) {
 	now := time.Now().UTC()
 	ops, st, _ := newTestOpsStats(t, &now)
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: 1, Name: "d", ServedName: "d", Engine: "vllm", State: store.DeployActive})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: 1, Name: "d", ServedName: "d", Engine: "vllm", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
+	st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
 	ops.replayScheduling(context.Background())
-	st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
+	st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{})
 	out, err := ops.sched.Activity(context.Background(), now.Add(-time.Hour), now.Add(time.Minute), time.Minute, 20)
 	if err != nil {
 		t.Fatal(err)

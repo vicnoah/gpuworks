@@ -35,7 +35,7 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "timeline", State: "done", Mode: "grid", Model: "fixture-model", KeepDetail: keep, DetailCapMB: 1})
+	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "timeline", State: "done", Mode: "grid", Model: "fixture-model", KeepDetail: keep, DetailCapMB: 1}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 	}
 	signer, _ := auth.NewTokenSigner("timeline-api-test", time.Hour)
 	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
-	return timelineHTTPFixture{handler: Router(Deps{Store: st, Bus: b, AuthSigner: signer, BenchmarkArtifactDir: root}), store: st, run: run, token: token, path: fmt.Sprintf("/api/v1/benchmarks/%d/points/1/timeline", run.ID)}
+	return timelineHTTPFixture{handler: Router(Deps{Store: st, Bus: b, AuthSigner: signer, Benchmarks: BenchmarkHooks{ArtifactDir: root}}), store: st, run: run, token: token, path: fmt.Sprintf("/api/v1/benchmarks/%d/points/1/timeline", run.ID)}
 }
 
 func (f timelineHTTPFixture) request(method, path, token string) *httptest.ResponseRecorder {

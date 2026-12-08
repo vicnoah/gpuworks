@@ -8,12 +8,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An AMD template selection keeps its declared launch resources and placement
 // ordering through the same snapshot-to-launch path used by deployments.
 func TestAMDTemplatePreservesResourcesAndPlacementPreference(t *testing.T) {
-	st, err := store.Open("file:planning_amd_template_resources?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_amd_template_resources"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestAMDTemplatePreservesResourcesAndPlacementPreference(t *testing.T) {
 		Engine: "vllm", Model: model, Node: node, Selection: selection,
 		Placement: Placement{GPUIndexes: []int{0}}, Topology: DistTopology{NNodes: 1, Role: "leader"},
 		ModelMount: deploy.DefaultModelMount, ServedName: "qwen", APIPort: 31000,
-		Quick: launchConfig(t, "vllm"), Source: LaunchSourceFromRequest(selection.Image, deploy.ContainerOverrides{}),
+		Quick: launchConfig(t, "vllm"), Source: LaunchSourceFromRequest(selection.Image, deploy.ContainerOverrides{}, deploy.ResourceLayer{}),
 	}
 	plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), request)
 	if err != nil {

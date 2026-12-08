@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Admission without an answer: what an attempt that brought no answer may
@@ -15,7 +17,47 @@ import (
 // enough for a renewal without an answer to stand in for it. Called with
 // e.mu held.
 func (e *materialEligibility) confirmedRecently(now time.Time) bool {
-	return !e.answered && !e.provedAt.IsZero() && now.Before(e.provedAt.Add(materialUnconfirmedLimit))
+	return !e.answered && !e.provedAt.IsZero() && now.Before(e.provedAt.Add(e.timing.unconfirmedLimit())) && e.peersAnswerWithin(now)
+}
+
+// peersAnswerWithin reports whether the peers answered this member within
+// the last proof window. A worker without a contact check has no peers to
+// ask. Called with e.mu held.
+func (e *materialEligibility) peersAnswerWithin(now time.Time) bool {
+	return e.contact == nil || (!e.contactAt.IsZero() && now.Before(e.contactAt.Add(e.timing.window())))
+}
+
+// carriedUntil bounds a deadline an attempt without an answer may set: the
+// unconfirmed limit from the last successful proof, and one proof window from
+// when the peers last answered. Called with e.mu held.
+func (e *materialEligibility) carriedUntil(deadline time.Time) time.Time {
+	if limit := e.provedAt.Add(e.timing.unconfirmedLimit()); limit.Before(deadline) {
+		deadline = limit
+	}
+	if e.contact != nil {
+		if limit := e.contactAt.Add(e.timing.window()); limit.Before(deadline) {
+			deadline = limit
+		}
+	}
+	return deadline
+}
+
+// askPeersAfter runs the contact check after an attempt that brought no
+// answer, bounded by the retry interval, and reports whether a majority
+// answered and when the check started. It asks nothing after any other
+// outcome, or without a contact check.
+func (e *materialEligibility) askPeersAfter(ctx context.Context, started time.Time, ready bool, err error) (bool, time.Time) {
+	e.mu.Lock()
+	contact, interval, window := e.contact, e.interval, e.timing.window()
+	now := e.now()
+	e.mu.Unlock()
+	lateSuccess := err == nil && ready && !now.Before(started.Add(window))
+	if contact == nil || ctx.Err() != nil || !(lateSuccess || (err != nil && store.ProofUnanswered.Unanswered(err))) {
+		return false, time.Time{}
+	}
+	check, cancel := context.WithTimeout(ctx, interval)
+	defer cancel()
+	return contact(check), now
 }
 
 // closeAdmission ends admission on an answer, an invalidation or Stop.
@@ -74,12 +116,32 @@ func (e *materialEligibility) armExpiry(after time.Duration) {
 	e.expiry = timer
 }
 
+// lapsedUnseen reports an expiry that passed while a proof was in flight and
+// that nothing has latched yet: the last deadline is over and the in-flight
+// bridge no longer holds on what the peers have answered so far. The expiry
+// timer latches this when it runs; a result that arrives first must find the
+// same, so a peer answer after the lapse does not reopen admission. Called
+// with e.mu held.
+func (e *materialEligibility) lapsedUnseen(now time.Time) bool {
+	return !e.deadline.IsZero() && !now.Before(e.deadline) && !e.confirmedRecently(now)
+}
+
 // outlivedWindow reports a proof that ended only because its own window ran
 // out: nobody cancelled it, invalidated it or stopped this component. Called
 // with e.mu held.
 func (e *materialEligibility) outlivedWindow(parent, proofCtx context.Context, epoch uint64) bool {
 	return errors.Is(proofCtx.Err(), context.DeadlineExceeded) && parent.Err() == nil &&
 		e.epoch == epoch && !e.stopped && (e.runCtx == nil || e.runCtx.Err() == nil)
+}
+
+// ranOutUnanswered reports a member whose admission ran out after a proof
+// that succeeded, with no refusal since: a renewal that ends without an
+// answer then closes as that expiry (proof_expired), whose grace window a
+// success, a verdict or the window's end decides (ADR 0109 decisions 9 and
+// 11). A member that never proved has nothing that ran out. Called with e.mu
+// held.
+func (e *materialEligibility) ranOutUnanswered(now time.Time) bool {
+	return !e.provedAt.IsZero() && e.refusal == "" && (e.deadline.IsZero() || !now.Before(e.deadline))
 }
 
 // undisturbed reports a proof nobody cancelled, invalidated or stopped and
@@ -94,9 +156,5 @@ func (e *materialEligibility) undisturbed(parent, proofCtx context.Context, epoc
 // brought no answer: one more proof window, never past the unconfirmed limit
 // counted from the last successful proof. Called with e.mu held.
 func (e *materialEligibility) unconfirmedDeadline(now time.Time) time.Time {
-	deadline := now.Add(materialEligibilityWindow)
-	if limit := e.provedAt.Add(materialUnconfirmedLimit); limit.Before(deadline) {
-		deadline = limit
-	}
-	return deadline
+	return e.carriedUntil(now.Add(e.timing.window()))
 }

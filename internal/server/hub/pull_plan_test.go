@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An agent that walks candidates itself gets the whole planned list, rules
@@ -19,7 +20,7 @@ import (
 func TestPullImageSendsThePlannedCandidatesInOneCall(t *testing.T) {
 	var mu sync.Mutex
 	var pulls []proto.ImagePullParams
-	h := newArchiveURLHub(t, "file:hub_pull_plan_candidates?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_pull_plan_candidates"), func(env proto.Envelope) string {
 		var req struct {
 			Method string                `json:"method"`
 			Params proto.ImagePullParams `json:"params"`
@@ -65,7 +66,7 @@ func TestPullImageSendsThePlannedCandidatesInOneCall(t *testing.T) {
 func TestPullImageUsesTheCallersCopies(t *testing.T) {
 	var mu sync.Mutex
 	var pulls []proto.ImagePullParams
-	h := newArchiveURLHub(t, "file:hub_pull_plan_copies?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_pull_plan_copies"), func(env proto.Envelope) string {
 		var req struct {
 			Method string                `json:"method"`
 			Params proto.ImagePullParams `json:"params"`
@@ -101,7 +102,7 @@ func TestPullImageUsesTheCallersCopies(t *testing.T) {
 // node's model downloads and its proxy; a download they forbid stays out of
 // the replay.
 func TestReplayPlansInstanceCandidatesFromTheCurrentRules(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_pull_plan_replay?mode=memory&cache=shared", func(proto.Envelope) string { return `{"result":{}}` })
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_pull_plan_replay"), func(proto.Envelope) string { return `{"result":{}}` })
 	for _, spec := range []store.PullSourceRuleSpec{
 		{Match: "quay.io", Endpoints: []string{"quay.mirror.example"}, AllowUpstream: false},
 		{Match: "https://huggingface.co", Endpoints: []string{"https://hf-mirror.com"}, AllowUpstream: true},

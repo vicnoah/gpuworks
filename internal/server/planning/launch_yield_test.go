@@ -11,13 +11,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A launch that does not fit fits once the awake instances of deployments
 // that share its cards would sleep: launchYield names them, and only for a
 // newcomer that shares with them.
 func TestALaunchWaitsForTheDeploymentsThatShareItsCards(t *testing.T) {
-	st, err := store.Open("file:planning_launch_yield_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_launch_yield_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestALaunchWaitsForTheDeploymentsThatShareItsCards(t *testing.T) {
 		dep := &store.Deployment{Name: name, ModelID: 1, NodeID: node.ID, ServedName: name, Engine: "vllm", Sleepable: true, State: "active"}
 		p, _ := yieldpolicy.Parse(yield, yieldpolicy.Overrides{})
 		dep.SetPolicy(p)
-		created, err := st.CreateDeployment(dep)
+		created, err := createDeployment(st, dep)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +117,7 @@ func jsonText(t *testing.T, v any) string {
 // A holder whose sleep is ordered and has not landed is counted asleep: the
 // launch waits for nothing more than that sleep.
 func TestALaunchWaitsForASleepAlreadyOrdered(t *testing.T) {
-	st, err := store.Open("file:planning_launch_yield_ordered?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_launch_yield_ordered"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestALaunchWaitsForASleepAlreadyOrdered(t *testing.T) {
 	dep := &store.Deployment{Name: "batch", ModelID: 1, NodeID: node.ID, ServedName: "batch", Engine: "vllm", Sleepable: true, State: "active"}
 	p, _ := yieldpolicy.Parse(yieldpolicy.Anytime, yieldpolicy.Overrides{})
 	dep.SetPolicy(p)
-	batch, err := st.CreateDeployment(dep)
+	batch, err := createDeployment(st, dep)
 	if err != nil {
 		t.Fatal(err)
 	}

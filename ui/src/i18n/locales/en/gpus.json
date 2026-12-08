@@ -38,7 +38,9 @@
     "fan": "Fan",
     "fanSpeed": "Fan speed",
     "smReferenceAvg": "SM utilization (reference, 1-minute average)",
-    "sliceVRAM": "Memory in use (limit {{limit}})"
+    "sliceVRAM": "Memory in use (limit {{limit}})",
+    "smClock": "SM clock",
+    "smClockHelp": "Current SM clock / maximum clock. Thermal throttling or hardware slowdown means the card runs degraded: check cooling and power. Power cap is normal under full load."
   },
   "filter": {
     "searchAria": "Search GPUs",
@@ -171,5 +173,12 @@
     "done": "Done",
     "pendingTag": "{{limit}} after restart",
     "pendingTooltip": "The deployment's memory limit changed; this instance runs under the new one after it restarts"
+  },
+  "clockLimit": {
+    "POWER_CAP": "Power cap",
+    "SW_THERMAL": "Thermal throttling",
+    "HW_THERMAL": "Overheating",
+    "HW_SLOWDOWN": "Hardware slowdown",
+    "HW_POWER_BRAKE": "Power brake"
   }
 }

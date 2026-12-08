@@ -1,6 +1,9 @@
 package inferenceapi
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -348,5 +351,199 @@ func TestDecisionExampleIsACompleteSystemOneRequest(t *testing.T) {
 	}
 	if !strings.Contains(example.Curl, "/v1/systemone") || !strings.Contains(example.Curl, `"questions"`) {
 		t.Fatalf("curl = %s", example.Curl)
+	}
+}
+
+func TestDecisionExampleHonorsDeclaredQuestionsAndRejectsMalformedOnes(t *testing.T) {
+	// Non-alphabetical Choice criteria keys ("speech", "music", "noise") must keep
+	// their declared order across Request.Body, Curl, and Python, and required
+	// multiple audio inputs must receive a valid 8 kHz PCM RIFF/WAVE data URL.
+	questionsJSON := `{
+		"audio_content": {
+			"type": "choice",
+			"instructions": "What type of sound is primarily heard in audio_0?",
+			"criteria": {
+				"speech": "Clear human speech",
+				"music": "Musical instrument or singing",
+				"noise": "Background or environmental noise"
+			}
+		},
+		"quality": {"type": "score", "instructions": "Rate audio_0 quality.", "criteria": ["Poor", "Fair", "Good"], "score_values": [1, 3, 5]}
+	}`
+	contract, err := NormalizeContract(Contract{Operations: []Operation{{
+		Type: OperationDecide,
+		Inputs: []InputField{
+			{
+				Name: "audios", Kind: "audio", Encoding: "data_url", Required: true,
+				Multiple: true, MaxItems: 2, MaxBytes: 20 << 20,
+				Formats: []MediaFormat{{MIME: "audio/wav", Extensions: []string{".wav", ".wave"}}},
+			},
+			{
+				Name: "audio_roles", Kind: "select", Multiple: true, MaxItems: 2,
+				Options:         []string{"input", "reference", "comparison"},
+				DefaultsByCount: [][]string{{"input"}, {"reference", "comparison"}},
+			},
+		},
+		ExampleInput: map[string]string{"questions": questionsJSON},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := BuildExample(contract.Operations[0], "qwen-audio-jev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, snippet := range map[string]string{
+		"Request.Body": string(example.Request.Body),
+		"Curl":         example.Curl,
+		"Python":       example.Python,
+	} {
+		iSpeech := strings.Index(snippet, `"speech"`)
+		iMusic := strings.Index(snippet, `"music"`)
+		iNoise := strings.Index(snippet, `"noise"`)
+		if iSpeech < 0 || iMusic < 0 || iNoise < 0 || !(iSpeech < iMusic && iMusic < iNoise) {
+			t.Fatalf("%s did not preserve Choice criteria order speech -> music -> noise:\n%s", label, snippet)
+		}
+	}
+	if !strings.HasPrefix(example.Curl, "# Replace the placeholder data:audio/wav;base64,...") || !strings.HasPrefix(example.Python, "# Replace the placeholder data:audio/wav;base64,...") {
+		t.Fatalf("expected placeholder WAV comment in curl/python:\ncurl=%s\npython=%s", example.Curl, example.Python)
+	}
+
+	var body struct {
+		Model     string   `json:"model"`
+		State     string   `json:"state"`
+		Audios    []string `json:"audios"`
+		Questions map[string]struct {
+			Type        string    `json:"type"`
+			ScoreValues []float64 `json:"score_values"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(example.Request.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Model != "qwen-audio-jev" || body.State != "" || len(body.Audios) != 1 || len(body.Questions) != 2 || len(body.Questions["quality"].ScoreValues) != 3 {
+		t.Fatalf("audio decision example body = %s", example.Request.Body)
+	}
+	if !strings.HasPrefix(body.Audios[0], "data:audio/wav;base64,") {
+		t.Fatalf("audios[0] = %q", body.Audios[0])
+	}
+	wavBytes, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(body.Audios[0], "data:audio/wav;base64,"))
+	if err != nil {
+		t.Fatalf("decode example WAV: %v", err)
+	}
+	if len(wavBytes) != 44+minimalWAVSampleCount || string(wavBytes[0:4]) != "RIFF" || string(wavBytes[8:12]) != "WAVE" || string(wavBytes[12:16]) != "fmt " || string(wavBytes[36:40]) != "data" {
+		t.Fatalf("invalid RIFF/WAVE layout (len=%d)", len(wavBytes))
+	}
+	if riffSize := binary.LittleEndian.Uint32(wavBytes[4:8]); riffSize != uint32(len(wavBytes)-8) {
+		t.Fatalf("RIFF size = %d, want %d", riffSize, len(wavBytes)-8)
+	}
+	if rate := binary.LittleEndian.Uint32(wavBytes[24:28]); rate != 8000 {
+		t.Fatalf("WAV sample rate = %d, want 8000", rate)
+	}
+	if dataSize := binary.LittleEndian.Uint32(wavBytes[40:44]); dataSize != minimalWAVSampleCount {
+		t.Fatalf("WAV data size = %d, want %d", dataSize, minimalWAVSampleCount)
+	}
+
+	withState, err := NormalizeContract(Contract{Operations: []Operation{{
+		Type:         OperationDecide,
+		ExampleInput: map[string]string{"state": "Call transcript: hello", "questions": questionsJSON},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateExample, err := BuildExample(withState.Operations[0], "qwen-audio-jev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(stateExample.Request.Body, &body); err != nil || body.State != "Call transcript: hello" {
+		t.Fatalf("decision example with explicit state = %s (err=%v)", stateExample.Request.Body, err)
+	}
+
+	for name, op := range map[string]Operation{
+		"not json":             {Type: OperationDecide, ExampleInput: map[string]string{"questions": "not-json"}},
+		"trailing json":        {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"noul","instructions":"x"}} {}`}},
+		"empty questions":      {Type: OperationDecide, ExampleInput: map[string]string{"questions": "{}"}},
+		"duplicate question":   {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"noul","instructions":"x"},"q":{"type":"noul","instructions":"y"}}`}},
+		"duplicate criteria":   {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"choice","instructions":"x","criteria":{"a":"1","b":"2","a":"3"}}}`}},
+		"empty instructions":   {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"noul","instructions":"  "}}`}},
+		"bad question type":    {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"free","instructions":"x"}}`}},
+		"noul score_values":    {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"noul","instructions":"x","score_values":[0,1]}}`}},
+		"choice one option":    {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"choice","instructions":"x","criteria":{"a":"1"}}}`}},
+		"score one level":      {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"score","instructions":"x","criteria":["only"]}}`}},
+		"score empty level":    {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"score","instructions":"x","criteria":["a"," "]}}`}},
+		"score mismatch":       {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"score","instructions":"x","criteria":["a","b"],"score_values":[1]}}`}},
+		"score non-numeric":    {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"score","instructions":"x","criteria":["a","b"],"score_values":["1","2"]}}`}},
+		"score non-increasing": {Type: OperationDecide, ExampleInput: map[string]string{"questions": `{"q":{"type":"score","instructions":"x","criteria":["a","b"],"score_values":[5,1]}}`}},
+		"unknown decide key":   {Type: OperationDecide, ExampleInput: map[string]string{"audios": "x"}},
+	} {
+		if _, err := NormalizeContract(Contract{Operations: []Operation{op}}); err == nil || !strings.Contains(err.Error(), "example_input") {
+			t.Errorf("%s: expected example_input error, got %v", name, err)
+		}
+	}
+}
+
+// A chat operation's example_input names the first user message's text, and
+// its usage example carries that text and the operation's request_defaults:
+// the example is a request that works for a model needing a fixed prompt and
+// sampling (Unlimited-SVG's "<image> SVG:" at temperature 0).
+func TestChatExampleCarriesTheExampleMessageAndRequestDefaults(t *testing.T) {
+	contract, err := NormalizeContract(Contract{Operations: []Operation{{
+		Type: OperationChat, Mode: "stream",
+		ExampleInput:    map[string]string{"message": "<image> SVG:"},
+		RequestDefaults: map[string]any{"temperature": 0, "max_tokens": 30000, "repetition_penalty": 1},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := BuildExample(contract.Operations[0], "svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"max_tokens":30000,"messages":[{"content":"<image> SVG:","role":"user"}],"model":"svg","repetition_penalty":1,"stream":true,"temperature":0}`
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, example.Request.Body); err != nil || compact.String() != want {
+		t.Fatalf("example body = %s, want %s", example.Request.Body, want)
+	}
+	// Without a declared message the example keeps the generic one.
+	plain, err := BuildExample(Operation{Type: OperationChat, Mode: "sync"}, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compact.Reset()
+	_ = json.Compact(&compact, plain.Request.Body)
+	if compact.String() != `{"messages":[{"content":"Hello","role":"user"}],"model":"m","stream":false}` {
+		t.Fatalf("plain example body = %s", plain.Request.Body)
+	}
+	for name, op := range map[string]Operation{
+		"prompt on chat":         {Type: OperationChat, ExampleInput: map[string]string{"prompt": "hi"}},
+		"message on completions": {Type: OperationCompletions, ExampleInput: map[string]string{"message": "hi"}},
+		"empty message":          {Type: OperationChat, ExampleInput: map[string]string{"message": "  "}},
+	} {
+		if _, err := NormalizeContract(Contract{Operations: []Operation{op}}); err == nil || !strings.Contains(err.Error(), "example_input") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+// Embedding and rerank examples carry request_defaults like every other
+// composed example.
+func TestVectorExamplesCarryRequestDefaults(t *testing.T) {
+	for _, op := range []Operation{
+		{Type: OperationEmbeddings, RequestDefaults: map[string]any{"dimensions": 256}},
+		{Type: OperationRerank, RequestDefaults: map[string]any{"top_n": 1}},
+	} {
+		example, err := BuildExample(op, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(example.Request.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range op.RequestDefaults {
+			if body[key] != float64(value.(int)) {
+				t.Errorf("%s example body = %s, want %s", op.Type, example.Request.Body, key)
+			}
+		}
 	}
 }

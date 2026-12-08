@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,6 +38,8 @@ func readSSEFrames(t *testing.T, body *bufio.Reader) <-chan sseFrame {
 			switch {
 			case strings.HasPrefix(line, "event: "):
 				topic = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: ") && topic == "ping":
+				// Keepalives have their own test (TestEventsStreamPingsAsANamedEventFromTheFirstFlush).
 			case strings.HasPrefix(line, "data: "):
 				var data struct{ Key, Reason string }
 				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &data); err != nil {
@@ -139,5 +142,63 @@ func TestEventsStreamCoalescesRoutineNodeStatus(t *testing.T) {
 	again := collectSSE(frames, 2*nodeStatusWindow)
 	if len(again) != 1 || again[0].key != "n99" || again[0].at.Sub(quietStart) > nodeStatusWindow/2 {
 		t.Fatalf("report after a quiet window = %+v, want n99 at once", again)
+	}
+}
+
+// The console drops a change stream that has delivered no frame for about
+// 4 s and reconnects at once, so the server pings every 2 s, starting in the
+// first flush. The ping is a named event with an empty JSON object: an
+// EventSource shows it to the page, which it never does for an SSE comment.
+func TestEventsStreamPingsAsANamedEventFromTheFirstFlush(t *testing.T) {
+	if streamKeepalive != 2*time.Second {
+		t.Fatalf("streamKeepalive = %v, want 2s: the console treats about 4 s without a frame as a dead stream", streamKeepalive)
+	}
+	old := streamKeepalive
+	streamKeepalive = 200 * time.Millisecond
+	defer func() { streamKeepalive = old }()
+
+	_, _, router := newSessionRouter(t)
+	cookie, _ := sessionLogin(t, router, "gpuworks-test-password-2026")
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
+	req.AddCookie(cookie)
+	requested := time.Now()
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("SSE status=%d headers=%v, want 200 text/event-stream unbuffered", response.StatusCode, response.Header)
+	}
+	reader := bufio.NewReader(response.Body)
+	const ping = "event: ping\ndata: {}\n\n"
+	readExactly := func(want, what string) {
+		t.Helper()
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(reader, got); err != nil || string(got) != want {
+			t.Fatalf("%s = %q (err %v), want %q", what, got, err, want)
+		}
+	}
+	readExactly("event: node\ndata: {\"reason\":\"connected\"}\n\n"+ping, "first flush")
+
+	// The next ping comes from the clock: never sooner than one interval
+	// after the stream was asked for, and never more often than the clock.
+	// Counted from the request (the clock starts after it), so a reader that
+	// falls behind under load can only see fewer.
+	readExactly(ping, "first clock ping")
+	if since := time.Since(requested); since < streamKeepalive {
+		t.Fatalf("first clock ping %v after the request, want at least %v", since, streamKeepalive)
+	}
+	pings := 1
+	for time.Since(requested) < 6*streamKeepalive {
+		readExactly(ping, "clock ping")
+		pings++
+	}
+	if max := int(time.Since(requested) / streamKeepalive); pings > max {
+		t.Fatalf("%d clock pings %v after the request, want at most %d at one per %v", pings, time.Since(requested), max, streamKeepalive)
 	}
 }

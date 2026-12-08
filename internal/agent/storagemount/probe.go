@@ -22,7 +22,8 @@ type ProbeResult struct {
 }
 
 // Probe tests a storage definition and leaves nothing mounted behind. NFS types are mounted on a
-// temporary mount point (spec.Path is not touched), read, written and unmounted again. Local,
+// temporary mount point, read, written and unmounted again; spec.Path is not touched, only checked
+// first against the refusals the real mount makes before it mounts (mountPointProblem). Local,
 // shared_dir and Existing storages are checked in place without creating anything. A read-only
 // storage is OK with Writable false.
 func (m *Manager) Probe(ctx context.Context, spec Spec) ProbeResult {
@@ -147,12 +148,20 @@ func (m *Manager) probeNFS(ctx context.Context, spec Spec) ProbeResult {
 	if err := storagerules.ValidateExport(spec.Export); err != nil {
 		return probeFail(ReasonOther, err.Error(), "")
 	}
-	opts, err := effectiveOptions(spec.MountOptions)
+	opts, err := storagerules.EffectiveMountOptions(spec.MountOptions)
 	if err != nil {
 		return probeFail(ReasonOther, err.Error(), "")
 	}
 	if !m.o.IsRoot() {
 		return probeFail(ReasonNotRoot, "the agent is not running as root and cannot mount NFS", "")
+	}
+	if spec.Path != "" {
+		if reason, msg, err := m.mountPointProblem(ctx, spec); err != nil {
+			st := failErr(Status{}, err, "check mount point")
+			return probeFail(reasonOrOther(st), st.Message, "")
+		} else if reason != "" {
+			return probeFail(reason, msg, "")
+		}
 	}
 	// The probe directory is the agent's own; create it on first use.
 	if err := os.MkdirAll(m.o.ProbeDir, 0o700); err != nil {

@@ -50,11 +50,18 @@ type BenchmarkStatus struct {
 	// DetailChunk carries one gzip JSONL artifact chunk for agent-origin runs.
 	// Chunks are sent over the existing status.benchmark control stream so long
 	// benchmark execution still uses desired state rather than a long RPC.
+	// Every chunk but the final one is exactly BenchmarkDetailChunkSize bytes,
+	// so a receiver derives from its staged length which chunks it holds.
 	DetailSeq   int    `json:"detail_seq,omitempty"`
 	DetailChunk []byte `json:"detail_chunk,omitempty"`
 	DetailFinal bool   `json:"detail_final,omitempty"`
 	DetailPath  string `json:"detail_path,omitempty"`
 }
+
+// BenchmarkDetailChunkSize is the size of every per-request detail chunk but
+// the final one. Agents have always sent this size; the server relies on it to
+// tell a contiguous stream from one with a gap (ADR 0118).
+const BenchmarkDetailChunkSize = 64 * 1024
 
 // BenchmarkCurrentPoint identifies the in-progress load point. It is carried
 // alongside cumulative samples so clients never mistake the previous completed
@@ -119,6 +126,11 @@ const (
 	// results of both may be depressed; the warning keeps that decision visible
 	// on the run instead of only in the dialog that approved it.
 	BenchmarkWarningConflictOverridden = "BENCHMARK_CONFLICT_OVERRIDDEN"
+	// BenchmarkWarningTargetChangedWhileQueued marks a run whose target's
+	// image, launch arguments or replica set changed while it waited in the
+	// queue: the snapshot taken at admission, which it measures, differs
+	// from the one taken when it was created (ADR 0124).
+	BenchmarkWarningTargetChangedWhileQueued = "BENCHMARK_TARGET_CHANGED_WHILE_QUEUED"
 	// BenchmarkWarningWarmupUnsupported marks a run whose load-origin agent
 	// predates warmup (no CapBenchWarmup); it ran without warmup requests.
 	BenchmarkWarningWarmupUnsupported = "BENCHMARK_WARMUP_UNSUPPORTED"
@@ -132,13 +144,18 @@ const (
 	// stream chunk carried text the load generator recognizes, so its TTFT,
 	// TPOT and output latency are missing from the sample counts.
 	BenchmarkWarningStreamOutputUnrecognized = "BENCHMARK_STREAM_OUTPUT_UNRECOGNIZED"
-	BenchmarkStopGainBelowThreshold          = "gain_below_threshold"
-	BenchmarkStopHitMaxConcurrency           = "hit_max_concurrency"
-	BenchmarkStopErrorRate                   = "error_rate"
-	BenchmarkStopSLAViolated                 = "sla_violated"
-	BenchmarkStopGridExhausted               = "grid_exhausted"
-	BenchmarkStopCanceled                    = "canceled"
-	BenchmarkStopFatal                       = "fatal"
+	// BenchmarkWarningDetailPartsMissing marks a run in which some chunks of a
+	// point's per-request detail did not reach the control-plane member that
+	// stores it, so that point keeps only a prefix of its detail or none. The
+	// server's detail sink observes it; the point aggregates are unaffected.
+	BenchmarkWarningDetailPartsMissing = "BENCHMARK_DETAIL_PARTS_MISSING"
+	BenchmarkStopGainBelowThreshold    = "gain_below_threshold"
+	BenchmarkStopHitMaxConcurrency     = "hit_max_concurrency"
+	BenchmarkStopErrorRate             = "error_rate"
+	BenchmarkStopSLAViolated           = "sla_violated"
+	BenchmarkStopGridExhausted         = "grid_exhausted"
+	BenchmarkStopCanceled              = "canceled"
+	BenchmarkStopFatal                 = "fatal"
 )
 
 type BenchmarkCancelParams struct {

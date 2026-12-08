@@ -33,11 +33,11 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 	target := *st.SleepTarget
 	rolled := false
 	var current Instance
-	if err := tx.First(&current, inst.ID).Error; err == nil && current.SleepIntent() == target {
+	if err := acrossTenants(tx).db.First(&current, inst.ID).Error; err == nil && current.SleepIntent() == target {
 		ranks := []Instance{current}
 		if current.NNodes > 1 && current.DistGroup != "" && !current.Headless {
 			var followers []Instance
-			if err := tx.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
+			if err := acrossTenants(tx).db.Where("deployment_id = ? AND dist_group = ? AND dist_attempt = ? AND headless = ?",
 				current.DeploymentID, current.DistGroup, current.DistAttempt, true).Find(&followers).Error; err != nil {
 				return false, err
 			}
@@ -55,7 +55,7 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 			}
 			// Rolled back awake, it is no longer asleep, held or not.
 			if st.SleepLevel == 0 && ranks[i].SleepHeld {
-				if err := tx.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
+				if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", ranks[i].ID).Update("sleep_held", false).Error; err != nil {
 					return false, err
 				}
 			}
@@ -63,7 +63,7 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 		rolled = true
 	}
 	var dep Deployment
-	if err := tx.First(&dep, inst.DeploymentID).Error; err != nil {
+	if err := acrossTenants(tx).db.First(&dep, inst.DeploymentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return rolled, nil
 		}
@@ -72,7 +72,7 @@ func rollbackSleepIntent(tx *gorm.DB, inst *Instance, st proto.InstanceStatus) (
 	if dep.DesiredSleep != target {
 		return rolled, nil
 	}
-	if err := tx.Model(&Deployment{}).Where("id = ? AND desired_sleep = ?", dep.ID, target).Update("desired_sleep", st.SleepLevel).Error; err != nil {
+	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ? AND desired_sleep = ?", dep.ID, target).Update("desired_sleep", st.SleepLevel).Error; err != nil {
 		return false, err
 	}
 	return true, nil
@@ -101,7 +101,7 @@ func writeSleepIntent(tx *gorm.DB, insts []Instance, level int, mode string, hel
 		}
 	}
 	if len(waiting) > 0 {
-		if err := tx.Model(&Instance{}).Where("id IN ?", waiting).Update("wake_waiting_since", nil).Error; err != nil {
+		if err := acrossTenants(tx).db.Model(&Instance{}).Where("id IN ?", waiting).Update("wake_waiting_since", nil).Error; err != nil {
 			return err
 		}
 	}
@@ -142,7 +142,7 @@ func writeSleepHeld(tx *gorm.DB, insts []Instance, level int, held bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return tx.Model(&Instance{}).Where("id IN ?", ids).Update("sleep_held", hold).Error
+	return acrossTenants(tx).db.Model(&Instance{}).Where("id IN ?", ids).Update("sleep_held", hold).Error
 }
 
 // stampDeploymentSleep starts a new instance under its deployment's standing
@@ -159,7 +159,7 @@ func stampDeploymentSleep(tx *gorm.DB, in *Instance) error {
 		return nil
 	}
 	var dep Deployment
-	if err := tx.Select("desired_sleep").First(&dep, in.DeploymentID).Error; err != nil {
+	if err := acrossTenants(tx).db.Select("desired_sleep").First(&dep, in.DeploymentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -197,11 +197,11 @@ func (s *Store) SetDeploymentSleep(id uint, level int) error {
 // (Instance.SleepHeld).
 func (s *Store) OrderDeploymentSleep(id uint, level int, mode string) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
+		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
 			return err
 		}
 		var insts []Instance
-		if err := tx.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
 			return err
 		}
 		return writeSleepIntent(tx, insts, level, mode, true)
@@ -230,12 +230,12 @@ func (s *Store) OrderInstancesSleep(depID uint, uuids []string, level int, mode 
 func (s *Store) OrderInstancesSleepHeld(depID uint, uuids []string, level int, mode string, held bool) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if level == 0 {
-			if err := tx.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
+			if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
 				return err
 			}
 		}
 		var insts []Instance
-		if err := tx.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
 			return err
 		}
 		if len(insts) != len(uuids) {

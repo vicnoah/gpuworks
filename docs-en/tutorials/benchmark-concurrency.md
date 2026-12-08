@@ -61,7 +61,7 @@ Automatic mode obtains the tokenizer from the target machine or model repository
 
 3. Click **Start Evaluation** to open the details page. In **Target Under Test**, check the service name and the `server` load origin.
 
-If a message says that an evaluation is already running on the target, click **Cancel** and wait for it to finish. If the service returns an error because it does not support `ignore_eos`, disable fixed output length and run again. Interpret the results using the actual OSL in the report; do not assume that every request generates 128 tokens.
+If a message says that this evaluation conflicts with one that has not finished, click the **Queue** button (it shows the position and the longest wait): this evaluation starts by itself once the earlier one ends. The list shows its position and which evaluation it is waiting for, and **Run lifecycle** on the detail page records how long it queued. Do not click **Start now anyway**: two evaluations sending load at once distort each other's measurements. If the service returns an error because it does not support `ignore_eos`, disable fixed output length and run again. Interpret the results using the actual OSL in the report; do not assume that every request generates 128 tokens.
 
 ## 3. Read the Report From Four Perspectives
 
@@ -107,6 +107,6 @@ This small random workload teaches you how to run performance evaluations; it do
 <!-- translation-source-sha256: 55111fa29a428003fceee91df2adaad7f8309283f9d79053c8f5736662da3603 # Run a Performance Evaluation and Read the Report -->
 <!-- translation-source-sha256: 74958de3bfa74ce454686d9d1cb7b845f139f77a8ed6b855da55286fd1ac78e5 ## Before You Begin -->
 <!-- translation-source-sha256: 826f273e909923da1f8d36f6b055deda3bc93c4320a8dfe7c6faf7acc07cadf6 ## 1. Select the Service Under Test -->
-<!-- translation-source-sha256: 2c10a79121cbac94d6f6ce7ec7c643f4fdbf2670c7e841cf1fc92ae6c51b765e ## 2. Configure and Start the Built-In Random Workload -->
+<!-- translation-source-sha256: 9a1dc75c9cbeb7fe382729712db551d94e913d826ce0c660b0244c4d0bf9fc50 ## 2. Configure and Start the Built-In Random Workload -->
 <!-- translation-source-sha256: 89c1f8c536e452d0dfea344f68f6e1342575696ee5f866a0d0380ae98db62e6a ## 3. Read the Report From Four Perspectives -->
 <!-- translation-source-sha256: 9396ea6609ef74d192d68c2fb81a245777c736b684b352615a5075e3d0ea2a7e ## 4. Save the Report -->

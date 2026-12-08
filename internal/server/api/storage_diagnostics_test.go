@@ -13,12 +13,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestStorageProbeDiagnosticProvenance(t *testing.T) {
 	for _, ok := range []bool{true, false} {
 		t.Run(map[bool]string{true: "success", false: "failed"}[ok], func(t *testing.T) {
-			st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +62,7 @@ func TestStorageProbeDiagnosticProvenance(t *testing.T) {
 }
 
 func TestStorageProbeRPCFailureHasNoCompletedObservation(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestStorageProbeDiagnosticTargetMatchesAgentBranch(t *testing.T) {
 		{"shared_dir_ignores_export", proto.StorageSharedDir, false, "/data/models"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -16,6 +16,14 @@ import (
 // execute runs one batch to its end, or to the service's shutdown, from
 // which the next start resumes it.
 func (s *Service) execute(ctx context.Context, b Batch, h *handle) {
+	// A batch whose input file is on another server waits for it without
+	// taking an executor slot (hold.go).
+	if s.cfg.FilesElsewhere {
+		fresh, err := s.repo.GetBatch(b.ID)
+		if err != nil || Terminal(fresh.Status) || !s.awaitInput(ctx, fresh, h) {
+			return
+		}
+	}
 	// A batch waits for an executor slot; a cancel while it waits skips the wait.
 	select {
 	case s.slots <- struct{}{}:
@@ -69,7 +77,12 @@ func (r *run) execute(ctx context.Context) {
 	if dispatchErr == nil && ctx.Err() == nil && status == StatusExpired {
 		dispatchErr = r.expireRest()
 	}
-	r.checkpoint()
+	// The last checkpoint is what the next term resumes from; it is written
+	// within FinalCheckpoint even when the term has ended, so a leader cut
+	// off from its database still lets its term end.
+	final, cancelFinal := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.FinalCheckpoint)
+	r.checkpoint(final)
+	cancelFinal()
 	_ = p.close()
 
 	switch {
@@ -108,7 +121,7 @@ func (r *run) dispatchUntilStopped(ctx context.Context) (string, error) {
 		defer close(finished)
 		dispatchErr = r.dispatch(dispCtx, sendCtx)
 	})
-	workers.Go(func() { r.checkpointLoop(finished) })
+	workers.Go(func() { r.checkpointLoop(ctx, finished) })
 
 	status := r.watch(finished, expiry)
 	switch status {
@@ -142,20 +155,20 @@ func (r *run) watch(finished <-chan struct{}, expiry <-chan time.Time) string {
 
 // checkpointLoop writes the batch's progress every CheckpointEvery while
 // results come in.
-func (r *run) checkpointLoop(stop <-chan struct{}) {
+func (r *run) checkpointLoop(ctx context.Context, stop <-chan struct{}) {
 	for {
 		select {
 		case <-stop:
 			return
 		case <-r.svc.cfg.Clock.After(r.svc.cfg.CheckpointEvery):
-			r.checkpoint()
+			r.checkpoint(ctx)
 		}
 	}
 }
 
 // checkpoint makes the results durable and records the progress: one update
 // of the batch's row, and none when nothing arrived since the last.
-func (r *run) checkpoint() {
+func (r *run) checkpoint(ctx context.Context) {
 	prog, changed, err := r.p.checkpoint()
 	if err != nil {
 		r.log("checkpoint", "err", err)
@@ -164,7 +177,7 @@ func (r *run) checkpoint() {
 	if !changed {
 		return
 	}
-	if err := r.svc.repo.SaveProgress(r.b.ID, prog); err != nil {
+	if err := r.svc.repo.SaveProgress(ctx, r.b.ID, prog); err != nil {
 		r.log("save progress", "err", err)
 	}
 }

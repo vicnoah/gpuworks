@@ -116,7 +116,7 @@ func SchedulingActivityReason(code, data string) (ActivityReason, bool) {
 		return ActivityPlacement, true
 	case "WAKE_WAITING", EventDeploymentUnschedulable:
 		return ActivityQueued, true
-	case "WAKE_WAIT_TIMEOUT", "SCHEDULE_ACTION_FAILED":
+	case "WAKE_WAIT_TIMEOUT", "SCHEDULE_ACTION_FAILED", "SCHEDULE_ACTION_SKIPPED":
 		return ActivityFailure, true
 	}
 	if category, ok := SchedulingCategoryOf(code); ok && category == SchedulingFailure {
@@ -180,7 +180,7 @@ func (s *Store) instancePlacements(uuids []string) (map[string]instancePlacement
 	for start := 0; start < len(uuids); start += residencyEventChunk {
 		end := min(start+residencyEventChunk, len(uuids))
 		var page []placementRow
-		if err := s.reader().Table("instances").Select("instances.uuid AS instance, nodes.uuid AS node, instances.gp_uindexes AS indexes").
+		if err := acrossTenants(s.reader()).db.Table("instances").Select("instances.uuid AS instance, nodes.uuid AS node, instances.gp_uindexes AS indexes").
 			Joins("JOIN nodes ON nodes.id = instances.node_id").Where("instances.uuid IN ?", uuids[start:end]).Scan(&page).Error; err != nil {
 			return nil, err
 		}
@@ -295,7 +295,7 @@ func isSwitchCode(code string) bool {
 // without a removal event (it held no card) is not followed for ever.
 func (s *Store) InstanceUUIDs() (map[string]bool, error) {
 	var uuids []string
-	if err := s.reader().Model(&Instance{}).Pluck("uuid", &uuids).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&Instance{}).Pluck("uuid", &uuids).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(uuids))
@@ -393,7 +393,7 @@ func (s *Store) LiveCardsOf(deploymentIDs []uint) ([]ResidencyInstance, error) {
 		return nil, nil
 	}
 	var rows []Instance
-	if err := s.reader().Select("UUID", "DeploymentID", "NodeID", "GPUIndexes").Where("deployment_id IN ?", deploymentIDs).Find(&rows).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select("UUID", "DeploymentID", "NodeID", "GPUIndexes").Where("deployment_id IN ?", deploymentIDs).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]ResidencyInstance, 0, len(rows))

@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestLateImageStartFailureCannotFailRetry(t *testing.T) {
@@ -23,7 +24,7 @@ func TestLateImageStartFailureCannotFailRetry(t *testing.T) {
 	var once sync.Once
 	resume := func() { once.Do(func() { close(release) }) }
 	defer resume()
-	h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(env proto.Envelope) string {
 		var req struct {
 			Params proto.ImageLoadPathParams `json:"params"`
 		}
@@ -104,7 +105,7 @@ func TestOldImagePullWatcherCannotAdvanceReplacement(t *testing.T) {
 	for _, state := range []string{store.ImageStatePulling, store.ImageStateFailed} {
 		t.Run(state, func(t *testing.T) {
 			var calls atomic.Int32
-			h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })
+			h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })
 			row := &store.ImageNode{ImageID: h.image.ID, NodeID: h.node.ID, State: state, TransferID: "new", Source: "local"}
 			if state == store.ImageStateFailed {
 				row.TransferID = ""
@@ -130,7 +131,7 @@ func TestOldImagePullWatcherCannotAdvanceReplacement(t *testing.T) {
 func TestCancelImagePullAlsoStopsItsCandidateWatcher(t *testing.T) {
 	var methods []string
 	var mu sync.Mutex
-	h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(env proto.Envelope) string {
 		var req struct {
 			Method string `json:"method"`
 		}
@@ -164,7 +165,7 @@ func TestCancelImagePullAlsoStopsItsCandidateWatcher(t *testing.T) {
 
 func TestImageFetchReadFailureDoesNotDispatch(t *testing.T) {
 	var calls atomic.Int32
-	h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })
+	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { calls.Add(1); return `{"result":{}}` })
 	if err := h.store.DB().Callback().Query().Before("gorm:query").Register("test:read_failure", func(tx *gorm.DB) {
 		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "ImageNode" {
 			tx.AddError(context.DeadlineExceeded)
@@ -180,7 +181,7 @@ func TestImageFetchReadFailureDoesNotDispatch(t *testing.T) {
 
 func TestImageFetchRechecksHeartbeatBeforeTakingOver(t *testing.T) {
 	var calls atomic.Int32
-	h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string {
 		calls.Add(1)
 		return `{"result":{}}`
 	})

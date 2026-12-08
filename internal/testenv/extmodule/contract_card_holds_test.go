@@ -183,16 +183,47 @@ func TestAskingTheCardHoldersAllocatesNothing(t *testing.T) {
 	cards := &fakeCardHolder{}
 	mod := &fakeModule{name: "fake", cards: cards}
 	e := testenv.NewWithExtensions(t, app.Extensions{Modules: []app.Module{mod}}, nil)
+	// The module registered its holder at Init; the store and its holders
+	// outlive the server's run, so stop the controllers and tickers whose
+	// allocations AllocsPerRun would otherwise count against the ask.
+	e.StopServer(t)
+	st := e.Store()
 	facts := store.CardHoldFacts{NodeID: 1, NodeUUID: "n", Ident: "pci:0000:3f:00.0", Vendor: "nvidia"}
+	ask := func() { _, _ = st.CardHoldFor(facts) }
 	cards.hold("pci:0000:40:00.0")
-	if n := testing.AllocsPerRun(1000, func() { _, _ = e.Store().CardHoldFor(facts) }); n != 0 {
+	if src, hold := st.CardHoldFor(facts); src != store.SchedulingBySelf || hold.Held() {
+		t.Fatalf("not held = %q %+v", src, hold)
+	}
+	if n := allocsPerAsk(t, ask); n != 0 {
 		t.Fatalf("a card nobody holds: %v allocations per ask", n)
 	}
 	cards.hold(facts.Ident)
-	if src, hold := e.Store().CardHoldFor(facts); src != "fakecard" || hold.Code != "FAKE_CARD_HOLD" {
+	if src, hold := st.CardHoldFor(facts); src != "fakecard" || hold.Code != "FAKE_CARD_HOLD" {
 		t.Fatalf("held = %q %+v", src, hold)
 	}
-	if n := testing.AllocsPerRun(1000, func() { _, _ = e.Store().CardHoldFor(facts) }); n != 0 {
+	if n := allocsPerAsk(t, ask); n != 0 {
 		t.Fatalf("a held card: %v allocations per ask", n)
 	}
+}
+
+// allocsPerAsk is how many times ask allocates per call. AllocsPerRun reads
+// the process's malloc count, so whatever other goroutines still allocate
+// while it measures (the database session, the runtime, other tests' leftover
+// goroutines) is counted against ask too: on a loaded machine the measuring
+// goroutine is preempted and they run inside the window. They only ever add
+// to the count, so each trial bounds ask's own allocations from above and the
+// least trial is the measurement. An ask that allocates even once per call
+// keeps every trial at one or more, so this fails it as surely as a single
+// trial does.
+func allocsPerAsk(t *testing.T, ask func()) float64 {
+	t.Helper()
+	least := testing.AllocsPerRun(1000, ask)
+	trials := 1
+	for ; trials < 10 && least > 0; trials++ {
+		least = min(least, testing.AllocsPerRun(1000, ask))
+	}
+	if trials > 1 {
+		t.Logf("took %d trials of 1000 asks; least %v allocations per ask", trials, least)
+	}
+	return least
 }

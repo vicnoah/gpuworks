@@ -619,7 +619,7 @@ Each part of the answer is `{h, tail}`; a part the server could not read is abse
 - `machine_id`: `/etc/machine-id`.
 - `root_fs_uuid`: the file system UUID of the block device mounted at `/`.
 
-`h` and `tail` mean what they mean for node identity. On Linux the kernel lets only root read the system UUID and the board serial, and the server runs as its service account: before every start of the server, systemd runs [`gpuworks host-identity`](cli.md#gpuworks-host-identity) as root from the protected executable copy, which writes those two to `/run/gpuworks/host-identity.json`. The server uses the file only to fill those two when it cannot read them itself; a value it reads directly always wins, and `machine_id` and `root_fs_uuid` come only from direct reads. Refusals are those of the [node reads](#限速与拒绝); a body over 4 KiB answers 413 `REQUEST_TOO_LARGE` (`max_bytes` 4096).
+`h` and `tail` mean what they mean for node identity. On Linux the kernel lets only root read the system UUID and the board serial, and the server runs as its service account: before every start of the server, systemd has root copy those two files with `install` into the unit's own `/run/gpuworks/host-identity.<unit>/` (readable by the service group, changeable only by root, read once when the server starts; see [Control plane installation layout](install-layout.md#systemd-单元)). The server uses the copies only to fill those two when it cannot read them itself; a value it reads directly always wins, and `machine_id` and `root_fs_uuid` come only from direct reads. Refusals are those of the [node reads](#限速与拒绝); a body over 4 KiB answers 413 `REQUEST_TOO_LARGE` (`max_bytes` 4096).
 
 ## Pushed tables
 
@@ -755,7 +755,7 @@ From the repository root, `make test-extapi` runs the format check, vet and test
 <!-- translation-source-sha256: 103602c378efc7c335540ccd8b8c8fba292d876e971b737d4fc140164b4baeca ### Node inventory -->
 <!-- translation-source-sha256: 98db0211de8eb6f45236dfd31b9e26993d6e55c223abf18fc2ad6eabd108a74f ### Rate limits and refusals -->
 <!-- translation-source-sha256: 83356c25f5d761f027aec9917af762be420d6a362eebd18061488da85d745b9a ## Host API clock, readiness, own state and derived keys -->
-<!-- translation-source-sha256: e96d417555671f3bc74df4f6cf60d8348daf2cc6eeadbcc8ccee4476d8aa5cd0 ## Host identity -->
+<!-- translation-source-sha256: 193a836380f2ccf0eb7fc91a723fa04d2fed524446899e560e8315e979fc9863 ## Host identity -->
 <!-- translation-source-sha256: 02d76dd9df6371ee363fc260804f8ffa741a5634920eb5c57f285604acfa30d7 ## Pushed tables -->
 <!-- translation-source-sha256: 1466103f63782beca86ef7918d600ba97f34253e3cd161e0ebd833cb6f390095 ### `table.availability@1` -->
 <!-- translation-source-sha256: 1cde251b8c098bcf0b6afb9fb39562182551cf96070f681bdcf78be560c3420a ### `table.fleet_capacity@1` -->

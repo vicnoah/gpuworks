@@ -27,7 +27,7 @@ func TestModelCasefoldMigrationMergesReferences(t *testing.T) {
 	if err := st.DB().Create(&ModelFile{ModelID: duplicate.ID, NodeID: 3, State: "present"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&Deployment{ModelID: duplicate.ID, State: "stopped"}).Error; err != nil {
+	if err := st.DB().Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: duplicate.ID, State: "stopped"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DB().Create(&Profile{Fingerprint: "casefold-profile", ModelID: duplicate.ID}).Error; err != nil {

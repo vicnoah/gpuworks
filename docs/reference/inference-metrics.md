@@ -60,7 +60,7 @@
 
 ## 网关指标
 
-网关对经过它的每个请求自行测量，不依赖引擎的 `/metrics`，所以每个部署都有网关指标，包括没有 `/metrics` 的引擎（如 Strata）。
+网关对经过它的每个请求自行测量，不依赖引擎的 `/metrics`，所以每个部署都有网关指标，包括没有 `/metrics` 的引擎。
 
 存储名是 `gpuworks_proxy_<短名>`，标签为 `deployment`、`node="server"`（`requests_total` 另带 `class`）；直方图同样按部署算成分位数 gauge 存储。
 
@@ -114,7 +114,7 @@ callable 引擎不加这项请求参数；TensorFold、Strata 总是带 usage。
 
 ### 网关缓存命中率
 
-引擎没有导出前缀缓存指标时（callable 引擎，如 Strata），监控的 KV Cache 命中率由网关补：窗口内
+引擎没有导出前缀缓存指标时（如多数 callable 引擎），监控的 KV Cache 命中率由网关补：窗口内
 `cached_tokens_total` 的增量除以 `cache_reported_prompt_tokens_total` 的增量。
 
 - **分母只含报了缓存命中数的请求**：没有 `usage`、或 `usage` 里没有缓存字段（未知，不是 0）的回复，输入 token 计入
@@ -170,7 +170,7 @@ agent 每次抓取后，对没有被引擎直接报告的指标按下表计算�
 
 ### 排队请求数与逐请求排队耗时
 
-`requests_waiting`（例如 Strata `/metrics` 的 `live.queued`）是采样时刻的排队请求数，
+`requests_waiting`（例如 Strata 的 `vllm:num_requests_waiting`）是采样时刻的排队请求数，
 不是毫秒数，也不能用它或服务级直方图给某一个请求补写 `engine_queue_ms`。
 请求记录里的该字段只来自同一个回复的 `queue_seconds`；未上报或显式 `null` 均为未知，
 显式 `0` 才表示已测得零排队。只有排队耗时而没有 Prefill 耗时时，时间条保留已知的排队，
@@ -181,4 +181,5 @@ agent 每次抓取后，对没有被引擎直接报告的指标按下表计算�
 更新后的内置 Strata 目录携带经源码哈希校验的运行时补丁，在同一回复中提供首次生成准入前的
 `timings.queue_ms`；它不包含模型加载及后续 MCP 轮次排队，也不启用正文监控。
 旧实例需更新部署并重建后才会输出该字段。具体源码证据及接入边界见
-[逐请求引擎排队耗时的观测边界](../dev/engine-queue-observation.md)。
+[逐请求引擎排队耗时的观测边界](../dev/engine-queue-observation.md)。该补丁只适用于 0.1.38 的旧镜像规格；
+Strata 0.2 的内置规格不携带它，回复里没有排队耗时，排队情况只能看 `requests_waiting`。

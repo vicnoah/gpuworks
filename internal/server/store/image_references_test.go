@@ -7,10 +7,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageReferenceCountsBatchesAndUsesIndexes(t *testing.T) {
-	st, err := Open("file:image_reference_counts?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_reference_counts"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +23,7 @@ func TestImageReferenceCountsBatchesAndUsesIndexes(t *testing.T) {
 	// One reference per batch of 500, plus an instance state on each side of
 	// the "unfinished" line.
 	for _, i := range []int{0, 600, 1199} {
-		if err := st.db.Create(&Deployment{Name: fmt.Sprintf("d%d", i), State: "running", Image: refs[i]}).Error; err != nil {
+		if err := st.db.Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: fmt.Sprintf("d%d", i), State: "running", Image: refs[i]}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,7 +33,7 @@ func TestImageReferenceCountsBatchesAndUsesIndexes(t *testing.T) {
 		proto.InstFailed:         refs[2],
 		proto.InstPendingRemoval: refs[3],
 	} {
-		if err := st.db.Create(&Instance{UUID: "inst-" + state, State: state, Image: ref}).Error; err != nil {
+		if err := st.db.Create(&Instance{TenantID: DefaultTenantID, UUID: "inst-" + state, State: state, Image: ref}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,7 +72,7 @@ func TestImageReferenceCountsBatchesAndUsesIndexes(t *testing.T) {
 }
 
 func TestImageCatalogSimplifyMigrationIsIdempotent(t *testing.T) {
-	st, err := Open("file:image_catalog_simplify_migration?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_catalog_simplify_migration"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestImageCatalogSimplifyMigrationIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := migrateImageCatalogSimplify(st.db); err != nil {
+		if err := migrateImageCatalogSimplify(uncheckedDB(st.db)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,7 +100,7 @@ func TestImageCatalogSimplifyMigrationIsIdempotent(t *testing.T) {
 }
 
 func TestReconcilePreservesInstalledTemplateMirror(t *testing.T) {
-	st, err := Open("file:installed-template-pin?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "installed-template-pin"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestReconcilePreservesInstalledTemplateMirror(t *testing.T) {
 }
 
 func TestReconcileWithdrawnImagesWithAliasesAndMalformedSources(t *testing.T) {
-	st, err := Open("file:withdrawn-aliases?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "withdrawn-aliases"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

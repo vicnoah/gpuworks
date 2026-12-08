@@ -1,6 +1,10 @@
 package auth
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // SessionPolicy bounds inactivity and the total lifetime of a management login.
 type SessionPolicy struct {
@@ -36,4 +40,17 @@ func (p SessionPolicy) Normalized() SessionPolicy {
 		p.MaxLifetime = 7 * 24 * time.Hour
 	}
 	return p
+}
+
+// SessionRef names a management session in the logs without revealing it: a
+// short digest of the session's token hash (the key management_sessions
+// stores), prefixed "s:". It is neither the cookie nor the hash, and cannot
+// be turned back into either, so a log reader can match a write to the
+// sign-in that opened its session (both lines carry the same reference) but
+// cannot use the session; an operator with the database can still map a
+// reference to its management_sessions row by recomputing it. A platform token is named by its
+// prefix instead, the identifier the console already lists it under.
+func SessionRef(tokenHash string) string {
+	sum := sha256.Sum256([]byte("gpuworks session ref\x00" + tokenHash))
+	return "s:" + hex.EncodeToString(sum[:6])
 }

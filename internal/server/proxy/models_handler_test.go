@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // modelIDs reads GET /v1/models as a client does.
@@ -56,7 +57,7 @@ func modelIDs(t *testing.T, p *Proxy, key string) (int, []string) {
 // polling it reads no deployment rows, the names it lists are the ones a
 // request can reach, and a name two deployments share is listed once.
 func TestModelsListsTheRoutedNamesWithoutReadingDeployments(t *testing.T) {
-	st, err := store.Open("file:proxy_models_routes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_models_routes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestModelsListsTheRoutedNamesWithoutReadingDeployments(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 20; i++ {
-		if _, err := st.CreateDeployment(&store.Deployment{Name: fmt.Sprintf("d%02d", i), ModelID: model.ID, NodeID: node.ID, ServedName: fmt.Sprintf("served-%02d", i), Engine: "vllm", State: "active"}); err != nil {
+		if _, err := createDeployment(st, &store.Deployment{Name: fmt.Sprintf("d%02d", i), ModelID: model.ID, NodeID: node.ID, ServedName: fmt.Sprintf("served-%02d", i), Engine: "vllm", State: "active"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,10 +79,10 @@ func TestModelsListsTheRoutedNamesWithoutReadingDeployments(t *testing.T) {
 	for range 2 {
 		legacySharedNameDeployment(t, st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "shared", Engine: "vllm", State: "active"})
 	}
-	if _, err := st.CreateDeployment(&store.Deployment{Name: "stopped", ModelID: model.ID, NodeID: node.ID, ServedName: "stopped", Engine: "vllm", State: store.DeployStopped}); err != nil {
+	if _, err := createDeployment(st, &store.Deployment{Name: "stopped", ModelID: model.ID, NodeID: node.ID, ServedName: "stopped", Engine: "vllm", State: store.DeployStopped}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDeployment(&store.Deployment{Name: "unnamed", ModelID: model.ID, NodeID: node.ID, Engine: "vllm", State: "active"}); err != nil {
+	if _, err := createDeployment(st, &store.Deployment{Name: "unnamed", ModelID: model.ID, NodeID: node.ID, Engine: "vllm", State: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := st.CreateAPIKey("models", 0)

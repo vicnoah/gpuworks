@@ -1,6 +1,6 @@
 # ADR 0069: KV 卸载后端是编译进来、按引擎划分的描述行，由一个组装点合成
 
-日期：2026-11-16 · 状态：已接受（修订 [ADR 0021](0021-platform-params-copyable-command.md) 的参数分类；沿用 [ADR 0028](0028-pd-disaggregated-deployment.md) 的 PD 角色与 [ADR 0067](0067-runtime-outcomes-as-codes.md) 的码）
+日期：2026-11-16 · 状态：已接受（修订 [ADR 0021](0021-platform-params-copyable-command.md) 的参数分类；沿用 [ADR 0028](0028-pd-disaggregated-deployment.md) 的 PD 角色与 [ADR 0067](0067-runtime-outcomes-as-codes.md) 的码）；后果中 `vllm/lmcache` 的厂商白名单由文末「修订（2026-12-07）」改为只有 NVIDIA
 
 ## 背景
 
@@ -32,7 +32,15 @@ vLLM 的 KV 卸载目前只有平台原生的一种：内存层（`kv_offloading
 ## 后果
 
 - 新增 KV 卸载后端：在 `kvbackend` 加一行、在 `deploy` 加一个构造函数（需要时加读回函数）并补测试；目前只有 vLLM 有卸载适配器，其他引擎的行会被测试拒绝，直到该引擎有自己的渲染与读回；不得在其他 Go 或 `ui/src` 中写后端 id 字面量（`scripts/arch-constraints.txt` 的 `kv_backend_id_literals` 预算，基线 0）。
-- 首个接入的外部后端是 `vllm/lmcache`（`LMCacheMPConnector`，`lmcache_driven`，连接节点侧 `tcp://localhost:5555`）：厂商白名单为 NVIDIA 与 Ascend、单节点拓扑、PD 下仅保留在 prefill 角色，且在 PD 组合的 `MultiConnector` 外层通过 `wrapper` 显式指定上游 `vllm.distributed.kv_transfer.kv_connector.v1.multi_connector` 模块路径以绕开 `vllm-ascend 0.30.0` `AscendMultiConnector` 的冷请求空块表回归。外部 LMCache 守护进程仍由节点运维独立管理。
+- 首个接入的外部后端是 `vllm/lmcache`（`LMCacheMPConnector`，`lmcache_driven`，连接节点侧 `tcp://localhost:5555`）：厂商白名单为 NVIDIA（最初也列了 Ascend，由「修订（2026-12-07）」撤下）、单节点拓扑、PD 下仅保留在 prefill 角色，且在 PD 组合的 `MultiConnector` 外层通过 `wrapper` 显式指定上游 `vllm.distributed.kv_transfer.kv_connector.v1.multi_connector` 模块路径以绕开 `vllm-ascend 0.30.0` `AscendMultiConnector` 的冷请求空块表回归。外部 LMCache 守护进程仍由节点运维独立管理。
 - 降级：旧版本 server 用普通 JSON 解码会丢掉 `kv_offload_backend`，选了外部后端的部署在旧版本上重启会以无卸载运行，编辑或草稿往返会删除该选择。这是记录在案的行为，由测试钉住。
 - 混合厂商集群里调度器不按后端厂商白名单筛节点，不支持的厂商在落位后校验时被拒。
 - 术语见 [领域词汇表](../../CONTEXT.md)。
+
+## 修订（2026-12-07）：LMCache 不再列昇腾
+
+1. **`vllm/lmcache` 行的厂商白名单只留 NVIDIA。**
+   - 原因：`LMCacheMPConnector` 由引擎进程从 `lmcache.integration.vllm.lmcache_mp_connector` 导入，这个模块必须装在推理镜像里。CUDA 的 vLLM runner 镜像随上游 base 预装 lmcache；昇腾的 runner 镜像都没有：`build/runner-images` 里没有一个 cann 档安装 lmcache 或其 NPU 适配，910B4 上用 `cann9.2-910b-vllm0.32.0rc1-r1` 实测 `import lmcache` 报 `ModuleNotFoundError`（GWKS-546）。白名单列着昇腾，部署表单就给昇腾卡显示 LMCache，评估与创建放行，实例启动后每次都以 `ModuleNotFoundError` 退出、被反复重建。最初把昇腾加进白名单时没有真机记录。
+   - 行为：白名单是表单（`kv_backends`）与目标校验共用的同一个谓词（决策 7），所以昇腾卡上不再出现 LMCache，评估、创建与启动返回已有的 `KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`。不新增码，也不改 `accelerator` 里昇腾的功能声明。理由有两条：`FeatureExternalKVCache` 表示"任一外部后端"，不是 LMCache 一家，从昇腾去掉它会把今后真能在昇腾上跑的外部后端一并关掉；白名单按后端划分，本来就是外部后端的厂商门（决策 7），缺的是某个后端在某个厂商镜像里的组件，正该落在这一行上。`accelerator` 里"厂商未声明即拒绝、引擎自己会拒的功能不让厂商变成部分支持"的机制（GWKS-817 的 CPU 权重卸载）描述的是厂商对一项引擎功能的支持，这里不适用。
+   - 存量：选了 LMCache 的昇腾部署下一次启动走同一个检查，被拒并带码。这些部署本来就起不来。
+2. **重新开放要有镜像和真机证据。** 某个昇腾镜像确实带上 LMCache 及其 NPU 适配，并按[接入一个新的加速卡厂商](../dev/add-accelerator-vendor.md)的评审规范在真机上跑通之后，才把昇腾加回来。如果只有部分镜像带，需要按镜像声明这项能力，那要先扩展 [ADR 0098](0098-kv-offload-capability-of-an-image.md)（它现在只约束原生后端，决策 3），不能直接把昇腾加回白名单。

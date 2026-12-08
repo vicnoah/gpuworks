@@ -1,6 +1,10 @@
 package api
 
-import "github.com/go-chi/chi/v5/middleware"
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5/middleware"
+)
 
 // compressJSON gzips the management API's JSON responses for clients that
 // accept it. At a thousand nodes and three thousand deployments the node and
@@ -11,3 +15,7 @@ import "github.com/go-chi/chi/v5/middleware"
 // connection (the writer implements http.Hijacker). The OpenAI-compatible
 // gateway and the agent connection are outside the group it applies to.
 var compressJSON = middleware.Compress(5, "application/json")
+
+// compressed is h behind compressJSON, for a route whose other checks must
+// stand before the compression.
+func compressed(h http.HandlerFunc) http.HandlerFunc { return compressJSON(h).ServeHTTP }

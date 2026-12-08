@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/version"
 )
 
 func TestStatusRequiresCurrentBusinessAdmissionAfterQuorumObservation(t *testing.T) {
@@ -35,6 +37,8 @@ func TestStatusRequiresCurrentBusinessAdmissionAfterQuorumObservation(t *testing
 	defer server.Close()
 	previous := statusQuorumFetch
 	t.Cleanup(func() { statusQuorumFetch = previous })
+	businessHealth := `{"status":"ok","version":"` + version.Version + `","edition":"` + version.Edition + `","nodes":3,"sessions":1}` + "\n"
+	closedHealth := `{"status":"ok","version":"` + version.Version + `","edition":"` + version.Edition + `"}` + "\n"
 	for _, mode := range []string{"closed", "admitted", "refused", "expired during quorum", "withdrawn"} {
 		t.Run(mode, func(t *testing.T) {
 			if ready, err := eligibility.Reprove(context.Background()); !ready || err != nil {
@@ -45,12 +49,18 @@ func TestStatusRequiresCurrentBusinessAdmissionAfterQuorumObservation(t *testing
 				eligibility.Invalidate(closeMaterialPass)
 			}
 			gate.setBusinessHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/api/v1/readyz" {
-					t.Errorf("unexpected readiness path: %s", r.URL.Path)
-				}
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Cache-Control", "no-store")
-				_, _ = w.Write([]byte(`{"status":"ready"}`))
+				switch r.URL.Path {
+				case "/api/v1/readyz":
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = w.Write([]byte(`{"status":"ready"}`))
+				case "/healthz":
+					// The business service answers liveness with its counts,
+					// as the API router does.
+					_, _ = w.Write([]byte(businessHealth))
+				default:
+					t.Errorf("unexpected business path: %s", r.URL.Path)
+				}
 			}))
 			if mode == "closed" || mode == "withdrawn" {
 				gate.setBusinessHandler(nil)
@@ -72,13 +82,24 @@ func TestStatusRequiresCurrentBusinessAdmissionAfterQuorumObservation(t *testing
 			if !strings.Contains(report, "Fault tolerant: true") || !strings.Contains(report, "Sync: observed") {
 				t.Fatal("business result erased independently observed raft facts")
 			}
+			// Liveness holds in every mode. An admitted member's business
+			// service answers it with its counts; otherwise the gate answers
+			// from the build alone.
 			response, err := http.Get(server.URL + "/healthz")
 			if err != nil {
 				t.Fatal(err)
 			}
+			body, err := io.ReadAll(response.Body)
 			response.Body.Close()
-			if response.StatusCode != http.StatusOK {
-				t.Fatal("process liveness changed with business readiness")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := closedHealth
+			if mode == "admitted" {
+				want = businessHealth
+			}
+			if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "application/json" || string(body) != want {
+				t.Fatalf("liveness: %d %q %q, want 200 application/json %q", response.StatusCode, response.Header.Get("Content-Type"), body, want)
 			}
 		})
 	}
@@ -144,73 +165,6 @@ func TestStatusReadinessRejectsEligibilityLossDuringActualSettingsRead(t *testin
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("readiness did not join original SQL read")
-			}
-		})
-	}
-}
-
-// afterReadinessRead runs fn each time the readiness probe's settings read
-// has returned its rows: after the real SQL and before the answer is published.
-func afterReadinessRead(t *testing.T, st *store.Store, fn func()) {
-	t.Helper()
-	name := "test:after-readiness-settings:" + t.Name()
-	if err := st.DB().Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
-		if tx.Statement.Table == "settings" {
-			fn()
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.DB().Callback().Query().Remove(name) })
-}
-
-func TestStatusReadinessRechecksAdmissionAfterOneRealRead(t *testing.T) {
-	for _, mode := range []string{"refused after the read", "request canceled after the read", "proof expires after the read", "withdrawn after the read"} {
-		t.Run(mode, func(t *testing.T) {
-			st, err := store.Open(filepath.Join(t.TempDir(), "business.db"), bus.New())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = st.Close() })
-			signer, err := auth.NewTokenSigner("status-final-check", time.Hour)
-			if err != nil {
-				t.Fatal(err)
-			}
-			base := time.Now()
-			var advance atomic.Int64
-			eligibility := newMaterialEligibility(func() time.Time { return base.Add(time.Duration(advance.Load())) }, func(context.Context) (bool, error) { return true, nil }, time.Second)
-			if ready, err := eligibility.Reprove(t.Context()); !ready || err != nil {
-				t.Fatalf("prepare: %t %v", ready, err)
-			}
-			gate := newBusinessHandlerGate()
-			gate.requireMaterialEligibility()
-			gate.setMaterialEligibility(eligibility)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var reads atomic.Int32
-			afterReadinessRead(t, st, func() {
-				if reads.Add(1) != 1 {
-					return
-				}
-				switch mode {
-				case "refused after the read":
-					eligibility.Invalidate(closeMaterialPass)
-				case "request canceled after the read":
-					cancel()
-				case "proof expires after the read":
-					advance.Store(int64(materialEligibilityWindow))
-				case "withdrawn after the read":
-					gate.setBusinessHandler(nil)
-				}
-			})
-			gate.setBusinessHandler(memberServiceHandler(api.Router(api.Deps{Store: st, AuthSigner: signer}), &App{store: st, memberState: memberState{materialEligibility: eligibility}}, nil))
-			rec := httptest.NewRecorder()
-			gate.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil).WithContext(ctx))
-			if rec.Code != http.StatusServiceUnavailable {
-				t.Fatalf("readiness ignored admission loss after its read: status=%d", rec.Code)
-			}
-			if reads.Load() != 1 {
-				t.Fatalf("reads=%d; require one SQL read, never replayed", reads.Load())
 			}
 		})
 	}

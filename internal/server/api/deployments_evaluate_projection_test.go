@@ -11,8 +11,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The spec declares two mirrors; one is already registered and the server
@@ -66,7 +66,7 @@ func TestEvaluateWeightSourcesWire(t *testing.T) {
 // A single-node draft answers no preflight at all; a multi-node draft answers
 // the structural summary, and the summary names the concrete rule that failed.
 func TestEvaluateInlinePreflightWire(t *testing.T) {
-	st, err := store.Open("file:evaluate_preflight_inline?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_preflight_inline"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestEvaluateInlinePreflightWire(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	h := &apiHandlers{d: Deps{Store: st}}
 	evaluate := func(body string) (bool, *dto.PreflightSummary) {
 		t.Helper()

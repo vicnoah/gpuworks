@@ -8,6 +8,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestRenameComputeNetworkMigration(t *testing.T) {
@@ -27,7 +29,7 @@ func TestRenameComputeNetworkMigration(t *testing.T) {
 		noMounts  = `{"launch":{"mounts":[]}}`
 	)
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,14 +202,14 @@ func TestRenameComputeNetworkMigration(t *testing.T) {
 
 	// A database without the tables (a fresh install before AutoMigrate), or
 	// with tables from before the columns, passes through.
-	empty, err := gorm.Open(sqlite.Open("file:rename-compute-network-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "rename-compute-network-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := migrateDB(empty, []migration{m}); err != nil {
 		t.Fatalf("empty database: %v", err)
 	}
-	old, err := gorm.Open(sqlite.Open("file:rename-compute-network-old?mode=memory&cache=shared"), &gorm.Config{})
+	old, err := gorm.Open(sqlite.Open(memdb.DSN(t, "rename-compute-network-old")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +230,7 @@ func TestRenameComputeNetworkMigration(t *testing.T) {
 // After the network types were renamed (migration 111) and the role (118),
 // a record written before both reads back as the current shape.
 func TestRenameMigrationsChainOnARecordFromBeforeBoth(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:rename-compute-network-chain?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "rename-compute-network-chain")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

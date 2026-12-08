@@ -107,6 +107,16 @@ func (s *Service) evaluatePlan(env evaluatePlanEnv) (evaluatePlanResult, bool) {
 		out.modelWeightBytes = previewPlan.Output.Breakdown.WeightBytes
 		resp.Breakdown = previewPlan.Output.Breakdown
 		result := previewPlan.Output.Result
+		if !result.OK {
+			if count := planning.CardCountOf(previewPlan.Input, &result.Message); count != nil {
+				// The node's own refusal is the template's rule turning down
+				// the card count the draft states: the field that states it
+				// carries the code the create answers (checkEverFits).
+				env.errs.add("", cardCountError(count, node.DisplayName(), result.Message))
+				env.out.fieldErrors(env.response, env.errs)
+				return evaluatePlanResult{}, false
+			}
+		}
 		if !previewPlan.Output.Fits() {
 			// Why it does not fit, as the controller would say it: waiting for
 			// holders to yield, or for sleepers' cards, reads as such.

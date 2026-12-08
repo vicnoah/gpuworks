@@ -8,16 +8,17 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 )
 
-// hygonSGLangPageSize is the KV page size the Hygon DTK SGLang build can run
-// with. Its flash-attention kernel (flash_attn_interface.vllm_mha_varlen_fwd)
+// hygonSGLangPageSize is the KV page size for the Hygon DTK flash-attention
+// backend. Its kernel (flash_attn_interface.vllm_mha_varlen_fwd)
 // only accepts 64-token paged KV blocks, and SGLang's default page size of 1
 // passes weight loading, graph capture and the health check, then dies on the
 // first forward_extend with "Paged KV cache block size must be 64" and a
 // VMFault. The backend is picked automatically on DCU when
 // --attention-backend is absent, so the requirement is the engine build's, not
-// something a spec opts into by naming fa3.
+// something a spec opts into by naming fa3. DeepSeek V4 uses its own backend.
 const hygonSGLangPageSize = "64"
 
 // isHygonSGLangSpec reports whether the spec runs SGLang on DTK. The vendor
@@ -34,11 +35,15 @@ func isHygonSGLangSpec(spec inferencecatalog.InferenceSpec) bool {
 // hygonSGLangPageSizeProblem names what is wrong with a spec's page size, or
 // returns "" when the spec pins the page size the DTK build requires.
 func hygonSGLangPageSizeProblem(args []string) string {
-	if count := commandFlagCount(args, "--page-size"); count != 1 {
-		return "has " + strconv.Itoa(count) + " --page-size flags, want exactly one --page-size " + hygonSGLangPageSize
+	want := hygonSGLangPageSize
+	if commandFlagValue(args, "--attention-backend") == "dsv4" {
+		want = "256"
 	}
-	if got := commandFlagValue(args, "--page-size"); got != hygonSGLangPageSize {
-		return "pins --page-size " + got + ", the DTK flash-attention kernel only runs with " + hygonSGLangPageSize
+	if count := commandFlagCount(args, "--page-size"); count != 1 {
+		return "has " + strconv.Itoa(count) + " --page-size flags, want exactly one --page-size " + want
+	}
+	if got := commandFlagValue(args, "--page-size"); got != want {
+		return "pins --page-size " + got + ", the selected Hygon attention backend requires " + want
 	}
 	return ""
 }
@@ -68,6 +73,49 @@ func TestEveryHygonSGLangSpecPinsTheDTKPageSize(t *testing.T) {
 		t.Fatal("no Hygon SGLang spec found; the predicate no longer matches the catalog")
 	}
 	t.Logf("checked %d Hygon SGLang specs", judged)
+}
+
+func TestDeepSeekV4FlashK100TP8(t *testing.T) {
+	_, spec := catalogSpec(t, "deepseek-ai/deepseek-v4-flash", "int8-sglang-hygon-k100-tp8")
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for flag, want := range map[string]string{"--attention-backend": "dsv4", "--page-size": "256", "--tp-size": "8"} {
+		if got := commandFlagValue(spec.Args, flag); got != want {
+			t.Errorf("%s = %q, want %q", flag, got, want)
+		}
+	}
+	for _, key := range []string{"SGLANG_OPT_SWIGLU_CLAMP_FUSION", "SGLANG_OPT_USE_JIT_KERNEL_FUSED_TOPK"} {
+		if spec.Env[key] != "0" {
+			t.Errorf("%s must be disabled on HIP", key)
+		}
+	}
+	for _, tc := range []struct {
+		nodes, cardsPerNode int
+		accept              bool
+	}{{2, 4, true}, {1, 8, true}, {1, 4, false}, {2, 8, false}, {4, 2, false}} {
+		result, err := placement.Resolve(t.Context(), spec.Placement.Resolver, placement.GPU{Count: tc.cardsPerNode, NNodes: tc.nodes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		accepted := result.Reason == ""
+		if accepted {
+			_, err = deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+				Engine: engine,
+				Params: deploy.Params{
+					ModelPath: "/model", APIPort: 30000, TensorParallel: tc.nodes * tc.cardsPerNode,
+					AssignedGPUs: tc.cardsPerNode, NNodes: tc.nodes,
+					TemplateArgs: spec.Args, TemplateEnv: spec.Env,
+				},
+				APIContract: spec.API,
+			})
+			accepted = err == nil
+		}
+		if accepted != tc.accept {
+			t.Errorf("%d nodes x %d cards: want accept=%t, placement=%q, launch=%v", tc.nodes, tc.cardsPerNode, tc.accept, result.Reason, err)
+		}
+	}
 }
 
 // TestHygonSGLangPageSizeGuardRejectsAViolation proves the sweep above is not

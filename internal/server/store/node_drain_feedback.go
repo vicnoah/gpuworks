@@ -16,7 +16,7 @@ import (
 // nil when there is none.
 func (s *Store) LatestDrainFailure(deploymentID, sourceNodeID, sourceInstanceID uint) (*Instance, error) {
 	var latest Instance
-	err := s.reader().Select("id", "node_id", "state", "message", "runtime_failure", "dist_group", "dist_attempt", "n_nodes").Where("deployment_id = ?", deploymentID).Order("id desc").First(&latest).Error
+	err := acrossTenants(s.reader()).db.Select("id", "node_id", "state", "message", "runtime_failure", "dist_group", "dist_attempt", "n_nodes").Where("deployment_id = ?", deploymentID).Order("id desc").First(&latest).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -32,9 +32,9 @@ func (s *Store) LatestDrainFailure(deploymentID, sourceNodeID, sourceInstanceID 
 		}
 		return nil, nil
 	}
-	recent := s.reader().Model(&Instance{}).Select("id").Where("deployment_id = ?", deploymentID).Order("id desc").Limit(latest.NNodes)
+	recent := acrossTenants(s.reader()).db.Model(&Instance{}).Select("id").Where("deployment_id = ?", deploymentID).Order("id desc").Limit(latest.NNodes)
 	var failed Instance
-	err = s.reader().Select("id", "message", "runtime_failure").Where("id IN (?) AND node_id <> ? AND dist_group = ? AND dist_attempt = ? AND state = ?", recent, sourceNodeID, latest.DistGroup, latest.DistAttempt, proto.InstFailed).Order("id desc").First(&failed).Error
+	err = acrossTenants(s.reader()).db.Select("id", "message", "runtime_failure").Where("id IN (?) AND node_id <> ? AND dist_group = ? AND dist_attempt = ? AND state = ?", recent, sourceNodeID, latest.DistGroup, latest.DistAttempt, proto.InstFailed).Order("id desc").First(&failed).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

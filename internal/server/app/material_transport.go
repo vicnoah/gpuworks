@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 const materialReplicaPath = "/_cluster/material-replicas"
@@ -196,7 +198,7 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 	stage = "digest"
 	if hex.EncodeToString(hash.Sum(nil)) != digest {
 		_ = temporary.Close()
-		return receipt, errors.New("material transfer digest mismatch")
+		return receipt, errMaterialTransferDigestMismatch
 	}
 	stage = "file_sync"
 	if err := receiver.syncFile(temporary); err != nil {
@@ -331,15 +333,57 @@ const (
 // receiver reports it reached no verdict (authorization unavailable, no
 // receiver started yet, or an interrupted check) or with independent evidence
 // that its database is partitioned from this member.
+//
+// code is the manifest receiver's refusal code (ADR 0095 decision 6): read
+// from its header, MATERIAL_MANIFEST_INTERRUPTED whenever the refusal is
+// labelled as reaching no verdict, and empty for an answer without one (an
+// older receiver, or another route).
 type materialReceiverStatus struct {
 	status       int
 	text         string
 	unauthorized bool
+	code         string
+	// awaitingUpgrade: the receiver also said it awaits a cluster upgrade
+	// (materialAwaitingHeader); still no verdict.
+	awaitingUpgrade bool
 }
 
 func newMaterialReceiverStatus(response *http.Response, text string) *materialReceiverStatus {
-	return &materialReceiverStatus{status: response.StatusCode, text: text,
+	status := &materialReceiverStatus{status: response.StatusCode, text: text,
 		unauthorized: response.StatusCode == http.StatusServiceUnavailable && uninspectedMaterialRefusal(response.Header.Get(materialRefusalHeader))}
+	status.awaitingUpgrade = status.unauthorized && response.Header.Get(materialAwaitingHeader) == materialAwaitingClusterUpgrade
+	if response.StatusCode == http.StatusServiceUnavailable {
+		switch code := response.Header.Get(materialManifestRefusalHeader); {
+		case status.unauthorized:
+			status.code = messages.ErrorMaterialManifestInterrupted
+		case knownMaterialManifestRefusal(code):
+			status.code = code
+		}
+	}
+	if status.code != "" {
+		status.text += " " + status.code
+	}
+	return status
+}
+
+func knownMaterialManifestRefusal(code string) bool {
+	switch code {
+	case messages.ErrorMaterialManifestNotReceived, messages.ErrorMaterialManifestNotCurrent,
+		messages.ErrorMaterialManifestInterrupted, messages.ErrorMaterialManifestReferencesNotPortable,
+		messages.ErrorMaterialManifestInstallFailed, messages.ErrorMaterialManifestNotInstalled,
+		messages.ErrorMaterialManifestChangedDuringCheck:
+		return true
+	}
+	return false
+}
+
+// materialManifestRefusalCode is the receiver's code in err, or "".
+func materialManifestRefusalCode(err error) string {
+	var status *materialReceiverStatus
+	if errors.As(err, &status) {
+		return status.code
+	}
+	return ""
 }
 
 func (e *materialReceiverStatus) Error() string { return e.text }
@@ -456,7 +500,12 @@ func verifyRemoteMaterialReplica(ctx context.Context, client *http.Client, endpo
 	if response.TLS == nil || len(response.TLS.PeerCertificates) == 0 || (len(response.TLS.VerifiedChains) == 0 && !transport.TLSClientConfig.InsecureSkipVerify) {
 		return errors.New("remote material peer identity was not verified")
 	}
-	if response.StatusCode != http.StatusOK || response.Header.Get("X-Gpuworks-Material-Member") != fmt.Sprint(expectedMemberID) || response.ContentLength != size {
+	if response.StatusCode != http.StatusOK {
+		// As in the HEAD probe: a refusal the receiver labels as made before
+		// reading any byte is an unavailable peer, not a replica that differs.
+		return newMaterialReceiverStatus(response, fmt.Sprintf("remote material read did not return current bytes: HTTP %d", response.StatusCode))
+	}
+	if response.Header.Get("X-Gpuworks-Material-Member") != fmt.Sprint(expectedMemberID) || response.ContentLength != size {
 		return errors.New("remote material member or length does not match")
 	}
 	hash := sha256.New()

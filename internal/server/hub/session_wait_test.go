@@ -53,7 +53,7 @@ func registeredSession(t *testing.T, h *Hub, uuid string) *Session {
 	h.register(sess)
 	t.Cleanup(func() {
 		h.deregister(sess)
-		sess.Close()
+		sess.End(endRevoked)
 	})
 	return sess
 }
@@ -83,7 +83,7 @@ func detachedSession(t *testing.T, h *Hub, uuid string) *Session {
 	h.register(sess)
 	t.Cleanup(func() {
 		h.deregister(sess)
-		sess.Close()
+		sess.End(endRevoked)
 	})
 	return sess
 }
@@ -254,7 +254,7 @@ func TestOpenTunnel_ReplacementThatDiesFailsTyped(t *testing.T) {
 	// on, so the answer is the typed error.
 	replacement := newDetachedSession(t, h, uuid)
 	h.register(replacement)
-	replacement.Close()
+	replacement.End(endRevoked)
 	t.Cleanup(func() {
 		h.deregister(replacement)
 	})
@@ -286,7 +286,7 @@ func TestDataLaneRoute_CtrlCloseReportsDistinctCause(t *testing.T) {
 		done <- err
 	}()
 	parked(waitSiteDataLane)
-	sess.markClosed()
+	sess.End(retireSessionClosed)
 
 	select {
 	case err := <-done:
@@ -323,7 +323,7 @@ func TestOpenTunnel_WaitsAcrossDeregisterThenRegister(t *testing.T) {
 	}()
 	parked(waitSiteDataLane)
 	h.deregister(old)
-	old.Close()
+	old.End(endRevoked)
 	// The waiter is now parked on the node, with no session in the table.
 	parked(waitSiteSession)
 	replacement := registeredSession(t, h, uuid)

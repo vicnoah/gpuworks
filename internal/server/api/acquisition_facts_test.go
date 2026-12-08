@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func jsonUint(id uint) string {
@@ -41,7 +42,7 @@ func TestNodeDisplayNamePrefersTheNameAPersonGaveTheNode(t *testing.T) {
 // Deployment read APIs must carry a human-readable node name alongside the
 // uuid, so no client has to render a raw identifier to an operator.
 func TestDeploymentAndPresenceCarryNodeNames(t *testing.T) {
-	st, err := store.Open("file:api_node_names?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_node_names"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestDeploymentAndPresenceCarryNodeNames(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := st.CreateDeployment(&store.Deployment{
+	deployment, err := createDeployment(st, &store.Deployment{
 		Name: "d", ModelID: model.ID, NodeID: target.ID, Engine: "vllm", ServedName: "m", State: "active",
 	})
 	if err != nil {

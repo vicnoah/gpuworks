@@ -8,12 +8,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The column-projected read requirement labels count from yields the same
 // system labels as the full node read.
 func TestNodesForLabelsYieldTheSameSystemLabels(t *testing.T) {
-	st, err := store.Open("file:planning_labels_projection?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_labels_projection"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestNodesForLabelsYieldTheSameSystemLabels(t *testing.T) {
 
 // Without its cards a node still carries every label but the card ones.
 func TestNodesForLabelsWithoutCardsLeavesOnlyCardLabelsOff(t *testing.T) {
-	st, err := store.Open("file:planning_labels_projection_nocards?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_labels_projection_nocards"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

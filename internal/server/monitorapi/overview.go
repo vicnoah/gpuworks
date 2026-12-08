@@ -66,7 +66,7 @@ func (s *Service) buildOverview(ctx context.Context, rng time.Duration) (dto.Mon
 	for _, row := range snap.Services {
 		insts := instByDep[row.DeploymentID]
 		dep := depByID[row.DeploymentID]
-		health := s.Health(row.DeploymentID, dep.HealthCheck, dep.HealthCheckThresholdSec)
+		health := s.Health(row.DeploymentID, dep.HealthCheck, dep.HealthCheckThresholdSec, &row.ReplicasReady)
 		services = append(services, serviceRowDTO(row, deploymentPlacement(dep, insts, nodeNames), deploymentState(dep), health))
 	}
 	sortByHealth(services)

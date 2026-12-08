@@ -6,10 +6,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestCandidatesBridgeVendorAndSeriesCompatibilityRules(t *testing.T) {
-	st, err := store.Open("file:imagecatalog_candidates_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "imagecatalog_candidates_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

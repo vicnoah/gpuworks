@@ -26,10 +26,11 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 	if err := normalizeLaunchConfigs(st); err != nil {
 		return err
 	}
-	// The stored priority switch is the one the deployment runs with; rows an
-	// earlier create stored on where the launch leaves it out are turned off,
-	// each with a timeline event. A row that cannot be read is logged and
-	// left as stored: it does not keep the server from starting.
+	// The stored priority switch is the one the deployment runs with: a
+	// one-time step turns off rows an earlier create stored on where the
+	// launch leaves it out, each with a timeline event, and records itself
+	// done so later starts read nothing for it. A row that cannot be read is
+	// logged and left as stored: it does not keep the server from starting.
 	off, skipped, err := deployment.TurnOffUnrunPriorityScheduling(st)
 	if err != nil {
 		return err
@@ -52,11 +53,6 @@ func applyStartupState(cfg Config, st *store.Store, catalogPackages *packages.St
 	}
 	if err := embedded.finish(st); err != nil {
 		return err
-	}
-	if recovered, err := st.RecoverServerBenchmarkRuns(); err != nil {
-		return err
-	} else if recovered > 0 {
-		log.Warn("recovered orphaned server benchmarks", "count", recovered)
 	}
 	// Express the configured model endpoint as site rules, the one place a
 	// node's download addresses come from, so node downloads stay hermetic

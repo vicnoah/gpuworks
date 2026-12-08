@@ -25,7 +25,7 @@ type DeploymentSettleFact struct {
 // queries whatever the number of deployments and instances.
 func (s *Store) DeploymentSettleFacts() ([]DeploymentSettleFact, error) {
 	var deps []Deployment
-	if err := s.reader().Select("ID", "State", "Replicas", "NNodes", "Placement").Order("id").Find(&deps).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select("ID", "State", "Replicas", "NNodes", "Placement").Order("id").Find(&deps).Error; err != nil {
 		return nil, err
 	}
 	var counts []struct {
@@ -33,14 +33,14 @@ func (s *Store) DeploymentSettleFacts() ([]DeploymentSettleFact, error) {
 		State        string
 		N            int
 	}
-	if err := s.reader().Model(&Instance{}).Select("deployment_id, state, count(*) AS n").Group("deployment_id, state").Scan(&counts).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&Instance{}).Select("deployment_id, state, count(*) AS n").Group("deployment_id, state").Scan(&counts).Error; err != nil {
 		return nil, err
 	}
 	var draining []struct {
 		DeploymentID uint
 		N            int
 	}
-	if err := s.reader().Table("instances").Select("instances.deployment_id, count(*) AS n").
+	if err := acrossTenants(s.reader()).db.Table("instances").Select("instances.deployment_id, count(*) AS n").
 		Joins("JOIN nodes ON nodes.id = instances.node_id").
 		Where("nodes.scheduling = ? AND instances.state NOT IN ?", NodeDraining, []string{proto.InstStopped, proto.InstFailed}).
 		Group("instances.deployment_id").Scan(&draining).Error; err != nil {

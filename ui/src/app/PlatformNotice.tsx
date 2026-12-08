@@ -27,9 +27,10 @@ export function platformNoticeShown(platform: ConsolePlatform | undefined, pathn
  * PlatformNotice states the limit on the whole server (GET
  * /api/v1/console/manifest, platform) above every page but the one that
  * lifts it: what is refused, and a control that opens that page when the
- * server names one for this user. Read-only and locked servers both serve
- * reads, so the pages show under it. The server decides and enforces the
- * limit.
+ * server names one for this user. Every limit serves reads, so the pages
+ * show under it; a server that refuses growth serves every feature too, and
+ * answers what it refuses with its code. The server decides and enforces
+ * the limit.
  */
 export default function PlatformNotice() {
   const { t } = useTranslation();

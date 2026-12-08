@@ -1,6 +1,6 @@
 # ADR 0080: 集群引擎经一个运行时接口编进 server，不再用构建标签切分
 
-日期：2026-11-21 · 状态：已接受，尚未实施（补充 [ADR 0070](0070-extension-tiers-and-edition-boundary.md) 决策 2，不改 [ADR 0071](0071-installable-extensions.md) 决策 18）
+日期：2026-11-21 · 状态：已接受，尚未实施（补充 [ADR 0070](0070-extension-tiers-and-edition-boundary.md) 决策 2，不改 [ADR 0071](0071-installable-extensions.md) 决策 18）；决策 6 由文末「修订（2026-12-04）」补充：需要补丁版 go-dqlite 客户端的用例另有一道门禁，默认失败（已实施）
 
 ## 背景
 
@@ -31,6 +31,8 @@
 4. **运行时拿到的是一个窄的宿主，不是 `*App`。** `haRuntime` 的方法今天收 `*App` 并直接读它的未导出字段。引擎出包之后，这些读取收敛成一个接口，由 `app` 实现。它是核心内部的组合，不是 `app.Host` 上的扩展点：ADR 0070 决策 5（扩展不拿 Store 与数据库句柄）继续成立，因为引擎是同一仓库里的核心代码，与核心一起重构、一起测试。
 5. **`nosqlite3` 作为构建开关在 Makefile 里统一给出**，不再和 `dqlite` 成对出现在目标里。架构检查新增一条：`cmd/gpuworks` 的依赖闭包里没有 go-dqlite 与 `mattn/go-sqlite3`。
 6. **带标签的测试变成引擎包的普通测试。** 需要真实辅助程序的用例在没有 `GPUWORKS_DQLITE_BIN` 时跳过并打印原因，`GPUWORKS_TEST_STRICT=1` 下失败。核心包（`store`、`api`、`app`）的既有测试要能对着集群后端再跑一遍，由 `testenv` 的一个运行时开关选择后端，取代今天的 `defaultDatabase` 标签对。
+
+   > 需要补丁版 go-dqlite 客户端的用例另有一道与 `GPUWORKS_TEST_STRICT` 无关的门禁，见文末「修订（2026-12-04）」。
 7. **社区发行版仍然不带集群功能**，集群命令、辅助程序、打包与入口层仍在企业仓库，是否授权仍未决定。本 ADR 只改引擎进入 server 的方式。
 
 ## 实施顺序
@@ -59,3 +61,19 @@
 
 - 未开始。上面的数字是 `52f24211a` 上的静态测量；带标签的测试集当时是否全部通过没有验证。
 - 接口的具体形状（方法集、窄宿主的字段）在第 1、2 步的合并请求里定，定下后回填本页。
+
+## 修订（2026-12-04）：需要补丁版 go-dqlite 客户端的用例
+
+带集群运行时的构建不链接本仓库 `go.mod` 要求的 go-dqlite v3.0.4，而是经工作区 `replace` 换成在它上面打了补丁的副本（补丁随原生构建放在那个构建的仓库里）。`internal/server/cluster` 的事务包装层（`transaction_connector_linux.go` 的 `transactionSQLTx.complete`）依赖补丁的行为：完成结果未知时不重放，超时或取消时及时让出写入准入。有 4 个用例验证的正是这些行为，在本仓库的客户端上必然失败；本仓库 CI 只编译它们，那个构建的 CI 只对着补丁版跑，两边都是绿的，没有一处检查断言链接的是补丁版。另有 1 个失败（`ProbeMember` 的短截止时间，约三成的运行）是本仓库自己的竞态：socket 截止时间先于 context 计时器触发时 `ctx.Err()` 还是 nil，已在 `probe_linux.go` 按截止时间是否已过补上 `context.DeadlineExceeded`，与补丁无关。
+
+1. **补丁版客户端按外部能力声明并探测，和数据库辅助程序一样。** 探测不需要辅助程序：经 `net.Pipe` 发出一次 `Leader` 调用，对端读完握手与请求后不回应，再取消一个没有截止时间的 context；调用以 `context.Canceled` 结束是补丁版；调用一直阻塞，1 秒后探测关闭 pipe，结束的错误不是 `context.Canceled` 的是未打补丁的版本；1 秒内以别的错误结束是探测失败。探测结束时等它起的 goroutine 退出，结果在测试进程内缓存。探测只看补丁的「进行中调用随取消结束」一半，错误分类那一半由同一个补丁带来；上游若只接受其中一半，门禁要随之改成分别探测。
+2. **门禁默认失败，与 `GPUWORKS_TEST_STRICT` 无关。** 补丁版：照常运行。未打补丁且设了 `GPUWORKS_DQLITE_CLIENT=upstream`：跳过，原因以 `needs the patched go-dqlite client` 开头。未打补丁又没设：失败。只看 STRICT 不够：那个构建的引擎作业以 `GPUWORKS_TEST_STRICT=0` 运行，补丁一旦丢失，这些用例会静默跳过。门禁挂在 `TestNativeCompletionUsesOriginalBeginDeadline`、`TestNativeCompletionCancellationWithoutDeadlineDiscardsWire`、`TestNativeWriterAdmissionWaitsForActualCompletion/unknown-commit`，以及 `TestFailedCommitKeepsWriterAdmissionUntilPhysicalClose` 两个子测试里各一个 `observer-timeout-is-not-a-bad-connection`（独立观察者超时的错误分类）；准入约定的主体在两种客户端上都跑。
+3. **本仓库的入口声明未打补丁的版本。** `make test-dqlite-engine` 默认设 `GPUWORKS_DQLITE_CLIENT=upstream`（`DQLITE_CLIENT=` 去掉），以 `-v` 运行，跑完报告这类跳过数。CI 在 `check-tagged-build` 之后运行 `make test-dqlite-client`：只跑探测 `TestDqliteClientCapabilityProbe`，几秒钟，要求它在限定时间内给出结论、不留下 goroutine，并且在本仓库 `go.mod` 下判定为未打补丁。哪天 `go.mod` 换成补丁版，这一步失败，提醒同时改门禁与本节。
+4. **正向断言在带集群运行时的构建里。** 它的 CI 不设这个变量，日志出现上述跳过原因即失败；打包时核对 server 实际链接的 go-dqlite 是补丁副本，并在组装工作区时要求本仓库 `go.mod` 的 go-dqlite 版本等于补丁的基线。这些检查在那个构建的仓库里；server 运行时不做这项自检。
+5. **补丁内容。** 记在这里，供负责人决定是否向 canonical/go-dqlite 提交；本次不提交。补丁基于 v3.0.4，改 `internal/protocol/protocol.go` 与 `driver/driver.go`：
+   - 进行中的调用响应取消：`Call`、`More`、`Interrupt` 经 `context.AfterFunc` 在取消时关闭本次调用持有的底层连接（TLS 连接直接关裸 socket，不等 close_notify）。上游只把截止时间设到 socket 上，没有截止时间的取消打断不了进行中的调用，例如一条一直占着写入准入的 COMMIT。
+   - 被打断的连接不再复用：标为坏连接，之后还没发出的请求拿到 `io.EOF` 换新连接，不捐回 `LeaderTracker` 的共享池。
+   - socket 截止时间先于 context 计时器触发时，同样按 `context.DeadlineExceeded` 返回。
+   - `driverError` 遇到 `context.Canceled` 或 `context.DeadlineExceeded` 时原样返回。上游把任何 `*net.OpError`，包括截止时间造成的 i/o timeout，都映射成 `driver.ErrBadConn`，`database/sql` 于是在新连接上重发一条服务端可能已经执行过的写，违反 `database/sql/driver` 对 `ErrBadConn` 的约定。
+
+   最后一条是独立、明确的缺陷，改动小，可以单独提交；前三条涉及 TLS 的关闭方式与共享连接池，设计上会有讨论。上游被接受并发版后，补丁变小，本仓库对应的门禁也可以随之去掉。

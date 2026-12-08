@@ -18,6 +18,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
+	"gpuworks.ai/gpuworks/internal/server/aihelper/aihelpertest"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
@@ -229,9 +230,9 @@ func (l *routeReadingLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	batch := l.batch
 	l.mu.Unlock()
 	if len(tools) >= len(batch) {
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+		aihelpertest.WriteCompletion(w, req.Stream, `{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
 		return
 	}
 	args, _ := json.Marshal(fmt.Sprintf(`{"path":%q,"limit":200}`, batch[len(tools)]))
-	fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c%d","type":"function","function":{"name":"call_api","arguments":%s}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`, len(tools), args)
+	aihelpertest.WriteCompletion(w, req.Stream, fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c%d","type":"function","function":{"name":"call_api","arguments":%s}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`, len(tools), args))
 }

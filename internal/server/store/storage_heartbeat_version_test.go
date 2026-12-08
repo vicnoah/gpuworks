@@ -32,7 +32,7 @@ func TestStorageTaskHeartbeatCarriesTheServersVersion(t *testing.T) {
 	if hb == nil {
 		t.Fatalf("the heartbeat node got no heartbeat: %+v", tasks)
 	}
-	identity := f.st.ControlPlaneIdentity()
+	identity := controlPlaneIdentityOf(t, f.st)
 	if hb.Version != "v9.9.9-test" || hb.ControlPlaneID != identity.ID || hb.IntervalSeconds != int(StorageHeartbeatInterval.Seconds()) {
 		t.Fatalf("heartbeat = %+v", hb)
 	}

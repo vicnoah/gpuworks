@@ -100,7 +100,7 @@ func TestCreateAndReloadPreservesVLLMContextAuto(t *testing.T) {
 	}
 	body := fmt.Sprintf(`{"name":"context-auto","served_name":"context-auto","model_id":%d,"node_uuid":"fixture-node","engine":"vllm","image":"vllm/vllm-openai:v0.30.0"}`, modelID)
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 	}

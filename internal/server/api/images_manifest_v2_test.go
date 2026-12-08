@@ -10,10 +10,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImportManifestV2ReconcilesOfficialAndSupportsSourceFilter(t *testing.T) {
-	st, err := store.Open("file:api_manifest_v2_import?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_manifest_v2_import"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestImportManifestV2ReconcilesOfficialAndSupportsSourceFilter(t *testing.T)
 }
 
 func TestCommunityImportGroupsRepositoryByFramework(t *testing.T) {
-	st, err := store.Open("file:api_community_framework_grouping?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_community_framework_grouping"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestCommunityImportGroupsRepositoryByFramework(t *testing.T) {
 // fetched from. A retired launch-default field is refused, and an empty patch
 // says what it needs.
 func TestPatchImageVersionAcceptsOnlyAcquisitionFields(t *testing.T) {
-	st, err := store.Open("file:api_image_version_patch?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_image_version_patch"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestPatchImageVersionAcceptsOnlyAcquisitionFields(t *testing.T) {
 }
 
 func TestPatchCommunitySeriesCommonCandidates(t *testing.T) {
-	st, err := store.Open("file:api_series_common_patch?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_series_common_patch"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestPatchCommunitySeriesCommonCandidates(t *testing.T) {
 // version. They are no longer catalog data: the import succeeds, keeps the
 // version facts, and the retired keys reach nothing.
 func TestImportCommunityImageIgnoresRetiredLaunchDefaults(t *testing.T) {
-	st, err := store.Open("file:api_community_runspec_import?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_community_runspec_import"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestImportCommunityImageIgnoresRetiredLaunchDefaults(t *testing.T) {
 // from the tag: the half-declared row it would admit is exactly the shape
 // that once made automatic image selection flip between call sites.
 func TestImportRejectsFrameworkWithoutFrameworkVersion(t *testing.T) {
-	st, err := store.Open("file:api_framework_version_gate?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_framework_version_gate"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

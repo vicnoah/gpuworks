@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/kubemanifest"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -134,7 +135,7 @@ func (a *apiHandlers) listKubeClusters(w http.ResponseWriter, r *http.Request) {
 	claims, _ := a.claimsFromRequest(r)
 	// The assistant reads this list as the asking administrator but never
 	// gets the apply command: it carries the enrollment token.
-	admin := claims.Role == "admin" && !isAssistantRead(r)
+	admin := claims.May(auth.ActionClustersManage) && !isAssistantRead(r)
 	views, err := a.kubeEntryViews(r.Context(), rows, admin)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

@@ -31,14 +31,14 @@ func createTestDeployment(t *testing.T, st *store.Store, dep *store.Deployment) 
 			reqs = map[string][]string{"gpuworks.ai/node": {node.UUID}}
 		}
 	}
-	return st.CreateDeploymentWithRequirements(normalizeFixtureLaunchConfig(t, dep), reqs)
+	return createDeploymentWithRequirements(st, normalizeFixtureLaunchConfig(t, dep), reqs)
 }
 
 // createTestDeploymentWithRequirements is createTestDeployment for a
 // deployment that bounds where it may run.
 func createTestDeploymentWithRequirements(t *testing.T, st *store.Store, dep *store.Deployment, reqs map[string][]string) (*store.Deployment, error) {
 	t.Helper()
-	return st.CreateDeploymentWithRequirements(normalizeFixtureLaunchConfig(t, dep), reqs)
+	return createDeploymentWithRequirements(st, normalizeFixtureLaunchConfig(t, dep), reqs)
 }
 
 func normalizeFixtureLaunchConfig(t *testing.T, dep *store.Deployment) *store.Deployment {

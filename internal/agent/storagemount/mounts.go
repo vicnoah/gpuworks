@@ -12,13 +12,18 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"gpuworks.ai/gpuworks/internal/storagerules"
 )
 
 // mountRecord is a mount this agent created, kept so it can be unmounted later, also after a
 // restart. The export guards against unmounting something else that was mounted over the path.
+// Options are what the agent passed to mount -o; a record from an agent that did not keep them
+// has none.
 type mountRecord struct {
-	Path   string `json:"path"`
-	Export string `json:"export"`
+	Path    string `json:"path"`
+	Export  string `json:"export"`
+	Options string `json:"options,omitempty"`
 }
 
 type stateFile struct {
@@ -64,12 +69,24 @@ func (m *Manager) saveStateLocked() {
 	}
 }
 
-func (m *Manager) recordMount(path, export string) {
+func (m *Manager) recordMount(path, export, options string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	path = filepath.Clean(path)
-	m.mounted[path] = mountRecord{Path: path, Export: export}
+	m.mounted[path] = mountRecord{Path: path, Export: export, Options: options}
 	m.saveStateLocked()
+}
+
+// ownOptions are the options this agent mounted export on path with, when the mount there is
+// its own and it kept them.
+func (m *Manager) ownOptions(path, export string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.mounted[filepath.Clean(path)]
+	if !ok || normalizeSource(r.Export) != normalizeSource(export) {
+		return ""
+	}
+	return r.Options
 }
 
 func (m *Manager) forgetMount(path string) {
@@ -144,7 +161,7 @@ func (m *Manager) runMount(ctx context.Context, key, export, path, opts string, 
 		res.out, res.err = m.o.Runner(cctx, "mount", "-t", "nfs", "-o", opts, export, path)
 		res.timedOut = cctx.Err() != nil && errors.Is(cctx.Err(), context.DeadlineExceeded)
 		if res.err == nil && record {
-			m.recordMount(path, export)
+			m.recordMount(path, export, opts)
 		}
 		return nil
 	})
@@ -253,4 +270,15 @@ func (m *Manager) unmountOne(ctx context.Context, entries []MountEntry, r mountR
 		m.forgetMount(r.Path)
 		log.Info("storagemount: unmounted")
 	}
+}
+
+// reportableOptions is the options a mount reports: none when they are longer
+// than a node's report holds (storagerules.MaxEffectiveMountOptionsLen), which
+// only a storage saved before its options were limited has. The server then
+// says it cannot compare them, rather than comparing a cut-off value.
+func reportableOptions(opts string) string {
+	if len(opts) > storagerules.MaxEffectiveMountOptionsLen {
+		return ""
+	}
+	return opts
 }

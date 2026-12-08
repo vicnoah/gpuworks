@@ -11,11 +11,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func launchKVFixture(t *testing.T) (*store.Store, *store.Model, *store.InferenceModel, *store.InferenceModel) {
 	t.Helper()
-	st, err := store.Open("file:planning_launch_kv_selection?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_launch_kv_selection"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestPlanLaunchUsesSelectedCatalogKVForPreviewAndController(t *testing.T) {
 	controller.APIPort = 31000
 	preview := request
 	preview.Preview = true
-	preview.Source = LaunchSourceFromRequest(dep.Image, source.Overrides)
+	preview.Source = LaunchSourceFromRequest(dep.Image, source.Overrides, deploy.ResourceLayer{})
 
 	controllerPlan, err := PlanLaunch(context.Background(), st, storeNetworks(st), controller)
 	if err != nil {

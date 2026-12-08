@@ -131,7 +131,7 @@ func (a *apiHandlers) setDeploymentDGPUQuota(w http.ResponseWriter, r *http.Requ
 		writeErr(w, status, err)
 		return
 	}
-	a.d.Store.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, store.EventDeploymentDGPUQuotaChanged, map[string]any{
+	a.d.Store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, store.EventDeploymentDGPUQuotaChanged, map[string]any{
 		"from_bytes": dep.VRAMLimitBytes, "to_bytes": limit, "live": len(live), "pending": len(pending),
 	})
 	updated, err := a.d.Store.GetDeployment(dep.ID)

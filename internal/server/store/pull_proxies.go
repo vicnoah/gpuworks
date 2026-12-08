@@ -61,18 +61,19 @@ func proxyURLWithLogin(raw, username, password string) string {
 // their passwords decrypted. The slice is shared: callers must not modify it.
 func (s *Store) PullProxies() ([]PullProxySpec, error) {
 	s.pullCache.mu.RLock()
-	if s.pullCache.proxiesLoaded {
+	if s.pullCache.proxiesLoaded && s.pullCache.fresh(s.pullCache.proxiesAt) {
 		proxies := s.pullCache.proxies
 		s.pullCache.mu.RUnlock()
 		return proxies, nil
 	}
 	s.pullCache.mu.RUnlock()
+	readAt := elapsedClock()
 	proxies, err := s.readPullProxies(s.db)
 	if err != nil {
 		return nil, err
 	}
 	s.pullCache.mu.Lock()
-	s.pullCache.proxies, s.pullCache.proxiesLoaded = proxies, true
+	s.pullCache.proxies, s.pullCache.proxiesLoaded, s.pullCache.proxiesAt = proxies, true, readAt
 	s.pullCache.mu.Unlock()
 	return proxies, nil
 }

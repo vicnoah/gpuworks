@@ -111,11 +111,17 @@ func PlacementStrategyOf(stated string) (store.PlacementStrategy, error) {
 // built for one vendor, so its vendor is a fact from the moment it is
 // created. A node that reports no recognized vendor leaves it unstated.
 func WithNodeVendor(reqs nodelabel.Requirements, node *store.Node) nodelabel.Requirements {
-	if len(reqs[nodelabel.KeyVendor]) > 0 || node == nil {
+	if node == nil {
 		return reqs
 	}
-	vendor := accelerator.NormalizeVendor(node.GPUVendor)
-	if vendor == "" {
+	return WithVendor(reqs, node.GPUVendor)
+}
+
+// WithVendor fills the vendor requirement with vendor when reqs state none;
+// a vendor that is not one leaves them as they are.
+func WithVendor(reqs nodelabel.Requirements, vendor string) nodelabel.Requirements {
+	vendor = accelerator.NormalizeVendor(vendor)
+	if len(reqs[nodelabel.KeyVendor]) > 0 || vendor == "" {
 		return reqs
 	}
 	out := make(nodelabel.Requirements, len(reqs)+1)

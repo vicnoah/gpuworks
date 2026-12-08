@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Deleting a deployment is a statement about the live configuration, not an
@@ -11,7 +12,7 @@ import (
 // remain addressable by UUID, because that history is what a failure is
 // diagnosed from after the fact.
 func TestDeleteDeploymentRemovesInstancesButKeepsEvents(t *testing.T) {
-	st, err := Open("file:store_delete_deployment_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_delete_deployment_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,6 @@ func TestDeleteDeploymentRemovesInstancesButKeepsEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.AddInstanceEvent(inst.ID, "state", "created", "")
 	st.AddInstanceEventCode(inst, "state", instanceEventStateChanged,
 		map[string]any{"state": "failed", "detail": "engine exited"})
 
@@ -80,7 +80,7 @@ func TestDeleteDeploymentRemovesInstancesButKeepsEvents(t *testing.T) {
 // off one. It is recorded against the deployment instead, and that is the only
 // trace a deployment that could never be placed leaves anywhere the API reaches.
 func TestDeploymentEventWithoutInstance(t *testing.T) {
-	st, err := Open("file:store_deployment_event_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_deployment_event_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestDeploymentEventWithoutInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.AddDeploymentEventCode(dep.ID, EventKindSchedule, EventDeploymentUnschedulable,
+	st.AddDeploymentEventCode(dep.TenantID, dep.ID, EventKindSchedule, EventDeploymentUnschedulable,
 		map[string]any{"code": "no_free_gpu", "tp": 2})
 
 	ev, found, err := st.LatestScheduleEvent(dep.ID)

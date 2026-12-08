@@ -20,9 +20,7 @@ func TestRelayDoesNotTakeBackANodeAnotherConnectionReplaced(t *testing.T) {
 	var attached atomic.Int64
 	attach := func(_ context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
 		attached.Add(1)
-		near, far := net.Pipe()
-		go h.ServeRelayedConn(far, lane, sessionID, remote)
-		return near, 1, true, nil
+		return h.RelayInProcess(lane, sessionID, remote), 1, true, nil
 	}
 	relay := NewAgentRelay(nil, attach, func() (uint64, bool) { return 1, true })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { relay.ServeWS(w, r, r.RemoteAddr) }))
@@ -64,9 +62,7 @@ func TestRelayedSessionMayRegisterAgainUnderItsOwnIdentity(t *testing.T) {
 	h := newTestHub(t)
 	uuid, token := newTestNode(t, h.store)
 	attach := func(_ context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
-		near, far := net.Pipe()
-		go h.ServeRelayedConn(far, lane, sessionID, remote)
-		return near, 1, true, nil
+		return h.RelayInProcess(lane, sessionID, remote), 1, true, nil
 	}
 	relay := NewAgentRelay(nil, attach, func() (uint64, bool) { return 1, true })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { relay.ServeWS(w, r, r.RemoteAddr) }))
@@ -76,7 +72,7 @@ func TestRelayedSessionMayRegisterAgainUnderItsOwnIdentity(t *testing.T) {
 	h.mu.RLock()
 	before := h.sessions[uuid]
 	h.mu.RUnlock()
-	before.Close() // the serving member ends the session; the agent's connection is fine
+	before.End(endRevoked) // the serving member ends the session; the agent's connection is fine
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		h.mu.RLock()

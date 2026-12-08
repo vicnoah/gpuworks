@@ -6,11 +6,13 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestAPIKeyScopeMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +84,7 @@ func TestAPIKeyScopeMigration(t *testing.T) {
 		t.Fatalf("restart after rollback: err=%v", err)
 	}
 
-	empty, err := gorm.Open(sqlite.Open("file:api-key-scope-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "api-key-scope-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

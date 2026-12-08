@@ -17,6 +17,13 @@ import (
 // sessions deliberately have no data-lane session ID.
 func upgradeHandshakePeer(t *testing.T, h *Hub, token, version, laneID string, smoke bool) (*Session, net.Conn, error) {
 	t.Helper()
+	return helloHandshakePeer(t, h, laneID, proto.Hello{ProtoMin: 1, ProtoMax: 1, NodeToken: token, Version: version, Smoke: smoke})
+}
+
+// helloHandshakePeer runs the actual handshake and control decoder for the
+// agent hello stated.
+func helloHandshakePeer(t *testing.T, h *Hub, laneID string, hello proto.Hello) (*Session, net.Conn, error) {
+	t.Helper()
 	server, peer := net.Pipe()
 	s := newSession(h, nil, server)
 	s.sessionID = laneID
@@ -45,7 +52,7 @@ func upgradeHandshakePeer(t *testing.T, h *Hub, token, version, laneID string, s
 	if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.NewEncoder(peer).Encode(proto.Envelope{T: proto.THello, D: mustJSON(t, proto.Hello{ProtoMin: 1, ProtoMax: 1, NodeToken: token, Version: version, Smoke: smoke})}); err != nil {
+	if err := json.NewEncoder(peer).Encode(proto.Envelope{T: proto.THello, D: mustJSON(t, hello)}); err != nil {
 		t.Fatal(err)
 	}
 	dec := json.NewDecoder(peer)
@@ -220,7 +227,7 @@ func TestAgentUpgradeConnectionDoesNotExposeAClosedSession(t *testing.T) {
 	s := h.session(uuid)
 	s.upgradeSessionID = "closed-attempt"
 	s.upgradeReady.Store(true)
-	s.markClosed()
+	s.End(retireSessionClosed)
 	if _, connected := h.AgentUpgradeConnection(uuid); connected {
 		t.Fatal("closed control session was reported connected")
 	}

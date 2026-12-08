@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
+
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
@@ -119,13 +121,22 @@ func (a *apiHandlers) deploymentPool(dep *store.Deployment) (*planning.Pool, int
 		return nil, 0, err
 	}
 	admission := planning.TargetRefusalFor(dep, reqs, func() (*store.Model, error) { return a.d.Store.GetModel(dep.ModelID) }, online)
+	var floorErr error
 	pool := planning.BuildPool(planning.PoolFacts{
 		Nodes: nodes, Held: held, Files: files, Facts: facts, Instances: instances,
 		Online: online, Requirements: reqs, Strategy: dep.PlacementStrategy, Need: planning.ReplicaGPUNeed(dep), Placement: placement,
 		TargetRefusal: admission.Refusal,
+		DriverFloor: func() *deploy.DriverFloor {
+			floor, err := planning.LoadImageDriverFloor(a.d.Store, dep.Image)
+			floorErr = err
+			return floor
+		},
 	})
 	if err := admission.Err(); err != nil {
 		return nil, 0, err
+	}
+	if floorErr != nil {
+		return nil, 0, floorErr
 	}
 	return pool, len(nodes), nil
 }

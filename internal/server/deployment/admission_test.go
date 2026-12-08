@@ -11,10 +11,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestAdmitDeploymentModelRequiresReachableSourceBeforeCreate(t *testing.T) {
-	st, err := store.Open("file:deployment_admission?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_admission"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func TestAdmitDeploymentModelRequiresReachableSourceBeforeCreate(t *testing.T) {
 }
 
 func TestAdmitDeploymentModelAcceptsCompleteLocalArtifact(t *testing.T) {
-	st, err := store.Open("file:deployment_admission_present?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_admission_present"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

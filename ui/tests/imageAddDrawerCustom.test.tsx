@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { chooseOption, openSelect } from "./helpers/zeronSelect.ts";
 import { choose, openDrawer, renderPage } from "./helpers/imageAddDrawerHarness.tsx";
 import { imageEngines, json, zhImages } from "./helpers/imagesHarness.ts";
-import { selectOptions } from "./helpers/imageAddDrawerCases.ts";
 
 const { act, fireEvent, screen, waitFor, within } = await import("@testing-library/react");
 
@@ -45,10 +44,13 @@ test("custom archive acquisition addresses are authorized only after the image f
 });
 
 test("the custom engine list is GET /images/engines as served, and the import sends no purpose", async () => {
-  const { calls, user } = renderPage((call) =>
-    call.method === "POST" && call.path === "/api/v1/images/import"
-      ? json(200, { items: [{ id: 9, name: "gpuworks/strata", engine: "callable", purpose: "inference", framework: "cuda", source: "custom", enabled: true, version_count: 1, present_nodes: 0, total_nodes: 0 }], total: 1 })
-      : undefined);
+  const failureReason = "Image registration is temporarily unavailable";
+  const imported = { id: 9, name: "gpuworks/strata", engine: "callable", purpose: "inference", framework: "cuda", source: "custom", enabled: true, version_count: 1, present_nodes: 0, total_nodes: 0 };
+  let attempts = 0;
+  const { calls, user } = renderPage((call) => {
+    if (call.method !== "POST" || call.path !== "/api/v1/images/import") return;
+    return ++attempts === 1 ? json(502, { message: failureReason }) : json(200, { items: [imported], total: 1 });
+  });
   await screen.findByRole("button", { name: "vLLM · CUDA" });
   const drawer = await openDrawer(user, "自定义镜像");
   await chooseOption(within(drawer).getByRole("combobox", { name: zhImages.import.method }), zhImages.import.url.title);
@@ -56,11 +58,10 @@ test("the custom engine list is GET /images/engines as served, and the import se
   assert.equal(calls.some((call) => call.path === "/api/v1/engines"), false, "the deploy engine profiles are not read");
 
   const engine = within(drawer).getByRole("combobox", { name: zhImages.import.engine });
-  fireEvent.mouseDown(engine);
-  // The server's labels, in the server's order.
-  await waitFor(() => assert.deepEqual(selectOptions(), imageEngines.map((option) => option.label)));
-  assert.deepEqual(selectOptions(), ["vLLM", "vLLM Omni", "SGLang", "Callable"]);
-  fireEvent.mouseDown(engine);
+  const labels = await openSelect(engine);
+  assert.deepEqual(labels, imageEngines.map((option) => option.label));
+  assert.deepEqual(labels, ["vLLM", "vLLM Omni", "SGLang", "Callable"]);
+  await user.keyboard("{Escape}");
 
   await user.type(within(drawer).getByRole("textbox", { name: zhImages.import.imageRef }), "gpuworks/strata:0.1-gw4");
   await choose(engine, "Callable");
@@ -76,19 +77,47 @@ test("the custom engine list is GET /images/engines as served, and the import se
     "the real import API requires a version whenever a framework is declared");
   await user.type(within(drawer).getByRole("textbox", { name: zhImages.import.frameworkVersion }), "13.0");
   await user.click(within(drawer).getByRole("button", { name: zhImages.import.addImage }));
-  await waitFor(() => assert.ok(calls.some((call) => call.path === "/api/v1/images/import")));
-  const body = JSON.parse(calls.find((call) => call.path === "/api/v1/images/import")?.body ?? "{}");
+  const error = await within(drawer).findByRole("alert");
+  assert.equal(error.textContent, failureReason);
+  await user.click(within(drawer).getByRole("button", { name: zhImages.import.addImage }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: zhImages.import.title.custom }), null));
+  const imports = calls.filter(call => call.path === "/api/v1/images/import");
+  assert.equal(imports.length, 2);
+  assert.equal(imports[0].body, imports[1].body, "retry preserves the original draft");
+  const body = JSON.parse(imports[1].body ?? "{}");
   assert.equal(body.series.length, 1);
   const series = body.series[0];
   assert.equal(series.engine, "callable");
   assert.equal(series.framework, "cuda");
   assert.equal(series.source, "custom");
   assert.equal("purpose" in series, false, "purpose is left to the server default");
+  assert.equal("name" in series, false, "an untouched series name lets the server derive it from the repository");
   assert.equal("common_args" in series || "common_env" in series, false);
   assert.deepEqual(series.versions, [{
     engine_version: "", framework_version: "13.0", arch: "multi", image_ref: "gpuworks/strata:0.1-gw4",
     source: "custom", rolling_tag: false, registry_sources: [],
   }]);
+});
+
+test("a rejected import stays visible in the open drawer and clears when the drawer is reopened", async () => {
+  const reason = "This image tag already exists";
+  const { user } = renderPage((call) => {
+    if (call.method === "POST" && call.path === "/api/v1/images/import") return json(409, { message: reason });
+  });
+  const drawer = within(await openDrawer(user, "自定义镜像"));
+  const form = zhImages.import;
+  await chooseOption(drawer.getByRole("combobox", { name: form.method }), form.url.title);
+  await user.type(drawer.getByRole("textbox", { name: form.imageRef }), "example/runner:v1");
+  await choose(drawer.getByRole("combobox", { name: form.engine }), "vLLM");
+  await choose(drawer.getByRole("combobox", { name: form.framework }), "CUDA");
+  await user.type(drawer.getByRole("textbox", { name: form.frameworkVersion }), "13.0");
+  await user.click(drawer.getByRole("button", { name: form.addImage }));
+
+  assert.equal((await drawer.findByRole("alert")).textContent, reason);
+  await user.click(drawer.getByRole("button", { name: "关闭" }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: form.title.custom }), null));
+  const reopened = within(await openDrawer(user, "自定义镜像"));
+  assert.equal(reopened.queryByText(reason), null);
 });
 
 test("switching methods discards a late URL preview and allows a fresh one after switching back", async () => {
@@ -117,12 +146,12 @@ test("switching methods discards a late URL preview and allows a fresh one after
   assert.equal(calls.filter(call => call.path === "/api/v1/images/import").length, 0);
   assert.deepEqual(await openSelect(method), [zhImages.import.local.enable, zhImages.import.url.title, zhImages.import.runtime.title]);
   await user.keyboard("{Home}{Enter}");
+  await waitFor(() => assert.equal(method.getAttribute("aria-expanded"), "false"));
   assert.equal(method.textContent, zhImages.import.local.enable);
   const imageRef = drawer.getByRole("textbox", { name: zhImages.import.imageRef }) as HTMLInputElement;
   await user.type(imageRef, "example/node:v1");
   await act(async () => { pending.resolve(); });
   assert.equal(imageRef.value, "example/node:v1");
-  await waitFor(() => assert.equal(method.getAttribute("aria-expanded"), "false"));
   await chooseOption(method, zhImages.import.url.title);
   assert.equal(method.textContent, zhImages.import.url.title);
   assert.equal(Boolean(drawer.queryByRole("textbox", { name: zhImages.nodeTable.localDialog.path })), false);

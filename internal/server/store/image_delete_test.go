@@ -85,13 +85,13 @@ func TestDeleteImageUsesTheCatalogReferenceRule(t *testing.T) {
 		return image
 	}
 	byDeployment, byModel, byStopped := add("example/by-deployment:v1"), add("example/by-model:v1"), add("example/by-stopped:v1")
-	if err := s.DB().Create(&Deployment{Name: "names-it", State: "stopped", Image: byDeployment.ImageRef}).Error; err != nil {
+	if err := s.DB().Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "names-it", State: "stopped", Image: byDeployment.ImageRef}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DB().Create(&Model{Name: "bound", ImageID: byModel.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Create(&Instance{UUID: "finished", State: proto.InstStopped, Image: byStopped.ImageRef}).Error; err != nil {
+	if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "finished", State: proto.InstStopped, Image: byStopped.ImageRef}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, image := range []*Image{byDeployment, byModel} {

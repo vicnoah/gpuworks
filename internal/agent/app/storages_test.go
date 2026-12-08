@@ -223,6 +223,26 @@ func TestStorageReportChangedIgnoresSmallCapacityDrift(t *testing.T) {
 	}
 }
 
+// The options a node mounted a storage with are reported as soon as they
+// change, with the rest of what the mount manager found (ADR 0116 decision 1).
+func TestStorageReportCarriesTheMountOptions(t *testing.T) {
+	st := storagemount.Status{ID: 3, State: storagemount.StateReady, Path: "/mnt/models", Writable: true, MountOptions: "rw,vers=4.1,noatime"}
+	if got := storageStatusReport(st); got.MountOptions != "rw,vers=4.1,noatime" || got.ID != 3 || got.Path != "/mnt/models" || !got.Writable {
+		t.Fatalf("report = %+v", got)
+	}
+	base := []proto.StorageStatus{{ID: 3, State: "ready", MountOptions: "rw,vers=4.1,noatime"}}
+	if !storageReportChanged(base, []proto.StorageStatus{{ID: 3, State: "ready", MountOptions: "rw,vers=4.2,noatime"}}) {
+		t.Fatal("a change of the mount options was not reported")
+	}
+	b, err := json.Marshal(proto.StorageStatus{ID: 3, State: "ready", MountOptions: "rw,noatime"})
+	if err != nil || !strings.Contains(string(b), `"mount_options":"rw,noatime"`) {
+		t.Fatalf("wire = %s %v", b, err)
+	}
+	if b, _ := json.Marshal(proto.StorageStatus{ID: 3, State: "ready"}); strings.Contains(string(b), "mount_options") {
+		t.Fatalf("a status without options sends the key: %s", b)
+	}
+}
+
 func TestModelFileTaskWaitsForItsStorage(t *testing.T) {
 	r := newStorageTestRuntime(t)
 	shared := t.TempDir()
@@ -280,7 +300,7 @@ func TestHeartbeatNodeWritesHeartbeatAndSweepsTrash(t *testing.T) {
 	<-r.storage.trigger
 	r.checkStorages(context.Background(), true)
 
-	r.refreshHeartbeats()
+	r.storageWork().refreshHeartbeats()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		_, hbErr := os.Stat(filepath.Join(shared, ".gpuworks", "control-planes", "cp-a.json"))
@@ -310,7 +330,7 @@ func TestStorageRPCs(t *testing.T) {
 	r.checkStorages(context.Background(), true)
 
 	raw, _ := json.Marshal(proto.StorageScanParams{StorageID: 2})
-	out, err := r.rpcStorageScan(context.Background(), raw)
+	out, err := r.OnRPC(context.Background(), proto.RPCStorageScan, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +340,7 @@ func TestStorageRPCs(t *testing.T) {
 	}
 
 	peersRaw, _ := json.Marshal(proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", ControlPlaneName: "team-a", FreshSeconds: 300})
-	out, err = r.rpcStoragePeers(peersRaw)
+	out, err = r.OnRPC(context.Background(), proto.RPCStoragePeers, peersRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +348,7 @@ func TestStorageRPCs(t *testing.T) {
 		t.Fatalf("peers of the only control plane = %+v", peers)
 	}
 	otherRaw, _ := json.Marshal(proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-b", ControlPlaneName: "team-b", FreshSeconds: 300})
-	out, err = r.rpcStoragePeers(otherRaw)
+	out, err = r.OnRPC(context.Background(), proto.RPCStoragePeers, otherRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,12 +358,12 @@ func TestStorageRPCs(t *testing.T) {
 
 	for _, bad := range []string{"../escape", ".gpuworks/control-planes", "/abs", "."} {
 		badRaw, _ := json.Marshal(proto.StorageRemoveParams{StorageID: 2, RelPath: bad})
-		if _, err := r.rpcStorageRemove(badRaw); err == nil {
+		if _, err := r.OnRPC(context.Background(), proto.RPCStorageRemove, badRaw); err == nil {
 			t.Fatalf("remove %q accepted", bad)
 		}
 	}
 	removeRaw, _ := json.Marshal(proto.StorageRemoveParams{StorageID: 2, RelPath: "Qwen/Qwen3-8B"})
-	if _, err := r.rpcStorageRemove(removeRaw); err != nil {
+	if _, err := r.OnRPC(context.Background(), proto.RPCStorageRemove, removeRaw); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(shared, "Qwen", "Qwen3-8B")); !os.IsNotExist(err) {
@@ -351,12 +371,12 @@ func TestStorageRPCs(t *testing.T) {
 	}
 	// Scanning or removing on a storage the node does not have is refused.
 	missing, _ := json.Marshal(proto.StorageScanParams{StorageID: 9})
-	if _, err := r.rpcStorageScan(context.Background(), missing); err == nil {
+	if _, err := r.OnRPC(context.Background(), proto.RPCStorageScan, missing); err == nil {
 		t.Fatal("scan of an unknown storage accepted")
 	}
 
 	probeRaw, _ := json.Marshal(proto.StorageProbeParams{Type: proto.StorageSharedDir, Path: shared})
-	out, err = r.rpcStorageProbe(context.Background(), probeRaw)
+	out, err = r.OnRPC(context.Background(), proto.RPCStorageProbe, probeRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +455,7 @@ func TestStorageScanRPCContinuesThePageBefore(t *testing.T) {
 	cursor := ""
 	for page := 1; ; page++ {
 		raw, _ := json.Marshal(proto.StorageScanParams{StorageID: 2, Cursor: cursor, Limit: 1})
-		out, err := r.rpcStorageScan(context.Background(), raw)
+		out, err := r.OnRPC(context.Background(), proto.RPCStorageScan, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -486,7 +506,7 @@ func TestStorageScanDoesNotContinueOverARedefinedStorage(t *testing.T) {
 			r.checkStorages(context.Background(), true)
 			page := func(cursor string, limit int) proto.StorageScanResult {
 				raw, _ := json.Marshal(proto.StorageScanParams{StorageID: 2, Cursor: cursor, Limit: limit})
-				out, err := r.rpcStorageScan(context.Background(), raw)
+				out, err := r.OnRPC(context.Background(), proto.RPCStorageScan, raw)
 				if err != nil {
 					t.Fatal(err)
 				}

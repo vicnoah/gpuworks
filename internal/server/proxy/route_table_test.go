@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestRouteTableEventRebuildBypassesRequestThrottle(t *testing.T) {
@@ -31,7 +32,7 @@ func TestRouteTableEventRebuildBypassesRequestThrottle(t *testing.T) {
 }
 
 func TestRouteTableCloseAndRestartStopsRefreshLoop(t *testing.T) {
-	st, err := store.Open("file:route_table_lifecycle_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "route_table_lifecycle_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestRouteTableCloseAndRestartStopsRefreshLoop(t *testing.T) {
 }
 
 func TestRouteTableBuildKeepsOnlyReadyServingCandidates(t *testing.T) {
-	st, err := store.Open("file:route_table_candidates_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "route_table_candidates_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestRouteTableBuildKeepsOnlyReadyServingCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: store.DeployActive, RoutingPolicy: "least_request"})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "vllm", State: store.DeployActive, RoutingPolicy: "least_request"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestRouteTableRebuildsOnEventsThatChangeRouting(t *testing.T) {
 // An event inside routeEventRebuildGap of the last rebuild is not lost: it
 // rebuilds once the gap has passed.
 func TestRouteTableDefersEventRebuildsWithinTheGap(t *testing.T) {
-	st, err := store.Open("file:route_table_gap_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "route_table_gap_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,14 +155,14 @@ func TestRouteTableUrgentEvents(t *testing.T) {
 
 // The snapshot remembers which instances it saw running.
 func TestRouteTableSnapshotRecordsRunningInstances(t *testing.T) {
-	st, err := store.Open("file:route_table_running_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "route_table_running_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	model, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/m", Revision: "main", Name: "m"})
 	node, _ := st.RegisterNode("route-running", store.HashToken("route-running"), "route-running")
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "m", Engine: "vllm", State: store.DeployActive})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "m", Engine: "vllm", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -137,6 +137,15 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 		})
 		return
 	}
+	copyWriter := mf.Acquisition == proto.ModelAcquireCopy
+	if copyWriter || mf.Acquisition == proto.ModelAcquireDownload {
+		// Past a remount's gate before dlMu (storages_remount.go).
+		leave, parked := n.storageWork().enterOrPark(ctx, mf, absTarget, retry, n.reportModelFile)
+		if parked {
+			return
+		}
+		defer leave()
+	}
 	n.dlMu.Lock()
 	if retry && !n.modelFileParked(mf) { // evicted or replaced while the marker was read
 		n.dlMu.Unlock()
@@ -147,7 +156,6 @@ func (n *NodeRuntime) reconcileModelFileTask(ctx context.Context, mf proto.Model
 		n.settleParkedModelFile(mf, retry)
 		return
 	}
-	copyWriter := mf.Acquisition == proto.ModelAcquireCopy
 	if (copyWriter || mf.Acquisition == proto.ModelAcquireDownload) && !n.writerSlotAvailableLocked(mf.Key, absTarget, copyWriter) {
 		parkWriterModelFileForTask(n, mf, retry)
 		n.dlMu.Unlock()

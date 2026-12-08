@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
-	"gpuworks.ai/gpuworks/internal/server/fleetcap"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
@@ -20,18 +19,20 @@ import (
 var providerAbsent = messages.NewProductError(messages.ErrorFeatureProviderAbsent,
 	"nothing on this server answers for this feature", nil)
 
-// Override entries of a fleet capacity table: its two caps.
-const (
-	EntryMaxNodesWithCards = "max_nodes_with_cards"
-	EntryMaxCards          = "max_cards"
-)
-
-// graceLocked is owner's down grace: what it pushed with its availability
-// table, or the default, never above the site's ceiling.
+// graceLocked is owner's down grace: what it pushed with the table of a
+// kind that sets one (availability), or the default, never above the
+// site's ceiling.
 func (s *State) graceLocked(owner string) time.Duration {
 	g := DefaultDownGrace
-	if p := s.parts[ownerKind{owner, extapi.KindAvailability}]; p != nil && p.avail != nil && p.avail.downGraceS != 0 {
-		g = time.Duration(p.avail.downGraceS) * time.Second
+	for _, k := range kindList {
+		if k.grace == nil {
+			continue
+		}
+		if p := s.parts[ownerKind{owner, k.name}]; p != nil {
+			if sec := k.grace(p); sec != 0 {
+				g = time.Duration(sec) * time.Second
+			}
+		}
 	}
 	if m := s.cfg.MaxDownGrace; m > 0 {
 		g = min(g, max(m, MinDownGrace))
@@ -87,11 +88,13 @@ func (s *State) sortedParts(kind string, verified bool) []*part {
 }
 
 // recombineLocked builds the snapshot from every part at extclock now and
-// publishes it, keeping the capacity selection's last outcome. It reports
-// the nodes whose explicit hold changed and whether what the console shows
-// changed, and asks
-// the selection again when the caps or the kept nodes changed. It also re-arms the step timer
-// at the next instant anything changes on its own.
+// publishes it, keeping the capacity selection's last outcome: each kind
+// combines its own fields (tableKind.combine), then the core adds its own
+// banners. It reports the nodes whose explicit hold changed and whether
+// what the console shows changed, and each kind reacts to its change once
+// the snapshot is published (the capacity selection is asked again when
+// the caps or the kept nodes changed). It also re-arms the step timer at
+// the next instant anything changes on its own.
 func (s *State) recombineLocked() (holdsChanged []uint, featuresChanged bool) {
 	now := s.clock.nowMS()
 	next := int64(math.MaxInt64)
@@ -102,175 +105,36 @@ func (s *State) recombineLocked() (holdsChanged []uint, featuresChanged bool) {
 	}
 	prev := s.cur.Load()
 	c := &Combined{absent: featuregate.Availability{Access: featuregate.Locked, Notice: providerAbsent}}
-	overrides := s.overridesLocked()
-
-	c.avail = s.combineAvailabilityLocked(now, soon)
-	s.combineCapacityLocked(c, now, soon, overrides)
-	// Explicit holds do not follow the clock: a recombination for a step,
-	// a grace or an owner going down reuses them.
-	if prev != nil && !s.holdsDirty {
-		c.holds = prev.holds
-	} else {
-		c.holds, s.holdsDirty = s.combineHoldsLocked(overrides), false
+	e := &combineEnv{now: now, soon: soon, prev: prev, overrides: s.overridesLocked(), dirty: s.partsDirty}
+	for _, k := range kindList {
+		if k.combine != nil {
+			k.combine(s, c, e)
+		}
 	}
-	c.bannersAll, c.bannersAdmin = s.combineBannersLocked(now, soon)
-	if prev != nil {
-		c.capacity = prev.capacity
-	}
+	s.partsDirty = false
+	s.coreBannersLocked(c, now, soon)
 	s.cur.Store(c)
 	s.next = next
-	if prev == nil || prev.caps != c.caps || !slices.Equal(prev.keep, c.keep) || !sameHolds(map[uint]Hold{0: prev.capHold}, map[uint]Hold{0: c.capHold}) {
-		s.sel.Request()
-	}
-	if prev == nil {
-		return changedHolds(nil, c.holds), true
-	}
-	return changedHolds(prev.holds, c.holds), !sameAvailability(prev.avail, c.avail) || !sameBanners(prev.bannersAdmin, c.bannersAdmin)
-}
-
-// changedHolds are the nodes whose explicit hold differs between a and b,
-// ascending; nil when none does.
-func changedHolds(a, b map[uint]Hold) []uint {
-	var out []uint
-	for id, h := range a {
-		if o, ok := b[id]; !ok || !sameHold(h, o) {
-			out = append(out, id)
-		}
-	}
-	for id := range b {
-		if _, ok := a[id]; !ok {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-func (s *State) combineAvailabilityLocked(now int64, soon func(int64)) map[featuregate.Key]featuregate.Availability {
-	out := make(map[featuregate.Key]featuregate.Availability, len(s.reg.decls))
-	for k, d := range s.reg.decls {
-		if d.gate == extapi.GateNone {
-			out[k] = featuregate.Availability{Access: featuregate.Full}
+	featuresChanged = prev == nil || !sameBanners(prev.bannersAdmin, c.bannersAdmin)
+	for _, k := range kindList {
+		if k.changed == nil {
 			continue
 		}
-		out[k] = featuregate.Availability{Access: featuregate.Locked, Notice: messages.NewProductError(messages.ErrorFeatureProviderAbsent,
-			"nothing on this server answers for feature "+string(k), map[string]any{"feature": string(k)})}
+		nodes, shown := k.changed(s, prev, c)
+		holdsChanged = append(holdsChanged, nodes...)
+		featuresChanged = featuresChanged || shown
 	}
-	for _, p := range s.sortedParts(extapi.KindAvailability, true) {
-		pkg := s.reg.pkgs[p.owner]
-		clampAt := s.clampAtLocked(p.owner)
-		soon(clampAt)
-		for _, row := range p.avail.rows {
-			if !s.reg.answers(p.owner, pkg.Publisher, row.key) {
-				continue
-			}
-			steps := row.steps
-			at := func(i int) int64 { return steps[i].at }
-			soon(nextAfter(len(steps), at, now))
-			i := stepAt(len(steps), at, now)
-			if i < 0 {
-				continue
-			}
-			av := steps[i].av
-			if now >= clampAt && av.Access > row.downAccess {
-				av.Access = row.downAccess
-				av.Notice = messages.NewProductError(messages.ErrorPluginUnavailable,
-					"feature "+string(row.key)+" is limited because plugin "+p.owner+" has been down longer than its grace",
-					map[string]any{"plugin": p.owner, "feature": string(row.key)})
-			}
-			out[row.key] = av
-		}
-	}
-	return out
-}
-
-func (s *State) combineCapacityLocked(c *Combined, now int64, soon func(int64), overrides map[ownerKind]map[string]*Override) {
-	var holdN, holdC Hold
-	keep := map[uint]bool{}
-	for _, p := range s.sortedParts(extapi.KindFleetCapacity, false) {
-		// The owners' kept nodes are unioned, whether or not a cap of
-		// theirs is in force: keeping a node first never loosens a cap.
-		for _, id := range p.capacity.keep {
-			keep[id] = true
-		}
-		steps := p.capacity.steps
-		at := func(i int) int64 { return steps[i].at }
-		soon(nextAfter(len(steps), at, now))
-		i := stepAt(len(steps), at, now)
-		if i < 0 {
-			continue
-		}
-		caps := steps[i].caps
-		ov := overrides[ownerKind{p.owner, extapi.KindFleetCapacity}]
-		caps.NodesWithCards = loosened(caps.NodesWithCards, ov[EntryMaxNodesWithCards])
-		caps.Cards = loosened(caps.Cards, ov[EntryMaxCards])
-		// The tighter cap wins; on a tie the owner first by id keeps its
-		// notices.
-		if caps.NodesWithCards.Limited && (!c.caps.NodesWithCards.Limited || caps.NodesWithCards.Max < c.caps.NodesWithCards.Max) {
-			c.caps.NodesWithCards, c.refuseNode, holdN = caps.NodesWithCards, p.capacity.refuseNode, p.capacity.hold
-		}
-		if caps.Cards.Limited && (!c.caps.Cards.Limited || caps.Cards.Max < c.caps.Cards.Max) {
-			c.caps.Cards, c.refuseCard, holdC = caps.Cards, p.capacity.refuseCard, p.capacity.hold
-		}
-	}
-	// A held node shows the notice of the owner whose node cap binds, else
-	// of the one whose card cap does.
-	c.capHold = holdC
-	if c.caps.NodesWithCards.Limited {
-		c.capHold = holdN
-	}
-	if len(keep) > 0 {
-		c.keep = slices.Sorted(maps.Keys(keep))
-	}
-}
-
-// loosened is cap after an override of it.
-func loosened(cap fleetcap.Limit, o *Override) fleetcap.Limit {
-	switch {
-	case o == nil || !cap.Limited:
-		return cap
-	case o.Action == OverrideDelete:
-		return fleetcap.Limit{}
-	case o.Value != nil && *o.Value > cap.Max:
-		return fleetcap.Limit{Limited: true, Max: *o.Value}
-	}
-	return cap
-}
-
-func (s *State) combineHoldsLocked(overrides map[ownerKind]map[string]*Override) map[uint]Hold {
-	out := map[uint]Hold{}
-	for _, p := range s.sortedParts(extapi.KindNodeHolds, false) {
-		ov := overrides[ownerKind{p.owner, extapi.KindNodeHolds}]
-		for id, h := range p.holds {
-			if _, released := ov[nodeKey(id)]; released {
-				continue
-			}
-			if _, held := out[id]; !held {
-				out[id] = h
-			}
-		}
-	}
-	return out
+	slices.Sort(holdsChanged)
+	return slices.Compact(holdsChanged), featuresChanged
 }
 
 var severityRank = map[string]int{extapi.SeverityDanger: 0, extapi.SeverityWarning: 1, extapi.SeverityInfo: 2}
 
-func (s *State) combineBannersLocked(now int64, soon func(int64)) (all, admin []Banner) {
-	for _, p := range s.sortedParts(extapi.KindBanners, false) {
-		for _, b := range p.banners {
-			steps := b.steps
-			at := func(i int) int64 { return steps[i].at }
-			soon(nextAfter(len(steps), at, now))
-			i := stepAt(len(steps), at, now)
-			if i < 0 || steps[i].banner.ID == "" {
-				continue
-			}
-			admin = append(admin, steps[i].banner)
-			if !b.admin {
-				all = append(all, steps[i].banner)
-			}
-		}
-	}
+// coreBannersLocked adds the core's own administrator banners to the ones
+// the kinds combined into c (an owner down, the clock corrected, an
+// override superseded) and orders both lists by severity, then id.
+func (s *State) coreBannersLocked(c *Combined, now int64, soon func(int64)) {
+	admin := c.bannersAdmin
 	for _, owner := range slices.Sorted(maps.Keys(s.down)) {
 		if !s.holdsStateLocked(owner) {
 			continue
@@ -301,9 +165,9 @@ func (s *State) combineBannersLocked(now int64, soon func(int64)) (all, admin []
 			return strings.Compare(list[i].ID, list[j].ID) < 0
 		})
 	}
-	order(all)
+	order(c.bannersAll)
 	order(admin)
-	return all, admin
+	c.bannersAdmin = admin
 }
 
 // supersededBannersLocked appends a banner for each override an owner's
@@ -358,19 +222,6 @@ func sameNotice(a, b *messages.ProductError) bool {
 		return a == b
 	}
 	return a.Code() == b.Code() && reflect.DeepEqual(a.Params(), b.Params())
-}
-
-func sameAvailability(a, b map[featuregate.Key]featuregate.Availability) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, x := range a {
-		y, ok := b[k]
-		if !ok || x.Access != y.Access || x.Link != y.Link || !slices.Equal(x.Limits, y.Limits) || !sameNotice(x.Notice, y.Notice) {
-			return false
-		}
-	}
-	return true
 }
 
 func sameBanners(a, b []Banner) bool {

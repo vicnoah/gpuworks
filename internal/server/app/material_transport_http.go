@@ -220,7 +220,7 @@ func registerEnrollmentMaterialReceiver(router chi.Router, bundle *enrollmentBun
 		}
 		path := filepath.Join(receiver.root, receipt.Digest[:2], receipt.Digest)
 		if err := st.RecordLocalMaterialReplicaReference(r.Context(), receipt.Digest, receipt.MemberID, path); err != nil {
-			http.Error(w, "material transfer could not be indexed", http.StatusServiceUnavailable)
+			refuseMaterialIndex(w, err)
 			return
 		}
 		if r.Context().Err() != nil {
@@ -230,6 +230,20 @@ func registerEnrollmentMaterialReceiver(router chi.Router, bundle *enrollmentBun
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(receipt)
 	}))
+}
+
+// refuseMaterialIndex answers a transfer whose bytes are durable but whose
+// index row could not be written. When the database gave no answer (a stall,
+// no leader, a lost connection), the receiver reached no verdict on the
+// bytes: the refusal says so, as the manifest receiver's does, and the
+// sender takes this member as unavailable instead of failing its pass on it
+// (ADR 0095 decision 6, ADR 0109 decision 11). Any other failure stays an
+// unlabelled refusal, a verdict.
+func refuseMaterialIndex(w http.ResponseWriter, err error) {
+	if store.MaterialIndexUnanswered.Unanswered(err) {
+		w.Header().Set(materialRefusalHeader, materialRefusalInterrupted)
+	}
+	http.Error(w, "material transfer could not be indexed", http.StatusServiceUnavailable)
 }
 
 func writeMaterialManifestReceipt(w http.ResponseWriter, r *http.Request, requests *materialRequestTracker, sourceID, memberID uint64, digest string, confirm func() error, changed materialManifestRefusal) {

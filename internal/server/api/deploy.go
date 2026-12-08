@@ -35,7 +35,7 @@ func (a *apiHandlers) listInstances(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	rows, _, insts, err := a.listRows()
+	rows, _, insts, err := a.listRows(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -118,7 +118,9 @@ func (a *apiHandlers) getInstance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceDTO(inst))
+	out := a.instanceDTO(inst)
+	a.fillNextResources(&out, inst)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // eventPage reads the timeline cursor and page size. `before` is the exclusive
@@ -156,7 +158,8 @@ func (a *apiHandlers) instanceEvents(w http.ResponseWriter, r *http.Request) {
 	// The timeline is addressed by UUID, not by loading the instance first. The
 	// history outlives the instance row, so requiring the row to still exist
 	// would hide exactly the events a deleted deployment is diagnosed from.
-	evs, err := a.d.Store.InstanceTimeline(uuid, before, limit)
+	tenant := a.inTenant(r)
+	evs, err := tenant.InstanceTimeline(uuid, before, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -165,12 +168,17 @@ func (a *apiHandlers) instanceEvents(w http.ResponseWriter, r *http.Request) {
 		// No events yet is not the same as no such instance. Only an unknown
 		// UUID is a 404. A cursor that has run off the end of a real timeline
 		// is an empty page, not a missing instance.
-		if _, err := a.d.Store.InstanceByUUID(uuid); err != nil && before == 0 {
+		if _, err := tenant.InstanceByUUID(uuid); err != nil && before == 0 {
 			writeErr(w, http.StatusNotFound, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, dto.NewCursorPage(instanceEventDTOs(evs)))
+	items, err := a.instanceEventDTOs(tenant, evs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto.NewCursorPage(items))
 }
 
 // deploymentEvents returns a deployment's whole timeline, including entries
@@ -191,33 +199,47 @@ func (a *apiHandlers) deploymentEvents(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, code, detail, nil)
 		return
 	}
-	evs, err := a.d.Store.DeploymentTimeline(id, before, limit)
+	tenant := a.inTenant(r)
+	evs, err := tenant.DeploymentTimeline(id, before, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dto.NewCursorPage(instanceEventDTOs(evs)))
+	items, err := a.instanceEventDTOs(tenant, evs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto.NewCursorPage(items))
 }
 
-func instanceEventDTOs(evs []store.InstanceEvent) []dto.InstanceEvent {
+func (a *apiHandlers) instanceEventDTOs(t *store.TenantStore, evs []store.InstanceEvent) ([]dto.InstanceEvent, error) {
+	params := make([]map[string]any, len(evs))
+	for i, e := range evs {
+		if e.Code != "" && e.Data != "" {
+			_ = json.Unmarshal([]byte(e.Data), &params[i])
+		}
+	}
+	limits, err := a.eventMemoryLimits(t, evs, params)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]dto.InstanceEvent, 0, len(evs))
-	for _, e := range evs {
-		var params map[string]any
+	for i, e := range evs {
 		raw := e.Data
 		if e.Code != "" && e.Data != "" {
-			_ = json.Unmarshal([]byte(e.Data), &params)
 			// A coded row's Data is exactly these params. Sending both doubled
 			// the payload for nothing. Rows written before events carried codes
 			// have no params, and their Data is the only thing that describes
 			// them, so it is still sent.
 			raw = ""
-			eventRuntimeFailure(params)
+			eventRuntimeFailure(params[i], e.InstanceUUID, limits)
 		}
 		out = append(out, dto.InstanceEvent{
-			ID: e.ID, Kind: e.Kind, Code: e.Code, Params: params, Message: e.Message, Data: raw, CreatedAt: utcTime(e.CreatedAt),
+			ID: e.ID, InstanceUUID: e.InstanceUUID, Kind: e.Kind, Code: e.Code, Params: params[i], Message: e.Message, Data: raw, CreatedAt: utcTime(e.CreatedAt),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // ---- helpers ----

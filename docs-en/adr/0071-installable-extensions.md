@@ -1,6 +1,6 @@
 # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages
 
-Date: 2026-11-17 · Status: Accepted; supersedes [ADR 0070](0070-extension-tiers-and-edition-boundary.md) in part (decisions 1 and 10 are superseded; the rest are kept and extended here). Part of what this page decides is implemented; see "Implementation status".
+Date: 2026-11-17 · Status: Accepted; supersedes [ADR 0070](0070-extension-tiers-and-edition-boundary.md) in part (decisions 1 and 10 are superseded; the rest are kept and extended here). Part of what this page decides is implemented; see "Implementation status". Decision 5 (publisher certificate grants) and decision 11 ("administrator" on plugin administration routes means platform administrator) are revised by the proposed [ADR 0101](0101-action-authorization.md) and [ADR 0103](0103-metering-facts.md); the retention in decision 19 is revised by the proposed [ADR 0104](0104-audit-events.md) (the core trims the audit events in the main database by the data retention setting, and keeping them longer stays with extensions).
 
 Terminology follows `CONTEXT.md`: **plugin package**, **publisher certificate**, **pushed table**, **authority**, **down grace**, **restriction override**, **extclock**, **extension module**, **feature key**, **availability**.
 
@@ -140,7 +140,7 @@ Decided but not implemented yet: dynamic route mounting, on-demand starts of on-
 - The existing way of building a separate server (`cli.Options`, extension migrations, the build-time console overlay) stays valid for forks and tests, but it is not a distribution path for official or third-party extensions.
 - Contract and operating details are in [Extension Points](../dev/extensions.md); the wire formats are in [Plugin Protocol and Wire Formats](../reference/plugin-protocol.md).
 
-<!-- translation-source-sha256: 70b18278151e00b5e674aa0d1248ee8de24ace2dab0a97fc9d2b460fc2183e6d # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages -->
+<!-- translation-source-sha256: 9e6106095104fd8bbd77c410bd366cfb03de7202786e6222c4f81fdd64073446 # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages -->
 <!-- translation-source-sha256: 905493fb4b58077f2c6a5434f6667c7d2aeab3edc690ff709131e7234332df02 ## Context -->
 <!-- translation-source-sha256: c325bcf20bc84e03489d471879acde804ae154d085da7b219db31f5c6af867f3 ## Decision -->
 <!-- translation-source-sha256: 2d8dba33fa5f08caaa79f42d4155f3429e2c87f62e6b5717dc30c3211187a71e ## Where each ADR 0070 decision goes -->

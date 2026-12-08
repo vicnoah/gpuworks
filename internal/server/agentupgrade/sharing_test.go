@@ -85,11 +85,11 @@ func TestAConflictWrittenWithoutABusEventIsSeenAtTheReadAge(t *testing.T) {
 	if err := f.st.DB().Create(&model).Error; err != nil {
 		t.Fatal(err)
 	}
-	dep := store.Deployment{ModelID: model.ID, NodeID: n2.ID, ServedName: "quiet", Engine: "vllm", State: "active"}
+	dep := store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: n2.ID, ServedName: "quiet", Engine: "vllm", State: "active"}
 	if err := f.st.DB().Create(&dep).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.DB().Create(&store.Instance{UUID: "quiet-3", DeploymentID: dep.ID, NodeID: n3.ID, State: proto.InstRunning}).Error; err != nil {
+	if err := f.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "quiet-3", DeploymentID: dep.ID, NodeID: n3.ID, State: proto.InstRunning}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if f.st.Bus.Generation("instance") != instanceGen || f.st.Bus.Generation("deployment") != deploymentGen {
@@ -117,7 +117,7 @@ func TestAnUnreadableNodeListIsLoggedOncePerDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := f.st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: n2.ID, NodeIDs: "[1,2", NNodes: 2, ServedName: "torn", Engine: "vllm", State: "stopped"})
+	dep, err := createDeployment(f.st, &store.Deployment{ModelID: model.ID, NodeID: n2.ID, NodeIDs: "[1,2", NNodes: 2, ServedName: "torn", Engine: "vllm", State: "stopped"})
 	if err != nil {
 		t.Fatal(err)
 	}

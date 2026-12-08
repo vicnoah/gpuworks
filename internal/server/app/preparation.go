@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/controller"
 	"gpuworks.ai/gpuworks/internal/server/hub"
@@ -10,7 +8,7 @@ import (
 )
 
 // modelPreparation gives the API model preparation where it is produced: copy
-// frames in the hub, placements, evictions and cache retries in the controller.
+// frames in the hub, placements and evictions in the controller.
 type modelPreparation struct {
 	hub  *hub.Hub
 	ctrl *controller.Controller
@@ -29,7 +27,3 @@ func (p modelPreparation) PreparationNodes(dep *store.Deployment) []uint {
 	return p.ctrl.Placements().Nodes(dep)
 }
 func (p modelPreparation) PreparationGeneration() uint64 { return p.ctrl.Placements().Generation() }
-
-func (p modelPreparation) RetryCacheCopy(ctx context.Context, ref store.FileRef) error {
-	return p.ctrl.RetryCacheCopy(ctx, ref)
-}

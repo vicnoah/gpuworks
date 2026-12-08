@@ -83,3 +83,31 @@ test("a dataset too large for a benchmark states its size and the limit in MiB",
   const error = new APIError("BENCHMARK_DATASET_TOO_LARGE", { bytes: 22352237, limit: 15466496, samples: 400000 }, "too large", 400);
   assert.equal(apiErrorText(t, error), "apiError.BENCHMARK_DATASET_TOO_LARGE|21.3 MiB|14.8 MiB|400000");
 });
+
+// Argument text the parser refused says why in the reader's language: the
+// server sends a typed reason with the English detail as the fallback
+// (GWKS-635).
+test("argument text refusals word their reason in the reader's language", async () => {
+  const { createInstance } = await import("i18next");
+  const fs = await import("node:fs");
+  const bundle = (lang: string, ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
+  const detail = "argument text has an unterminated quote";
+  const want: Record<string, [string, string, string]> = {
+    zh: ["额外参数无法解析：有引号没有闭合", "无效的值：有引号没有闭合", "额外参数无法解析：argument text has an unterminated quote"],
+    en: ["The extra arguments cannot be parsed: a quote is never closed", "Invalid value: a quote is never closed", "The extra arguments cannot be parsed: argument text has an unterminated quote"],
+  };
+  for (const lang of ["zh", "en"]) {
+    const i18n = createInstance();
+    await i18n.init({ lng: lang, resources: { [lang]: { common: bundle(lang, "common"), deploy: bundle(lang, "deploy") } }, defaultNS: "common", interpolation: { escapeValue: false } });
+    const t = (key: string, options: Record<string, unknown>) => i18n.t(key, options);
+    assert.equal(apiErrorText(t, new APIError("EXTRA_ARGS_INVALID", { reason: "unterminated_quote", detail }, "extra_args cannot be parsed", 400)), want[lang][0]);
+    assert.equal(apiErrorText(t, new APIError("FIELD_INVALID", { field: "container_overrides.cmd_display", reason: "unterminated_quote", detail }, "", 400)), want[lang][1]);
+    assert.equal(apiErrorText(t, new APIError("FIELD_INVALID", { field: "container_overrides.entrypoint_display", reason: "unterminated_quote", detail }, "", 400)), want[lang][1]);
+    // A reason this console does not know yet shows the server's detail.
+    assert.equal(apiErrorText(t, new APIError("EXTRA_ARGS_INVALID", { reason: "something_new", detail }, "", 400)), want[lang][2]);
+    // FIELD_INVALID is generic: a reason on another field is not argument
+    // text's, even when the word is the same.
+    const other = apiErrorText(t, new APIError("FIELD_INVALID", { field: "placement.mode", reason: "empty", detail: "placement mode is required" }, "", 400));
+    assert.ok(other.includes("placement mode is required"), `another field's reason was read as argument text: ${other}`);
+  }
+});

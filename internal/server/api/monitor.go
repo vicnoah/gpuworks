@@ -43,8 +43,9 @@ type MonitorService interface {
 	// engine or the gateway (monitorapi/signals.go).
 	Signals(ctx context.Context, id uint, startMS, endMS int64, step time.Duration) (dto.MonitorDeploymentSignals, error)
 	// Health is a deployment's health check on the wire, given its own
-	// settings (monitorapi/health.go).
-	Health(id uint, enabled bool, thresholdSec int) dto.DeploymentHealth
+	// settings and how many replicas it can serve from now, nil when not
+	// known (monitorapi/health.go).
+	Health(id uint, enabled bool, thresholdSec int, ready *int) dto.DeploymentHealth
 	Series(ctx context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, error)
 	// Metrics serves GET /monitor/metrics: the inference metric vocabulary
 	// (internal/inferencemetrics) as the stored series it defines.

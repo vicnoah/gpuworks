@@ -288,8 +288,14 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 		"state":    st.State,
 		"rate_bps": st.RateBytesPerS, "message": st.Message,
 	}
-	if proto.ModelFileStateReady(st.State) || st.State == proto.MFCanceled || proto.IsModelDownloadErrorCode(current.TransferErrorCode) {
+	if proto.ModelFileStateReady(st.State) || st.State == proto.MFCanceled || proto.IsModelDownloadErrorCode(current.TransferErrorCode) ||
+		current.TransferErrorCode == proto.ErrorStorageRemounting {
 		updates["transfer_error_code"] = ""
+	}
+	// A download or copy parked while its storage is remounted says so until
+	// its next report (ADR 0116 decision 5).
+	if st.State == proto.MFPending && st.TransferErrorCode == proto.ErrorStorageRemounting && st.TransferID == current.TransferID {
+		updates["transfer_error_code"] = st.TransferErrorCode
 	}
 	if st.State == proto.MFFailed && current.Acquisition == proto.ModelAcquireDownload &&
 		st.TransferID != "" && st.TransferID == current.TransferID && proto.IsModelDownloadErrorCode(st.TransferErrorCode) {

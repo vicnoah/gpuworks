@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Migration 197 replaces inference_specs.display_profile with the two
@@ -13,7 +15,7 @@ import (
 // marker; a successful run keeps every row, every index and the other
 // columns' values; a rerun changes nothing.
 func TestInferenceSpecDisplayNamesMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:inference-spec-display-names?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "inference-spec-display-names")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

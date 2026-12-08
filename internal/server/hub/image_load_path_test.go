@@ -11,11 +11,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageLoadPathDispatchesToTargetWithoutReadingServerFile(t *testing.T) {
 	requests := make(chan proto.ImageLoadPathParams, 1)
-	h := newArchiveURLHub(t, "file:hub_local_image?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_local_image"), func(env proto.Envelope) string {
 		var req struct {
 			Method string                    `json:"method"`
 			Params proto.ImageLoadPathParams `json:"params"`
@@ -49,7 +50,7 @@ func TestImageLoadPathOldAgentLeavesRetryableFailure(t *testing.T) {
 		"coded":  `{"error":"method unavailable","code":"RPC_UNKNOWN_METHOD"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(proto.Envelope) string { return reply })
+			h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { return reply })
 			_, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceLocal, ArchivePath: "/data/image.tar"})
 			if err == nil || !strings.Contains(err.Error(), "upgrade the agent") {
 				t.Fatalf("expected upgrade message, got %v", err)
@@ -64,7 +65,7 @@ func TestImageLoadPathOldAgentLeavesRetryableFailure(t *testing.T) {
 
 func TestLocalArchiveReplacementRequiresForceAndKeepsActiveTransfer(t *testing.T) {
 	calls := make(chan proto.Envelope, 2)
-	h := newArchiveURLHub(t, "file:replace_local_image?mode=memory&cache=shared", func(env proto.Envelope) string {
+	h := newArchiveURLHub(t, memdb.DSN(t, "replace_local_image"), func(env proto.Envelope) string {
 		calls <- env
 		return `{"result":{"state":"syncing"}}`
 	})
@@ -100,7 +101,7 @@ func TestImageLoadPathClassifiesNodeFailures(t *testing.T) {
 		{"older agent", `{"error":"agent detail"}`, proto.ArchiveLoadFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newArchiveURLHub(t, "file:"+t.Name()+"?mode=memory&cache=shared", func(proto.Envelope) string { return tc.reply })
+			h := newArchiveURLHub(t, memdb.DSN(t, ""), func(proto.Envelope) string { return tc.reply })
 			_, err := h.hub.PullImage(t.Context(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceLocal, ArchivePath: "/sample/image.tar"})
 			var failure *messages.ProductError
 			if !errors.As(err, &failure) || failure.Code() != proto.ErrorArchiveLoad || failure.Params()["reason"] != tc.want || strings.Contains(failure.Error(), "agent detail") {
@@ -115,7 +116,7 @@ func TestImageLoadPathClassifiesNodeFailures(t *testing.T) {
 }
 
 func TestImageLoadPathClassifiesOlderAgentTerminalStatus(t *testing.T) {
-	h := newArchiveURLHub(t, "file:archive_terminal_status?mode=memory&cache=shared", func(proto.Envelope) string { return `{"result":{"state":"syncing"}}` })
+	h := newArchiveURLHub(t, memdb.DSN(t, "archive_terminal_status"), func(proto.Envelope) string { return `{"result":{"state":"syncing"}}` })
 	row, err := h.hub.PullImage(t.Context(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{Source: imagecatalog.FetchSourceLocal, ArchivePath: "/sample/image.tar"})
 	if err != nil {
 		t.Fatal(err)

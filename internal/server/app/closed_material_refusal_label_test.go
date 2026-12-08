@@ -3,12 +3,16 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A member that is still closed has no receiver: its 503 says nothing about
@@ -81,5 +85,68 @@ func TestMaterialNotStartedLabelIsAnUnavailablePeerOnlyOn503(t *testing.T) {
 		if got := peerUnreachable(err); got != tc.unavailable {
 			t.Errorf("HTTP %d label %q: unavailable peer = %v, want %v", tc.status, tc.label, got, tc.unavailable)
 		}
+	}
+}
+
+// A member that awaits a cluster upgrade adds the awaiting header to the same
+// refusal (ADR 0109 decision 13 rule 1), on every material route, with the
+// label unchanged; one that is closed for another reason, a frozen phase
+// among them, does not. A refusal of the requester carries neither.
+func TestClosedMaterialRefusalSaysItAwaitsTheUpgrade(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, mode := range []string{"awaiting the schema", "upgrading phase", "frozen phase", "not waiting", "awaiting, requester unadmitted"} {
+		t.Run(mode, func(t *testing.T) {
+			f, s := newClosedDiscoveryRouteFixture(t)
+			hold := newClusterUpgradeHold(nil)
+			pair, wantHeader, wantLabel := &f.requesterPair, "", materialRefusalNotStarted
+			switch mode {
+			case "awaiting the schema":
+				hold.awaitSchema()
+				wantHeader = materialAwaitingClusterUpgrade
+			case "upgrading phase":
+				hold.observePhase(store.MaintenanceUpgrading, time.Minute)
+				wantHeader = materialAwaitingClusterUpgrade
+			case "frozen phase":
+				hold.observePhase(store.MaintenanceFrozen, time.Minute)
+			case "awaiting, requester unadmitted":
+				hold.awaitSchema()
+				pair, wantLabel = &f.unknownPair, ""
+			}
+			server, err := newClosedFactsEnrollmentServer(f.bundle, s, Config{}, slog.New(slog.DiscardHandler), hold)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := server.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = server.Close(ctx)
+			})
+			client := f.client(t, pair)
+			for _, request := range []struct{ method, path string }{
+				{http.MethodPost, materialBatchPath},
+				{http.MethodGet, materialReplicaPath + "/" + digest},
+				{http.MethodPost, materialManifestPath + "/" + digest + "/verify"},
+				{http.MethodPost, materialManifestPath + "/" + digest + "/materialize"},
+				{http.MethodPost, materialManifestPath + "/" + digest + "/installed"},
+			} {
+				response, body, err := closedFactsRouteRequest(t, client, server, request.method, request.path, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := response.Header.Get(materialRefusalHeader); got != wantLabel {
+					t.Fatalf("%s %s: label %q, want %q (%d %s)", request.method, request.path, got, wantLabel, response.StatusCode, body)
+				}
+				if got := response.Header.Get(materialAwaitingHeader); got != wantHeader {
+					t.Fatalf("%s %s: awaiting header %q, want %q", request.method, request.path, got, wantHeader)
+				}
+				refusal := fmt.Errorf("replicate material to member 2: %w", materialStatusError(response, body))
+				if wantLabel != "" && (!peerUnreachable(refusal) || materialReplicationFailureInvalidates(refusal)) {
+					t.Fatalf("%s %s: the refusal became a verdict", request.method, request.path)
+				}
+			}
+		})
 	}
 }

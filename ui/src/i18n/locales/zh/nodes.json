@@ -98,6 +98,7 @@
     "running": "有的部署仍在运行或清理，请先停止或删除。",
     "row": "{{state}} · 实例：{{count}}",
     "deleteWith": "删除节点及这 {{count}} 个部署",
+    "agentUninstalled": "agent 已卸载，节点会一直离线；再次删除只移除管理记录。",
     "state": {
       "active": "运行中",
       "stopped": "已停止",
@@ -195,6 +196,11 @@
   },
   "rejects": {
     "summary": "{{count}} 个 Agent 的节点凭据与本服务端不一致，无法接入",
+    "line": "{{hosts}} · 最近 {{last}}",
+    "hostSeparator": "、",
+    "hostsMore": "{{hosts}} 等 {{count}} 台",
+    "howTo": "查看处理方法",
+    "ignore": "忽略本次提示",
     "causeHelp": "常见原因：节点移除或重新添加后，旧 Agent 仍在运行；主机上另一个状态目录里还有 Agent；服务端恢复过备份。只列最近 30 分钟内的连接。",
     "source": "{{host}} · 凭据 {{prefix}}… · {{count}} 次 · 首次 {{first}} · 最近 {{last}}",
     "more": "另有 {{count}} 个未显示",
@@ -546,9 +552,30 @@
     "view": "拓扑视图",
     "legend": {
       "fast": "高速互联",
+      "switch": "经 PCIe 交换芯片",
       "other": "其他互联",
       "selected": "已选中",
       "cardDescription": "GPU 卡片内显示名称、架构和健康态"
+    },
+    "spread": {
+      "numaGroup": "NUMA {{numa}}：GPU {{gpus}}",
+      "listSeparator": "、",
+      "groupSeparator": " · ",
+      "crossTitle": "GPU {{pairs}} 之间跨 CPU，多卡并行请选同一 NUMA 节点上的卡",
+      "crossHelp": "这几对卡之间的通信要经过 CPU 之间的互联（nvidia-smi topo -m 里的 SYS）。在它们上面做张量并行，多并发吞吐可能只有同一颗 CPU 下的几分之一。",
+      "crossBadge": "跨 CPU {{count}} 对",
+      "sameBadge": "卡间不跨 CPU"
+    },
+    "matrix": {
+      "title": "卡间连接",
+      "tier": {
+        "fast": "高速互联",
+        "switch": "经 PCIe 交换芯片",
+        "host": "经 CPU 的 PCIe 主桥",
+        "cross_cpu": "跨 CPU",
+        "self": "本卡",
+        "unknown": "未知"
+      }
     }
   },
   "terminalView": {
@@ -575,7 +602,8 @@
       "globalLimit": "平台终端会话数已达上限。",
       "containerUnsupported": "此节点的代理不支持容器终端。",
       "runveilUnavailable": "此节点的代理无法使用 runveil 容器 Shell。"
-    }
+    },
+    "connectionLost": "与控制面的连接已断开，终端会话已结束。重新连接会打开新的 Shell。"
   },
   "labels": {
     "title": "节点标签",
@@ -600,11 +628,13 @@
     "title": "{{node}} 的调度",
     "current": "调度状态：",
     "blocked": {
-      "title": "该节点的运行时无法使用加速卡",
-      "description": "{{reason}}\n\n放到这里的部署都会在容器启动时失败。平台因此停止了该节点的调度，如果原因未解决，下一次上报时还会再次停止。",
+      "title": "该节点的容器运行时无法运行实例",
+      "description": "{{reason}}\n\n放到这里的部署都无法启动。平台因此停止了该节点的调度，如果原因未解决，下一次上报时还会再次停止。",
       "reason": {
         "gpu_plugin_missing": "容器运行时 {{runtime}} 需要厂商 GPU 插件 {{plugin}}，而它没有安装，因此容器拿不到这台节点的加速卡。",
-        "gpu_runtime_unconfigured": "{{runtime}} 没有配置 GPU 支持，容器拿不到加速卡。请让 {{runtime}} 用上厂商插件（NVIDIA：nvidia-ctk runtime configure --runtime=docker，再重启 Docker）。"
+        "gpu_runtime_unconfigured": "{{runtime}} 没有配置 GPU 支持，容器拿不到加速卡。请让 {{runtime}} 用上厂商插件（NVIDIA：nvidia-ctk runtime configure --runtime=docker，再重启 Docker）。",
+        "runtime_unreachable": "agent 连不上指定的容器运行时（Kubernetes 节点上是 API server 不应答）。agent 会持续重试，应答后自动恢复。",
+        "runtime_setup_failed": "指定的容器运行时没能准备好，原因见 agent 日志。修好后 agent 自动恢复；缺 Pod 环境变量时需重新应用 manifest。"
       }
     },
     "recordon": {
@@ -1516,5 +1546,9 @@
     "copy": "复制命令",
     "copied": "命令已复制",
     "manualCopyTitle": "复制命令"
+  },
+  "terminalPage": {
+    "title": "终端 · {{label}} — {{product}}",
+    "loading": "正在加载终端…"
   }
 }

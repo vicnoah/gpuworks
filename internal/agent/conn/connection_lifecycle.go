@@ -62,7 +62,9 @@ func (c *Conn) Run(ctx context.Context) (err error) {
 		transportTrace.done("ws_upgrade", nil)
 	} else if response != nil {
 		transportTrace.done("ws_upgrade", err)
-		err = &connectionFailure{reason: "ws_upgrade", cause: err}
+		// A refusal that says to come back later keeps what it said, so the
+		// caller waits for it rather than for its backoff (retry_later.go).
+		err = &connectionFailure{reason: "ws_upgrade", cause: retryLaterOf(response, err, time.Now())}
 	}
 	if err != nil {
 		c.endConnectionPhase("dial", err)
@@ -92,6 +94,11 @@ func (c *Conn) Run(ctx context.Context) (err error) {
 func (c *Conn) wantsDataLane() bool {
 	return c.creds.DataLane && !c.creds.Smoke && c.creds.ConnectMode != "server_dial"
 }
+
+// retiresDataLane reports whether this connection retires the data lanes it
+// stops using (ADR 0096) rather than closing them: it opens its own lane and
+// is not set to behave as an older agent.
+func (c *Conn) retiresDataLane() bool { return c.wantsDataLane() && !c.creds.NoLaneRetire }
 
 // RunAccepted authenticates a server-initiated raw TCP connection, then serves
 // the same yamux ctrl protocol used by the normal agent_dial WebSocket path.
@@ -164,8 +171,9 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// Decide where telemetry goes before anything can send it.
 	c.tel.begin(c.sessionID != "" && (wantData || serverDialsData))
 	defer c.closeTelemetry()
-	// Runs first: closing the lane releases a telemetry write blocked on it.
-	defer c.closeDataLane()
+	// Runs first: retiring the lane closes the telemetry streams on it, and
+	// closing it does too, either releasing a telemetry write blocked on it.
+	defer c.endDataLane(c.retiresDataLane())
 
 	// Bind the persistent handlers to this connection's sender so the engine and
 	// downloader can report status; unbind when the connection ends.
@@ -180,11 +188,12 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// Open the data lane only when the server issued a SessionID (a current
 	// server that accepted lane=ctrl). It runs in its own goroutine and reconnects
 	// independently, never blocking the ctrl loops; it is cancelled when this
-	// connection ends, which closes the data lane (a child of the ctrl session).
+	// connection ends, which retires the data lane rather than closing it: the
+	// streams on it run to their end (ADR 0096, datalane_retire.go).
 	if wantData && c.sessionID != "" {
 		dctx, dcancel := context.WithCancel(ctx)
 		defer dcancel()
-		defer c.closeDataLane()
+		defer c.endDataLane(c.retiresDataLane())
 		go c.runDataLane(dctx)
 	}
 
@@ -209,12 +218,24 @@ func (c *Conn) handshake() error {
 	if h, ok := c.handlers.(containerTerminalCapabilities); ok {
 		hello.Caps = append(hello.Caps, validatedContainerCaps(runtimeName(c.handlers), h.ContainerTerminalCapabilities())...)
 	}
+	if c.retiresDataLane() {
+		// This connection opens its data lane itself, so it can redial one
+		// when the server retires it (ADR 0096).
+		hello.Caps = append(hello.Caps, proto.CapDataLaneRetire)
+	}
 	hello.Caps = c.creds.Simulated.Capabilities(hello.Caps)
 	if h, ok := c.handlers.(HelloInventory); ok {
-		var managedDirs bool
-		hello.RuntimeAssetDigests, hello.ManagedDirGroups, managedDirs = h.HelloInventory()
-		if managedDirs {
+		inventory := h.HelloInventory()
+		hello.RuntimeAssetDigests, hello.ManagedDirGroups = inventory.AssetDigests, inventory.ManagedDirGroups
+		if inventory.ManagedDirs {
 			hello.Caps = append(hello.Caps, proto.CapManagedDirs)
+		}
+		if inventory.ResourceLimitsKnown {
+			if inventory.ResourceLimitsUnavailable == "" {
+				hello.Caps = append(hello.Caps, proto.CapLaunchResourceLimits)
+			} else {
+				hello.ResourceLimitsUnavailable = inventory.ResourceLimitsUnavailable
+			}
 		}
 	} else if h, ok := c.handlers.(runtimeAssetCache); ok {
 		hello.RuntimeAssetDigests = h.CachedRuntimeAssetDigests()
@@ -324,4 +345,17 @@ func helloServerURL(creds Credentials) string {
 		return ""
 	}
 	return proto.NormalizeServerURL(creds.ServerURL)
+}
+
+// writeStreamHeader writes the ctrl stream's one-line header.
+func (c *Conn) writeStreamHeader(h proto.StreamHeader) error {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_, err = c.ctrl.Write(b)
+	return err
 }

@@ -154,9 +154,13 @@ func TestSharedRootUpgradeRefusesAStagedBinaryThatChanged(t *testing.T) {
 			staging := filepath.Join(root, upgradeStagingName)
 			staged := filepath.Join(staging, binaryName+".new")
 			previous := h.run.on
+			tampered := false
 			h.run.on = func(cmd Command) {
 				previous(cmd)
-				if cmd.String() == "sudo systemctl stop "+ServiceName {
+				// The first stop is the upgrade's; the rollback stops the new
+				// version again before it restores.
+				if cmd.String() == "sudo systemctl stop "+ServiceName && !tampered {
+					tampered = true
 					tc.tamper(t, staging, staged)
 				}
 			}

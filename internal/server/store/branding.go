@@ -1,6 +1,9 @@
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Branding is how the console presents itself: the product name beside the
 // logo, the header title, the sign-in page copy and the logo image. An empty
@@ -19,16 +22,27 @@ type Branding struct {
 	Logo string `json:"logo,omitempty"`
 }
 
-// Branding returns the current branding; a missing or corrupt value is the
-// default (all fields empty).
+// Branding returns the current branding; a missing or corrupt value, or one
+// that cannot be read, is the default (all fields empty).
 func (s *Store) Branding() Branding {
-	var b Branding
-	if raw := s.GetSetting(SettingBranding); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &b); err != nil {
-			return Branding{}
-		}
-	}
+	b, _ := s.ReadBranding()
 	return b
+}
+
+// ReadBranding is Branding that returns a read that fails, for a change that
+// keeps the fields it does not name: a failed read taken for the default
+// would clear them.
+func (s *Store) ReadBranding() (Branding, error) {
+	raw, err := s.LookupSetting(SettingBranding)
+	if err != nil {
+		return Branding{}, fmt.Errorf("read branding: %w", err)
+	}
+	// A corrupt value reads as the default, as it always has.
+	var b Branding
+	if raw != "" && json.Unmarshal([]byte(raw), &b) == nil {
+		return b, nil
+	}
+	return Branding{}, nil
 }
 
 // SetBranding replaces the branding.

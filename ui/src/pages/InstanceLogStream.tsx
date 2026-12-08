@@ -4,7 +4,9 @@ import { Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { api, type InstanceEvent, type LogEntry } from "../api";
-import { ansiToSegments, decodeLogEvent } from "./logStream";
+import { ansiToSegments, decodeLogEvent, ReplayOverlap } from "./logStream";
+import { openLiveStream } from "../liveStream";
+import { apiResponseError } from "../apiError";
 import { formatTimeShort } from "../i18n/datetime";
 import { instanceEventText, phaseSummaryText } from "./instanceEvents";
 import { mergeLiveSystemLines, mergeSystemLines, type TimelineLogInput } from "./instanceTimeline";
@@ -15,6 +17,8 @@ import { quickRange } from "../timeRange";
 // The persisted viewer's window: 2000 lines matches the upstream tail the
 // instance drawer reads (upstream behavior kept through the console rewrite).
 const LOG_TAIL_LIMIT = 2000;
+// The replay arrives as one burst; this long without a line ends it.
+const REPLAY_QUIET_MS = 300;
 
 /**
  * LogStream renders the live (or persisted, once the container has exited -
@@ -50,13 +54,15 @@ export function LogStream({
   const { t: tCommon } = useTranslation("common");
   const [lines, setLines] = useState<TimelineLogInput[]>([]);
   const [truncated, setTruncated] = useState(false);
-  // The live stream reports nothing on its own: EventSource retries a dropped
-  // connection and gives up silently on a refused one. Both are surfaced here
-  // so a closed stream never looks like an idle one.
+  // A dropped stream and one the server refused for a while are retried
+  // (the server's Retry-After decides which refusals pass); any other refusal
+  // ends it. Both are shown so a closed stream never looks like an idle one.
   const [streamState, setStreamState] = useState<"open" | "retrying" | "failed">("open");
   const [streamAttempt, setStreamAttempt] = useState(0);
   const preRef = useRef<HTMLPreElement>(null);
   const uuidRef = useRef(uuid);
+  const linesRef = useRef<TimelineLogInput[]>([]);
+  linesRef.current = lines;
   // historical is true whenever the view is not showing the live tail: an
   // explicit range always wins over a live instance (history replaces the
   // stream), and an instance that is not live has nothing else to show.
@@ -65,7 +71,7 @@ export function LogStream({
   // clocks: whichever ids are already known the first time a stream merges
   // are history, and everything first seen after that is live, placed at the
   // moment this component observed it (see mergeLiveSystemLines). Resetting
-  // it on each new EventSource re-runs that "first merge decides history"
+  // it on each new live stream re-runs that "first merge decides history"
   // rule from scratch for the new session.
   const receivedAtRef = useRef(new Map<number, number>());
 
@@ -127,26 +133,55 @@ export function LogStream({
     if (uuidRef.current !== uuid) {
       uuidRef.current = uuid;
       setLines([]);
+      linesRef.current = [];
     }
     receivedAtRef.current = new Map();
-    const es = new EventSource(`/api/v1/instances/${uuid}/logs`);
+    let overlap: ReplayOverlap | null = null;
+    let quiet: number | undefined;
     // The live SSE frame carries no timestamp of its own; it is stamped at
     // the moment it is received, which is also the clock used for events
     // that arrive during this same session (see mergeLiveSystemLines). It
     // also carries no structured level - only the agent's later
     // classification of the persisted copy does.
-    es.onmessage = (ev) => {
-      const text = decodeLogEvent(ev.data);
-      setLines((prev) => [...prev.slice(-LOG_TAIL_LIMIT), { timeMS: Date.now(), text }]);
+    const append = (texts: string[]) => {
+      if (!texts.length) return;
+      const now = Date.now();
+      setLines((prev) => [...prev, ...texts.map((text) => ({ timeMS: now, text }))].slice(-LOG_TAIL_LIMIT));
     };
-    es.onerror = () => {
-      // A refused stream (auth failure, server error) ends CLOSED and will not
-      // come back on its own; a dropped one goes back to CONNECTING and does.
-      setStreamState(es.readyState === EventSource.CLOSED ? "failed" : "retrying");
+    const endReplay = () => {
+      window.clearTimeout(quiet);
+      quiet = undefined;
+      if (overlap) append(overlap.flush());
+      overlap = null;
     };
-    es.onopen = () => setStreamState("open");
+    const stream = openLiveStream({
+      url: `/api/v1/instances/${uuid}/logs`,
+      onOpen: () => {
+        endReplay();
+        // Every open replays the container's last lines (the agent decides
+        // how many); compare them with what is already shown so a reconnect
+        // does not repeat them.
+        overlap = new ReplayOverlap(linesRef.current.map((line) => line.text));
+      },
+      onEvent: (_event, data) => {
+        const text = decodeLogEvent(data);
+        if (!overlap?.comparing) {
+          append([text]);
+          return;
+        }
+        append(overlap.push(text));
+        window.clearTimeout(quiet);
+        quiet = overlap.comparing ? window.setTimeout(endReplay, REPLAY_QUIET_MS) : undefined;
+      },
+      onState: (state, refusal) => {
+        setStreamState(state);
+        // A refusal for a lost login signs the console out like any other answer.
+        if (refusal) void apiResponseError(refusal, "");
+      },
+    });
     return () => {
-      es.close();
+      window.clearTimeout(quiet);
+      stream.close();
     };
   }, [historical, uuid, streamAttempt]);
 

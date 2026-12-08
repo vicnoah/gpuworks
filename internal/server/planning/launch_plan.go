@@ -92,7 +92,11 @@ type LaunchRequest struct {
 	// is not connected. A launch using a facility the agent lacks is refused
 	// (agentCapabilityRefusal).
 	AgentCaps []string
-	Sleepable bool
+	// AgentResourceLimitsUnavailable is why the node's agent cannot enforce
+	// container limits, as its hello said (a proto.ErrorResourceLimits*
+	// code); empty when it can, is not connected, or predates saying so.
+	AgentResourceLimitsUnavailable string
+	Sleepable                      bool
 	// PriorityScheduling is the deployment's ask for per-request priority
 	// scheduling (deploy.Params.PriorityScheduling).
 	PriorityScheduling bool
@@ -109,12 +113,23 @@ type LaunchRequest struct {
 	VRAMLimitBytes     int64
 	PartitionBackend   string
 	RuntimeImageCached *bool
+	// ImageKV is what the launch's image declares about the engine's native
+	// KV offload (ADR 0098). PlanLaunch reads it from the image catalog.
+	ImageKV deploy.ImageKVOffload
+	// catalogImage is the launch's image as the catalog has it, nil when the
+	// catalog has no such row. PlanLaunch reads it once (catalogImageLookup)
+	// for every fact of the image the plan needs.
+	catalogImage *catalogImageLookup
 	// APIContract is the contract the resolved launch advertises, already
 	// reduced by the caller's rule for model operations versus the snapshot.
 	APIContract json.RawMessage
 	// PD is set on a PD disaggregated instance: its role and side channel
 	// (ADR 0028). Quick is then already the role's configuration.
 	PD *deploy.PDLaunch
+	// SiteResources is the site default container limit per card (ADR 0121,
+	// store.ContainerResourcePolicy). PlanLaunch reads it; a caller that
+	// resolves an allocated launch itself states it.
+	SiteResources deploy.SiteResourceDefault
 	// ModelRules are where the model comes from on the node: the storages
 	// the deployment's requirements limit it to and the one it saves into
 	// (store.ModelSourceOn).
@@ -203,6 +218,12 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 		req.DefaultStartTimeoutSec = st.DeploymentPolicy().StartTimeoutSec
 	}
 	req.Topology.Peers = peersForAgent(req)
+	req.catalogImage = &catalogImageLookup{}
+	if st != nil {
+		req.catalogImage = lookupCatalogImage(st, req.Source.Image)
+		req.SiteResources = SiteResourceDefault(st.ContainerResourcePolicy())
+	}
+	req.ImageKV = req.catalogImage.kvOffload()
 	if req.Preview && req.NeedsMetricsPort() {
 		req.MetricsPort = PreviewMetricsPort
 	}
@@ -223,6 +244,17 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 	}
 
 	gpus, assigned, parallel := previewPlacement(req, plan.Output, input.Parallel)
+	if (!plan.Output.Result.OK || plan.Output.Result.Plan == nil) && input.PlacementResolver != "" && !input.Parallel.Stated() && len(req.Placement.GPUIndexes) == 0 {
+		// The template's placement resolver supplies the tensor-parallel size
+		// and nothing settled it: the schedule did not fit and the request
+		// names neither a parallel degree nor cards. The preview keeps the
+		// count unknown, as the create preflight does, instead of one card at
+		// TP1, which would judge the template's --data-parallel-size against a
+		// TP the resolver never got to supply and answer with a topology error
+		// in place of the schedule's own reason. Without a resolver the engine
+		// does run TP1, and a DP degree beyond the cards is the right answer.
+		assigned, parallel.TP = 0, 0
+	}
 	if !(req.Preview && req.AllowUnresolvedImage && strings.TrimSpace(req.Source.Image) == "") {
 		imagePull, err := ImagePullPlanFor(st, nodeResolverOf(networks), req.Source, req.Node, req.Selection)
 		if err != nil {
@@ -262,7 +294,7 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 		plan.Output.Warnings = append(plan.Output.Warnings, *warning)
 	}
 	plan.Resolved.StartupEstimate = launchStartupEstimate(req, plan.Resolved)
-	if refusal := agentCapabilityRefusal(req.AgentCaps, req.Node, plan.Resolved); refusal != nil {
+	if refusal := agentCapabilityRefusal(req.AgentCaps, req.AgentResourceLimitsUnavailable, req.Node, plan.Resolved); refusal != nil {
 		plan.Output.Result = scheduler.Result{OK: false, Message: *refusal, Explain: scheduler.Explain{Filters: []scheduler.Reason{*refusal}}}
 	}
 	return plan, nil
@@ -295,6 +327,7 @@ func launchParams(req LaunchRequest, gpu store.GPU, assigned int, parallel paral
 		Host:               deploy.RuntimeBindHost(req.Node.RuntimeDriver),
 		ImplicitServedName: req.ImplicitServedName,
 		RuntimeDriver:      req.Node.RuntimeDriver, VRAMLimitBytes: req.VRAMLimitBytes, Partitioned: req.PartitionBackend != "", PartitionBackend: req.PartitionBackend,
+		ImageKV: req.ImageKV,
 	}
 	if params.PD != nil && LoadConfig(req.Model).HasRecurrentLayers() {
 		// A copy: the PD launch is the rank's, shared with the request.
@@ -351,6 +384,9 @@ func previewRequestedFeatures(req LaunchRequest) (*proto.RequestedFeatures, erro
 // for the preview and the controller by construction: both spend the catalog's
 // spec and runtime weights, its measured KV cost, and the node's cache fact.
 func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
+	if req.catalogImage == nil && st != nil {
+		req.catalogImage = lookupCatalogImage(st, req.Source.Image)
+	}
 	componentWeightBytes, componentArtifacts := componentSum(req.Selection.Components, req.Topology.NodeRank)
 	validator, err := TemplateGPUValidator(req.Selection)
 	if err != nil {
@@ -364,15 +400,29 @@ func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
 	parallel := req.Placement.Parallelism(req.Topology.NNodes)
 	parallel.DP = dp
 	weightModel, weightRanks := rankWeightModel(req.Selection, req.Model, req.Topology.NodeRank)
+	var kvDiskMinKernel string
+	if features != nil && features.KVDiskTier {
+		kvDiskMinKernel = req.ImageKV.DiskMinKernel
+	}
+	customCommand := false
+	if req.VRAMLimitBytes > 0 {
+		overrides := req.Source.Overrides
+		command, err := deploy.ResolveEffectiveCommand(overrides, req.Selection.Entrypoint)
+		if err != nil {
+			return Input{}, err
+		}
+		customCommand = command.Mode != deploy.CommandEngine || overrides.CmdDisplay != "" || overrides.EntrypointDisplay != ""
+	}
 	return Input{
-		Model: req.Model, Node: req.Node, Engine: req.Engine, Quick: req.Quick,
+		KVDiskMinKernel: kvDiskMinKernel,
+		Model:           req.Model, Node: req.Node, Engine: req.Engine, Quick: req.Quick,
 		WeightModel: weightModel, WeightRanks: weightRanks,
 		SpecWeightBytes:      req.Selection.WeightBytes,
 		RuntimeWeightBytes:   req.Selection.RuntimeWeightBytes,
 		ComponentWeightBytes: componentWeightBytes,
 		ComponentArtifacts:   componentArtifacts,
 		KVBytesPerToken:      catalogKVBytesPerTokenForSelection(st, req.Selection.TemplateID, req.Selection.ModelID, req.Model, req.Engine),
-		RuntimeImageBytes:    CatalogImageBytes(st, req.Source.Image),
+		RuntimeImageBytes:    req.catalogImage.sizeBytes(),
 		RuntimeImageCached:   runtimeImageCached(st, req),
 		ManagedDirBytes:      deploy.ManagedDirBytes(req.Selection.Dirs),
 		Unloaded:             req.Unloaded,
@@ -382,9 +432,11 @@ func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
 		YieldPolicy:          req.YieldPolicy,
 		ExplainHolders:       req.ExplainHolders,
 		Parallel:             parallel,
+		ExpertParallel:       deploy.ExpertParallelAcrossReplicas(req.Engine, req.Selection.ExtraArgs, req.ExtraArgs),
 		GPUIndexes:           req.Placement.GPUIndexes,
 		Consent:              scheduler.Consent{CardsChosen: req.Placement.OperatorPinned()},
 		VRAMLimitBytes:       req.VRAMLimitBytes,
+		CustomCommand:        customCommand,
 		PartitionBackend:     req.PartitionBackend,
 		Sleepable:            req.Sleepable,
 		PD:                   req.PD != nil,
@@ -404,8 +456,8 @@ func runtimeImageCached(st *store.Store, req LaunchRequest) *bool {
 	if st == nil || strings.TrimSpace(req.Source.Image) == "" {
 		return nil
 	}
-	image, err := st.ResolveImageRef(req.Source.Image)
-	if err != nil {
+	image := req.catalogImage.row()
+	if image == nil {
 		return nil
 	}
 	node, err := st.ImageNode(image.ID, req.Node.ID)

@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // pullRecorder records the fetch requests that reach ImageFetch.Pull and the
@@ -64,7 +65,7 @@ func syncRoute(image *store.Image, uuid string) map[string]string {
 func TestSyncImageWithoutASourcePullsThroughThePullSourceRules(t *testing.T) {
 	for i, body := range []string{``, `{}`, `{"source":""}`, `{"source":"default"}`, `{"source":" Default "}`, `{"source":"default","force":true}`} {
 		t.Run(body, func(t *testing.T) {
-			st, image := imageWithSources(t, fmt.Sprintf("file:api_sync_pull_%d?mode=memory&cache=shared", i), nil)
+			st, image := imageWithSources(t, memdb.DSN(t, fmt.Sprintf("api_sync_pull_%d", i)), nil)
 			rec := &pullRecorder{}
 			h := apiHandlers{d: rec.deps(st)}
 			resp := postJSON(t, h.syncImageToNode, "/api/v1/images/1/nodes/node-1/sync", body, syncRoute(image, "node-1"))
@@ -90,7 +91,7 @@ func TestSyncImageWithoutASourcePullsThroughThePullSourceRules(t *testing.T) {
 // A registry or mirror can no longer be named for a pull; the pull settings
 // decide. The answer says which input was refused and where the setting lives.
 func TestSyncImageRefusesANamedRegistrySource(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_sync_removed_source?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_removed_source"), nil)
 	for _, source := range []string{"quay", "huaweicloud", "direct", "offline", "docker.io", "registry.example.com:5000"} {
 		for _, action := range []string{"sync", "retry"} {
 			name := action
@@ -124,7 +125,7 @@ func TestSyncImageRefusesANamedRegistrySource(t *testing.T) {
 // A node the source rules leave nothing to pull from is refused with a stable
 // code naming the node and where the rules live, for a sync and a retry alike.
 func TestSyncImageForbiddenBySourceRulesNamesTheNode(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_sync_forbidden?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_forbidden"), nil)
 	node, err := st.RegisterNode("forbidden-node", store.HashToken("token"), "gpu-a-01")
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +166,7 @@ func TestSyncImageForbiddenBySourceRulesNamesTheNode(t *testing.T) {
 
 // Naming a source node is a copy from that node, with the rate cap carried.
 func TestSyncImageFromASourceNodeCopiesFromThatNode(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_sync_peer_copy?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_peer_copy"), nil)
 	rec := &pullRecorder{}
 	h := apiHandlers{d: rec.deps(st)}
 	resp := postJSON(t, h.syncImageToNode, "/api/v1/images/1/nodes/node-target/sync", `{"source_node":" node-src ","rate_limit_kib_s":2048}`, syncRoute(image, "node-target"))
@@ -195,7 +196,7 @@ func TestSyncImageFromASourceNodeCopiesFromThatNode(t *testing.T) {
 // retried as one (keeping its recorded source), anything else pulls again
 // with Force so a stale "failed" row cannot short-circuit it.
 func TestRetryImageRepeatsWhatFailed(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_retry_image_what_failed?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_retry_image_what_failed"), nil)
 	peerNode, err := st.RegisterNode("node-peer-failed", store.HashToken("p"), "peer-failed")
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +237,7 @@ func TestRetryImageRepeatsWhatFailed(t *testing.T) {
 }
 
 func TestImageDTOIncludesAbsentOnlineNodeAction(t *testing.T) {
-	st, err := store.Open("file:api_image_dto_absent_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_image_dto_absent_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestImageDTOIncludesAbsentOnlineNodeAction(t *testing.T) {
 }
 
 func TestRetryImageEndpointReturnsAccepted(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_retry_image_accepted?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_retry_image_accepted"), nil)
 	node, err := st.RegisterNode("node-1", store.HashToken("t"), "one")
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +276,7 @@ func TestRetryImageEndpointReturnsAccepted(t *testing.T) {
 // Images live in each node's container runtime, not in a model storage, so a
 // read-only (disabled) storage never stops an image transfer.
 func TestImageSyncIgnoresDisabledModelStorages(t *testing.T) {
-	st, err := store.Open("file:api_sync_image_storage_disabled_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_sync_image_storage_disabled_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +333,7 @@ func TestWriteErrSerializesProductError(t *testing.T) {
 // An image's node rows name their node, its state and the peer a sync reads
 // from, so the image page needs no node list of its own.
 func TestImageDTONamesEachNodeAndItsPeerSource(t *testing.T) {
-	st, err := store.Open("file:api_image_dto_names_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_image_dto_names_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

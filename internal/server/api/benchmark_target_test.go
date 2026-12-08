@@ -13,13 +13,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A managed benchmark measures the deployment through the gateway unless it
 // names one instance (plan D9). The snapshot records which entry it used and,
 // for a directly measured PD instance, its role.
 func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
-	st, err := store.Open("file:benchmark_entry?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_entry"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "pd", ModelID: benchmarkChatModel(t, st, "pd").ID, ServedName: "pd-model", State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "pd", ModelID: benchmarkChatModel(t, st, "pd").ID, ServedName: "pd-model", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestBenchmarkEntryDefaultsToGatewayAndNamesInstances(t *testing.T) {
 	}
 	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
 	box, _ := auth.NewSecretbox("entry-test")
-	h := &apiHandlers{d: Deps{Store: st, AuthSigner: signer, AISecretbox: box, Server: StaticServerSettings{Loopback: "http://127.0.0.1:1"}}, benchmarkExecutions: map[uint]*benchmarkExecution{}}
+	h := &apiHandlers{d: Deps{Store: st, AuthSigner: signer, AISecretbox: box, Server: StaticServerSettings{Loopback: "http://127.0.0.1:1"}}}
 	create := func(extra string) (int, benchmarkDTO, map[string]any) {
 		body := fmt.Sprintf(`{"name":"entry","target_kind":"instance","deployment_id":%d%s,"dataset":{"kind":"random","input_tokens":8,"output_tokens":4},"mode":"grid","search":{"concurrency":[1],"isl":[8],"osl":[4],"requests_per_point_multiplier":1},"allow_conflict":true}`, dep.ID, extra)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/benchmarks", strings.NewReader(body))

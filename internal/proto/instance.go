@@ -26,6 +26,10 @@ type RequestedFeatures struct {
 	// cache. An agent that predates the field ignores it; the server's
 	// target check is what enforces the backend's vendors.
 	ExternalKVCache bool `json:"external_kv_cache,omitempty"`
+	// CPUWeightOffload: the engine keeps part of the weights in host memory
+	// (vLLM's --cpu-offload-gb above zero). An agent that predates the field
+	// ignores it; the server's target check refuses it first.
+	CPUWeightOffload bool `json:"cpu_weight_offload,omitempty"`
 }
 
 // Names returns the stable capability identifiers represented by the snapshot.
@@ -37,7 +41,7 @@ func (f *RequestedFeatures) Names() []string {
 	for _, entry := range []struct {
 		name    string
 		enabled bool
-	}{{"engine_sleep", f.EngineSleep}, {"multi_node", f.MultiNode}, {"prefill_decode_disaggregation", f.PD}, {"kv_disk_tier", f.KVDiskTier}, {"pipeline_parallelism", f.PipelineParallel}, {"data_parallelism", f.DataParallel}, {"external_kv_cache", f.ExternalKVCache}} {
+	}{{"engine_sleep", f.EngineSleep}, {"multi_node", f.MultiNode}, {"prefill_decode_disaggregation", f.PD}, {"kv_disk_tier", f.KVDiskTier}, {"pipeline_parallelism", f.PipelineParallel}, {"data_parallelism", f.DataParallel}, {"external_kv_cache", f.ExternalKVCache}, {"cpu_weight_offload", f.CPUWeightOffload}} {
 		if entry.enabled {
 			out = append(out, entry.name)
 		}
@@ -75,7 +79,10 @@ type ResolvedLaunch struct {
 	// ShmBytes is the size of the container's /dev/shm tmpfs, not a memory
 	// reservation or limit: pages count against the host only once written.
 	// It is ineffective under --ipc=host, which shares the host's /dev/shm.
-	ShmBytes           int64                  `json:"shm_bytes,omitempty"`
+	ShmBytes int64 `json:"shm_bytes,omitempty"`
+	// Resources are the container's CPU and memory limits (ADR 0121); nil
+	// when the launch states none, so such a launch's wire form is unchanged.
+	Resources          *ContainerResources    `json:"resources,omitempty"`
 	Mounts             []MountSpec            `json:"mounts,omitempty"`
 	ModelMount         string                 `json:"model_mount"`
 	HealthPath         string                 `json:"health_path,omitempty"`
@@ -92,6 +99,13 @@ type ResolvedLaunch struct {
 	// command contract; the agent names it as a possible cause when nothing
 	// answers on the API port. An agent that predates the field ignores it.
 	APIPortUnstated bool `json:"api_port_unstated,omitempty"`
+
+	// SkipSleepPrewarm says the agent must not run the startup sleep prewarm
+	// (an L1 sleep and wake) for this launch: its container memory limit
+	// cannot hold an L1 sleep, which would get the engine killed (ADR 0121,
+	// amendment of 2026-12-06). The server decides it; the agent follows it.
+	// An agent that predates the field prewarms as before.
+	SkipSleepPrewarm bool `json:"skip_sleep_prewarm,omitempty"`
 }
 
 // InstanceDesiredState is the desired state for one concrete inference instance. The
@@ -326,6 +340,19 @@ func InstanceFillsReplica(state string) bool {
 	return true
 }
 
+// InstanceClaimsCards reports whether an instance in this state and phase
+// holds a claim on its node's cards, awake or asleep: every state but
+// stopped, on its way up (pending to optimizing) and on its way out
+// (draining, pending removal, removing) alike, since its engine may own the
+// cards until the agent confirms it is gone. A failed generation is the
+// controller's to remove and holds none, except a failed sleep or wake order
+// (phase PhaseSleep): its engine may still own the cards until the agent
+// confirms it stopped. It is the one definition of the set; the placement
+// ledger and the count of a node's active instances derive from it.
+func InstanceClaimsCards(state, phase string) bool {
+	return state != InstStopped && (state != InstFailed || phase == PhaseSleep)
+}
+
 // Instance lifecycle phases the agent reports while it works on an instance.
 // These are wire values: the server stores them, events carry them and the UI
 // renders them. The agent reports them, so they are named here once instead of
@@ -340,6 +367,11 @@ const (
 	PhaseContainerPrepare = "container_prepare"
 	PhaseContainerLaunch  = "container_launch"
 	PhaseHealthCheck      = "health_check"
+	// PhaseHeadlessUp goes with the running report of a multi-node follower
+	// (a headless rank): its container is up and stayed up. It says nothing
+	// about the group: the group is ready when its leader is healthy and the
+	// server sees every rank running.
+	PhaseHeadlessUp = "headless_up"
 )
 
 // InstanceStatus is reported by the agent (status.instance).

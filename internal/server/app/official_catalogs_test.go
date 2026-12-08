@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -20,7 +22,7 @@ const onlineImageCatalog = `{"schema_version":3,"catalog_version":"2026-10-11.0n
 // build keeps an online update, and only a new build brings its embedded
 // catalogs back.
 func TestEmbeddedCatalogsApplyOncePerBuild(t *testing.T) {
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,5 +114,54 @@ func TestEmbeddedCatalogsApplyOncePerBuild(t *testing.T) {
 	}
 	if upstreamDigest() != embeddedDigest {
 		t.Fatal("the upgrade did not bring the embedded templates back")
+	}
+}
+
+// An unreadable official_catalogs record (from an older build, a restore or
+// a direct database edit) must not keep every member from starting: the
+// start treats it as absent, applies the embedded catalogs and records them
+// in its place.
+func TestEmbeddedCatalogsReplaceAnUnreadableRecord(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const unreadable = "not-json-secret-value"
+	if err := st.SetSetting(store.SettingOfficialCatalogs, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	embedded, err := startEmbeddedCatalogs(st, slog.New(slog.NewTextHandler(&logged, nil)))
+	if err != nil {
+		t.Fatalf("start over an unreadable record: %v", err)
+	}
+	if !embedded.due {
+		t.Fatal("an unreadable record must apply the embedded catalogs")
+	}
+	// The operator is told an import is being pulled back, by the key's
+	// name and not its value.
+	warning := ""
+	for _, line := range strings.Split(logged.String(), "\n") {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, "official catalogs record is unreadable") {
+			warning = line
+		}
+	}
+	if !strings.Contains(warning, "setting=official_catalogs") {
+		t.Fatalf("no warning naming the setting; log:\n%s", logged.String())
+	}
+	if strings.Contains(logged.String(), unreadable) {
+		t.Fatalf("the unreadable value was logged:\n%s", logged.String())
+	}
+	if err := embedded.finish(st); err != nil {
+		t.Fatal(err)
+	}
+	seedCatalog, err := imagecatalog.Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.OfficialCatalogState()
+	if err != nil || got.SeededBuild != version.String() || got.ImageCatalogVersion != seedCatalog.CatalogVersion {
+		t.Fatalf("state after the start = %+v %v", got, err)
 	}
 }

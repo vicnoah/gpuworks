@@ -62,7 +62,7 @@ func TestClearedServedNamePreservesPublicNameAndNamesEngineAfterMount(t *testing
 				t.Fatalf("preview engine name=%q, want %q: %s", got, engineName, evaluation.Body.String())
 			}
 			created := httptest.NewRecorder()
-			handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 			}
@@ -137,7 +137,7 @@ func TestEvaluatePreviewNamesTheEngineOnlyWhereTheNodeKeepsTheName(t *testing.T)
 			if err := st.DB().Model(&store.Node{}).Where("id = ?", node.ID).Update("runtime_driver", proto.RuntimeDriverHost).Error; err != nil {
 				t.Fatal(err)
 			}
-			body := fmt.Sprintf(`{"name":"test","model_id":%d,"node_uuid":%q,"engine":"sglang","image":"lmsysorg/sglang:latest","quick_params":{"served_model_name":"","max_model_len":4096,"gpu_memory_utilization":0.92,"enable_metrics":false}}`, model.ID, uuid)
+			body := fmt.Sprintf(`{"name":"test","model_id":%d,"node_uuid":%q,"engine":"sglang","image":"lmsysorg/sglang:latest","quick_params":{"max_model_len":4096,"gpu_memory_utilization":0.92,"enable_metrics":false}}`, model.ID, uuid)
 			handler := &apiHandlers{d: Deps{Store: st, NodeCaps: func(got string) []string {
 				if got != uuid {
 					t.Errorf("NodeCaps(%q), want %q", got, uuid)

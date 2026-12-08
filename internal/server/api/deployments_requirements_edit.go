@@ -97,7 +97,7 @@ func (a *apiHandlers) requirementLabels(reqs map[string][]string) []dto.Requirem
 	// nodes and nothing else does it follow from the named nodes alone.
 	var nodes []*store.Node
 	if planning.OnlyNamesNodes(reqs) {
-		named, err := a.deployments().CandidateNodes(reqs)
+		named, err := a.storeDeployments().CandidateNodes(reqs)
 		if err != nil {
 			return nil
 		}

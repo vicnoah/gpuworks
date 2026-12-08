@@ -181,7 +181,7 @@ func verifyRemoteMaterialBatchLimit(ctx context.Context, client *http.Client, en
 		return materialBatchLegacyCount, errors.New("remote material batch peer identity was not verified")
 	}
 	if response.StatusCode == http.StatusServiceUnavailable {
-		return materialBatchLegacyCount, errRemoteMaterialBatchUnavailable
+		return materialBatchLegacyCount, remoteMaterialBatchUnavailable(response)
 	}
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != materialBatchType || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Gpuworks-Material-Member") != strconv.FormatUint(expectedMemberID, 10) || response.ContentLength != length {
 		return materialBatchLegacyCount, fmt.Errorf("remote material batch response metadata differs: status=%d content_type_match=%t cache_control_match=%t member_match=%t content_length=%d expected_length=%d",

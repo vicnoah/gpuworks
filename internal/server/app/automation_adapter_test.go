@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -21,13 +22,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // automationFixture is one node with one 24 GiB GPU and a sleepable vLLM
 // deployment whose one instance runs on it, behind the real adapter.
 func automationFixture(t *testing.T) (*automationAdapter, *store.Store, *store.Deployment) {
 	t.Helper()
-	st, err := store.Open("file:automation_adapter_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "automation_adapter_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +45,7 @@ func automationFixture(t *testing.T) (*automationAdapter, *store.Store, *store.D
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "auto", ModelID: model.ID, NodeID: node.ID, ServedName: "auto", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
+	dep, err := createDeployment(st, &store.Deployment{Name: "auto", ModelID: model.ID, NodeID: node.ID, ServedName: "auto", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +153,7 @@ func TestAutomationAdapterWakeWaitsAndWakesWhenItFits(t *testing.T) {
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "auto-1", State: proto.InstRunning, SleepLevel: 2}); err != nil {
 		t.Fatal(err)
 	}
-	other, err := st.CreateDeployment(&store.Deployment{Name: "other", ModelID: dep.ModelID, NodeID: dep.NodeID, ServedName: "other", Engine: "vllm", State: store.DeployActive, Replicas: 1})
+	other, err := createDeployment(st, &store.Deployment{Name: "other", ModelID: dep.ModelID, NodeID: dep.NodeID, ServedName: "other", Engine: "vllm", State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +211,7 @@ func TestAutomationAdapterScalesThroughTheAPIsPath(t *testing.T) {
 		t.Fatalf("replicas = %d, want 3", got.Replicas)
 	}
 
-	multi, err := st.CreateDeployment(&store.Deployment{Name: "multi", ServedName: "multi", Engine: "vllm", State: store.DeployActive, NNodes: 2, Replicas: 1})
+	multi, err := createDeployment(st, &store.Deployment{Name: "multi", ServedName: "multi", Engine: "vllm", State: store.DeployActive, NNodes: 2, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func pdAutomationFixture(t *testing.T) (*automationAdapter, *store.Store, *store
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(st, &store.Deployment{
 		Name: "pd", ModelID: model.ID, ServedName: "pd", Engine: "vllm", State: store.DeployActive, Replicas: 1, UnitsAuto: true,
 		Placement: `{"pd":{"mode":"vllm-nixl","roles":{"prefill":{"tp":1,"units":[{"node_uuid":"pd-a"}]},"decode":{"tp":1,"units":[{"node_uuid":"pd-b"}]}}}}`,
 	})
@@ -360,7 +362,7 @@ func TestAWakeLeavesTheCardsAPlacementWaitsFor(t *testing.T) {
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "auto-1", State: proto.InstRunning, SleepLevel: 1}); err != nil {
 		t.Fatal(err)
 	}
-	newcomer, err := st.CreateDeployment(&store.Deployment{Name: "chat", ModelID: dep.ModelID, NodeID: dep.NodeID, ServedName: "chat", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
+	newcomer, err := createDeployment(st, &store.Deployment{Name: "chat", ModelID: dep.ModelID, NodeID: dep.NodeID, ServedName: "chat", Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,5 +404,23 @@ func TestAWakeLeavesTheCardsAPlacementWaitsFor(t *testing.T) {
 	}
 	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || len(woken) != 1 {
 		t.Fatalf("waiting wake past a lower placement = %v err=%v", woken, err)
+	}
+}
+
+// A replica order whose nodes were refused as a stale scheduling generation
+// is the order cut short by a new leadership term (automation.ErrOrderCut),
+// which the automation neither records as failed nor repeats (GWKS-785).
+func TestAReplicaOrderRefusedAsStaleIsCutShort(t *testing.T) {
+	adapter, _, dep := automationFixture(t)
+	adapter.scale = func(uint, string, int) error {
+		return fmt.Errorf("deployment placement: %w", store.ErrStaleSchedulingGeneration)
+	}
+	err := adapter.ScaleReplicas(dep.ID, "", 2)
+	if !errors.Is(err, automation.ErrOrderCut) || !errors.Is(err, store.ErrStaleSchedulingGeneration) {
+		t.Fatalf("a stale refusal = %v, want the order cut short", err)
+	}
+	adapter.scale = func(uint, string, int) error { return store.ErrNotFound }
+	if err := adapter.ScaleReplicas(dep.ID, "", 2); errors.Is(err, automation.ErrOrderCut) {
+		t.Fatalf("another failure taken as cut short: %v", err)
 	}
 }

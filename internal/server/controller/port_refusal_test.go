@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type refusalFixture struct {
@@ -22,7 +23,7 @@ type refusalFixture struct {
 
 func newRefusalFixture(t *testing.T, name string, backoff time.Duration, maxAttempts int) *refusalFixture {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func newRefusalFixture(t *testing.T, name string, backoff time.Duration, maxAtte
 	}
 	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(backoff, maxAttempts)
+	c.Retries().Set(backoff, maxAttempts)
 	f := &refusalFixture{st: st, ctrl: c, hub: hub, dep: dep, node: node}
 	f.reconcile(t)
 	return f

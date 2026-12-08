@@ -5,7 +5,7 @@
 // as binary messages, structured control travels as JSON text. The byte-level
 // framing to the agent lives on the server, so nothing here parses headers.
 
-import { apiResponseError } from "./apiError";
+import { apiResponseError, type ProductMessage } from "./apiError";
 
 export interface TerminalPreflight {
   enabled: boolean;
@@ -54,7 +54,8 @@ export interface TerminalSocketOptions {
   cols: number;
   onData: (bytes: Uint8Array) => void;
   onInfo?: (info: TerminalInfo) => void;
-  onExit?: (code: number, reason: string) => void;
+  /** cause: why a session the shell did not end was ended, as the server's product message. */
+  onExit?: (code: number, reason: string, cause?: ProductMessage) => void;
   onError?: (message: string) => void;
   onClose?: (wasClean: boolean) => void;
 }
@@ -110,7 +111,8 @@ export function openTerminalSocket(o: TerminalSocketOptions): TerminalSocket {
         });
       } else if (msg.type === "exit") {
         exited = true;
-        o.onExit?.(Number(msg.code ?? 0), String(msg.reason ?? ""));
+        const cause = msg.cause as ProductMessage | undefined;
+        o.onExit?.(Number(msg.code ?? 0), String(msg.reason ?? ""), cause && typeof cause.code === "string" ? cause : undefined);
       } else if (msg.type === "error") {
         o.onError?.(String(msg.message ?? "Terminal error"));
       }
@@ -121,8 +123,9 @@ export function openTerminalSocket(o: TerminalSocketOptions): TerminalSocket {
 
   ws.onerror = () => {
     // The event carries no detail by design; the preflight is what explains why
-    // a terminal could not be opened.
-    if (!exited) o.onError?.("Connection interrupted");
+    // a terminal could not be opened. Once the session was open, the close
+    // that follows says what happened (onClose).
+    if (!exited && !open) o.onError?.("Connection interrupted");
   };
 
   ws.onclose = (ev: CloseEvent) => {

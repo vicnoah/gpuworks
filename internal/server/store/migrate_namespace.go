@@ -51,6 +51,8 @@ const ReservedExtensionTablePrefix = "ee_"
 
 // NamespaceMigration records an applied step of an extension MigrationSet.
 // The table exists only in a database some extension has been opened with.
+//
+// Ownership: platform.
 type NamespaceMigration struct {
 	Namespace string `gorm:"primaryKey;size:32"`
 	Version   int    `gorm:"primaryKey;autoIncrement:false"`

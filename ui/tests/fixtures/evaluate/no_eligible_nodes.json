@@ -259,6 +259,13 @@
           "engine_version": "0.30.0rc2"
         },
         {
+          "image": "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "vllm",
+          "engine_version": "0.30.0"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0rc2-r1",
           "reason": "catalog_match",
           "compatible": true,
@@ -468,8 +475,7 @@
     "extra_args": "",
     "gpu_memory_utilization": 0.9,
     "kv_cache_dtype": "auto",
-    "performance_mode": "balanced",
-    "served_model_name": ""
+    "performance_mode": "balanced"
   },
   "defaults": {
     "model_mount": "/model",
@@ -481,8 +487,7 @@
     "enable_cache_report": true,
     "gpu_memory_utilization": 0.9,
     "kv_cache_dtype": "auto",
-    "performance_mode": "balanced",
-    "served_model_name": ""
+    "performance_mode": "balanced"
   },
   "engine_decides_param_keys": [
     "enable_request_metrics",

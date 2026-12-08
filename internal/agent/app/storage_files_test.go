@@ -17,7 +17,7 @@ import (
 )
 
 func TestStorageFilesRootFollowsTheStorageState(t *testing.T) {
-	if _, err := (&NodeRuntime{}).storageFilesRoot(1); err == nil {
+	if _, err := (&NodeRuntime{}).storageWork().filesRoot(1); err == nil {
 		t.Fatal("an agent without storages resolved a root")
 	}
 	r := newStorageTestRuntime(t)
@@ -29,20 +29,20 @@ func TestStorageFilesRootFollowsTheStorageState(t *testing.T) {
 		{ID: 1, Name: "local", Type: proto.StorageLocal, Path: local},
 		{ID: 3, Name: "nfs-cached", Type: proto.StorageNFSCache, Path: shared, Existing: true, CachePath: cache},
 	})
-	if root, err := r.storageFilesRoot(1); err != nil || root.Ready {
+	if root, err := r.storageWork().filesRoot(1); err != nil || root.Ready {
 		t.Fatalf("before the first check: %+v %v", root, err)
 	}
 	r.checkStorages(context.Background(), true)
-	root, err := r.storageFilesRoot(1)
+	root, err := r.storageWork().filesRoot(1)
 	if err != nil || root.Dir != local || !root.Ready || !root.Writable {
 		t.Fatalf("local root = %+v, %v", root, err)
 	}
 	// nfs_cache browses the authoritative NFS root, never the node cache.
-	root, err = r.storageFilesRoot(3)
+	root, err = r.storageWork().filesRoot(3)
 	if err != nil || root.Dir != shared || !root.Ready {
 		t.Fatalf("nfs_cache root = %+v, %v", root, err)
 	}
-	if _, err := r.storageFilesRoot(9); err == nil {
+	if _, err := r.storageWork().filesRoot(9); err == nil {
 		t.Fatal("an unknown storage resolved")
 	}
 	// A storage that is ready but read-only here.
@@ -51,7 +51,7 @@ func TestStorageFilesRootFollowsTheStorageState(t *testing.T) {
 	st.Writable = false
 	r.storage.statuses[1] = st
 	r.storage.mu.Unlock()
-	if root, _ := r.storageFilesRoot(1); !root.Ready || root.Writable {
+	if root, _ := r.storageWork().filesRoot(1); !root.Ready || root.Writable {
 		t.Fatalf("read-only root = %+v", root)
 	}
 	_, err = r.OnRPC(context.Background(), proto.RPCStorageFilesMkdir, json.RawMessage(`{"storage_id":1,"path":"files/x"}`))
@@ -173,7 +173,7 @@ func TestIncomingStagingIsSweptAtStartAndWithTheTrash(t *testing.T) {
 		t.Fatalf("a second check swept again: %v", err)
 	}
 	// ... the heartbeat's trash sweep does.
-	r.writeHeartbeat(1, local, proto.StorageHeartbeat{ControlPlaneID: "cp", IntervalSeconds: 30})
+	r.storageWork().writeHeartbeat(1, local, proto.StorageHeartbeat{ControlPlaneID: "cp", IntervalSeconds: 30})
 	if _, err := os.Lstat(second); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the heartbeat sweep kept stale staging: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestIncomingStagingIsSweptAtStartAndWithTheTrash(t *testing.T) {
 	ro.storage.statuses[1] = storagemount.Status{ID: 1, State: storagemount.StateReady, Writable: false}
 	ro.storage.mu.Unlock()
 	third := stale("upload-3")
-	ro.sweepIncomingOnce()
+	ro.storageWork().sweepIncomingOnce()
 	time.Sleep(50 * time.Millisecond)
 	if _, err := os.Lstat(third); err != nil {
 		t.Fatalf("a read-only storage was swept: %v", err)

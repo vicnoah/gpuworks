@@ -111,19 +111,24 @@ func (d *Driver) nativeInspect(image string) (runtime.ImageInspection, bool) {
 	}
 	inspection := runtime.ImageInspection{ID: id}
 	if config, err := engine.Layout.LoadImageConfig(ref); err == nil {
-		inspection.Entrypoint = config.Entrypoint
-		inspection.Cmd = config.Cmd
-		inspection.Volumes = config.Volumes
-		if len(config.Env) > 0 {
-			inspection.Env = make(map[string]string, len(config.Env))
-			for _, entry := range config.Env {
-				if k, v, ok := strings.Cut(entry, "="); ok {
-					inspection.Env[k] = v
-				}
+		withImageConfig(&inspection, config)
+	}
+	return inspection, true
+}
+
+// withImageConfig copies an image's run defaults into inspection.
+func withImageConfig(inspection *runtime.ImageInspection, config native.ImageConfig) {
+	inspection.Entrypoint = config.Entrypoint
+	inspection.Cmd = config.Cmd
+	inspection.Volumes = config.Volumes
+	if len(config.Env) > 0 {
+		inspection.Env = make(map[string]string, len(config.Env))
+		for _, entry := range config.Env {
+			if k, v, ok := strings.Cut(entry, "="); ok {
+				inspection.Env[k] = v
 			}
 		}
 	}
-	return inspection, true
 }
 
 // nativeTagImage tags a natively registered image in the layout. It reports

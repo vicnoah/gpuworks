@@ -36,7 +36,7 @@ func (a *apiHandlers) listDeployments(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	rows, deps, _, err := a.listRows()
+	rows, deps, _, err := a.listRows(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

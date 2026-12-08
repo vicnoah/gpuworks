@@ -199,7 +199,7 @@ func (r *HandshakeRequest) validate() *fieldError {
 	for i, h := range r.Held {
 		at := joinPath("held", strconv.Itoa(i))
 		if f := first(
-			matches(joinPath(at, "kind"), h.Kind, wordPattern),
+			matches(joinPath(at, "kind"), h.Kind, kindPattern),
 			inRange(joinPath(at, "schema"), int64(h.Schema), 1, maxSafeInteger),
 			inRange(joinPath(at, "generation"), int64(min(h.Generation, maxSafeInteger+1)), 1, maxSafeInteger),
 			matches(joinPath(at, "digest"), string(h.Digest), digestPattern),

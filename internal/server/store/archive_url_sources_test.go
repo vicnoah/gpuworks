@@ -7,6 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/pullref"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An image imported from a URL carries both kinds of entry in one
@@ -36,7 +37,7 @@ func storeWithArchiveURLImage(t *testing.T, dsn string) (*Store, *Image) {
 }
 
 func TestResolveImageRefNeverMatchesAnArchiveURLEntry(t *testing.T) {
-	st, image := storeWithArchiveURLImage(t, "file:store_resolve_archive_url_test?mode=memory&cache=shared")
+	st, image := storeWithArchiveURLImage(t, memdb.DSN(t, "store_resolve_archive_url_test"))
 
 	// The declared registry ref still resolves to the catalog row.
 	got, err := st.ResolveImageRef(storeMirrorRef)
@@ -51,7 +52,7 @@ func TestResolveImageRefNeverMatchesAnArchiveURLEntry(t *testing.T) {
 }
 
 func TestImageCopiesExcludeArchiveURLEntries(t *testing.T) {
-	st, _ := storeWithArchiveURLImage(t, "file:store_pull_refs_archive_url_test?mode=memory&cache=shared")
+	st, _ := storeWithArchiveURLImage(t, memdb.DSN(t, "store_pull_refs_archive_url_test"))
 	refs := st.ImageCopies(storeCanonicalRef, nil)
 	if strings.Join(refs, "|") != storeMirrorRef+"|"+storeCanonicalRef {
 		t.Fatalf("copies = %v, want the mirror then the image", refs)
@@ -66,8 +67,8 @@ func TestImageCopiesExcludeArchiveURLEntries(t *testing.T) {
 func TestImageCopiesAreUnchangedByAnArchiveURLEntry(t *testing.T) {
 	// The copies a node is planned from must be the same whether or not the
 	// operator also declared an archive URL on the image.
-	withURL, _ := storeWithArchiveURLImage(t, "file:store_pull_refs_with_url_test?mode=memory&cache=shared")
-	plain, err := Open("file:store_pull_refs_without_url_test?mode=memory&cache=shared", bus.New())
+	withURL, _ := storeWithArchiveURLImage(t, memdb.DSN(t, "store_pull_refs_with_url_test"))
+	plain, err := Open(memdb.DSN(t, "store_pull_refs_without_url_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

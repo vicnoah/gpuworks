@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -84,7 +85,7 @@ type rankLaunch struct {
 // whose follower has nowhere to go, no failed attempt against the retry budget
 // - and records why, so the replica waits for room. It reports whether the
 // generation was written.
-func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot, nodes []*store.Node, attempt int) (bool, error) {
+func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot, nodes []*store.Node, attempt int, rec *replicaRecovery) (bool, error) {
 	if refused := c.refuseSharedNode(deployment.dep, nodes); refused {
 		return false, nil
 	}
@@ -157,7 +158,7 @@ func (c *Controller) launchGeneration(ctx context.Context, deployment *unitDeplo
 		if index == 0 {
 			unit = &planning.UnitRecord{Key: slot.Key, Followers: slot.Unit.FollowersKey()}
 		}
-		launch, refusal, yield, err := c.planRank(ctx, dep, node, model, group, rank, unit)
+		launch, refusal, yield, err := c.planRank(ctx, dep, node, model, group, rank, unit, rec)
 		if err != nil {
 			return false, err
 		}
@@ -212,6 +213,14 @@ func rankAt(rank planning.GroupRank, node *store.Node) *rankPlace {
 	return nil
 }
 
+// placementCompensationTimeout bounds releasing a placement's external
+// reservations (provider.InferenceNodeLifecycleHandler.OnCreateFailed) after
+// the placement was not written. A term that lost its role waits for this
+// release before it returns, so it is of the order of the supervisor's drain
+// limit; a release that runs out leaves the lease to the platform's orphan
+// settlement, which releases leases whose instance does not exist.
+const placementCompensationTimeout = 10 * time.Second
+
 // persistGeneration writes a planned generation's instances in one
 // transaction, then starts each on its node and re-queues the deployment. It
 // reports whether the generation was written: a rank whose node's external
@@ -239,14 +248,21 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 		insts = append(insts, inst)
 	}
 	reserved := 0
-	persisted := false
+	// owned says the reservations belong to written instance rows, which
+	// release them when they end (AfterInstanceTerminal).
+	owned := false
 	defer func() {
-		if persisted {
+		if owned || reserved == 0 {
 			return
 		}
+		// The reservations are released whatever ended the pass: a term
+		// that lost its role is cancelled, and a handler refuses a cancelled
+		// context, so the release runs on its own bounded context.
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), placementCompensationTimeout)
+		defer cancel()
 		for index := range reserved {
 			launch := launches[index]
-			if releaseErr := c.inferenceNodeHandlerCreateFailed(ctx, launch.node, launch.plan.Output.Result.Plan.GPUIndexes, insts[index].UUID); releaseErr != nil {
+			if releaseErr := c.inferenceNodeHandlerCreateFailed(release, launch.node, launch.plan.Output.Result.Plan.GPUIndexes, insts[index].UUID); releaseErr != nil {
 				err = errors.Join(err, fmt.Errorf("external resource compensation: %w", releaseErr))
 			}
 		}
@@ -254,8 +270,14 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	for index, inst := range insts {
 		launch := launches[index]
 		if reserveErr := c.inferenceNodeHandlerBeforeCreate(ctx, launch.node, launch.plan.Output.Result.Plan.GPUIndexes, inst.UUID); reserveErr != nil {
-			if ctx.Err() != nil {
-				// The pass was cancelled, not refused.
+			// Only the platform refusing the cards is recorded and backed
+			// off from; a cancelled pass or a failure on this side (the
+			// local database, a ledger conflict) fails the pass: the worker
+			// logs it, and the deployment is reconciled again on its next
+			// trigger (a node status batch, about every 2 s while it is
+			// unsettled, or its next event) (provider.ReservationRefusedError).
+			var refused *provider.ReservationRefusedError
+			if ctx.Err() != nil || !errors.As(reserveErr, &refused) {
 				return false, fmt.Errorf("deployment %d external resource reservation: %w", dep.ID, reserveErr)
 			}
 			c.recordReservationRefused(dep, launches, index, reserveErr)
@@ -263,10 +285,14 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 		}
 		reserved++
 	}
-	if err := c.store.CreateInstances(insts, reads); err != nil {
-		return false, err
+	// The rows commit only while this term's scheduling generation is
+	// current; a term another member's has superseded gets
+	// store.ErrStaleSchedulingGeneration, and its reservations are released.
+	if err := c.store.CreateInstances(ctx, insts, reads); err != nil {
+		owned = placementMayBeWritten(err)
+		return false, fmt.Errorf("deployment %d placement: %w", dep.ID, err)
 	}
-	persisted = true
+	owned = true
 	c.waits.Done(dep.ID)
 	// Every rank is pushed even when one push fails: the rows are written,
 	// and a rank whose push is skipped would wait for a push nothing else
@@ -287,11 +313,23 @@ func (c *Controller) persistGeneration(ctx context.Context, dep *store.Deploymen
 	return true, errors.Join(pushErrs...)
 }
 
+// placementMayBeWritten reports whether a generation whose write failed with
+// err may still have been written, so its reservations are not released: a
+// commit that lost its connection or its leader on the round trip may have
+// committed, and releasing its cards would let the platform lease them again
+// under a live instance. The store tells that failure apart
+// (store.ErrPlacementOutcomeUnknown); any other failure, a refusal of the
+// scheduling generation included, wrote nothing. Nothing is read back: a
+// commit still on its way may not be visible yet.
+func placementMayBeWritten(err error) bool {
+	return errors.Is(err, store.ErrPlacementOutcomeUnknown) || errors.Is(err, store.ErrStopWriteOutcomeUnknown)
+}
+
 // planRank assembles and checks one rank of an ordinary or multi-node
 // deployment without writing it. A nil launch means the rank cannot start
 // now: refusal says why, or is nil while the rank's model is still arriving;
 // yield is what a refusal that waits for holders to yield waits for.
-func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *store.Node, model *store.Model, group netplan.Group, rank planning.GroupRank, unit *planning.UnitRecord) (*rankLaunch, *scheduler.Reason, *planning.LaunchYield, error) {
+func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *store.Node, model *store.Model, group netplan.Group, rank planning.GroupRank, unit *planning.UnitRecord, rec *replicaRecovery) (*rankLaunch, *scheduler.Reason, *planning.LaunchYield, error) {
 	files, ready, err := c.ensureDeploymentModelsPresent(ctx, node, dep, model, rank.Rank)
 	if err != nil {
 		return nil, nil, nil, err
@@ -337,7 +375,7 @@ func (c *Controller) planRank(ctx context.Context, dep *store.Deployment, node *
 		}
 	}
 	req.APIPort, req.MetricsPort = port, metricsPort
-	plan, refusal, err := c.planInstanceLaunch(ctx, dep, node, req, templateLayer)
+	plan, refusal, err := c.planRecovered(ctx, dep, node, req, templateLayer, rec, rank.Rank == 0)
 	if err != nil || refusal != nil {
 		return nil, refusal, plan.YieldWait(refusal), err
 	}

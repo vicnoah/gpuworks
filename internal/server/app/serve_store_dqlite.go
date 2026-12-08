@@ -85,6 +85,11 @@ func openClosedMember(cfg Config, events *bus.Bus, log *slog.Logger) (*App, erro
 	return newClosedSeedApp(runtime)
 }
 
+// ServingBackend is the database this build serves: the replicated one.
+// serve and every maintenance command open the database with it
+// (docs/adr/0107).
+func ServingBackend() store.RuntimeBackend { return store.ReplicatedBackend() }
+
 // openServeStore opens the single-member replicated store under the same
 // credential policy and account steps as the SQLite store. A member
 // initialized for enrollment uses the key its materials are bound to and
@@ -106,7 +111,7 @@ func openServeStore(cfg Config, events *bus.Bus, log *slog.Logger) (*store.Store
 	// its runtime lease.
 	ctx, cancel := context.WithTimeout(context.Background(), serveStoreOpenTimeout)
 	options := storeOptions(cfg, policy)
-	options.Backend = store.ReplicatedBackend()
+	options.Backend = ServingBackend()
 	st, err := store.OpenRuntimeWith(ctx, cfg.DBPath, events, options)
 	cancel()
 	if err != nil {

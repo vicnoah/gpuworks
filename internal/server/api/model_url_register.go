@@ -124,7 +124,7 @@ func (a *apiHandlers) registerURLModel(w http.ResponseWriter, r *http.Request) {
 		Revision: "", Name: name,
 	}
 	var notice *dto.ProductMessage
-	if meta, err := a.deployments().FetchModelMeta(r.Context(), entity.Source, entity.SourceID, entity.Revision, entity.ArtifactSubfolder, entity.SourceURL); err == nil {
+	if meta, err := a.storeDeployments().FetchModelMeta(r.Context(), entity.Source, entity.SourceID, entity.Revision, entity.ArtifactSubfolder, entity.SourceURL); err == nil {
 		notice = a.metadataNotice(meta, entity)
 		a.applyFetchedMetadata(r.Context(), entity, meta)
 	}
@@ -171,5 +171,5 @@ func writeDirectoryError(w http.ResponseWriter, raw string, err error) {
 
 // refreshModelMetadataFor re-reads a model's metadata from its own source.
 func (a *apiHandlers) refreshModelMetadataFor(ctx context.Context, model *store.Model) (*modelmeta.Meta, error) {
-	return a.deployments().FetchModelMeta(ctx, model.Source, model.SourceID, model.Revision, model.ArtifactSubfolder, model.SourceURL)
+	return a.storeDeployments().FetchModelMeta(ctx, model.Source, model.SourceID, model.Revision, model.ArtifactSubfolder, model.SourceURL)
 }

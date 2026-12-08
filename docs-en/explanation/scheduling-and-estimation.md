@@ -25,7 +25,8 @@ Nodes rejected in this round are ranked last for 2 minutes. If the nodes at the 
 **Deployments that can never fit are rejected at request time.** When creating a single-node deployment, the server groups nodes in the candidate pool, whether online or not, by hardware specification:
 vendor, CPU architecture, each GPU's model/memory/compute capability, and ability to serve traffic. It selects one node per specification for an unloaded trial:
 all GPUs are treated as free and present, and no disk space is consumed. If no specification can fit the deployment, the server returns 400 `DEPLOYMENT_NEVER_FITS`, including the candidate node count,
-specification count, and rejection reason for the first node. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
+specification count, and one node's rejection reason: the first node whose cards meet the template's GPU requirement, so that a memory shortfall, say, comes with the required and available memory;
+only when no node's cards meet the requirement is it the first node, refused because its cards do not, wherever the nodes whose cards do not meet it come in the list. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
 If 1,000 nodes have only three specifications, only three trials are needed. Scaling up does not perform a separate check: the deployment shape and candidate pool were already validated at creation.
 
 The per-GPU memory requirement is estimated from the registered model's on-disk weight size by default, so an engine that offloads weights to host memory or quantizes at load time can be refused by the estimate. When the estimate itself is the refusal (`no_fit`, the template declares no memory, and the estimate does not fit even an empty card), `DEPLOYMENT_NEVER_FITS` and the evaluation's node reason carry `memory_contract_hint: true`, and the UI says that the template can declare the engine's real per-GPU memory with a placement resolver. See [When the Engine Really Uses Less Memory Than Estimated](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化). The refusal itself is unchanged.
@@ -68,7 +69,10 @@ Admission has a single implementation (`GPU.UsableFor`): the planner uses it to 
 messages explaining why there are no candidates come from the same assessment. When no candidate is available, the reported reason is **the actual reason the least resource-intensive candidate was rejected**: tp does not evenly divide the head count,
 insufficient GPUs, placement rule rejection, or insufficient GPU memory. It does not independently derive another "insufficient GPU memory" conclusion, which previously produced contradictory messages such as "49.0
 GiB required per GPU, 72.0 GiB available per GPU." GPU memory conclusions appear only when memory is actually the bottleneck, and the numbers come from
-the candidate that produced the decision, using the smallest eligible GPU on heterogeneous nodes.
+the candidate that produced the decision, using the smallest eligible GPU on heterogeneous nodes. A candidate the template's placement resolver
+refused (a recipe for exactly eight cards refuses two and four on an eight-card node) is not a less demanding option but a shape the recipe never runs:
+when the resolver accepted any candidate, the reported reason is one from the candidates it accepted (all eight cards too small, say), and the
+resolver's own refusal only when it accepted none.
 
 Parameters such as GPU memory utilization no longer depend on an implicit "value to use when unset." At deployment creation, form fields, custom arguments, and catalog spec args
 are materialized into one complete launch configuration (ADR 0020). Estimation, admission, and argv assembly all read it. GPU memory utilization outside (0,1]
@@ -80,6 +84,12 @@ to calculate KV cache bytes, then adds fixed costs from the engine profile: engi
 internal/server/estimate then divides the weight and multimodal encoder bytes evenly across candidate GPUs according to the tensor parallel count.
 The weight bytes themselves are derived by modelmeta from the model repository's file list or safetensors index and passed as an argument; pkg/estimate
 does not parse weights. Estimation divides memory only by tensor parallelism and does not model pipeline parallelism. For PP values and restrictions in multi-node deployments, see [Multi-Node Inference](../how-to/multi-node-inference.md).
+Each data-parallel replica holds its own copy of the weights, with one exception: vLLM with `--enable-expert-parallel` (or `-ep`)
+and DP > 1. The expert-parallel group is then TP × DP and the routed experts are spread over every replica, so the cards of one replica
+hold the non-expert part and only their share of the experts. One replica is then sized as "weights × (10% + 90% ÷ DP)" and divided by TP,
+where 10% is the assumed non-expert share (measured large MoE models sit below it, about 3% for DeepSeek-V3 and 8% for Amazon Ergo, so
+the estimate errs high); disk admission still counts the whole checkpoint. A model with a larger non-expert part is slightly underestimated,
+and its template can state the measured per-GPU memory through its placement resolver.
 
 The input shape for estimation comes from pkg/modelconfig. The same architectural facts can be expressed differently across repositories and are normalized when read: layer/head counts
 (num_layers, decoder_layers), nesting locations for attention configuration (text_config, llm_config, talker_config,
@@ -110,4 +120,4 @@ Parallelism is a runtime fact: ordinary specs derive tp from the number of alloc
 avoids duplicating tp/nodes in the catalog, where they could conflict with the actual GPU set, and lets the preview and actual controller share ResolveLaunch.
 
 <!-- translation-source-sha256: b85436aa827ce6f0a9fb89a47bbf49ed50011645add01224bc0dc3cc8afd8a52 # Scheduling and GPU Memory Estimation -->
-<!-- translation-source-sha256: 0559bedb9bb1df5978c32b64986aba25ac49f619ce554563a8df01341c2bbaa0 ## Node Placement for Single-Node Replicas -->
+<!-- translation-source-sha256: 7cdcbbc4f9ae71fadd773807dbd7011dc99803df831b7293246e8936c121ec4a ## Node Placement for Single-Node Replicas -->

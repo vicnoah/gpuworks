@@ -5,30 +5,43 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // replicateMaterialCycle verifies installed state anew only between mandatory
 // installations. It restores no business authority and never shares a grant.
-func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, installedDigest string, sameMembers, forceInstall bool) error {
+//
+// carried is a verdict found before the cycle (the startup check), and the
+// periodic check below may find another. Either is enforced against proofs
+// that ran while the old publication was current: when the cycle commits a
+// new publication of this member's material, eligibility is invalidated at
+// that moment, and a proof started after it stands on its own. A cycle that
+// commits no new publication, because it failed first or because its
+// manifest is the one already published (the verdict was about something a
+// publication does not change, such as a peer's installed copy), returns the
+// verdict, so its pass closes and the next one forces an installation, as
+// before.
+func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
+	veto := carried
 	if err := ctx.Err(); err != nil {
-		return err
+		return veto.result(err)
 	}
-	var rejected error
 	if sameMembers && installedDigest != "" && !forceInstall {
 		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members)
+		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
 			if materialCycleHasLiveCause(err) {
 				if materialReplicationFailureInvalidates(err) {
 					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
 				}
-				return errors.Join(err, canceled)
+				return veto.result(errors.Join(err, canceled))
 			}
-			return canceled
+			return veto.result(canceled)
 		}
 		if err == nil && pointer.Digest == installedDigest {
-			return nil
+			return veto.result(nil)
 		}
 		if err == nil {
 			err = errors.New("periodic material check observed a different installed manifest")
@@ -37,20 +50,20 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 			// Repairing the bytes cannot erase this failure or revive the
 			// previous proof. A new readiness proof must establish authority.
 			a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
-			rejected = err
+			veto = veto.with(err, closeMaterialCheck)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		if rejected != nil {
-			return errors.Join(rejected, err)
-		}
-		return err
+		return veto.result(err)
 	}
-	err := replicateRequiredMaterialsWithYield(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, func() { a.invalidateCandidateMaterialEligibility(closeMaterialInstalled) }, a.log, a.yieldWarmMaterialBatch)
-	if rejected != nil {
-		return errors.Join(rejected, err)
-	}
-	return err
+	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, func() { a.invalidateCandidateMaterialEligibility(closeMaterialInstalled) }, a.log, a.yieldWarmMaterialBatch,
+		func(inventory MaterialInventory) {
+			now := time.Now()
+			a.materialReferencesPendingObserved(now, inventory.Pending)
+			a.unmanagedTokenizerRunsObserved(now, inventory.UnmanagedTokenizerRuns)
+		},
+		func() { a.enforceAtPublication(&veto) })
+	return veto.result(err)
 }
 
 // Context cancellation may coincide with an independently observed live failure.

@@ -61,6 +61,13 @@ func decodeJSONBodyAs(w http.ResponseWriter, r *http.Request, dest any, rule jso
 	return decodeJSONBytes(w, raw, dest, rule)
 }
 
+// rawRequestBody is the rule for a body a handler reads as bytes and hands
+// on whole (a setting's value, a JSON-RPC message): up to 1 MiB, empty
+// allowed, and a body it cannot read is 400 BAD_REQUEST.
+var rawRequestBody = jsonBody{Limit: 1 << 20, Optional: true, Invalid: func(w http.ResponseWriter, err error) {
+	writeErr(w, http.StatusBadRequest, err)
+}}
+
 // readJSONBody reads the body within rule's limit. It answers nil for an
 // empty optional body, and writes the response and returns false when the
 // body is too large, unreadable, or empty but required.
@@ -90,25 +97,39 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, rule jsonBody) ([]byte
 // decodeJSONBytes decodes a body readJSONBody read into dest by rule,
 // writing the response and returning false when it is refused.
 func decodeJSONBytes(w http.ResponseWriter, raw []byte, dest any, rule jsonBody) bool {
-	err := decodeJSONValue(raw, dest, !rule.FromAgent)
-	if err == nil {
-		// encoding/json keeps the last of a key stated twice; a strict body
-		// is refused instead (duplicateJSONField). An agent's body is read
-		// leniently, as for unknown keys.
-		if !rule.FromAgent {
-			if field, found := duplicateJSONField(raw, reflect.TypeOf(dest)); found {
-				writeJSONFieldError(w, jsonFieldError{Field: field, Duplicate: true})
-				return false
-			}
-		}
-		return true
-	}
-	if field, ok := jsonFieldErrorOf(raw, dest, err); ok {
+	field, refused, err := decodeJSONBodyBytes(raw, dest, !rule.FromAgent)
+	switch {
+	case refused:
 		writeJSONFieldError(w, field)
 		return false
+	case err != nil:
+		rule.invalid(w, err)
+		return false
 	}
-	rule.invalid(w, err)
-	return false
+	return true
+}
+
+// decodeJSONBodyBytes decodes raw into dest by the request body rules, for a
+// handler that holds the body's bytes itself (a body it also reads another
+// way, as the image import does its YAML form). refused is a key or value
+// refused by its path (field); err is a body that is not one JSON value.
+// strict refuses undeclared and duplicated keys; without it (an agent's
+// body) they are read as encoding/json reads them.
+func decodeJSONBodyBytes(raw []byte, dest any, strict bool) (field jsonFieldError, refused bool, err error) {
+	if err := decodeJSONValue(raw, dest, strict); err != nil {
+		if field, ok := jsonFieldErrorOf(raw, dest, err); ok {
+			return field, true, nil
+		}
+		return jsonFieldError{}, false, err
+	}
+	// encoding/json keeps the last of a key stated twice; a strict body is
+	// refused instead (duplicateJSONField).
+	if strict {
+		if path, found := duplicateJSONField(raw, reflect.TypeOf(dest)); found {
+			return jsonFieldError{Field: path, Duplicate: true}, true, nil
+		}
+	}
+	return jsonFieldError{}, false, nil
 }
 
 func (rule jsonBody) invalid(w http.ResponseWriter, err error) {
@@ -136,8 +157,6 @@ func decodeJSONValue(raw []byte, dest any, strict bool) error {
 	return nil
 }
 
-// writeJSONBodyError answers a body that is not one JSON value within its
-// size limit: 413 when it is too large, 400 otherwise.
 // jsonTokenDecoder reads raw token by token with numbers kept as written: the
 // one decoder the body checks beside decodeJSONValue build (duplicateJSONField).
 func jsonTokenDecoder(raw []byte) *json.Decoder {
@@ -146,6 +165,8 @@ func jsonTokenDecoder(raw []byte) *json.Decoder {
 	return dec
 }
 
+// writeJSONBodyError answers a body that is not one JSON value within its
+// size limit: 413 when it is too large, 400 otherwise.
 func writeJSONBodyError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
 	var oversized *http.MaxBytesError
@@ -198,9 +219,9 @@ func jsonFieldErrorOf(raw []byte, dest any, err error) (jsonFieldError, bool) {
 	var typeErr *json.UnmarshalTypeError
 	isType := errors.As(err, &typeErr)
 	unknown, isUnknown := unknownJSONField(err)
-	if !isType && !isUnknown {
-		return jsonFieldError{}, false
-	}
+	// Any other error the walk may still blame on a value by its path (a
+	// ,string field given a number: encoding/json names no field for it),
+	// looking at types only.
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var doc any
@@ -213,6 +234,9 @@ func jsonFieldErrorOf(raw []byte, dest any, err error) (jsonFieldError, bool) {
 	// it): name what encoding/json named.
 	if isUnknown {
 		return jsonFieldError{Field: unknown, Unknown: true}, true
+	}
+	if !isType {
+		return jsonFieldError{}, false
 	}
 	field := typeErr.Field
 	if field == "" {
@@ -327,6 +351,12 @@ func walkJSONFields(doc any, t reflect.Type, path string, unknown bool) (jsonFie
 				return jsonFieldError{Field: joinFieldPath(path, key), Unknown: true}, true
 			}
 			if field.quoted {
+				// A ,string field takes its value as a JSON string (or null).
+				if value := object[key]; value != nil {
+					if _, isString := value.(string); !isString {
+						return jsonFieldError{Field: joinFieldPath(path, key), Expected: "string"}, true
+					}
+				}
 				continue
 			}
 			if found, ok := walkJSONFields(object[key], field.typ, joinFieldPath(path, key), unknown); ok {

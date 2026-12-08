@@ -7,6 +7,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The four tables exactly as store.Open created them at migration 112
@@ -43,7 +45,7 @@ var storeSchemaAt112 = []string{
 // one it should never have taken).
 func openStoreSchemaAt112(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +184,7 @@ func TestUnusedImageAndStorageColumnsMigrationRollsBackWithItsMarker(t *testing.
 
 // 113, 114 and 115 are no-ops where their tables do not exist: none creates one.
 func TestStoreTypedColumnMigrationsSkipMissingTables(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:typed-columns-no-tables?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "typed-columns-no-tables")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

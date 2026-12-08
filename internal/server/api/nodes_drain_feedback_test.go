@@ -17,7 +17,7 @@ func TestNodeReplicasExposeDrainSchedulingRefusal(t *testing.T) {
 	if _, err := st.SetNodeScheduling("drain-a", store.NodeDraining); err != nil {
 		t.Fatal(err)
 	}
-	st.AddDeploymentEventCode(deps["pool"].ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "no_free_gpu", "params": map[string]any{"node": "drain-b"}}})
+	st.AddDeploymentEventCode(deps["pool"].TenantID, deps["pool"].ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "no_free_gpu", "params": map[string]any{"node": "drain-b"}}})
 	status, body := callNode(t, h.nodeReplicas, http.MethodGet, "drain-a", "/replicas", "")
 	var wire struct {
 		Items []struct {

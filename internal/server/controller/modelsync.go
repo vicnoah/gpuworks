@@ -3,10 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -111,7 +109,9 @@ func (c *Controller) syncModelWithin(ctx context.Context, dstNode *store.Node, m
 			continue
 		}
 		c.syncs.mu.Lock()
-		if _, active := c.syncs.byKey[key]; active {
+		if _, active := c.syncs.byKey[key]; active || c.syncs.ended || termEnded(ctx) {
+			// An ended term starts nothing: its runs are already forgotten
+			// (cancelAll), and the next term takes the row over.
 			c.syncs.mu.Unlock()
 			return true, nil
 		}
@@ -123,13 +123,26 @@ func (c *Controller) syncModelWithin(ctx context.Context, dstNode *store.Node, m
 		run := &modelSyncRun{transferID: transferID, cancel: cancel, automatic: automatic}
 		c.syncs.put(key, run)
 		var beginErr error
-		if dstMF.State == proto.MFSyncing && dstMF.TransferErrorCode == messages.ErrorPeerRelayBusy {
+		switch {
+		case dstMF.State == proto.MFSyncing && dstMF.TransferErrorCode == messages.ErrorPeerRelayBusy:
 			var changed bool
 			changed, beginErr = c.store.RestartModelSyncIfActive(refOf(dstMF), dstMF.TransferID, transferID, src.node.ID, src.sizeBytes, dstMF.RateLimit)
 			if beginErr == nil && !changed {
 				beginErr = errModelSyncOwnerChanged
 			}
-		} else {
+		case dstMF.State == proto.MFSyncing:
+			// No run of this term drives this syncing row (the check above):
+			// its copy belonged to an ended term. It resumes under its own id,
+			// so a receiver of it that still runs on the target is adopted
+			// and its counters stay. The write is conditional on the row still
+			// being that attempt: the target's verdict may have landed since
+			// dstMF was read (modelsync_takeover.go).
+			var changed bool
+			changed, beginErr = c.store.ResumeModelSyncIfActive(refOf(dstMF), transferID, src.node.ID, src.sizeBytes, copyRateLimit(dstMF.RateLimit, src.rateLimitKiB))
+			if beginErr == nil && !changed {
+				beginErr = errModelSyncOwnerChanged
+			}
+		default:
 			beginErr = c.store.BeginModelSync(refOf(dstMF), src.node.ID, transferID, src.sizeBytes, copyRateLimit(dstMF.RateLimit, src.rateLimitKiB))
 		}
 		if beginErr != nil {
@@ -139,8 +152,13 @@ func (c *Controller) syncModelWithin(ctx context.Context, dstNode *store.Node, m
 			return true, nil //nolint:nilerr // Failed peer setup clears the active sync and leaves acquisition for reconciliation.
 		}
 		c.syncs.mu.Unlock()
+		// The row as read can hold the absolute path the target reported
+		// (a resumed or restarted copy), which the receiver refuses: every
+		// branch asks for the relative path.
+		target := *dstMF
+		target.Path = peerSyncTargetPath(dstMF.Path, relModelPath(model))
 		c.log.Info("starting peer model sync", "model", model.ID, "src", src.node.UUID, "dst", dstNode.UUID, "transfer", transferID)
-		go c.runModelSync(copyCtx, key, run, src, dstNode, dstMF, path)
+		go c.runModelSync(copyCtx, key, run, src, dstNode, &target, path)
 		return true, nil
 	}
 	if dstMF.TransferSourceNodeID != 0 {
@@ -379,126 +397,6 @@ func (c *Controller) probeModelSync(ctx context.Context, modelID uint, targetUUI
 	return prober.ProbeModelPath(ctx, proto.ModelSyncCopyRequest{TransferID: auth.NewUUID(), Key: "probe-" + auth.NewUUID(), SourceNodeUUID: source.UUID, SourcePath: sources[0].path, TargetNodeUUID: target.UUID, TargetPath: dst.Path, TargetStorageID: dst.StorageID, SourceIP: path.SourceIP, TargetIP: path.TargetIP, ExpectedFileBytes: sources[0].sizeBytes, AllowRelay: network.PeerRelayAllowed(source, target)})
 }
 
-func (c *Controller) syncModelToNode(ctx context.Context, modelID uint, nodeUUID, sourceUUID string, rateLimitKiB int) (*store.ModelFile, error) {
-	model, err := c.store.GetModel(modelID)
-	if err != nil {
-		return nil, err
-	}
-	node, err := c.store.NodeByUUID(nodeUUID)
-	if err != nil {
-		return nil, err
-	}
-	if !c.hub.Online(node.UUID) {
-		return nil, errors.New("target node is offline")
-	}
-	mf, err := c.store.ModelFileByModelNode(model.ID, node.ID)
-	if err == nil && proto.ModelFileStateReady(mf.State) {
-		return mf, nil
-	}
-	if err == nil && mf.State == proto.MFSyncing {
-		return mf, nil
-	}
-	if err == nil && (mf.State == proto.MFDownloading || (mf.State == proto.MFPending && mf.Acquisition == proto.ModelAcquireDownload)) {
-		return nil, errors.New("public model download is active; wait for it to finish before starting peer sync")
-	}
-	// A retry keeps the source recorded on the failed task. Initial syncs still
-	// require an explicit source and are rejected below when no such task exists.
-	if strings.TrimSpace(sourceUUID) == "" && err == nil && mf.TransferSourceNodeID != 0 && (mf.State == proto.MFFailed || mf.State == proto.MFDownloadRequired) {
-		source, sourceErr := c.store.NodeByID(mf.TransferSourceNodeID)
-		if sourceErr != nil {
-			return nil, errors.New("failed model sync has no usable source node")
-		}
-		sourceUUID = source.UUID
-		if rateLimitKiB < 0 {
-			rateLimitKiB = mf.LastRateLimit
-		}
-	}
-	if strings.TrimSpace(sourceUUID) == "" {
-		return nil, errors.New("source node is required for peer model sync")
-	}
-	path := relModelPath(model)
-	// A sync the models page starts without a row lands in the default local
-	// storage, which must take new files.
-	ref := store.FileRef{ModelID: model.ID, StorageID: c.store.DefaultLocalStorageID(), NodeID: node.ID}
-	if err == nil {
-		path = peerSyncTargetPath(mf.Path, path)
-		ref = refOf(mf)
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	} else if storage, storageErr := c.store.StorageByID(ref.StorageID); storageErr == nil && !storage.Enabled {
-		return nil, store.ErrStorageDisabled
-	}
-	mf, err = c.store.PrepareModelPeerSync(ref, path)
-	if err != nil {
-		return nil, err
-	}
-	ref = refOf(mf)
-	source, sourceErr := c.store.NodeByUUID(sourceUUID)
-	if sourceErr != nil {
-		return nil, errors.New("selected source node does not exist")
-	}
-	if source.ID == node.ID {
-		return nil, errors.New("source and target nodes must be different")
-	}
-	if err := c.store.SetModelSyncSource(ref, source.ID); err != nil {
-		return nil, err
-	}
-	if rateLimitKiB >= 0 {
-		if err := c.store.SetModelSyncRate(ref, rateLimitKiB); err != nil {
-			return nil, err
-		}
-	}
-	mf, _ = c.store.ModelFileAt(ref)
-	c.trySyncModelFromPeer(context.WithoutCancel(ctx), node, model, mf)
-	return c.store.ModelFileAt(ref)
-}
-
-// peerSyncTargetPath converts persisted agent status back into the relative
-// desired-state contract. Agents report absolute resolved paths after a public
-// download, but a different target node can have a different storage root. A
-// peer receiver must therefore never inherit the source/previous node's
-// absolute filesystem path.
-func peerSyncTargetPath(existing, fallback string) string {
-	existing = filepath.Clean(strings.TrimSpace(existing))
-	if existing == "." || filepath.IsAbs(existing) || existing == ".." || strings.HasPrefix(existing, ".."+string(filepath.Separator)) {
-		return fallback
-	}
-	return existing
-}
-
-// cancelModelSync stops both the local coordinator and the target listener.
-func (c *Controller) cancelModelSync(ctx context.Context, modelID uint, nodeUUID string) (*store.ModelFile, error) {
-	node, err := c.store.NodeByUUID(nodeUUID)
-	if err != nil {
-		return nil, err
-	}
-	c.syncs.mu.Lock()
-	mf, err := c.store.SyncingModelFile(modelID, node.ID)
-	if err != nil {
-		c.syncs.mu.Unlock()
-		return nil, errors.New("model sync is not active")
-	}
-	key := store.ModelFileKey(mf.ID)
-	run := c.syncs.byKey[key]
-	if run != nil {
-		run.canceled.Store(true)
-		run.cancel()
-	}
-	message := "Peer sync canceled. Retry peer sync or choose public download."
-	err = c.store.SetModelSyncDownloadRequiredCode(refOf(mf), mf.TransferID, message, messages.ErrorPeerTransferCanceled)
-	c.syncs.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	if stopErr := c.hub.StopModelSync(ctx, node.UUID, key, mf.TransferID); stopErr != nil {
-		message = "Peer sync cancellation requested; target stop was not confirmed: " + boundedModelSyncError(stopErr)
-		if err := c.store.SetModelSyncDownloadRequiredCode(refOf(mf), mf.TransferID, message, messages.ErrorPeerTransferCanceled); err != nil {
-			return nil, err
-		}
-	}
-	return c.store.ModelFileByID(mf.ID)
-}
-
 func (c *Controller) runModelSync(ctx context.Context, key string, run *modelSyncRun, src peerSource, dstNode *store.Node, dstMF *store.ModelFile, path netplan.StoragePath) {
 	retainUntilTargetStatus := false
 	defer func() {
@@ -509,8 +407,12 @@ func (c *Controller) runModelSync(ctx context.Context, key string, run *modelSyn
 	result, err := c.copyModelWithRelayRetry(ctx, key, run, src, dstNode, dstMF, path)
 	if err != nil {
 		if run.canceled.Load() || errors.Is(err, errModelSyncOwnerChanged) || ctx.Err() != nil {
-			// An operator canceled it: cancelModelSync records the outcome, and
-			// an automatic copy must not turn the cancel into a public download.
+			// Whoever stopped the copy owns its outcome, and an automatic copy
+			// must not turn the stop into a public download. An operator's
+			// cancel recorded it (cancelModelSync); a target's terminal report
+			// released the run. When the term ended (cancelAllModelSyncs),
+			// nothing is recorded: an ended term does not write, and the next
+			// term takes the row over (modelsync_takeover.go).
 			c.log.Info("peer sync canceled", "model_file", key, "transfer", run.transferID)
 			return
 		}
@@ -540,13 +442,29 @@ func (c *Controller) runModelSync(ctx context.Context, key string, run *modelSyn
 		if !c.adoptActiveModelSync(key, run, src, dstMF, result.TransferID) {
 			return
 		}
+		// What the receiver does is unknown here: it may still be receiving
+		// from a sender whose coordinator is gone, or wait for one that will
+		// never come. Its bytes tell (expireModelSyncConfirmation).
+		run.adopted = true
 		c.log.Info("model sync already active on target", "model_file", key, "transfer", result.TransferID)
 	} else {
 		c.log.Info("peer model sync peer-confirmed", "model_file", key, "transfer", run.transferID, "bytes", result.Bytes, "sha256", result.SHA256, "transport", result.Transport)
 		_ = c.hub.SyncNode(dstNode.UUID)
 	}
 	retainUntilTargetStatus = true
-	time.AfterFunc(modelSyncConfirmationTimeout, func() { c.expireModelSyncConfirmation(key, run, dstMF, src, dstNode, path) })
+	c.armModelSyncConfirmation(key, run, dstMF, src, dstNode, path, -1)
+}
+
+// termEnded reports whether ctx, the term's, is done. The copy loop checks it
+// under syncs.mu, the lock cancelAll takes, so a term that has ended cannot
+// register a run after cancelAll forgot them.
+func termEnded(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Controller) clearModelSync(key string, run *modelSyncRun) {

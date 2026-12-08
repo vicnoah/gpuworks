@@ -67,7 +67,7 @@ func CommandOf(overrides deploy.ContainerOverrides) (Command, error) {
 	if strings.TrimSpace(overrides.EntrypointDisplay) == "" {
 		return Command{}, nil
 	}
-	entrypoint, err := deploy.ParseCommandDisplay(overrides.EntrypointDisplay)
+	entrypoint, err := deploy.ParseCommandDisplay(deploy.ParamFieldContainerEntrypoint, overrides.EntrypointDisplay)
 	if err != nil {
 		return Command{}, fmt.Errorf("container overrides entrypoint: %w", err)
 	}

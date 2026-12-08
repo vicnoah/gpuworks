@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/test/ocifixture"
 )
 
@@ -157,7 +158,7 @@ func (h *relayHub) assertNothingStaged(t *testing.T) {
 }
 
 func TestCopyImageArchiveURLStreamsTheArchiveWithoutStagingIt(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_stream_test?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_stream_test"), "/image.tar")
 
 	var progress []int64
 	bytesCopied, err := h.hub.CopyImageArchiveURL(context.Background(), h.url, h.node.UUID, h.image.ImageRef, "transfer-1", func(done int64) {
@@ -192,7 +193,7 @@ func TestCopyImageArchiveURLStreamsTheArchiveWithoutStagingIt(t *testing.T) {
 }
 
 func TestCopyImageArchiveURLRefusesANonSuccessResponseBeforeOpeningAStream(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_status_test?mode=memory&cache=shared", "/missing.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_status_test"), "/missing.tar")
 
 	bytesCopied, err := h.hub.CopyImageArchiveURL(context.Background(), h.url, h.node.UUID, h.image.ImageRef, "transfer-404", nil)
 	if err == nil || !strings.Contains(err.Error(), "404") {
@@ -210,7 +211,7 @@ func TestCopyImageArchiveURLRefusesANonSuccessResponseBeforeOpeningAStream(t *te
 }
 
 func TestCopyImageArchiveURLRejectsAnUnusableAddress(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_address_test?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_address_test"), "/image.tar")
 
 	if _, err := h.hub.CopyImageArchiveURL(context.Background(), "ftp://mirror.example/img.tar", h.node.UUID, h.image.ImageRef, "transfer-ftp", nil); err == nil ||
 		!strings.Contains(err.Error(), "not http or https") {
@@ -223,7 +224,7 @@ func TestCopyImageArchiveURLRejectsAnUnusableAddress(t *testing.T) {
 }
 
 func TestPullImageRelaysTheArchiveAndRecordsTheRelaySource(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_pull_test?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_pull_test"), "/image.tar")
 
 	row, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{
 		Source: imagecatalog.FetchSourceURL, ArchiveURL: h.url, Relay: true,
@@ -258,7 +259,7 @@ func TestPullImageRelaysTheArchiveAndRecordsTheRelaySource(t *testing.T) {
 }
 
 func TestPullImageRelayRecordsTheBytesTransferredWhenTheMirrorBreaks(t *testing.T) {
-	h := newRelayHub(t, "file:hub_relay_break_test?mode=memory&cache=shared", "/image.tar", ocifixture.WithMidStreamBreak(64<<10))
+	h := newRelayHub(t, memdb.DSN(t, "hub_relay_break_test"), "/image.tar", ocifixture.WithMidStreamBreak(64<<10))
 
 	if _, err := h.hub.PullImage(context.Background(), h.image.ID, h.node.UUID, imagecatalog.FetchRequest{
 		Source: imagecatalog.FetchSourceURL, ArchiveURL: h.url, Relay: true,

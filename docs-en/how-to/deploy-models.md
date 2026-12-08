@@ -30,6 +30,8 @@ If the form displays **This deployment will expose no inference API**, first set
    | **Automatic** | Single-node: each time a replica starts, select a candidate node with enough resources; you can further restrict the scope under **Only these nodes**. Multi-node and PD: at creation the platform picks nodes from free cards for the ranks or units the request leaves out (each replica, and each PD deployment, is picked inside one compute network and one GPU architecture), the picked nodes are written into the deployment, and when a unit starts it is planned again against the current free cards and only moves if it does not fit. The page shows the candidate count and the current estimated node and GPU selection for the first replica |
    | **Manual** | Single-node: pin the deployment to one node, with optional GPU indexes. Multi-node and PD: you specify the node of every rank and every P / D unit (and for PD optionally cards) and they are pinned as written; only a lost node is still handled by [node-loss rescheduling](node-failover.md) |
 
+   Under automatic placement, when the image you enter is registered in the image catalog and the catalog says which vendor it is for (a Hygon DTK image, say), nodes are picked from that vendor's nodes only, and other vendors' nodes are shown as a vendor mismatch; when none of that vendor's nodes can take it, the deployment is not placed on another vendor's node. Stating another vendor as well (`target_vendor` or a node requirement) is refused (`NODE_REQUIREMENTS_INVALID`). Choosing the node by hand is not restricted this way: an image that does not match the node's vendor only shows a notice (`IMAGE_OVERRIDE_INCOMPATIBLE`). An edit that changes the image of an automatically placed deployment follows the same rule: the new image's vendor must be the vendor the deployment stored, and an edit cannot change the stored vendor. A single-node deployment that node requirements narrowed to one node under automatic placement is stored the same as one whose node was chosen by hand, so an edit treats it as manually placed and a new image only shows a notice.
+
    Existing multi-node and PD deployments are all manual. For the order in which automatic placement picks nodes, the re-pick when a unit starts, and its limits, see [Multi-Node Inference](multi-node-inference.md#自动放置与手动放置) and [Deploy with PD Disaggregation](pd-disaggregation.md#自动放置与手动放置).
 
 3. Set node labels and **Hardware and network** requirements as needed, including GPU model, architecture, compute network, storage sync network, and serving network. Multiple selections within a category require a match to any one option; different requirements must all be satisfied. Manual selection cannot bypass these requirements. Set parallelism, the dGPU memory limit, and the replica count as needed.
@@ -43,7 +45,7 @@ If the form displays **This deployment will expose no inference API**, first set
 3. Confirm the weight provider (Hugging Face or ModelScope) and the **Save to** storage. [Pull Settings](configure-pull-settings.md) determine the actual download addresses and peer copying for models and images. If automatic scheduling has not selected a node, the page indicates that acquisition happens after scheduling. Once nodes are specified, review the acquisition estimate for each node. For storage restrictions, see [Select Storage at Deployment](storages.md#部署时选存储).
 4. Set **Health check** and the timeout threshold as needed. Health checks are enabled by default for new deployments that support chat, text completion, embedding, or System One decision APIs. The default threshold is 60 seconds, configurable from 1–600 seconds.
 
-Health checks send a minimal request through the gateway every minute: chat or completion input of “1” with only 1 generated token, embedding input of “1”, or one yes/no question about the state “1” for a decision API. Checks do not restart or remove replicas and are excluded from the gateway's request, token, and latency statistics. The engine's own metrics may still include these requests.
+Health checks send a minimal request through the gateway every minute: chat or completion input of “1” with only 1 generated token, embedding input of “1”, or one yes/no question about the state “1” for a decision API. A deployment whose last check came while no replica was ready is checked again within about 10 seconds of a replica becoming ready, without waiting for the next minute. Checks do not restart or remove replicas and are excluded from the gateway's request, token, and latency statistics. The engine's own metrics may still include these requests.
 
 Check results mean the following:
 
@@ -51,6 +53,7 @@ Check results mean the following:
 - **Timed out**: Exceeded the threshold.
 - **Failed**: Returned an error or could not connect to the replica.
 - **No replica**: No available awake replica; no request is sent.
+- **Checking**: Enabled but not yet checked, or the last result was **No replica** or **Failed** while no replica was ready and a replica is ready now; the recheck has not run yet.
 
 The three types of information displayed side by side in the Inference Services list and details serve different purposes:
 
@@ -129,6 +132,9 @@ If submission fails, the error appears on the page with one of the following sta
 | `UNIT_PLACEMENT_NONE` | No group of nodes can take an automatically placed multi-node or PD request now (HTTP 409). The parameters give the total node count and how many nodes each check left out (`unmet` node requirements not met, `cordoned`, `offline`, `busy` not enough free cards, `no_network` no usable compute network); `largest` is how many available nodes the largest group in one compute network and architecture has (fewer than the rank count, so it cannot form a replica). Satisfy the item with the largest count, or place manually |
 | `AUTO_PLACEMENT_TP_REQUIRED` | An automatic multi-node request has no `placement.tp`, so the platform does not know how many cards each node needs; fill in TP (and PP) |
 | `AUTO_PLACEMENT_PD_MULTI_NODE` | An automatically placed PD unit must fit one node; a role's unit with `followers` (spanning nodes) must name its nodes, or do not use automatic placement |
+| `PLACEMENT_GPU_DUPLICATE` | The same card is pinned twice (`params.gpu`). Pin each card once |
+| `PLACEMENT_GPU_COUNT_REJECTED` | The template's placement rule takes only fixed card counts per node and the request states another (`params.accepted` lists the counts it takes that the node has the cards for). Change TP or the pinned cards to one of them, or choose another spec |
+| `PLACEMENT_GPU_COUNT_EXCEEDS_NODE` | Every count the rule takes (`params.accepted`) is more than the node's cards usable together (`params.node_gpus`). Choose a node with enough cards, or another spec |
 | `PLACEMENT_PARALLEL_CARDS_MISMATCH` | The stated TP does not fit the pinned cards: across nodes TP×PP×DP must equal the cards pinned per node × the node count; on one node one replica's TP×PP×DP must not exceed the pinned cards. Change the degrees or the pinned cards, or leave TP out |
 | `PLACEMENT_GPU_NOT_ON_NODE` | The request names a GPU index the selected node does not have (`params` gives the node `node`, the index `gpu_index`, and the node's usable card count `node_gpus`), typically cards carried over from the previous node after a node change. Choose cards again, or name none and let the scheduler pick |
 | `AUTOMATIC_PLACEMENT_STALE` | Resources were taken after evaluation (for example, another deployment filled GPU memory), or a selected node no longer satisfies the node requirements, invalidating automatic placement. The server does not silently choose another node. Return to the deployment page, evaluate again, and resubmit |
@@ -141,10 +147,10 @@ If submission fails, the error appears on the page with one of the following sta
 <!-- translation-source-sha256: 77ce487427a40545d777f3aaf4965af1b1c557f8f125b6109822e601cdd82914 # Deploy Models and Understand Scheduling Results -->
 <!-- translation-source-sha256: 6cfa09824c0d3b553216504929fd6587e9bdeca2c4bf9c0ef6bd66feab35e307 ## Steps -->
 <!-- translation-source-sha256: 21cd53b635c29d6251f732378ddd0e8a6a7856b64ab44a9cf3eb8fbb22639351 ### Select a Model and Runtime Scheme -->
-<!-- translation-source-sha256: 4d5273f9755303371be7e43632f1e9e2b96bd84a922fd10d7e1541c54891981e ### Select a Deployment Shape and Nodes -->
-<!-- translation-source-sha256: d4591cc1c149452302fd17b4503ea975a1a1c64c936eb253a6328aee1693fe8f ### Confirm the Launch Configuration, Image, and Weights -->
+<!-- translation-source-sha256: d43c43ea3502d5ba7102dd532ca69e4ea51484a67c75e632520476bdbb1f21bf ### Select a Deployment Shape and Nodes -->
+<!-- translation-source-sha256: c960f19cba8cccd68f837ef5f7d531d45d9909fe410e414ab035cf9631035a57 ### Confirm the Launch Configuration, Image, and Weights -->
 <!-- translation-source-sha256: 1637f5fe2ef338110d48b27e727afc5590c0d787a0194a27f7e3dc63c23f02ee ### Evaluate and Deploy -->
 <!-- translation-source-sha256: 5685f0f7aeb97b6ab7f8096c55bc54fc8edde9e56b1cacd8caa914f0f8aebca2 ## Adjust After Deployment -->
 <!-- translation-source-sha256: 1a4e1afd2c69c68470bf769500786511b52a9df9f4da82ad578cdb98a0acaaa7 ## Multiple Deployments for the Same Model Name -->
-<!-- translation-source-sha256: e8be90373b9e97e33f5ebf35ab53f7743b1e3a461c9b859d9d04405dabda9ca2 ## Common Issues -->
+<!-- translation-source-sha256: 5963673547ae5ea82c8ada770ad6eefa882495b28a11a44f1cbb2b75ebb12590 ## Common Issues -->
 <!-- translation-localized-code-block: 3f7bcea4babb3aa89f5841e7e49c5ec9ed2447d48c4ddd7fc3ec19b3540848b3 ec505cd5af4bae19eef698a2786536dfd7864a08dbf0655c03da288a7a89e580 Translate Chinese code comments, preserving executable statements, parameter values, and paths. -->

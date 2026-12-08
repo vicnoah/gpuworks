@@ -82,6 +82,22 @@ func TestLaunchFailuresBeforeTheContainerCarryTheirCode(t *testing.T) {
 			},
 			message: proto.ErrorModelPathMissing + ": model path " + goneModel,
 		},
+		"storage remounting": {
+			driver: &imageToleranceDriver{exists: []bool{true}},
+			spec:   proto.InstanceDesiredState{Image: "repo:v1", ModelPath: missingModel},
+			setup: func(e *Engine) {
+				e.enterStorage = func(context.Context, []string) (func(), error) {
+					return nil, &proto.RPCError{Code: proto.ErrorStorageRemounting, Message: "the storage mounted on /mnt/share is being remounted; try again"}
+				}
+			},
+			code: proto.ErrorStorageRemounting, phase: proto.PhaseContainerPrepare,
+			check: func(t *testing.T, f proto.RuntimeFailure) {
+				if !strings.Contains(f.Detail, "/mnt/share") {
+					t.Fatalf("remounting reason = %+v", f)
+				}
+			},
+			message: "being remounted",
+		},
 		"image pull": {
 			driver: &imageToleranceDriver{present: map[string]bool{}, pullErr: errTest("registry down")},
 			spec:   proto.InstanceDesiredState{Image: "a.example/img:1", ImagePullRefs: []string{"a.example/img:1"}},
@@ -443,5 +459,29 @@ func TestOnlyReportFailedBuildsAFailedStatus(t *testing.T) {
 		if strings.Contains(string(raw), "proto.InstFailed") {
 			t.Errorf("%s spells proto.InstFailed; report failures through reportFailed", file)
 		}
+	}
+}
+
+// A new container waits out a remount of every storage it binds, its model
+// directory and its component mounts, and ends the wait before it goes on
+// (ADR 0116 decision 5).
+func TestANewContainerPassesTheGateOfEveryStorageItBinds(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "absent")
+	var statuses []proto.InstanceStatus
+	e := NewWithProber(&imageToleranceDriver{exists: []bool{true}}, func(st proto.InstanceStatus) { statuses = append(statuses, st) }, slog.Default(), t.TempDir(), injectionProber{})
+	var passed []string
+	released := 0
+	e.enterStorage = func(_ context.Context, paths []string) (func(), error) {
+		passed = append(passed, paths...)
+		return func() { released++ }, nil
+	}
+	e.startOrAdopt(t.Context(), proto.InstanceDesiredState{UUID: "gate", Image: "repo:v1", ModelPath: model,
+		ResolvedLaunch: proto.ResolvedLaunch{Mounts: []proto.MountSpec{{Source: "/mnt/share/vae", Target: "/vae"}}}})
+	if !slices.Equal(passed, []string{model, "/mnt/share/vae"}) || released != 1 {
+		t.Fatalf("passed %v, released %d times", passed, released)
+	}
+	// Past the gate the launch goes on to the model path check.
+	if f := failedReport(t, statuses).RuntimeFailure; f.Code != proto.ErrorModelPathUnavailable {
+		t.Fatalf("reason = %+v", f)
 	}
 }

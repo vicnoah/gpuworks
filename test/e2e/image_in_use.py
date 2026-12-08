@@ -16,7 +16,7 @@ import json
 import re
 
 from playwright.sync_api import expect
-from image_catalog import button, cleanup, read_detail, strings
+from image_catalog_helpers import button, cleanup, read_detail, strings
 from image_runtime_runner import run
 from image_transfer_recovery import seed, read_state, open_row, observe_navigation
 from platform_token_read_revoke import check

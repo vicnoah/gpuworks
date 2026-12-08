@@ -6,13 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/api"
 )
 
 // backupFixture is a member's data directory with every file an archive
@@ -35,10 +39,18 @@ func backupFixture(t *testing.T) (dataDir string, manifest ClusterBackupManifest
 	for _, name := range []string{"ca.key", "ca.pem", "config.json", "master.binding", "server.key", "server.pem"} {
 		entries = append(entries, clusterBackupEntry{name: clusterBackupEnrollment + "/" + name, path: write(clusterBackupEnrollment+"/"+name, "enrollment "+name)})
 	}
+	// One file at the path of each material class the database names
+	// (GWKS-736): the archive holds them where they are read, not only in the
+	// replication cache.
+	write("benchmark-artifacts/run-1-point-1-"+strings.Repeat("e", 64)+".jsonl.gz", "detail")
 	write("catalog-packages/aa/package.tar", "package")
+	write("dl/gpuworks-agent-linux-amd64", "agent override")
+	write("images/offline.tar", "offline image")
 	write("material-replicas/0f/replica", "replica")
 	write("model-logos/logo.png", "logo")
+	write("ssh-hostkeys.json", `{"192.0.2.20:22":"SHA256:pin"}`)
 	write("logs.db", "not archived")
+	write("ssh-hostkeys.json.tmp", "not archived")
 	material, err := clusterBackupMaterial(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +84,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	for _, file := range written.Files {
 		names = append(names, file.Name)
 	}
-	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/catalog-packages/aa/package.tar data/material-replicas/0f/replica data/model-logos/logo.png"
+	want := "database/gpuworks.db master.key cluster-enrollment/ca.key cluster-enrollment/ca.pem cluster-enrollment/config.json cluster-enrollment/master.binding cluster-enrollment/server.key cluster-enrollment/server.pem data/benchmark-artifacts/run-1-point-1-" + strings.Repeat("e", 64) + ".jsonl.gz data/catalog-packages/aa/package.tar data/dl/gpuworks-agent-linux-amd64 data/images/offline.tar data/material-replicas/0f/replica data/model-logos/logo.png data/ssh-hostkeys.json"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("archived files\n got %s\nwant %s", got, want)
 	}
@@ -80,7 +92,7 @@ func TestClusterBackupArchiveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 11 {
+	if backup.Size != info.Size() || backup.Manifest.IndexTo != 104 || backup.Manifest.Members[2].ID != 3 || len(backup.Manifest.Files) != 15 {
 		t.Fatalf("inspected manifest = %+v", backup.Manifest)
 	}
 	sum := sha256.Sum256([]byte("master"))
@@ -158,7 +170,7 @@ func TestClusterBackupArchiveFailureLeavesNothing(t *testing.T) {
 		}
 		dest := filepath.Join(t.TempDir(), "cluster-backup.tar")
 		written, err := writeClusterBackupArchive(dest, manifest, entries)
-		if err != nil || len(written.Files) != 10 {
+		if err != nil || len(written.Files) != 14 {
 			t.Fatalf("files = %d, %v", len(written.Files), err)
 		}
 		if _, err := InspectClusterBackup(dest); err != nil {
@@ -275,7 +287,7 @@ func TestClusterBackupManifestRequiresEveryRestoreInput(t *testing.T) {
 			t.Fatalf("archive without %s: %v", missing, err)
 		}
 	}
-	for _, name := range []string{"../escape", "/abs", "data/other/file", "cluster-enrollment/sub/file", "manifest.json", "data/model-logos/../x"} {
+	for _, name := range []string{"../escape", "/abs", "data/other/file", "cluster-enrollment/sub/file", "manifest.json", "data/model-logos/../x", "data/ssh-hostkeys.json.tmp", "data/ssh-hostkeys.json/x"} {
 		if validClusterBackupName(name) {
 			t.Errorf("entry name %q accepted", name)
 		}
@@ -353,5 +365,87 @@ func TestClusterBackupDiskFullChild(t *testing.T) {
 	}
 	if !errors.Is(err, syscall.EFBIG) {
 		t.Fatalf("write past the limit: %v", err)
+	}
+}
+
+// A logo writer's leftover temporary file is not a logo: no model refers to
+// it, so the backup leaves it out.
+func TestClusterBackupSkipsStrayModelLogoTemporaries(t *testing.T) {
+	dataDir := t.TempDir()
+	for name, body := range map[string]string{"model-logos/logo.png": "logo", "model-logos/" + api.ModelLogoTemporaryPrefix + "123456": "torn"} {
+		path := filepath.Join(dataDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := clusterBackupMaterial(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.name)
+	}
+	if got := strings.Join(names, " "); got != "data/model-logos/logo.png" {
+		t.Fatalf("archived material = %s", got)
+	}
+}
+
+// GWKS-750: the database names no SSH host pin, so the material inventory
+// cannot ask for one; the archive's manifest is what records that the member
+// had ssh-hostkeys.json when it was backed up. An archive whose manifest
+// lists the pins but does not hold them is refused, by inspect and so by
+// restore, which unpacks through the same reader.
+func TestClusterBackupRefusesAManifestListedHostPinThatIsNotArchived(t *testing.T) {
+	_, manifest, entries := backupFixture(t)
+	dest := filepath.Join(t.TempDir(), "cluster-backup.tar")
+	written, err := writeClusterBackupArchive(dest, manifest, entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pins = "data/ssh-hostkeys.json"
+	if !slices.ContainsFunc(written.Files, func(file ClusterBackupFile) bool { return file.Name == pins }) {
+		t.Fatalf("the manifest does not list %s although the member had it", pins)
+	}
+	in, err := os.Open(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	var out bytes.Buffer
+	reader, writer := tar.NewReader(in), tar.NewWriter(&out)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == pins {
+			continue
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(writer, reader); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	altered := filepath.Join(t.TempDir(), "without-pins.tar")
+	if err := os.WriteFile(altered, out.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectClusterBackup(altered); !errors.Is(err, ErrClusterBackupInvalid) || !strings.Contains(err.Error(), pins) {
+		t.Fatalf("inspect of an archive without its listed host pins = %v, want it refused naming %s", err, pins)
+	}
+	if _, err := readClusterBackup(altered, t.TempDir()); !errors.Is(err, ErrClusterBackupInvalid) {
+		t.Fatalf("unpack of an archive without its listed host pins = %v", err)
 	}
 }

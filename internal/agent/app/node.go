@@ -21,7 +21,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/dockerproxy"
 	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
-	"gpuworks.ai/gpuworks/internal/agent/gpu/cardsmoke"
 	"gpuworks.ai/gpuworks/internal/agent/hostsim"
 	"gpuworks.ai/gpuworks/internal/agent/imagepull"
 	"gpuworks.ai/gpuworks/internal/agent/perftest"
@@ -57,8 +56,11 @@ type NodeRuntime struct {
 	prober         gpu.Prober
 	partitionProbe *partitionprobe.Runner
 	// cardSmoke asks each card whether the runtime can use it, on its own
-	// schedule (see card_smoke.go). Nil where there is no check to run.
-	cardSmoke *cardsmoke.Runner
+	// schedule (see card_smoke.go), and holds the lifetime it runs for. It
+	// is published whole once the check starts and read from other
+	// goroutines (a failed start is reported from the engine's), so it is an
+	// atomic pointer. Nil where there is no check to run.
+	cardSmoke atomic.Pointer[cardSmokeRun]
 	// doctorRunning lets one diagnosis run at a time. A second one would
 	// only queue more checks on a driver the first may be stuck in.
 	doctorRunning atomic.Bool
@@ -74,9 +76,6 @@ type NodeRuntime struct {
 	xid atomic.Pointer[gpu.XidWatcher]
 	// checks is each card's check states and last runs (card_checks.go).
 	checks cardCheckMemory
-	// cardSmokeCtx is the runner's own lifetime, so a check asked for
-	// outside the schedule ends when the agent does.
-	cardSmokeCtx context.Context
 	// instanceCardIdents is a seam beside heldCards: the cards one
 	// instance was given, whatever state it reached, and the cards the
 	// other instances are serving on (engine.ServingCardsBesides).
@@ -298,7 +297,7 @@ func newNodeRuntime(log *slog.Logger, driver runtime.Driver, modelsDir, forceDri
 		mountRunner, nodeRoot = kube.HostExec, kube.HostRoot
 	}
 	n.occupancy.load(filepath.Join(stateDir, cardOccupancyFile))
-	n.storage = newStorageRuntime(stateDir, n.mountBusy, storageUsers(n), mountRunner, nodeRoot)
+	n.storage = newStorageRuntime(log, stateDir, n.mountBusy, storageUsers(n), mountRunner, nodeRoot)
 	n.servingForward = newServingForwarder(log, n.currentNodeToken, n.instanceAPIPort)
 	n.perftest = perftest.Host(stateDir)
 	if accelerator.HasRuntimeAssetBundles(prober.Vendor()) {
@@ -315,6 +314,7 @@ func newNodeRuntime(log *slog.Logger, driver runtime.Driver, modelsDir, forceDri
 		selection := detectDriverWaiting(log, filepath.Dir(modelsDir), forceDriver, prober, daemonStartWait)
 		driver = selection.driver
 		n.runtimeChoice.reset(strings.TrimSpace(forceDriver) == "", selection.fallback)
+		n.runtimeChoice.setMissing(selection.missing)
 	}
 	n.kubeNode = forceDriver == kube.DriverName || (driver != nil && driver.Name() == kube.DriverName)
 	n.puller = n.newPuller(log, injected, registries)
@@ -324,6 +324,9 @@ func newNodeRuntime(log *slog.Logger, driver runtime.Driver, modelsDir, forceDri
 		options = append(options, engine.WithRuntimeObservationReporter(n.captureObservationConnection, n.reportRuntimeObservation))
 		options = append(options, engine.WithNetworkConfig(n.network))
 		options = append(options, engine.WithLogDrain(n.drainInstanceLogs))
+		options = append(options, engine.WithStorageGate(func(ctx context.Context, paths []string) (func(), error) {
+			return n.storageWork().enterAll(ctx, paths, remountWait)
+		}))
 		if !injected {
 			// A test harness's runtime is not the host's: the host's docker
 			// images are no source for it.

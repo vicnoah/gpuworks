@@ -27,12 +27,14 @@ document.documentElement.classList.toggle('dark',p.get('theme')==='dark');
 <pre class="playground-realtime-log">[INFO] connected</pre>
 <pre class="template-command-preview">export MODEL_PATH=/models</pre>
 <div class="template-operation-usage"><pre>curl localhost:8080/health</pre></div>
+<div class="batch-api-step"><pre class="code-block">curl http://localhost:8080/v1/batches</pre></div>
 <pre style="background:#111827;color:#f9fafb">GPU health: OK</pre>
 <div class="node-terminal" style="height:160px"><div class="node-terminal-bar"><span>Host · gpu-node-1</span></div><div id="terminal" class="node-terminal-surface"></div></div></main>
 <script type="module">
 import '/src/app.css';import '/src/theme/layers.css';
 import '/src/pages/playground/playground.css';import '/src/pages/deploy/deployRuntimePreview.css';
 import '/src/pages/inferenceTemplateFlat.css';import '/node_modules/@xterm/xterm/css/xterm.css';
+import '/src/pages/batches/batches.css';
 import {Terminal} from '@xterm/xterm';
 import {terminalOptions,logSurfaceStyle,logEventStyle,logSelection,provideFixedDarkSelection,onBrandSelection,onBrandSelectionStyle} from '/src/theme/terminalTheme.ts';
 provideFixedDarkSelection(document.documentElement);

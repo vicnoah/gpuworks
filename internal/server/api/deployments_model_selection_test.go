@@ -61,7 +61,7 @@ func TestTemplateModelSelectionHTTP(t *testing.T) {
 				t.Fatalf("evaluation lost the readable selected artifact: ok=%s acquisition=%s", raw["ok"], raw["acquisition"])
 			}
 			rec := httptest.NewRecorder()
-			f.h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			f.h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("create status=%d body=%s", rec.Code, rec.Body.String())
 			}

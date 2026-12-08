@@ -67,7 +67,8 @@ func readCompleteCatalogPackageReferences(tx *gorm.DB) ([]string, error) {
 			ID    uint
 			Value string
 		}
-		if err := tx.Model(source.model).Select("id, " + source.column + " AS value").Where(source.column + " <> ''").Scan(&rows).Error; err != nil {
+		// Every tenant's rows hold references to the platform catalog.
+		if err := acrossTenants(tx).db.Model(source.model).Select("id, " + source.column + " AS value").Where(source.column + " <> ''").Scan(&rows).Error; err != nil {
 			return nil, fmt.Errorf("read %s package references: %w", source.kind, err)
 		}
 		for _, row := range rows {

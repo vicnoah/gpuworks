@@ -2,11 +2,11 @@ package deployment
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // compatTemplateRig is a template whose own image is the compatibility image,
@@ -20,7 +20,7 @@ type compatTemplateRig struct {
 
 func newCompatTemplateRig(t *testing.T, runtime string, mutate func(*store.InferenceSpecRow)) compatTemplateRig {
 	t.Helper()
-	st, err := store.Open("file:"+strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

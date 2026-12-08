@@ -12,4 +12,14 @@ const (
 	// InstanceCardSharedOutsideUnknown: as InstanceCardSharedOutside, but
 	// what those processes hold is not known. Params: gpu_indexes.
 	InstanceCardSharedOutsideUnknown = "INSTANCE_CARD_SHARED_OUTSIDE_UNKNOWN"
+	// InstanceNodeRuntimeUnreachable: the container runtime of the
+	// instance's node {node} does not answer (proto.RuntimeUnavailableUnreachable),
+	// so the instance can be neither started, checked nor removed until it
+	// does; the node's agent keeps asking (ADR 0097).
+	InstanceNodeRuntimeUnreachable = "INSTANCE_NODE_RUNTIME_UNREACHABLE"
+	// InstanceNodeRuntimeSetupFailed: the container runtime of the
+	// instance's node {node} could not be set up
+	// (proto.RuntimeUnavailableSetupFailed); the node's scheduling status
+	// says why.
+	InstanceNodeRuntimeSetupFailed = "INSTANCE_NODE_RUNTIME_SETUP_FAILED"
 )

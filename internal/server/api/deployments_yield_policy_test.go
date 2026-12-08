@@ -36,7 +36,7 @@ func newYieldPolicyRig(t *testing.T) *yieldPolicyRig {
 	create := func(dep *store.Deployment) *store.Deployment {
 		dep.State = store.DeployActive
 		dep.ServedName = dep.Name
-		created, err := rig.st.CreateDeployment(dep)
+		created, err := createDeployment(rig.st, dep)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestYieldPolicySetting(t *testing.T) {
 // operator is warned that neither gives way to the other while busy.
 func TestTwoIdleDeploymentsOnACardAreNamed(t *testing.T) {
 	rig := newYieldPolicyRig(t)
-	other, err := rig.st.CreateDeployment(&store.Deployment{Name: "other", ServedName: "other", Engine: "vllm", Sleepable: true, Replicas: 1, State: store.DeployActive})
+	other, err := createDeployment(rig.st, &store.Deployment{Name: "other", ServedName: "other", Engine: "vllm", Sleepable: true, Replicas: 1, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,44 @@ func TestTwoIdleDeploymentsOnACardAreNamed(t *testing.T) {
 	}
 	if rec := rig.do(rig.session, http.MethodPut, schedPath(rig.sleepy, "yield-policy"), `{"policy":"idle"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "idle_neighbours") {
 		t.Fatalf("idle once the other's instance stopped = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Cards are shared across tenants, but an idle deployment of another
+// tenant on the same card is never named (ADR 0099 decision 3): its name is
+// that tenant's. The tenant's own idle neighbour still is.
+func TestIdleNeighboursAreNamedOnlyWithinTheTenant(t *testing.T) {
+	rig := newYieldPolicyRig(t)
+	if err := rig.st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := rig.st.InTenant(2).CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := createDeployment(rig.st, &store.Deployment{TenantID: 2, OwnerAccountID: carol.ID, Name: "theirs", ServedName: "theirs", Engine: "vllm", Sleepable: true, Replicas: 1, State: store.DeployActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, err := createDeployment(rig.st, &store.Deployment{Name: "ours", ServedName: "ours", Engine: "vllm", Sleepable: true, Replicas: 1, State: store.DeployActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.place(t, rig.sleepy, "sleepy-1", "[0,1]")
+	rig.place(t, theirs, "theirs-1", "[0]")
+	if err := rig.st.SetDeploymentYieldPolicy(theirs.ID, yieldpolicy.Policy{Yield: yieldpolicy.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := rig.do(rig.session, http.MethodPut, schedPath(rig.sleepy, "yield-policy"), `{"policy":"idle"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "idle_neighbours") {
+		t.Fatalf("idle beside another tenant's idle deployment = %d %s, want it unnamed", rec.Code, rec.Body)
+	}
+	rig.place(t, ours, "ours-1", "[1]")
+	if err := rig.st.SetDeploymentYieldPolicy(ours.ID, yieldpolicy.Policy{Yield: yieldpolicy.Idle}); err != nil {
+		t.Fatal(err)
+	}
+	rec := rig.do(rig.session, http.MethodPut, schedPath(rig.sleepy, "yield-policy"), `{"policy":"idle"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"idle_neighbours":["ours"]`) {
+		t.Fatalf("idle beside both = %d %s, want only ours named", rec.Code, rec.Body)
 	}
 }
 

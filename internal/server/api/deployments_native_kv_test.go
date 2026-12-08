@@ -10,10 +10,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestAscendNativeKVOffloadIsRejectedBeforeDeployment(t *testing.T) {
-	st, err := store.Open("file:ascend_native_kv_gate?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "ascend_native_kv_gate"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestAscendNativeKVOffloadIsRejectedBeforeDeployment(t *testing.T) {
 			t.Fatalf("missing compatibility error: %s", raw["errors"])
 		}
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		createCode := code
 		if code == "FIELD_INVALID" {
 			createCode = "BAD_REQUEST"

@@ -12,6 +12,7 @@ import (
 
 var ErrOfflineBlobGCConflict = errors.New("offline image blob is reserved for deletion")
 
+// Ownership: platform.
 type OfflineBlobGCClaim struct {
 	Digest     string `gorm:"primaryKey;size:64"`
 	Path       string `gorm:"size:512;uniqueIndex;not null"`

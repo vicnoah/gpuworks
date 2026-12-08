@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/parallelism"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // PlanLaunch is the one assembly both callers use, so its estimate input has to
@@ -19,7 +20,7 @@ import (
 // controller used to omit the last three, which is why the breakdown it
 // persisted could disagree with what the form had shown.
 func TestPlanLaunchSpendsTheSameCatalogFactsForEveryCaller(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestPlanLaunchSpendsTheSameCatalogFactsForEveryCaller(t *testing.T) {
 // same - same estimate input, same params but for the port a preview cannot
 // reserve and the GPU count only a schedule can settle.
 func TestPlanLaunchAgreesBetweenTheControllerAndThePreview(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch_parity?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch_parity"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestPlanLaunchAgreesBetweenTheControllerAndThePreview(t *testing.T) {
 	}
 	preview := request
 	preview.Preview = true
-	preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides)
+	preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides, deploy.ResourceLayer{})
 	previewPlan, err := PlanLaunch(context.Background(), st, storeNetworks(st), preview)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestPlanLaunchAgreesBetweenTheControllerAndThePreview(t *testing.T) {
 // preview the form shows and the launch the controller sends carry the same
 // keys, and a key the deployment removed is gone from both.
 func TestPlanLaunchCapsSGLangThreadsOnRunveilNodes(t *testing.T) {
-	st, err := store.Open("file:planning_plan_launch_runveil?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "planning_plan_launch_runveil"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestPlanLaunchCapsSGLangThreadsOnRunveilNodes(t *testing.T) {
 		controller.Source = LaunchSourceFromDeployment(dep)
 		preview := request
 		preview.Preview = true
-		preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides)
+		preview.Source = LaunchSourceFromRequest(dep.Image, LaunchSourceFromDeployment(dep).Overrides, deploy.ResourceLayer{})
 		for name, req := range map[string]LaunchRequest{"controller": controller, "preview": preview} {
 			plan, err := PlanLaunch(context.Background(), st, storeNetworks(st), req)
 			if err != nil {
@@ -233,7 +234,7 @@ func TestLaunchInputBuildsCommandFeaturesOnlyForOwnedAMD(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input, err := launchInput(nil, LaunchRequest{
 				Engine: "sglang", Node: tc.node, Selection: selection,
-				Source:    LaunchSourceFromRequest("image", manual),
+				Source:    LaunchSourceFromRequest("image", manual, deploy.ResourceLayer{}),
 				ExtraArgs: []string{"--from-request"},
 			})
 			if err != nil {

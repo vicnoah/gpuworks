@@ -184,6 +184,7 @@ func TestGatewayErrorWire(t *testing.T) {
 		{ErrorModelAsleep, map[string]any{"deployment_id": 7}, 503, `{"error":{"message":"model is asleep; wake it first (console, or POST /api/v1/deployments/7/wake; a schedule or a waiting wake may also wake it)","type":"server_error","code":"MODEL_ASLEEP","param":null,"params":{"deployment_id":7}}}`},
 		{ErrorModalityUnsupported, map[string]any{"modality": "image_url", "supported": "text"}, 400, `{"error":{"message":"This model does not support image_url input (supported: text). Remove the attachment or select a compatible model.","type":"invalid_request_error","code":"MODEL_INPUT_MODALITY_UNSUPPORTED","param":"messages","params":{"modality":"image_url","supported":"text"}}}`},
 		{ErrorUpstreamUnavailable, map[string]any{"detail": "dial: refused"}, 502, `{"error":{"message":"upstream error: dial: refused","type":"server_error","code":"UPSTREAM_UNAVAILABLE","param":null,"params":{"detail":"dial: refused"}}}`},
+		{ErrorServiceUnavailable, nil, 503, `{"error":{"message":"the service cannot answer right now; send the request again","type":"server_error","code":"SERVICE_UNAVAILABLE","param":null}}`},
 		{ErrorRouteNotFound, map[string]any{"path": "/v1/chat/completions"}, 404, `{"error":{"message":"/v1/chat/completions is not served on this address","type":"not_found_error","code":"ROUTE_NOT_FOUND","param":null,"params":{"path":"/v1/chat/completions"}}}`},
 	} {
 		rec := httptest.NewRecorder()

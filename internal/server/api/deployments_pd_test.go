@@ -10,15 +10,15 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func pdAPIFixture(t *testing.T) (*apiHandlers, uint, *store.Store) {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func pdAPIFixture(t *testing.T) (*apiHandlers, uint, *store.Store) {
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &apiHandlers{d: Deps{Store: st}}, model.ID, st
 }
 
@@ -137,7 +137,7 @@ func TestEvaluatePDFieldErrors(t *testing.T) {
 func TestCreatePDDeployment(t *testing.T) {
 	h, modelID, st := pdAPIFixture(t)
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, ""))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, "")))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 	}
@@ -176,7 +176,7 @@ func TestCreatePDDeployment(t *testing.T) {
 	}
 	// An ordinary deployment has no pd section on the wire.
 	plain := httptest.NewRecorder()
-	h.createDeployment(plain, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"plain","served_name":"plain","model_id":%d,"node_uuid":"pd-a","engine":"vllm","image":"vllm/vllm-openai:v0.25.1"}`, modelID))))
+	h.createDeployment(plain, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"plain","served_name":"plain","model_id":%d,"node_uuid":"pd-a","engine":"vllm","image":"vllm/vllm-openai:v0.25.1"}`, modelID)))))
 	if plain.Code != http.StatusCreated || strings.Contains(plain.Body.String(), `"pd":`) {
 		t.Fatalf("plain create = %d %s", plain.Code, plain.Body.String())
 	}
@@ -194,7 +194,7 @@ func TestCreatePDDeploymentRejects(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(c.body)))
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(c.body))))
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 			}
@@ -231,7 +231,7 @@ func TestCreateSleepablePDDeploymentOnRDMAIsRefused(t *testing.T) {
 		t.Fatalf("evaluate = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(sleepable)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(sleepable))))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"`+messages.ErrorPDSleepRDMAUnsupported+`"`) || !strings.Contains(rec.Body.String(), `"network":"fabric"`) {
 		t.Fatalf("create sleepable on RDMA = %d %s", rec.Code, rec.Body.String())
 	}
@@ -239,7 +239,7 @@ func TestCreateSleepablePDDeploymentOnRDMAIsRefused(t *testing.T) {
 		t.Fatalf("a refused request left %d deployments", len(deps))
 	}
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, ""))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, "")))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create without sleep on RDMA = %d %s", rec.Code, rec.Body.String())
 	}
@@ -263,7 +263,7 @@ func TestCreatePDDeploymentChecksItsNetwork(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, ""))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, "")))))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"`+messages.ErrorPDNetworkHostRequired+`"`) || !strings.Contains(rec.Body.String(), `"network":"npu"`) {
 		t.Fatalf("create on an accelerator network = %d %s", rec.Code, rec.Body.String())
 	}
@@ -274,7 +274,7 @@ func TestCreatePDDeploymentChecksItsNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, ""))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdOneEach, "")))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create off that network = %d %s", rec.Code, rec.Body.String())
 	}
@@ -343,7 +343,7 @@ func TestEvaluatePDPreviewsEveryRankOfAMultiNodeInstance(t *testing.T) {
 func TestCreatePDDeploymentWithAMultiNodeInstance(t *testing.T) {
 	h, modelID, st := pdAPIFixture(t)
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdDecodeAcrossNodes, ""))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(pdBody(modelID, pdDecodeAcrossNodes, "")))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 	}

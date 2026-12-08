@@ -13,6 +13,7 @@ type cancellableFS struct {
 }
 
 func (c cancellableFS) Open(name string) (fs.File, error) {
+	countPackageFileOperation()
 	if err := c.ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -28,6 +29,7 @@ func (c cancellableFS) Open(name string) (fs.File, error) {
 }
 
 func (c cancellableFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	countPackageFileOperation()
 	if err := c.ctx.Err(); err != nil {
 		return nil, err
 	}

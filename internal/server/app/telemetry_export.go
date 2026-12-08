@@ -18,40 +18,40 @@ import (
 
 // telemetryService is api.TelemetryService: the telemetry export setting is
 // the one source of the exporter's configuration (ADR 0046). It is applied
-// when the server starts and whenever the API saves it; nothing else writes
-// it (the generic settings route refuses the key).
+// when the server starts, whenever the API saves it, and when run finds that
+// another member of a control plane cluster saved it; nothing else writes it
+// (the generic settings route refuses the key).
 type telemetryService struct {
 	store    *store.Store
 	exporter *traceexport.Exporter
+	// followEvery is how often run re-reads the setting
+	// (settingFollowEvery; tests shorten it).
+	followEvery time.Duration
 
 	mu sync.Mutex // serializes updates
 	// settingErr is why the stored setting could not be applied; "" when
 	// it was.
 	settingErr string
+	// applied is the stored value the exporter was last configured from.
+	applied string
 }
 
-// newTelemetry starts the exporter for this control plane and applies the
-// stored setting. A setting that does not decrypt or validate leaves export
-// off and is reported in the status rather than failing the server.
-func newTelemetry(st *store.Store, allowedPrivateHosts ...string) *telemetryService {
-	hosts := append([]string(nil), allowedPrivateHosts...)
-	return newTelemetryWithPrivateHosts(st, func() []string { return hosts })
-}
-
-func newTelemetryWithPrivateHosts(st *store.Store, readPrivateHosts func() []string) *telemetryService {
-	identity := st.ControlPlaneIdentity()
+// newTelemetryWithPrivateHosts starts the exporter for this control plane and
+// applies the stored setting. A setting that does not decrypt or validate
+// leaves export off and is reported in the status rather than failing the
+// server. An identity that cannot be read fails it: the business generation
+// is assembled again, rather than exporting without one or creating another.
+func newTelemetryWithPrivateHosts(st *store.Store, readPrivateHosts func() []string) (*telemetryService, error) {
+	identity, err := st.EnsureControlPlaneIdentity()
+	if err != nil {
+		return nil, err
+	}
 	exporter := traceexport.New(traceexport.Options{ReadPrivateHosts: readPrivateHosts, Resource: traceexport.Resource{
 		ServiceVersion: version.Version, InstanceID: identity.ID, Name: identity.Name,
 	}})
-	t := &telemetryService{store: st, exporter: exporter}
-	stored, err := st.TelemetryExport()
-	if err == nil {
-		err = exporter.Configure(exportConfig(stored))
-	}
-	if err != nil {
-		t.settingErr = err.Error()
-	}
-	return t
+	t := &telemetryService{store: st, exporter: exporter, followEvery: settingFollowEvery}
+	t.follow(true)
+	return t, nil
 }
 
 // requestSink hands each finished request's record to the request store, to
@@ -76,6 +76,9 @@ func exportConfig(t store.TelemetryExport) traceexport.Config {
 }
 
 func (t *telemetryService) Export() dto.TelemetryExport {
+	// The setting as stored, not as this member last applied it: another
+	// member may have changed it since.
+	t.follow(false)
 	stored, err := t.store.TelemetryExport()
 	out := dto.TelemetryExport{Endpoint: stored.Endpoint, Enabled: stored.Enabled, SampleRatio: stored.SampleRatio,
 		TraceLink: stored.TraceLink, Headers: []dto.TelemetryHeaderName{}}
@@ -117,6 +120,9 @@ func (t *telemetryService) UpdateExport(update dto.TelemetryExportUpdate) (dto.T
 		// Validated above, so Configure takes it.
 		err = t.exporter.Configure(cfg)
 		t.settingErr = ""
+		// What was just stored, so the next follow does not configure it
+		// again; a failed read leaves the next follow to configure.
+		t.applied, _ = t.store.LookupSetting(store.SettingTelemetryExport)
 	}
 	t.mu.Unlock()
 	if err != nil {

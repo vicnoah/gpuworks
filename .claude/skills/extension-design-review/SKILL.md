@@ -46,6 +46,7 @@ When a file disagrees with this skill, the file wins. Report the disagreement to
    - Golden files in `pkg/extapi` cover the new formats.
    - A capability once shipped is never removed.
    - The manifest's `Requires` decides compatibility at install time.
+   - No whole-table read of tenant-owned data: the caller bounds an operation's range (its declared source within one tenant, its own tenant, or one row). Paging does not change the range; a contract that walks every row of a tenant-owned core table cannot be scoped to a tenant later (ADR 0094 decision 9.4). Platform-owned tables such as nodes are exempt (`Host.NodeFleet`, `Host.NodeInventory`).
 
 6. **Check parity and floors.**
    - Compiled modules and plugin packages express the concept as the same table kind (ADR 0084 decision 6), with no second, module-only path.

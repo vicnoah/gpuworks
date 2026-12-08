@@ -112,7 +112,7 @@ func (f *fixture) servesOn(t *testing.T, uuid, instance string, dep uint) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := f.st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
+		d, err := createDeployment(f.st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", State: "active"})
 		if err != nil {
 			t.Fatal(err)
 		}

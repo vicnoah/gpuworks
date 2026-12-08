@@ -70,7 +70,7 @@ func stopInstancesOnNodesTx(tx *gorm.DB, nodeIDs []uint, message string) ([]Inst
 	var rows []Instance
 	for start := 0; start < len(nodeIDs); start += kubeInstanceChunk {
 		var chunk []Instance
-		if err := tx.Select("id", "uuid", "deployment_id", "node_id").
+		if err := acrossTenants(tx).db.Select("id", "uuid", "deployment_id", "node_id").
 			Where("node_id IN ? AND state IN ?", nodeIDs[start:min(start+kubeInstanceChunk, len(nodeIDs))], from).Order("id").Find(&chunk).Error; err != nil {
 			return nil, nil, err
 		}
@@ -87,7 +87,7 @@ func stopInstancesOnNodesTx(tx *gorm.DB, nodeIDs []uint, message string) ([]Inst
 		wanted[r.DeploymentID], nodes[r.NodeID] = true, true
 	}
 	for start := 0; start < len(ids); start += kubeInstanceChunk {
-		if err := tx.Model(&Instance{}).Where("id IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))]).
+		if err := acrossTenants(tx).db.Model(&Instance{}).Where("id IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))]).
 			Updates(map[string]any{"state": proto.InstRemoving, "message": message, "runtime_failure": ""}).Error; err != nil {
 			return nil, nil, err
 		}
@@ -175,7 +175,7 @@ func (s *Store) KubeClusterInstancePorts(clusterID uint) ([]KubeInstancePorts, e
 		ID   uint
 		UUID string
 	}
-	if err := s.reader().Model(&Node{}).Select("id", "uuid").Where("kube_cluster_id = ?", clusterID).Order("id").Scan(&nodes).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&Node{}).Select("id", "uuid").Where("kube_cluster_id = ?", clusterID).Order("id").Scan(&nodes).Error; err != nil {
 		return nil, err
 	}
 	nodeUUID := make(map[uint]string, len(nodes))
@@ -187,7 +187,7 @@ func (s *Store) KubeClusterInstancePorts(clusterID uint) ([]KubeInstancePorts, e
 	var rows []Instance
 	for start := 0; start < len(ids); start += kubeInstanceChunk {
 		var chunk []Instance
-		err := s.reader().Select("id", "uuid", "deployment_id", "node_id", "ports", "api_port").
+		err := acrossTenants(s.reader()).db.Select("id", "uuid", "deployment_id", "node_id", "ports", "api_port").
 			Where("node_id IN ? AND state NOT IN ?", ids[start:min(start+kubeInstanceChunk, len(ids))], proto.InstanceFinishedStates()).Find(&chunk).Error
 		if err != nil {
 			return nil, err

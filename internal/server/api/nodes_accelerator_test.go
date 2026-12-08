@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type acceleratorAPI struct {
@@ -28,7 +29,7 @@ type acceleratorAPI struct {
 // manages the Ascend card and its bus also has an RTX 4090.
 func newAcceleratorAPI(t *testing.T) *acceleratorAPI {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestASwitchIsRefusedWhileInstancesRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := a.st.CreateDeployment(&store.Deployment{Name: "acc", ServedName: "acc", ModelID: model.ID, NodeID: nodeID, State: "active", Engine: "vllm"})
+	dep, err := createDeployment(a.st, &store.Deployment{Name: "acc", ServedName: "acc", ModelID: model.ID, NodeID: nodeID, State: "active", Engine: "vllm"})
 	if err != nil {
 		t.Fatal(err)
 	}

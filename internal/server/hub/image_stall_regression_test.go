@@ -9,12 +9,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func imageStallFixture(t *testing.T, name string) (*Hub, *store.Image, *store.Node, *store.Node) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,34 +54,25 @@ func TestAbandonedImageSnapshotCannotCancelNewPeerAttempt(t *testing.T) {
 	}
 }
 
-func TestResumingPeerImageSyncRestoresStallWatch(t *testing.T) {
+// A start on a copy whose driver is gone, with its source no longer
+// connected, cannot take it over. The row then fails with a code instead of
+// staying syncing with no driver: before ownership decided this, the start
+// returned the row as it was and left it to the silence rule, which the
+// node's inventory kept from ever firing (GWKS-778).
+func TestResumingPeerImageSyncWithoutItsSourceEndsTheAttempt(t *testing.T) {
 	h, image, source, target := imageStallFixture(t, "resume_watch")
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{ImageID: image.ID, NodeID: target.ID, SourceNodeID: source.ID, Source: "peer", State: store.ImageStateSyncing, TransferID: "restored"}); err != nil {
 		t.Fatal(err)
 	}
-	previousCheck, previousAfter := imageDirectStallCheck, imageDirectStallAfter
-	imageDirectStallCheck, imageDirectStallAfter = 5*time.Millisecond, 40*time.Millisecond
-	defer func() { imageDirectStallCheck, imageDirectStallAfter = previousCheck, previousAfter }()
-	h.sessions[target.UUID] = &Session{}
-	if _, err := h.SyncImageFromRate(context.Background(), image.ID, target.UUID, source.UUID, 0); err != nil {
-		t.Fatal(err)
+	agents := &takeoverAgents{sending: make(chan string, 1)}
+	agents.connect(h, target, "target")
+	if _, err := h.SyncImageFromRate(context.Background(), image.ID, target.UUID, source.UUID, 0); err == nil {
+		t.Fatal("a start from a source that is not connected succeeded")
 	}
-	// Reconnect then goes away: the persisted attempt must still become retryable.
-	h.mu.Lock()
-	delete(h.sessions, target.UUID)
-	h.mu.Unlock()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		row, err := h.store.ImageNode(image.ID, target.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if row.State == store.ImageStateFailed {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	row, err := h.store.ImageNode(image.ID, target.ID)
+	if err != nil || row.State != store.ImageStateFailed || row.TransferErrorCode != messages.ErrorPeerTransferInterrupted || row.LastTransferID != "restored" {
+		t.Fatalf("row = %+v err=%v", row, err)
 	}
-	t.Fatal("resumed peer transfer remained syncing after its progress stopped")
 }
 
 func TestOldImageWatchDoesNotCancelAdvancedProgressOrReusedTimestamp(t *testing.T) {

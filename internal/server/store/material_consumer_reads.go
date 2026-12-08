@@ -12,10 +12,12 @@ func (s *Store) OfflineImageBlobRows(ctx context.Context) ([]Image, error) {
 	return rows, err
 }
 
-// BenchmarkTokenizerRows returns benchmark runs that name a tokenizer file.
+// BenchmarkTokenizerRows returns benchmark runs that name a tokenizer, with
+// where their load comes from: whether the reference is a file the server
+// keeps is for the caller to decide.
 func (s *Store) BenchmarkTokenizerRows(ctx context.Context) ([]BenchmarkRun, error) {
 	var rows []BenchmarkRun
-	err := s.db.WithContext(ctx).Model(&BenchmarkRun{}).Select("tokenizer_ref").Where("tokenizer_ref <> ''").Find(&rows).Error
+	err := s.db.WithContext(ctx).Model(&BenchmarkRun{}).Select("id", "load_origin", "tokenizer_ref").Where("tokenizer_ref <> ''").Find(&rows).Error
 	return rows, err
 }
 

@@ -90,13 +90,12 @@ func newSharedDieNode(t *testing.T) *sharedDieNode {
 		}
 		return nil
 	}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards:    func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:      cardSmokeAttempt(answering),
 		Busy:     func(card cardsmoke.Card) bool { ours, _, _ := n.cardsInUse(); return ours[card.Ident] > 0 },
 		Interval: time.Hour,
-	})
-	n.cardSmokeCtx = context.Background()
+	}), ctx: context.Background()})
 	return s
 }
 
@@ -129,7 +128,7 @@ func (s *sharedDieNode) waitAsked(t *testing.T, ident string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		outcomes := s.cardSmoke.Outcomes()
+		outcomes := s.cardSmoke.Load().runner.Outcomes()
 		if _, answered := outcomes[ident]; answered {
 			return
 		}
@@ -182,7 +181,7 @@ func TestAFailedStartBesideServingInstancesLeavesTheirCardAlone(t *testing.T) {
 	if c := runtimeCheckOf(t, cards[0]); c.Status == proto.CheckFail {
 		t.Fatalf("the shared die's runtime check = %+v, want no failure recorded", c)
 	}
-	if outcomes := s.cardSmoke.Outcomes(); len(outcomes) != 0 {
+	if outcomes := s.cardSmoke.Load().runner.Outcomes(); len(outcomes) != 0 {
 		t.Fatalf("outcomes = %+v, want nothing recorded against the die", outcomes)
 	}
 }

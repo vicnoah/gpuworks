@@ -6,11 +6,13 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestBatchAndBenchmarkPriorityClassMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +98,7 @@ func TestBatchAndBenchmarkPriorityClassMigration(t *testing.T) {
 	}
 
 	// A database without the tables yet has nothing to add to.
-	empty, err := gorm.Open(sqlite.Open("file:batch-benchmark-priority-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "batch-benchmark-priority-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

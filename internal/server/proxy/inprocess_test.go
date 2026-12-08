@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -147,12 +148,12 @@ func TestIdentifyNamesTheKeyOrRefuses(t *testing.T) {
 		}
 		return r
 	}
-	if c, ok := p.Identify(req("Bearer " + key)); !ok || c.APIKeyID == 0 || c.Source != uxrecord.SourceAPI || c.ReceivedMS == 0 {
-		t.Fatalf("valid key = %+v %v", c, ok)
+	if c, err := p.Identify(req("Bearer " + key)); err != nil || c.APIKeyID == 0 || c.Source != uxrecord.SourceAPI || c.ReceivedMS == 0 {
+		t.Fatalf("valid key = %+v %v", c, err)
 	}
 	for _, header := range []string{"", "Bearer wrong", "Basic abc"} {
-		if _, ok := p.Identify(req(header)); ok {
-			t.Errorf("%q was identified", header)
+		if _, err := p.Identify(req(header)); !errors.Is(err, store.ErrInvalidAPIKey) {
+			t.Errorf("%q = %v, want store.ErrInvalidAPIKey", header, err)
 		}
 	}
 }

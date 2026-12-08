@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A deployment's own instance health budget travels as start_timeout_sec:
@@ -19,7 +20,7 @@ import (
 // default applies, and the deployment carries no start_timeout_sec at all.
 func TestDeploymentStartTimeoutRequestContract(t *testing.T) {
 	t.Run("evaluate", func(t *testing.T) {
-		st, err := store.Open("file:evaluate_start_timeout?mode=memory&cache=shared", bus.New())
+		st, err := store.Open(memdb.DSN(t, "evaluate_start_timeout"), bus.New())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +64,7 @@ func TestDeploymentStartTimeoutRequestContract(t *testing.T) {
 			// not answer under the name the first holds.
 			creates++
 			body := fmt.Sprintf(`{"name":"timeout","served_name":"timeout-%d","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","quick_params":{}%s}`, creates, modelID, extra)
-			h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			var out map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 				t.Fatalf("body is not JSON: %s", rec.Body)

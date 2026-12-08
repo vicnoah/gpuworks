@@ -29,6 +29,7 @@ func TestSchedulingCatalogueCoversTheRecordedCodes(t *testing.T) {
 		{automation.EventWakeWaiting, store.EventKindAutomation, store.SchedulingAuto},
 		{automation.EventWakeWaitTimeout, store.EventKindAutomation, store.SchedulingAuto},
 		{automation.EventScheduleActionFailed, store.EventKindAutomation, store.SchedulingAuto},
+		{automation.EventScheduleActionSkipped, store.EventKindAutomation, store.SchedulingAuto},
 		{automation.EventYieldedForWake, store.EventKindAutomation, store.SchedulingAuto},
 		{controller.EventUnitPlaced, store.EventKindAutomation, store.SchedulingAuto},
 		{controller.EventNodeDrainMoved, store.EventKindAutomation, store.SchedulingAuto},

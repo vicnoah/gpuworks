@@ -52,7 +52,7 @@ func TestEvaluateAgreesWithCreate(t *testing.T) {
 
 		resp, evalErr := f.svc.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: f.request(w)})
 		blocking := evaluationBlocks(w, resp, evalErr)
-		created, createErr := f.svc.Create(ctx, f.request(w))
+		created, createErr := f.svc.Create(ctx, testCaller, f.request(w))
 		refusedInvalid := createErr != nil && KindOf(createErr) == KindInvalid
 
 		evaluation := "evaluate ok"

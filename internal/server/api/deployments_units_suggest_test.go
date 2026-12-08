@@ -14,9 +14,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // suggestFixture is five one-card nodes: s-1..s-4 on the "ib" compute
@@ -25,7 +25,7 @@ import (
 // holds.
 func suggestFixture(t *testing.T) (*apiHandlers, *store.Store, *store.Deployment) {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +62,13 @@ func suggestFixture(t *testing.T) (*apiHandlers, *store.Store, *store.Deployment
 	if _, err := st.SetNodeScheduling("s-4", store.NodeCordoned); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/suggest", Revision: "main", Name: "suggest", WeightBytes: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
 	nodeIDs, _ := json.Marshal([]uint{nodes["s-1"].ID, nodes["s-2"].ID})
-	dep, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "multi", ModelID: model.ID, NodeID: nodes["s-1"].ID, NodeIDs: string(nodeIDs),
+	dep, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "multi", ModelID: model.ID, NodeID: nodes["s-1"].ID, NodeIDs: string(nodeIDs),
 		Engine: "vllm", Image: "example/vllm:test", NNodes: 2, Replicas: 1, Placement: `{"tp":2}`, State: store.DeployActive, DistGroup: "g"}, map[string][]string{"gpuworks.ai/vendor": {"nvidia"}})
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestSuggestUnitLeavesTheCardsOfAStoppedReplica(t *testing.T) {
 // and unknown deployments are refused.
 func TestSuggestUnitRefusals(t *testing.T) {
 	h, st, dep := suggestFixture(t)
-	single, err := st.CreateDeployment(&store.Deployment{Name: "single", ModelID: dep.ModelID, NodeID: dep.NodeID, Engine: "vllm", State: store.DeployActive})
+	single, err := createDeployment(st, &store.Deployment{Name: "single", ModelID: dep.ModelID, NodeID: dep.NodeID, Engine: "vllm", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

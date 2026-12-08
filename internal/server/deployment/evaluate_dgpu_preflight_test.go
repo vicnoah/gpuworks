@@ -11,13 +11,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // dgpuPreflightRig is one dGPU-ready NVIDIA node with cards cards and a
 // template of engine, image and args, and the request a draft sends for it.
 func dgpuPreflightRig(t *testing.T, name string, cards int, engine, image, args string) (*Service, dto.DeployRequest) {
 	t.Helper()
-	st, err := store.Open("file:dgpu_preflight_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "dgpu_preflight_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestEvaluateRunsTheCreateLaunchPreflight(t *testing.T) {
 	t.Run("stated tp conflicts with the template", func(t *testing.T) {
 		s, req := dgpuPreflightRig(t, "conflict", 1, "vllm", "vllm/vllm-openai:latest", `["--max-model-len","32768","--tensor-parallel-size","1"]`)
 		req.Placement.TP = degree(2)
-		_, createErr := s.Create(ctx, req)
+		_, createErr := s.Create(ctx, testCaller, req)
 		if createErr == nil || KindOf(createErr) != KindInvalid {
 			t.Fatalf("create = %v; want an invalid request", createErr)
 		}
@@ -89,7 +90,7 @@ func TestEvaluateRunsTheCreateLaunchPreflight(t *testing.T) {
 			if err != nil || !resp.OK || len(resp.Errors) != 0 {
 				t.Fatalf("evaluate ok=%t errors=%+v err=%v; want ok", resp.OK, resp.Errors, err)
 			}
-			if _, err := s.Create(ctx, req); err != nil {
+			if _, err := s.Create(ctx, testCaller, req); err != nil {
 				t.Fatalf("create = %v; want it created", err)
 			}
 		})

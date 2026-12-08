@@ -278,3 +278,51 @@ func TestASlurmReasonIsTruncatedToItsColumn(t *testing.T) {
 		t.Fatalf("reason length = %d (%v), want 256", len(n.SlurmReason), err)
 	}
 }
+
+// A node whose agent was told to run a runtime that never came up reports
+// no runtime and the code for why (ADR 0097): the platform cordons it, and
+// lifts the cordon on the first report from the runtime it then runs. An
+// agent that sends neither - an older one, or any agent in the gap before
+// its runtime is known - is no reason to cordon or to uncordon.
+func TestANodeWithoutItsRuntimeIsCordonedUntilTheRuntimeAnswers(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.RegisterNode("uuid-kube", HashToken("t"), "kube-host"); err != nil {
+		t.Fatal(err)
+	}
+	ok := true
+	cards := []proto.GPUInfo{{Index: 0, UUID: "GPU-a", Vendor: "nvidia", PCIeBDF: "0000:3f:00.0", MemoryTotalBytes: 24 << 30, Healthy: true}}
+	report := func(sys proto.SysInfo) Node {
+		t.Helper()
+		if err := s.UpdateNodeStatus("uuid-kube", proto.NodeStatus{GPUProbeOK: &ok, GPUs: cards, Sys: sys}); err != nil {
+			t.Fatal(err)
+		}
+		node, err := s.NodeByUUID("uuid-kube")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *node
+	}
+	if node := report(proto.SysInfo{RuntimeDriver: "kube"}); node.Scheduling != NodeSchedulable {
+		t.Fatalf("a kube node with its runtime: %q", node.Scheduling)
+	}
+	// An agent restarting, or an older one, says nothing about its runtime.
+	if node := report(proto.SysInfo{}); node.Scheduling != NodeSchedulable || node.RuntimeDriver != "kube" {
+		t.Fatalf("an empty runtime report: %q, driver %q; want it left schedulable on kube", node.Scheduling, node.RuntimeDriver)
+	}
+	for _, code := range []string{proto.RuntimeUnavailableUnreachable, proto.RuntimeUnavailableSetupFailed} {
+		node := report(proto.SysInfo{RuntimeGPUBlocked: code})
+		if node.Scheduling != NodeCordoned || node.SchedulingBy != SchedulingByPlatform || node.CordonReason() != CordonRuntimeGPUBlocked {
+			t.Fatalf("%s: %q by %q for %q, want cordoned by the platform", code, node.Scheduling, node.SchedulingBy, node.CordonReason())
+		}
+		if node.RuntimeGPUBlocked != code || node.RuntimeDriver != "kube" {
+			t.Fatalf("%s: stored blocked %q driver %q", code, node.RuntimeGPUBlocked, node.RuntimeDriver)
+		}
+		// The gap before the restarted agent knows: the cordon stays.
+		if node := report(proto.SysInfo{}); node.Scheduling != NodeCordoned {
+			t.Fatalf("%s: an empty report lifted the cordon: %q", code, node.Scheduling)
+		}
+		if node := report(proto.SysInfo{RuntimeDriver: "kube"}); node.Scheduling != NodeSchedulable || node.SchedulingBy != SchedulingBySelf || node.RuntimeGPUBlocked != "" {
+			t.Fatalf("%s: once the runtime answers: %q by %q blocked %q", code, node.Scheduling, node.SchedulingBy, node.RuntimeGPUBlocked)
+		}
+	}
+}

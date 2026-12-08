@@ -5,11 +5,12 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func cancelReportStore(t *testing.T) (*Store, uint, uint) {
 	t.Helper()
-	s, err := Open("", bus.New())
+	s, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ const DefaultRegistry = "gpuworks/gpuworks-runner"
 // releases b<build> and is written llama.cpp-b<build>.
 var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|metal|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151))?-(?:(?P<engine>` +
 	regexp.QuoteMeta(engines.VLLMOmni) + `|` + regexp.QuoteMeta(engines.VLLM) + `|` + regexp.QuoteMeta(engines.SGLang) +
-	`|mlx-vlm|mlx-audio|systemone|strata)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
+	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
 
 var (
 	tagPattern = regexp.MustCompile(`^` + idGrammar + `$`)
@@ -48,7 +48,7 @@ var (
 // callableServers are the runner tags whose engine is a server the inference
 // templates start through the callable engine (with the gpuworks adapter in
 // the package), named the way their projects write them.
-var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata"}
+var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt"}
 
 // catalogEngine is the image catalog's engine for a tag's engine.
 func catalogEngine(tagEngine string) string {
@@ -142,6 +142,17 @@ type matrixItem struct {
 	// has run on real hardware and an inference template names it. Absent
 	// means listed. The id is still validated either way.
 	Catalog *bool `yaml:"catalog"`
+	// KVOffload is what the item's engine build does with the engine's
+	// native KV offload (ADR 0098). Each declaration is backed by a run on
+	// real hardware the item's note names.
+	KVOffload *matrixKVOffload `yaml:"kv_offload"`
+}
+
+type matrixKVOffload struct {
+	MemoryTier    string `yaml:"memory_tier"`
+	DiskTier      string `yaml:"disk_tier"`
+	NeedsHMAOff   bool   `yaml:"needs_hma_off"`
+	DiskMinKernel string `yaml:"disk_min_kernel"`
 }
 
 // parsedTag is what an id says about an image. The matrix's own engine and
@@ -198,6 +209,9 @@ func generate(data []byte, opt options) ([]byte, error) {
 		}
 		if item.ManualOnly {
 			version.AutoSelect = "manual"
+		}
+		if kv := item.KVOffload; kv != nil {
+			version.KVOffload = &manifest.KVOffload{MemoryTier: kv.MemoryTier, DiskTier: kv.DiskTier, NeedsHMAOff: kv.NeedsHMAOff, DiskMinKernel: kv.DiskMinKernel}
 		}
 		name := seriesName(tag.Engine, tag.Backend)
 		series := seriesByName[name]

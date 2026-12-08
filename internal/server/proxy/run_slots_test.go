@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/priority"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // launchSpec is the desired state JSON the store keeps for an instance
@@ -42,7 +43,7 @@ func newRunSlotsRig(t *testing.T) (rig *priorityRig, entered chan struct{}, rele
 		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop"}]}`)
 	}))
 	t.Cleanup(upstream.Close)
-	st, err := store.Open("file:proxy_run_slots_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_run_slots_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func newRunSlotsRig(t *testing.T) (rig *priorityRig, entered chan struct{}, rele
 		{"run", "sglang", launchSpec(t, "python3", "-m", "sglang.launch_server", "--model-path", "/models/m", "--max-running-requests=32")},
 		{"bare", "vllm", launchSpec(t, "vllm", "serve", "/models/m")},
 	} {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: d.engine, State: "active"})
+		dep, err := createDeployment(st, &store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: d.engine, State: "active"})
 		if err != nil {
 			t.Fatal(err)
 		}

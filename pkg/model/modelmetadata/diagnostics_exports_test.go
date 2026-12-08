@@ -52,7 +52,7 @@ func TestDiagnosticExportsStayInapplicableWithoutEvidence(t *testing.T) {
 
 func TestDiagnosticExportFailureDoesNotRejectAnotherFormat(t *testing.T) {
 	r, err := Parse(context.Background(), Input{}, memory(map[string]string{"config.json": `{"model_type":"example"}`, "model.safetensors": "weights", "model.onnx": "", "saved_model.pb": ""}))
-	if err != nil || r.ValidateSingleEntry() != nil {
+	if err != nil || !r.Recognized() {
 		t.Fatalf("valid checkpoint rejected: %+v %v", r, err)
 	}
 	for _, i := range r.Issues {

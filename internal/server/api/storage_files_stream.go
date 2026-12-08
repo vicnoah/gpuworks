@@ -49,9 +49,14 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	if r.ContentLength >= 0 {
 		size = r.ContentLength
 	}
+	identity, err := a.d.Store.EnsureControlPlaneIdentity()
+	if err != nil {
+		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		return
+	}
 	hdr := proto.StreamHeader{
 		StorageID: target.storage.ID, Rel: rel, Size: size, Extract: extract, Overwrite: overwrite,
-		Staging: proto.StorageUploadStagingRel(a.d.Store.ControlPlaneIdentity().ID, auth.NewUUID()),
+		Staging: proto.StorageUploadStagingRel(identity.ID, auth.NewUUID()),
 	}
 	status, err := a.d.NodeStreams.UploadStorageFile(r.Context(), target.node.UUID, hdr, r.Body)
 	if err != nil {

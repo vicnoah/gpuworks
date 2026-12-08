@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // releasingHub records the managed directory releases the controller asks for.
@@ -33,7 +34,7 @@ func TestDeletingADeploymentReleasesItsManagedDirectories(t *testing.T) {
 		"none":     {`{"template_id":1,"model_id":"m","engine":"vllm","image":"i","gpus":{}}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,7 +43,7 @@ func TestDeletingADeploymentReleasesItsManagedDirectories(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{NodeID: node.ID, State: store.DeployActive, CatalogSelectionSnapshot: test.snapshot})
+			dep, err := createDeployment(st, &store.Deployment{NodeID: node.ID, State: store.DeployActive, CatalogSelectionSnapshot: test.snapshot})
 			if err != nil {
 				t.Fatal(err)
 			}

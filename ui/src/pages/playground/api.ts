@@ -86,6 +86,8 @@ export function requestHeaders(parameters: ParameterState): Record<string, strin
 
 export interface StreamResult {
   usage?: Usage;
+  /** The reply stopped at its token limit (finish_reason "length"). */
+  truncated?: boolean;
 }
 
 // streamOptionsBody is the stream_options object of a chat request: every
@@ -143,6 +145,7 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buffer = "";
   let usage: Usage | undefined;
+  let truncated = false;
 
   const consumeEvent = (event: string) => {
     const data = event
@@ -169,6 +172,7 @@ export async function streamChat(
     if (content || reasoning) callbacks.onDelta();
     if (content) callbacks.onContent(content);
     if (reasoning) callbacks.onReasoning(reasoning);
+    if (choice?.finish_reason === "length") truncated = true;
     // Usage after the text of the same chunk: with continuous_usage_stats its
     // counts include that chunk's tokens.
     if (frame.usage && typeof frame.usage === "object") {
@@ -196,11 +200,11 @@ export async function streamChat(
       while (boundary >= 0) {
         const event = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        if (consumeEvent(event)) return { usage };
+        if (consumeEvent(event)) return truncated ? { usage, truncated } : { usage };
         boundary = buffer.indexOf("\n\n");
       }
       if (done) {
-        if (buffer.trim() && consumeEvent(buffer)) return { usage };
+        if (buffer.trim() && consumeEvent(buffer)) return truncated ? { usage, truncated } : { usage };
         throw new Error(STREAM_INTERRUPTED_ERROR);
       }
     }

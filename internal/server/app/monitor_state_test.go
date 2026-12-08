@@ -57,7 +57,7 @@ func TestMonitorServiceStateStartsWhileModelIsDownloadingWithoutInstances(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := fx.st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(fx.st, &store.Deployment{
 		Name: "monitor-downloading", ModelID: model.ID, Engine: "vllm", Replicas: 1,
 		NodeID: fx.node.ID, SaveToStorageID: file.StorageID, State: store.DeployActive,
 	})
@@ -89,7 +89,7 @@ func TestMonitorServiceStateStartsWhileModelIsDownloadingWithoutInstances(t *tes
 	if row := read(nil); row.State != "failed" {
 		t.Fatalf("failed download = %q, want failed", row.State)
 	}
-	dep, err = fx.st.CreateDeployment(&store.Deployment{
+	dep, err = createDeployment(fx.st, &store.Deployment{
 		Name: "monitor-unpinned", ModelID: model.ID, Engine: "vllm", Replicas: 1,
 		SaveToStorageID: file.StorageID, State: store.DeployActive,
 	})
@@ -103,13 +103,13 @@ func TestMonitorServiceStateStartsWhileModelIsDownloadingWithoutInstances(t *tes
 
 func TestMonitorServiceStatePreservesAnExpiredSchedulingRefusal(t *testing.T) {
 	fx := newMonitorFixtureBase(t)
-	dep, err := fx.st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(fx.st, &store.Deployment{
 		Name: "monitor-stalled", Engine: "vllm", Replicas: 1, State: store.DeployActive,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fx.st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
+	fx.st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "no_gpu"})
 	if err := fx.st.DB().Model(&store.InstanceEvent{}).Where("deployment_id = ?", dep.ID).
 		Update("created_at", fx.now.Add(-48*time.Hour)).Error; err != nil {
 		t.Fatal(err)
@@ -144,9 +144,6 @@ func (monitorPreparationNodes) ModelCopyObservation(*store.ModelFile) (proto.Mod
 func (monitorPreparationNodes) CachePhase(store.FileRef) string             { return "" }
 func (p monitorPreparationNodes) PreparationNodes(*store.Deployment) []uint { return p }
 func (monitorPreparationNodes) PreparationGeneration() uint64               { return 0 }
-func (monitorPreparationNodes) RetryCacheCopy(context.Context, store.FileRef) error {
-	panic("monitoring must not mutate preparation")
-}
 
 // A replica under a sleep order its engine has not carried out yet is already
 // refused by the gateway, so the monitor must not count it ready: the page

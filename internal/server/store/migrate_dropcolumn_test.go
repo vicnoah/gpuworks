@@ -9,6 +9,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Dropping a column without losing the table's indexes. gorm's own
@@ -22,7 +24,7 @@ import (
 // all seven named indexes with it. store.dropColumn uses SQLite's real
 // DROP COLUMN instead and checks the indexes survived.
 func TestDropColumnRemovesTheColumnAndKeepsTheIndexes(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-column-indexes?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-column-indexes")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestDropColumnRemovesTheColumnAndKeepsTheIndexes(t *testing.T) {
 // A column an index still names cannot be dropped silently: SQLite refuses,
 // so a migration has to drop that index first rather than find out later.
 func TestDropColumnRefusesWhileAnIndexNamesIt(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:drop-column-indexed?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "drop-column-indexed")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func TestDropColumnRefusesWhileAnIndexNamesIt(t *testing.T) {
 // went. This pins the fixed behavior for the one other migration in the
 // repository that drops a column.
 func TestMigration105DropsItsColumnsAndKeepsTheIndex(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:migration-105-columns?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "migration-105-columns")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +198,7 @@ func TestAnUpgradedCardTableLosesTheStoredVerdict(t *testing.T) {
 		t.Fatal("a fresh gpus table indexes a verdict it does not store")
 	}
 
-	upgraded, err := gorm.Open(sqlite.Open("file:"+t.Name()+"-upgraded?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Discard})
+	upgraded, err := gorm.Open(sqlite.Open(memdb.DSN(t, t.Name()+"-upgraded")), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +252,7 @@ func TestAnUpgradedCardTableLosesTheStoredVerdict(t *testing.T) {
 // migrations it had already shipped, and refusing to start would strand
 // those installations. The recorded one stands as applied.
 func TestAMigrationRecordedUnderAnotherNameIsSkippedNotFailed(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Discard})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "")), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}

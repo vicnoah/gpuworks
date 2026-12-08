@@ -54,6 +54,8 @@ const (
 	waitSiteSession  = "session"
 	waitSiteDataLane = "data_lane"
 	waitSiteHello    = "hello"
+	// waitSiteAttach is not a wait: a data lane is about to attach.
+	waitSiteAttach = "attach"
 )
 
 // parked tells a test's hook that a waiter is about to block at site. It costs

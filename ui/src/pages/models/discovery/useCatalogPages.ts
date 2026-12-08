@@ -1,5 +1,6 @@
+import { timeoutSignal } from "../../../abortSignals";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { catalogSignal, catalogUrl, pageSize, problem, readPage, type HubModel, type Provider } from "./hubs";
+import { catalogUrl, pageSize, problem, readPage, type HubModel, type Provider } from "./hubs";
 import type { OperationType } from "../../../inferenceApi";
 
 interface CatalogResult {
@@ -41,7 +42,7 @@ export function useCatalogPages(active: boolean, source: Provider, query: string
       const visited = new Set<string>();
       while (next && page < lastPage && !visited.has(next)) {
         visited.add(next);
-        const data = await readPage(source, next, catalogSignal(current.signal, 6000));
+        const data = await readPage(source, next, timeoutSignal(current.signal, 6000));
         current.signal.throwIfAborted();
         items = [...new Map([...items, ...data.items].map(item => [item.id, item])).values()];
         page++;

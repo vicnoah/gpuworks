@@ -39,6 +39,10 @@ type Package struct {
 	Grants extapi.CertGrants
 	// Features are the feature keys the package declares.
 	Features []extapi.FeatureDecl
+	// Actions are the actions the package's routes declare
+	// (extapi.RouteDecl.Action), which an action restriction of its
+	// namespace may name.
+	Actions []string
 	// Verified is false for a package that is installed but no longer
 	// verifies (a broken or missing file, revoked by digest): its
 	// restrictions and banners stay enforced and only its grants are
@@ -62,6 +66,9 @@ type Pusher struct {
 	// Generation is the spawn generation of the process: a push from a
 	// process the supervisor has since replaced is refused as stale.
 	Generation uint64
+	// Module is set for a compiled module (Module.Pusher): it may push only
+	// the kinds its Permissions name, whatever a kind's access.
+	Module bool
 }
 
 // coreNoticeCodes are core codes a pushed notice may use without listing
@@ -87,18 +94,36 @@ type decl struct {
 	bare      bool
 }
 
-// registry is the installed packages and the feature keys they declare.
+// registry is the installed packages and the compiled modules that push
+// tables (Module.Package), and the feature keys they declare.
 type registry struct {
 	pkgs  map[string]Package
 	decls map[featuregate.Key]decl
+	// modules are the compiled modules among pkgs, by name: they are never
+	// down, and own only the kinds they declared.
+	modules map[string]Module
+	// actions are the actions each package's routes declare, by package.
+	actions map[string]map[string]bool
 }
 
-// newRegistry indexes pkgs. A declaration outside its publisher's feature
-// namespaces, or of a key another package (by lower id) already declared,
-// is left out: the verifier refuses such packages, and this keeps a bad one
-// from answering for another's key.
-func newRegistry(pkgs []Package) *registry {
-	r := &registry{pkgs: make(map[string]Package, len(pkgs)), decls: map[featuregate.Key]decl{}}
+// newRegistry indexes the compiled modules mods, then the packages pkgs. A
+// declaration outside its publisher's feature namespaces, or of a key a
+// module or another package (by lower id) already declared, is left out:
+// the verifier refuses such packages, and this keeps a bad one from
+// answering for another's key. A package with a module's id (one a module
+// added in a later build took) is left out too.
+func newRegistry(mods map[string]Module, pkgs []Package) *registry {
+	r := &registry{pkgs: make(map[string]Package, len(mods)+len(pkgs)), decls: map[featuregate.Key]decl{}, modules: mods, actions: map[string]map[string]bool{}}
+	mpkgs := make([]Package, 0, len(mods))
+	for _, m := range mods {
+		mpkgs = append(mpkgs, m.Package())
+	}
+	r.add(mpkgs)
+	r.add(pkgs)
+	return r
+}
+
+func (r *registry) add(pkgs []Package) {
 	sorted := slices.Clone(pkgs)
 	slices.SortFunc(sorted, func(a, b Package) int { return strings.Compare(a.ID, b.ID) })
 	for _, p := range sorted {
@@ -106,6 +131,12 @@ func newRegistry(pkgs []Package) *registry {
 			continue
 		}
 		r.pkgs[p.ID] = p
+		if len(p.Actions) > 0 {
+			r.actions[p.ID] = map[string]bool{}
+			for _, a := range p.Actions {
+				r.actions[p.ID][a] = true
+			}
+		}
 		for _, f := range p.Features {
 			k := featuregate.Key(f.Key)
 			ns, ok := namespaceOf(p.Publisher, f.Key)
@@ -118,7 +149,21 @@ func newRegistry(pkgs []Package) *registry {
 			r.decls[k] = decl{pkg: p.ID, gate: f.Gate, presentation: f.Presentation, authority: p.Grants.AuthorityID, bare: ns == ""}
 		}
 	}
-	return r
+}
+
+// module reports whether id is a compiled module.
+func (r *registry) module(id string) bool {
+	_, ok := r.modules[id]
+	return ok
+}
+
+// foreign reports whether owner is a compiled module that did not declare
+// kind: what is held under its name of that kind was pushed by a package
+// that held the id before the module took it (PLUGIN_ID_TAKEN), and is not
+// the module's.
+func (r *registry) foreign(owner, kind string) bool {
+	m, ok := r.modules[owner]
+	return ok && !slices.Contains(m.Tables, kind)
 }
 
 // namespaceOf is the feature namespace a key declared by publisher lies in:

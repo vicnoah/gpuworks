@@ -1,40 +1,46 @@
-import {
-  Alert,
-  Button,
-  Col,
-  Drawer,
-  Form,
-  Input,
-  Row,
-  Select,
-  Switch,
-} from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormInstance } from "antd/es/form";
-import {
-  api,
-  type ImageArchivePreview,
-  type ArchiveImageMetadata,
-  type NodeImageSelection,
-  type ImageCatalogEntry,
-  type ImageEngineOption,
-} from "../../api";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch, type UseFormReturn } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import { api, type ImageArchivePreview, type ArchiveImageMetadata, type NodeImageSelection, type ImageCatalogEntry, type ImageEngineOption } from "../../api";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Switch } from "../../components/ui/switch";
+import { Combobox, ComboboxChip, ComboboxChips, ComboboxChipsInput } from "../../components/ui/combobox";
+import { OutboundHostAccess, useOutboundHostAccess } from "../../components/OutboundHostAccess";
+import { SideDrawer } from "../../ui-kit/SideDrawer";
+import { FormField } from "../../ui-kit/form/FormField";
+import { formSubmit } from "../../ui-kit/form/submit";
+import { Notice } from "../../ui-kit/Notice";
+import { HelpTip } from "../../ui-kit/HelpTip";
+import { Spinner } from "../../ui-kit/Spinner";
 import { OptionSelect } from "../../ui-kit/OptionSelect";
 import ImageNodeArchiveFields, { type NodeArchive } from "./ImageNodeArchiveFields";
 import RuntimeImagePicker from "./RuntimeImagePicker";
 import ImageArchiveURLImport from "./ImageArchiveURLImport";
 import ImageCommunityBrowser from "./ImageCommunityBrowser";
-import { OutboundHostAccess, useOutboundHostAccess } from "../../components/OutboundHostAccess";
 import { isArchiveURL } from "./ImagePageHelpers";
-import { useTranslation } from "react-i18next";
+
+export type ImageImportFields = {
+  series_name: string; image_ref: string; engine: string; engine_version: string;
+  framework: string; framework_version: string; arch: string; rolling_tag: boolean; registry_sources: string[];
+};
+export const imageImportDefaults: ImageImportFields = {
+  series_name: "", image_ref: "", engine: "", engine_version: "", framework: "",
+  framework_version: "", arch: "multi", rolling_tag: false, registry_sources: [],
+};
+const archiveFields = ["image_ref", "engine", "engine_version", "framework", "framework_version", "arch"] as const;
+const frameworks = [
+  { value: "cuda", label: "CUDA" }, { value: "cann", label: "CANN" },
+  { value: "rocm", label: "ROCm" }, { value: "hggc", label: "HGGC" },
+  { value: "dtk", label: "DTK" }, { value: "metal", label: "Metal" }, { value: "xre", label: "XRE" },
+];
 
 type Props = {
   open: boolean;
   onClose: () => void;
-  form: FormInstance;
+  form: UseFormReturn<ImageImportFields>;
   importing: boolean;
-  importCustom: (source?: NodeArchive | NodeImageSelection) => Promise<void> | void;
+  importCustom: (value: ImageImportFields, source?: NodeArchive | NodeImageSelection) => Promise<void> | void;
   hasExplicitTag: (ref: string) => boolean;
   sourceTab: "community" | "custom";
   /** Catalog versions searched for a reference matching a pasted archive. */
@@ -66,6 +72,8 @@ export default function ImageImportDrawer({
   const [enginesError, setEnginesError] = useState<string | null>(null);
   const [savePhase, setSavePhase] = useState<"idle" | "validating" | "authorizing">("idle");
   const authorizing = savePhase === "authorizing";
+  const formElement = useRef<HTMLFormElement>(null);
+  const [sourceDraft, setSourceDraft] = useState("");
   const [previewing, setPreviewing] = useState(false);
   const [importMethod, setImportMethod] = useState("local");
   const loadNodeFile = open && sourceTab === "custom" && importMethod === "local";
@@ -77,43 +85,46 @@ export default function ImageImportDrawer({
     if (!previous.current) return;
     const { fields, url } = previous.current;
     previous.current = null;
-    for (const [key, value] of Object.entries(fields)) {
-      if (form.getFieldValue(key) === value) form.setFieldValue(key, key === "arch" ? "multi" : undefined);
+    for (const key of archiveFields) {
+      if (fields[key] !== undefined && form.getValues(key) === fields[key]) form.setValue(key, imageImportDefaults[key]);
     }
     if (url) {
-      const sources: string[] = form.getFieldValue("registry_sources") ?? [];
-      form.setFieldValue("registry_sources", sources.filter(source => source !== url));
+      const sources: string[] = form.getValues("registry_sources") ?? [];
+      form.setValue("registry_sources", sources.filter(source => source !== url));
     }
   }, [form]);
   function clearRuntimeSelection() {
     setSelectedImage(undefined);
     clearPreview();
-    form.setFieldsValue({ image_ref: undefined, engine: undefined, engine_version: undefined,
-      framework: undefined, framework_version: undefined, arch: "multi" });
+    for (const key of archiveFields) form.setValue(key, imageImportDefaults[key]);
   }
   const prefill = (ref: string, metadata?: ArchiveImageMetadata, url?: string) => {
     clearPreview();
     const fields = { ...metadata, image_ref: ref };
-    form.setFieldsValue(fields);
-    const sources: string[] = form.getFieldValue("registry_sources") ?? [];
+    for (const key of archiveFields) {
+      const value = fields[key];
+      if (value !== undefined) form.setValue(key, value);
+    }
+    const sources: string[] = form.getValues("registry_sources") ?? [];
     const addedURL = url && !sources.includes(url) ? url : undefined;
-    if (addedURL) form.setFieldValue("registry_sources", [...sources, addedURL]);
+    if (addedURL) form.setValue("registry_sources", [...sources, addedURL]);
     previous.current = { fields, url: addedURL };
   };
   useEffect(() => {
     if (!open) {
       clearPreview();
+      form.clearErrors("root.server");
       setImportMethod("local");
+      setSourceDraft("");
       setSelectedImage(undefined);
       archive.reset();
     }
-  }, [open, archive, clearPreview]);
-  const fields = Form.useWatch(values => ({
-    sources: (values.registry_sources ?? []) as string[],
-    hasMetadata: Boolean(values.engine && values.framework && values.framework_version?.trim()),
-  }), { form, preserve: true });
-  const runtimeReady = selectedImage && fields?.hasMetadata;
-  const access = useOutboundHostAccess((fields?.sources ?? []).filter(isArchiveURL), open && !fromRuntime);
+  }, [open, archive, clearPreview, form]);
+  const [sources, engine, framework, frameworkVersion] = useWatch({
+    control: form.control, name: ["registry_sources", "engine", "framework", "framework_version"],
+  });
+  const runtimeReady = selectedImage && engine && framework && frameworkVersion.trim();
+  const access = useOutboundHostAccess(sources.filter(isArchiveURL), open && !fromRuntime);
   const saving = useRef(false);
   const save = async () => {
     if (saving.current || importing || previewing || (fromRuntime && !runtimeReady)) return;
@@ -121,13 +132,17 @@ export default function ImageImportDrawer({
     setSavePhase("validating");
     try {
       if (loadNodeFile && !(await archive.trigger())) return;
-      await form.validateFields();
-      setSavePhase("authorizing");
-      const file = loadNodeFile ? archive.getValues() : undefined;
-      if (!fromRuntime) await access.authorize();
-      await importCustom(fromRuntime ? selectedImage : file);
+      await formSubmit(form, () => formElement.current, async values => {
+        setSavePhase("authorizing");
+        const file = loadNodeFile ? archive.getValues() : undefined;
+        if (!fromRuntime) await access.authorize();
+        await importCustom(values, fromRuntime ? selectedImage : file);
+      })();
     } catch { /* The form and permission control retain their own errors. */ }
     finally { saving.current = false; setSavePhase("idle"); }
+  };
+  const addSources = (parts: string[]) => {
+    form.setValue("registry_sources", [...new Set([...form.getValues("registry_sources"), ...parts.filter(Boolean)])]);
   };
   useEffect(() => {
     if (!open || engines) return;
@@ -145,20 +160,18 @@ export default function ImageImportDrawer({
   }, [open, engines]);
   const engineOptions = (engines ?? []).map((option) => ({ value: option.name, label: option.label }));
   return (
-    <Drawer title={t(`import.title.${sourceTab}`)} open={open} onClose={authorizing || importing ? undefined : onClose} width={640}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 20, width: "100%" }}>
+    <SideDrawer className="image-typography" title={t(`import.title.${sourceTab}`)} open={open} onClose={onClose} busy={savePhase !== "idle" || importing}>
+      <div className="grid min-w-0 gap-5">
         {sourceTab === "community" && (
           <ImageCommunityBrowser
             onPick={(pick) => {
-              form.setFieldsValue({
-                image_ref: pick.imageRef,
-                engine: pick.engine || undefined,
-                framework: pick.framework || undefined,
-                engine_version: pick.engineVersion,
-                framework_version: pick.frameworkVersion,
-                arch: pick.arch || "multi",
-                rolling_tag: pick.rollingTag,
-              });
+              form.setValue("image_ref", pick.imageRef);
+              form.setValue("engine", pick.engine ?? "");
+              form.setValue("framework", pick.framework ?? "");
+              form.setValue("engine_version", pick.engineVersion ?? "");
+              form.setValue("framework_version", pick.frameworkVersion ?? "");
+              form.setValue("arch", pick.arch || "multi");
+              form.setValue("rolling_tag", pick.rollingTag);
             }}
           />
         )}
@@ -172,6 +185,7 @@ export default function ImageImportDrawer({
               onChange={method => {
                 if (method === "runtime" || fromRuntime) clearRuntimeSelection();
                 else clearPreview();
+                setSourceDraft("");
                 setImportMethod(method);
               }}
               disabled={importing || savePhase !== "idle"}
@@ -210,126 +224,78 @@ export default function ImageImportDrawer({
             />
           )}
         </fieldset>
-        {!fromRuntime && <Alert
-          type="info"
-          showIcon
-          message={t("import.customNotice")}
-          description={t("import.customDescription")}
-        />}
-        <Form form={form} layout="vertical" initialValues={{ arch: "multi", rolling_tag: false }}>
-          <Form.Item label={t("import.seriesName")} name="series_name">
-            <Input placeholder={t("import.seriesNamePlaceholder")} />
-          </Form.Item>
-          <Form.Item
-            label={t("import.imageRef")}
-            name="image_ref"
-            hidden={fromRuntime}
-            rules={[
-              { required: true, message: t("import.imageRefRequired") },
-              {
-                validator: (_, value?: string) =>
-                  !value || hasExplicitTag(value.trim())
-                    ? Promise.resolve()
-                    : Promise.reject(new Error(t("import.tagRequired"))),
-              },
-            ]}
-          >
-            <Input placeholder="registry.example/team/image:v1" />
-          </Form.Item>
-          <Row gutter={12}>
-            <Col xs={24} sm={12}>
-              <Form.Item
-                label={t("import.engine")}
-                name="engine"
-                rules={[{ required: true, message: t("import.engineRequired") }]}
-              >
-                <Select
-                  allowClear
-                  loading={engines === null && !enginesError}
-                  options={engineOptions}
-                  status={enginesError ? "error" : undefined}
-                />
-              </Form.Item>
-              {enginesError && (
-                <Alert
-                  type="error"
-                  showIcon
-                  style={{ marginTop: -16, marginBottom: 16 }}
-                  message={t("import.enginesFailed")}
-                  description={enginesError}
-                />
-              )}
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item label={t("import.engineVersion")} name="engine_version">
-                <Input placeholder={t("import.exampleEngineVersion")} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item
-                label={t("import.framework")}
-                name="framework"
-                rules={[{ required: true, message: t("import.frameworkRequired") }]}
-              >
-                <Select
-                  allowClear
-                  options={[
-                    { value: "cuda", label: "CUDA" },
-                    { value: "cann", label: "CANN" },
-                    { value: "rocm", label: "ROCm" },
-                    { value: "hggc", label: "HGGC" },
-                    { value: "dtk", label: "DTK" },
-                    { value: "metal", label: "Metal" },
-                    { value: "xre", label: "XRE" },
-                  ]}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item
-                label={t("import.frameworkVersion")}
-                name="framework_version"
-                rules={[{ required: true, whitespace: true, message: t("import.frameworkVersionRequired") }]}
-              >
-                <Input placeholder={t("import.exampleFrameworkVersion")} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item label={t("import.hostArch")} name="arch">
-                <Select
-                  options={[
-                    { value: "multi", label: "multi" },
-                    { value: "amd64", label: "amd64" },
-                    { value: "arm64", label: "arm64" },
-                  ]}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item
-                label={t("import.rollingTag")}
-                name="rolling_tag"
-                valuePropName="checked"
-                extra={t("import.rollingTagHelp")}
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Form.Item
-            label={t("import.registrySources")}
-            hidden={fromRuntime}
-            name="registry_sources"
-            extra={t("import.registrySourcesHelp")}
-          >
-            <Select mode="tags" tokenSeparators={[",", " "]} placeholder="https://containerimages.example/runner.tar" />
-          </Form.Item>
-          {!fromRuntime && <OutboundHostAccess access={access} />}
-          <Button type="primary" disabled={previewing || (fromRuntime && !runtimeReady)} loading={importing || authorizing} onClick={() => void save()}>
-            {t("import.addImage")}
-          </Button>
-        </Form>
+        {!fromRuntime && <Notice title={t("import.customNotice")}>{t("import.customDescription")}</Notice>}
+        <form ref={formElement} noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
+          <fieldset className="grid min-w-0 gap-4" disabled={authorizing || importing}>
+            <FormField control={form.control} name="series_name" label={t("import.seriesName")}>
+              {field => <Input {...field} placeholder={t("import.seriesNamePlaceholder")} />}
+            </FormField>
+            <div hidden={fromRuntime}>
+              <FormField control={form.control} name="image_ref" label={t("import.imageRef")} required
+                rules={{ required: t("import.imageRefRequired"), validate: value => hasExplicitTag(value.trim()) || t("import.tagRequired") }}>
+                {field => <Input {...field} placeholder="registry.example/team/image:v1" />}
+              </FormField>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid content-start gap-2">
+                <FormField control={form.control} name="engine" label={t("import.engine")} required rules={{ required: t("import.engineRequired") }}>
+                  {field => <OptionSelect {...field} aria-label={t("import.engine")} placeholder={t("import.enginePlaceholder")} clearable
+                    aria-busy={engines === null && !enginesError} options={engineOptions} />}
+                </FormField>
+                {engines === null && !enginesError && <Spinner label={t("common:picker.loading")} />}
+                {enginesError && <Notice title={t("import.enginesFailed")} tone="danger">{enginesError}</Notice>}
+              </div>
+              <FormField control={form.control} name="engine_version" label={t("import.engineVersion")}>
+                {field => <Input {...field} placeholder={t("import.exampleEngineVersion")} />}
+              </FormField>
+              <FormField control={form.control} name="framework" label={t("import.framework")} required rules={{ required: t("import.frameworkRequired") }}>
+                {field => <OptionSelect {...field} aria-label={t("import.framework")} placeholder={t("import.frameworkPlaceholder")} clearable options={frameworks} />}
+              </FormField>
+              <FormField control={form.control} name="framework_version" label={t("import.frameworkVersion")} required
+                rules={{ validate: value => Boolean(value.trim()) || t("import.frameworkVersionRequired") }}>
+                {field => <Input {...field} placeholder={t("import.exampleFrameworkVersion")} />}
+              </FormField>
+              <FormField control={form.control} name="arch" label={t("import.hostArch")}>
+                {field => <OptionSelect {...field} aria-label={t("import.hostArch")} options={["multi", "amd64", "arm64"].map(value => ({ value, label: value }))} />}
+              </FormField>
+              <FormField control={form.control} name="rolling_tag" label={t("import.rollingTag")} description={<HelpTip content={t("import.rollingTagHelp")} />}>
+                {field => <Switch id={field.id} name={field.name} inputRef={field.ref} checked={field.value} label={t("import.rollingTag")} labelVisibility="sr-only" onCheckedChange={field.onChange} />}
+              </FormField>
+            </div>
+            {!fromRuntime && <>
+              <FormField control={form.control} name="registry_sources" label={t("import.registrySources")} description={<HelpTip content={t("import.registrySourcesHelp")} />}>
+                {field => <Combobox multiple value={field.value} onValueChange={field.onChange} open={false}
+                  inputValue={sourceDraft} onInputValueChange={text => {
+                    const parts = text.split(/[,\s]+/);
+                    setSourceDraft(parts.pop() ?? "");
+                    if (parts.length) addSources(parts);
+                  }}>
+                  <ComboboxChips className="min-w-0">
+                    {field.value.map(source => <ComboboxChip key={source} removeAriaLabel={`${t("common:actions.remove")} ${source}`}>{source}</ComboboxChip>)}
+                    <ComboboxChipsInput id={field.id} ref={field.ref} aria-label={t("import.registrySources")} aria-describedby={field["aria-describedby"]}
+                      placeholder="https://containerimages.example/runner.tar" onKeyDown={event => {
+                        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          if (sourceDraft) addSources([sourceDraft]);
+                          setSourceDraft("");
+                        }
+                      }} onBlur={() => {
+                        if (sourceDraft) addSources([sourceDraft]);
+                        setSourceDraft("");
+                        field.onBlur();
+                      }} />
+                  </ComboboxChips>
+                </Combobox>}
+              </FormField>
+              <OutboundHostAccess access={access} />
+            </>}
+            {form.formState.errors.root?.server?.message && <Notice role="alert" tone="danger" title={form.formState.errors.root.server.message} />}
+            <Button type="submit" className="justify-self-start" variant="primary" disabled={previewing || (fromRuntime && !runtimeReady)} aria-busy={importing || authorizing} loading={importing || authorizing}>
+              {t("import.addImage")}
+            </Button>
+          </fieldset>
+        </form>
       </div>
-    </Drawer>
+    </SideDrawer>
   );
 }

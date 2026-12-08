@@ -153,6 +153,11 @@ func PlanReplicaUnits(dep *store.Deployment, reqs nodelabel.Requirements, facts 
 				return store.ReplicaUnitsPatch{}, replicaError(messages.ErrorReplicaUnitRequirements, err.Error(), index, map[string]any{"node": node.DisplayName(), "detail": err.Error()})
 			}
 		}
+		if !unchanged {
+			if err := replicaVendorError(ranks, nodes, index); err != nil {
+				return store.ReplicaUnitsPatch{}, err
+			}
+		}
 		if other, taken := leaders[unit.NodeUUID]; taken {
 			return store.ReplicaUnitsPatch{}, replicaError(messages.ErrorReplicaLeaderShared, "two replicas are led from one node", index, map[string]any{"node": unit.NodeUUID, "other": other, "other_replica": other + 1})
 		}
@@ -215,4 +220,21 @@ func replicaNodesKey(ranks []PDRank) string {
 		uuids = append(uuids, rank.NodeUUID)
 	}
 	return strings.Join(uuids, "|")
+}
+
+// replicaVendorError refuses a replica the list adds or changes whose ranks
+// span GPU vendors: they cannot form one collective group (ADR 0057,
+// 2026-12-02 revision).
+func replicaVendorError(ranks []PDRank, nodes map[string]*store.Node, index int) error {
+	rankNodes := make([]*store.Node, len(ranks))
+	for i, rank := range ranks {
+		rankNodes[i] = nodes[rank.NodeUUID]
+	}
+	mismatch := ReplicaVendorMismatch(rankNodes)
+	if mismatch == nil {
+		return nil
+	}
+	return replicaError(messages.ErrorReplicaUnitVendorMismatch,
+		fmt.Sprintf("node %s (rank %d) has %s GPUs, the replica's other ranks have %s: one replica cannot span GPU vendors", mismatch.Node.DisplayName(), mismatch.Rank, mismatch.Got, mismatch.Want),
+		index, map[string]any{"rank": mismatch.Rank, "node": mismatch.Node.DisplayName(), "vendor": mismatch.Got, "expected_vendor": mismatch.Want})
 }

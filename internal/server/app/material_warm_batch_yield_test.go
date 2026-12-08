@@ -70,19 +70,35 @@ func warmYieldLaterProof(t *testing.T, ctx context.Context) (*materialEligibilit
 	return e, entered, release
 }
 
-func TestMaterialWarmBatchYieldRenewalStartingAfterFirstCheck(t *testing.T) {
+// A renewal that begins while a group's batch read is in flight, after the
+// group's first yield, still precedes the group's grant: the group yields once
+// more before it (ADR 0115).
+func TestMaterialWarmBatchYieldRenewalStartingDuringBatchRead(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 33)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	e, proofEntered, release := warmYieldLaterProof(t, ctx)
 	proofDone := make(chan error, 1)
-	secondYield, secondCheck, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	proofDrained := make(chan struct{})
+	var renewalStarted atomic.Bool
+	f.mu.Lock()
+	f.beforeServe = func(http.ResponseWriter, *http.Request) bool {
+		if renewalStarted.CompareAndSwap(false, true) {
+			go func() { defer close(proofDrained); _, err := e.Reprove(ctx); proofDone <- err }()
+			select {
+			case <-proofEntered:
+			case <-ctx.Done():
+			}
+		}
+		return false
+	}
+	f.mu.Unlock()
+	grantYield, firstCheck, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var capture atomic.Bool
 	e.now = func() time.Time {
 		if capture.CompareAndSwap(true, false) {
-			close(secondYield)
+			close(grantYield)
 		}
 		return time.Now()
 	}
@@ -92,7 +108,7 @@ func TestMaterialWarmBatchYieldRenewalStartingAfterFirstCheck(t *testing.T) {
 		cancel()
 		e.Stop()
 		<-drained
-		if checks.Load() > 0 {
+		if renewalStarted.Load() {
 			<-proofDrained
 		}
 	})
@@ -100,23 +116,15 @@ func TestMaterialWarmBatchYieldRenewalStartingAfterFirstCheck(t *testing.T) {
 		defer close(drained)
 		for _, batch := range [][]materialBatchItem{items[:32], items[32:]} {
 			err := flushMaterialReceiptHintsWithYield(ctx, f.client, f.server.URL, f.memberID, batch, func(materialBatchItem) error {
-				switch checks.Add(1) {
-				case 1:
-					go func() { defer close(proofDrained); _, err := e.Reprove(ctx); proofDone <- err }()
-					select {
-					case <-proofEntered:
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				case 2:
-					close(secondCheck)
+				if checks.Add(1) == 1 {
+					close(firstCheck)
 				}
 				return nil
 			}, func(materialBatchItem) error {
 				return errors.New("verified warm batch entered repair")
 			}, func(ctx context.Context) error {
-				// Pre-hint, first-file, then the second-file boundary.
-				if yields.Add(1) == 3 {
+				// The pre-read yield, then the pre-grant yield.
+				if yields.Add(1) == 2 {
 					capture.Store(true)
 				}
 				return e.waitForActiveProof(ctx, 5*time.Second)
@@ -129,24 +137,24 @@ func TestMaterialWarmBatchYieldRenewalStartingAfterFirstCheck(t *testing.T) {
 		done <- nil
 	}()
 	select {
-	case <-secondCheck:
-		t.Fatal("second fresh check bypassed renewal started after first check")
-	case <-secondYield:
+	case <-firstCheck:
+		t.Fatal("the group accepted its files past the renewal that began during its batch read")
+	case <-grantYield:
 	case err := <-done:
-		t.Fatalf("warm sender finished before second scheduling boundary: %v", err)
+		t.Fatalf("warm sender finished before the pre-grant scheduling boundary: %v", err)
 	case <-time.After(time.Second):
-		t.Fatal("second scheduling boundary was not reached")
+		t.Fatal("the pre-grant scheduling boundary was not reached")
 	}
 	select {
-	case <-secondCheck:
-		t.Fatal("second fresh check did not wait for captured renewal")
+	case <-firstCheck:
+		t.Fatal("the group grant did not wait for the captured renewal")
 	case <-time.After(25 * time.Millisecond):
 	}
 	close(release)
 	if err := <-proofDone; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil || checks.Load() != 33 || yields.Load() != 35 {
+	if err := <-done; err != nil || checks.Load() != 33 || yields.Load() != 4 {
 		t.Fatalf("warm checks=%d yields=%d err=%v", checks.Load(), yields.Load(), err)
 	}
 	expected := map[string]int{}
@@ -211,7 +219,8 @@ func TestMaterialWarmBatchYieldChecksBeforeEveryFreshGrant(t *testing.T) {
 	if err := <-proofDone; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil || checks.Load() != 33 || yields.Load() != 35 {
+	// Two yields per group: before its batch read and before its grant.
+	if err := <-done; err != nil || checks.Load() != 33 || yields.Load() != 4 {
 		t.Fatalf("warm checks=%d yields=%d err=%v", checks.Load(), yields.Load(), err)
 	}
 	requests := f.takeRequests()
@@ -223,200 +232,6 @@ func TestMaterialWarmBatchYieldChecksBeforeEveryFreshGrant(t *testing.T) {
 		expected[item.Digest] = 1
 	}
 	assertCandidateRemoteSetReads(t, requests, expected)
-}
-
-func TestMaterialWarmBatchYieldStopsAtCapturedProof(t *testing.T) {
-	for _, mode := range []string{"caller-cancel", "invalidate", "stop", "proof-failure"} {
-		t.Run(mode, func(t *testing.T) {
-			var e *materialEligibility
-			var release chan struct{}
-			var proofDone <-chan error
-			if mode == "proof-failure" {
-				e, release, proofDone = warmYieldProofResult(t, false, errors.New("real controlled proof failure"))
-			} else {
-				e, release, proofDone = warmYieldActiveProof(t)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			done := make(chan error, 1)
-			go func() { done <- e.waitForActiveProof(ctx, 5*time.Second) }()
-			select {
-			case err := <-done:
-				t.Fatalf("active proof skipped: %v", err)
-			case <-time.After(15 * time.Millisecond):
-			}
-			switch mode {
-			case "caller-cancel":
-				cancel()
-			case "invalidate":
-				e.Invalidate(closeMaterialPass)
-			case "stop":
-				e.Stop()
-			case "proof-failure":
-				close(release)
-				if err := <-proofDone; err == nil {
-					t.Fatal("failed proof unexpectedly succeeded")
-				}
-
-			}
-			select {
-			case err := <-done:
-				if mode == "caller-cancel" {
-					if !errors.Is(err, context.Canceled) {
-						t.Fatalf("caller cancellation lost: %v", err)
-					}
-				} else if err != nil {
-					t.Fatalf("proof cancellation became sender error: %v", err)
-				}
-			case <-time.After(time.Second):
-				t.Fatal("captured proof completion did not release sender")
-			}
-			if mode != "proof-failure" {
-				e.Stop()
-				<-proofDone
-			}
-		})
-	}
-}
-
-func TestMaterialWarmBatchYieldBypassesUnprovenOrInactiveProof(t *testing.T) {
-	for _, mode := range []string{"nil", "cold", "expired", "stopped", "no-proof", "proof-canceled", "run-canceled", "exact-headroom"} {
-		t.Run(mode, func(t *testing.T) {
-			now := time.Now()
-			proof, cancelProof := context.WithCancel(t.Context())
-			defer cancelProof()
-			e := newMaterialEligibility(func() time.Time { return now }, nil, materialReproofInterval)
-			<-e.proofSlot
-			slot := e.proofSlot
-			defer func() { slot <- struct{}{} }()
-			e.deadline = now.Add(10 * time.Second)
-			e.proofCtx = proof
-			switch mode {
-			case "nil":
-				e = nil
-			case "cold":
-				e.deadline = time.Time{}
-			case "expired":
-				e.deadline = now
-			case "stopped":
-				e.stopped = true
-			case "no-proof":
-				e.proofCtx = nil
-			case "proof-canceled":
-				cancelProof()
-			case "run-canceled":
-				c, stop := context.WithCancel(t.Context())
-				stop()
-				e.runCtx = c
-			case "exact-headroom":
-				e.deadline = now.Add(5 * time.Second)
-			}
-			done := make(chan error, 1)
-			go func() { done <- e.waitForActiveProof(t.Context(), 5*time.Second) }()
-			if mode == "exact-headroom" {
-				select {
-				case err := <-done:
-					t.Fatalf("exact threshold skipped proof: %v", err)
-				case <-time.After(15 * time.Millisecond):
-				}
-				cancelProof()
-			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
-				}
-			case <-time.After(time.Second):
-				t.Fatal("bypass blocked")
-			}
-		})
-	}
-}
-
-// A snapshot barrier ensures the caller actually enters waitForActiveProof.
-// These cases test scheduling only; native cases use real membership grants.
-func warmYieldSnapshot(t *testing.T) (*materialEligibility, context.CancelFunc, <-chan struct{}, chan struct{}) {
-	t.Helper()
-	entered, resume := make(chan struct{}), make(chan struct{})
-	var observed atomic.Bool
-	now := time.Now()
-	e := newMaterialEligibility(func() time.Time {
-		if observed.CompareAndSwap(false, true) {
-			close(entered)
-			<-resume
-		}
-		return now
-	}, nil, materialReproofInterval)
-	proof, cancel := context.WithCancel(t.Context())
-	e.deadline = now.Add(10 * time.Second)
-	e.proofCtx = proof
-	<-e.proofSlot
-	return e, cancel, entered, resume
-}
-
-func TestMaterialWarmBatchYieldDoesNotChaseReplacement(t *testing.T) {
-	e, finishOld, entered, resume := warmYieldSnapshot(t)
-	defer finishOld()
-	done := make(chan error, 1)
-	go func() { done <- e.waitForActiveProof(t.Context(), 5*time.Second) }()
-	<-entered
-	close(resume)
-	replacement, stop := context.WithCancel(t.Context())
-	defer stop()
-	e.mu.Lock()
-	e.proofCtx = replacement
-	e.mu.Unlock()
-	finishOld()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("sender chased the replacement proof")
-	}
-	// Replacement still owns the token and is live throughout the assertion.
-	if replacement.Err() != nil || len(e.proofSlot) != 0 {
-		t.Fatal("replacement was not held")
-	}
-	e.proofSlot <- struct{}{}
-}
-
-func TestMaterialWarmBatchYieldReturnsSlotBeforeFreshCheck(t *testing.T) {
-	e, finishOld, entered, resume := warmYieldSnapshot(t)
-	defer finishOld()
-	done := make(chan error, 1)
-	go func() { done <- e.waitForActiveProof(t.Context(), 5*time.Second) }()
-	<-entered
-	close(resume)
-	// Synchronize past the snapshot. The old proof stays live, so only receipt
-	// of this newly supplied token can end the wait.
-	e.mu.Lock()
-	old := e.proofCtx
-	e.mu.Unlock()
-	e.proofSlot <- struct{}{}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("available slot did not release sender")
-	}
-	if old.Err() != nil {
-		t.Fatal("old proof cancellation hid token path")
-	}
-	select {
-	case <-e.proofSlot:
-		e.proofSlot <- struct{}{}
-	case <-time.After(time.Second):
-		t.Fatal("warm waiter retained proof slot")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := e.waitForActiveProof(ctx, 5*time.Second); !errors.Is(err, context.Canceled) {
-		t.Fatalf("already canceled sender lost error: %v", err)
-	}
 }
 
 func TestMaterialWarmBatchYieldFailedHintsYieldBeforeEachFallback(t *testing.T) {
@@ -504,52 +319,6 @@ func TestMaterialWarmBatchYieldCallerErrorPreventsFreshChecks(t *testing.T) {
 	}
 }
 
-func TestMaterialWarmBatchYieldBoundsSlowProofAndShortHeadroom(t *testing.T) {
-	for _, mode := range []string{"existing-cadence", "short-valid-deadline", "operation-cap"} {
-		t.Run(mode, func(t *testing.T) {
-			now := time.Now()
-			proof, finish := context.WithCancel(t.Context())
-			defer finish()
-			e := newMaterialEligibility(time.Now, nil, materialReproofInterval)
-			e.deadline = now.Add(10 * time.Second)
-			e.proofCtx = proof
-			<-e.proofSlot
-			defer func() { e.proofSlot <- struct{}{} }()
-			cap := 5 * time.Second
-			expected := materialReproofInterval
-			switch mode {
-			case "short-valid-deadline":
-				e.deadline = now.Add(150 * time.Millisecond)
-				expected = 150 * time.Millisecond
-			case "operation-cap":
-				cap = 150 * time.Millisecond
-				expected = cap
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), expected+750*time.Millisecond)
-			defer cancel()
-			deadline, epoch := e.deadline, e.epoch
-			started := time.Now()
-			err := e.waitForActiveProof(ctx, cap)
-			elapsed := time.Since(started)
-			if err != nil {
-				t.Fatalf("schedule wait did not finish within existing bound: elapsed=%v err=%v", elapsed, err)
-			}
-			if elapsed < expected-50*time.Millisecond {
-				t.Fatalf("valid active proof bypassed bounded warm wait: elapsed=%v expected=%v", elapsed, expected)
-			}
-			if proof.Err() != nil || len(e.proofSlot) != 0 {
-				t.Fatal("elapsed scheduling bound canceled proof or changed slot ownership")
-			}
-			if ctx.Err() != nil {
-				t.Fatal("scheduling bound consumed caller deadline")
-			}
-			if e.deadline != deadline || e.epoch != epoch {
-				t.Fatal("scheduling wait changed proof authority")
-			}
-		})
-	}
-}
-
 func TestMaterialWarmBatchYieldAtFullByteLimit(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := []materialBatchItem{f.put(bytes.Repeat([]byte("a"), 4<<20)), f.put(bytes.Repeat([]byte("b"), 4<<20))}
@@ -560,7 +329,7 @@ func TestMaterialWarmBatchYieldAtFullByteLimit(t *testing.T) {
 	if err := flushMaterialReceiptHintsWithYield(t.Context(), f.client, f.server.URL, f.memberID, items, check, repair, yield); err != nil {
 		t.Fatal(err)
 	}
-	if checks != 2 || repairs != 0 || yields != 3 {
+	if checks != 2 || repairs != 0 || yields != 2 {
 		t.Fatalf("full byte-limit batch checks=%d repairs=%d yields=%d", checks, repairs, yields)
 	}
 	requests := f.takeRequests()

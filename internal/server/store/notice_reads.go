@@ -13,6 +13,8 @@ import (
 // about notices kept: the notices themselves are fetched again from the
 // distribution channel, and a mark whose notice is gone is removed by
 // DeleteNoticeReadsExcept.
+//
+// Ownership: tenant, from User.
 type NoticeRead struct {
 	UserID   uint      `gorm:"primaryKey;autoIncrement:false"`
 	NoticeID string    `gorm:"primaryKey;size:64"`
@@ -67,8 +69,8 @@ func (s *Store) UsageReportLastDay() (string, error) {
 	if err != nil || raw == "" {
 		return "", err
 	}
-	var day string
-	if err := json.Unmarshal([]byte(raw), &day); err != nil {
+	day, err := decodeUsageReportLastDay(raw)
+	if err != nil {
 		return "", nil //nolint:nilerr // An invalid optional last-report marker is treated as not yet reported.
 	}
 	return day, nil

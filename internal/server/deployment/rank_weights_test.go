@@ -11,11 +11,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func rankScopedTemplate(t *testing.T, name string) (*store.Store, *Service, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestRankScopedWeightOffersOnlyRankZeroAtTheStatedRevision(t *testing.T) {
 // revision the template states, while the automatic choice reuses what the
 // user already registered of that repository.
 func TestWholeRepositoryTemplateRevisionKeepsItsPreferenceRule(t *testing.T) {
-	st, err := store.Open("file:whole_repository_revision?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "whole_repository_revision"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

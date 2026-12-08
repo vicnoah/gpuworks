@@ -35,12 +35,17 @@ func SameEdition(a, b string) bool { return NormalizeEdition(a) == NormalizeEdit
 //
 // A separately built server passes its own profile, so its update checks,
 // upgrades, notices and catalog updates all come from its own channel and an
-// index published for another edition is refused rather than installed.
+// index published for another edition is refused rather than installed. A
+// profile other than the zero one with no Sources publishes no online
+// channel: its client asks nobody and tells nobody about the installation,
+// and the server is updated from files (uploads, gpuworks upgrade --archive)
+// or a mirror the operator names.
 type Profile struct {
 	// Edition is the edition every index must name; empty is community.
 	Edition string
-	// Sources are the base URLs the edition is published to; empty is
-	// DefaultSources.
+	// Sources are the base URLs the edition is published to. Empty means
+	// the edition publishes no online channel; only the zero profile reads
+	// as Community(), which lists DefaultSources.
 	Sources []string
 	// Keys are the index signing keys the edition trusts; nil is
 	// TrustedKeys().
@@ -60,16 +65,23 @@ func (p Profile) IsZero() bool { return p.Edition == "" && len(p.Sources) == 0 &
 // distribution client's own bounded transport). Its sources are the edition's
 // published ones, so update checks describe the installation to them as they
 // do to the built-in sources; replacing Sources afterwards with an operator's
-// mirror must clear Published.
+// mirror must clear Published and NoChannel.
+//
+// The profile alone decides where the client reads, never the edition name
+// (ADR 0070): the zero profile is Community(), with the built-in sources,
+// and any other profile without Sources gets a client with no channel
+// (NoChannel). It never falls back to the built-in sources, where another
+// edition is not published.
 func (p Profile) Client(httpClient *http.Client) *Client {
 	if p.IsZero() {
 		p = Community()
 	}
+	edition := NormalizeEdition(p.Edition)
 	if len(p.Sources) == 0 {
-		p.Sources = DefaultSources
+		return &Client{Edition: edition, NoChannel: true, Keys: p.Keys, HTTP: httpClient}
 	}
 	return &Client{
-		Edition:   NormalizeEdition(p.Edition),
+		Edition:   edition,
 		Sources:   append([]string(nil), p.Sources...),
 		Published: true,
 		Keys:      p.Keys,

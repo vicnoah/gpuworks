@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 // streamOptions asks an OpenAI-compatible endpoint to report usage in the
@@ -62,6 +63,55 @@ func chunkReasoning(names ...string) string {
 // the connection dropped mid-answer, and what arrived is not the answer.
 var errStreamCut = errors.New("llm stream ended before the answer finished")
 
+// StreamIdleTimeout is how long a streamed call waits on an upstream that
+// sends nothing - no header, no chunk, no keep-alive comment - before it gives
+// up on it. It is the only clock on a streamed answer: one that keeps arriving
+// runs as long as it takes (the reader can stop it at any time), and one that
+// goes silent this long has stalled, not slowed. It is generous because some
+// endpoints say nothing while a reasoning model thinks.
+const StreamIdleTimeout = 5 * time.Minute
+
+// ErrStreamStalled is a streamed call the upstream stopped answering: nothing
+// arrived for the idle timeout. Errors carrying it are a *StalledError.
+var ErrStreamStalled = errors.New("llm stream stalled")
+
+// StalledError says how long the upstream was silent.
+type StalledError struct{ Idle time.Duration }
+
+func (e *StalledError) Error() string {
+	return fmt.Sprintf("llm stream stalled: the AI service sent nothing for %s", e.Idle)
+}
+
+func (e *StalledError) Is(target error) bool { return target == ErrStreamStalled }
+
+// idleWatch cancels a call whose upstream stays silent past idle; every
+// arrival resets it. A cancellation from the caller stays the caller's: only
+// the watch's own firing turns into a *StalledError.
+type idleWatch struct {
+	idle  time.Duration
+	timer *time.Timer
+	ctx   context.Context
+}
+
+func watchIdle(ctx context.Context, idle time.Duration) (*idleWatch, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	w := &idleWatch{idle: idle, ctx: ctx}
+	w.timer = time.AfterFunc(idle, func() { cancel(&StalledError{Idle: idle}) })
+	return w, func() { w.timer.Stop(); cancel(context.Canceled) }
+}
+
+func (w *idleWatch) alive() { w.timer.Reset(w.idle) }
+
+// explain is err as the caller should see it: a stall when the watch fired,
+// err itself otherwise.
+func (w *idleWatch) explain(err error) error {
+	var stalled *StalledError
+	if errors.As(context.Cause(w.ctx), &stalled) {
+		return stalled
+	}
+	return err
+}
+
 // maxStreamLine bounds one SSE line; a tool-call argument chunk is small, so
 // anything near this is a broken endpoint, not a long answer.
 const maxStreamLine = 4 << 20
@@ -78,7 +128,9 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message, tools []Too
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, call, bytes.NewReader(body))
+	watch, stop := watchIdle(ctx, c.streamIdle())
+	defer stop()
+	req, err := http.NewRequestWithContext(watch.ctx, http.MethodPost, call, bytes.NewReader(body))
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
@@ -87,10 +139,11 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message, tools []Too
 	req.Header.Set("Authorization", "Bearer "+c.ep.APIKey)
 	resp, err := c.stream.Do(req)
 	if err != nil {
-		return Message{}, Usage{}, err
+		return Message{}, Usage{}, watch.explain(err)
 	}
 	defer c.stream.CloseIdleConnections()
 	defer resp.Body.Close()
+	watch.alive()
 	if resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		return Message{}, Usage{}, &UpstreamError{Status: resp.StatusCode, Body: string(raw)}
@@ -105,6 +158,7 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message, tools []Too
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), maxStreamLine)
 	for sc.Scan() {
+		watch.alive()
 		line := sc.Text()
 		if !strings.HasPrefix(line, "data:") {
 			continue // blank separators, `: keep-alive` comments, event names
@@ -153,10 +207,13 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message, tools []Too
 		}
 	}
 	if err := sc.Err(); err != nil {
+		if stalled := watch.explain(err); errors.Is(stalled, ErrStreamStalled) {
+			return Message{}, usage, stalled
+		}
 		return Message{}, usage, fmt.Errorf("llm stream: %w", err)
 	}
 	if !finished {
-		return Message{}, usage, errStreamCut
+		return Message{}, usage, watch.explain(errStreamCut)
 	}
 	msg := Message{Role: "assistant", Content: text.String()}
 	indexes := make([]int, 0, len(calls))

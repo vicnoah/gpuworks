@@ -105,7 +105,7 @@ func TestEvaluateNodeListIsTheSameWhicheverNodeTheDraftHas(t *testing.T) {
 			for node, answer := range tc.list {
 				name := tc.name + "-on-" + node
 				rec := httptest.NewRecorder()
-				h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(body, name, modelID, templateID, "manual", `,"node_uuid":"`+node+`","served_name":"`+name+`"`))))
+				h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(body, name, modelID, templateID, "manual", `,"node_uuid":"`+node+`","served_name":"`+name+`"`)))))
 				if offered := answer == "eligible"; offered != (rec.Code == http.StatusCreated) || (!offered && rec.Code != http.StatusBadRequest) {
 					t.Fatalf("the list says %s is %s, but a create naming it answers %d %s", node, answer, rec.Code, rec.Body.String())
 				}

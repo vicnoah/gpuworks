@@ -117,7 +117,8 @@ func TestCloudQueryErrorsPreserveCodesWithoutRetryingBusinessFailures(t *testing
 			var out any
 			err := c.Get(t.Context(), "/hosts", &out)
 			apiErr := clientError(t, err, test.kind)
-			if calls != 1 || apiErr.StatusCode != test.status || apiErr.Code != test.code || apiErr.OutcomeUnknown {
+			// Cloud answered: the request was sent.
+			if calls != 1 || apiErr.StatusCode != test.status || apiErr.Code != test.code || apiErr.OutcomeUnknown || apiErr.Unsent {
 				t.Fatalf("query error lost semantics: calls=%d error=%+v", calls, apiErr)
 			}
 			if strings.Contains(err.Error(), "test-access-secret") {
@@ -217,9 +218,18 @@ func TestCloudClientRejectsBadPathAndPayloadWithoutSending(t *testing.T) {
 		t.Fatal("invalid request reached transport")
 		return nil, nil
 	})
+	// Refused here, never sent: Unsent says Cloud did not refuse it.
+	unsent := func(err *APIError) {
+		t.Helper()
+		if !err.Unsent {
+			t.Fatalf("error = %+v, want it marked unsent", err)
+		}
+	}
 	for _, path := range []string{"https://elsewhere.example/hosts", "//elsewhere.example/hosts", "/hosts#fragment", "/hosts%zz"} {
 		var out any
-		clientError(t, c.Get(t.Context(), path, &out), ErrorRequest)
+		unsent(clientError(t, c.Get(t.Context(), path, &out), ErrorRequest))
 	}
-	clientError(t, c.PutAction(context.Background(), "/actions", make(chan int)), ErrorRequest)
+	unsent(clientError(t, c.PutAction(context.Background(), "/actions", make(chan int)), ErrorRequest))
+	unsent(clientError(t, c.PutActionWithJob(context.Background(), "/actions", struct{}{}, "not-a-job-id"), ErrorRequest))
+	unsent(clientError(t, c.WaitForJob(context.Background(), "not-a-job-id"), ErrorRequest))
 }

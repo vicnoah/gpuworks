@@ -130,7 +130,8 @@ type AIStreamDelta struct {
 
 // AIStreamError is the "error" event. code is a stable product error code
 // when the failure has one - AI_IMAGE_REJECTED for a service that refused the
-// images - and empty otherwise.
+// images, AI_UPSTREAM_STALLED for one that stopped sending mid-answer - and
+// empty otherwise.
 type AIStreamError struct {
 	Error string `json:"error"`
 	Code  string `json:"code,omitempty"`

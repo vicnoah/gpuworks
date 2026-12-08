@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Run supported manifest navigation assertions or existing-deployment renderer smoke.
 
+Run `make fake-engine-image` and (re)create the fixture deployment before this
+lane; the vector checks require the current image with SHA-derived embeddings.
+
 E2E standard: test/e2e/browser-e2e-testing-standard.md
 The historical GPU matrix includes unimplemented actions/expectations and fails
 closed with a MISSING report before browser startup. No cases are removed.
@@ -18,6 +21,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 import yaml
 from playwright.sync_api import Page, expect, sync_playwright
+from playground_vector import check_vector_modes
 from playground_manifest import ManifestLoader, NAVIGATION_PAGES, case_gaps, validate_manifest
 
 
@@ -44,18 +48,11 @@ def check_existing_deployment(page: Page, base: str, deployment_name: str, model
     expect(page.get_by_text("hello from fake-engine")).to_be_visible()
     observations.append({"chat": "ok"})
 
-    select_playground_mode(page, "Vector & Rerank")
-    expect(page.get_by_role("heading", name="Input")).to_be_visible()
-    page.locator(".playground-operation-grid button.ant-btn-primary").click()
-    expect(page.get_by_text("0.125", exact=False)).to_be_visible()
-    page.locator(".playground-operation-toolbar .ant-segmented-item").filter(has_text="Rerank").click()
-    page.locator(".playground-operation-grid button.ant-btn-primary").click()
-    expect(page.get_by_text("relevance_score", exact=False)).to_be_visible()
-    observations.append({"embeddings": "ok", "rerank": "ok"})
+    observations.append(check_vector_modes(page, model))
 
     select_playground_mode(page, "Audio")
     page.locator(".playground-audio-toolbar .ant-segmented-item").filter(has_text="Speech").click()
-    page.get_by_role("button", name="Request").click()
+    page.get_by_role("button", name="Request JSON", exact=True).click()
     expect(page.get_by_text("/v1/audio/speech")).to_be_visible()
     page.get_by_role("button", name="OpenAPI skeleton").click()
     editor = page.get_by_role("textbox", name="Raw request body")

@@ -4,6 +4,7 @@ package cluster
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -35,6 +36,10 @@ type DatabaseConfig struct {
 	TLSCertPEM   []byte
 	TLSKeyPEM    []byte
 	TLSCACertPEM []byte
+	// TLSCertPath is the file this member's certificate is renewed into
+	// (docs/adr/0119). Connections this process dials reread it when it
+	// changes; empty keeps the certificate the database started with.
+	TLSCertPath string
 	// TransportPolicyPath names the durable authorization the database
 	// process checks on every accepted handshake. It is required with TLS:
 	// the in-memory ListenTLS callbacks do not cross the process boundary.
@@ -46,7 +51,26 @@ type DatabaseConfig struct {
 	// process was told, so nothing outside the node follows it: commands
 	// tell the process and leave this empty.
 	StorageTier storagetier.Tier
+	// RunAs starts the database process as that account instead of this
+	// process's. Only a maintenance command run by root sets it, to the
+	// owner of an existing single-member directory (docs/adr/0107): files
+	// the process writes then stay readable by the service that owns them.
+	// nil, for serve and the cluster commands, keeps this process's account
+	// and environment.
+	RunAs *HelperAccount
+	// stalls is the storage stall window the database process files its
+	// health records into. nil, for every caller outside this package's
+	// tests, takes the one window of this server process, the one healthz
+	// and the listener question read, which a process restarted in place
+	// keeps (docs/adr/0125-storage-stalls-against-the-election-timeout.md).
+	// A test names one so that the records of the database processes it
+	// starts stay out of the process window other tests read.
+	stalls *storageStalls
 }
+
+// HelperAccount is the account a database process runs as. It is only ever
+// the owner of the directory it serves; supplementary groups are dropped.
+type HelperAccount struct{ UID, GID uint32 }
 
 type Member struct {
 	ID      uint64
@@ -58,9 +82,14 @@ type Member struct {
 // Scheduling may be opened on a follower, but cannot execute through a remote
 // leader. Close releases both pools before stopping the embedded database.
 type Database struct {
-	transportPolicy         *identity.RuntimeTransportPolicy
-	SQL                     *sql.DB
-	Scheduling              *sql.DB
+	transportPolicy *identity.RuntimeTransportPolicy
+	SQL             *sql.DB
+	Scheduling      *sql.DB
+	// Readiness is the pool readyz's business read runs on; nil where the
+	// database has none, and the read then uses SQL.
+	Readiness *sql.DB
+	// leadership is what the node says about its leader (NodeLeader).
+	leadership              *nodeLeadership
 	ID                      uint64
 	Address                 string
 	leader                  func(context.Context) (Member, error)
@@ -72,6 +101,7 @@ type Database struct {
 	remove                  func(context.Context, uint64) error
 	assign                  func(context.Context, uint64, string) error
 	ready                   func(context.Context) error
+	presented               func(context.Context) (*x509.Certificate, error)
 	closed                  atomic.Bool
 	stop                    func() error
 	closeOnce               sync.Once
@@ -81,10 +111,32 @@ type Database struct {
 	transportKeyFingerprint string
 }
 
+// PresentedCertificate is the member certificate this member's database
+// process presents to a connection now. A renewal is installed into a file
+// the process rereads only if it was built to (docs/adr/0119), so this is
+// how the server learns which certificate its peers are shown. The
+// certificate is returned even when it no longer verifies.
+func (d *Database) PresentedCertificate(ctx context.Context) (*x509.Certificate, error) {
+	if d == nil || d.presented == nil {
+		return nil, ErrUnavailable
+	}
+	return d.presented(ctx)
+}
+
 // TransportMemberKey is the public-key identity actually loaded by the authorized transport.
 func (d *Database) TransportMemberKey() string { return d.transportKeyFingerprint }
 
-func (d *Database) Leader(ctx context.Context) (Member, error)    { return d.leader(ctx) }
+func (d *Database) Leader(ctx context.Context) (Member, error) { return d.leader(ctx) }
+
+// NodeLeader is what this member's own database node says about its leader
+// now, from its role records and its answers to a local query; it does no
+// I/O. A database without a node of its own always knows one.
+func (d *Database) NodeLeader() NodeLeader {
+	if d == nil {
+		return NodeLeader{Known: true}
+	}
+	return d.leadership.state()
+}
 func (d *Database) Members(ctx context.Context) ([]Member, error) { return d.members(ctx) }
 func (d *Database) Transfer(ctx context.Context, id uint64) error { return d.transfer(ctx, id) }
 
@@ -115,7 +167,11 @@ func (d *Database) Close() error {
 		if d.closeQuorum != nil {
 			d.closeQuorum()
 		}
-		d.closeErr = errors.Join(d.Scheduling.Close(), d.SQL.Close(), d.stop())
+		var readiness error
+		if d.Readiness != nil {
+			readiness = d.Readiness.Close()
+		}
+		d.closeErr = errors.Join(d.Scheduling.Close(), d.SQL.Close(), readiness, d.stop())
 	})
 	return d.closeErr
 }
@@ -126,6 +182,11 @@ func (c DatabaseConfig) validate() error {
 	}
 	if _, err := storagetier.Parse(string(c.StorageTier)); err != nil {
 		return err
+	}
+	// Another account runs only a single member without transport: this
+	// process writes the transport files, which that account could not read.
+	if c.RunAs != nil && (c.ListenTLS != nil || c.DialTLS != nil || len(c.Seeds) != 0) {
+		return errors.New("a database process run as another account serves a single member without transport or seeds")
 	}
 	secured := c.ListenTLS != nil && c.DialTLS != nil
 	if (c.ListenTLS == nil) != (c.DialTLS == nil) {

@@ -463,8 +463,7 @@
     "extra_args": "",
     "gpu_memory_utilization": 0.88,
     "kv_cache_dtype": "auto",
-    "log_level": "info",
-    "served_model_name": ""
+    "log_level": "info"
   },
   "defaults": {
     "model_mount": "/model",
@@ -477,8 +476,7 @@
     "enable_metrics": true,
     "gpu_memory_utilization": 0.88,
     "kv_cache_dtype": "auto",
-    "log_level": "info",
-    "served_model_name": ""
+    "log_level": "info"
   },
   "yield_policy_eligible": {
     "ok": false,

@@ -5,39 +5,54 @@ import (
 	"reflect"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/dockerlimits"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 )
 
+// managedDockerArgSpellings is each spelling of a managed docker option and
+// the code and option name it is refused with.
+var managedDockerArgSpellings = []struct {
+	args   []string
+	code   string
+	option string
+}{
+	{[]string{"--name", "mine"}, ErrorDockerArgPlatformManaged, "--name"},
+	{[]string{"-d"}, ErrorDockerArgPlatformManaged, "--detach"},
+	{[]string{"-dit"}, ErrorDockerArgPlatformManaged, "--detach"},
+	{[]string{"--rm"}, ErrorDockerArgPlatformManaged, "--rm"},
+	{[]string{"--restart=always"}, ErrorDockerArgPlatformManaged, "--restart"},
+	{[]string{"--network", "bridge"}, ErrorDockerArgPlatformManaged, "--network"},
+	{[]string{"--net=host"}, ErrorDockerArgPlatformManaged, "--net"},
+	{[]string{"-p", "8000:8000"}, ErrorDockerArgPlatformManaged, "--publish"},
+	{[]string{"-p8000:8000"}, ErrorDockerArgPlatformManaged, "--publish"},
+	{[]string{"-P"}, ErrorDockerArgPlatformManaged, "--publish-all"},
+	{[]string{"--gpus", "all"}, ErrorDockerArgPlatformManaged, "--gpus"},
+	{[]string{"--runtime=nvidia"}, ErrorDockerArgPlatformManaged, "--runtime"},
+	// The deploy form's editor keeps one argument per row, so a row can
+	// carry its value after a space.
+	{[]string{"--shm-size 8g"}, ErrorDockerArgUseShmField, "--shm-size"},
+	{[]string{"--shm-size=8g"}, ErrorDockerArgUseShmField, "--shm-size"},
+	{[]string{"-e", "A=1"}, ErrorDockerArgUseEnvField, "--env"},
+	{[]string{"--env-file", "/etc/env"}, ErrorDockerArgUseEnvField, "--env-file"},
+	{[]string{"-v", "/data:/data"}, ErrorDockerArgUseMountField, "--volume"},
+	{[]string{"--mount", "type=bind,src=/a,dst=/b"}, ErrorDockerArgUseMountField, "--mount"},
+	{[]string{"--entrypoint=/bin/sh"}, ErrorDockerArgUseEntrypointField, "--entrypoint"},
+	// Container limits are typed fields (ADR 0121), in every spelling
+	// docker takes.
+	{[]string{"--cpus=2.5"}, ErrorDockerArgUseResourceField, "--cpus"},
+	{[]string{"--cpus 2"}, ErrorDockerArgUseResourceField, "--cpus"},
+	{[]string{"--cpu-quota", "200000"}, ErrorDockerArgUseResourceField, "--cpu-quota"},
+	{[]string{"--cpu-period=100000"}, ErrorDockerArgUseResourceField, "--cpu-period"},
+	{[]string{"--memory", "64g"}, ErrorDockerArgUseResourceField, "--memory"},
+	{[]string{"-m", "64g"}, ErrorDockerArgUseResourceField, "--memory"},
+	{[]string{"-m64g"}, ErrorDockerArgUseResourceField, "--memory"},
+	{[]string{"--memory-swap=-1"}, ErrorDockerArgUseResourceField, "--memory-swap"},
+	{[]string{"--memory-reservation", "32g"}, ErrorDockerArgUseResourceField, "--memory-reservation"},
+}
+
 func TestValidateDockerArgsRejectsEachManagedSpelling(t *testing.T) {
-	cases := []struct {
-		args   []string
-		code   string
-		option string
-	}{
-		{[]string{"--name", "mine"}, ErrorDockerArgPlatformManaged, "--name"},
-		{[]string{"-d"}, ErrorDockerArgPlatformManaged, "--detach"},
-		{[]string{"-dit"}, ErrorDockerArgPlatformManaged, "--detach"},
-		{[]string{"--rm"}, ErrorDockerArgPlatformManaged, "--rm"},
-		{[]string{"--restart=always"}, ErrorDockerArgPlatformManaged, "--restart"},
-		{[]string{"--network", "bridge"}, ErrorDockerArgPlatformManaged, "--network"},
-		{[]string{"--net=host"}, ErrorDockerArgPlatformManaged, "--net"},
-		{[]string{"-p", "8000:8000"}, ErrorDockerArgPlatformManaged, "--publish"},
-		{[]string{"-p8000:8000"}, ErrorDockerArgPlatformManaged, "--publish"},
-		{[]string{"-P"}, ErrorDockerArgPlatformManaged, "--publish-all"},
-		{[]string{"--gpus", "all"}, ErrorDockerArgPlatformManaged, "--gpus"},
-		{[]string{"--runtime=nvidia"}, ErrorDockerArgPlatformManaged, "--runtime"},
-		// The deploy form's editor keeps one argument per row, so a row can
-		// carry its value after a space.
-		{[]string{"--shm-size 8g"}, ErrorDockerArgUseShmField, "--shm-size"},
-		{[]string{"--shm-size=8g"}, ErrorDockerArgUseShmField, "--shm-size"},
-		{[]string{"-e", "A=1"}, ErrorDockerArgUseEnvField, "--env"},
-		{[]string{"--env-file", "/etc/env"}, ErrorDockerArgUseEnvField, "--env-file"},
-		{[]string{"-v", "/data:/data"}, ErrorDockerArgUseMountField, "--volume"},
-		{[]string{"--mount", "type=bind,src=/a,dst=/b"}, ErrorDockerArgUseMountField, "--mount"},
-		{[]string{"--entrypoint=/bin/sh"}, ErrorDockerArgUseEntrypointField, "--entrypoint"},
-	}
-	for _, tc := range cases {
+	for _, tc := range managedDockerArgSpellings {
 		err := ValidateDockerArgs(tc.args, 0)
 		var productErr *messages.ProductError
 		if !errors.As(err, &productErr) {
@@ -49,10 +64,40 @@ func TestValidateDockerArgsRejectsEachManagedSpelling(t *testing.T) {
 	}
 }
 
+// Every spelling of a container limit that ValidateDockerArgs refuses is taken
+// out by dockerlimits.Split, the conversion the migration and legacy launches
+// use, so the args it keeps validate: a migrated launch never fails with
+// DOCKER_ARG_USE_RESOURCE_FIELD. The two keep their own option parsers; this
+// pins them to the same spellings, inside a bundle of short options too.
+func TestDockerLimitsSplitTakesOutEveryRefusedLimitSpelling(t *testing.T) {
+	checked := 0
+	for _, tc := range managedDockerArgSpellings {
+		if tc.code != ErrorDockerArgUseResourceField {
+			continue
+		}
+		checked++
+		args := append([]string{"--ipc=host"}, tc.args...)
+		kept, _, _ := dockerlimits.Split(args)
+		if err := ValidateDockerArgs(kept, 0); err != nil {
+			t.Errorf("%v: kept %v is refused: %v", tc.args, kept, err)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no container limit spelling in the table")
+	}
+	kept, limits, _ := dockerlimits.Split([]string{"-itm", "8g"})
+	if !reflect.DeepEqual(kept, []string{"-it"}) || limits.MemoryBytes != 8<<30 {
+		t.Fatalf("bundle: kept %v limits %+v", kept, limits)
+	}
+	if err := ValidateDockerArgs(kept, 0); err != nil {
+		t.Fatalf("bundle: kept %v is refused: %v", kept, err)
+	}
+}
+
 func TestValidateDockerArgsKeepsOrdinaryOptions(t *testing.T) {
 	args := []string{
 		"--ipc=host", "--ulimit", "memlock=-1", "--cap-add", "IPC_LOCK",
-		"--device", "/dev/infiniband", "-it", "-m", "64g", "-u", "1000", "--security-opt", "seccomp=unconfined",
+		"--device", "/dev/infiniband", "-it", "--cpuset-cpus", "0-15", "-u", "1000", "--security-opt", "seccomp=unconfined",
 	}
 	if err := ValidateDockerArgs(args, 0); err != nil {
 		t.Fatalf("ordinary docker args rejected: %v", err)
@@ -155,9 +200,10 @@ func TestContainerOverridesDecodeAndValidateShm(t *testing.T) {
 	}
 }
 
-// Every refused arg is answered at once, in argument order, and an allowed
-// host-access option ahead of them does not hide them: the deploy form shows
-// them all beside the docker args field.
+// Every refused arg is answered at once, in argument order, and a
+// host-access option ahead of them (judged by the deployment layer, ADR 0129)
+// does not hide them: the deploy form shows them all beside the docker args
+// field.
 func TestDockerArgErrorsAnswersEveryRefusedArg(t *testing.T) {
 	args := []string{"--shm-size 256g", "--network=host ", "--name Qwen3.8_INT", "--privileged",
 		"--device=/dev/kfd", "--group-add video ", "--cap-add=SYS_PTRACE", "--security-opt seccomp=unconfined"}
@@ -178,38 +224,5 @@ func TestDockerArgErrorsAnswersEveryRefusedArg(t *testing.T) {
 	}
 	if err := ValidateDockerArgs(args, 0); err == nil || err.Error() != errs[0].Error() {
 		t.Fatalf("ValidateDockerArgs = %v, want the first of DockerArgErrors %v", err, errs[0])
-	}
-}
-
-func TestDockerArgHostAccessWarnings(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want []string // the arg param of each warning
-	}{
-		{[]string{"--privileged"}, []string{"--privileged"}},
-		{[]string{" --privileged "}, []string{"--privileged"}},
-		{[]string{"--privileged=true"}, []string{"--privileged=true"}},
-		{[]string{"--privileged=false"}, nil},
-		{[]string{"--pid=host"}, []string{"--pid=host"}},
-		{[]string{"--pid host"}, []string{"--pid host"}},
-		{[]string{"--pid", "host"}, []string{"--pid"}},
-		{[]string{"--pid=container:abc"}, []string{"--pid=container:abc"}},
-		{[]string{"--pid"}, nil},
-		{[]string{"--cap-add=SYS_PTRACE", "--ipc=host", "--group-add", "video"}, nil},
-		{[]string{"--privileged", "--pid=host"}, []string{"--privileged", "--pid=host"}},
-	} {
-		warnings := DockerArgHostAccessWarnings(tc.args)
-		if len(warnings) != len(tc.want) {
-			t.Fatalf("%q: warnings = %+v, want %q", tc.args, warnings, tc.want)
-		}
-		for i, w := range warnings {
-			want := messages.WarningDockerArgSharedPID
-			if w.Params["option"] == "--privileged" {
-				want = messages.WarningDockerArgPrivileged
-			}
-			if w.Code != want || w.Params["arg"] != tc.want[i] {
-				t.Fatalf("%q: warnings[%d] = %+v, want %s for %q", tc.args, i, w, want, tc.want[i])
-			}
-		}
 	}
 }

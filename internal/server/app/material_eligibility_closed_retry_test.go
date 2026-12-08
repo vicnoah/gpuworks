@@ -370,7 +370,9 @@ func TestMaterialEligibilityLiveEarlierProofRetainsFastDeadlineRenewal(t *testin
 			} else {
 				assertClosedRetryHTTP(t, gate, http.StatusOK)
 			}
-			if reads.Load() != 1 {
+			// A thin proof is refused before the business read: readyz answers
+			// from the current state at once.
+			if wantReads := map[bool]int32{false: 1, true: 0}[thin]; reads.Load() != wantReads {
 				t.Fatal("request SQL chain changed", reads.Load())
 			}
 			e.mu.Lock()

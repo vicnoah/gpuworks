@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // peersCapsHub is a distributed test hub whose agents advertise caps.
@@ -26,7 +27,7 @@ func (h *peersCapsHub) NodeCaps(uuid string) []string { return h.caps[uuid] }
 // own addresses - and the variable that names it. A rank whose agent does not
 // write peers files launches without either, while its peers still list it.
 func TestMultiNodeRanksLaunchWithTheGroupsPeersFile(t *testing.T) {
-	st, err := store.Open("file:peers_file_generation?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "peers_file_generation"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

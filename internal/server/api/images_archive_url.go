@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
@@ -117,7 +118,7 @@ func decodeImageNodeSyncRequest(w http.ResponseWriter, r *http.Request) (dto.Ima
 func (a *apiHandlers) fetchImageForNode(w http.ResponseWriter, r *http.Request, req dto.ImageNodeSyncRequest, action string) {
 	imageID := parseUint(chi.URLParam(r, "id"))
 	fetch := imagecatalog.FetchRequest{Source: req.Source, Relay: req.Relay, Force: req.Force, ArchivePath: req.ArchivePath}
-	if fetch.IsLocalFetch() && !a.requireManagementAdmin(w, r) {
+	if fetch.IsLocalFetch() && !a.requireAction(w, r, auth.ActionImagesManage) {
 		return
 	}
 	if fetch.IsLocalFetch() || req.ArchivePath != "" {

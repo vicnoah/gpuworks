@@ -122,7 +122,7 @@ func TestStatusWithoutSleepLevelDoesNotOverwriteObservedLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst, err := st.CreateInstance(&Instance{UUID: "sleep-level-preserve", NodeID: node.ID, State: proto.InstRunning, SleepLevel: 2})
+	inst, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "sleep-level-preserve", NodeID: node.ID, State: proto.InstRunning, SleepLevel: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRunningHealthReportClearsObservedSleepLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst, err := st.CreateInstance(&Instance{UUID: "sleep-level-clear", NodeID: node.ID, State: proto.InstRunning, SleepLevel: 1})
+	inst, err := st.CreateInstance(&Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "sleep-level-clear", NodeID: node.ID, State: proto.InstRunning, SleepLevel: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

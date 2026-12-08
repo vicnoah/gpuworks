@@ -92,17 +92,23 @@ test("add and remove PD role instance rows, including by keyboard, with a floor 
   void rowCount;
 });
 
-test("a field error the server attributes to placement.pd renders beside the PD section", async () => {
+test("PD section errors and specific PD field errors render beside their controls", async () => {
   const overlapParams = { node: "node-1", gpu: 0, role: "decode", other: "prefill" };
+  const modeParams = { spec: "pd-only", mode: "vllm-nixl" };
+  const fallbackParams = { mode: "vllm-nixl", value: "off", allowed: "decode, fail" };
   let attempt = 0;
   stub("evaluate", async () => {
     attempt += 1;
     return {
       ...baseAnswer,
-      ok: attempt > 1,
+      ok: attempt <= 1,
       errors:
         attempt > 1
-          ? [{ field: "placement.pd", code: "PD_GPU_OVERLAP", params: overlapParams }]
+          ? [
+              { field: "placement.pd", code: "PD_GPU_OVERLAP", params: overlapParams },
+              { field: "placement.pd.mode", code: "PD_SPEC_MODE_MISMATCH", params: modeParams },
+              { field: "placement.pd.fallback", code: "PD_FALLBACK_INVALID", params: fallbackParams },
+            ]
           : [],
     };
   });
@@ -119,4 +125,9 @@ test("a field error the server attributes to placement.pd renders beside the PD 
   await waitFor(() => {
     assert.ok(pdSection.queryAllByRole("alert").some((alert) => alert.textContent?.includes(message)));
   });
+  const mode = pdSection.getByRole("combobox", { name: deployLocale.pd.mode }).closest(".ant-form-item");
+  const fallback = pdSection.getByRole("combobox", { name: deployLocale.pd.fallback }).closest(".ant-form-item");
+  assert.ok(mode && fallback);
+  await within(mode as HTMLElement).findByText(errorText("PD_SPEC_MODE_MISMATCH", modeParams));
+  await within(fallback as HTMLElement).findByText(errorText("PD_FALLBACK_INVALID", fallbackParams));
 });

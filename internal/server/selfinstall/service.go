@@ -30,7 +30,8 @@ func (s Service) unitPath() string {
 
 // InstallUnit writes the service definition: the systemd unit (enabled), or
 // the launch daemon plist, which launchd loads at boot from where it lies. It
-// is called by install; upgrade and restart call it only to move an
+// is called by install; by every upgrade with install hooks, before the
+// service stops (reapplyInstallHooks); and by upgrade and restart to move an
 // installation made before server.yaml onto it.
 func (s Service) InstallUnit(ctx context.Context) error {
 	switch s.Mode {

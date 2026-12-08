@@ -152,3 +152,41 @@ func TestProvisionCLIDoesNotRewriteARunningProot(t *testing.T) {
 		}
 	}
 }
+
+// With the native pipeline disabled, a pull under runveil is the first use of
+// the udocker CLI. It provisions the CLI like every other CLI call, instead of
+// starting `python3 -m udocker` with no udocker module (GWKS-877).
+func TestRunveilCLIPullProvisionsTheCLIFirst(t *testing.T) {
+	if findPython3() == "" {
+		t.Skip("python3 is required to provision the udocker CLI")
+	}
+	t.Setenv(launcherEnv, "runveil")
+	t.Setenv(disableNativeEnv, "1")
+	base := t.TempDir()
+	makeUdockerTempRootTraversable(t, base)
+	bundle := filepath.Join(base, "bundle")
+	if err := os.MkdirAll(filepath.Join(bundle, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\ncase \"$1 $2\" in \"--allow-root --version\") echo udocker 1.3.17;; \"--allow-root pull\") echo pulled \"$3\";; *) echo ok;; esac\n"
+	if err := os.WriteFile(filepath.Join(bundle, "bin", "udocker"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := New(base)
+	d.provisioned = true // runveil is set up; the CLI is not
+	d.bundleDir = bundle
+	d.embeddedBundle = false
+	if d.cliConfigured() {
+		t.Fatal("the CLI was configured before its first use")
+	}
+	var lines []string
+	if err := d.PullImage(context.Background(), "example/image:tag", func(line string) { lines = append(lines, line) }); err != nil {
+		t.Fatalf("PullImage: %v (output %q)", err, lines)
+	}
+	if !d.cliConfigured() {
+		t.Fatal("the CLI was not provisioned by the pull")
+	}
+	if joined := strings.Join(lines, "\n"); !strings.Contains(joined, "pulled example/image:tag") {
+		t.Fatalf("pull output = %q, want the bundle's udocker to have run", joined)
+	}
+}

@@ -63,15 +63,15 @@ func newClientWithPolicy(creds provider.Credentials, policy clientPolicy) (*APIC
 
 func (c *APIClient) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return nil, &APIError{Kind: ErrorRequest}
+		return nil, &APIError{Kind: ErrorRequest, Unsent: true}
 	}
 	uri, err := url.Parse("/v1" + path)
 	if err != nil || uri.Fragment != "" {
-		return nil, &APIError{Kind: ErrorRequest}
+		return nil, &APIError{Kind: ErrorRequest, Unsent: true}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+uri.String(), body)
 	if err != nil {
-		return nil, &APIError{Kind: ErrorRequest}
+		return nil, &APIError{Kind: ErrorRequest, Unsent: true}
 	}
 	// Match the ZStack SDK's local timezone for legacy rest.checkTimeZone=false.
 	c.signRequest(req, uri.Path, time.Now().Format(accessKeyDateLayout))

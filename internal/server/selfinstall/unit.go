@@ -22,6 +22,22 @@ type UnitConfig struct {
 	StderrLog           string // launchd's StandardErrorPath; systemd has the journal
 }
 
+// KillModeDropIn is a drop-in that gives the server's unit KillMode=mixed,
+// the line RenderUnit writes, for a unit rendered before it did. The cluster
+// upgrade writes it into every member's unit before stopping the member, since
+// that upgrade does not rewrite the unit itself.
+const KillModeDropIn = "[Service]\n" + killModeLine
+
+// KillModeDropInName is the name (without ".conf") of the drop-in carrying
+// KillModeDropIn beside a cluster member's unit. It belongs to the member
+// set of product drop-ins the cluster commands declare, never to the
+// single server's (docs/adr/0113-uninstall-removes-product-drop-ins.md).
+const KillModeDropInName = "kill-mode"
+
+// killModeLine is the unit's KillMode, the same in RenderUnit and in
+// KillModeDropIn.
+const killModeLine = "KillMode=mixed\n"
+
 // RenderUnit produces the systemd unit for an installed control plane.
 //
 // Notes on the settings that are deliberate rather than copied from the agent
@@ -30,17 +46,34 @@ type UnitConfig struct {
 //   - No setting and no password appears here: the server reads server.yaml,
 //     and the unit file is world-readable, so the bootstrap password travels
 //     through <data>/initial-credentials instead.
-//   - KillMode is left at the default (control-group), unlike the agent, which
-//     must not kill the inference containers it started. The server owns no
-//     containers, and its children must go away with it.
+//   - KillMode=mixed: systemctl stop sends SIGTERM to the server alone, which
+//     stops its children in its own order (requests drained, plugins stopped,
+//     a member withdrawn, its database helper last); once the server has
+//     exited, or TimeoutStopSec runs out, systemd sends SIGKILL to whatever is
+//     left in the unit's cgroup, the delegated subtree included. So no child
+//     outlives the server, as under the default control-group, but none is
+//     signalled before the server has stopped it: under control-group the
+//     helper received SIGTERM together with the server and quit first, and the
+//     server then exited 1 without its graceful close. A long-lived child the
+//     server starts is either stopped on the server's close path or survives
+//     SIGKILL. The agent's unit differs again (KillMode=process): it must not
+//     kill the inference containers it started.
 //   - TimeoutStopSec gives graceful shutdown room to finish in-flight model and
 //     image syncs before systemd escalates to SIGKILL.
 //   - Delegate=yes hands the unit's cgroup to the server, which moves itself
 //     into a leaf of it and gives each plugin a cgroup with memory, CPU and
-//     process limits. An installation upgraded from a unit without it keeps
-//     its unit (upgrade rewrites the unit only to move onto server.yaml), so
-//     its plugins share the server's cgroup and the RSS watchdog bounds
-//     their memory until the next install.
+//     process limits.
+//
+// The command-line install writes this unit, and every command-line upgrade
+// under systemd writes it again before it stops the service, with the
+// RenderUnit of the binary that runs the upgrade (reapplyInstallHooks: the
+// server's own build always has an install hook). So the first upgrade onto a
+// release that changed a line here, run by the old binary, still stops the
+// service under the old unit; the next command-line upgrade or install writes
+// the new one. A console upgrade does not rewrite the unit: an installation
+// upgraded only that way keeps the unit it had, and without Delegate=yes its
+// plugins share the server's cgroup, with the RSS watchdog bounding their
+// memory.
 func RenderUnit(cfg UnitConfig) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
@@ -64,6 +97,7 @@ func RenderUnit(cfg UnitConfig) string {
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=3\n")
 	b.WriteString("TimeoutStopSec=30\n")
+	b.WriteString(killModeLine)
 	b.WriteString("Delegate=yes\n")
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")

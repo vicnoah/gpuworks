@@ -13,6 +13,7 @@ import StorageCapacity from "./StorageCapacity";
 import StorageCacheEditor, { type CacheEditorSession } from "./StorageCacheEditor";
 import { cacheLimitOf } from "./storageFiles";
 import { scopeText } from "./storageScope";
+import StorageNodeMountOptions from "./StorageNodeMountOptions";
 import { cacheDiskKnown, cacheNodeRows, cachePolicyMode, cacheRowState, filterCacheRows, type CacheNodeRow } from "./storageCachePolicy";
 
 const stateColors: Record<string, string> = { satisfied: "green", pending: "blue", cleaning: "blue", running: "blue", failed: "red", blocked: "orange", offline: "default", unavailable: "orange", inactive: "default", unknown: "default" };
@@ -68,6 +69,7 @@ export default function StorageCacheNodes({ storage, nodes, files, isAdmin, onCh
     { key: "state", title: t("nodes.column.state"), width: 110, render: (_, row) => { const label = row.active ? storageStateLabel(t, row.state) : t("cacheManage.state.inactive"); return <Tag className="status-tag" title={label}>{label}</Tag>; } },
     { key: "stateDetail", title: t("nodes.column.state"), wide: true, width: 0, render: (_, row) => <Space direction="vertical" size={0}>{row.state === "offline" && <Typography.Text type="secondary">{t("nodes.offlineHint")}</Typography.Text>}{row.needs_own_directory && <Typography.Text type="warning">{t("nodes.ownDirectoryHint")}</Typography.Text>}{row.message && <Typography.Text type="secondary">{row.message}</Typography.Text>}{row.state !== "offline" && !row.needs_own_directory && !row.message && "—"}</Space> },
     { key: "path", title: t("nodes.column.mountAndCache"), wide: true, width: 0, render: (_, row) => <Space direction="vertical" size={0}><Typography.Text code>{row.path || row.target?.path || storage.path}</Typography.Text><Typography.Text type="secondary">{t("nodes.cacheAt", { path: row.target?.cache_path || storage.cache_path || "—" })}</Typography.Text><Typography.Text type="secondary">{cacheDiskKnown(storage, row) ? t("cacheManage.freeValue", { value: formatBytes(row.cache_available_bytes ?? 0) }) : t("cacheManage.unverified")}</Typography.Text></Space> },
+    { key: "mountOptions", title: t("nodes.column.mountOptions"), wide: true, width: 0, render: (_, row) => <StorageNodeMountOptions storageID={storage.id} node={row} isAdmin={isAdmin} onChanged={onChanged} empty="—" /> },
     { key: "writable", title: t("nodes.column.writable"), width: 100, render: (_, row) => t(row.writable ? "nodes.yes" : "nodes.no") },
     { key: "capacity", title: t("nodes.column.capacity"), width: 210, render: (_, row) => <StorageCapacity compact total={row.total_bytes} available={row.available_bytes} label={t("nodes.capacityAria", { node: row.node_name })} /> },
     { key: "cache", title: t("nodes.column.cache"), wide: true, width: 0, render: (_, row) => {
@@ -94,7 +96,7 @@ export default function StorageCacheNodes({ storage, nodes, files, isAdmin, onCh
   const columns = allColumns.filter((column) => rowKeys.includes(column.key));
   // Keep cache policy and outcomes visible before mount and disk details, in
   // the row and in the expanded detail alike.
-  const columnOrder = ["node", "cacheState", "cacheDetail", "cache", "policy", "state", "stateDetail", "path", "writable", "capacity", "updated", "actions"];
+  const columnOrder = ["node", "cacheState", "cacheDetail", "cache", "policy", "state", "stateDetail", "path", "mountOptions", "writable", "capacity", "updated", "actions"];
   const byOrder = (a: { key: string }, b: { key: string }) => columnOrder.indexOf(a.key) - columnOrder.indexOf(b.key);
   columns.sort(byOrder);
   const extraColumns = allColumns.filter((column) => !rowKeys.includes(column.key)).sort(byOrder);

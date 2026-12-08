@@ -75,7 +75,8 @@
       "qwen3": "Qwen3",
       "seed_oss": "seed_oss",
       "step3": "Step3",
-      "step3p5": "step3p5"
+      "step3p5": "step3p5",
+      "qwen4": "Qwen4"
     }
   },
   "tool_call_parser": {
@@ -131,7 +132,8 @@
       "seed_oss": "seed_oss",
       "step3": "step3",
       "step3p5": "step3p5",
-      "xlam": "xlam"
+      "xlam": "xlam",
+      "qwen4": "Qwen4"
     }
   },
   "enable_auto_tool_choice": {
@@ -257,7 +259,7 @@
   "speculative_algorithm": {
     "label": "Speculative Decoding Algorithm",
     "placeholder": "Choose an algorithm",
-    "help": "For vLLM the list is only suggestions: type any method name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang, choose from the list. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
+    "help": "The list is only suggestions: type any algorithm name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang a known name in another case takes SGLang's spelling, and vLLM's mtp and draft_model become NEXTN and STANDALONE. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
     "options": {
       "eagle": "EAGLE",
       "eagle3": "EAGLE 3",
@@ -271,7 +273,10 @@
       "NEXTN": "NextN (MTP)",
       "DSPARK": "DSpark",
       "NGRAM": "N-gram",
-      "STANDALONE": "Standalone Draft Model"
+      "STANDALONE": "Standalone Draft Model",
+      "DFLASH": "DFlash",
+      "UNO": "UNO",
+      "FROZEN_KV_MTP": "Frozen KV MTP"
     }
   },
   "speculative_draft_model": {

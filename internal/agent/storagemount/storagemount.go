@@ -112,6 +112,11 @@ type Status struct {
 	// while the platform takes a local storage as each node's own. Empty
 	// when the directory is on a local disk, and for other storage types.
 	SharedFSType, SharedFSSource string
+	// MountOptions are the options this agent passed to mount -o when it
+	// mounted the storage's export (storagerules.EffectiveMountOptions of the
+	// storage's options then). Empty when the agent uses a mount it did not
+	// make, or one it made before it kept them.
+	MountOptions string
 	// fsMagic is the statfs magic number of the filesystem holding Path.
 	fsMagic uint64
 }
@@ -164,8 +169,8 @@ type Manager struct {
 	o Options
 	g *guard
 
-	recMu   sync.Mutex // serializes Reconcile
-	forceMu sync.Mutex // serializes forced unmounts with the remount after them
+	recMu   timedLock // serializes Reconcile and Remount
+	forceMu timedLock // serializes forced unmounts with the mount after them, and Remount
 
 	mu      sync.Mutex
 	mounted map[string]mountRecord // mount points this agent mounted, by path
@@ -223,7 +228,8 @@ func New(o Options) *Manager {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	m := &Manager{o: o, g: newGuard(o.Now), mounted: map[string]mountRecord{}, stuck: map[uint]stuckSince{}, mounting: map[string]int{}}
+	m := &Manager{o: o, g: newGuard(o.Now), recMu: newTimedLock(), forceMu: newTimedLock(),
+		mounted: map[string]mountRecord{}, stuck: map[uint]stuckSince{}, mounting: map[string]int{}}
 	m.loadState()
 	return m
 }

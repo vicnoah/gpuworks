@@ -1,0 +1,94 @@
+model_id: baidu/unlimited-svg
+source: upstream
+display_title: Unlimited-SVG
+parameter_count: 3.3B
+architecture: moe
+context_length: 32768
+release_date: '2026-12-01'
+model_config: {model_type: deepseek_vl_v2, num_hidden_layers: 12, hidden_size: 1280, num_attention_heads: 10, num_key_value_heads: 10, max_position_embeddings: 32768, vision_config: {image_size: 1024}}
+kv_bytes_per_token:
+  vllm: 61440
+specs:
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: baidu/Unlimited-SVG
+        revision: b639846504cd82058351bd2db65da17c4a848b6c
+    - modelscope:
+        repo_id: baidu/Unlimited-SVG
+        revision: 63d5c6bb0960a73e57f9dcce483f7db0e3978c7d
+  weight_bytes: 6689834060
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  # The model reads one 2048 x 2048 view without tiling, made by scaling the
+  # long side to 2048 and padding with grey (127) as the model card's client
+  # does. vLLM's DeepSeek-OCR support keeps the sizes in module constants
+  # (1024 base, 640 tiles, cropping on) that its model code copies at import
+  # for token counts, profiling and encoder CUDA graphs, so
+  # --mm-processor-kwargs cannot change them all; and without tiling it
+  # stretches the image to a square. Set the constants and pad instead of
+  # stretching, in the container before the engine starts; refuse to start
+  # when the file no longer reads as expected.
+  pre_start_script: |
+    python3 - <<'PY'
+    import importlib.util
+    import pathlib
+    import re
+
+    package = importlib.util.find_spec("vllm").submodule_search_locations[0]
+    path = pathlib.Path(package) / "transformers_utils" / "processors" / "deepseek_ocr.py"
+    source = path.read_text()
+    pad = "image = ImageOps.pad(image, (self.image_size, self.image_size), method=Image.Resampling.BICUBIC, color=(127, 127, 127))"
+    edits = (
+        (r"^BASE_SIZE = .+$", "BASE_SIZE = 2048"),
+        (r"^IMAGE_SIZE = .+$", "IMAGE_SIZE = 2048"),
+        (r"^CROP_MODE = .+$", "CROP_MODE = False"),
+        (r"^(\s*)image = (?:image\.resize\(\(self\.image_size, self\.image_size\)\)|ImageOps\.pad\(image, \(self\.image_size, self\.image_size\), .+\))$",
+         lambda match: match.group(1) + pad),
+    )
+    for pattern, replacement in edits:
+        # Each pattern also matches its own result: a restarted container
+        # runs this again on the already edited file.
+        source, count = re.subn(pattern, replacement, source, flags=re.M)
+        if count != 1:
+            raise SystemExit(f"Unlimited-SVG: {path} does not match {pattern}")
+    path.write_text(source)
+    PY
+  args:
+  - --trust-remote-code
+  - --max-model-len
+  - '32768'
+  - --limit-mm-per-prompt
+  - '{"image":1}'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --override-generation-config
+  - '{"temperature":0,"top_p":1,"repetition_penalty":1,"max_new_tokens":30000}'
+  env:
+    TRITON_ALLOW_NON_CONSTEXPR_GLOBALS: '1'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+      # The one prompt the model is trained on; the image goes in the same
+      # user message.
+      example_input:
+        message: '<image> SVG:'
+      request_defaults:
+        temperature: 0
+        top_p: 1
+        max_tokens: 30000
+        repetition_penalty: 1
+input_modalities: [text, image]
+readme_zh_cn: README.zh-CN.md
+readme_en: README.en.md

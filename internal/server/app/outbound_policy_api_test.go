@@ -101,7 +101,7 @@ func TestRunningAppOutboundPolicyAPIControlsAndPersistsAccess(t *testing.T) {
 	if err := application.store.DB().Where("username = ?", "admin").First(&administrator).Error; err != nil {
 		t.Fatal(err)
 	}
-	viewer := store.User{Username: "policy-viewer", PasswordHash: administrator.PasswordHash, Role: "user"}
+	viewer := store.User{TenantID: store.DefaultTenantID, Username: "policy-viewer", PasswordHash: administrator.PasswordHash, Role: "user"}
 	if err := application.store.DB().Create(&viewer).Error; err != nil {
 		t.Fatal(err)
 	}

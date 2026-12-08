@@ -113,10 +113,12 @@ test("an edit that restarts nothing has no apply choice, and nothing to apply se
 });
 
 test("a plan without changes says so and cannot be saved", async () => {
-  mount({ plan: plan({ changes: [] }), body: {} });
+  // What the server plans for an edit with no changes and no instance on an
+  // earlier configuration: nothing to restart, no way to offer.
+  mount({ plan: plan({ changes: [], restart: false, apply_options: [], default_apply: "none" }), body: {} });
   const dialog = await screen.findByRole("dialog");
   assert.ok(within(dialog).getByText(edit.confirm.noChanges));
-  assert.equal((within(dialog).getByRole("button", { name: edit.ok.rolling }) as HTMLButtonElement).disabled, true);
+  assert.equal((within(dialog).getByRole("button", { name: edit.ok.save }) as HTMLButtonElement).disabled, true);
 });
 
 test("a deployment changed under the edit offers a reload and cannot save the stale plan", async () => {
@@ -141,4 +143,33 @@ test("cancel is a button the keyboard reaches", async () => {
   within(dialog).getByRole("button", { name: edit.confirm.cancel }).focus();
   await user.keyboard("{Enter}");
   assert.equal(cancels(), 1);
+});
+
+test("with nothing changed but instances on an earlier configuration, the dialog offers to replace them and saves only when asked to", async () => {
+  const { saves, user } = mount({ plan: plan({ changes: [], restart: false, outdated_instances: 2, default_apply: "none" }), body: {} });
+  const dialog = await screen.findByRole("dialog");
+  assert.ok(within(dialog).getByText(edit.confirm.outdated_other.replace("{{count}}", "2")));
+  assert.deepEqual(within(dialog).getAllByRole("radio").map((radio) => radio.getAttribute("value")), ["rolling", "all", "none"]);
+  assert.equal((within(dialog).getByRole("button", { name: edit.ok.save }) as HTMLButtonElement).disabled, true, "none with nothing changed has nothing to save");
+  await user.click(within(dialog).getByRole("radio", { name: new RegExp(`^${edit.apply.all.label}`) }));
+  await user.click(within(dialog).getByRole("button", { name: edit.ok.all }));
+  assert.deepEqual(saves, [{ apply: "all" }]);
+});
+
+test("the dialog asks how to reach the instances only when the server offers ways, whatever the counts say", async () => {
+  // No options from the server: no choice and nothing to save, even with a
+  // count of lagging instances, which only the server turns into options.
+  const { user } = mount({ plan: plan({ changes: [], restart: false, outdated_instances: 1, apply_options: [], default_apply: "none" }), body: {} });
+  let dialog = await screen.findByRole("dialog");
+  assert.equal(within(dialog).queryAllByRole("radio").length, 0);
+  assert.equal((within(dialog).getByRole("button", { name: edit.ok.save }) as HTMLButtonElement).disabled, true);
+  cleanup();
+
+  // Options from the server with no restart-layer change and no count: the
+  // choice is offered as sent.
+  mount({ plan: plan({ changes: [], restart: false, apply_options: ["all", "none"], default_apply: "none" }), body: {} });
+  dialog = await screen.findByRole("dialog");
+  assert.deepEqual(within(dialog).getAllByRole("radio").map((radio) => radio.getAttribute("value")), ["all", "none"]);
+  await user.click(within(dialog).getByRole("radio", { name: new RegExp(`^${edit.apply.all.label}`) }));
+  assert.equal((within(dialog).getByRole("button", { name: edit.ok.all }) as HTMLButtonElement).disabled, false);
 });

@@ -112,7 +112,7 @@ func TestClientRealAPIExchangeReplayAndResponseLoss(t *testing.T) {
 	if _, err := st.InitializeClusterIdentity(t.Context(), store.ClusterIdentity{ClusterID: f.cluster, CAFingerprint: f.pin, Protocol: proto.ClusterProtocolVersion}); err != nil {
 		t.Fatal(err)
 	}
-	admin := store.User{Username: "admin", Role: "admin"}
+	admin := store.User{TenantID: store.DefaultTenantID, Username: "admin", Role: "admin"}
 	if err := st.DB().Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}

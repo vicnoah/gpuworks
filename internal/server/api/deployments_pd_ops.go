@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 
@@ -55,9 +56,15 @@ func (a *apiHandlers) updatePD(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	// While the server refuses growth (ADR 0131 decision 3) more units, or
+	// units with more cards, are refused; fewer and the fallback are served.
+	if growth := platformGrowthRefusal(r.Context()); growth != nil && planning.PDUpdateGrows(placement.PD, req.Roles) {
+		writeErr(w, http.StatusForbidden, growth)
+		return
+	}
 	next, err := a.scaling().ApplyPDUpdate(dep, placement.PD, planning.PDUpdate{Mode: req.Mode, Roles: req.Roles, KVLoadFailure: req.KVLoadFailure, Fallback: req.Fallback})
 	if err != nil {
-		writeScaleErr(w, err)
+		writePDUpdateErr(w, err)
 		return
 	}
 	roles := make([]string, 0, len(req.Roles))
@@ -67,7 +74,7 @@ func (a *apiHandlers) updatePD(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(roles)
 	for _, role := range roles {
 		if from, to := len(placement.PD.Units(role)), len(next.Units(role)); from != to {
-			a.operatorEvent(r, dep.ID, store.EventReplicasChanged, map[string]any{"role": role, "from": from, "to": to})
+			a.operatorEvent(r, dep, store.EventReplicasChanged, map[string]any{"role": role, "from": from, "to": to})
 		}
 	}
 	updated, err := a.d.Store.GetDeployment(dep.ID)
@@ -76,4 +83,20 @@ func (a *apiHandlers) updatePD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.deploymentDTO(updated, true))
+}
+
+// writePDUpdateErr answers a PD update that was not written. The write
+// happens only while the placement is still the one read and judged
+// (store.SetDeploymentPlacement): another write in between is answered as
+// the replica count's is, to be read again and retried; a deployment
+// deleted in between is 404; anything else is the scaling's own answer.
+func writePDUpdateErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrStateChanged):
+		writeProductError(w, http.StatusConflict, ErrorReplicasChanged, "the replicas changed since the request was read; read them again", nil)
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	default:
+		writeScaleErr(w, err)
+	}
 }

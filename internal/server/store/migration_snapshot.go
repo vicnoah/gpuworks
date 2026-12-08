@@ -38,7 +38,9 @@ func (s *Store) migrateInMemory() error {
 	if err != nil {
 		return err
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	// The replay is the migrations' result: like them, it runs before the
+	// tenant check of ADR 0094 decision 5 applies.
+	return uncheckedDB(s.db).Transaction(func(tx *gorm.DB) error {
 		for _, stmt := range stmts {
 			if err := tx.Exec(stmt).Error; err != nil {
 				return fmt.Errorf("replay migrated schema: %w", err)
@@ -125,6 +127,9 @@ func dumpDatabase(db *gorm.DB) ([]string, error) {
 // dumpRows renders every row of table as an INSERT, letting SQLite's quote()
 // produce the literals so each value keeps its exact storage class.
 func dumpRows(db *gorm.DB, table string) ([]string, error) {
+	// The schema record is the migrations' result and reads every row of
+	// every table, so it is outside the tenant check (ADR 0094 decision 5).
+	db = uncheckedDB(db)
 	var columns []string
 	if err := db.Raw(`SELECT name FROM pragma_table_info(?) ORDER BY cid`, table).Scan(&columns).Error; err != nil {
 		return nil, fmt.Errorf("read columns of %s: %w", table, err)

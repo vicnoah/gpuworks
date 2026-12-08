@@ -16,7 +16,7 @@ import hashlib
 import json
 
 from playwright.sync_api import expect
-from image_catalog import button, cleanup, observe, read_detail, strings
+from image_catalog_helpers import button, cleanup, observe, read_detail, strings
 from image_registry_fixture import RegistryServer
 from image_runtime import open_version, wait_node_state
 from image_runtime_runner import run

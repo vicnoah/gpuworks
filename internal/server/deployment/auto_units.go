@@ -2,8 +2,10 @@ package deployment
 
 import (
 	"fmt"
+	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/placement"
@@ -34,7 +36,7 @@ func (s *Service) autoPlaceRequest(req *dto.DeployRequest) (bool, error) {
 	if pd != nil {
 		named = planning.ListedPDRanks(pd, namedPDUnits(pd))
 	}
-	facts, err := planning.LoadUnitSuggestFacts(s.d.Store, s.networks().Resolve, &store.Deployment{ModelID: req.ModelID}, reqs, named, s.d.Online, s.d.UCXNetlinkHang, 1, 1)
+	facts, err := planning.LoadUnitSuggestFacts(s.d.Store, s.networks().Resolve, &store.Deployment{ModelID: req.ModelID, Image: s.placementImage(req)}, reqs, named, s.d.Online, s.d.UCXNetlinkHang, 1, 1)
 	if err != nil {
 		return false, err
 	}
@@ -49,6 +51,25 @@ func (s *Service) autoPlaceRequest(req *dto.DeployRequest) (bool, error) {
 	// like one that named them itself.
 	req.PlacementMode = ""
 	return true, nil
+}
+
+// placementImage is the image automatic placement judges nodes by (the
+// image's driver floor, ADR 0019): the request's own, else the named template
+// spec's. Placement runs before the template fills the request; an unnamed
+// spec depends on the hardware the placement picks, so it names none.
+func (s *Service) placementImage(req *dto.DeployRequest) string {
+	if image := strings.TrimSpace(req.Image); image != "" || req.TemplateID == 0 || strings.TrimSpace(req.TemplateSpecName) == "" {
+		return image
+	}
+	model, err := s.d.Store.InferenceModelByID(req.TemplateID)
+	if err != nil {
+		return ""
+	}
+	spec, _, err := selectInferenceSpec(*model, req.TemplateSpecSource, req.TemplateSpecName, chipmatch.GPU{}, req.Engine, req.Scenario)
+	if err != nil || spec == nil {
+		return ""
+	}
+	return strings.TrimSpace(spec.Image)
 }
 
 // autoPlaceReplica picks the ranks of a multi-node request it does not name;

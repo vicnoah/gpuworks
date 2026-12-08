@@ -89,7 +89,7 @@ func TestAgentUpgradeRunFollowsTheSchedulingLeader(t *testing.T) {
 		defer close(done)
 		superviseControllerFrom(ctx, false, observe, func(ctx context.Context) {
 			svc.RunBeside(ctx, func(ctx context.Context) { <-ctx.Done() })
-		}, log, time.Millisecond, time.Second, nil, nil)
+		}, log, time.Millisecond, time.Second, nil, nil, nil)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 

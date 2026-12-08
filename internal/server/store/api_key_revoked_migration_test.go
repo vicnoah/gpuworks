@@ -10,7 +10,7 @@ import (
 
 func TestAPIKeyRevokedAtMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(sharedMemoryDSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestAPIKeyRevokedAtMigration(t *testing.T) {
 		t.Fatalf("restart after rollback: err=%v", err)
 	}
 
-	empty, err := gorm.Open(sqlite.Open("file:api-key-revoked-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(sharedMemoryDSN(t, "api-key-revoked-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

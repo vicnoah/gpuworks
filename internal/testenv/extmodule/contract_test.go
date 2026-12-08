@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/app"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -105,7 +106,8 @@ func TestAModuleReachesEveryHostMethod(t *testing.T) {
 	want := `{"edition":"community","features":[{"key":"fake.reports","access":"full","presentation":"promote","limits":[]}],` +
 		`"nav":[{"id":"fake-reports","group":"admin","label_key":"fake:nav.reports","route":"/fake","feature":"fake.reports"}],` +
 		`"banners":[{"id":"fake-notice","severity":"warning","message":{"code":"FAKE_NOTICE","message":"fake notice"}},` +
-		`{"id":"fake-reminder","severity":"info","message":{"code":"FAKE_REMINDER","message":"fake reminder"},"ack_key":"fake-reminder:stage-7"}]}`
+		`{"id":"fake-reminder","severity":"info","message":{"code":"FAKE_REMINDER","message":"fake reminder"},"ack_key":"fake-reminder:stage-7"}],` +
+		`"actions":` + allActionsJSON() + `}`
 	if status != http.StatusOK || strings.TrimSpace(string(body)) != want {
 		t.Fatalf("manifest = %d\n%s\nwant\n%s", status, body, want)
 	}
@@ -315,11 +317,12 @@ func TestAGuardThatCallsTheStoreWaitsOnTheWriter(t *testing.T) {
 }
 
 // With no modules the server is the community server: the manifest names
-// no feature, menu entry or banner.
+// no feature, menu entry or banner, and the administrator's actions are
+// every action.
 func TestNoModulesAnswerTheCommunityManifest(t *testing.T) {
 	e := testenv.NewWithExtensions(t, app.Extensions{}, map[string]yaml.Node{"leftover": section(t, "a: 1\n")})
 	status, body := send(t, e.API(t), http.MethodGet, "/api/v1/console/manifest", "")
-	if status != http.StatusOK || strings.TrimSpace(string(body)) != `{"edition":"community","features":[],"nav":[],"banners":[]}` {
+	if status != http.StatusOK || strings.TrimSpace(string(body)) != `{"edition":"community","features":[],"nav":[],"banners":[],"actions":`+allActionsJSON()+`}` {
 		t.Fatalf("manifest = %d %s", status, body)
 	}
 	if v, err := e.Store().NamespaceVersion("fake"); err != nil || v != 0 {
@@ -355,4 +358,14 @@ func TestAnInitErrorFreesTheDatabase(t *testing.T) {
 		t.Fatalf("namespace after the failed start = %d, %v", v, err)
 	}
 	_ = a.Store().Close()
+}
+
+// allActionsJSON is the console manifest's "actions" of a platform
+// administrator: every action of the vocabulary, in ordinal order.
+func allActionsJSON() string {
+	names := make([]string, 0, len(auth.AllActions()))
+	for _, a := range auth.AllActions() {
+		names = append(names, `"`+a.Name()+`"`)
+	}
+	return "[" + strings.Join(names, ",") + "]"
 }

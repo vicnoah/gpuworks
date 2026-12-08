@@ -51,7 +51,7 @@ func fleetFixture(t *testing.T) (*fixture, []string) {
 		}
 		if i == 0 {
 			raw, _ := json.Marshal(idents)
-			if err := db.Create(&store.Instance{UUID: "inst-0", DeploymentID: f.dep, NodeID: node.ID, State: proto.InstRunning, GPUIdents: string(raw)}).Error; err != nil {
+			if err := db.Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-0", DeploymentID: f.dep, NodeID: node.ID, State: proto.InstRunning, GPUIdents: string(raw)}).Error; err != nil {
 				t.Fatal(err)
 			}
 		}

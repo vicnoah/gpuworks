@@ -46,7 +46,7 @@ func TestTheDeploymentSaysWhatMayBeOffered(t *testing.T) {
 	create := func(dep *store.Deployment) *store.Deployment {
 		dep.State = store.DeployActive
 		dep.ServedName = dep.Name
-		created, err := rig.st.CreateDeployment(dep)
+		created, err := createDeployment(rig.st, dep)
 		if err != nil {
 			t.Fatal(err)
 		}

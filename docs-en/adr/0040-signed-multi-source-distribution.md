@@ -71,6 +71,18 @@ A separately built server (another edition, with the same release IDs) that read
 
 Tradeoff: the same release ID names different binaries in different editions, and the version number itself does not tell editions apart; only the index field and the `edition` subcommand do. The output of `gpuworks version` stays unchanged, because install and upgrade parse the release ID from it. When a switch is allowed, the new edition's own install steps belong to the new binary, which the binary running the upgrade cannot perform, so the upgrade ends with a reminder to run the new binary's `install` once more.
 
+## Supplement (2026-12-02): A Profile Without Sources Has No Online Channel
+
+Context: the 2026-11-16 supplement said that empty `Sources` means the built-in sources. The enterprise edition's profile named only its edition and had no sources of its own yet, so it kept asking the three community sources. Every index was refused for naming another edition, and the console read that as a network problem: it told the administrator to check the outbound proxy and offered the nightly/release channel picker (GWKS-612). With automatic checks on, the enterprise installation's scale was also sent to the community sources with each check, the opposite of what "an edition's own sources" in the previous supplement meant.
+
+Decision (a design change):
+
+- **Only the zero profile reads the built-in sources.** The zero value is `Community()`, which lists the three built-in sources itself. Any other profile with empty `Sources` has no online channel and no longer falls back to the built-in sources. Whether a channel exists depends on the profile alone, never on the edition's name ([ADR 0070](0070-extension-tiers-and-edition-boundary.md)).
+- **Without an online channel, nothing is asked and nothing is reported.** Update checks, notices and catalog updates query no source and send no installation scale. `GET /api/v1/updates` answers `has_channel: false` and `unavailable_reason: "no_channel"`, and the channel cannot be switched. Actions that read the channel (the version list, upgrading from the channel, switching channels, online updates of the image catalog and the inference template catalog) return `UPDATE_NO_CHANNEL`. The console only says that there is no online channel, hides the channel picker and the check button, and keeps the three uploads; the server is upgraded from an uploaded archive or with `gpuworks upgrade --archive` on the host. A mirror named with `gpuworks upgrade --source` is still read as a channel, as a source the customer chose and without the report.
+- **The usage report is not covered.** The daily usage report's collectors are binary constants set by [ADR 0054](0054-usage-report-and-notices.md) and do not follow the profile; an edition without an online channel still reports to them according to the `usage_report` switch, and the report carries `server.edition`. Whether reporting addresses should differ per edition awaits a product decision (GWKS-629); until then, private deliveries write `usage_report: false` as ADR 0054 says.
+
+Consequences: the community edition is unchanged (its profile is the zero value). A separately built edition that wants an online channel must name its sources and keys in its own profile; naming only the edition declares "updated from files only".
+
 <!-- translation-source-sha256: 5605f8c28ea5595b3d98cedfda1e49c76b36bc3b692a93067f1d715de9839a8f # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect -->
 <!-- translation-source-sha256: 4c311a14c6fc75216b276b75d161202938f8b6d5fc2244f1d8d200f272d6c489 ## Context -->
 <!-- translation-source-sha256: e5fdb1e3f43031c942bc4789077ba7d425d1b39c467d2b8f6177e3fa01282ae3 ## Decision -->
@@ -78,4 +90,5 @@ Tradeoff: the same release ID names different binaries in different editions, an
 <!-- translation-source-sha256: 109c4c50595cb2c42fb23a77e7d94859ae7e7a17abcec73ae125ff5e7216f80f ## Consequences -->
 <!-- translation-source-sha256: 72fd7194e6f8d2f8848da6e3eacf8c46c97afc9d18141e1800fe80fc33ed2e78 ## Addendum (2026-10-17): Update Checks Report Installation Scale With the Request -->
 <!-- translation-source-sha256: 651d60d8d41636ef266d4e573fb83654e84770a66170a435f922137da492ef1b ## Supplement (2026-10-28): Version Tags Order by Version Number, and the Image Catalog's Fixed Address Moves into the Channel -->
-<!-- translation-source-sha256: a143ad4e56fa2d7f342e30776b510792724f665e0feaa5ab1c4ba815613156fb ## Supplement (2026-11-16): Indexes Are Scoped to an Edition -->
+<!-- translation-source-sha256: f4060a5e1c646d76d49d757e6074469b237423214f2c879e52d70ebdcced04c5 ## Supplement (2026-11-16): Indexes Are Scoped to an Edition -->
+<!-- translation-source-sha256: 1d0f6de83cb44e852650d33b976ba530eac12aa3902b6e235b7e54a6856b8ad4 ## Supplement (2026-12-02): A Profile Without Sources Has No Online Channel -->

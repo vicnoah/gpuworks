@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -204,14 +205,31 @@ func looksLikeNegativeNumber(value string) bool {
 // ParseArgsText parses the expert text escape hatch without flattening quoted
 // JSON or values containing spaces. A JSON string array is accepted directly.
 func ParseArgsText(input string) ([]string, error) {
-	input = strings.TrimSpace(input)
-	if input == "" {
+	return parseArgvText(ParamFieldExtraArgs, input)
+}
+
+// parseArgvText is the one reading of argv typed as text, shared by the
+// extra_args box and the command and entrypoint overrides: a JSON string
+// array as written, otherwise words split on whitespace with POSIX sh
+// quoting and no expansion. Single quotes keep every character. Inside double
+// quotes a backslash escapes only \, ", $, ` and a newline, and before
+// anything else it is an ordinary character, so "^\d+$" stays a regex.
+// Outside quotes a backslash escapes the next character. A backslash and a
+// newline outside single quotes are a line continuation: both go, so text
+// written over several lines with shell continuations reads as one line. Its
+// errors name key, the field the text came from.
+func parseArgvText(key, input string) ([]string, error) {
+	// Only leading blanks are trimmed: the loop reads trailing ones as
+	// separators, and a backslash ending the last line is a continuation,
+	// not an escape at the end of the text.
+	input = strings.TrimLeftFunc(input, unicode.IsSpace)
+	if strings.TrimSpace(input) == "" {
 		return nil, nil
 	}
 	if strings.HasPrefix(input, "[") {
 		var args []string
 		if err := json.Unmarshal([]byte(input), &args); err != nil {
-			return nil, &ParamError{Key: ParamFieldExtraArgs, Err: fmt.Errorf("parse argument JSON array: %w", err)}
+			return nil, argvTextError(key, ArgvTextJSONArrayInvalid, fmt.Errorf("parse argument JSON array: %w", err))
 		}
 		return args, nil
 	}
@@ -231,14 +249,21 @@ func ParseArgsText(input string) ([]string, error) {
 	}
 	for _, char := range input {
 		if escaped {
-			current.WriteRune(char)
-			hasToken = true
 			escaped = false
+			if char == '\n' {
+				// A line continuation, in or out of double quotes: it
+				// joins the lines and starts no word of its own.
+				continue
+			}
+			hasToken = true
+			if quote == '"' && !strings.ContainsRune(`\"$`+"`", char) {
+				current.WriteRune('\\') // not an escape inside double quotes
+			}
+			current.WriteRune(char)
 			continue
 		}
 		if char == '\\' && quote != '\'' {
 			escaped = true
-			hasToken = true
 			continue
 		}
 		if quote != 0 {
@@ -263,18 +288,19 @@ func ParseArgsText(input string) ([]string, error) {
 		hasToken = true
 	}
 	if escaped {
-		return nil, paramErrorf(ParamFieldExtraArgs, "argument text ends with an escape")
+		return nil, argvTextError(key, ArgvTextTrailingEscape, errors.New("argument text ends with an escape"))
 	}
 	if quote != 0 {
-		return nil, paramErrorf(ParamFieldExtraArgs, "argument text has an unterminated quote")
+		return nil, argvTextError(key, ArgvTextUnterminatedQuote, errors.New("argument text has an unterminated quote"))
 	}
 	flush()
 	return args, nil
 }
 
 // FormatArgsText renders argv tokens back into the expert text box format
-// ParseArgsText reads. A token that would not survive the round trip is single
-// quoted, which is the same quoting the parser accepts.
+// ParseArgsText and ParseCommandDisplay read. A token that would not survive
+// the round trip is single quoted, which is the same quoting the parser
+// accepts.
 func FormatArgsText(args []string) string {
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
@@ -287,7 +313,10 @@ func quoteArgument(arg string) string {
 	if arg == "" {
 		return "''"
 	}
-	if !strings.ContainsAny(arg, " \t\n\r'\"\\") {
+	// Quoted: every character the tokenizer splits on (unicode.IsSpace, not
+	// only ASCII blanks), the quotes and the backslash, and a leading "[",
+	// which as the first token would make the text read as a JSON array.
+	if !strings.ContainsAny(arg, `'"\`) && strings.IndexFunc(arg, unicode.IsSpace) < 0 && !strings.HasPrefix(arg, "[") {
 		return arg
 	}
 	// Close the quoted run, emit an escaped quote, reopen: the parser reads a

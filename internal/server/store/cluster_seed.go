@@ -10,7 +10,9 @@ import (
 // InitializeClusterSeedAdmission is exclusively for the explicit offline seed
 // operation, after proving the established member and its cluster authority.
 // The empty invitation hash reserves the existing unique slot for that member;
-// normal admission always requires a real invitation's SHA256 hash.
+// normal admission always requires a real invitation's SHA256 hash. A restore
+// moves the seed slot to the restored member instead
+// (RevokeOtherClusterAdmissions).
 func (s *Store) InitializeClusterSeedAdmission(ctx context.Context, clusterID, key, address string) (ClusterAdmission, error) {
 	if !validClusterDigest(key, 32) {
 		return ClusterAdmission{}, ErrClusterAdmissionRejected

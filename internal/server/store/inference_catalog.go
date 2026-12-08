@@ -370,6 +370,17 @@ func (s *Store) ListInferenceModels() ([]InferenceModel, error) {
 	return models, nil
 }
 
+// InferenceModelIDs reads the model_id of every catalog model and nothing
+// else: what a local directory's identity is checked against
+// (inferencecatalog.KnownRepos) without loading every spec.
+func (s *Store) InferenceModelIDs() ([]string, error) {
+	var ids []string
+	if err := s.db.Model(&InferenceModel{}).Order("id").Pluck("model_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // InferenceSpecWeightSources is one spec's weight_sources column and the row
 // id of the catalog model the spec belongs to: all that the reverse lookup from
 // a weight repository to its catalog model reads.

@@ -185,3 +185,33 @@ func TestPrepareJoinIdentityRejectsBeforePublication(t *testing.T) {
 		t.Fatalf("invalid preparation wrote files: %v %v", entries, err)
 	}
 }
+
+// A member that rejoins at the same address after its data directory was
+// wiped gets a new member ID from the database process, never its old one.
+// Material receipts are kept per member ID, so the rejoined member starts
+// without the old member's receipts (ADR 0095 decision 7).
+//
+//	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite -run TestPrepareJoinIdentityAfterAWipeIsANewMember ./internal/server/cluster/
+func TestPrepareJoinIdentityAfterAWipeIsANewMember(t *testing.T) {
+	requireDatabaseHelper(t)
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "raft")
+	address, seeds := "127.0.0.1:9101", []string{"127.0.0.1:9100"}
+	seen := map[uint64]bool{}
+	for range 3 {
+		id, err := PrepareJoinIdentity(t.Context(), dir, address, seeds)
+		if err != nil || id == 0 {
+			t.Fatalf("prepare: %d %v", id, err)
+		}
+		if seen[id] {
+			t.Fatalf("a wiped member rejoined with an earlier member ID %d", id)
+		}
+		seen[id] = true
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

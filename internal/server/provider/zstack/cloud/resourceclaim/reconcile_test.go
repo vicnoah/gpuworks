@@ -3,7 +3,6 @@ package resourceclaim
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
@@ -11,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	cloudstore "gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type leaseInspectorTestDriver struct {
@@ -66,7 +66,7 @@ func (d *leaseInspectorTestDriver) InspectResource(_ context.Context, _ provider
 func TestReconcileCloudResourceLeaseConfirmsInterruptedGPUWrite(t *testing.T) {
 	driver := &leaseInspectorTestDriver{state: "Disabled"}
 	provider.Register(driver)
-	st, err := store.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name()), bus.New())
+	st, err := store.Open(memdb.DSN(t, t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

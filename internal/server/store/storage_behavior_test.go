@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type storageFixture struct {
@@ -24,7 +26,7 @@ type storageFixture struct {
 func newStorageFixture(t *testing.T) *storageFixture {
 	t.Helper()
 	b := bus.New()
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", b)
+	st, err := Open(memdb.DSN(t, ""), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +288,7 @@ func TestStorageInvariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &Instance{UUID: "i-1", DeploymentID: dep.ID, NodeID: f.n1.ID, State: proto.InstRunning}
-	if err := st.CreateInstances([]*Instance{reader}, [][]InstanceModelFile{{{ModelID: f.model.ID, ModelFileID: file.ID, HostPath: file.Path}}}); err != nil {
+	if err := st.CreateInstances(context.Background(), []*Instance{reader}, [][]InstanceModelFile{{{ModelID: f.model.ID, ModelFileID: file.ID, HostPath: file.Path}}}); err != nil {
 		t.Fatal(err)
 	}
 	moved := "/elsewhere"
@@ -337,7 +339,7 @@ func TestModelFileTasksForNodeIncludeWriterRowsWithStaging(t *testing.T) {
 		t.Fatalf("writer tasks = %+v err=%v", tasks, err)
 	}
 	task := tasks[0]
-	identity := st.ControlPlaneIdentity()
+	identity := controlPlaneIdentityOf(t, st)
 	if task.Key != ModelFileKey(row.ID) || task.StorageID != f.nfs.ID || task.TargetPath != "Qwen/Qwen3-8B" ||
 		task.Staging != ".gpuworks/incoming/"+identity.ID+"/Qwen/Qwen3-8B" || task.Cache {
 		t.Fatalf("writer task = %+v", task)

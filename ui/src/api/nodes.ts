@@ -147,8 +147,10 @@ export interface Node {
   /** Why the last accelerator probe failed, and when; absent once one succeeds. */
   gpu_probe_error?: string;
   /**
-   * Why this node's container runtime cannot give a container its
-   * accelerators. While set, the platform keeps the node cordoned.
+   * Why this node's container runtime cannot run instances: it cannot give
+   * a container the accelerators (gpu_plugin_missing |
+   * gpu_runtime_unconfigured), or it never came up (runtime_unreachable |
+   * runtime_setup_failed). While set, the platform keeps the node cordoned.
    */
   runtime_gpu_blocked?: string;
   /**

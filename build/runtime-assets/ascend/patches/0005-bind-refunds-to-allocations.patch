@@ -1,0 +1,384 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8d0b1a6..c2809e0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -97,7 +97,7 @@ if(BUILD_TESTS)
+ endif()
+ 
+ # CPU-only contract check with the production ledger and an in-memory vendor.
+-add_executable(acl_memory_adapter_test EXCLUDE_FROM_ALL test/acl_memory_adapter_test.c src/memory_ledger.c)
++add_executable(acl_memory_adapter_test EXCLUDE_FROM_ALL test/acl_memory_adapter_test.c src/memory_ledger.c src/ascend/memory.c)
+ target_include_directories(acl_memory_adapter_test PRIVATE src/include ${INCLUDE_DIRS})
+ target_compile_options(acl_memory_adapter_test PRIVATE ${SECURE_COMPILE_OPTIONS})
+ target_link_libraries(acl_memory_adapter_test PRIVATE dl pthread rt)
+diff --git a/src/acl/acl_memory.c b/src/acl/acl_memory.c
+index d7c737d..ad79bd7 100644
+--- a/src/acl/acl_memory.c
++++ b/src/acl/acl_memory.c
+@@ -180,10 +180,12 @@ SLICE_API aclError aclrtFree(void *pointer)
+     if (!ready() || !api.release) {
+         return ACL_ERROR_FAILURE;
+     }
+-    aclError rc = api.release(pointer);
+-    if (rc == ACL_SUCCESS && layout == CANN_INTEGRATED) {
+-        memory_release((uintptr_t)pointer, MEMORY_ALLOCATION_DEVICE);
++    if (layout == CANN_SEPARATE) {
++        return api.release(pointer);
+     }
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)pointer, MEMORY_ALLOCATION_DEVICE);
++    aclError rc = api.release(pointer);
++    memory_finish_release(allocation, rc == ACL_SUCCESS);
+     return rc;
+ }
+ 
+@@ -193,7 +195,9 @@ SLICE_API aclError aclrtMallocPhysical(aclrtDrvMemHandle *handle, size_t size,
+     if (!ready() || !api.allocate_physical || !api.release_physical || !handle) {
+         return ACL_ERROR_FAILURE;
+     }
+-    if (layout == CANN_SEPARATE) {
++    bool host_memory = properties && (properties->location.type == ACL_MEM_LOCATION_TYPE_HOST ||
++                                      properties->location.type == ACL_MEM_LOCATION_TYPE_HOST_NUMA);
++    if (layout == CANN_SEPARATE || host_memory) {
+         return api.allocate_physical(handle, size, properties, flags);
+     }
+     memory_reservation_t *charge = NULL;
+@@ -221,9 +225,11 @@ SLICE_API aclError aclrtFreePhysical(aclrtDrvMemHandle handle)
+     if (!ready() || !api.release_physical) {
+         return ACL_ERROR_FAILURE;
+     }
+-    aclError rc = api.release_physical(handle);
+-    if (rc == ACL_SUCCESS && layout == CANN_INTEGRATED) {
+-        memory_release((uintptr_t)handle, MEMORY_ALLOCATION_PHYSICAL);
++    if (layout == CANN_SEPARATE) {
++        return api.release_physical(handle);
+     }
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)handle, MEMORY_ALLOCATION_PHYSICAL);
++    aclError rc = api.release_physical(handle);
++    memory_finish_release(allocation, rc == ACL_SUCCESS);
+     return rc;
+ }
+diff --git a/src/ascend/memory.c b/src/ascend/memory.c
+index 62a5792..1354408 100644
+--- a/src/ascend/memory.c
++++ b/src/ascend/memory.c
+@@ -65,19 +65,17 @@ RUNTIME_HOOK_DEFINE(rtMalloc, void **devPtr, uint64_t size, rtMemType_t type, co
+ 
+ RUNTIME_HOOK_DEFINE(rtFree, void *devPtr)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtFree, devPtr);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+ RUNTIME_HOOK_DEFINE(rtFreeWithDevSync, void *devPtr)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtFreeWithDevSync, devPtr);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+@@ -116,10 +114,9 @@ RUNTIME_HOOK_DEFINE(rtDvppMallocWithFlag, void **devPtr, uint64_t size, uint32_t
+ 
+ RUNTIME_HOOK_DEFINE(rtDvppFree, void *devPtr)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DVPP);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtDvppFree, devPtr);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DVPP);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+@@ -148,15 +145,17 @@ RUNTIME_HOOK_DEFINE(rtMemAllocManaged, void **ptr, uint64_t size, uint32_t flag,
+ 
+ RUNTIME_HOOK_DEFINE(rtMemFreeManaged, void *ptr)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)ptr, MEMORY_ALLOCATION_MANAGED);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtMemFreeManaged, ptr);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)ptr, MEMORY_ALLOCATION_MANAGED);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+ RUNTIME_HOOK_DEFINE(rtMallocPhysical, rtDrvMemHandle *handle, size_t size, rtDrvMemProp_t *prop, uint64_t flags)
+ {
++    if (prop != NULL && (prop->side == RT_MEMORY_LOC_HOST || prop->side == RT_MEMORY_LOC_HOST_NUMA)) {
++        return RUNTIME_HOOK_CALL(rt_library_entry, rtMallocPhysical, handle, size, prop, flags);
++    }
+     memory_reservation_t *reservation = NULL;
+     rtError_t result = reserve_memory(size, &reservation);
+     if (result != ENPU_SUCCESS) {
+@@ -182,10 +181,9 @@ RUNTIME_HOOK_DEFINE(rtMallocPhysical, rtDrvMemHandle *handle, size_t size, rtDrv
+ 
+ RUNTIME_HOOK_DEFINE(rtFreePhysical, rtDrvMemHandle handle)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)handle, MEMORY_ALLOCATION_PHYSICAL);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtFreePhysical, handle);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)handle, MEMORY_ALLOCATION_PHYSICAL);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+@@ -203,10 +201,9 @@ RUNTIME_HOOK_DEFINE(rtsMalloc, void **devPtr, uint64_t size, rtMallocPolicy poli
+ 
+ RUNTIME_HOOK_DEFINE(rtsFree, void *devPtr)
+ {
++    memory_reservation_t *allocation = memory_begin_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtsFree, devPtr);
+-    if (result == RT_ERROR_NONE) {
+-        memory_release((uintptr_t)devPtr, MEMORY_ALLOCATION_DEVICE);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+@@ -238,10 +235,9 @@ RUNTIME_HOOK_DEFINE(rtsMemMallocPhysical, rtMemHandle *handle, size_t size, rtMa
+ RUNTIME_HOOK_DEFINE(rtsMemFreePhysical, rtMemHandle *handle)
+ {
+     uintptr_t key = (handle == NULL) ? 0 : (uintptr_t)*handle;
++    memory_reservation_t *allocation = memory_begin_release(key, MEMORY_ALLOCATION_PHYSICAL);
+     rtError_t result = RUNTIME_HOOK_CALL(rt_library_entry, rtsMemFreePhysical, handle);
+-    if (result == RT_ERROR_NONE && key != 0) {
+-        memory_release(key, MEMORY_ALLOCATION_PHYSICAL);
+-    }
++    memory_finish_release(allocation, result == RT_ERROR_NONE);
+     return result;
+ }
+ 
+diff --git a/src/include/memory_ledger.h b/src/include/memory_ledger.h
+index 1af5444..9162b4e 100644
+--- a/src/include/memory_ledger.h
++++ b/src/include/memory_ledger.h
+@@ -26,7 +26,10 @@ typedef struct memory_reservation memory_reservation_t;
+ int memory_reserve(size_t size, memory_reservation_t **reservation);
+ int memory_commit(memory_reservation_t *reservation, uintptr_t key, memory_allocation_kind_t kind);
+ void memory_cancel(memory_reservation_t *reservation);
+-void memory_release(uintptr_t key, memory_allocation_kind_t kind);
++/* Detach the exact allocation before its key can be reused. The bytes remain
++ * charged until the vendor confirms release. A rejected release restores it. */
++memory_reservation_t *memory_begin_release(uintptr_t key, memory_allocation_kind_t kind);
++void memory_finish_release(memory_reservation_t *allocation, int released);
+ int memory_accounted_used(size_t *used);
+ 
+ #if defined(__cplusplus)
+diff --git a/src/memory_ledger.c b/src/memory_ledger.c
+index f145749..8307d20 100644
+--- a/src/memory_ledger.c
++++ b/src/memory_ledger.c
+@@ -404,11 +404,11 @@ void memory_cancel(memory_reservation_t *reservation)
+     free(reservation);
+ }
+ 
+-void memory_release(uintptr_t key, memory_allocation_kind_t kind)
++memory_reservation_t *memory_begin_release(uintptr_t key, memory_allocation_kind_t kind)
+ {
+     memory_reservation_t *found = NULL;
+     if (pthread_mutex_lock(&g_allocation_mutex) != 0) {
+-        return;
++        return NULL;
+     }
+     memory_reservation_t **cursor = &g_allocations;
+     while (*cursor != NULL) {
+@@ -420,17 +420,23 @@ void memory_release(uintptr_t key, memory_allocation_kind_t kind)
+         cursor = &(*cursor)->next;
+     }
+     (void)pthread_mutex_unlock(&g_allocation_mutex);
+-    if (found == NULL) {
++    return found;
++}
++
++void memory_finish_release(memory_reservation_t *allocation, int released)
++{
++    if (allocation == NULL) {
+         return;
+     }
+-
+-    if (g_ledger != NULL && lock_ledger() == ENPU_SUCCESS) {
+-        if (find_or_create_process_slot_locked() == ENPU_SUCCESS) {
+-            refund_locked(found->size);
+-        }
+-        unlock_ledger();
++    if (released) {
++        memory_cancel(allocation);
++        return;
+     }
+-    free(found);
++    /* A failed vendor free leaves ownership unchanged. No bytes were refunded. */
++    (void)pthread_mutex_lock(&g_allocation_mutex);
++    allocation->next = g_allocations;
++    g_allocations = allocation;
++    (void)pthread_mutex_unlock(&g_allocation_mutex);
+ }
+ 
+ int memory_accounted_used(size_t *used)
+diff --git a/test/acl_memory_adapter_test.c b/test/acl_memory_adapter_test.c
+index 7c12970..7016aef 100644
+--- a/test/acl_memory_adapter_test.c
++++ b/test/acl_memory_adapter_test.c
+@@ -22,6 +22,7 @@ static size_t pointer_bytes;
+ static size_t physical_bytes;
+ static unsigned initialized, post_device, device_selections;
+ 
++rt_entry_t rt_library_entry[RUNTIME_ENTRY_END];
+ LogConfig g_log_config;
+ void log_print(EnpuLogLevel level, const char *filename, int line, const char *format, ...)
+ {
+@@ -44,7 +45,14 @@ static aclError vendor_set_device(int32_t device)
+ 
+ static aclError vendor_info(aclrtMemAttr attr, size_t *available, size_t *total)
+ {
+-    (void)attr;
++    if (attr == ACL_DDR_MEM) {
++        *total = limit / 2;
++        *available = block;
++        return ACL_SUCCESS;
++    }
++    if (attr != ACL_HBM_MEM) {
++        return ACL_ERROR_INVALID_PARAM;
++    }
+     *total = layout == CANN_SEPARATE ? limit : 4 * limit;
+     *available = *total - separate_used;
+     return ACL_SUCCESS;
+@@ -128,6 +136,8 @@ static void check_layout(void)
+     CHECK(memory_layout(vendor_info, NULL, vendor_allocate) == CANN_UNKNOWN);
+     void *pointer = NULL;
+     CHECK(aclrtMalloc(&pointer, block, ACL_MEM_MALLOC_NORMAL_ONLY) != ACL_SUCCESS);
++    CHECK(aclrtSetDevice(0) != ACL_SUCCESS && device_selections == 0);
++    CHECK(aclrtFree(&allocation) != ACL_SUCCESS);
+     CHECK(allocations == 0);
+ }
+ 
+@@ -141,6 +151,14 @@ static void check_integrated_allocations(void)
+     expect_usage(0);
+     CHECK(aclrtMalloc(&pointer, block, ACL_MEM_MALLOC_NORMAL_ONLY) == ACL_SUCCESS);
+     expect_usage(block);
++    CHECK(aclrtSetDevice(0) == ACL_SUCCESS);
++    CHECK(initialized == 1 && post_device == 2 && device_selections == 3);
++    expect_usage(block);
++
++    size_t available = 0, total = 0;
++    CHECK(aclrtGetMemInfo(ACL_DDR_MEM, &available, &total) == ACL_SUCCESS);
++    CHECK(total == limit / 2 && available == block);
++    CHECK(aclrtGetMemInfo(ACL_HBM_MEM_HUGE, &available, &total) == ACL_ERROR_INVALID_PARAM);
+     refuse_release = true;
+     CHECK(aclrtFree(pointer) != ACL_SUCCESS);
+     expect_usage(block);
+@@ -174,7 +192,7 @@ static void check_separate_runtime(void)
+ {
+     layout = CANN_SEPARATE;
+     void *pointer = NULL;
+-    CHECK(aclrtSetDevice(0) == ACL_SUCCESS && post_device == 1 && initialized == 1);
++    CHECK(aclrtSetDevice(0) == ACL_SUCCESS && post_device == 2 && initialized == 1);
+     CHECK(aclrtMalloc(&pointer, block, ACL_MEM_MALLOC_NORMAL_ONLY) == ACL_SUCCESS);
+     expect_usage(block);
+     CHECK(aclrtFree(pointer) == ACL_SUCCESS);
+@@ -202,6 +220,72 @@ static void check_mixed_allocations(void)
+     expect_usage(0);
+ }
+ 
++static rtError_t vendor_rt_physical(rtDrvMemHandle *handle, size_t size, rtDrvMemProp_t *prop, uint64_t flags)
++{
++    (void)prop; (void)flags;
++    physical_bytes = size;
++    *handle = &allocation;
++    return RT_ERROR_NONE;
++}
++
++static rtError_t vendor_rt_free(rtDrvMemHandle handle)
++{
++    CHECK(handle == &allocation);
++    physical_bytes = 0;
++    return RT_ERROR_NONE;
++}
++
++static void check_physical_locations(void)
++{
++    layout = CANN_INTEGRATED;
++    const aclrtMemLocationType locations[] = {ACL_MEM_LOCATION_TYPE_HOST, ACL_MEM_LOCATION_TYPE_HOST_NUMA,
++                                               ACL_MEM_LOCATION_TYPE_DEVICE};
++    const rtMemLocationType rt_locations[] = {RT_MEMORY_LOC_HOST, RT_MEMORY_LOC_HOST_NUMA, RT_MEMORY_LOC_DEVICE};
++    rt_library_entry[HOOK_rtMallocPhysical].func_ptr = vendor_rt_physical;
++    rt_library_entry[HOOK_rtFreePhysical].func_ptr = vendor_rt_free;
++    for (size_t i = 0; i < sizeof(locations) / sizeof(locations[0]); ++i) {
++        size_t charged = locations[i] == ACL_MEM_LOCATION_TYPE_DEVICE ? block : 0;
++        aclrtPhysicalMemProp prop = {.location = {.type = locations[i]}};
++        aclrtDrvMemHandle handle = NULL;
++        CHECK(aclrtMallocPhysical(&handle, block, &prop, 0) == ACL_SUCCESS);
++        CHECK(physical_bytes == block);
++        expect_usage(charged);
++        CHECK(aclrtFreePhysical(handle) == ACL_SUCCESS);
++        expect_usage(0);
++        rtDrvMemProp_t rt_prop = {.side = rt_locations[i]};
++        rtDrvMemHandle rt_handle = NULL;
++        CHECK(rtMallocPhysical(&rt_handle, block, &rt_prop, 0) == RT_ERROR_NONE);
++        CHECK(physical_bytes == block);
++        expect_usage(charged);
++        CHECK(rtFreePhysical(rt_handle) == RT_ERROR_NONE);
++        expect_usage(0);
++    }
++}
++
++/* A vendor can reuse an address as soon as its own free has completed.
++ * Model two overlapping allocation lifetimes using the in-memory provider. */
++static aclError vendor_reuse_address(void *pointer)
++{
++    CHECK(pointer == &allocation);
++    void *next = NULL;
++    CHECK(aclrtMalloc(&next, block / 2, ACL_MEM_MALLOC_NORMAL_ONLY) == ACL_SUCCESS);
++    CHECK(next == pointer);
++    return ACL_SUCCESS;
++}
++
++static void check_reused_address(void)
++{
++    layout = CANN_INTEGRATED;
++    void *pointer = NULL;
++    CHECK(aclrtMalloc(&pointer, block, ACL_MEM_MALLOC_NORMAL_ONLY) == ACL_SUCCESS);
++    api.release = vendor_reuse_address;
++    CHECK(aclrtFree(pointer) == ACL_SUCCESS);
++    expect_usage(block / 2);
++    api.release = vendor_free;
++    CHECK(aclrtFree(pointer) == ACL_SUCCESS);
++    expect_usage(0);
++}
++
+ int main(void)
+ {
+     snprintf(shm_id, sizeof(shm_id), "acl-memory-test-%ld", (long)getpid());
+@@ -213,6 +297,8 @@ int main(void)
+     check_integrated_allocations();
+     check_mixed_allocations();
+     check_separate_runtime();
++    check_physical_locations();
++    check_reused_address();
+     CHECK(shm_unlink(ledger) == 0);
+     puts("PASS: layout, quota, allocation/release, rollback, refusal, single charge, mixed allocations");
+     return 0;
+diff --git a/test/stub/runtime/rt.h b/test/stub/runtime/rt.h
+index 3c53e2b..4fe0f77 100644
+--- a/test/stub/runtime/rt.h
++++ b/test/stub/runtime/rt.h
+@@ -31,7 +31,9 @@ typedef void *rtArgsEx_t;
+ typedef void *rtBarrierTaskInfo_t;
+ typedef void *rtCmoOpCode_t;
+ typedef void *rtCmoTaskInfo_t;
+-typedef void *rtDrvMemProp_t;
++typedef enum { RT_MEMORY_LOC_HOST, RT_MEMORY_LOC_DEVICE, RT_MEMORY_LOC_UNREGISTERED,
++               RT_MEMORY_LOC_MANAGED, RT_MEMORY_LOC_HOST_NUMA } rtMemLocationType;
++typedef struct { uint32_t side; } rtDrvMemProp_t;
+ typedef void *rtFftsPlusTaskInfo_t;
+ typedef void *rtFftsTaskInfo_t;
+ typedef void *rtKernelLaunchNames_t;

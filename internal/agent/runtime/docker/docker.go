@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // Driver runs containers via `docker`.
@@ -52,7 +53,7 @@ func (d *Driver) Detect(ctx context.Context) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	slog.Debug("runtime command", "runtime", "docker", "args", []string{"info", "--format", "{{.ServerVersion}}"})
+	slog.Debug("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"info", "--format", "{{.ServerVersion}}"}))
 	var stderr strings.Builder
 	cmd := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}")
 	cmd.Stderr = &stderr
@@ -102,7 +103,7 @@ func isUnixSocket(path string) bool {
 
 // ImageExists reports whether the image is present locally.
 func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
-	slog.Debug("runtime command", "runtime", "docker", "args", []string{"image", "inspect", image})
+	slog.Debug("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"image", "inspect", image}))
 	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", image).CombinedOutput()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -119,7 +120,7 @@ func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
 // RemoveImage deletes a local image. Docker refuses while a container still
 // uses it, and that refusal is what the operator needs to see.
 func (d *Driver) RemoveImage(ctx context.Context, image string) error {
-	slog.Info("runtime command", "runtime", "docker", "args", []string{"image", "rm", image})
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"image", "rm", image}))
 	out, err := exec.CommandContext(ctx, "docker", "image", "rm", image).CombinedOutput()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -180,7 +181,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 	if err := checkPullProxy(ctx); err != nil {
 		return err
 	}
-	slog.Info("runtime command", "runtime", "docker", "args", []string{"pull", image})
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"pull", image}))
 	// A registry login rides in a private config directory for this pull only,
 	// never in the arguments or the user's own docker config.
 	env, cleanupAuth, err := runtime.PullAuthEnv(ctx, image, os.Environ())
@@ -241,7 +242,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 		err = scan.err
 	}
 	if err != nil {
-		slog.Warn("runtime command failed", "runtime", "docker", "args", []string{"pull", image}, "err", err, "stderr_tail", scan.tail)
+		slog.Warn("runtime command failed", "runtime", "docker", "args", commandlog.Argv([]string{"pull", image}), "err", err, "stderr_tail", scan.tail)
 		if scan.tail != "" {
 			return runtime.MarkPullFailure(fmt.Errorf("docker pull: %w: %s", err, scan.tail), runtime.PullOutputFailure(scan.tail))
 		}
@@ -251,7 +252,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 
 // TagImage records a source-selected pull under the canonical catalog ref.
 func (d *Driver) TagImage(ctx context.Context, source, canonical string) error {
-	slog.Info("runtime command", "runtime", "docker", "args", []string{"tag", source, canonical})
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"tag", source, canonical}))
 	return exec.CommandContext(ctx, "docker", "tag", source, canonical).Run()
 }
 
@@ -262,7 +263,7 @@ func (d *Driver) HoldsImage(ctx context.Context, image string) (bool, error) {
 }
 
 func (d *Driver) SaveImage(ctx context.Context, image string, w io.Writer) error {
-	slog.Debug("runtime command", "runtime", "docker", "args", []string{"save", image})
+	slog.Debug("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"save", image}))
 	cmd := exec.CommandContext(ctx, "docker", "save", image)
 	cmd.Stdout = w
 	cmd.Stderr = io.Discard
@@ -279,7 +280,7 @@ func (d *Driver) LoadImage(ctx context.Context, image string, r io.Reader) error
 // A relayed archive is never a file here, so this is the only place its real
 // reference can be learned.
 func (d *Driver) LoadImageRef(ctx context.Context, image string, r io.Reader) (string, error) {
-	slog.Info("runtime command", "runtime", "docker", "args", []string{"load"}, "image", image)
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"load"}), "image", image)
 	cmd := exec.CommandContext(ctx, "docker", "load")
 	cmd.Stdin = r
 	var stdout, stderr strings.Builder
@@ -305,7 +306,7 @@ func (d *Driver) LoadImageFile(ctx context.Context, image, path string) error {
 // LoadImageFileRef loads the archive and returns the reference docker named on
 // stdout, or the image ID when the archive carries a single untagged image.
 func (d *Driver) LoadImageFileRef(ctx context.Context, image, path string) (string, error) {
-	slog.Info("runtime command", "runtime", "docker", "args", []string{"load", "-i", path}, "image", image)
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv([]string{"load", "-i", path}), "image", image)
 	cmd := exec.CommandContext(ctx, "docker", "load", "-i", path)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -370,6 +371,7 @@ func buildRunArgs(spec runtime.WorkloadSpec) []string {
 	args = append(args, spec.DockerRunArgs()...)
 	args = append(args, runtime.LabelArgs(spec.Labels)...)
 
+	args = append(args, spec.Resources.DockerArgs()...)
 	if spec.ShmBytes > 0 {
 		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmBytes, 10))
 	}
@@ -483,11 +485,11 @@ func (d *Driver) Logs(ctx context.Context, id string, follow bool, tail int) (io
 // Exec runs a command in the container.
 func (d *Driver) Exec(ctx context.Context, id string, cmd []string) ([]byte, error) {
 	args := append([]string{"exec", id}, cmd...)
-	slog.Info("runtime command", "runtime", "docker", "args", args)
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv(args))
 	c := exec.CommandContext(ctx, "docker", args...)
 	out, err := c.CombinedOutput()
 	if err != nil {
-		slog.Warn("runtime command failed", "runtime", "docker", "args", args, "err", err, "stderr_tail", tailOutput(string(out), 400))
+		slog.Warn("runtime command failed", "runtime", "docker", "args", commandlog.Argv(args), "err", err, "stderr_tail", tailOutput(string(out), 400))
 	}
 	return out, err
 }
@@ -539,7 +541,7 @@ func splitOutputLines(out string) []string {
 
 // output runs docker with a timeout and returns combined output.
 func output(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
-	slog.Debug("runtime command", "runtime", "docker", "args", args)
+	slog.Debug("runtime command", "runtime", "docker", "args", commandlog.Argv(args))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
@@ -555,7 +557,7 @@ func output(ctx context.Context, timeout time.Duration, args ...string) (string,
 		if cliNoSuchImage(msg) || cliNoSuchObject(msg) {
 			level = slog.LevelDebug
 		}
-		slog.Log(ctx, level, "runtime command failed", "runtime", "docker", "args", args, "err", err, "stderr_tail", msg)
+		slog.Log(ctx, level, "runtime command failed", "runtime", "docker", "args", commandlog.Argv(args), "err", err, "stderr_tail", msg)
 	}
 	return string(out), err
 }
@@ -564,7 +566,7 @@ func output(ctx context.Context, timeout time.Duration, args ...string) (string,
 // the audit trail for "who touched this node", so they log at INFO even on
 // success; pure reads through output stay at Debug.
 func outputMutating(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
-	slog.Info("runtime command", "runtime", "docker", "args", args)
+	slog.Info("runtime command", "runtime", "docker", "args", commandlog.Argv(args))
 	return output(ctx, timeout, args...)
 }
 

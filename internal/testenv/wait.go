@@ -42,6 +42,15 @@ func (e *Env) nodeReady(name string) (bool, string) {
 	if row.UUID == "" || row.State != store.NodeStateOnline {
 		return false, state
 	}
+	if !e.holdsSession(row.UUID) {
+		return false, state + ", no session"
+	}
+	// The first full replay goes out on its own goroutine after the session
+	// registers. A test that writes rows once the node is online expects
+	// later pushes, not that replay, to deliver them.
+	if e.app != nil && !e.app.Hub().InitialStateSettled(row.UUID) {
+		return false, state + ", initial desired state not settled"
+	}
 	if row.CPUCores == 0 {
 		return false, state + ", first status report not received"
 	}

@@ -61,9 +61,10 @@ func deploymentShape(dep *store.Deployment) (string, error) {
 
 // Request fields an edit cannot change (dto.DeploymentDraft.Locked). What a
 // deployment is - its model, template, engine and names - is fixed for every
-// shape; a multi-node or PD deployment also names its nodes, its replicas and
-// its dGPU slice rank by rank, which PUT /deployments/{id}/replicas and
-// /deployments/{id}/pd change instead.
+// shape; a multi-node or PD deployment also names its nodes, its replicas
+// (placement.units, the nodes each replica's ranks run on) and its dGPU slice
+// rank by rank, which PUT /deployments/{id}/replicas and /deployments/{id}/pd
+// change instead, together with the node list.
 var (
 	lockedIdentityFields = []string{
 		"model_id", "template_id", "template_spec_source", "template_spec_name", "scenario",
@@ -72,7 +73,7 @@ var (
 	lockedPerRankFields = []string{
 		"node_uuid", "node_uuids", "node_requirements", "placement_mode", "placement_strategy",
 		"master_addr", "master_port", "dist_group", "dist_role", "node_rank",
-		"replicas", "vram_limit_gib", "partition_backend",
+		"replicas", "vram_limit_gib", "partition_backend", "placement.units",
 	}
 )
 
@@ -111,6 +112,8 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		NNodes: max(dep.NNodes, 1), NodeRank: dep.NodeRank, DistGroup: dep.DistGroup, DistRole: dep.DistRole,
 		MasterAddr: dep.MasterAddr, MasterPort: dep.MasterPort,
 	}
+	// The deployment's own container limits, when it states any.
+	deployment.KeepStoredContainerResources(&req, dep)
 	// The switch the deployment runs with, which an edit sends back: one
 	// stored on where its launch does not allow it is off.
 	priority, err := deployment.StoredPriorityScheduling(dep, planning.RequirementVendor(reqs), shape == deploymentShapePD)
@@ -122,9 +125,13 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	if dep.VRAMLimitBytes > 0 {
 		req.VRAMLimitGiB = float64(dep.VRAMLimitBytes) / (1 << 30)
 	}
-	if req.QuickParams, err = storedObject(dep.QuickParams); err != nil {
+	stored, err := storedObject(dep.QuickParams)
+	if err != nil {
 		return dto.DeploymentDraft{}, err
 	}
+	// As a request states it: what the server keeps for a field of its own
+	// (an alias-less engine name) is not sent back, and the edit keeps it.
+	req.QuickParams = deploy.RequestQuickParams(stored)
 	if req.QuickParams == nil {
 		req.QuickParams = map[string]any{}
 	}

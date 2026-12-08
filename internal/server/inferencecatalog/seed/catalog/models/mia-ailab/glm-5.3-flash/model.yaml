@@ -29,14 +29,14 @@ specs:
   display_name_en: DGX Spark (GB10) · EXL3 4bpw · Multi-node · Speculative
   scenario: throughput
   engine: callable
-  # Upstream MiaAI-Lab image, pinned by digest (upstream tag v0.6.0-ae8d1c789b47;
-  # the repository keeps re-tagging, the digest does not move). ghcr is slow or
-  # unreachable from the mainland, so the deploy page offers two further
-  # sources, first one first: the gpuworks SWR namespace, a byte-identical
-  # public copy of the same manifest, and the NJU ghcr mirror.
-  image: ghcr.io/miaai-lab/glm-5.3-flash-exl3-2x-dgx-sparks-tensorfold@sha256:22789f0cb3dc308f0b2ce52a33961b88bd624af1725e91e8aba0a74a671bb969
+  # The gpuworks SWR copy of the upstream MiaAI-Lab image, a byte-identical
+  # public copy pinned by the same manifest digest (upstream tag
+  # v0.6.0-ae8d1c789b47; the upstream repository keeps re-tagging, the digest
+  # does not move). image_sources keeps the upstream ghcr original and the NJU
+  # ghcr mirror, which serve the same digest.
+  image: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/glm-5.3-flash-exl3-2x-dgx-sparks-tensorfold@sha256:22789f0cb3dc308f0b2ce52a33961b88bd624af1725e91e8aba0a74a671bb969
   image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/glm-5.3-flash-exl3-2x-dgx-sparks-tensorfold@sha256:22789f0cb3dc308f0b2ce52a33961b88bd624af1725e91e8aba0a74a671bb969
+  - ghcr.io/miaai-lab/glm-5.3-flash-exl3-2x-dgx-sparks-tensorfold@sha256:22789f0cb3dc308f0b2ce52a33961b88bd624af1725e91e8aba0a74a671bb969
   - ghcr.nju.edu.cn/miaai-lab/glm-5.3-flash-exl3-2x-dgx-sparks-tensorfold@sha256:22789f0cb3dc308f0b2ce52a33961b88bd624af1725e91e8aba0a74a671bb969
   # The ModelScope copy (the one deployed on the Spark pair) mirrors
   # brandonmusic/GLM-5.3-Flash-tr3-4bpw@5ab363a8 on Hugging Face: all 120

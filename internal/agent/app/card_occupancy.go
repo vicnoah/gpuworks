@@ -18,22 +18,13 @@ import (
 
 // Who else is using this node's cards.
 //
-// A node is not always the platform's alone: somebody logs in and starts a
-// training script or a vLLM of their own. That card's memory is then spoken
-// for by something the platform cannot see, let alone plan around, so
-// placing a replica on it ends in an out-of-memory failure at startup — the
-// platform's own accounting said the card was free.
+// A training job started outside the platform can hold GPU memory beyond
+// what the scheduler has reserved for its own instances.
 //
-// A process is "foreign" when the card it runs on holds none of this
-// agent's instances. That is deliberately coarser than matching process
-// IDs to containers: it never mistakes an idle card for a busy one, which
-// is the error that would cost a deployment, and it needs no cgroup
-// parsing. Its cost is that a card running only our instances is not
-// examined for a second, foreign workload. A card our instance shares with
-// processes found there before it joined them is read differently: the
-// server may place a memory-limited partition beside them and counts what
-// they hold (ADR 0068), so every process there beyond the one each of our
-// engines keeps on the card is somebody else's (readSharedCard).
+// On partition-only cards, ADR 0068 admits more partitions after deducting
+// foreign GPU memory. Check container roots so all workers of one partition
+// count as its own. A whole-card engine already claims the card and may run
+// any number of workers.
 
 // cardOccupancy is the last occupancy this agent established, by card
 // identity. The server writes a report's occupancy over what it had, so a
@@ -117,6 +108,10 @@ func (o *cardOccupancy) identOf(index int) (string, bool) {
 // before it is let go: about three minutes.
 const occupancyReleaseRounds = 3
 
+// All container lookups in one status report share the budget of a single
+// runtime inspection, even on nodes with many partitions.
+const partitionOwnershipBudget = 10 * time.Second
+
 // remember records a round that did find out, and reports which cards'
 // foreign use changed since the last one, so it is logged once rather than
 // every minute. A card found free after being used outside the platform keeps
@@ -173,10 +168,8 @@ func (o *cardOccupancy) knownForeign(ident string) []proto.CardProcess {
 	return append([]proto.CardProcess(nil), o.last[ident]...)
 }
 
-// readSharedCard reads a card our instances share with processes known to
-// be foreign there (known), listing procs, and returns the foreign ones. Our
-// engines keep one process each on a card - the rule the sleep residue's
-// reading relies on too - so slots of the listed processes are ours:
+// readSharedCard uses verified container ownership when available. Otherwise
+// the engine count determines how many processes can belong to this agent:
 //
 //   - a known foreign process still listed under its PID and name (the name
 //     guards against the PID being reused by a process of ours) is foreign,
@@ -189,22 +182,20 @@ func (o *cardOccupancy) knownForeign(ident string) []proto.CardProcess {
 //     counted foreign: overstating what the outside holds refuses a
 //     partition, understating it runs one out of memory.
 //
-// When which of them are ours is a guess - more processes than our engines
-// have places for, none known - the guess is recorded (guessed) and not taken
-// as knowledge: the next reading weighs those processes afresh, so once the
-// outside job leaves, an engine of ours that was counted foreign in its
-// place is ours again rather than foreign for as long as it runs.
-//
-// A known process no longer listed - one that exited, restarted under a new
-// PID, or was carried over a reboot without its PID (see load) - is not
-// reported: the card has been read. Its memory is not offered at once,
-// though: when nothing foreign is left, remember keeps the last answer for
-// the release rounds. The card is read so for as long as our instances stay
-// (readsShared).
-func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, bdf string) []proto.CardProcess {
+// A guess is reconsidered on the next reading. When all outside processes
+// are gone, remember releases their last reported memory after the usual rounds.
+func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, slots int, procs []gpu.ComputeProcess, bdf string, verified map[int]bool) []proto.CardProcess {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	previous, guessed := o.own[ident], o.guessed[ident]
+	if verified != nil {
+		// Actual owners supersede guesses, including one kept across a restart.
+		previous, guessed, slots = nil, nil, 0
+	} else if len(previous) > slots {
+		// Last round proved extra workers. Without that evidence this round,
+		// only the usual number of slots can be claimed.
+		previous = nil
+	}
 	own := map[int]string{}
 	var foreign, fresh []proto.CardProcess
 	for _, proc := range procs {
@@ -219,7 +210,7 @@ func (o *cardOccupancy) readSharedCard(ident string, known []proto.CardProcess, 
 		// Ours before known foreign: a process a guess counted foreign and
 		// a later reading found to be ours stays named in the last answer
 		// for the release rounds.
-		if name, ok := previous[proc.PID]; ok && name == proc.Name {
+		if name, ok := previous[proc.PID]; verified[proc.PID] || (ok && name == proc.Name) {
 			own[proc.PID] = proc.Name
 			continue
 		}
@@ -396,6 +387,8 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 		n.occupancy.restate(gpus)
 		return
 	}
+	lookupCtx, cancel := context.WithTimeout(ctx, partitionOwnershipBudget)
+	defer cancel()
 	sleeping := n.sleepingCardPIDs()
 	for i := range gpus {
 		card := &gpus[i]
@@ -403,31 +396,23 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 		if !accelerator.CardUsable(card.Ownership) {
 			continue
 		}
-		if n.cardSmoke.Touched(ident, smokeOccupancyGrace+asked.Sub(listed)) {
+		if n.cardSmoke.Load().runnerOrNil().Touched(ident, smokeOccupancyGrace+asked.Sub(listed)) {
 			// The runtime check's own process is on the card, or was when
 			// the vendor tool listed it. The check only asks cards nobody
 			// uses, so the last answer stands for this round.
 			n.occupancy.restateCard(card)
 			continue
 		}
-		// A card of ours is examined only when every instance on it sleeps
-		// and its engines' own processes are known: any other process there
-		// is somebody else's, and the server must refuse a wake onto it.
-		// Otherwise a card our instances share with processes known to be
-		// foreign is read by how many processes our engines keep there
-		// (readSharedCard), and any other card of ours is not examined: a
-		// new process there may be our engine's.
-		//
-		// A card that holds only partitions of ours is read so too: each
-		// partition's engine keeps one process there, so a job somebody
-		// starts beside them later is told from ours and reported
-		// (proto.PartitionSafetyForeignTrackedPartitioned). A card with a
-		// whole-card instance of ours is not: its engine keeps no fixed
-		// number of processes.
+		// A sleeper's known PIDs take precedence. Awake partitions and cards
+		// previously shared with outside jobs continue tracking those jobs.
 		own, examine := sleeping[ident]
 		if slots := ours[ident]; slots > 0 && !examine {
 			if known := n.occupancy.knownForeign(ident); len(known) > 0 || n.occupancy.readsShared(ident) || partitionsOnly[ident] {
-				card.ForeignProcesses = n.occupancy.readSharedCard(ident, known, slots, procs, card.PCIeBDF)
+				var verified map[int]bool
+				if partitionsOnly[ident] && !listed.Before(asked) {
+					verified = verifyPartitionPIDs(lookupCtx, n.engine, *card, procs, slots, len(known) > 0)
+				}
+				card.ForeignProcesses = n.occupancy.readSharedCard(ident, known, slots, procs, card.PCIeBDF, verified)
 			} else {
 				n.occupancy.noteEngines(ident, procs, card.PCIeBDF)
 			}
@@ -464,6 +449,24 @@ func (n *NodeRuntime) applyForeignProcesses(ctx context.Context, gpus []proto.GP
 		slog.Info("card is in use outside the platform",
 			"card", card.PCIeBDF, "processes", len(card.ForeignProcesses))
 	}
+}
+
+// The usual one-worker partition needs no runtime lookup. Recheck a previous
+// foreign report too, so one persisted before an upgrade can age out.
+func verifyPartitionPIDs(ctx context.Context, eng *engine.Engine, card proto.GPUInfo, procs []gpu.ComputeProcess, slots int, previouslyHeld bool) map[int]bool {
+	if eng == nil || ctx.Err() != nil {
+		return nil
+	}
+	var pids []int
+	for _, proc := range procs {
+		if gpu.SameBDF(proc.PCIeBDF, card.PCIeBDF) {
+			pids = append(pids, proc.PID)
+		}
+	}
+	if len(pids) == 0 || (len(pids) <= slots && !previouslyHeld) {
+		return nil
+	}
+	return eng.PartitionProcessPIDs(ctx, card, slots, pids)
 }
 
 // sleepingCardPIDs are the cards of ours on which every instance sleeps and
@@ -508,8 +511,7 @@ func (n *NodeRuntime) sleepingCardPIDs() map[string]map[int]bool {
 // its old generation counts for both.
 //
 // partitionsOnly are the cards of ours that hold only memory-limited
-// partitions (engine.HeldCards.Partitions), whose engines keep one process
-// each there.
+// partitions (engine.HeldCards.Partitions).
 func (n *NodeRuntime) cardsInUse() (cards map[string]int, partitionsOnly map[string]bool, known bool) {
 	var held engine.HeldCards
 	switch {

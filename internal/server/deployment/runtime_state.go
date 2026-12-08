@@ -29,8 +29,12 @@ func runtimeStateAt(rows Rows, d *store.Deployment, insts []store.Instance, prog
 			return state
 		}
 	}
+	// No running instance is on a connected node. A running one whose node
+	// has gone offline makes the deployment offline; one whose node only
+	// awaits reconnection keeps the state its instances last reported (ADR
+	// 0074, 2026-12-04 amendment).
 	for _, inst := range insts {
-		if inst.State == proto.InstRunning && !InstanceNodeOnline(rows, inst.NodeID) {
+		if inst.State == proto.InstRunning && instanceNodeGone(rows, inst.NodeID) {
 			return "offline"
 		}
 	}

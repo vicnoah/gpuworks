@@ -25,7 +25,7 @@ func TestCreateFallsBackLocallyOutsidePreferredNFSCache(t *testing.T) {
 		t.Fatalf("evaluate=%d %s err=%v", preview.Code, preview.Body.String(), err)
 	}
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create=%d %s; expected local fallback outside the NFS-cache scope", created.Code, created.Body.String())
 	}
@@ -65,7 +65,7 @@ func TestCreateOutsideDefaultNFSCacheFetchesIntoLocalStorageAtStart(t *testing.T
 		t.Fatalf("expected the form's single local storage target: %s", preview.Body.String())
 	}
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create=%d %s; expected public download into local storage", created.Code, created.Body.String())
 	}
@@ -103,7 +103,7 @@ func TestStorageFallbackPreservesExplicitDestinationAndMountFailures(t *testing.
 			}
 			body := fmt.Sprintf(`{"model_id":%d,"node_uuid":%q,"engine":"vllm","image":"vllm/vllm-openai:latest","model_source":{%s"storage_id":%d}}`, model.ID, node.UUID, tc.source, cache.ID)
 			created := httptest.NewRecorder()
-			h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			var refusal struct {
 				Code string `json:"code"`
 			}

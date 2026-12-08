@@ -28,7 +28,7 @@ func (s *Supervisor) launchAttempt(ctx context.Context, cfg *Config, provider Pr
 	s.mu.Lock()
 	s.cancelAttempt = cancel
 	s.mu.Unlock()
-	go func() {
+	s.workers.Go(func() {
 		defer cancel()
 		err := s.attempt(attemptCtx, cfg, provider, origin)
 		s.mu.Lock()
@@ -38,7 +38,7 @@ func (s *Supervisor) launchAttempt(ctx context.Context, cfg *Config, provider Pr
 		if err != nil && !errors.Is(err, errSuperseded) {
 			s.recordFailure(err)
 		}
-	}()
+	})
 }
 
 // attempt acquires, launches and verifies one connector, walking the automatic
@@ -331,6 +331,28 @@ func (s *Supervisor) newOutput() (*ConnectorOutput, error) {
 	return NewConnectorOutput(out), nil
 }
 
+// shutdown stops the connector and records that nothing is published. The
+// configuration stays enabled: the next server start resumes it, and a named
+// tunnel keeps its hostname while a quick one gets a new address.
+func (s *Supervisor) shutdown() {
+	if s.currentChild() != nil {
+		s.stopCurrent("the server is shutting down")
+	}
+	s.mu.Lock()
+	// A server that never had a configuration has nothing to report, and
+	// writing an observation for it would touch the data directory on the way
+	// out for no reason at all.
+	hadEntryPoint := s.revision != "" || s.state != StateDisabled || s.url != ""
+	s.state = StateDisabled
+	s.url = ""
+	s.message = "the connector service stopped; the entry point is closed with it"
+	s.gaveUp = false
+	if hadEntryPoint {
+		s.writeStatusLocked()
+	}
+	s.mu.Unlock()
+}
+
 // openLogWriter creates the rotating writer for the connector log. A log that
 // cannot be opened degrades to parsing only: losing the log must not lose the
 // entry point.
@@ -358,7 +380,7 @@ func (s *Supervisor) probeAsync(ctx context.Context) {
 	origin := s.originLocked()
 	s.mu.Unlock()
 
-	go func() {
+	s.workers.Go(func() {
 		defer func() {
 			s.mu.Lock()
 			s.probing = false
@@ -393,7 +415,7 @@ func (s *Supervisor) probeAsync(ctx context.Context) {
 			s.message = "the address is not answering right now: " + err.Error()
 			s.writeStatusLocked()
 		}
-	}()
+	})
 }
 
 func (s *Supervisor) originLocked() string {

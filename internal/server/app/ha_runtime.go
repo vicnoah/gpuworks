@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 )
 
 // haRuntime is what membership of a replicated control plane adds to one
@@ -26,6 +27,12 @@ type haRuntime interface {
 	// and listeners, so assembly leaves the stored state as the cluster has
 	// it and Close leaves the store open.
 	generation() bool
+	// clusterMember reports a member of a cluster: a generation, or a
+	// server with enrollment material. A server of the cluster build that
+	// was never initialized as a cluster is a single server and reports
+	// false. Initialization runs on a stopped server, so the answer holds
+	// for the App's life.
+	clusterMember() bool
 	// assemble adds the member's part to a business App being assembled, once
 	// its token signer and catalog package store exist: it checks the store
 	// against the member's enrollment and prepares the enrollment endpoint.
@@ -39,9 +46,10 @@ type haRuntime interface {
 	// A later failure that must end Run is sent on failed. stop is called
 	// once, after Run has drained business.
 	start(ctx context.Context, a *App, failed chan<- error) (stop func(), err error)
-	// runController runs the controller and the Agent upgrade loop only
-	// while this member is the local scheduling leader, until ctx ends.
-	runController(ctx context.Context, a *App, run func(context.Context))
+	// runLeaderTerm runs run once per leadership term: only while this
+	// member is the local scheduling leader, each term on a fresh context
+	// that ends, and is waited for, when the term does; until ctx ends.
+	runLeaderTerm(ctx context.Context, a *App, run func(context.Context))
 	// beforeClose withdraws what still uses the store. While it fails the
 	// App keeps its store and its runtime lease, and Close reports the error.
 	beforeClose(a *App) error
@@ -81,15 +89,18 @@ func (a *App) startMember(ctx context.Context, failed chan<- error) (func(), err
 	return stop, nil
 }
 
-// runController reconciles deployments into instances and dispatches Agent
-// upgrades. Among members only the local scheduling leader does: both loops
-// run in the one run the leader supervision is given, and share its leader
-// observation (ADR 0090 decision 10).
-func (a *App) runController(ctx context.Context) {
-	run := func(ctx context.Context) { a.agentUpgrades.RunBeside(ctx, a.ctrl.Run) }
+// runLeaderTerm runs the leader-only workers (businessWorkerPlan): the
+// controller, the Agent upgrade loop and every other loop whose actions must
+// happen once for the cluster. Among members only the local scheduling leader
+// runs them, all in the one run each leadership term is given, sharing its
+// leader observation (ADR 0090 decision 10, ADR 0109 decision 2). A term that
+// ends is cancelled and waited for before the next one starts; each term
+// starts its workers again, on fresh state.
+func (a *App) runLeaderTerm(ctx context.Context, workers []leaderterm.Worker) {
+	run := func(ctx context.Context) { leaderterm.RunTerm(ctx, workers, a.termTrace) }
 	if a.ha == nil {
 		run(ctx)
 		return
 	}
-	a.ha.runController(ctx, a, run)
+	a.ha.runLeaderTerm(ctx, a, run)
 }

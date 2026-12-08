@@ -29,12 +29,55 @@ func (a *apiHandlers) logAccountChange(r *http.Request, action string, target ui
 	a.d.Log.Info("account changed", attrs...)
 }
 
-func userDTO(u store.User) dto.User {
-	return dto.User{
+// userDTO is u as an administrator sees it, with its view (store.AccountViews).
+func userDTO(u store.User, v store.AccountView) dto.User {
+	out := dto.User{
 		ID: u.ID, Username: u.Username, Role: u.Role, LocalAdmin: u.IsLocalAdmin(),
-		Disabled: u.DisabledAt != nil, DisabledAt: u.DisabledAt,
+		Disabled: v.State == store.AccountDisabled, DisabledAt: v.DisabledSince,
+		State: string(v.State), APIKeysActive: v.APIKeysActive, APIKeysUsable: v.APIKeysUsable,
+		Actions: dto.UserActions{CanLock: v.Actions.Lock, CanUnlock: v.Actions.Unlock, CanDisable: v.Actions.Disable,
+			CanEnable: v.Actions.Enable, CanRevokeAPIKeys: v.Actions.RevokeAPIKeys},
 		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
+	if v.Lock != nil {
+		out.Lock = &dto.UserLock{Reason: v.Lock.Reason, LockedAt: v.Lock.Since, Until: v.Lock.Until}
+	}
+	return out
+}
+
+// userDTOs is rows, accounts of tenant, as an administrator sees them.
+func userDTOs(tenant *store.TenantStore, rows []store.User) ([]dto.User, error) {
+	views, err := tenant.AccountViews(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dto.User, len(rows))
+	for i, row := range rows {
+		out[i] = userDTO(row, views[i])
+	}
+	return out, nil
+}
+
+// writeUser answers u, an account of tenant, as an administrator sees it.
+func writeUser(w http.ResponseWriter, tenant *store.TenantStore, u *store.User) {
+	items, err := userDTOs(tenant, []store.User{*u})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items[0])
+}
+
+// callerTenant is the store's handle on the tenant of the request's caller
+// (ADR 0094 decision 4): an account of another tenant reads as missing, so
+// its id answers 404 USER_NOT_FOUND (ADR 0100 decision 6).
+func (a *apiHandlers) callerTenant(r *http.Request) *store.TenantStore {
+	claims, _ := a.claimsFromRequest(r)
+	tenant := store.DefaultTenantID
+	if claims.TenantID != 0 {
+		tenant = store.TenantID(claims.TenantID)
+	}
+	return a.d.Store.InTenant(tenant)
 }
 
 func externalIdentityDTO(i store.UserIdentity) dto.ExternalIdentity {
@@ -51,22 +94,25 @@ func (a *apiHandlers) listUsers(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
-	rows, err := a.d.Store.ListUsers()
+	tenant := a.callerTenant(r)
+	rows, err := tenant.ListUsers()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	items := make([]dto.User, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, userDTO(row))
+	items, err := userDTOs(tenant, rows)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(items))
 }
 
 // disableUser disables an account: its sessions end at once, and its sign-in,
-// platform tokens and inference API keys are refused. The last enabled local
-// administrator cannot be disabled (ADR 0071 decision 11), which also keeps an
-// administrator from locking themselves out by disabling their own account.
+// platform tokens and inference API keys are refused. The last local
+// administrator who can sign in (enabled and not locked) cannot be disabled
+// (ADR 0071 decision 11, ADR 0100 decision 4), which also keeps an
+// administrator from shutting themselves out by disabling their own account.
 func (a *apiHandlers) disableUser(w http.ResponseWriter, r *http.Request) {
 	a.setUserDisabled(w, r, true)
 }
@@ -85,21 +131,13 @@ func (a *apiHandlers) setUserDisabled(w http.ResponseWriter, r *http.Request, di
 		u   *store.User
 		err error
 	)
+	tenant := a.callerTenant(r)
 	if disabled {
-		u, err = a.d.Store.DisableUser(id)
+		u, err = tenant.DisableUser(id)
 	} else {
-		u, err = a.d.Store.EnableUser(id)
+		u, err = tenant.EnableUser(id)
 	}
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeProductError(w, http.StatusNotFound, ErrorUserNotFound, "no account has this id", map[string]any{"id": id})
-		return
-	case errors.Is(err, store.ErrLastLocalAdmin):
-		writeProductError(w, http.StatusForbidden, ErrorLastLocalAdmin,
-			"this is the last enabled local administrator; the platform needs one to stay reachable", nil)
-		return
-	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err)
+	if writeAccountWriteError(w, id, err) {
 		return
 	}
 	action := "enable"
@@ -107,7 +145,24 @@ func (a *apiHandlers) setUserDisabled(w http.ResponseWriter, r *http.Request, di
 		action = "disable"
 	}
 	a.logAccountChange(r, action, id, "")
-	writeJSON(w, http.StatusOK, userDTO(*u))
+	writeUser(w, tenant, u)
+}
+
+// writeAccountWriteError answers the store's refusal of a state write to
+// the account id, or its failure, and reports whether there was one.
+func writeAccountWriteError(w http.ResponseWriter, id uint, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, store.ErrNotFound):
+		writeProductError(w, http.StatusNotFound, ErrorUserNotFound, "no account has this id", map[string]any{"id": id})
+	case errors.Is(err, store.ErrLastLocalAdmin):
+		writeProductError(w, http.StatusForbidden, ErrorLastLocalAdmin,
+			"this is the last local administrator who can sign in; the platform needs one to stay reachable, so it cannot be disabled or locked", nil)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+	return true
 }
 
 // listUserIdentities answers the account's links to outside identity sources.

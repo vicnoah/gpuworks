@@ -75,7 +75,7 @@ const (
 func LaneFor(kind string) string {
 	switch kind {
 	case StreamPeerRelaySend, StreamPeerRelayReceive, StreamLogtail, StreamTunnel, StreamModelRead, StreamModelWrite, StreamImageRead, StreamImageWrite, StreamLargeFileRead, StreamAgentUpgrade,
-		StreamStorageUpload, StreamStorageDownload, StreamDiagnosticsRead, StreamTelemetry:
+		StreamStorageUpload, StreamStorageDownload, StreamDiagnosticsRead, StreamTelemetry, StreamLaneRetire:
 		return LaneData
 	default:
 		return LaneCtrl
@@ -139,6 +139,10 @@ const (
 	// the model's host path, so the server names a launch with no alias
 	// only on an agent that advertises this.
 	CapLaunchNameVerbatim = "launch.name_verbatim"
+	// CapLaunchResourceLimits: the agent's runtime enforces a launch's
+	// container CPU and memory limits (ResolvedLaunch.Resources, ADR 0121). An
+	// agent without it says why in Hello.ResourceLimitsUnavailable.
+	CapLaunchResourceLimits = "launch.resource_limits"
 )
 
 // Server capabilities, advertised in the server's Hello.Caps.
@@ -270,6 +274,11 @@ type Hello struct {
 	// (ManagedDirGroupKey), so the server can name the ones whose deployment
 	// is gone in its replay (DesiredState.ReleasedDirGroups).
 	ManagedDirGroups []string `json:"managed_dir_groups,omitempty"`
+	// ResourceLimitsUnavailable is why the agent does not declare
+	// CapLaunchResourceLimits: ErrorResourceLimitsRuntimeUnsupported or
+	// ErrorResourceLimitsCgroupUnavailable. Empty when it declares the capability,
+	// and from an agent older than it.
+	ResourceLimitsUnavailable string `json:"resource_limits_unavailable,omitempty"`
 }
 
 // Reject explains why a connection is being closed. It is sent before the
@@ -415,13 +424,17 @@ type SysInfo struct {
 	ModelsRoot       string `json:"models_root,omitempty"`
 	RuntimeDriver    string `json:"runtime_driver,omitempty"`
 	RuntimePlugin    string `json:"runtime_plugin,omitempty"`
-	// RuntimeGPUBlocked is the code for why the selected container runtime
-	// cannot give a container this node's accelerators, or is empty when
-	// it can (accelerator.RuntimeGPUBlocked*). The agent decides it,
-	// because only the agent can see whether the vendor's container plugin
-	// is installed; the server cannot tell from RuntimePlugin, which is a
-	// display string. A code rather than a sentence, so the operator reads
-	// it in their own language.
+	// RuntimeGPUBlocked is the code for why this node's container runtime
+	// cannot run instances, or is empty when it can: the selected runtime
+	// cannot give a container the node's accelerators
+	// (accelerator.RuntimeGPUBlocked*), or the runtime the agent was told
+	// to use never came up and RuntimeDriver is empty
+	// (RuntimeUnavailable*, ADR 0097). The agent decides it, because only
+	// the agent can see whether the vendor's container plugin is installed
+	// or its runtime answers; the server cannot tell from RuntimePlugin,
+	// which is a display string, nor from an empty RuntimeDriver, which an
+	// older agent also sends while it starts. A code rather than a
+	// sentence, so the operator reads it in their own language.
 	RuntimeGPUBlocked string `json:"runtime_gpu_blocked,omitempty"`
 	// PeerMemory is whether the host's RDMA NICs can register this node's
 	// cards' memory: PeerMemoryLoaded or PeerMemoryMissing for the vendor's

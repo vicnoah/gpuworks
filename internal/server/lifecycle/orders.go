@@ -76,6 +76,14 @@ func (o *Orders) ConsumePlacementHint(deploymentID uint, node string) {
 	o.hints[deploymentID] = queued[1:]
 }
 
+// ForgetPlacementHints drops every deployment's queued placement hints. The
+// order lock is not touched.
+func (o *Orders) ForgetPlacementHints() {
+	o.hintMu.Lock()
+	defer o.hintMu.Unlock()
+	o.hints = nil
+}
+
 // ForgetPlacementHint drops the deployment's queued nodes.
 func (o *Orders) ForgetPlacementHint(deploymentID uint) {
 	o.HintPlacement(deploymentID, nil)

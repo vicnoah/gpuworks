@@ -18,8 +18,13 @@ const (
 // Item separates observed facts from actions and information unavailable locally.
 // These observations are transient; they are never persisted as resource state.
 type Item struct {
-	ID      string   `json:"id"`
-	Status  string   `json:"status"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// Code is the reason of an item that needs one to be told apart from
+	// others with the same ID and status, such as an unknown database: an
+	// UPPER_SNAKE code with client text, which scripts read instead of
+	// Summary. Empty for the others.
+	Code    string   `json:"code,omitempty"`
 	Summary string   `json:"summary"`
 	Details []string `json:"details,omitempty"`
 	Action  string   `json:"action,omitempty"`

@@ -106,6 +106,8 @@ type Facts struct {
 	// sleepRefusal together make a deployment asleep, which is why a replica
 	// down for another reason never reads as asleep.
 	sleepRefusal bool
+	// pdUnavailable is a missing PD role the gateway cannot serve without.
+	pdUnavailable bool
 }
 
 // Asleep reports the gateway refusing every request because the replicas it
@@ -144,6 +146,7 @@ func (f Facts) State() string {
 func FactsOf(rows Rows, view ReplicaView, insts []store.Instance) Facts {
 	incomplete := planning.GroupsIncomplete(OnlineInstances(rows, insts))
 	facts := Facts{Roles: map[string]ReplicaCounts{}}
+	prefillFallback := view.Mode.DecodeServesAlone && view.PD.EffectiveFallback() == pdmode.FallbackDecode
 	refused, sleepCause := false, true
 	for _, role := range view.Roles() {
 		counts := replicaCountsOf(rows, view, role, incomplete)
@@ -159,6 +162,9 @@ func FactsOf(rows Rows, view ReplicaView, insts []store.Instance) Facts {
 		// The gateway has nothing awake to answer this role: an outage, and an
 		// outage caused by sleep only when the role is asleep rather than down.
 		refused = true
+		if view.PD != nil && (role != pdmode.RolePrefill || !prefillFallback) {
+			facts.pdUnavailable = true
+		}
 		if counts.Asleep == 0 {
 			sleepCause = false
 		}
@@ -305,15 +311,18 @@ func NewReplicaView(rows Rows, d *store.Deployment, insts []store.Instance) (Rep
 // StateDeleting is a deployment whose delete is in flight.
 const StateDeleting = "deleting"
 
-// States are every state a deployment shows (EffectiveState): the runtime
-// states, the delete in flight, and the two sleep states.
-var States = []string{"pending", "pulling", "starting", "running", "offline", "failed", "stopped", StateDeleting, StateSleeping, StateAsleep}
+// StatePartial is a PD deployment with an awake role but no complete route.
+const StatePartial = planning.PDStatePartial
+
+// States are every state a deployment shows (EffectiveState).
+var States = []string{"pending", "pulling", "starting", "running", "offline", "failed", "stopped", StateDeleting, StateSleeping, StateAsleep, StatePartial}
 
 // EffectiveState is the one state a deployment shows, wherever it is shown:
 // a delete in flight outranks whatever the runtime reports, and a deployment
 // the gateway refuses every request of because the replicas it needs sleep
 // is asleep (or sleeping, while the order is still being carried out) rather
-// than the running state its engines keep reporting.
+// than the running state its engines keep reporting. PD is partial when an
+// engine is running but a role needed to serve requests is unavailable.
 //
 // A partly slept deployment keeps the runtime state: its awake replicas serve,
 // and asleep_replicas says how many do not, so the row shows both instead of
@@ -322,8 +331,13 @@ func EffectiveState(d *store.Deployment, runtimeState string, facts Facts) strin
 	if d.State == store.DeployDeleting {
 		return StateDeleting
 	}
-	if runtimeState == "running" && facts.Asleep() {
-		return facts.State()
+	if runtimeState == "running" {
+		if facts.Asleep() {
+			return facts.State()
+		}
+		if facts.pdUnavailable && facts.Ready > 0 {
+			return StatePartial
+		}
 	}
 	return runtimeState
 }

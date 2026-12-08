@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"time"
 
 	"github.com/canonical/go-dqlite/v3/client"
@@ -26,7 +27,14 @@ func ProbeMember(ctx context.Context, address, expectedKey string, trust *identi
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	defer func() {
-		if err := ctx.Err(); err != nil {
+		err := ctx.Err()
+		// The socket carries the same deadline, and its timeout can return
+		// before the context timer publishes ctx.Err(). A socket timeout once
+		// that deadline passed is the call's deadline all the same.
+		if deadline, ok := ctx.Deadline(); err == nil && errors.Is(resultErr, os.ErrDeadlineExceeded) && ok && !time.Now().Before(deadline) {
+			err = context.DeadlineExceeded
+		}
+		if err != nil {
 			resultErr = errors.Join(err, resultErr)
 		}
 	}()

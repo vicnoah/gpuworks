@@ -4,20 +4,22 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 // RoutingDeployments returns the active deployment rows needed by the proxy's
 // in-memory routing table. It deliberately avoids joins and preloads.
 func (s *Store) RoutingDeployments() ([]Deployment, error) {
 	var rows []Deployment
-	err := s.reader().Where("desired_state = ?", string(DeployActive)).Order("id desc").Find(&rows).Error
+	err := acrossTenants(s.reader()).db.Where("desired_state = ?", string(DeployActive)).Order("id desc").Find(&rows).Error
 	return rows, err
 }
 
 // RoutingInstances returns running instance rows for the proxy route table.
 func (s *Store) RoutingInstances() ([]Instance, error) {
 	var rows []Instance
-	err := s.reader().Where("state = ?", "running").Order("id desc").Find(&rows).Error
+	err := acrossTenants(s.reader()).db.Where("state = ?", "running").Order("id desc").Find(&rows).Error
 	return rows, err
 }
 
@@ -58,9 +60,10 @@ func (s *Store) RoutingNodes() (uuids map[uint]string, drivers map[uint]string, 
 // so the query count stays constant as the fleet grows.
 
 // NodeIdentities returns only what is needed to name a node and show its
-// connection, newest first as ListNodes orders them: identity, state, labels
-// and recovery_phase (Node.ConnectionState shows a node being restored as
-// connecting). GPUs and credential flags are left out: a list of a thousand
+// connection, newest first as ListNodes orders them: identity, state, labels,
+// recovery_phase (Node.ConnectionState shows a node being restored as
+// connecting) and last_seen_at (Node.AwaitsReconnection tells a node seen
+// before from one never connected). GPUs and credential flags are left out: a list of a thousand
 // nodes would otherwise load every GPU row to print a label.
 func (s *Store) NodeIdentities() ([]Node, error) {
 	var nodes []Node
@@ -69,7 +72,7 @@ func (s *Store) NodeIdentities() ([]Node, error) {
 }
 
 // nodeIdentityColumns are the columns NodeIdentities reads.
-var nodeIdentityColumns = []string{"id", "uuid", "name", "hostname", "state", "labels", "recovery_phase"}
+var nodeIdentityColumns = []string{"id", "uuid", "name", "hostname", "state", "labels", "recovery_phase", "last_seen_at"}
 
 // NodesForStorageStatus is NodeIdentities with the disk usage each node last
 // reported (path_usage and when it was observed): what a storage's per-node
@@ -92,9 +95,9 @@ func (s *Store) ListModelFiles() ([]ModelFile, error) {
 // same row FirstScheduleEvent returns for one deployment.
 func (s *Store) FirstScheduleEvents() (map[uint]InstanceEvent, error) {
 	var events []InstanceEvent
-	firsts := s.reader().Model(&InstanceEvent{}).Select("MIN(id)").
+	firsts := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("MIN(id)").
 		Where("kind = ? AND deployment_id <> 0", EventKindSchedule).Group("deployment_id")
-	if err := s.reader().Where("id IN (?)", firsts).Find(&events).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Where("id IN (?)", firsts).Find(&events).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[uint]InstanceEvent, len(events))
@@ -108,9 +111,9 @@ func (s *Store) FirstScheduleEvents() (map[uint]InstanceEvent, error) {
 // one query for a list: what the deployment's placement status shows.
 func (s *Store) LatestScheduleEvents() (map[uint]InstanceEvent, error) {
 	var events []InstanceEvent
-	latest := s.reader().Model(&InstanceEvent{}).Select("MAX(id)").
+	latest := acrossTenants(s.reader()).db.Model(&InstanceEvent{}).Select("MAX(id)").
 		Where("kind = ? AND deployment_id <> 0", EventKindSchedule).Group("deployment_id")
-	if err := s.reader().Where("id IN (?)", latest).Find(&events).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Where("id IN (?)", latest).Find(&events).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[uint]InstanceEvent, len(events))
@@ -141,7 +144,23 @@ func (s *Store) RecentLatestScheduleEvents(since time.Time) (map[uint]InstanceEv
 }
 
 func recentScheduleEventsQuery(db *gorm.DB, firstID uint) *gorm.DB {
+	db = acrossTenants(db).db
 	latest := db.Model(&InstanceEvent{}).Select("MAX(id)").
 		Where("kind = ? AND deployment_id <> 0 AND id >= ?", EventKindSchedule, firstID).Group("deployment_id")
 	return db.Where("id IN (?)", latest)
+}
+
+// NodesWithoutRuntime is those of nodeIDs whose agent reports that the
+// runtime it was told to use never came up (proto.RuntimeUnavailable, ADR
+// 0097), with their identity and the code, in one query however many nodes
+// are asked about.
+func (s *Store) NodesWithoutRuntime(nodeIDs []uint) ([]Node, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	var nodes []Node
+	err := s.reader().Select(append(append([]string(nil), nodeIdentityColumns...), "runtime_driver", "runtime_gpu_blocked")).
+		Where("id IN ? AND runtime_gpu_blocked IN ?", nodeIDs, proto.RuntimeUnavailableCodes()).
+		Find(&nodes).Error
+	return nodes, err
 }

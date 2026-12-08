@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // siteCap refuses every node once allow inserts were let through, the way
@@ -73,7 +74,7 @@ func guardedProviderHandlers(t *testing.T, guard store.NodeEnrollmentGuard) (*ap
 	t.Helper()
 	drv := &guardProviderDriver{}
 	provider.Register(drv)
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

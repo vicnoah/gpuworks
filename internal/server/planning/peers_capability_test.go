@@ -44,11 +44,11 @@ func TestThePeersFileGoesOnlyToAnAgentThatWritesIt(t *testing.T) {
 		}
 	}
 	withPeers := deploy.ResolvedLaunch{Peers: &proto.PeersFile{Version: proto.PeersFileVersion}}
-	refusal := agentCapabilityRefusal(older, &store.Node{Name: "gb10-3", UUID: "n3"}, withPeers)
+	refusal := agentCapabilityRefusal(older, "", &store.Node{Name: "gb10-3", UUID: "n3"}, withPeers)
 	if refusal == nil || refusal.Code != scheduler.ReasonAgentCapabilityMissing || refusal.Params["capability"] != proto.CapPeersFile {
 		t.Fatalf("refusal = %+v", refusal)
 	}
-	if refusal := agentCapabilityRefusal(current, &store.Node{Name: "gb10-3"}, withPeers); refusal != nil {
+	if refusal := agentCapabilityRefusal(current, "", &store.Node{Name: "gb10-3"}, withPeers); refusal != nil {
 		t.Fatalf("current agent refused: %+v", refusal)
 	}
 }

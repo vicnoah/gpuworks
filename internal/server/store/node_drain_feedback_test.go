@@ -16,23 +16,23 @@ func TestLatestDrainFailureIgnoresRetainedGenerationsWithBoundedReads(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&Deployment{ModelID: 1, NodeID: node.ID, State: "active"})
+	dep, err := st.CreateDeployment(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: 1, NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := st.CreateInstance(&Instance{UUID: "source-rank", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning})
+	source, err := st.CreateInstance(&Instance{TenantID: DefaultTenantID, UUID: "source-rank", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning})
 	if err != nil {
 		t.Fatal(err)
 	}
 	history := make([]Instance, 500)
 	for i := range history {
-		history[i] = Instance{UUID: fmt.Sprintf("old-%d", i), DeploymentID: dep.ID, NodeID: node.ID + 1, State: proto.InstFailed, Message: "old failed rank", NNodes: 2, DistGroup: "collective", DistAttempt: i + 1}
+		history[i] = Instance{TenantID: DefaultTenantID, UUID: fmt.Sprintf("old-%d", i), DeploymentID: dep.ID, NodeID: node.ID + 1, State: proto.InstFailed, Message: "old failed rank", NNodes: 2, DistGroup: "collective", DistAttempt: i + 1}
 	}
 	if err := st.DB().CreateInBatches(history, 20).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, uuid := range []string{"latest-follower", "latest-leader"} {
-		if _, err := st.CreateInstance(&Instance{UUID: uuid, DeploymentID: dep.ID, NodeID: node.ID + 1, State: proto.InstStarting, NNodes: 2, DistGroup: "collective", DistAttempt: 501, Headless: uuid == "latest-follower"}); err != nil {
+		if _, err := st.CreateInstance(&Instance{TenantID: DefaultTenantID, UUID: uuid, DeploymentID: dep.ID, NodeID: node.ID + 1, State: proto.InstStarting, NNodes: 2, DistGroup: "collective", DistAttempt: 501, Headless: uuid == "latest-follower"}); err != nil {
 			t.Fatal(err)
 		}
 	}

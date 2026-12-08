@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -56,10 +54,9 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusUnauthorized, ErrorInvalidCredentials, "invalid username or password", nil)
 		return
 	}
-	if errors.Is(err, store.ErrUserDisabled) {
+	if writeAccountRefusal(w, err) {
 		// Only someone who proved the account's password learns this.
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
-		writeProductError(w, http.StatusForbidden, ErrorUserDisabled, "this account is disabled; ask an administrator to enable it", nil)
 		return
 	}
 	if err != nil {
@@ -78,6 +75,11 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	policy := a.sessionPolicy.Normalized()
 	credential, session, err := a.d.Store.CreateManagementSession(u, policy.IdleTimeout, policy.MaxLifetime)
 	if err != nil {
+		// Disabled or locked between the password check and the session.
+		if writeAccountRefusal(w, err) {
+			a.usageCounters().Inc(usagereport.KindLogin, "failed")
+			return
+		}
 		a.writeManagementAuthError(w, err)
 		return
 	}
@@ -93,6 +95,7 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setManagementCookie(w, r, credential, session.AbsoluteExpiresAt)
+	noteCredential(w, auth.SessionRef(session.TokenHash), true)
 	a.usageCounters().Inc(usagereport.KindLogin, "ok")
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": map[string]any{
@@ -117,6 +120,9 @@ func (a *apiHandlers) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	if hash, err := a.managementSessionHash(r); err == nil && (len(hashes) == 0 || hashes[0] != hash) {
 		hashes = append(hashes, hash)
+	}
+	if len(hashes) > 0 {
+		noteCredential(w, auth.SessionRef(hashes[0]), false)
 	}
 	for _, hash := range hashes {
 		if a.d.Store == nil {
@@ -192,7 +198,7 @@ func (a *apiHandlers) authenticateManagement(r *http.Request) (auth.Claims, *sto
 			return auth.Claims{}, nil, auth.ErrInvalidToken
 		}
 	}
-	return auth.Claims{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: hash, LocalAdmin: u.IsLocalAdmin()}, session, nil
+	return auth.Claims{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: hash, LocalAdmin: u.IsLocalAdmin(), TenantID: uint(u.TenantID)}, session, nil
 }
 
 func (a *apiHandlers) claimsFromRequest(r *http.Request) (auth.Claims, bool) {
@@ -203,17 +209,98 @@ func (a *apiHandlers) claimsFromRequest(r *http.Request) (auth.Claims, bool) {
 	return id.claims, err == nil
 }
 
-func (a *apiHandlers) managementStreamAllowed(r *http.Request, admin bool) bool {
+// managementStreamAllowed authenticates a long-lived stream's request
+// again, as its route's checks did when it opened, and asks the role
+// ceiling for act again with the identity read now; auth.NoAction for a
+// stream that takes none.
+func (a *apiHandlers) managementStreamAllowed(r *http.Request, act auth.Action) bool {
 	id, err := a.authenticateIdentity(r)
-	return err == nil && (!admin || id.claims.Role == "admin")
+	return err == nil && streamMay(id.claims, act)
+}
+
+// streamAccess is what a long-lived stream's re-check found.
+type streamAccess int
+
+const (
+	streamAllowed streamAccess = iota
+	// streamRefused: the sign-in is gone (revoked, expired, its account
+	// disabled or locked) or the role may no longer take the action.
+	streamRefused
+	// streamUnchecked: the store could not answer, so neither is known.
+	streamUnchecked
+)
+
+// managementStreamAccess is managementStreamAllowed that tells a refusal from
+// a check the store could not answer, split as writeManagementAuthError
+// splits 401/403 from 503.
+func (a *apiHandlers) managementStreamAccess(r *http.Request, act auth.Action) streamAccess {
+	id, err := a.authenticateIdentity(r)
+	if err == nil {
+		if streamMay(id.claims, act) {
+			return streamAllowed
+		}
+		return streamRefused
+	}
+	if platformTokenRefused(err) || signInGone(err) {
+		return streamRefused
+	}
+	return streamUnchecked
+}
+
+// streamMay reports whether a stream's caller, re-read, may still take act:
+// always for auth.NoAction, else what the role ceiling says.
+func streamMay(claims auth.Claims, act auth.Action) bool {
+	return act == auth.NoAction || claims.May(act)
+}
+
+// errPlatformTokenOwnerDisabled is authenticateIdentity's answer for a whole
+// platform token whose account is disabled. It is not store.ErrUserDisabled:
+// a session of a disabled account reads as gone (401), while the token was
+// kept and is refused with the reason (ADR 0085 decision 7).
+var errPlatformTokenOwnerDisabled = errors.New("the platform token's account is disabled")
+
+// platformTokenOwnerLocked is authenticateIdentity's answer for a whole
+// platform token whose account is locked: refused with ACCOUNT_LOCKED and the
+// lock, like a disabled owner's (ADR 0100 decision 1). err is the store's
+// refusal, carrying the lock.
+type platformTokenOwnerLocked struct{ err error }
+
+func (e *platformTokenOwnerLocked) Error() string { return "the platform token's account is locked" }
+
+// signInGone reports whether authenticateIdentity's err says the sign-in is
+// gone (answered 401): the session or token is unknown, invalid or expired,
+// or its account was disabled or locked.
+func signInGone(err error) bool {
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrAccountLocked) ||
+		errors.Is(err, auth.ErrInvalidToken) || errors.Is(err, auth.ErrExpiredToken)
+}
+
+// platformTokenRefused reports whether err refuses a platform token for its
+// account's state (answered 403).
+func platformTokenRefused(err error) bool {
+	var locked *platformTokenOwnerLocked
+	return errors.Is(err, errPlatformTokenOwnerDisabled) || errors.As(err, &locked)
 }
 
 func (a *apiHandlers) writeManagementAuthError(w http.ResponseWriter, err error) {
-	// A disabled account's session is answered like a gone one: it was
-	// deleted when the account was disabled, and 401 is what the console's
-	// session handling already means.
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) ||
-		errors.Is(err, auth.ErrInvalidToken) || errors.Is(err, auth.ErrExpiredToken) {
+	if errors.Is(err, errPlatformTokenOwnerDisabled) {
+		writeProductError(w, http.StatusForbidden, ErrorUserDisabled, "this account is disabled; ask an administrator to enable it", nil)
+		return
+	}
+	var locked *platformTokenOwnerLocked
+	if errors.As(err, &locked) {
+		writeAccountRefusal(w, locked.err)
+		return
+	}
+	// A platform token the store could not check is answered 503 with
+	// Retry-After, not 401: the client keeps its token and sends again.
+	if a.writePlatformTokenUnchecked(w, err) {
+		return
+	}
+	// A disabled or locked account's session is answered like a gone one:
+	// it was deleted when the account was disabled or locked, and 401 is
+	// what the console's session handling already means.
+	if signInGone(err) {
 		writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
 		return
 	}
@@ -227,6 +314,7 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 			a.writeManagementAuthError(w, err)
 			return
 		}
+		noteCredential(w, id.credentialRef(), false)
 		if id.token == nil && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			if !a.managementOriginAllowed(r) {
 				writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
@@ -244,27 +332,6 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
-}
-
-func (a *apiHandlers) managementAdmin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.requireManagementAdmin(w, r) {
-			next.ServeHTTP(w, r)
-		}
-	})
-}
-
-func (a *apiHandlers) requireManagementAdmin(w http.ResponseWriter, r *http.Request) bool {
-	id, err := a.authenticateIdentity(r)
-	if err != nil {
-		a.writeManagementAuthError(w, err)
-		return false
-	}
-	if id.claims.Role != "admin" {
-		writeProductError(w, http.StatusForbidden, ErrorAdministratorRequired, "administrator role required", nil)
-		return false
-	}
-	return true
 }
 
 func (a *apiHandlers) managementOriginAllowed(r *http.Request) bool {
@@ -302,6 +369,18 @@ type identity struct {
 	token  *store.PlatformToken
 }
 
+// credentialRef names the credential of id in the logs: a platform token by
+// its prefix, a session by auth.SessionRef; "" for neither.
+func (id identity) credentialRef() string {
+	if id.token != nil {
+		return id.token.Prefix
+	}
+	if id.claims.SessionID != "" {
+		return auth.SessionRef(id.claims.SessionID)
+	}
+	return ""
+}
+
 type identityKey struct{}
 
 // requestToken is the platform token a request authenticated with, or nil
@@ -318,33 +397,52 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 		if a.d.Store == nil {
 			return identity{}, auth.ErrInvalidToken
 		}
-		token, user, ok := a.d.Store.VerifyPlatformToken(bearer)
-		if !ok {
+		token, user, err := a.d.Store.VerifyPlatformToken(bearer)
+		if errors.Is(err, store.ErrUserDisabled) {
+			return identity{}, errPlatformTokenOwnerDisabled
+		}
+		if errors.Is(err, store.ErrAccountLocked) {
+			return identity{}, &platformTokenOwnerLocked{err: err}
+		}
+		if errors.Is(err, store.ErrInvalidPlatformToken) {
 			return identity{}, auth.ErrInvalidToken
 		}
-		return identity{claims: auth.Claims{UserID: user.ID, Username: user.Username, Role: user.Role}, token: token}, nil
+		if err != nil {
+			// Not a refusal: the store could not check the token, which may
+			// well be valid. Never an identity either.
+			return identity{}, &platformTokenUnchecked{err: err}
+		}
+		return identity{claims: auth.Claims{UserID: user.ID, Username: user.Username, Role: user.Role, TenantID: uint(user.TenantID),
+			Restrictions: a.actionRestrictions()}, token: token}, nil
 	}
 	claims, _, err := a.authenticateManagement(r)
+	if err == nil {
+		claims.Restrictions = a.actionRestrictions()
+	}
 	return identity{claims: claims}, err
 }
 
-// sessionOnly refuses platform tokens: what it guards is managed from a
-// login session.
+// actionRestrictions are the action restrictions in force now, which the
+// identity of a request carries for every check of it (ADR 0101 decision
+// 6): one atomic load, nil without a source.
+func (a *apiHandlers) actionRestrictions() *auth.ActionRestrictions {
+	if f := a.d.Extensions.Restrictions; f != nil {
+		return f()
+	}
+	return nil
+}
+
+// sessionOnly refuses platform tokens: the routes it guards (the platform
+// tokens themselves, accounts, plugins, a password change, ...) need a login
+// session. The refusal says what the route needs, whichever route it is.
 func sessionOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if t := requestToken(r); t != nil {
-			writeProductError(w, http.StatusForbidden, ErrorPlatformTokenNotAllowed, "platform tokens are managed from a login session", map[string]any{"scope": t.Scope})
+			writeProductError(w, http.StatusForbidden, ErrorPlatformTokenNotAllowed, "this route needs a login session; platform tokens cannot use it", map[string]any{"scope": t.Scope})
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// canRequestAdminWrite projects the current management identity onto resource
-// action DTOs. Mutation routes still revalidate the identity at execution.
-func canRequestAdminWrite(r *http.Request) bool {
-	id, ok := r.Context().Value(identityKey{}).(identity)
-	return ok && id.claims.Role == "admin" && tokenAllowsWrite(id.token) && !isAssistantRead(r)
 }
 
 func tokenAllowsWrite(t *store.PlatformToken) bool {
@@ -378,38 +476,8 @@ func (a *apiHandlers) withClaims(next http.Handler) http.Handler {
 }
 
 // managementRequestOrigin trusts forwarded origin headers only from a
-// trusted proxy peer, keeping cookie security and Origin checks aligned.
+// trusted proxy peer, keeping cookie security and Origin checks aligned
+// (auth.ProxyTrust.Origin).
 func (a *apiHandlers) managementRequestOrigin(r *http.Request) string {
-	scheme, host := "http", r.Host
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if a.sessionPolicy.Proxies.Peer(r) {
-		if strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
-			host = forwarded
-		}
-		host = withForwardedPort(host, scheme, r.Header.Get("X-Forwarded-Port"))
-	}
-	return scheme + "://" + host
-}
-
-// withForwardedPort restores the port a proxy dropped from the host: nginx's
-// $host carries no port, so behind "listen 8808" the browser's Origin has
-// :8808 while the forwarded host does not. A host that names a port keeps it,
-// and the scheme's default port is left implicit, as browsers write Origin.
-func withForwardedPort(host, scheme, forwardedPort string) string {
-	port, err := strconv.Atoi(strings.TrimSpace(forwardedPort))
-	if err != nil || port < 1 || port > 65535 || host == "" {
-		return host
-	}
-	if _, _, err := net.SplitHostPort(host); err == nil {
-		return host
-	}
-	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
-		return host
-	}
-	return net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), strconv.Itoa(port))
+	return a.sessionPolicy.Proxies.Origin(r)
 }

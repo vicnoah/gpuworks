@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestScriptRunsRecordedConfigurationWithoutInheritedOverrides(t *testing.T) {
@@ -29,24 +28,14 @@ exit 0
 	}
 	assertEnvironment := func() {
 		t.Helper()
-		deadline := time.NewTimer(3 * time.Second)
-		defer deadline.Stop()
-		tick := time.NewTicker(10 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			data, _ := os.ReadFile(captured)
-			if strings.Count(string(data), "\n") == 8 {
-				want := strings.Repeat("unset\n", 7) + "kept\n"
-				if string(data) != want {
-					t.Fatalf("agent inherited stale launch overrides: %q", data)
-				}
-				return
-			}
-			select {
-			case <-deadline.C:
-				t.Fatal("installed agent did not record its environment")
-			case <-tick.C:
-			}
+		// The agent has exited by the time the install or the restart
+		// returns (runAndReap), so what it recorded is complete.
+		data, err := os.ReadFile(captured)
+		if err != nil {
+			t.Fatalf("installed agent did not record its environment: %v", err)
+		}
+		if want := strings.Repeat("unset\n", 7) + "kept\n"; string(data) != want {
+			t.Fatalf("agent inherited stale launch overrides: %q", data)
 		}
 	}
 	if out, err := h.run(stale, "--token", "new-token", "--connect-mode", "server_dial", "--driver", "none", "--supervisor", "nohup"); err != nil {
@@ -58,7 +47,7 @@ exit 0
 	}
 	command := exec.Command(filepath.Join(h.bin, "sh"), filepath.Join(h.stateDir, "agent-restart.sh"))
 	command.Env = append([]string{"PATH=" + h.bin, "CALLS=" + h.calls}, stale...)
-	if out, err := command.CombinedOutput(); err != nil {
+	if out, err := runAndReap(t, command); err != nil {
 		t.Fatalf("restart: %v\n%s", err, out)
 	}
 	assertEnvironment()

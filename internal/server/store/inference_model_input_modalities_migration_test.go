@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceModelInputModalitiesMigrationIsIdempotentAndTransactional(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:inference_model_input_modalities_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "inference_model_input_modalities_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,7 @@ func TestCliArgsMutate(t *testing.T) {
 		{"inspect", "gpuworks-1"},
 		{"--version"},
 		{"images"},
-		{"images", "--list", "img"},
+		{"inspect", "repo/img:tag"},
 		{},
 	}
 	for _, args := range reads {

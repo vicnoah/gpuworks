@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A deployment stored before manual scripts were held to the assigned GPUs
@@ -25,7 +26,7 @@ func TestReconcileStartsAStoredDeploymentWhoseManualScriptStatesFewerCards(t *te
 		{engine: "sglang", script: "exec python -m sglang.launch_server --model-path /model --tp-size 1 --host 127.0.0.1 --port 30000"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:controller_stored_manual_script_%s?mode=memory&cache=shared", tc.engine), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("controller_stored_manual_script_%s", tc.engine)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

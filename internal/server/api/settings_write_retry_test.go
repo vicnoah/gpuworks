@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSetSettingWriteRetryRecoversBadConnection(t *testing.T) {
@@ -77,7 +78,7 @@ func TestSetSettingWriteRetryStopsOnContextCancel(t *testing.T) {
 // happen. Repeating the same upsert must converge without a second row and
 // only advance the per-setting notification revision.
 func TestSetSettingWriteRetryConvergesAfterCommittedButUnacknowledgedWrite(t *testing.T) {
-	st, err := store.Open("file:api_settings_write_retry_committed?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_write_retry_committed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func putSettingRequest(key, body string) *http.Request {
 }
 
 func TestPutSettingRetriesBadConnectionDuringLeadershipChange(t *testing.T) {
-	st, err := store.Open("file:api_settings_write_retry_put?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_write_retry_put"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestPutSettingRetriesBadConnectionDuringLeadershipChange(t *testing.T) {
 }
 
 func TestPutSettingExhaustsWriteRetryWithLastError(t *testing.T) {
-	st, err := store.Open("file:api_settings_write_retry_put_exhausted?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_write_retry_put_exhausted"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +185,7 @@ func TestPutSettingExhaustsWriteRetryWithLastError(t *testing.T) {
 }
 
 func TestPutSettingKeepsNonTransientWriteError(t *testing.T) {
-	st, err := store.Open("file:api_settings_write_retry_put_plain?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_write_retry_put_plain"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	sqlite "github.com/glebarez/go-sqlite"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func cantOpen(t *testing.T, dsn string) error {
@@ -95,7 +97,7 @@ func TestWrapOpenErrorDSNs(t *testing.T) {
 		{"empty", "", "in-memory", true},
 		{"memory", ":memory:", "in-memory", true},
 		{"memory URI", "file::memory:?cache=shared", "in-memory", true},
-		{"named memory", "file:example?mode=memory&cache=shared", "in-memory", true},
+		{"named memory", memdb.DSN(t, "example"), "in-memory", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cause := &codeError{14, "unable to open database file: out of memory (14)"}

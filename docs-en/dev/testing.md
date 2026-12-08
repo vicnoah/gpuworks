@@ -25,6 +25,10 @@ make test-integration
 make test-coverage-report
 ```
 
+The `tenantguard` build tag (`TEST_TAGS` in the Makefile) compiles the store's dynamic tenant check into the tests (ADR 0094 decision 5): a statement that reads or writes a tenant-owned table outside its tenant makes the test process print the statement and the stack and exit. It is passed by `make test` (the unit tests), `make test-integration`, the dqlite engine tests, `make test-coverage-report`, `make lint`, and the core Go unit tests of both CI pipelines; pass `-tags tenantguard` when running `go test` directly too. It is not passed by cases that start the server as its own process (the server in the L2, L3 and fleet performance cases is built as in production, without the check), by `make vet` (which checks the untagged build), or by a `go test -race` run before committing (add `-tags tenantguard` to include the check). Setting `TEST_TAGS=` empty turns the check off, only for investigating the check itself.
+
+The cluster engine's tagged tests (`make test-dqlite-engine`, `-tags dqlite,nosqlite3`) need `GPUWORKS_DQLITE_BIN` to name the database helper. A few cases in `internal/server/cluster` verify the behaviour of the patched go-dqlite client, while this repository's `go.mod` uses the unpatched release. Those cases first run a probe, which needs no helper, to tell which client is linked: with the patched client they run as usual; with the unpatched one and `GPUWORKS_DQLITE_CLIENT=upstream` they skip and state the reason; with the unpatched one and no such setting they fail, whatever `GPUWORKS_TEST_STRICT` says. `make test-dqlite-engine` sets `upstream` by default (`DQLITE_CLIENT=` removes it), runs with `-v`, reports the number of such skips at the end and keeps the full output in `bin/test-dqlite-engine.log`; these cases really run in the CI of the build with the cluster runtime, where such a skip fails the job. CI's `make test-dqlite-client` runs only the probe, in seconds, and checks that it reaches a verdict and finds the unpatched client under this repository's `go.mod` (the amendment to ADR 0080 decision 6).
+
 Before committing, also run `go test -race` for relevant packages, perform compile-only checks (compile without executing) for test suites with explicit build tags, and run
 `make vet` and `git diff --check`. Only ordinary tests may use `t.Skip` when external capabilities are unavailable;
 with `GPUWORKS_TEST_STRICT=1`, missing critical dependencies must cause a failure.
@@ -57,6 +61,7 @@ The two multi-process tests referenced by CI have Make targets. Run the others d
 | `go test` (see the test comments) | `TestFleet1000NodesRedeployChurn` | Control-plane write pressure during large-scale node onboarding and repeated deployments (single process) |
 | `make test-fleet-perf-processes` | `TestFleet1000NodesRedeployChurnAcrossProcesses` | The same load, with the server in a separate process and the fleet in another process |
 | `go test` (see the test comments) | `TestFleetLogCenterScale` | Log center read targets under fleet load (single process) |
+| `go test` (see the test comments) | `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly` in `internal/server/store` | A 200-model batch deletion beside concurrent heartbeats: in every round the transaction holds the writer connection (BEGIN to COMMIT) for no more than the batch-operation rules' 100 ms, and heartbeats take no more than 100 ms plus a heartbeat's time with no batch; the database is on disk |
 | `make test-fleet-log-scale-processes` | `TestFleetLogCenterScaleAcrossProcesses` | The same log center load, with the server and fleet in separate processes |
 | `make test-fleet-gateway-load-processes` | `TestFleetGatewayLoadAcrossProcesses` | `/v1` data plane: server process + multi-GPU fleet (streaming fake engines) + streaming clients. Reports req/s, TTFT/E2E, server CPU core usage and memory, server CPU per request, and replica distribution. The make target runs 1000 clients for 30 s by default. Use `GPUWORKS_GATEWAY_*` to adjust the workload configuration; see the baseline in `artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/` |
 
@@ -315,7 +320,10 @@ When an image build change lands on the protected default branch, the job publis
 - L2/L3 take the shape of GitLab's `.docker-core`: one DinD daemon per job, exposed on a dedicated
   `gpuworks-e2e` socket, with the suite in a golang container. The runner VM's own Docker does not work: the
   VM has systemd, which the console upgrade cases take for a service manager, and the real terminal case
-  accepts only a dedicated daemon. The fixture base images are pulled into DinD before the suite.
+  accepts only a dedicated daemon. Before the suite, `scripts/ci_seed_dind_images.sh` puts the fixture base
+  images into DinD: an image the runner's Docker already has is imported, the rest are pulled in DinD with up
+  to 4 attempts and a 10 s, 20 s, 40 s backoff. An image that still cannot be pulled fails the job, naming the
+  image and the last error; no image is skipped.
 - On a 2-core runner the UI suite runs one test file at a time and takes over an hour unsplit; it runs as 4
   parallel shards; CI runs `npm test` (the same suite as `test:coverage`, without c8) and passes an
   optional `TEST_SHARD` (such as `2/4`) to `--test-shard`. Unset, the command is the original one.
@@ -326,6 +334,17 @@ When an image build change lands on the protected default branch, the job publis
   GitLab's `core-l2` does. The check scripts, `go vet`, `make lint`, the CompShare offline contracts and
   `check-tagged-build` share one `checks` job: the organization's hosted runners have a concurrent-job limit,
   and each of these takes seconds to a few minutes, so a job apiece would only hold more runners.
+- Hosted runners run as an ordinary account, while GitLab's `core-test` runs as root. The host identity
+  drop-in's root test, `TestHostIdentityDropInAsRoot`, is a step of its own in GitHub's first Go shard: the
+  runner account builds the test binary of `./internal/server/cli`, and `sudo` runs it with
+  `GPUWORKS_TEST_STRICT=1`, so root writes nothing into the runner's Go caches. The same step runs
+  `TestUninstallProductDropInsOnRealSystemd` with `GPUWORKS_TEST_REAL_SYSTEMD=1`: the runner machine's pid 1 is
+  systemd and it is thrown away after the job, so the test runs a real `install` and `uninstall` under
+  `/etc/systemd/system` and checks that the product's own drop-ins are removed and that an operator's override
+  blocks the uninstall ([ADR 0113](../adr/0113-uninstall-removes-product-drop-ins.md)). Without that variable the
+  test skips (GitLab's `core-test` runs in a container without systemd and does not set it); with it, the test
+  fails when not root, when pid 1 is not systemd, or when `gpuworks.service` already exists.
+  `GPUWORKS_KEEP_ON_FAILURE=1` keeps a failed run's installation.
 - The full-disk L2 case needs a tmpfs of its own: the suite's container cannot create a user namespace, so,
   as on GitLab, `docker run --tmpfs` mounts one and passes it in through `GPUWORKS_TEST_FULL_DISK_TMPFS`.
 
@@ -480,9 +499,9 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 `artifacts/archive/` when the work is closed out). Current documentation only links to this evidence.
 
 <!-- translation-source-sha256: cf050f579f9e11e63a486c32979a02668bea0ac21fb42e608532ae0ac54cee5b # Testing Guide -->
-<!-- translation-source-sha256: d36f98ad07ab7667a2c11d0c783e088482c87fbca9e924a84390acaf7f677283 ## L1–L4 -->
+<!-- translation-source-sha256: a572ddc1a1f8c6a527179a436644ea702bad6bee064db27f1fea4ee65d3cb804 ## L1–L4 -->
 <!-- translation-source-sha256: 3ba7708a8ba2ce5ae01ae06e412b83f612d7b50a50e05845477e247314880811 ## Fake Engine Generation Protocol -->
-<!-- translation-source-sha256: 782c3d1b8c729bbd9121868e4807b20bd105e0d998b8fc0fedc574be44091028 ## Load Tests (Outside the Default Suite) -->
+<!-- translation-source-sha256: e51a7efca10d6542f3ba712e63f0ddee60bb9cf02af942428729ef828901ec18 ## Load Tests (Outside the Default Suite) -->
 <!-- translation-source-sha256: ea10648bbbf6c3fb314970aa99ad10cc447107683d3819ee90acefd36a9545c7 ### Two Configurations, One Shared Driver -->
 <!-- translation-source-sha256: c79d7d79f17001e4b3619e346b8d86284cd5eaef6a1f150cb33a50890d0b4bda ### Disconnects and Reconnects -->
 <!-- translation-source-sha256: 2d40e123b208041b994b40e1cee382787be77291c0ab8c8f14c38eb24f432e15 ### Single-Process Teardown -->
@@ -491,7 +510,7 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 <!-- translation-source-sha256: 79d788f9b325de50911bbacf523a0afcf302fb0dc53149802e23a6235b44e64b ## Public Access (expose) -->
 <!-- translation-source-sha256: 2358061f84042c82e51270aff833ade51dfe474ae32bf12e8f9724f462206c1f ## Architecture Gates -->
 <!-- translation-source-sha256: 7f453deca452b26014227f08ffdbd3c26237f7024b30a904a4c19e151c4c7278 ## GitLab MR Pipeline Splitting -->
-<!-- translation-source-sha256: f104c37cdcca0f2872ddc8c02ea4dd41b1c9f3d7b935f66a7ec5c1b7e9a1ba55 ## GitHub Actions Mirror Gates -->
+<!-- translation-source-sha256: c89370c750fe3b52e5de358ab0f7b805685a573ea39ee7060f7096b48de0c1c5 ## GitHub Actions Mirror Gates -->
 <!-- translation-source-sha256: 28e38a75599bd1817d3814cfe51fe861536e28931c10233529dd45a328e07e95 ## Cost and Caching -->
 <!-- translation-source-sha256: 7c1af2ddf010d809320c9632f09535598f2492152eee78f5d37742a4f8619b59 ### Alibaba Cloud ECS -->
 <!-- translation-source-sha256: c25b0c9497a51fad3f04b547935b0ff2f420a925369f0e3d35e0623f1e8a3568 ## Evidence -->

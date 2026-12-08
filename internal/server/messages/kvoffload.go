@@ -21,4 +21,14 @@ const (
 	// ErrorKVOffloadBackendTopologyUnsupported: the backend does not run in
 	// this launch topology ({nnodes} nodes, pipeline {pp}, data {dp}).
 	ErrorKVOffloadBackendTopologyUnsupported = "KV_OFFLOAD_BACKEND_TOPOLOGY_UNSUPPORTED"
+	// ErrorKVOffloadTierUnsupportedByImage: the launch's image declares
+	// that its engine build cannot run a native KV offload tier the launch
+	// has in effect ({image}, {tier}: memory or disk, {key}: the tier's
+	// dictionary key). ADR 0098.
+	ErrorKVOffloadTierUnsupportedByImage = "KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE"
+	// ErrorKVOffloadNeedsHMAOff: the launch's image runs native KV offload
+	// only with the hybrid KV cache manager off, and the launch states
+	// --no-disable-hybrid-kv-cache-manager ({image}, {key}, {source}: user,
+	// template, pd or command, what states the flag). ADR 0098.
+	ErrorKVOffloadNeedsHMAOff = "KV_OFFLOAD_NEEDS_HMA_OFF"
 )

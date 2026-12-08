@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A change to a node or a card - its card reporting an error, an operator
@@ -20,7 +21,7 @@ import (
 // twenty-second cache later.
 func TestGPUInventoryRebuildsAfterANodeOrCardChange(t *testing.T) {
 	events := bus.New()
-	st, err := store.Open("file:gpu_inventory_node_change?mode=memory&cache=shared", events)
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_node_change"), events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestGPUInventoryRebuildsAfterANodeOrCardChange(t *testing.T) {
 func TestGPUInventoryRebuildReadsAFixedNumberOfStatements(t *testing.T) {
 	measure := func(nodes int) int64 {
 		t.Helper()
-		st, err := store.Open("file:gpu_inventory_statements_"+strconv.Itoa(nodes)+"?mode=memory&cache=shared", bus.New())
+		st, err := store.Open(memdb.DSN(t, "gpu_inventory_statements_"+strconv.Itoa(nodes)), bus.New())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +113,7 @@ func TestGPUInventoryRebuildReadsAFixedNumberOfStatements(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: uuid, ServedName: uuid, ModelID: model.ID, NodeID: node.ID, Engine: "vllm", Replicas: 1, State: store.DeployActive})
+			dep, err := createDeployment(st, &store.Deployment{Name: uuid, ServedName: uuid, ModelID: model.ID, NodeID: node.ID, Engine: "vllm", Replicas: 1, State: store.DeployActive})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,7 +153,7 @@ func TestGPUInventoryRebuildReadsAFixedNumberOfStatements(t *testing.T) {
 // until the cache's twenty-second limit, with no event left to rebuild it.
 func TestGPUInventoryOnTheNodeSnapshotShowsACardFaultPastTheFloor(t *testing.T) {
 	events := bus.New()
-	st, err := store.Open("file:gpu_inventory_fleet_snapshot?mode=memory&cache=shared", events)
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_fleet_snapshot"), events)
 	if err != nil {
 		t.Fatal(err)
 	}

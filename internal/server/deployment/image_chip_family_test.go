@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const (
@@ -26,7 +27,7 @@ func ascendNodeOf(archID string, cards int) *store.Node {
 // because both builds of a CANN release looked alike to the catalog and the
 // newer-inserted row won the tie.
 func TestAutomaticImageFollowsTheNodesChipFamily(t *testing.T) {
-	st, err := store.Open("file:deployment_image_chip_family_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_image_chip_family_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestAutomaticImageFollowsTheNodesChipFamily(t *testing.T) {
 	if !hasImageOptionContaining(options, "cann9.2-910b") || !hasImageOptionContaining(options, "cann9.2-a3") {
 		t.Fatalf("910B4 node options = %+v", options)
 	}
-	if err := s.admitImagePlatforms("vllm", templateSelection{}, chipFamilyImageA3, []*store.Node{ascendNodeOf("910B4", 2)}); err != nil {
+	if _, err := s.admitImagePlatforms("vllm", templateSelection{}, chipFamilyImageA3, []*store.Node{ascendNodeOf("910B4", 2)}); err != nil {
 		t.Fatalf("manual A3 image on a 910B4 node was refused: %v", err)
 	}
 }

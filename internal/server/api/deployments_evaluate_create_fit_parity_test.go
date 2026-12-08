@@ -11,15 +11,15 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // fitParityFleet is the field fleet: one node of eight 140 GiB cards, one of
 // eight 24 GiB cards and one of four 22 GiB cards, all Nvidia and online.
 func fitParityFleet(t *testing.T, name string) (*apiHandlers, *store.Store) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func fitParityFleet(t *testing.T, name string) (*apiHandlers, *store.Store) {
 	register("h20-8x140", "NVIDIA H20-3e", "sm_90", "9.0", 8, 140)
 	register("rtx3090-8x24", "NVIDIA GeForce RTX 3090", "sm_86", "8.6", 8, 24)
 	register("rtx2080ti-4x22", "NVIDIA GeForce RTX 2080 Ti", "sm_75", "7.5", 4, 22)
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &apiHandlers{d: Deps{Store: st, Online: func(string) bool { return true }}}, st
 }
 
@@ -86,7 +86,7 @@ func fitParityAnswers(t *testing.T, h *apiHandlers, body string) (evaluate map[s
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	return evaluate, rec.Code, rec.Body.String()
 }
 
@@ -158,7 +158,7 @@ func TestEvaluateAndCreateAgreeOnWhetherADeploymentFits(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					occupant, err := st.CreateDeployment(&store.Deployment{Name: "occupant-" + uuid, ModelID: modelID, NodeID: node.ID, Engine: "vllm"})
+					occupant, err := createDeployment(st, &store.Deployment{Name: "occupant-" + uuid, ModelID: modelID, NodeID: node.ID, Engine: "vllm"})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -169,7 +169,7 @@ func TestEvaluateAndCreateAgreeOnWhetherADeploymentFits(t *testing.T) {
 			}
 			create := func(name, mode, extra string) (int, string) {
 				rec := httptest.NewRecorder()
-				h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(body, name, modelID, templateID, mode, tc.extra+extra+`,"served_name":"`+name+`"`))))
+				h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(body, name, modelID, templateID, mode, tc.extra+extra+`,"served_name":"`+name+`"`)))))
 				return rec.Code, rec.Body.String()
 			}
 			evaluate, status, created := fitParityAnswers(t, h, fmt.Sprintf(body, tc.name, modelID, templateID, "auto", tc.extra))

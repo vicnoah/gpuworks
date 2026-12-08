@@ -12,10 +12,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestCancelPeerImageTransferStopsDirectReceiver(t *testing.T) {
-	st, err := store.Open("file:hub_cancel_peer_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_cancel_peer_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestCancelPeerImageTransferStopsDirectReceiver(t *testing.T) {
 // cannot be reached to stop the work itself: the agent may have died, and a row
 // that stays "in progress" would keep refusing the next attempt.
 func TestCancelImageTransferFailsTheRowWithoutANode(t *testing.T) {
-	st, err := store.Open("file:hub_cancel_offline_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_cancel_offline_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestCancelImageTransferFailsTheRowWithoutANode(t *testing.T) {
 // Cancelling something that is not running is not an error and must not rewrite
 // a finished row.
 func TestCancelImageTransferLeavesAFinishedRowAlone(t *testing.T) {
-	st, err := store.Open("file:hub_cancel_finished_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_cancel_finished_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -84,8 +84,7 @@ func validateComponent(ctx context.Context, files FileView, dir, class string, c
 				return err
 			}
 		} else if !ok {
-			entry.Incomplete = true
-			entry.Missing = append(entry.Missing, name)
+			contractMissing(entry, name)
 		}
 	}
 	if len(contract.fileSets) > 0 {
@@ -105,8 +104,7 @@ func validateComponent(ctx context.Context, files FileView, dir, class string, c
 	entry.Incomplete = entry.Incomplete || weights.Incomplete
 	entry.Missing = append(entry.Missing, weights.Missing...)
 	if len(weights.Files) == 0 {
-		entry.Incomplete = true
-		entry.Missing = append(entry.Missing, path.Join(dir, "model weights"))
+		contractMissing(entry, path.Join(dir, "model weights"))
 	}
 	return nil
 }
@@ -130,9 +128,17 @@ func validateComponentFileSets(ctx context.Context, files FileView, dir string, 
 		}
 		alternatives = append(alternatives, strings.Join(missing, " + "))
 	}
-	entry.Incomplete = true
-	entry.Missing = append(entry.Missing, strings.Join(alternatives, " or "))
+	contractMissing(entry, strings.Join(alternatives, " or "))
 	return nil
+}
+
+// contractMissing records a file that only the component contract requires.
+// What the model's own files name (a component directory, an index's shards)
+// is recorded as plain Missing.
+func contractMissing(entry *Entry, name string) {
+	entry.Incomplete = true
+	entry.Missing = append(entry.Missing, name)
+	entry.ContractMissing = append(entry.ContractMissing, name)
 }
 
 func componentReadError(name string, err error, entry *Entry, result *RuleResult) error {

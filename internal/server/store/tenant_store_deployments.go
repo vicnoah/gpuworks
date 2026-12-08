@@ -1,0 +1,223 @@
+package store
+
+import (
+	"errors"
+
+	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+)
+
+// The tenant handle on deployments and instances (ADR 0099 decisions 3 and
+// 6): creating a deployment, and the reads that answer a signed-in caller
+// with a whole table of its tenant (the deployment and instance lists, the
+// playground's models). Every statement carries the tenant, reads by id and
+// uuid included, so a row of another tenant reads as missing. The platform's
+// own flows (scheduling, the controller, the gateway's route table) read
+// every tenant through the cross-tenant handle instead.
+
+// tenantDeployments is db limited to the deployments of tenant.
+func tenantDeployments(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&Deployment{}).Where("tenant_id = ?", tenant)
+}
+
+// tenantInstances is db limited to the instances of tenant.
+func tenantInstances(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&Instance{}).Where("tenant_id = ?", tenant)
+}
+
+// tenantDeletedDeployments is db limited to the deleted deployments of
+// tenant.
+func tenantDeletedDeployments(db *gorm.DB, tenant TenantID) *gorm.DB {
+	return db.Model(&DeletedDeployment{}).Where("tenant_id = ?", tenant)
+}
+
+func (t *TenantStore) deployments(db *gorm.DB) *gorm.DB { return tenantDeployments(db, t.id) }
+func (t *TenantStore) instances(db *gorm.DB) *gorm.DB   { return tenantInstances(db, t.id) }
+func (t *TenantStore) deletedDeployments(db *gorm.DB) *gorm.DB {
+	return tenantDeletedDeployments(db, t.id)
+}
+
+// ListDeployments is the tenant's deployments, newest first, by the
+// per-tenant index (idx_deployments_tenant) with no sort.
+func (t *TenantStore) ListDeployments() ([]Deployment, error) {
+	var ds []Deployment
+	err := t.deployments(t.reader()).Order("id desc").Find(&ds).Error
+	return ds, err
+}
+
+// Deployment is the tenant's deployment id; ErrNotFound when there is none,
+// or it is another tenant's.
+func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
+	var d Deployment
+	if err := t.deployments(t.db()).Where("id = ?", id).First(&d).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &d, nil
+}
+
+// ListInstances is the tenant's instances, newest first, in the order
+// InstancesForDeployment and InstancesForDeployments share.
+func (t *TenantStore) ListInstances() ([]Instance, error) {
+	var is []Instance
+	err := t.instances(t.reader()).Order("id desc").Find(&is).Error
+	return is, err
+}
+
+// InstancesForDeployment is the instances of the tenant's deployment
+// depID, newest first; none for another tenant's.
+func (t *TenantStore) InstancesForDeployment(depID uint) ([]Instance, error) {
+	var is []Instance
+	err := t.instances(t.db()).Where("deployment_id = ?", depID).Order("id desc").Find(&is).Error
+	return is, err
+}
+
+// InstancesForDeployments is the instances of the tenant's deployments ids,
+// newest first.
+func (t *TenantStore) InstancesForDeployments(ids []uint) ([]Instance, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var is []Instance
+	err := t.instances(t.reader()).Where("deployment_id IN ?", ids).Order("id desc").Find(&is).Error
+	return is, err
+}
+
+// InstanceMemoryLimits is InstanceMemoryLimits for the tenant's instances
+// only: an instance of another tenant, or on no record, is absent.
+func (t *TenantStore) InstanceMemoryLimits(uuids []string) (map[string]int64, error) {
+	out := map[string]int64{}
+	if len(uuids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		UUID string
+		Spec string
+	}
+	if err := t.instances(t.reader()).Model(&Instance{}).Select("uuid, spec").Where("uuid IN ?", uuids).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if limit := launchMemoryLimit(row.Spec); limit > 0 {
+			out[row.UUID] = limit
+		}
+	}
+	return out, nil
+}
+
+// InstanceByUUID is the tenant's instance uuid; ErrNotFound when there is
+// none, or it is another tenant's.
+func (t *TenantStore) InstanceByUUID(uuid string) (*Instance, error) {
+	var i Instance
+	err := t.instances(t.reader()).Where("uuid = ?", uuid).First(&i).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	return &i, err
+}
+
+// CreateDeploymentWithRequirements creates d in the tenant, with its node
+// requirements, in one transaction, so no reader ever sees the deployment
+// without the requirements that bound where it may run. The requirements
+// are validated and normalized here (nodelabel.NormalizeRequirements); rules
+// that need more than the requirements themselves are the caller's.
+//
+// d.OwnerAccountID is the account that asks for it (ADR 0099 decision 3);
+// the deployment package's create and clone use cases are the only callers
+// (budget store_deployment_inserts_outside_use_cases).
+func (t *TenantStore) CreateDeploymentWithRequirements(d *Deployment, reqs nodelabel.Requirements) (*Deployment, error) {
+	return t.createDeployment(d, reqs, nil)
+}
+
+// CreateDeploymentFromTemplate checks a freshly resolved spec before
+// inserting the deployment that pins it. A nonzero modelID also initializes
+// the model's template contract in the same transaction. Cloning a
+// deployment instead copies its frozen snapshot through
+// CreateDeploymentWithRequirements.
+func (t *TenantStore) CreateDeploymentFromTemplate(d *Deployment, reqs nodelabel.Requirements, modelID uint, operations, inputModalities string) (*Deployment, error) {
+	return t.createDeployment(d, reqs, &templateInferenceConfig{
+		modelID: modelID, operations: operations, inputModalities: inputModalities,
+	})
+}
+
+func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirements, config *templateInferenceConfig) (*Deployment, error) {
+	normalized, err := nodelabel.NormalizeRequirements(reqs)
+	if err != nil {
+		return nil, err
+	}
+	d.TenantID = t.id
+	if d.State == "" {
+		d.State = DeployActive
+	}
+	if d.PlacementStrategy == "" {
+		d.PlacementStrategy = PlacementSpread
+	}
+	modelChanged := false
+	err = t.s.db.Transaction(func(tx *gorm.DB) error {
+		if err := t.servedNameFree(t.mark(tx), d.ServedName); err != nil {
+			return err
+		}
+		if config != nil && d.TemplateID != 0 {
+			var count int64
+			err := tx.Model(&InferenceSpecRow{}).
+				Joins("JOIN inference_models ON inference_models.id = inference_specs.model_id").
+				Where("inference_specs.model_id = ? AND inference_specs.source = ? AND inference_specs.name = ?", d.TemplateID, d.TemplateSpecSource, d.TemplateSpecName).
+				Count(&count).Error
+			if err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrDeploymentTemplateSelectionGone
+			}
+		}
+		if err := t.mark(tx).Create(d).Error; err != nil {
+			return err
+		}
+		rows := requirementRows(d.ID, normalized)
+		if len(rows) > 0 {
+			if err := t.mark(tx).Create(&rows).Error; err != nil {
+				return err
+			}
+		}
+		if config == nil || config.modelID == 0 {
+			return nil
+		}
+		var err error
+		modelChanged, err = updateModelInferenceConfig(tx, config.modelID, config.operations, config.inputModalities, true)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if modelChanged {
+		t.s.Bus.PublishChange("model", uintKey(config.modelID), "inference_config")
+	}
+	t.s.Bus.PublishChange("deployment", uintKey(d.ID), "created")
+	return d, nil
+}
+
+// servedNameFree reports whether no deployment of the tenant holds name
+// (ADR 0099 decision 3): the gateway routes a key's requests among its
+// tenant's deployments only, so another tenant's deployment neither holds a
+// name here nor is named in the refusal. A stopped deployment keeps its
+// name, since starting it again routes it under that name; one being
+// deleted gives its name up, so a deployment can be recreated under the
+// name of the one it replaces. idx_deployments_tenant_served_name serves
+// the read.
+func (t *TenantStore) servedNameFree(db *gorm.DB, name string) error {
+	if name == "" {
+		return nil
+	}
+	var holder Deployment
+	err := t.deployments(db).Select("id", "name").Where("served_name = ? AND desired_state <> ?", name, string(DeployDeleting)).Order("id").Limit(1).Find(&holder).Error
+	if err != nil {
+		return err
+	}
+	if holder.ID != 0 {
+		return &ServedNameInUseError{ServedName: name, HolderID: holder.ID, HolderName: holder.Name}
+	}
+	return nil
+}

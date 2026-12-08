@@ -69,7 +69,7 @@ func (s *Store) deleteEventsOlderThan(ctx context.Context, cutoff time.Time) (in
 		if err := ctx.Err(); err != nil {
 			return deleted, err
 		}
-		res := s.db.WithContext(ctx).Exec("DELETE FROM instance_events WHERE id IN (SELECT id FROM instance_events WHERE created_at < ? LIMIT ?)", cutoff, eventRetentionBatch)
+		res := acrossTenants(s.db).db.WithContext(ctx).Exec("DELETE FROM instance_events WHERE id IN (SELECT id FROM instance_events WHERE created_at < ? LIMIT ?)", cutoff, eventRetentionBatch)
 		if res.Error != nil {
 			return deleted, res.Error
 		}
@@ -93,7 +93,7 @@ type eventSize struct {
 // readEventsSize reads the table's size by eventSizeExpr on the read pool.
 func (s *Store) readEventsSize(ctx context.Context) (int64, error) {
 	var total int64
-	err := s.reader().WithContext(ctx).Model(&InstanceEvent{}).
+	err := acrossTenants(s.reader()).db.WithContext(ctx).Model(&InstanceEvent{}).
 		Select("COALESCE(SUM(" + eventSizeExpr + "), 0)").Scan(&total).Error
 	return total, err
 }
@@ -121,7 +121,7 @@ func (s *Store) trimEventsToBytes(ctx context.Context, maxBytes int64) (int64, e
 			return deleted, err
 		}
 		var batch []eventSize
-		if err := s.reader().WithContext(ctx).Model(&InstanceEvent{}).
+		if err := acrossTenants(s.reader()).db.WithContext(ctx).Model(&InstanceEvent{}).
 			Select("id, "+eventSizeExpr+" AS size").
 			Where("id > ?", after).Order("id ASC").Limit(eventRetentionBatch).
 			Scan(&batch).Error; err != nil {
@@ -141,7 +141,7 @@ func (s *Store) trimEventsToBytes(ctx context.Context, maxBytes int64) (int64, e
 			freed += e.Size
 		}
 		after = batch[len(batch)-1].ID
-		res := s.db.WithContext(ctx).Where("id IN ?", ids).Delete(&InstanceEvent{})
+		res := acrossTenants(s.db).db.WithContext(ctx).Where("id IN ?", ids).Delete(&InstanceEvent{})
 		if res.Error != nil {
 			return deleted, res.Error
 		}

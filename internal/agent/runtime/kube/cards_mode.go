@@ -68,7 +68,22 @@ type cardView struct {
 	// that go through a scheduler select the node by.
 	hostname string
 	hami     *hamiNode
-	ack      *ackNode
+	// hamiNames are HAMi's card names to card UUIDs while the platform
+	// cannot borrow through HAMi: by the node's registration (a refusal in
+	// classifyHAMi), or else as last seen (cardPool.hamiNamesSeen). The hold
+	// pods borrowed before still name their cards by them.
+	hamiNames map[string]string
+	ack       *ackNode
+}
+
+// cardOfHAMi is the node's card that HAMi's name id stands for, by the
+// node's HAMi registration, whether or not the platform borrows through it
+// now; "" when it names none.
+func (v cardView) cardOfHAMi(id string) string {
+	if v.hami != nil {
+		return v.hami.cardOfHAMi(id)
+	}
+	return v.hamiNames[id]
 }
 
 // signature names the mode and resource hold pods are created for. A hold pod
@@ -104,7 +119,9 @@ func describeSignature(sig string) string {
 }
 
 // holdSignature is the signature a hold pod was created for, read from its
-// spec: the resource it requests and whether it goes through a scheduler.
+// spec: the resource it requests and whether it goes through HAMi's
+// scheduler. The API server names the default scheduler on every pod that
+// names none, so that one is no sign of HAMi.
 func holdSignature(pod kubeapi.Pod) string {
 	var limits map[string]string
 	if len(pod.Spec.Containers) > 0 && pod.Spec.Containers[0].Resources != nil {
@@ -113,9 +130,16 @@ func holdSignature(pod kubeapi.Pod) string {
 	if _, ok := limits[resACKMem]; ok {
 		return "ack-gpushare"
 	}
+	viaHAMi := pod.Spec.SchedulerName != "" && pod.Spec.SchedulerName != kubeapi.DefaultSchedulerName
 	resources := make([]string, 0, len(limits))
 	for name := range limits {
-		if kind, _ := accelerator.ClassifyKubeResource(name); kind == accelerator.KubeResourceCard {
+		if viaHAMi {
+			// Through HAMi's scheduler the card is whatever HAMi counts
+			// cards by (hygon.com/dcunum is a share to the classifier).
+			if isHAMiCardResource(name) {
+				resources = append(resources, name)
+			}
+		} else if kind, _ := accelerator.ClassifyKubeResource(name); kind == accelerator.KubeResourceCard {
 			resources = append(resources, name)
 		}
 	}
@@ -123,7 +147,7 @@ func holdSignature(pod kubeapi.Pod) string {
 	if len(resources) == 0 {
 		return "none"
 	}
-	if pod.Spec.SchedulerName != "" {
+	if viaHAMi {
 		return "hami:" + resources[0]
 	}
 	return "plugin:" + resources[0]

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestFlatInferenceCatalogMigrationDropsRetiredGraph(t *testing.T) {
@@ -116,7 +117,7 @@ func TestFlatInferenceCatalogMigrationDropsRetiredGraph(t *testing.T) {
 }
 
 func TestInferenceSpecDisplayProfileMigrationRollsBackColumnAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:inference-spec-display-profile-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "inference-spec-display-profile-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestInferenceSpecDisplayProfileMigrationRollsBackColumnAndMarker(t *testing
 }
 
 func TestFlatInferenceCatalogMigrationRollsBackCutoverAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:flat-catalog-rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "flat-catalog-rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

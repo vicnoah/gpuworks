@@ -400,7 +400,10 @@ func TestValidatePDChecksPoliciesAgainstTheMode(t *testing.T) {
 		t.Fatalf("sglang defaults = %q / %q", p.EffectiveFallback(), p.EffectiveKVLoadFailure())
 	}
 	// Its decoder cannot serve alone, and SGLang has no KV load failure setting.
-	if _, err := ValidatePD(sglang("decode", ""), "sglang"); productCode(err) != messages.ErrorPDFallbackInvalid {
+	_, err := ValidatePD(sglang("decode", ""), "sglang")
+	var refusal *messages.ProductError
+	if !errors.As(err, &refusal) || refusal.Code() != messages.ErrorPDFallbackInvalid ||
+		refusal.Params()["mode"] != "sglang-nixl" || refusal.Params()["allowed"] != "fail" {
 		t.Fatalf("sglang fallback decode: %v", err)
 	}
 	if _, err := ValidatePD(sglang("", "fail"), "sglang"); productCode(err) != messages.ErrorPDKVLoadFailureInvalid {

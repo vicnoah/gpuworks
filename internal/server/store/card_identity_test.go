@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // nodeCards reports a node's cards and returns them keyed by identity.
@@ -126,7 +127,7 @@ func TestCardsWithoutAnIdentityAreKeyedByIndex(t *testing.T) {
 }
 
 func TestCardIdentityMigrationRekeysRowsAndDropsTheNodeList(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:card-identity-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "card-identity-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

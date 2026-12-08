@@ -6,7 +6,7 @@ import {
 } from "../clusterUpgrade";
 
 const POLL_MS = 2000;
-const KNOWN_STATES = new Set(["waiting", "window", "migrating", "idle", "unobserved"]);
+const KNOWN_STATES = new Set(["waiting", "window", "migrating", "rolling", "idle", "unobserved"]);
 
 /**
  * ClusterUpgradeBoundary replaces the console with the upgrade screen from

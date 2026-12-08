@@ -40,9 +40,9 @@ func (f *candidateGrantFixture) revokeThird(t *testing.T, ctx context.Context) {
 // for the others. Three real voters, the real proof and the real grant; the
 // workers' clock is the test's.
 func TestNativeRevokedMemberStillInTheDatabaseDoesNotCloseTheOthers(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	// Every member publishes its material, as in a running cluster; the
 	// fixture leaves the first member out. A member proves against the
@@ -127,9 +127,9 @@ func TestNativeRevokedMemberStillInTheDatabaseDoesNotCloseTheOthers(t *testing.T
 // key and is refused for it: that proof does not complete and does not close
 // the member, and the next one, which no longer names the key, succeeds.
 func TestNativeRevokedSourceKeyMidProofIsFollowedByASuccessfulProof(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	member := f.refusalMember(t, 0, time.Now, nil)
 	member.mustProve(t, ctx, "initial proof")
 	var once sync.Once
@@ -167,9 +167,9 @@ func TestNativeRevokedSourceKeyMidProofIsFollowedByASuccessfulProof(t *testing.T
 // members close when the confirmation they hold runs out. The state is made
 // on the real database by deleting the member's admission row.
 func TestNativeUnknownMemberInTheDatabaseStillFailsEveryGrant(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	expected := f.expected()
 	clock := &materialTestClock{now: time.Now()}
 	member := f.refusalMember(t, 0, clock.Now, nil)
@@ -207,9 +207,9 @@ func TestNativeUnknownMemberInTheDatabaseStillFailsEveryGrant(t *testing.T) {
 // other admitted member cannot be reached the proof gets no answer, while
 // the database itself still has two of its three voters.
 func TestNativeRevokedMembersMaterialCopyDoesNotCountTowardTheMajority(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	if ready, _, err := f.proveMember(0)(ctx); !ready || err != nil {
 		t.Fatalf("proof with three admitted members: ready=%t err=%v", ready, err)
 	}
@@ -333,9 +333,9 @@ func (f *candidateGrantFixture) leaderIndex(t *testing.T, ctx context.Context) i
 // answers beside a revoked member that is still in the database: the answer
 // lists the admitted members. Three real voters, the leader's real proof.
 func TestNativeQuorumFactsBesideARevokedMemberListTheAdmittedMembers(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	lead := f.leaderIndex(t, ctx)
 	other, gone := (lead+1)%3, (lead+2)%3
 	if n, err := f.quorumFacts(t, ctx, lead, other); err != nil || n != 3 {
@@ -357,9 +357,9 @@ func TestNativeQuorumFactsBesideARevokedMemberListTheAdmittedMembers(t *testing.
 // committing. It is not a provider of facts: the facts route has no answer
 // until an admitted member leads. Three real voters.
 func TestNativeRevokedDatabaseLeaderDoesNotCloseTheOthers(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	f.publish(t, ctx, 0)
 	lead := f.leaderIndex(t, ctx)
 	rest := []int{(lead + 1) % 3, (lead + 2) % 3}
@@ -404,9 +404,9 @@ func TestNativeRevokedDatabaseLeaderDoesNotCloseTheOthers(t *testing.T) {
 // without an answer and does not close the member, and the next one
 // succeeds.
 func TestNativeMemberListShrinksMidProofThenTheNextProofSucceeds(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	unpublished := f.stores[0].DB().WithContext(ctx).Where("source_member_id = ?", int64(f.databases[2].ID)).Delete(&store.MaterialManifestRecord{})
 	if unpublished.Error != nil || unpublished.RowsAffected != 1 {
 		t.Fatalf("withdraw the third member's manifest pointer: %d %v", unpublished.RowsAffected, unpublished.Error)

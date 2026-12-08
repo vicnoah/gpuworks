@@ -32,6 +32,7 @@ type recordingRuntime struct {
 	afterCloseErr  error
 	refuse         bool // the admission handler answers 503
 	controllerRan  chan struct{}
+	member         bool // clusterMember's answer
 }
 
 func (r *recordingRuntime) note(event string) {
@@ -59,6 +60,8 @@ func (r *recordingRuntime) runClosed(ctx context.Context, a *App) (bool, error) 
 }
 
 func (r *recordingRuntime) generation() bool { return false }
+
+func (r *recordingRuntime) clusterMember() bool { return r.member }
 
 func (r *recordingRuntime) assemble(*App, *auth.TokenSigner, *packages.Store) error { return nil }
 
@@ -93,7 +96,7 @@ func (r *recordingRuntime) start(ctx context.Context, a *App, failed chan<- erro
 	}, nil
 }
 
-func (r *recordingRuntime) runController(ctx context.Context, _ *App, run func(context.Context)) {
+func (r *recordingRuntime) runLeaderTerm(ctx context.Context, _ *App, run func(context.Context)) {
 	r.note("controller")
 	if r.controllerRan != nil {
 		close(r.controllerRan)
@@ -344,5 +347,31 @@ func TestCloseKeepsTheStoreWhileTheMemberCannotWithdraw(t *testing.T) {
 	}
 	if err := a.Run(context.Background()); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Run after Close = %v", err)
+	}
+}
+
+// The hub checks a direct session's direct data lane only on a member of a
+// cluster (ADR 0110 decision 10.8): not on a single server, whether it has
+// no member runtime (the SQLite build) or one that was never initialized as
+// a cluster.
+//
+//	go test ./internal/server/app -count=1 -run '^TestOnlyAClusterMemberChecksDirectDataLanes$'
+func TestOnlyAClusterMemberChecksDirectDataLanes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ha   haRuntime
+		want bool
+	}{
+		{name: "no member runtime", ha: nil},
+		{name: "member runtime of a single server", ha: &recordingRuntime{}},
+		{name: "cluster member", ha: &recordingRuntime{member: true}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newMemberApp(t, tc.ha)
+			t.Cleanup(func() { _ = a.Close() })
+			if got := a.hub.ClusterMember(); got != tc.want {
+				t.Fatalf("the hub checks direct data lanes: %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

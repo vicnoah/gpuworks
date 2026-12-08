@@ -52,9 +52,31 @@ func rewriteDesiredState(tx *gorm.DB, in *Instance, change func(*proto.InstanceD
 	if err != nil {
 		return err
 	}
-	if err := tx.Model(&Instance{}).Where("id = ?", in.ID).Update("spec", string(raw)).Error; err != nil {
+	if err := acrossTenants(tx).db.Model(&Instance{}).Where("id = ?", in.ID).Update("spec", string(raw)).Error; err != nil {
 		return err
 	}
 	in.DesiredStateJSON = string(raw)
 	return nil
+}
+
+// MemoryLimit is the container memory limit the instance was launched with
+// (ADR 0121), from its launch snapshot; 0 when it had none or the spec
+// cannot be read. It decodes only that field.
+func (in *Instance) MemoryLimit() int64 {
+	if in == nil || in.DesiredStateJSON == "" {
+		return 0
+	}
+	return launchMemoryLimit(in.DesiredStateJSON)
+}
+
+func launchMemoryLimit(spec string) int64 {
+	var desired struct {
+		Launch struct {
+			Resources *proto.ContainerResources `json:"resources"`
+		} `json:"launch"`
+	}
+	if json.Unmarshal([]byte(spec), &desired) != nil || desired.Launch.Resources == nil {
+		return 0
+	}
+	return desired.Launch.Resources.MemoryBytes
 }

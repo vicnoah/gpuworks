@@ -55,7 +55,7 @@ const summary: DashboardSummary = {
   nodes: { total: 3, online: 2, offline: 1, connecting: 0, gpus: 7, unusable_gpus: 1, vram_gib: 560, memory_gib: 192 },
   deployments: { total: 12, running: 7, warming: 1, sleeping: 2, pending: 1, other: 1, sleepable: 3 },
   cards,
-  tasks: { batches: { active: 2, waiting: 1 }, benchmarks: 0 },
+  tasks: { batches: { active: 2, waiting: 1 }, benchmarks: 0, benchmarks_queued: 3 },
   by_vendor: [{ key: "nvidia", nodes: 3, gpus: 7, vram_gib: 560, unusable_gpus: 1 }],
   label_keys: [], label_key: "", by_label: [],
 };
@@ -272,16 +272,18 @@ test("deployments count sleeping apart and link pending placements to scheduling
   ok([...foot.querySelectorAll(".dashboard-figure.is-zero")].some((figure) => figure.textContent?.includes("Waiting to wake")));
 });
 
-test("tasks count batches and evaluations, a zero is not a link and unknown batches read as —", async () => {
+test("tasks count batches and evaluations with the queued ones apart, a zero is not a link and unknown batches read as —", async () => {
   stub(); renderPage();
   const tasks = await waitFor(() => { const element = document.querySelector(".dashboard-tasks"); ok(element?.textContent?.includes("Batch jobs")); return element!; });
   const rows = [...tasks.querySelectorAll(".dashboard-task")];
   assert.deepEqual(rows.map((row) => [row.querySelector(".dashboard-task-count")?.textContent, row.querySelector(".dashboard-task-name")?.textContent, row.querySelector("a.dashboard-overview-module-arrow")?.getAttribute("href")]), [["2", "Batch jobs", "/batches"], ["0", "Evaluations", "/evaluations"]]);
   ok(rows[0].textContent?.includes("Validating1"));
   ok(rows[1].querySelector(".dashboard-task-count")?.classList.contains("is-zero"));
+  // Queued evaluations are counted apart from the admitted ones, by the server.
+  ok(rows[1].textContent?.includes("Queued3"), rows[1].textContent ?? "");
   assert.equal(rows[1].querySelectorAll("a").length, 1);
   cleanup();
-  api.dashboardSummary = async () => ({ ...summary, tasks: { batches: null, benchmarks: 1 } });
+  api.dashboardSummary = async () => ({ ...summary, tasks: { batches: null, benchmarks: 1, benchmarks_queued: 0 } });
   renderPage();
   await waitFor(() => assert.equal(document.querySelector(".dashboard-tasks .dashboard-task-count")?.textContent, "—"));
 });
@@ -532,7 +534,7 @@ for (const scenario of [
       cards: { ...cards, cards: scenario.gpus, awake: 0, asleep: 0, allocated: 0, free: scenario.gpus, held_outside: 0, unhealthy: 0, offline: 0 },
       current_metrics: { ...summary.current_metrics!, utilization_pct: 0, temperature_c: 0, power_watts: 0 },
       deployments: { ...summary.deployments, total: 0, running: 0, warming: 0, sleeping: 0, pending: 0, other: 0 },
-      tasks: { batches: { active: 0, waiting: 0 }, benchmarks: 0 },
+      tasks: { batches: { active: 0, waiting: 0 }, benchmarks: 0, benchmarks_queued: 0 },
     });
     api.gpus = async () => ({ items: scenario.gpus ? [card("only", "H100", "nvidia", 80)] : [], overview: { total: scenario.gpus, allocation: { unusable: 0 } } }) as never;
     api.providers = async () => ({ items: [], total: 0 });

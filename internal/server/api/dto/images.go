@@ -96,6 +96,24 @@ type ImageCommonEnv struct {
 	Description string `json:"description,omitempty" yaml:"description"`
 }
 
+// ImageImportResult answers a community or custom import: the imported
+// series as a List, and the path of every key an older release's file
+// states that the import took and did not use (empty when there is none).
+type ImageImportResult struct {
+	Items       []ImageSeries `json:"items"`
+	Total       int           `json:"total"`
+	IgnoredKeys []string      `json:"ignored_keys"`
+}
+
+// NewImageImportResult wraps the imported series; empty lists encode as [].
+func NewImageImportResult(series []ImageSeries, ignoredKeys []string) ImageImportResult {
+	list := NewList(series)
+	if ignoredKeys == nil {
+		ignoredKeys = []string{}
+	}
+	return ImageImportResult{Items: list.Items, Total: list.Total, IgnoredKeys: ignoredKeys}
+}
+
 // ImageManifestImportResult answers "check for updates" and a manifest
 // upload: what the import changed, and the system series as they now are.
 type ImageManifestImportResult struct {

@@ -79,12 +79,12 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 			seriesOf[version.Name] = series
 		}
 	}
-	wantSeries := "MLX Audio · Metal,MLX-VLM · Metal,SGLang · CANN,SGLang · CUDA,SGLang · DTK,SGLang · HGGC,SGLang · XRE,Strata · CUDA,System One · CUDA,llama.cpp · Metal,vLLM Omni · CANN,vLLM Omni · CUDA,vLLM · CANN,vLLM · CUDA,vLLM · DTK,vLLM · HGGC,vLLM · Metal,vLLM · ROCm,vLLM · XRE"
+	wantSeries := "Basalt · CUDA,Hyperflare · CUDA,MLX Audio · Metal,MLX-VLM · Metal,SGLang · CANN,SGLang · CUDA,SGLang · DTK,SGLang · HGGC,SGLang · XRE,Strata · CUDA,System One · CUDA,llama.cpp · Metal,vLLM Omni · CANN,vLLM Omni · CUDA,vLLM · CANN,vLLM · CUDA,vLLM · DTK,vLLM · HGGC,vLLM · Metal,vLLM · ROCm,vLLM · XRE"
 	if strings.Join(names, ",") != wantSeries {
 		t.Fatalf("series = %v", names)
 	}
-	if len(versions) != 56 {
-		t.Fatalf("versions = %d, want 56", len(versions))
+	if len(versions) != 60 {
+		t.Fatalf("versions = %d, want 60", len(versions))
 	}
 	checkTemplateRunnerSelection(t, matrix, versions)
 	// Out of the catalog: sglang 0.5.23 serves MiniCPM-V 4.6 models with a
@@ -99,6 +99,12 @@ func TestGenerateMapsMatrixItems(t *testing.T) {
 		t.Fatalf("metal version = %+v in %+v", metal, seriesOf["metal15.0-vllm0.31.0-r2"])
 	}
 	// The servers the callable templates start are runners of engine callable.
+	if flare := seriesOf["cuda13.2-flare0.5.3-r1"]; flare.Engine != "callable" || flare.Framework != "cuda" || flare.Name != "Hyperflare · CUDA" || versions["cuda13.2-flare0.5.3-r1"].EngineVersion != "0.5.3" {
+		t.Fatalf("hyperflare series = %+v, version %+v", flare, versions["cuda13.2-flare0.5.3-r1"])
+	}
+	if basalt := seriesOf["cuda13.0-basalt0.7.0-r1"]; basalt.Engine != "callable" || basalt.Framework != "cuda" || basalt.Name != "Basalt · CUDA" || versions["cuda13.0-basalt0.7.0-r1"].EngineVersion != "0.7.0" {
+		t.Fatalf("basalt series = %+v, version %+v", basalt, versions["cuda13.0-basalt0.7.0-r1"])
+	}
 	if llama := seriesOf["metal15.0-llama.cpp-b11617-r1"]; llama.Engine != "callable" || llama.Framework != "metal" || llama.Name != "llama.cpp · Metal" || versions["metal15.0-llama.cpp-b11617-r1"].EngineVersion != "b11617" {
 		t.Fatalf("llama.cpp series = %+v, version %+v", llama, versions["metal15.0-llama.cpp-b11617-r1"])
 	}

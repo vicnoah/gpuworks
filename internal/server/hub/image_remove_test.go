@@ -7,13 +7,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An offline node cannot delete anything, and the row must keep saying the
 // image is there: reporting it gone because the request failed would be a lie
 // the operator acts on.
 func TestRemoveImageFromNodeRefusesAnOfflineNodeAndKeepsTheRow(t *testing.T) {
-	st, err := store.Open("file:hub_remove_offline_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_remove_offline_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

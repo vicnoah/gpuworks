@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -21,7 +22,11 @@ func newCandidateMaterialEligibility(a *App) *materialEligibility {
 	if a != nil && a.log != nil {
 		log = a.log
 	}
-	return newJournalledMaterialEligibility(a, log, time.Now, a.CandidateMemberReadyMeasured)
+	eligibility := newJournalledMaterialEligibility(a, log, time.Now, a.CandidateMemberReadyMeasured)
+	// An unanswered renewal carries admission over only while the peers
+	// still answer this member (ADR 0109 decision 11).
+	eligibility.setPeerContact(a.peersAnswer(time.Now, processMaterialProofTiming().interval))
+	return eligibility
 }
 
 // newJournalledMaterialEligibility builds the proof worker around measure and
@@ -39,11 +44,21 @@ func newJournalledMaterialEligibility(a *App, log *slog.Logger, now func() time.
 		return ready, err
 	}
 	eligibility := newMaterialEligibility(now, prove, materialReproofInterval)
-	eligibility.setIdleRest(materialIdleReproofRest)
+	eligibility.setProofTiming(processMaterialProofTiming())
 	if a != nil {
-		eligibility.setOnOutcome(func(proved bool) { a.admissionJournal.outcome(log, proved) })
+		eligibility.setOnOutcome(func(proved bool) {
+			a.admissionJournal.outcome(log, proved)
+			a.proofOutcome(proved)
+		})
 	}
 	return eligibility
+}
+
+// processMaterialProofTiming is the proof timing of the storage tier this
+// process runs: the tier its installation records, or for a joining member
+// the one the cluster told it, set before the database node starts.
+func processMaterialProofTiming() materialProofTiming {
+	return materialProofTimingFor(cluster.ProcessStorageTier())
 }
 
 // CandidateMemberReady proves that this closed App is currently admitted and
@@ -55,6 +70,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if a == nil || !a.joinedClosed || a.legacyClosed || a.store == nil {
+		recordCandidateProofStage(ctx, proofStageMemberNotClosed, nil)
 		return false, nil
 	}
 	bundle, memberID, key, cause := a.candidateEnrollmentWithCause(ctx)
@@ -72,6 +88,7 @@ func (a *App) CandidateMemberReady(ctx context.Context) (bool, error) {
 		return ownEnrollmentVerdict(ctx, currentKey, cause)
 	}
 	if currentID != memberID || currentKey != key || current.info != bundle.info {
+		recordCandidateProofStage(ctx, proofStageEnrollmentChangedDuringProof, nil)
 		return materialReadinessFailure(ctx)
 	}
 	return true, nil
@@ -132,43 +149,62 @@ func (a *App) candidateEnrollmentWithCause(ctx context.Context) (*enrollmentBund
 	defer candidateProofObserve(ctx, proofEnrollment, started, 0)
 	begin, ok := a.store.ClusterSessionRoute()
 	if !ok || begin.ID == 0 || ctx.Err() != nil {
+		if ctx.Err() == nil {
+			recordCandidateProofStage(ctx, proofStageEnrollmentNoSessionRoute, nil)
+		}
 		return nil, 0, "", nil
 	}
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
-	if err != nil || bundle == nil || bundle.trust == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.tls.Certificates[0].Leaf == nil {
+	if err != nil {
+		recordCandidateProofStage(ctx, proofStageEnrollmentBundleUnreadable, err)
+		return nil, 0, "", nil
+	}
+	if bundle == nil || bundle.trust == nil || bundle.tls == nil || !bundle.hasCertificate() {
+		recordCandidateProofStage(ctx, proofStageEnrollmentBundleIncomplete, nil)
 		return nil, 0, "", nil
 	}
 	if err := verifyEnrollmentState(ctx, a.store, bundle); err != nil {
+		recordCandidateProofStage(ctx, proofStageEnrollmentState, err)
 		// Never the database's refusal: this check compares the files on
 		// this member's disk with an identity row that is written once, so
 		// a difference is a finding about the local files. It carries no
 		// key and leaves the proof as "not ready".
 		return nil, 0, "", err
 	}
-	key, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	key, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
+		recordCandidateProofStage(ctx, proofStageEnrollmentCertificate, err)
 		return nil, 0, "", nil
 	}
 	root, err := filepath.EvalSymlinks(a.cfg.DataDir)
 	if err != nil {
+		recordCandidateProofStage(ctx, proofStageEnrollmentDataDir, err)
 		return nil, 0, "", nil
 	}
 	_, err = os.Lstat(filepath.Join(root, "gpuworks.db.join"))
 	switch {
 	case err == nil:
 		if err := verifyPersistedJoinedEnrollment(a.cfg, bundle); err != nil {
+			recordCandidateProofStage(ctx, proofStageEnrollmentJoinProvenance, err)
 			return nil, 0, "", nil
 		}
 	case os.IsNotExist(err):
 		admission, err := a.store.ClusterAdmissionForVerifiedKey(ctx, bundle.info.ClusterID, key)
 		if refusedKey, cause, failed := seedAdmissionFailure(admission, err, key); failed {
+			if cause == nil {
+				recordCandidateProofStage(ctx, proofStageEnrollmentInvitationUnclaimed, nil)
+			} else {
+				recordCandidateProofStage(ctx, proofStageEnrollmentAdmission, cause)
+			}
 			return nil, 0, refusedKey, cause
 		}
 	default:
+		recordCandidateProofStage(ctx, proofStageEnrollmentJoinRecord, err)
 		return nil, 0, "", nil
 	}
 	end, ok := a.store.ClusterSessionRoute()
 	if !ok || end.ID != begin.ID {
+		recordCandidateProofStage(ctx, proofStageEnrollmentRouteChanged, nil)
 		return nil, 0, "", nil
 	}
 	return bundle, begin.ID, key, nil

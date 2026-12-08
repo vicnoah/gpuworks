@@ -24,9 +24,9 @@ func TestDeploymentContextCarriesTheSchedulersRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.instance(t, "ai-dep-running", proto.InstRunning, "", nil)
-	f.st.AddDeploymentEventCode(f.dep.ID, store.EventKindSchedule, "pool_no_fit", map[string]any{"scheduler": map[string]any{"code": "pool_no_fit", "params": map[string]any{"busy": 3, "closest": []any{map[string]any{"node": "n9", "name": "gpu-b9"}}}}})
+	f.st.AddDeploymentEventCode(f.dep.TenantID, f.dep.ID, store.EventKindSchedule, "pool_no_fit", map[string]any{"scheduler": map[string]any{"code": "pool_no_fit", "params": map[string]any{"busy": 3, "closest": []any{map[string]any{"node": "n9", "name": "gpu-b9"}}}}})
 	time.Sleep(5 * time.Millisecond)
-	f.st.AddDeploymentEventCode(f.dep.ID, store.EventKindSchedule, "pool_no_fit", map[string]any{"scheduler": map[string]any{"code": "pool_no_fit", "params": map[string]any{"busy": 4}}})
+	f.st.AddDeploymentEventCode(f.dep.TenantID, f.dep.ID, store.EventKindSchedule, "pool_no_fit", map[string]any{"scheduler": map[string]any{"code": "pool_no_fit", "params": map[string]any{"busy": 4}}})
 
 	c, err := f.ai.deploymentContext(f.dep.ID)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestNodeContextCarriesHealthTopologyAndInfraWarnings(t *testing.T) {
 	p := c.Prompt()
 	for _, want := range []string{"Check this node's health", "level=error code=XID_79", "fallen off the bus", "fast interconnect groups: [[0 1]]", ".items[].points[-1][1]", "Do not re-read this node",
 		"pci 0000:1b:00.0 H100 level=ok code= can_serve=no (" + accelerator.CardPassedThrough + ")", "can_serve=no (in use outside the platform: python3 pid 4242)",
-		"container runtime cannot use the accelerators: " + accelerator.RuntimeGPUBlockedRuntimeUnconfigured,
+		"container runtime cannot run instances: " + accelerator.RuntimeGPUBlockedRuntimeUnconfigured,
 		"container runtime: udocker", "runtime passed over for runveil (udocker): docker (" + accelerator.RuntimeGPUBlockedPluginMissing + ")"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, p)

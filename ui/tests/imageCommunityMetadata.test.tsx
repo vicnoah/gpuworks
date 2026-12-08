@@ -8,7 +8,6 @@ import { I18nextProvider } from "react-i18next";
 const { MemoryRouter } = await import("react-router-dom");
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react");
 const { default: userEvent } = await import("@testing-library/user-event");
-const { message } = await import("antd");
 const { default: ImagesPage } = await import("../src/pages/ImagesPage.tsx");
 
 const repos = ["gpuworks/gpuworks-runner", "quay.io/gpuworks/gpuworks-runner", "swr.example/team/gpuworks-runner"];
@@ -19,7 +18,7 @@ const tags = [
   { tag: "latest", rolling_tag: true },
 ];
 let restoreFetch = () => {};
-afterEach(() => { cleanup(); message.destroy(); restoreFetch(); });
+afterEach(() => { cleanup(); restoreFetch(); });
 
 function mount(handler?: Handler) {
   const stub = installFetch(async (call) => {
@@ -45,9 +44,14 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 }
 
 function values() {
-  const input = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value ?? "";
-  const selected = (id: string) => document.getElementById(id)?.closest(".ant-select")?.querySelector(".ant-select-selection-item")?.textContent ?? "";
-  return { engine: selected("engine"), version: input("engine_version"), framework: selected("framework"), frameworkVersion: input("framework_version"), arch: selected("arch") };
+  const input = (name: string) => (screen.getByRole("textbox", { name }) as HTMLInputElement).value;
+  const selected = (name: string) => screen.getByRole("combobox", { name })
+    .querySelector('[data-slot="select-value"]:not([data-placeholder])')?.textContent ?? "";
+  return {
+    engine: selected(zhImages.import.engine), version: input(zhImages.import.engineVersion),
+    framework: selected(zhImages.import.framework), frameworkVersion: input(zhImages.import.frameworkVersion),
+    arch: selected(zhImages.import.hostArch),
+  };
 }
 
 test("mixed repositories show actual stack badges and fill, replace and submit tag metadata", async () => {
@@ -55,9 +59,9 @@ test("mixed repositories show actual stack badges and fill, replace and submit t
   const first = await open(user);
   for (const repo of repos) {
     const button = await screen.findByRole("button", { name: repo, exact: true });
-    const card = button.closest(".ant-card") as HTMLElement;
+    const card = button.closest('[data-slot="card"]') as HTMLElement;
     for (const label of ["vllm", "sglang", "vllm-omni", "cuda", "cann"]) {
-      await within(card).findByText(label, { selector: ".ant-tag" });
+      await within(card).findByText(label, { selector: '[data-slot="badge-label"]' });
     }
   }
   await user.click(first);
@@ -92,11 +96,11 @@ test("a failed background browse can be retried by selecting its repository", as
     return undefined;
   });
   const button = await open(user);
-  const card = button.closest(".ant-card") as HTMLElement;
+  const card = button.closest('[data-slot="card"]') as HTMLElement;
   await waitFor(() => assert.equal(card.querySelector('[title="registry temporarily unavailable"]') !== null, true));
   await user.click(button);
   await screen.findByRole("button", { name: tags[0].tag, exact: true });
-  await within(card).findByText("vllm", { selector: ".ant-tag" });
+  await within(card).findByText("vllm", { selector: '[data-slot="badge-label"]' });
   await waitFor(() => assert.equal(card.querySelector('[title="registry temporarily unavailable"]') !== null, false));
   assert.equal(requests, 2);
 });

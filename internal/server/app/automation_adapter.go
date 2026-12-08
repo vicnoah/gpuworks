@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/lifecycle"
@@ -39,24 +41,32 @@ type automationAdapter struct {
 }
 
 // runAutomation carries out schedules, auto sleep, waiting wakes and the
-// residency arbiter until ctx ends. A change to an instance or a deployment
+// residency arbiter for one leadership term, until ctx ends. A change to an instance or a deployment
 // nudges it, since a waiting wake may fit once another instance sleeps or
 // goes; a request the gateway holds for a sleeping deployment asks it to wake
 // that one.
-func runAutomation(ctx context.Context, st *store.Store, px *proxy.Proxy, acct *proxy.Accountant, host planning.HostMemory, scale func(deploymentID uint, role string, replicas int) error, waits *placewait.Registry, orders *lifecycle.Orders, log *slog.Logger) {
+func runAutomation(ctx context.Context, st *store.Store, px *proxy.Proxy, acct *proxy.Accountant, host planning.HostMemory, scale func(deploymentID uint, role string, replicas int) error, waits *placewait.Registry, orders *lifecycle.Orders, wake *termWake, platform api.PlatformLimiter, log *slog.Logger) {
 	adapter := &automationAdapter{store: st, acct: acct, host: host, scale: scale, waits: waits, orders: orders, log: log, now: time.Now}
 	evaluator := automation.New(adapter, adapter, log)
+	if platform != nil {
+		// A schedule's order the server's limit refuses is skipped (ADR
+		// 0131 decision 4).
+		evaluator.WithLimits(automationLimits{platform: platform, store: st})
+	}
 	if px != nil {
 		residency := &residencyAdapter{store: st, proxy: px, acct: acct, host: host, waits: waits, orders: orders, now: time.Now}
 		evaluator.WithResidency(residency, residency)
-		if waits != nil {
-			waits.OnWait(evaluator.Demand)
-		}
-		px.SetWakeDemand(evaluator.Demand)
+		// The gateway and the placement waits tell wake, which forwards to
+		// this evaluator for the term (termWake).
+		defer wake.serve(evaluator)()
 	}
 	if st.Bus != nil {
 		sub := st.Bus.Subscribe(64, "instance", "deployment")
+		nudges := make(chan struct{})
+		// The term ends only once the nudges have stopped too.
+		defer func() { <-nudges }()
 		go func() {
+			defer close(nudges)
 			defer sub.Close()
 			for {
 				select {
@@ -293,16 +303,30 @@ func (a *automationAdapter) EndWaiting(deploymentID uint, uuids []string) error 
 // scaled through the PD update, and a refusal (a deployment placed by hand,
 // no room for a replica, a role below its minimum) comes back as the product
 // error the failure event records.
+//
+// The nodes it picks are written in the term's scheduling transaction
+// (planning.Scaling.Scheduling): a term another member's has superseded is
+// refused, and the refusal is the order cut short (automation.ErrOrderCut).
 func (a *automationAdapter) ScaleReplicas(deploymentID uint, role string, replicas int) error {
-	return a.scale(deploymentID, role, replicas)
+	err := a.scale(deploymentID, role, replicas)
+	if errors.Is(err, store.ErrStaleSchedulingGeneration) {
+		return fmt.Errorf("%w: %w", automation.ErrOrderCut, err)
+	}
+	return err
 }
 
-func (a *automationAdapter) MarkFired(scheduleID uint, at time.Time) error {
-	return a.store.MarkLifecycleScheduleFired(scheduleID, at)
+func (a *automationAdapter) ClaimOccurrence(scheduleID uint, at time.Time) (bool, error) {
+	return a.store.ClaimLifecycleScheduleOccurrence(scheduleID, at)
 }
 
+// Record writes an automation event on the deployment's timeline, in the
+// deployment's tenant; a deployment gone since has no timeline to write to.
 func (a *automationAdapter) Record(deploymentID uint, code string, params map[string]any) {
-	a.store.AddDeploymentEventCode(deploymentID, store.EventKindAutomation, code, params)
+	dep, err := a.store.GetDeployment(deploymentID)
+	if err != nil {
+		return
+	}
+	a.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindAutomation, code, params)
 }
 
 func uuidList(insts []store.Instance) []string {

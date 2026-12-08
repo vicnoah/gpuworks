@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func setModelOperations(t *testing.T, st *store.Store, modelID uint, ops string) {
@@ -38,7 +39,7 @@ func TestCreateDeploymentHealthCheck(t *testing.T) {
 		// answer under the name the first holds.
 		creates++
 		body := fmt.Sprintf(`{"name":"checked","served_name":"checked-%d","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-big","quick_params":{}%s}`, creates, modelID, extra)
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("body is not JSON: %s", rec.Body)
@@ -101,7 +102,7 @@ func TestSetHealthCheckRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:health_check_route?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "health_check_route"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestSetHealthCheckRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "checked", ServedName: "checked", ModelID: chat.ID, State: store.DeployActive, HealthCheckThresholdSec: 60})
+	dep, err := createDeployment(st, &store.Deployment{Name: "checked", ServedName: "checked", ModelID: chat.ID, State: store.DeployActive, HealthCheckThresholdSec: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestSetHealthCheckRoute(t *testing.T) {
 		t.Fatalf("stored = %+v", row)
 	}
 
-	other, err := st.CreateDeployment(&store.Deployment{Name: "ranker", ServedName: "ranker", ModelID: rerank.ID, State: store.DeployActive})
+	other, err := createDeployment(st, &store.Deployment{Name: "ranker", ServedName: "ranker", ModelID: rerank.ID, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

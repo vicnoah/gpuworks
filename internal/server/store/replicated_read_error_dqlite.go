@@ -32,6 +32,10 @@ func (replicatedRuntimeDatabase) leaderUnavailable(err error) bool {
 	return ReplicatedLeaderUnavailable(err)
 }
 
+func (replicatedRuntimeDatabase) writerBusy(err error) bool {
+	return ReplicatedWriterBusy(err)
+}
+
 func (replicatedRuntimeDatabase) readInterrupted(err error) bool {
 	return ReplicatedReadInterrupted(err)
 }

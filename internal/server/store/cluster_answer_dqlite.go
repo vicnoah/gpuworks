@@ -24,6 +24,10 @@ import (
 // that says which causes an error carries; a caller states, as an
 // AnswerPolicy, which of them it takes for no answer.
 
+// sqliteInterrupt is SQLite's primary result code SQLITE_INTERRUPT, which
+// go-dqlite does not name.
+const sqliteInterrupt = 9
+
 // AnswerCause is a set of causes an error can carry.
 type AnswerCause uint32
 
@@ -73,6 +77,12 @@ const (
 	// CauseWriterBusy is a statement that never ran because the database's
 	// one writer stayed taken.
 	CauseWriterBusy
+	// CauseInterrupted is a statement the database interrupted before it
+	// finished (SQLITE_INTERRUPT): its connection or leader closed under it,
+	// or the request was interrupted. A begin or a read that was interrupted
+	// changed nothing; an interrupted COMMIT's outcome is unknown, so only a
+	// read may be repeated on it.
+	CauseInterrupted
 	// CauseFailureResponse is a failure response of the database, which is
 	// not told apart from the leftover bytes of a leadership transfer.
 	CauseFailureResponse
@@ -176,6 +186,9 @@ func carriesOne(err error, cause AnswerCause) bool {
 	case CauseWriterBusy:
 		var failure dqlitedriver.Error
 		return errors.As(err, &failure) && failure.Code&0xff == dqlitedriver.ErrBusy
+	case CauseInterrupted:
+		var failure dqlitedriver.Error
+		return errors.As(err, &failure) && failure.Code&0xff == sqliteInterrupt
 	case CauseFailureResponse:
 		// go-dqlite returns driver.Error as a value, which errors.As matches.
 		var failure dqlitedriver.Error

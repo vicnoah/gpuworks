@@ -30,16 +30,18 @@ func (p *Proxy) PlaygroundHandler(box *auth.Secretbox) http.HandlerFunc {
 		if signedIn {
 			caller.UserID = claims.UserID
 		}
-		// Any class may be named here because only an administrator may bind
-		// a key to any class; anyone else runs at the default.
-		if !signedIn || claims.Role != "admin" {
+		// Any class may be named here only by a caller who may assign one
+		// (priority_classes.assign, as binding a key to a class); anyone
+		// else runs at the default.
+		assigns := signedIn && claims.May(auth.ActionPriorityClassesAssign)
+		if !assigns {
 			r.Header.Del(priorityClassHeader)
 		}
 		// A server-origin evaluation's requests say they are one, so the
-		// request records tell them from the playground's. Only the
-		// administrator who may start one is believed; an engine never
-		// sees the header.
-		if r.Header.Get(loadgen.BenchmarkRunHeader) != "" && signedIn && claims.Role == "admin" {
+		// request records tell them from the playground's. Only a caller
+		// who may start one with a priority class is believed; an engine
+		// never sees the header.
+		if r.Header.Get(loadgen.BenchmarkRunHeader) != "" && assigns {
 			caller.Source = uxrecord.SourceEvaluation
 		}
 		r.Header.Del(loadgen.BenchmarkRunHeader)
@@ -62,6 +64,10 @@ func (p *Proxy) PlaygroundHandler(box *auth.Secretbox) http.HandlerFunc {
 		// chosen or woken, as on /v1.
 		r, ok := p.decidePriority(w, r)
 		if !ok {
+			return
+		}
+		if route, ok := inferenceapi.AuxiliaryRouteFor(r.URL.Path); ok {
+			p.servePlaygroundAuxiliary(w, r, route, modelName)
 			return
 		}
 		// A pinned refusal for sleep is the same event the load balancing path

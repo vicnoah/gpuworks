@@ -35,6 +35,11 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := a.d.NodeStreams.OpenLogtail(r.Context(), node.UUID, uuid)
 	if err != nil {
+		// The node's agent is away or its data lane is not attached yet:
+		// both pass by themselves, so the console asks again after
+		// Retry-After instead of giving up (an agent reconnects within
+		// seconds of a member or network event).
+		w.Header().Set("Retry-After", logStreamRetryAfter)
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
@@ -83,3 +88,7 @@ type staticErr string
 func (e staticErr) Error() string { return string(e) }
 
 const errNoLogtail = staticErr("log streaming not available")
+
+// logStreamRetryAfter is the Retry-After, in seconds, of a live log stream
+// that could not reach the node's agent.
+const logStreamRetryAfter = "2"

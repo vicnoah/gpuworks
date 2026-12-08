@@ -25,8 +25,11 @@ import (
 const ClusterDiagnosticsPath = "/_cluster/diagnostics"
 
 // ClusterDiagnosticsClockHeader carries the answering member's clock (RFC
-// 3339 with nanoseconds) at the moment it began to answer, sent before the
-// part is read, so the asker can place that clock against its own.
+// 3339 with nanoseconds) at the moment it began to answer, so the asker can
+// place that clock against its own: on a diagnostics part it is sent before
+// the part is read, and the leader puts it on its answers to the member
+// route's reach probe, from which a member that does not lead measures its
+// clock offset (docs/adr/0109-member-serving-state.md, decision 12).
 const ClusterDiagnosticsClockHeader = "X-Gpuworks-Member-Clock"
 
 // ClusterDiagnosticsRequest names the window of the part.

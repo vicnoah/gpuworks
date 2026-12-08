@@ -56,7 +56,7 @@ func testKubeLocalImageImport(t *testing.T, parentAPI *apiClient, k *kubectl, no
 	k.mustRun(time.Minute, "-n", kubeNamespace, "exec", pods[0].Metadata.Name, "--", "sh", "-c", `test ! -e "$1"`, "check", hostPath)
 	api.mustJSON(http.MethodPost, "/api/v1/images/import", map[string]any{"series": []map[string]any{{
 		"name": "kind-local-image", "engine": "vllm", "purpose": "inference", "source": "custom",
-		"versions": []map[string]any{{"image_ref": canonical, "source": "custom", "arch": "multi", "command_mode": "manual"}},
+		"versions": []map[string]any{{"image_ref": canonical, "source": "custom", "arch": "multi"}},
 	}}}, 0, nil)
 	status, body, err := api.do(http.MethodGet, "/api/v1/images/versions", nil)
 	var versions []localImageVersion

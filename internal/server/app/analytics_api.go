@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/analytics"
@@ -77,6 +78,9 @@ func retentionDTO(r store.DataRetention) dto.DataRetention {
 }
 
 func (a *analyticsAPI) Retention() dto.DataRetentionView {
+	// The setting as stored, not as this member last applied it: another
+	// member may have changed it since (opsStats.followRetention).
+	a.ops.followRetention()
 	limits := make(map[string]dto.DataRetentionLimit, len(store.DataRetentionLimits))
 	for name, l := range store.DataRetentionLimits {
 		limits[name] = dto.DataRetentionLimit{Min: l.Min, Max: l.Max}
@@ -160,8 +164,16 @@ func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionSt
 	a.ops.mu.Lock()
 	last := a.ops.last
 	a.ops.mu.Unlock()
-	out.Retain = dto.DataRetentionPass{AtMS: passMS(last.retainAt), Error: last.retainErr}
-	out.Rollup = dto.DataRetentionPass{AtMS: passMS(last.rollupAt), Error: last.rollupErr}
+	retainErr := last.retainErr
+	if last.usageRetainErr != "" {
+		retainErr = strings.TrimPrefix(retainErr+"; "+last.usageRetainErr, "; ")
+	}
+	out.Retain = dto.DataRetentionPass{AtMS: passMS(last.retainAt), Error: retainErr}
+	rollupErr := last.rollupErr
+	if last.usageRollupErr != "" {
+		rollupErr = strings.TrimPrefix(rollupErr+"; token usage: "+last.usageRollupErr, "; ")
+	}
+	out.Rollup = dto.DataRetentionPass{AtMS: passMS(last.rollupAt), Error: rollupErr}
 	out.UsageFlush = dto.UsageFlush{AtMS: passMS(last.flushAt), Rows: last.flushRows, MS: last.flushMS, Error: last.flushErr}
 	return out, nil
 }

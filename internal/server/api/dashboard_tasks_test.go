@@ -59,13 +59,13 @@ func (b *recordingBatches) CountByStatus(_ BatchCaller, states []string) (map[st
 	return out, nil
 }
 
-func TestDashboardTasksCountBatchesByStatusAndRunningBenchmarks(t *testing.T) {
+func TestDashboardTasksCountBatchesByStatusAndRunningAndQueuedBenchmarks(t *testing.T) {
 	st, err := store.Open(":memory:", bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	for _, state := range []string{"pending", "running", "running", "done", "failed", "canceled"} {
+	for _, state := range []string{"queued", "queued", "pending", "running", "running", "done", "failed", "canceled"} {
 		if err := st.DB().Create(&store.BenchmarkRun{Name: "run-" + state, State: state}).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestDashboardTasksCountBatchesByStatusAndRunningBenchmarks(t *testing.T) {
 	batches := &recordingBatches{totals: map[string]int{"validating": 3, "in_progress": 2, "finalizing": 1, "completed": 9, "failed": 4}}
 	h := apiHandlers{d: Deps{Store: st, Batches: batches}}
 	got := h.dashboardTasks(httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/summary", nil))
-	want := dto.DashboardTasks{Batches: &dto.DashboardBatches{Active: 3, Waiting: 3}, Benchmarks: 3}
+	want := dto.DashboardTasks{Batches: &dto.DashboardBatches{Active: 3, Waiting: 3}, Benchmarks: 3, BenchmarksQueued: 2}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tasks = %+v (batches %+v), want %+v (batches %+v)", got, got.Batches, want, want.Batches)
 	}
@@ -84,7 +84,7 @@ func TestDashboardTasksCountBatchesByStatusAndRunningBenchmarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wire = `{"batches":{"active":3,"waiting":3},"benchmarks":3}`
+	const wire = `{"batches":{"active":3,"waiting":3},"benchmarks":3,"benchmarks_queued":2}`
 	if string(raw) != wire {
 		t.Fatalf("wire JSON\n got: %s\nwant: %s", raw, wire)
 	}

@@ -196,7 +196,7 @@ func TestNVIDIADockerHAMiPartitionQuota(t *testing.T) {
 		data, err := cmd.CombinedOutput()
 		return string(data), err
 	}
-	prepare := "set -eu; used=$(nvidia-smi --id=0 --query-gpu=memory.used --format=csv,noheader,nounits); test \"$used\" -lt 1024; mkdir " + shellQuoteL4(remoteDir) + "; chmod 1777 " + shellQuoteL4(remoteDir) + "; touch " + shellQuoteL4(filepath.Join(remoteDir, runID+".cache")) + "; chmod 666 " + shellQuoteL4(filepath.Join(remoteDir, runID+".cache"))
+	prepare := "set -eu; used=$(nvidia-smi --id=0 --query-gpu=memory.used --format=csv,noheader,nounits); test \"$used\" -lt 1024; mkdir " + shellQuoteL4(remoteDir) + "; chmod 755 " + shellQuoteL4(remoteDir) + "; touch " + shellQuoteL4(filepath.Join(remoteDir, runID+".cache")) + "; chmod 666 " + shellQuoteL4(filepath.Join(remoteDir, runID+".cache"))
 	if out, err := runSSH(prepare); err != nil {
 		if os.Getenv("GPUWORKS_TEST_STRICT") == "1" {
 			t.Fatalf("prepare NVIDIA HAMi L4 directory or reserve idle GPU 0: %v: %s", err, out)
@@ -219,6 +219,8 @@ func TestNVIDIADockerHAMiPartitionQuota(t *testing.T) {
 	if data, err := scp.CombinedOutput(); err != nil {
 		t.Fatalf("copy NVIDIA HAMi L4 asset: %v: %s", err, data)
 	}
+	// The mounts mirror the agent's: the slice gets its own pre-created
+	// cache file bound at the path HAMi-core opens, never the directory.
 	command := fmt.Sprintf(`set -eu
 name=%s
 dir=%s
@@ -234,7 +236,7 @@ docker run --rm --name "$name" \
   -e CUDA_DEVICE_MEMORY_SHARED_CACHE=/gpuworks/cache/%s.cache \
   -e LD_PRELOAD=/gpuworks/libvgpu.so \
   -v "$dir/libvgpu.so:/gpuworks/libvgpu.so:ro" \
-  -v "$dir:/gpuworks/cache" \
+  -v "$dir/%s.cache:/gpuworks/cache/%s.cache" \
   --entrypoint /bin/bash %s -lc 'python3 - <<"PY"
 import torch
 free, total = torch.cuda.mem_get_info(0)
@@ -247,7 +249,7 @@ except torch.OutOfMemoryError as error:
     print("over_quota_denied", str(error).splitlines()[0])
 else:
     raise SystemExit("unexpected: 5 GiB allocation succeeded under 4 GiB quota")
-PY'`, shellQuoteL4(name), shellQuoteL4(remoteDir), runID, shellQuoteL4(image))
+PY'`, shellQuoteL4(name), shellQuoteL4(remoteDir), runID, runID, runID, shellQuoteL4(image))
 	out, err := runSSH(command)
 	archivePartitionEvidence(t, strings.ReplaceAll(t.Name(), "/", "-")+".txt", out)
 	if err != nil {

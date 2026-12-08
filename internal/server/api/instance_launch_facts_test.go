@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type launchFactsHarness struct {
@@ -22,7 +23,7 @@ type launchFactsHarness struct {
 
 func newLaunchFactsHarness(t *testing.T, name string) *launchFactsHarness {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,9 @@ func (h *launchFactsHarness) request(method, path string, authenticated bool) *h
 
 func TestInstanceLaunchFactsUnknownProjectionHasExactWireShape(t *testing.T) {
 	h := newLaunchFactsHarness(t, "launch-facts-unknown")
-	if _, err := h.store.CreateInstance(&store.Instance{UUID: "unknown-facts", DeploymentID: 999, State: proto.InstPending}); err != nil {
+	// An instance whose deployment is gone: written as a row, since the
+	// store makes an instance only under a deployment it reads.
+	if err := h.store.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "unknown-facts", DeploymentID: 999, State: proto.InstPending}).Error; err != nil {
 		t.Fatal(err)
 	}
 	recorder := h.request(http.MethodGet, "/api/v1/instances/unknown-facts/launch-facts", true)
@@ -65,7 +68,7 @@ func TestInstanceLaunchFactsUnknownProjectionHasExactWireShape(t *testing.T) {
 
 func TestInstanceLaunchFactsRedactsIntentResolvedAndObservation(t *testing.T) {
 	h := newLaunchFactsHarness(t, "launch-facts-redaction")
-	deployment, err := h.store.CreateDeployment(&store.Deployment{
+	deployment, err := createDeployment(h.store, &store.Deployment{
 		Name: "safe-name", Engine: "vllm", Image: "https://user:image-secret@example.test/model", ServedName: "served", State: store.DeployActive,
 		Env: `{"HF_TOKEN":"intent-key-secret","CONFIG":"{\"api_token\":\"intent-json-secret\"}","LOG_LEVEL":"info"}`, Replicas: 1,
 	})
@@ -139,7 +142,7 @@ func TestInstanceLaunchFactsPreservesStableUnknownReasonsAndRejectsEmptyDesired(
 		Process:   proto.RuntimeProcessObservation{Status: proto.ObservationUnknown, Reason: "non_local_pid", PID: 99},
 	}
 	raw, _ := json.Marshal(observation)
-	if _, err := h.store.CreateInstance(&store.Instance{UUID: "unknown-reasons", State: proto.InstRunning, DesiredStateJSON: `{}`, RuntimeObservation: string(raw)}); err != nil {
+	if _, err := h.store.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, h.store), UUID: "unknown-reasons", State: proto.InstRunning, DesiredStateJSON: `{}`, RuntimeObservation: string(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	recorder := h.request(http.MethodGet, "/api/v1/instances/unknown-reasons/launch-facts", true)

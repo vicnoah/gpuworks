@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // ADR 0020 acceptance: what the form shows, what admission enforces, what the
@@ -71,7 +72,7 @@ func flagValue(argv []string, flag string) (string, bool) {
 }
 
 func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
-	st, err := store.Open("file:launch_config_materialize?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "launch_config_materialize"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 		}
 
 		created := httptest.NewRecorder()
-		handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		if created.Code != http.StatusCreated {
 			t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 		}
@@ -165,7 +166,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 		}
 
 		created := httptest.NewRecorder()
-		handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		if created.Code != http.StatusCreated {
 			t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 		}
@@ -180,7 +181,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 
 	t.Run("field and extra_args disagree: field error on evaluate, 400 on create", func(t *testing.T) {
 		body := fmt.Sprintf(`{"name":"lc-conflict","served_name":"lc-conflict","model_id":%d,"node_uuid":"lc-node","engine":"vllm","image":"vllm/vllm-openai:latest","quick_params":{"max_model_len":4096},"extra_args":"--max-model-len 8192"}`, model.ID)
-		for name, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": handler.createDeployment} {
+		for name, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": withDeploymentCaller(handler.createDeployment)} {
 			rec := httptest.NewRecorder()
 			call(rec, httptest.NewRequest(http.MethodPost, "/api/v1/"+name, strings.NewReader(body)))
 			text := rec.Body.String()
@@ -237,7 +238,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 			t.Fatalf("moved flag emitted once and residual kept: %v", argv)
 		}
 		created := httptest.NewRecorder()
-		handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		if created.Code != http.StatusCreated {
 			t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 		}
@@ -259,7 +260,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 			return fmt.Sprintf(`{"name":"lc-json","served_name":"lc-json","model_id":%d,"node_uuid":"lc-node","engine":"vllm","image":"vllm/vllm-openai:latest","quick_params":{},"extra_args":%s}`, model.ID, encoded)
 		}
 		bad := request(`--compilation-config {"cudagraph_mode":"FULL_DECODE_ONLY"}`)
-		for name, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": handler.createDeployment} {
+		for name, call := range map[string]func(http.ResponseWriter, *http.Request){"evaluate": handler.evaluate, "create": withDeploymentCaller(handler.createDeployment)} {
 			rec := httptest.NewRecorder()
 			call(rec, httptest.NewRequest(http.MethodPost, "/api/v1/"+name, strings.NewReader(bad)))
 			if name == "evaluate" {
@@ -282,7 +283,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 		}
 		good := request(`--compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY"}'`)
 		created := httptest.NewRecorder()
-		handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(good)))
+		handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(good))))
 		if created.Code != http.StatusCreated {
 			t.Fatalf("create with single-quoted JSON=%d: %s", created.Code, created.Body.String())
 		}
@@ -290,7 +291,7 @@ func TestEvaluateAndCreateMaterializeLaunchConfig(t *testing.T) {
 }
 
 func TestSpeculativeRequestMaterializesToEngineArgvAndStoredLaunchConfig(t *testing.T) {
-	st, err := store.Open("file:speculative_launch_config?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "speculative_launch_config"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +370,7 @@ func TestSpeculativeRequestMaterializesToEngineArgvAndStoredLaunchConfig(t *test
 			tc.assertArgv(t, argv)
 
 			created := httptest.NewRecorder()
-			handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 			}
@@ -395,7 +396,7 @@ func TestSpeculativeRequestMaterializesToEngineArgvAndStoredLaunchConfig(t *test
 }
 
 func TestEvaluateTemplateArgsReachEstimator(t *testing.T) {
-	st, err := store.Open("file:launch_config_template?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "launch_config_template"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +467,7 @@ func TestEvaluateTemplateArgsReachEstimator(t *testing.T) {
 	}
 
 	created := httptest.NewRecorder()
-	handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 	}

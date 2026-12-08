@@ -1,6 +1,6 @@
 # ADR 0059: Share GPUs by Service Level: the Gateway Holds Requests While a Wake Happens, and the Residency Arbiter Preempts by One Yield Rule
 
-Date: 2026-10-28 · Status: Accepted
+Date: 2026-10-28 · Status: Accepted; "every sleepable instance does one L1 prewarm after it starts" is narrowed by the [ADR 0121](0121-container-cpu-and-memory-limits.md) amendment (2026-12-06): the server decides to skip it when the memory limit cannot hold an L1
 
 Terminology follows `CONTEXT.md`: **yield policy** (called service level in the original decision of 2026-10-28), **residency arbiter**, **yield**, **held sleep**.
 Changes two points of decision 1 in [ADR 0058](0058-scheduling-center-acts-through-operator-orders.md): “no preemption” and “the gateway does not hold requests while waiting for a wake”;
@@ -198,7 +198,7 @@ Decision 6 of the original says held requests, each turn's start, the pending-re
 - Clients retry on connection errors and on a 503 with `Retry-After`, with a total backoff that covers a restart.
 - The process-level case `TestProcessResidencyAcrossAServerStopAndKill` covers a graceful stop, SIGKILL and a resume.
 
-<!-- translation-source-sha256: c9a9a45d33f53bc6cb9271441aa48c891a5bc9ebae92c208f3d49e94b0c9398a # ADR 0059: Share GPUs by Service Level: the Gateway Holds Requests While a Wake Happens, and the Residency Arbiter Preempts by One Yield Rule -->
+<!-- translation-source-sha256: d266c9fb9d2b19cbc6a5c82ab16961de500c588dd8074c9121a919a20b526c00 # ADR 0059: Share GPUs by Service Level: the Gateway Holds Requests While a Wake Happens, and the Residency Arbiter Preempts by One Yield Rule -->
 <!-- translation-source-sha256: e80ebfd90bec3cc2dc718b5b4aa27be3ba6c03e86cd60d216bbcd6a54bde774c ## Background -->
 <!-- translation-source-sha256: 070cf7b4b514d6b2555f31935201f0f7a0978347ada91450e79c6146cc480be0 ## Decision -->
 <!-- translation-source-sha256: 9513c938868e48c198fe1b25e37a19a95ab8b7fe8e5727e140a2f229e952136a ## Consequences -->

@@ -97,14 +97,16 @@ Manage deployed services in “Inference Services” and create new ones with �
 | Playground · Chat | `/playground/chat` | Chat completions. The conversation list on the left supports creating, switching, renaming, deleting, and collapsing conversations; a comparison is also a conversation. Conversations are stored in this browser's IndexedDB, isolated by account, with the latest 60 retained. Switching models preserves context, and each response identifies the model that answered. Leaving Playground or switching between single chat and comparison does not interrupt generation; refreshing or closing the tab does, and the response is marked “Interrupted” when you return. Up to 4 responses can generate concurrently over HTTP/1.1 and 12 over HTTP/2/3; exceeding the limit rejects the entire generation attempt. “Follow latest reply” at the top is selected by default, clears automatically when you scroll up, and is selected again when you send a message. Copy code blocks or entire responses, including on HTTP deployments. HTML/SVG code blocks offer “Preview”, rendered in an isolated environment in the right drawer with network requests blocked by default | Same as above; for preview isolation, see [Security Model and Trust Boundaries](../explanation/security-model.md) |
 | Playground · Completions | `/playground/completion` | Text completions API (`/v1/completions`): sends the prompt unchanged, without a chat template, and streams the continuation and token count | Same as above |
 | Playground · Audio | `/playground/audio` | Audio APIs | Same as above |
-| Playground · Vector & Rerank | `/playground/vector` | Embedding and reranking APIs | Same as above |
+| Playground · Vector & Rerank | `/playground/vector` | Semantic search, vector output, and rerank scores. The first three ranks are expanded; all scores and the original rerank response are available | Same as above |
 | Playground · Image | `/playground/image` | Image generation API | Same as above |
 | Playground · Video | `/playground/video` | Video generation API | Same as above |
 | Playground · Realtime | `/playground/realtime` | Realtime API | Same as above |
-| Playground · Decision | `/playground/decision` | System One decision API (`/v1/systemone`): starts from the server's example; edit the state (text or JSON), images (when the model declares image input) and questions (yes/no, choice, score); each question's result shows its option probabilities, decision and confidence | Same as above |
+| Playground · Decision | `/playground/decision` | System One decision API (`/v1/systemone`): starts from the server's example; edit the state (text or JSON, preserving entered text across format toggles and sending `{}` when empty in JSON mode), images (when the model declares image input), audio clips and roles (following server-declared `inputs` for accepted formats, per-clip size limit, clip count ceiling, and count-based default roles such as `input` for one clip and `reference` / `comparison` for two) and questions (yes/no, choice, score with optional `score_values`; choice option keys must be unique and non-numeric); inspect or send the full payload from the “Request JSON” drawer, and view option probabilities, decision, mapped score and confidence per question | Same as above |
 | Evaluations | `/evaluations` | Evaluation history list: “New Evaluation” wizard (“Choose Question”, “Set Target”, “Configure Load”); view, “Run Again”, and “Delete” on each row; select multiple evaluations to compare them (up to 5) | [Run Evaluations and Interpret Reports](../how-to/benchmark.md) |
 | Evaluation details (secondary page, titled with the evaluation name) | `/evaluations/:id` | Verdict summary for a single evaluation, “Target Under Test”, the “Point Results” table and curves, and report export | [Run Evaluations and Interpret Reports](../how-to/benchmark.md) |
 | Evaluation comparison | `/evaluations/compare` | Align multiple evaluations across modes by concurrency (arrival rate for open-loop points). Data without shared points remains as isolated points | [Run Evaluations and Interpret Reports](../how-to/benchmark.md) |
+
+The vector playground provides editable English and Chinese sample inputs in the frontend. Semantic search embeds up to 32 uncached documents per request and sends the query separately. Enter any prefixes or instructions required by the model. For example, E5 expects `query: ` before the question and `passage: ` before each document.
 
 ## Administration
 
@@ -156,7 +158,7 @@ See [Configure Image and Model Pulls](../how-to/configure-pull-settings.md).
 
 #### Security & Access
 
-- **Security**: two switches, both administrator-only. One allows Playground HTML previews to make network requests; the other, "Accept /v1 inference requests without a token" (`inference_open_access`, off by default), lets `/v1` accept requests that carry no inference token while a request that presents one is still verified. See [Gateway Authentication](openai-gateway.md#认证).
+- **Security**: three switches, all administrator-only. The first allows Playground HTML previews to make network requests; the second, "Accept /v1 inference requests without a token" (`inference_open_access`, off by default), lets `/v1` accept requests that carry no inference token while a request that presents one is still verified, see [Gateway Authentication](openai-gateway.md#认证); the third, "Allow deployments' container options to take host access" (`container_host_access`, off by default), stops refusing `--privileged`, host devices, mounts of protected host directories and the like in a deployment's own options, see [Host Access from Inference Containers](security.md#推理容器的宿主访问).
 - **Web Terminal**: Enable/disable, idle timeout, and concurrency limit.
 - **MCP service**: Enable/disable, endpoint, and connection examples. Only administrators can change the toggle.
 
@@ -183,7 +185,7 @@ Every action on a page uses a REST endpoint under `/api/v1`. See [Complete REST 
 <!-- translation-source-sha256: c8ab7add5fc324741e85b2c819d5ab53e08dfb62527d8e2b6eee70b22c5b7386 ## Monitoring & Analytics -->
 <!-- translation-source-sha256: e86a6d0450456e24b0e3197ca929a4de19ad325fd8ade52f7a692a04bff6319f ## Compute -->
 <!-- translation-source-sha256: a14a44efbbe6d3e078fbc37136b41c0024ff9ada258ca779e45e0d9e98697178 ## Models -->
-<!-- translation-source-sha256: 43a21fd64582a6b7cad1a84707be5e6dd89e527c08aa90db6e23858f23633b31 ## Inference -->
+<!-- translation-source-sha256: 41b485d91db80cd09c04716b1d78156b3df5578e0f6c4be1ad39c2c30127b838 ## Inference -->
 <!-- translation-source-sha256: eddceb7ecf3e155e1388d7fbcb530b0d399f331fccbaa412c3c40024593447f4 ## Administration -->
-<!-- translation-source-sha256: 0fa92768ce99a49401b297fd04c27d19575dd8bc999ad9f220a3be504424d086 ### Settings -->
+<!-- translation-source-sha256: 1d09659cfaa03ab4944424332f76619332f2791e36633004af3f5d0b34444441 ### Settings -->
 <!-- translation-source-sha256: 04542ee877955cacdd78f381a1d9c1a5386c2a3213b4b8eee639a716d0049038 ## Mapping to the API -->

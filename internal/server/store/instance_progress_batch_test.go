@@ -96,6 +96,7 @@ func progressStore(t *testing.T, name string) (*Store, uint, uint, *bus.Subscrip
 	}
 	for _, f := range progressFixtures(node.ID, other.ID) {
 		row := f.row
+		row.DeploymentID = fixtureDeploymentID(t, s)
 		if _, err := s.CreateInstance(&row); err != nil {
 			t.Fatal(err)
 		}
@@ -321,7 +322,7 @@ func TestApplyInstanceProgressMatchesFullPathEverywhere(t *testing.T) {
 		}
 		for _, c := range combos {
 			row := c.row
-			row.NodeID = node.ID
+			row.NodeID, row.DeploymentID = node.ID, fixtureDeploymentID(t, s)
 			if _, err := s.CreateInstance(&row); err != nil {
 				t.Fatal(err)
 			}

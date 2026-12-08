@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 var laneTestDBSeq atomic.Int64
@@ -18,7 +19,7 @@ var laneTestDBSeq atomic.Int64
 // same wiring the other hub tests use inline.
 func newTestHub(t *testing.T) *Hub {
 	t.Helper()
-	name := fmt.Sprintf("file:hub_lane_test_%d?mode=memory&cache=shared", laneTestDBSeq.Add(1))
+	name := memdb.DSN(t, fmt.Sprintf("hub_lane_test_%d", laneTestDBSeq.Add(1)))
 	st, err := store.Open(name, bus.New())
 	if err != nil {
 		t.Fatalf("open store: %v", err)

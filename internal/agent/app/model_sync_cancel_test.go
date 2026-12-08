@@ -40,7 +40,7 @@ func TestModelSyncStopDuringTransferSuppressesFinalProgress(t *testing.T) {
 		return nil
 	})
 	params := proto.ModelSyncListenParams{Key: "1", TransferID: "active-transfer", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1"}
-	raw, err := node.rpcModelSyncListen(mustRaw(t, params))
+	raw, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, params))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestModelSyncStopDoesNotWaitForStatusSend(t *testing.T) {
 		return nil
 	})
 	params := proto.ModelSyncListenParams{Key: "1", TransferID: "blocked-status", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1"}
-	raw, err := node.rpcModelSyncListen(mustRaw(t, params))
+	raw, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, params))
 	if err != nil {
 		t.Fatal(err)
 	}

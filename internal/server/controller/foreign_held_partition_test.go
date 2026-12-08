@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // foreignHeldH20 is the node of flitai-io/gpuworks#20: two H20-3e cards of
@@ -115,7 +116,7 @@ func TestTheReportedPinnedPartitionReplicaStartsBesideTheForeignProcess(t *testi
 		{"automatic, agent before that, card enabled", proto.PartitionSafetyOwnership, true, true, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:foreign_held_partition_%d?mode=memory&cache=shared", i), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("foreign_held_partition_%d", i)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

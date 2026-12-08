@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -116,7 +117,73 @@ func TestMaterialStartupResultPreservesOriginalClassification(t *testing.T) {
 	if !materialReplicationFailureInvalidates(canceled) {
 		t.Fatal("live veto became noninvalidating")
 	}
+	// A repair that commits no new publication keeps the verdict for its pass;
+	// one that does enforces it when the publication commits, see
+	// TestMaterialVerdictIsEnforcedAtPublicationOrByThePass.
 	if result := materialStartupResult(live, nil); !errors.Is(result, live) {
 		t.Fatal("successful repair erased veto", result)
+	}
+}
+
+// A successful repair never erases a verdict; the verdict is enforced at one
+// of two moments. A cycle that commits no new publication (it failed, there
+// are fewer than two members, or its manifest is the one already published)
+// returns the verdict, so its pass closes at its end. A cycle that commits a
+// new publication closes the member when the publication commits, which
+// closes every proof made against the old publication, and returns only its
+// own result. GWKS-766.
+func TestMaterialVerdictIsEnforcedAtPublicationOrByThePass(t *testing.T) {
+	live := errors.New("live material veto")
+	unavailable := &url.Error{Op: "Post", URL: "https://fixture.invalid", Err: syscall.ECONNREFUSED}
+	for _, tc := range []struct {
+		name      string
+		published bool
+		result    error
+	}{
+		{name: "repair succeeded without a new publication"},
+		{name: "repair failed without a publication", result: unavailable},
+		{name: "repair canceled without a publication", result: context.Canceled},
+		{name: "repair succeeded with a new publication", published: true},
+		{name: "repair failed after its new publication", published: true, result: unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, materialReproofInterval)
+			var causes []admissionCloseCause
+			gate.setOnInvalidated(func(cause admissionCloseCause) { causes = append(causes, cause) })
+			if ready, err := gate.Reprove(t.Context()); !ready || err != nil {
+				t.Fatal(ready, err)
+			}
+			a := &App{memberState: memberState{materialEligibility: gate}}
+			veto := materialVeto{err: live, cause: closeMaterialStartup}
+			if tc.published {
+				a.enforceAtPublication(&veto)
+				if !slices.Equal(causes, []admissionCloseCause{closeMaterialStartup}) || gate.Eligible() {
+					t.Fatalf("closes %v, eligible=%v: the new publication did not close the member on the verdict", causes, gate.Eligible())
+				}
+				// A second publication in the same cycle closes nothing more.
+				a.enforceAtPublication(&veto)
+				if len(causes) != 1 {
+					t.Fatalf("closes %v: the verdict closed twice", causes)
+				}
+			} else if len(causes) != 0 || !gate.Eligible() {
+				t.Fatalf("closes %v before the pass ended without a publication", causes)
+			}
+			result := veto.result(tc.result)
+			if tc.published {
+				if result != tc.result {
+					t.Fatalf("an enforced verdict changed the cycle's result: %v, want %v", result, tc.result)
+				}
+				return
+			}
+			if !errors.Is(result, live) || !materialReplicationFailureInvalidates(result) {
+				t.Fatalf("the verdict did not reach the pass that published nothing: %v", result)
+			}
+			if tc.result != nil && !errors.Is(result, tc.result) {
+				t.Fatalf("the cycle's own result was lost: %v", result)
+			}
+		})
+	}
+	if err := (materialVeto{}).result(context.Canceled); err != context.Canceled {
+		t.Fatal("no verdict changed the result's identity", err)
 	}
 }

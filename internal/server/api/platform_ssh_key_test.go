@@ -21,6 +21,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 var platformKeyStores int
@@ -28,7 +29,7 @@ var platformKeyStores int
 func platformKeyAPIStore(t *testing.T, withKey bool) (*store.Store, provision.PlatformKey) {
 	t.Helper()
 	platformKeyStores++
-	st, err := store.Open(fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), platformKeyStores), bus.New())
+	st, err := store.Open(memdb.DSN(t, fmt.Sprintf("%s_%d", strings.ReplaceAll(t.Name(), "/", "_"), platformKeyStores)), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

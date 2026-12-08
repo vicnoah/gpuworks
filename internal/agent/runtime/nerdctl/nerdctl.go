@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // Namespace is the containerd namespace GPUWorks uses for every nerdctl
@@ -76,7 +77,7 @@ func (d *Driver) Detect(ctx context.Context) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	slog.Debug("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "ps"})
+	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "ps"}))
 	if err := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "ps").Run(); err != nil {
 		return false, nil // installed but containerd not reachable / no permission
 	}
@@ -85,7 +86,7 @@ func (d *Driver) Detect(ctx context.Context) (bool, error) {
 
 // ImageExists reports whether the image is present locally.
 func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
-	slog.Debug("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "image", "inspect", image})
+	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "image", "inspect", image}))
 	out, err := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "image", "inspect", image).CombinedOutput()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -102,7 +103,7 @@ func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
 // RemoveImage deletes a local image in the gpuworks namespace. containerd
 // refuses while a container still uses it, and that refusal is the answer.
 func (d *Driver) RemoveImage(ctx context.Context, image string) error {
-	slog.Info("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "image", "rm", image})
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "image", "rm", image}))
 	out, err := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "image", "rm", image).CombinedOutput()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -178,7 +179,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 	if err := runtime.ValidatePullProxy(ctx); err != nil {
 		return err
 	}
-	slog.Info("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "pull", image})
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "pull", image}))
 	// A registry login rides in a private docker config directory for this
 	// pull only, never in the arguments or the user's own docker config.
 	env, cleanupAuth, err := runtime.PullAuthEnvIn(ctx, image, runtime.PullProxyEnv(ctx, os.Environ()), d.authDir)
@@ -242,7 +243,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 		err = scan.err
 	}
 	if err != nil {
-		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", []string{"-n", d.ns, "pull", image}, "err", err, "stderr_tail", scan.tail)
+		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "pull", image}), "err", err, "stderr_tail", scan.tail)
 		if scan.tail != "" {
 			return runtime.MarkPullFailure(fmt.Errorf("nerdctl pull: %w: %s", err, scan.tail), runtime.PullOutputFailure(scan.tail))
 		}
@@ -252,7 +253,7 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 
 // TagImage records a source-selected pull under the canonical catalog ref.
 func (d *Driver) TagImage(ctx context.Context, source, canonical string) error {
-	slog.Info("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "tag", source, canonical})
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "tag", source, canonical}))
 	_, err := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "tag", source, canonical).Output()
 	return err
 }
@@ -264,7 +265,7 @@ func (d *Driver) HoldsImage(ctx context.Context, image string) (bool, error) {
 }
 
 func (d *Driver) SaveImage(ctx context.Context, image string, w io.Writer) error {
-	slog.Debug("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "save", image})
+	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "save", image}))
 	cmd := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "save", image)
 	cmd.Stdout = w
 	return runImageExport(cmd)
@@ -278,7 +279,7 @@ func (d *Driver) LoadImage(ctx context.Context, image string, r io.Reader) error
 // LoadImageRef loads a streamed archive and returns the reference nerdctl
 // named on stdout ("unpacking <ref> (sha256:…)"), or "" when it named none.
 func (d *Driver) LoadImageRef(ctx context.Context, image string, r io.Reader) (string, error) {
-	slog.Info("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "load"}, "image", image)
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "load"}), "image", image)
 	cmd := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "load")
 	cmd.Stdin = r
 	var stdout, stderr strings.Builder
@@ -303,7 +304,7 @@ func (d *Driver) LoadImageFile(ctx context.Context, image, path string) error {
 // LoadImageFileRef loads the archive and returns the reference nerdctl named
 // on stdout ("unpacking <ref> (sha256:…)"), or "" when it named none.
 func (d *Driver) LoadImageFileRef(ctx context.Context, image, path string) (string, error) {
-	slog.Info("runtime command", "runtime", "nerdctl", "args", []string{"-n", d.ns, "load", "-i", path}, "image", image)
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv([]string{"-n", d.ns, "load", "-i", path}), "image", image)
 	cmd := exec.CommandContext(ctx, "nerdctl", "-n", d.ns, "load", "-i", path)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -397,6 +398,7 @@ func (d *Driver) buildRunArgs(spec runtime.WorkloadSpec) []string {
 	args = append(args, expandDeviceDirs(spec.DockerRunArgs())...)
 	args = append(args, runtime.LabelArgs(spec.Labels)...)
 
+	args = append(args, spec.Resources.DockerArgs()...)
 	if spec.ShmBytes > 0 {
 		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmBytes, 10))
 	}
@@ -495,11 +497,11 @@ func (d *Driver) Logs(ctx context.Context, id string, follow bool, tail int) (io
 // Exec runs a command in the container.
 func (d *Driver) Exec(ctx context.Context, id string, cmd []string) ([]byte, error) {
 	args := append([]string{"-n", d.ns, "exec", id}, cmd...)
-	slog.Info("runtime command", "runtime", "nerdctl", "args", args)
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv(args))
 	c := exec.CommandContext(ctx, "nerdctl", args...)
 	out, err := c.CombinedOutput()
 	if err != nil {
-		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", args, "err", err, "stderr_tail", tailOutput(string(out), 400))
+		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", commandlog.Argv(args), "err", err, "stderr_tail", tailOutput(string(out), 400))
 	}
 	return out, err
 }
@@ -544,7 +546,7 @@ func splitOutputLines(out string) []string {
 // output.
 func (d *Driver) output(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	full := append([]string{"-n", d.ns}, args...)
-	slog.Debug("runtime command", "runtime", "nerdctl", "args", full)
+	slog.Debug("runtime command", "runtime", "nerdctl", "args", commandlog.Argv(full))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "nerdctl", full...).CombinedOutput()
@@ -553,7 +555,7 @@ func (d *Driver) output(ctx context.Context, timeout time.Duration, args ...stri
 		if len(msg) > 400 {
 			msg = msg[len(msg)-400:]
 		}
-		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", full, "err", err, "stderr_tail", msg)
+		slog.Warn("runtime command failed", "runtime", "nerdctl", "args", commandlog.Argv(full), "err", err, "stderr_tail", msg)
 	}
 	return string(out), err
 }
@@ -563,7 +565,7 @@ func (d *Driver) output(ctx context.Context, timeout time.Duration, args ...stri
 // success; pure reads through output stay at Debug.
 func (d *Driver) outputMutating(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	full := append([]string{"-n", d.ns}, args...)
-	slog.Info("runtime command", "runtime", "nerdctl", "args", full)
+	slog.Info("runtime command", "runtime", "nerdctl", "args", commandlog.Argv(full))
 	return d.output(ctx, timeout, args...)
 }
 

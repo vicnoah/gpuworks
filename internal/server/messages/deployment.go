@@ -8,16 +8,23 @@ import "gpuworks.ai/gpuworks/internal/proto"
 // answer with too.
 const (
 	// ErrorServedNameInUse: another deployment serves under the name.
-	ErrorServedNameInUse                        = "SERVED_NAME_IN_USE"
-	ErrorNodeOffline                            = "NODE_OFFLINE"
-	ErrorReplicasNegative                       = "REPLICAS_NEGATIVE"
-	ErrorRoutingPolicyInvalid                   = "ROUTING_POLICY_INVALID"
-	ErrorDistributedReplicaCount                = "DISTRIBUTED_REPLICA_COUNT"
-	ErrorDistributedNodeCount                   = "DISTRIBUTED_NODE_COUNT"
-	ErrorDistributedTPRequired                  = "DISTRIBUTED_TP_REQUIRED"
-	ErrorMasterPortInvalid                      = "MASTER_PORT_INVALID"
-	ErrorDistributedDuplicateNode               = "DISTRIBUTED_DUPLICATE_NODE"
-	ErrorDistributedNodeOffline                 = "DISTRIBUTED_NODE_OFFLINE"
+	ErrorServedNameInUse = "SERVED_NAME_IN_USE"
+	// ErrorDeploymentEditApplyInvalid: the edit asks to reach the instances
+	// in a way ({apply}) its plan does not offer ({options}).
+	ErrorDeploymentEditApplyInvalid = "DEPLOYMENT_EDIT_APPLY_INVALID"
+	ErrorNodeOffline                = "NODE_OFFLINE"
+	ErrorReplicasNegative           = "REPLICAS_NEGATIVE"
+	ErrorRoutingPolicyInvalid       = "ROUTING_POLICY_INVALID"
+	ErrorDistributedReplicaCount    = "DISTRIBUTED_REPLICA_COUNT"
+	ErrorDistributedNodeCount       = "DISTRIBUTED_NODE_COUNT"
+	ErrorDistributedTPRequired      = "DISTRIBUTED_TP_REQUIRED"
+	ErrorMasterPortInvalid          = "MASTER_PORT_INVALID"
+	ErrorDistributedDuplicateNode   = "DISTRIBUTED_DUPLICATE_NODE"
+	ErrorDistributedNodeOffline     = "DISTRIBUTED_NODE_OFFLINE"
+	// ErrorDistributedVendorMismatch: a manual multi-node replica spans GPU
+	// vendors, so its ranks cannot form one collective group (ADR 0057,
+	// 2026-12-02 revision). Params: rank, node, vendor, expected_vendor.
+	ErrorDistributedVendorMismatch              = "DISTRIBUTED_VENDOR_MISMATCH"
 	ErrorDistributedGPUCount                    = "DISTRIBUTED_GPU_COUNT"
 	ErrorDistributedParallelIndivisible         = "DISTRIBUTED_PARALLEL_INDIVISIBLE"
 	ErrorDistributedPartitionBackendUnavailable = "DISTRIBUTED_PARTITION_BACKEND_UNAVAILABLE"
@@ -43,16 +50,26 @@ const (
 	ErrorDeploymentNodeInvalid                  = "DEPLOYMENT_NODE_INVALID"
 	ErrorAutomaticPlacementUnavailable          = "AUTOMATIC_PLACEMENT_UNAVAILABLE"
 	ErrorAutomaticPlacementStale                = "AUTOMATIC_PLACEMENT_STALE"
-	ErrorTargetVendorInvalid                    = "TARGET_VENDOR_INVALID"
-	ErrorModelSourceRequiresNewerAgent          = "MODEL_SOURCE_REQUIRES_NEWER_AGENT"
+	// ErrorImageDriverTooOld: a create or an edit would run the platform's
+	// own CUDA image ({image}) on a node ({node}) whose driver ({driver}) is
+	// below the image's floor ({minimum_driver}); see WarningImageDriverTooOld.
+	ErrorImageDriverTooOld             = "IMAGE_DRIVER_TOO_OLD"
+	ErrorTargetVendorInvalid           = "TARGET_VENDOR_INVALID"
+	ErrorModelSourceRequiresNewerAgent = "MODEL_SOURCE_REQUIRES_NEWER_AGENT"
 	// ErrorFieldInvalid carries a request error that is attributable to a form
 	// field but has no more specific stable code; the detail param holds the
 	// rule's English fallback.
 	ErrorFieldInvalid = "FIELD_INVALID"
 	// ErrorEngineInvalid answers an engine the registry does not know.
 	ErrorEngineInvalid = "ENGINE_INVALID"
-	// ErrorExtraArgsInvalid answers extra-args text the parser cannot read.
+	// ErrorExtraArgsInvalid answers extra-args text the parser cannot read:
+	// params reason (deploy.ArgvTextReason) and detail, the English
+	// fallback. A command box's text the parser cannot read is
+	// ErrorFieldInvalid with the same reason.
 	ErrorExtraArgsInvalid = "EXTRA_ARGS_INVALID"
+	// ErrorContainerEnvSetAndUnset answers a variable declared in both env
+	// and env_unset in a deployment request. Param: key.
+	ErrorContainerEnvSetAndUnset = "CONTAINER_ENV_SET_AND_UNSET"
 	// ErrorMountContainerPath and ErrorMountHostPath answer extra-mount rows
 	// whose path is not an absolute non-root directory; ErrorMountTargetNested
 	// answers two mount targets that contain each other.

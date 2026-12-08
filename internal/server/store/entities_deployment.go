@@ -6,8 +6,25 @@ import (
 )
 
 // Deployment is the desired state of a served model (user-facing config).
+//
+// Ownership: tenant.
 type Deployment struct {
-	ID                       uint   `gorm:"primaryKey"`
+	ID uint `gorm:"primaryKey"`
+	// TenantID is the tenant the deployment belongs to (ADR 0099 decision
+	// 1). It has no default on purpose (ADR 0094 decision 6): a forgotten
+	// tenant writes 0, which the CHECK refuses. idx_deployments_tenant
+	// orders one tenant's deployments by id (the rowid every SQLite index
+	// carries), so listing them needs no sort; the served-name index keeps
+	// the check that a name is free within the tenant (servedNameFree) off
+	// a scan.
+	TenantID TenantID `gorm:"not null;check:tenant_id > 0;index:idx_deployments_tenant;index:idx_deployments_tenant_served_name,priority:1;index:idx_deployments_tenant_owner,priority:1"`
+	// OwnerAccountID is the account that created the deployment, or cloned
+	// it (ADR 0099 decision 3): the account a count limit and metering
+	// charge it to. It does not decide who sees it: every account of the
+	// tenant does. Rows that existed before migration 265 have 0, which
+	// charges no account; the column has no default and no CHECK for that
+	// reason, and the dynamic tenant check refuses an insert of 0.
+	OwnerAccountID           uint   `gorm:"not null;index:idx_deployments_tenant_owner,priority:2"`
 	Name                     string `gorm:"size:128;index"`
 	ModelID                  uint   `gorm:"index"`
 	TemplateID               uint   `gorm:"index"`
@@ -15,10 +32,10 @@ type Deployment struct {
 	TemplateSpecName         string `gorm:"size:160;index"`
 	TemplateScenario         string `gorm:"size:32"`
 	TemplateDeviated         bool
-	CatalogSelectionSnapshot string `gorm:"column:template_snapshot;type:text"` // JSON deploy.CatalogSelection
-	NodeID                   uint   `gorm:"index"`                              // user-selected node (system selects GPUs)
-	NodeIDs                  string `gorm:"type:text"`                          // JSON []uint for distributed deployments; read through StoredNodeIDs
-	ServedName               string `gorm:"size:128;index"`                     // model name for /v1 routing
+	CatalogSelectionSnapshot string `gorm:"column:template_snapshot;type:text"`                                 // JSON deploy.CatalogSelection; carries the template layer of the container limits (cpu_limit_millis, memory_limit_bytes; ADR 0121)
+	NodeID                   uint   `gorm:"index"`                                                              // user-selected node (system selects GPUs)
+	NodeIDs                  string `gorm:"type:text"`                                                          // JSON []uint for distributed deployments; read through StoredNodeIDs
+	ServedName               string `gorm:"size:128;index;index:idx_deployments_tenant_served_name,priority:2"` // model name for /v1 routing
 	// SaveToStorageID is where a node that has to acquire the model saves it,
 	// when that storage applies to the node; 0 follows the default order. It
 	// does not limit where the model is read from (store.ModelSourceOn).
@@ -37,6 +54,13 @@ type Deployment struct {
 	ContainerOverrides string `gorm:"type:text"` // JSON deploy.ContainerOverrides
 	Replicas           int
 	RoutingPolicy      string `gorm:"column:routing_policy;size:32"`
+
+	// CPULimitMillis and MemoryLimitBytes are the container limits the
+	// deployment states (ADR 0121): 0 inherits the template and the site
+	// default, -1 is an explicit no limit, a positive value is the limit in
+	// millicores or bytes.
+	CPULimitMillis   int64 `gorm:"column:cpu_limit_millis;not null;default:0"`
+	MemoryLimitBytes int64 `gorm:"column:memory_limit_bytes;not null;default:0"`
 
 	VRAMLimitBytes   int64  // 0 = whole-GPU
 	PartitionBackend string `gorm:"size:48"`
@@ -103,8 +127,12 @@ type Deployment struct {
 	// is in progress. A replica still running a generation created before it
 	// has yet to be replaced; nothing else records which replicas are done.
 	RestartRequestedAt *time.Time
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// LaunchConfigChangedAt is when an edit last changed what a launch reads
+	// (a restart-layer change), nil when none has since the column was added.
+	// An instance created before it runs an earlier configuration (ADR 0128).
+	LaunchConfigChangedAt *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // StoredNodeIDs decodes the NodeIDs column as written: (nil, nil) when it is
@@ -133,13 +161,22 @@ func (d *Deployment) NodeIDList() []uint {
 }
 
 // Instance is one running replica (runtime state).
+//
+// Ownership: tenant.
 type Instance struct {
-	ID           uint   `gorm:"primaryKey"`
-	UUID         string `gorm:"uniqueIndex;size:64"`
-	DeploymentID uint   `gorm:"index"`
-	NodeID       uint   `gorm:"index"`
-	State        string `gorm:"size:16;index"`
-	GPUIndexes   string `gorm:"size:64"` // JSON []int, the cards' device indexes as of the last probe
+	ID uint `gorm:"primaryKey"`
+	// TenantID is the deployment's tenant, copied onto the instance when it
+	// is created (ADR 0099 decision 1), so scheduling, the gateway and the
+	// count limits filter by tenant and node without a join; the dynamic
+	// tenant check holds the two equal. It has no default (ADR 0094
+	// decision 6). The account an instance counts for is its deployment's
+	// owner.
+	TenantID     TenantID `gorm:"not null;check:tenant_id > 0;index:idx_instances_tenant"`
+	UUID         string   `gorm:"uniqueIndex;size:64"`
+	DeploymentID uint     `gorm:"index"`
+	NodeID       uint     `gorm:"index"`
+	State        string   `gorm:"size:16;index"`
+	GPUIndexes   string   `gorm:"size:64"` // JSON []int, the cards' device indexes as of the last probe
 	// GPUIdents is the hardware identity (accelerator.CardIdent) of each card
 	// in GPUIndexes, in the same order; JSON []string, empty for instances
 	// placed before this column existed or on a node whose prober reports no
@@ -175,12 +212,19 @@ type Instance struct {
 	// What was observed (host facts, exit status, the engine's last output)
 	// cannot be reconstructed once the container and its logs are gone.
 	RuntimeFailure string `gorm:"type:text"`
-	Phase          string `gorm:"size:32"`
-	Progress       float64
-	BytesDone      int64
-	BytesTotal     int64
-	RateBPS        int64
-	SleepLevel     int
+	// FailedAt is when the instance last became failed, read only while it
+	// is failed; nil on a row that never failed and on rows that failed
+	// before the column existed. It is written once per failure: UpdatedAt
+	// moves with every later write to a failed row (the end of a failed
+	// sleep's claim, a rewritten observation), and which later launch
+	// recovered a failure is read from when it failed (planning.Unrecovered).
+	FailedAt   *time.Time
+	Phase      string `gorm:"size:32"`
+	Progress   float64
+	BytesDone  int64
+	BytesTotal int64
+	RateBPS    int64
+	SleepLevel int
 	// SleepResidueBytes is the per-GPU memory the agent measured the engine
 	// still holding after its last sleep, 0 when it could not measure (the
 	// card was shared, or the agent predates the measurement): the ledger
@@ -233,6 +277,8 @@ type Instance struct {
 // carries its own identity: InstanceUUID is what the API addresses instances by,
 // and DeploymentID is what groups an instance's history plus any scheduling
 // entries that were recorded before an instance existed at all.
+//
+// Ownership: tenant, from Deployment or DeletedDeployment.
 type InstanceEvent struct {
 	ID           uint      `gorm:"primaryKey"`
 	InstanceID   uint      `gorm:"index"` // 0 when the event predates any instance (e.g. scheduling)

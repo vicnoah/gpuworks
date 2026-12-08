@@ -201,14 +201,14 @@ func TestTargetCardFilteringKeepsNVIDIAPeerOnKunlunMixedNode(t *testing.T) {
 func TestKunlunTargetAdmissionInspectsHandwrittenParallelModes(t *testing.T) {
 	node := &store.Node{OS: "linux", Arch: "amd64", RuntimeDriver: "docker", GPUVendor: "kunlunxin", GPUs: []store.GPU{{Index: 0, Name: "P800 PCIe", Vendor: "kunlunxin", ArchID: "kl3"}}}
 	for _, args := range [][]string{{"-pp", "2"}, {"--data-parallel-size", "2"}} {
-		req := LaunchRequest{Node: node, Model: &store.Model{}, Engine: "vllm", ExtraArgs: args, Source: LaunchSourceFromRequest("registry.example/kunlun:v1", deploy.ContainerOverrides{})}
+		req := LaunchRequest{Node: node, Model: &store.Model{}, Engine: "vllm", ExtraArgs: args, Source: LaunchSourceFromRequest("registry.example/kunlun:v1", deploy.ContainerOverrides{}, deploy.ResourceLayer{})}
 		if refusal, err := TargetCandidateRefusal(req, deploy.CatalogSelection{}, node); err != nil || refusal != nil {
 			t.Fatalf("supported handwritten args %v: refusal=%+v err=%v", args, refusal, err)
 		}
 	}
 	req := LaunchRequest{Node: node, Model: &store.Model{}, Engine: "vllm", Source: LaunchSourceFromRequest("registry.example/kunlun:v1", deploy.ContainerOverrides{
 		CommandMode: string(deploy.CommandManual), CmdDisplay: "/bin/sh -c 'vllm serve -pp 2'",
-	})}
+	}, deploy.ResourceLayer{})}
 	refusal, err := TargetCandidateRefusal(req, deploy.CatalogSelection{}, node)
 	if err != nil || refusal == nil || refusal.Code != scheduler.ReasonLaunchFeaturesUnknown {
 		t.Fatalf("unknown shell refusal=%+v err=%v", refusal, err)

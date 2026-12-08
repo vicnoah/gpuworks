@@ -3,6 +3,8 @@
 package app
 
 import (
+	"errors"
+
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -37,6 +39,17 @@ func materialReplicationFailureInvalidates(err error) bool {
 	// closes unless every branch on its own would not.
 	if harmless, joined := store.EveryBranch(err, func(branch error) bool { return !materialReplicationFailureInvalidates(branch) }); joined {
 		return !harmless
+	}
+	// References newer than this member's publication are the next pass's
+	// work (ADR 0095); the self-check still checked every published byte.
+	if errors.Is(err, errMaterialInventoryUnpublished) {
+		return false
+	}
+	// A member skipped while this source published is the next pass's work
+	// as well, like an unreachable one (ADR 0095 decision 7).
+	var pending *materialMemberPending
+	if errors.As(err, &pending) {
+		return false
 	}
 	return !materialCheckpointContention(err) && !peerUnreachable(err) && !store.ReplicationUndecided.Unanswered(err)
 }

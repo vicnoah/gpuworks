@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -12,26 +12,30 @@ func TestDiagnosticAdmissionReasons(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		report Report
-		want   []string
+		want   []Finding
 	}{
-		{"component", Report{Component: true}, []string{"model component"}},
-		{"multiple entries", Report{Entries: []Entry{{Path: "one", Format: "gguf", Files: []string{"one/a.gguf"}}, {Path: "two", Format: "diffusers"}}}, []string{"found 2", "gguf entry: one/a.gguf", "diffusers entry: two"}},
-		{"incomplete", Report{Entries: []Entry{{Incomplete: true, Missing: []string{"shard", "shard"}}}}, []string{"missing or unresolved file: shard"}},
-		{"old issue without detail", Report{Issues: []Issue{{Path: "model.gguf", Code: "invalid_gguf"}}}, []string{"model.gguf: invalid gguf"}},
-		{"unknown task only", Report{Issues: []Issue{{Code: "unknown_task"}}}, []string{"no detailed failure reason"}},
-		{"root cause without path", Report{Issues: []Issue{{Detail: "bad metadata"}, {Path: ".", Detail: "bad metadata"}}}, []string{"bad metadata"}},
+		{"component", Report{Component: true}, []Finding{{Check: CheckModelComponent}}},
+		{"multiple entries", Report{Entries: []Entry{{Path: "one", Format: "gguf", Files: []string{"one/a.gguf"}}, {Path: "two", Format: "diffusers"}}}, []Finding{
+			{Check: CheckMultipleModelEntries, Path: "one/a.gguf", Detail: "gguf"},
+			{Check: CheckMultipleModelEntries, Path: "two", Detail: "diffusers"},
+		}},
+		{"incomplete", Report{Entries: []Entry{{Incomplete: true, Missing: []string{"shard", "shard"}}}}, []Finding{{Check: CheckDeclaredFileMissing, Path: "shard"}}},
+		{"old issue without detail", Report{Issues: []Issue{{Path: "model.gguf", Code: "invalid_gguf"}}}, []Finding{{Check: CheckNoModelEntry}, {Check: "invalid_gguf", Path: "model.gguf"}}},
+		{"unknown task only", Report{Issues: []Issue{{Code: "unknown_task"}}}, []Finding{{Check: CheckNoModelEntry}, {Check: "unknown_task"}}},
+		{"root cause without path", Report{Issues: []Issue{{Detail: "bad metadata"}, {Path: ".", Detail: "bad metadata"}}}, []Finding{{Check: CheckNoModelEntry}, {Detail: "bad metadata"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireDiagnostic(t, tc.report, nil, tc.want...)
-			message := tc.report.ValidateSingleEntry().Error()
-			if strings.Count(message, "- missing or unresolved file: shard") > 1 || strings.Count(message, "- bad metadata") > 1 {
-				t.Fatalf("duplicate cause: %s", message)
+			if tc.report.Recognized() {
+				t.Fatalf("unexpectedly recognized: %+v", tc.report)
+			}
+			if got := tc.report.Findings(); !slices.Equal(got, tc.want) {
+				t.Fatalf("findings = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 	valid := Report{Entries: []Entry{{Path: "model"}}, Issues: []Issue{{Code: "unknown_task"}, {Code: "task_conflict", Detail: "task only"}}}
-	if err := valid.ValidateSingleEntry(); err != nil {
-		t.Fatalf("task warnings rejected valid entry: %v", err)
+	if !valid.Recognized() {
+		t.Fatalf("task warnings rejected valid entry: %+v", valid)
 	}
 }
 
@@ -104,7 +108,9 @@ func TestDiagnosticComponentCancellation(t *testing.T) {
 func TestDiagnosticRepositoryComponentIsNotAnIndependentModel(t *testing.T) {
 	in := Input{Path: "encoder", Context: Context{Repository: true, Components: []Reference{{Path: "encoder", Role: "component"}}}}
 	r, err := Parse(context.Background(), in, memory(map[string]string{"encoder/config.json": `{"model_type":"example"}`, "encoder/model.safetensors": "weights"}))
-	requireDiagnostic(t, r, err, "model component")
+	if err != nil || r.Recognized() || !slices.Contains(r.Findings(), Finding{Check: CheckModelComponent}) {
+		t.Fatalf("component report = %+v, err = %v", r, err)
+	}
 	if len(r.Entries) != 0 {
 		t.Fatalf("component escaped repository ownership: %+v", r)
 	}

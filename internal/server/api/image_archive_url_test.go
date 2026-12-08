@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/test/ocifixture"
 )
 
@@ -177,7 +178,7 @@ func imageWithSources(t *testing.T, dsn string, sources []string) (*store.Store,
 
 func TestSyncImageFromURLSendsTheDeclaredArchiveToTheNode(t *testing.T) {
 	const archiveURL = "https://containerimages.example/runner--gpu3.tar"
-	st, image := imageWithSources(t, "file:api_sync_image_url_test?mode=memory&cache=shared", []string{"quay.io/team/runner:v1", archiveURL})
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_image_url_test"), []string{"quay.io/team/runner:v1", archiveURL})
 	var got imagecatalog.FetchRequest
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Pull: func(_ context.Context, imageID uint, nodeUUID string, fetch imagecatalog.FetchRequest) (*store.ImageNode, error) {
 		if imageID != image.ID || nodeUUID != "node-1" {
@@ -208,7 +209,7 @@ func TestSyncImageFromURLSendsTheDeclaredArchiveToTheNode(t *testing.T) {
 
 func TestRetryImageFromURLTakesTheSameRequestShape(t *testing.T) {
 	const archiveURL = "https://containerimages.example/runner--gpu3.tar"
-	st, image := imageWithSources(t, "file:api_retry_image_url_test?mode=memory&cache=shared", []string{archiveURL})
+	st, image := imageWithSources(t, memdb.DSN(t, "api_retry_image_url_test"), []string{archiveURL})
 	called := false
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Pull: func(_ context.Context, _ uint, _ string, fetch imagecatalog.FetchRequest) (*store.ImageNode, error) {
 		called = true
@@ -226,7 +227,7 @@ func TestRetryImageFromURLTakesTheSameRequestShape(t *testing.T) {
 }
 
 func TestSyncImageFromURLRefusesAnUndeclaredArchive(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_sync_image_url_undeclared_test?mode=memory&cache=shared", []string{"https://containerimages.example/runner--gpu3.tar"})
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_image_url_undeclared_test"), []string{"https://containerimages.example/runner--gpu3.tar"})
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Pull: func(context.Context, uint, string, imagecatalog.FetchRequest) (*store.ImageNode, error) {
 		t.Fatal("an undeclared archive URL must never reach a node")
 		return nil, nil
@@ -254,7 +255,7 @@ func TestSyncImageFromURLRefusesAnUndeclaredArchive(t *testing.T) {
 
 func TestSyncImageFromURLRelaysThroughTheManagementServerWhenAsked(t *testing.T) {
 	const archiveURL = "https://containerimages.example/runner--gpu3.tar"
-	st, image := imageWithSources(t, "file:api_sync_image_url_relay_test?mode=memory&cache=shared", []string{archiveURL})
+	st, image := imageWithSources(t, memdb.DSN(t, "api_sync_image_url_relay_test"), []string{archiveURL})
 	var got imagecatalog.FetchRequest
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Pull: func(_ context.Context, _ uint, _ string, fetch imagecatalog.FetchRequest) (*store.ImageNode, error) {
 		got = fetch
@@ -272,7 +273,7 @@ func TestSyncImageFromURLRelaysThroughTheManagementServerWhenAsked(t *testing.T)
 }
 
 func TestSyncImageFromURLReportsAnUnknownImage(t *testing.T) {
-	st, err := store.Open("file:api_sync_image_url_missing_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_sync_image_url_missing_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +290,7 @@ func TestSyncImageFromURLReportsAnUnknownImage(t *testing.T) {
 }
 
 func TestPatchImageVersionAcceptsAndNormalizesArchiveURLs(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_patch_image_url_test?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_patch_image_url_test"), nil)
 	h := apiHandlers{d: Deps{Store: st}}
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/images/versions/1",
 		strings.NewReader(`{"registry_sources":["quay.io/team/runner:v1","  https://containerimages.example/runner.tar#sha  ",""]}`))
@@ -318,7 +319,7 @@ func TestPatchImageVersionAcceptsAndNormalizesArchiveURLs(t *testing.T) {
 // image from an HTTP archive at all.
 func TestPatchImageVersionAddsAnArchiveAddressToAnOfficialImage(t *testing.T) {
 	const archiveURL = "https://containerimages.example/gpustack_runner_cann8.5-910b.tar"
-	st, err := store.Open("file:api_patch_official_archive_url_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_patch_official_archive_url_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestPatchImageVersionAddsAnArchiveAddressToAnOfficialImage(t *testing.T) {
 }
 
 func TestPatchImageVersionRejectsAnUnusableArchiveURL(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_patch_image_url_reject_test?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_patch_image_url_reject_test"), nil)
 	h := apiHandlers{d: Deps{Store: st}}
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/images/versions/1",
 		strings.NewReader(`{"registry_sources":["https://user:secret@containerimages.example/runner.tar"]}`))
@@ -448,7 +449,7 @@ func TestPreviewImageArchiveURLRouteRequiresAdministrator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open("file:api_archive_url_router_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_archive_url_router_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +505,7 @@ func TestPreviewImageArchiveURLRouteRequiresAdministrator(t *testing.T) {
 // The cancel route ends a transfer that is still running on one node, and it
 // reports the row the server ended up with so the client can refresh from it.
 func TestCancelImageToNodeStopsThatNodesTransfer(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_cancel_image_test?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_cancel_image_test"), nil)
 	var gotImage uint
 	var gotNode string
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Cancel: func(_ context.Context, imageID uint, nodeUUID string) (*store.ImageNode, error) {
@@ -533,7 +534,7 @@ func TestCancelImageToNodeStopsThatNodesTransfer(t *testing.T) {
 // Cancelling is not offered when the control plane has no way to stop a
 // transfer; the client gets a stable product error instead of a silent 200.
 func TestCancelImageToNodeWithoutAHookIsUnavailable(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_cancel_image_unavailable_test?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_cancel_image_unavailable_test"), nil)
 	h := apiHandlers{d: Deps{Store: st}}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/images/1/nodes/node-1/cancel", nil)
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"id": fmt.Sprint(image.ID), "uuid": "node-1"}))
@@ -554,7 +555,7 @@ func TestCancelImageToNodeWithoutAHookIsUnavailable(t *testing.T) {
 // The delete route hands the decision to the node: the handler reports the row
 // the server ended up with, and passes a runtime refusal back to the caller.
 func TestRemoveImageFromNodeReportsWhatTheServerDid(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_remove_image_test?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_remove_image_test"), nil)
 	h := apiHandlers{d: Deps{Store: st, ImageFetch: ImageFetchHooks{Remove: func(_ context.Context, imageID uint, nodeUUID string) (*store.ImageNode, error) {
 		if imageID != image.ID || nodeUUID != "node-1" {
 			t.Fatalf("remove called with %d/%s", imageID, nodeUUID)

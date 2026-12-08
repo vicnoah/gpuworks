@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Freeze a previously healthy route snapshot: state reports must stop traffic
@@ -15,7 +16,7 @@ import (
 func TestCachedRouteRejectsKnownNonRunningInstance(t *testing.T) {
 	for _, state := range []string{proto.InstFailed, proto.InstStarting, proto.InstRemoving, proto.InstStopped, "deleted", "port changed", "headless"} {
 		t.Run(state, func(t *testing.T) {
-			st, err := store.Open("file:route_recovery_"+state+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "route_recovery_"+state), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -28,7 +29,7 @@ func TestCachedRouteRejectsKnownNonRunningInstance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "callable", State: store.DeployActive})
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "model", Engine: "callable", State: store.DeployActive})
 			if err != nil {
 				t.Fatal(err)
 			}

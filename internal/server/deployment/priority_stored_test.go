@@ -10,26 +10,42 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+// priorityStoreFake answers as the store does: the step is done once its
+// completion succeeds, and a completion after that is a no-op.
 type priorityStoreFake struct {
-	deps                     []store.Deployment
-	reqs                     map[uint]nodelabel.Requirements
-	listErr, reqsErr, offErr error
-	turnedOff                map[uint]store.PriorityOffReason
+	deps                              []store.Deployment
+	reqs                              map[uint]nodelabel.Requirements
+	listErr, reqsErr, offErr, doneErr error
+	turnedOff                         map[uint]store.PriorityOffReason
+	done                              bool
+	reads                             int
+}
+
+func (f *priorityStoreFake) DataStepDone(name string) (bool, error) {
+	if name != store.DataStepPriorityScheduling {
+		return false, errors.New("unexpected step " + name)
+	}
+	return f.done, f.doneErr
 }
 
 func (f *priorityStoreFake) DeploymentsWithPrioritySchedulingOn() ([]store.Deployment, error) {
+	f.reads++
 	return f.deps, f.listErr
 }
 
 func (f *priorityStoreFake) DeploymentRequirementsFor([]uint) (map[uint]nodelabel.Requirements, error) {
+	f.reads++
 	return f.reqs, f.reqsErr
 }
 
-func (f *priorityStoreFake) TurnOffDeploymentPriorityScheduling(reasons map[uint]store.PriorityOffReason) (int64, error) {
+func (f *priorityStoreFake) CompletePrioritySchedulingStep(reasons map[uint]store.PriorityOffReason) (int64, error) {
 	if f.offErr != nil {
 		return 0, f.offErr
 	}
-	f.turnedOff = reasons
+	if f.done {
+		return 0, nil
+	}
+	f.turnedOff, f.done = reasons, true
 	return int64(len(reasons)), nil
 }
 
@@ -108,8 +124,48 @@ func TestTurnOffUnrunPrioritySchedulingStopsOnAnError(t *testing.T) {
 	if len(skipped) != 2 || skipped[7] == nil || skipped[8] == nil {
 		t.Fatalf("skipped = %v, want rows 7 and 8 with their errors", skipped)
 	}
-	// Nothing stored on: nothing is read or written.
-	if off, _, err := TurnOffUnrunPriorityScheduling(&priorityStoreFake{reqsErr: want}); err != nil || off != 0 {
-		t.Fatalf("empty: off=%d err=%v", off, err)
+	// Nothing stored on: the requirements are not read, and the step is
+	// recorded done.
+	empty := &priorityStoreFake{reqsErr: want}
+	if off, _, err := TurnOffUnrunPriorityScheduling(empty); err != nil || off != 0 || !empty.done {
+		t.Fatalf("empty: off=%d err=%v done=%v", off, err, empty.done)
+	}
+}
+
+// The step runs once: after it completes - whatever it turned off or
+// skipped - the next start reads nothing and changes nothing. A failed
+// completion is not recorded, so the next start does the work again.
+func TestThePriorityStepRunsOnce(t *testing.T) {
+	fake := &priorityStoreFake{
+		deps: []store.Deployment{
+			{ID: 2, Engine: "vllm", PriorityScheduling: true},
+			{ID: 7, Engine: "vllm", PriorityScheduling: true, ExtraArgs: `--a "unterminated`},
+		},
+		reqs: map[uint]nodelabel.Requirements{2: {nodelabel.KeyVendor: {"ascend"}}},
+	}
+	off, skipped, err := TurnOffUnrunPriorityScheduling(fake)
+	if err != nil || off != 1 || len(skipped) != 1 || !fake.done {
+		t.Fatalf("first start: off=%d skipped=%v err=%v done=%v", off, skipped, err, fake.done)
+	}
+	// A skipped row is logged by the caller and the step still completes:
+	// the operator fixes it through an edit, which judges the switch.
+	reads := fake.reads
+	off, skipped, err = TurnOffUnrunPriorityScheduling(fake)
+	if err != nil || off != 0 || len(skipped) != 0 || fake.reads != reads {
+		t.Fatalf("second start: off=%d skipped=%v err=%v reads %d -> %d", off, skipped, err, reads, fake.reads)
+	}
+	// A completion that fails leaves the step to the next start.
+	failing := &priorityStoreFake{deps: fake.deps, reqs: fake.reqs, offErr: errors.New("injected")}
+	if _, _, err := TurnOffUnrunPriorityScheduling(failing); err == nil || failing.done {
+		t.Fatalf("failed completion: err=%v done=%v", err, failing.done)
+	}
+	failing.offErr = nil
+	if off, _, err := TurnOffUnrunPriorityScheduling(failing); err != nil || off != 1 || !failing.done {
+		t.Fatalf("next start after a failure: off=%d err=%v done=%v", off, err, failing.done)
+	}
+	// A step whose record cannot be read is an error, not a rerun.
+	unreadable := &priorityStoreFake{doneErr: errors.New("injected")}
+	if _, _, err := TurnOffUnrunPriorityScheduling(unreadable); err == nil || unreadable.reads != 0 {
+		t.Fatalf("unreadable record: err=%v reads=%d", err, unreadable.reads)
 	}
 }

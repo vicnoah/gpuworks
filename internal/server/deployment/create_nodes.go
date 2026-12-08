@@ -47,9 +47,14 @@ func (c *createState) resolveNodes() error {
 			return invalid(distributedPartitionRefusal(distNode, c.req.PartitionBackend, err))
 		}
 	}
-	if err := c.s.admitImagePlatforms(c.eng.Name(), c.selection, c.req.Image, append([]*store.Node{c.node}, c.distNodes...)); err != nil {
+	advisories, err := c.s.admitImagePlatforms(c.eng.Name(), c.selection, c.req.Image, append([]*store.Node{c.node}, c.distNodes...))
+	if err != nil {
 		return invalid(err)
 	}
+	// The image advisories evaluate shows for these ranks (a node driver
+	// below what the image asks for, one that cannot be checked) go back
+	// with the create, for a caller that did not evaluate first.
+	c.warnings = appendNewWarnings(c.warnings, advisories...)
 	c.targets = append([]*store.Node{c.node}, c.distNodes...)
 	if err := c.s.sleepHostBacking(c.eng.Name(), c.req, c.quick, c.targets...); err != nil {
 		return conflict(err)

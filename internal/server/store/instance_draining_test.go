@@ -5,6 +5,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Draining is the server's: the agent keeps reporting the engine as running
@@ -12,7 +13,7 @@ import (
 // instance back in its replica or count it as a failed attempt. Only the
 // report that it is gone lands.
 func TestDrainingSurvivesAgentReportsUntilStopped(t *testing.T) {
-	st, err := Open("file:store_instance_draining_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_instance_draining_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,15 +8,16 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestBenchmarkRunAndStatusPersistence(t *testing.T) {
-	st, err := Open("file:benchmark_store_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_store_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "smoke", LoadOrigin: "server", BaseURL: "http://fixture", Dataset: `{"kind":"random"}`})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "smoke", LoadOrigin: "server", BaseURL: "http://fixture", Dataset: `{"kind":"random"}`}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +43,12 @@ func TestBenchmarkRunAndStatusPersistence(t *testing.T) {
 }
 
 func TestBenchmarkPointWirePersistsPeaksAndTiming(t *testing.T) {
-	st, err := Open("file:benchmark_point_wire?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_point_wire"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server"})
+	run, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server"}, BenchmarkConflictStart)
 	started := time.Date(2026, 8, 25, 1, 2, 3, 0, time.UTC)
 	ended := started.Add(12 * time.Second)
 	point, _ := json.Marshal(map[string]any{
@@ -67,7 +68,7 @@ func TestBenchmarkPointWirePersistsPeaksAndTiming(t *testing.T) {
 }
 
 func TestBenchmarkStatusRejectsWrongAgent(t *testing.T) {
-	st, err := Open("file:benchmark_status_node_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_status_node_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestBenchmarkStatusRejectsWrongAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "smoke", LoadOrigin: "other-node"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "smoke", LoadOrigin: "other-node"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +87,12 @@ func TestBenchmarkStatusRejectsWrongAgent(t *testing.T) {
 }
 
 func TestBenchmarkStatusDoesNotRegress(t *testing.T) {
-	st, err := Open("file:benchmark_status_transition_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_status_transition_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "transition", LoadOrigin: "server"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "transition", LoadOrigin: "server"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +118,12 @@ func TestBenchmarkStatusDoesNotRegress(t *testing.T) {
 }
 
 func TestBenchmarkProgressPersistsCurrentPointAndTrueRequestTotal(t *testing.T) {
-	st, err := Open("file:benchmark_progress_point?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_progress_point"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server"})
+	run, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server"}, BenchmarkConflictStart)
 	current := &proto.BenchmarkCurrentPoint{Seq: 3, Concurrency: 4, TargetISL: 4096, TargetOSL: 1024, RequestTotal: 40}
 	if err := st.ApplyBenchmarkStatus(0, proto.BenchmarkStatus{ID: run.ID, State: "running", PointIndex: 3, Completed: 32, CurrentPoint: current}); err != nil {
 		t.Fatal(err)
@@ -137,43 +138,17 @@ func TestBenchmarkProgressPersistsCurrentPointAndTrueRequestTotal(t *testing.T) 
 	}
 }
 
-func TestRecoverServerBenchmarkRunsPreservesAgentAndPoints(t *testing.T) {
-	st, err := Open("file:benchmark_orphan_recovery?mode=memory&cache=shared", bus.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	serverRun, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running"})
-	agentRun, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "node-1", State: "running"})
-	if err := st.UpsertBenchmarkPoint(&BenchmarkPoint{RunID: serverRun.ID, Seq: 1, OutputTput: 42}); err != nil {
-		t.Fatal(err)
-	}
-	count, err := st.RecoverServerBenchmarkRuns()
-	if err != nil || count != 1 {
-		t.Fatalf("count=%d err=%v", count, err)
-	}
-	serverRun, _ = st.GetBenchmarkRun(serverRun.ID)
-	agentRun, _ = st.GetBenchmarkRun(agentRun.ID)
-	points, _ := st.ListBenchmarkPoints(serverRun.ID)
-	if serverRun.State != "failed" || serverRun.Error != BenchmarkErrorServerRestarted || serverRun.EndedAt == nil || len(points) != 1 {
-		t.Fatalf("server=%+v points=%+v", serverRun, points)
-	}
-	if agentRun.State != "running" {
-		t.Fatalf("agent run should be untouched: %+v", agentRun)
-	}
-}
-
 func TestDeleteBenchmarkRunCascadesPointsAndRejectsActive(t *testing.T) {
-	st, err := Open("file:benchmark_delete?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_delete"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	active, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running"})
+	active, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running"}, BenchmarkConflictStart)
 	if err := st.DeleteBenchmarkRun(active.ID); !errors.Is(err, ErrBenchmarkActive) {
 		t.Fatalf("active delete err=%v", err)
 	}
-	done, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "done"})
+	done, _ := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "done"}, BenchmarkConflictStart)
 	_ = st.UpsertBenchmarkPoint(&BenchmarkPoint{RunID: done.ID, Seq: 1})
 	if err := st.DeleteBenchmarkRun(done.ID); err != nil {
 		t.Fatal(err)
@@ -188,12 +163,12 @@ func TestDeleteBenchmarkRunCascadesPointsAndRejectsActive(t *testing.T) {
 }
 
 func TestCanceledBenchmarkRetainsWarmupDiagnosticWithoutReopening(t *testing.T) {
-	st, err := Open("file:benchmark_warmup_cancel?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_warmup_cancel"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "warmup", LoadOrigin: "server"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "warmup", LoadOrigin: "server"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,12 +197,12 @@ func TestCanceledBenchmarkRetainsWarmupDiagnosticWithoutReopening(t *testing.T) 
 }
 
 func TestBenchmarkWarmupEvidenceSurvivesMeasuredProgress(t *testing.T) {
-	st, err := Open("file:benchmark_warmup_progress?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_warmup_progress"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "recovered", LoadOrigin: "server"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "recovered", LoadOrigin: "server"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

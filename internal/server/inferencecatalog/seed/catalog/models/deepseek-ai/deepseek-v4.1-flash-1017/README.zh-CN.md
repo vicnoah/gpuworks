@@ -1,11 +1,12 @@
 # DeepSeek-V4.1-Flash-1017
 
-原始混合 FP8/FP4 权重约 510.3 GB。本模板提供四种引擎的配方：
+原始混合 FP8/FP4 权重约 510.3 GB。本模板提供五种引擎的配方：
 
 - **SGLang**：来自 [SGLang 官方文档](https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1)，使用专用 `lmsysorg/sglang:dev-dsv41` 镜像（CUDA 13），不能替换成 V4 镜像或普通旧版 runner。
 - **vLLM（NVIDIA）**：来自 [vLLM 官方配方](https://github.com/vllm-project/recipes/blob/main/models/deepseek-ai/DeepSeek-V4.1-Flash.yaml)，需要 vLLM 0.31.0 及以上；昇腾使用下述独立 vLLM-Ascend 镜像。
 - **DeepInfer**：DeepSeek 开源的推理框架 [DeepInfer](https://github.com/deepseek-ai/DeepInfer)（commit `774ce24`）。镜像 `gpuworks/deepinfer:774ce24-r9` 在其上补了 OpenAI 兼容 HTTP 服务（协议层用 DeepSeek 的 deepseek-recipe）、单机 Engram 本机取数和多机请求中继；只服务文本输入，开源版不含 PD 分离。
-- **pico-dgx-ds4**：社区项目 [pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT，v2.0 = commit `22a39ac`），在 4 台 DGX Spark（GB10）上以 TP4 跑这个模型，rank 之间走 RoCE。权重预先按 rank 转换，发布在 ModelScope `gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4`，每个 rank 一个子目录（约 128 GB），每个节点只下载自己那一份。镜像 `gpuworks/pico-dgx-ds4:v2.0-22a39ac-r7` 带 pico 的引擎与前端，以及一个启动器：读平台的 peers 文件生成 pico 的 fleet 配置（交换机组网或环形组网，见 `--topology`）、在容器里探测 RoCE GID，rank 0 另起 OpenAI 兼容前端。
+- **pico-dgx-ds4**：社区项目 [pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT），在 4 台 DGX Spark（GB10）上以 TP4 跑这个模型，rank 之间走 RoCE。权重预先按 rank 转换，发布在 ModelScope `gpuworks/DeepSeek-V4.1-Flash-1017-pico-dgx-ds4-tp4`，每个 rank 一个子目录（约 128 GB），每个节点只下载自己那一份。镜像 `gpuworks/pico-dgx-ds4:spark-max-c870ce4-r1` 带 spark-max 配方（[bonellisystems/DeepSeek-V4.1-Flash-Pico-4x-DGX-Spark](https://github.com/bonellisystems/DeepSeek-V4.1-Flash-Pico-4x-DGX-Spark) `c870ce4`，基于 pico-dgx-ds4 `922dddb1`，权重格式不变）的引擎与前端，以及一个启动器：读平台的 peers 文件生成 pico 的 fleet 配置（交换机组网或环形组网，见 `--topology`）、在容器里探测 RoCE GID，rank 0 另起 OpenAI 兼容前端。
+- **Hyperflare**：NVIDIA 开源的本地推理服务器 [Hyperflare](https://github.com/NVIDIA/hyperflare-inference)（Flare 命令行 + Helios Rust 运行时，研究原型，面向 SM120/SM121）。它不加载原始权重，而是加载提前准备好的「运行时核心」：权重、为 RTX PRO 6000 编译好的算子和捕获好的 CUDA Graph 打包在一起，服务时不需要 Python。模板用 Local Inference Lab 发布的 4 × RTX PRO 6000 核心 `local-inference-lab/DeepSeek-V4.1-Flash-1017-FLARE`（`gb202` 分支，固定到提交 `5be30b97`，约 518.6 GB），镜像 `gpuworks-runner:cuda13.2-flare0.5.3-r1` 是官方 v0.5.3 发布的 `flare` 二进制加 Ubuntu 24.04，不含 CUDA 库（直接用宿主驱动的 libcuda）。
 
 ## 配方
 
@@ -25,8 +26,10 @@
 | `fp4-deepinfer-nvidia-blackwell-ep-multinode` | B200/B300，每节点 4 或 8 卡，2 节点及以上 | 专家并行跨节点；需要主机 RDMA 参数网络 |
 | `int8-vllm-ascend-a3-tp4-dp4` | A3/910C × 16 逻辑 die | 1017 W8A8，DP4 × TP4，150K 上下文，约 781.5 GB 权重；Engram 表放主机内存 |
 | `w4a8-vllm-ascend-910b-tp8` | 910B（A2）× 8，每卡 64 GiB | 1017 W4A8（Eco-Tech），TP8 + 专家并行，1M 上下文，64 个并发序列，不开投机解码；Engram 表放主机内存 |
-| `fp8-pico-nvidia-gb10-tp4` | DGX Spark（GB10）× 4，每节点 1 卡，**RoCE 交换机** | pico-dgx-ds4 v2.0，TP4，1M 上下文，16 个会话槽；投机解码、copy drafts 与 `prediction` 字段；四台接在同一台 RoCE 交换机上（`--topology switch`） |
+| `fp8-pico-nvidia-gb10-tp4` | DGX Spark（GB10）× 4，每节点 1 卡，**RoCE 交换机** | pico spark-max 无损档（输出精确），TP4；126 个会话槽：1 个 1M 上下文、125 个 64K；投机解码、copy drafts 与 `prediction` 字段；四台接在同一台 RoCE 交换机上（`--topology switch`） |
+| `fp8-pico-nvidia-gb10-tp4-max-speed` | DGX Spark（GB10）× 4，每节点 1 卡，**RoCE 交换机** | 同一引擎与权重，用配方的极速档（`--profile max-speed`）：FP4 解码权重、专家裁剪、放宽的草稿门控。各并发吞吐约为无损档的 1.6–1.9 倍；输出不再精确（HumanEval 94.5%，无损档 97.6%） |
 | `fp8-pico-nvidia-gb10-tp4-ring` | DGX Spark（GB10）× 4，每节点 1 卡，**环形组网（无交换机）** | 同一引擎与权重，走 pico 的有线环形组网（`--topology ring`）：无交换机，4 根点对点线缆；不带引擎的两个仅交换机适用的开关（`DSGB10_RING_DIRECT`、`DSGB10_RING_RSBAL`）。已用 pico 自己的环形 fleet 文件做单元测试，**尚未在真机上验证** |
+| `fp4-flare-nvidia-rtx-pro-6000-tp4` | RTX PRO 6000 Blackwell（96 GB）× 4，单机 | Hyperflare 官方 `gb202` 核心：TP4，64 个并发槽，DSpark 7 个草稿 token，1M 上下文，文本与图片；Engram 表放主机内存（需要约 260 GiB 主机内存）；单用户代码约 680 token/s，见下文实测 |
 
 H200 × 4 的两个 SGLang 配方是本平台补充的组合，所用开关均来自上游文档。
 
@@ -71,14 +74,51 @@ vLLM-Ascend v0.30.0rc2 A3 镜像。模板声明 512 GiB `/dev/shm` 和
 
 - **四台 DGX Spark 同一个主机 RDMA 参数网络**：每台两条 RoCE rail（两个 PCI 域上的 CX7 端口），节点之间经交换机一跳可达（配方 `fp8-pico-nvidia-gb10-tp4`）；平台把 rail 写进 peers 文件，启动器据此生成 fleet 配置。部署时 4 个节点、每节点 1 卡，rank 0 对外服务。
 - **环形组网（无交换机）**（配方 `fp8-pico-nvidia-gb10-tp4-ring`）：没有交换机，4 根线缆首尾相接成环 0 → 1 → 2 → 3 → 0。每台的 ConnectX-7 端口 f0 接下一个 rank、端口 f1 接上一个 rank，共 4 根线缆；每个端口在两个 PCI 域上各有一个 RDMA 设备（f0 为 `rocep1s0f0`/`roceP2p1s0f0`，f1 为 `rocep1s0f1`/`roceP2p1s0f1`），每条链路每个域各占一个 /24 子网。每台的 4 个端口都必须接入部署的计算网络并带 IPv4 地址（各 rank 在每条链路上自己的地址；线缆两端同一个 /24，不同链路各用各的）。启动器按设备名生成 pico 的 fleet 文件；端口缺失、线缆两端不在同一子网、或各端口看起来像交换机网络时，启动失败并指明 rank、设备与子网。不支持开环的菊花链（缺 3 → 0 那根线）。环形配方已用 pico 自己的环形 fleet 文件（`homelab.conf`）做单元测试，**尚未在真机上验证**。
-- **Tokenizer**：按 rank 的权重仓库根目录没有 tokenizer，pico 前端也没有 `/v1/tokenize`，所以两个配方都声明了 `api.tokenizer_ref`（本模型自己的 ModelScope 仓库，固定到提交），供平台压测使用；不声明则压测会因 tokenizer 404 失败。
+- **Tokenizer**：按 rank 的权重仓库根目录没有 tokenizer，pico 前端也没有 `/v1/tokenize`，所以三个 pico 配方都声明了 `api.tokenizer_ref`（本模型自己的 ModelScope 仓库，固定到提交），供平台压测使用；不声明则压测会因 tokenizer 404 失败。
 - **按 rank 的权重与可写目录**：`subfolder: rank${GPUWORKS_NODE_RANK}` 让每个节点只下载自己的 rank；`dirs` 声明的 `/state`（64 GiB）放 fleet 配置、会话 spill 与引擎 socket，随部署保留。
 - **容器选项**：引擎用 io_uring 直读 Engram 分片，没有退路，而 Docker 默认 seccomp 拒绝 `io_uring_setup`，所以模板带 `--security-opt seccomp=unconfined`；另声明 `memlock_unlimited`。
 - **节点环境**（模板管不到）：GB10 是统一内存，页缓存会挤占引擎可用的内存，启动前宿主页缓存应尽量少，否则会话缓存可能分到 0 GiB；Engram 若放在 loop 设备上，loop 需要开 direct I/O。
 - **监控**：pico 的前端没有 `/metrics`，镜像里的启动器在平台分配的独立指标端口（`api.metrics.port: separate`，`${GPUWORKS_METRICS_PORT}`）上导出引擎指标：运行中与排队请求（dsfront 的 admin 状态）、会话缓存占用率、投机解码的草稿与接受 token，以及从 dsfront 每个请求的完成行解析出的输入/缓存命中/生成 token 计数（吞吐与前缀缓存命中率）和 TTFT 直方图。TPOT 与端到端延迟由网关统计。排队数只计 dsfront 入口处被挡住的请求，平时多为 0；会话缓存占用率是 pico 会话缓存的填充比例，与 vLLM 的 KV 池含义相近但不相同。
 - **启动前的页缓存**：GB10 是统一内存，刚下载完权重的节点页缓存很大，引擎按 4 个 rank 中最小的可用内存分配会话缓存，可能只分到几十 MB，长上下文与多轮复用随之失效（不报错）。首次部署前可在节点上清一次页缓存（`echo 3 | sudo tee /proc/sys/vm/drop_caches`）再启动。
 
+## Hyperflare 的部署前提
+
+- **硬件**：一台节点上 4 张 RTX PRO 6000 Blackwell（96 GB，Workstation / Max-Q / Server Edition 均可）。核心按 TP4、SM120 准备，每张卡装载约 77.5 GiB（权重、图与工作区），其余显存给 KV 池（4 卡合计约 2,010 万 token）；不能用于其他卡数或其他型号，84 GB 的 RTX 6000D 不匹配。
+- **主机内存**：Engram 表（188.8 GiB）在启动时整体读入主机内存，加上 64 GiB 前缀缓存，服务约占 260 GiB 主机内存，建议 384 GB 以上。模板不用磁盘 Engram：那种方式靠 io_uring 读表，常见的容器环境（包括 Vast 这类容器实例）不允许 io_uring。
+- **磁盘与下载**：核心约 518.6 GB，只在 Hugging Face 上；首次下载放在本地 NVMe 上。
+- **签名与许可**：Flare 每次启动都校验核心的签名。模板用 Flare 的无人值守确认参数接受 Local Inference Lab, Inc. 的这一把发布者密钥（`937c0143…`）与命名空间 `local-inference-lab`，同时即接受模型的 MIT 许可；其他密钥签名的核心会被拒绝。
+- **PCIe 主机参数**：Flare 在 PCIe 上跑 TP4 前会检查宿主 NVIDIA 驱动参数（`flare doctor`：RelaxedOrdering、ResizableBar、强制 P2P 等），不满足时拒绝启动。租用的机器通常改不了宿主驱动参数，所以模板带 `--bypass-performance-check`；下面的实测就是在默认驱动参数的机器上得到的。自有机器可以按 `flare doctor` 的提示在 `/etc/modprobe.d/` 打开这些参数，跨卡通信会更快。
+- **采样**：核心固定 temperature 1.0、top-p 1.0（DeepSeek 模型卡的推荐值），请求里的 `temperature` 等会被忽略，只能调 `repetition_penalty`（1.0–1.1）与 `seed`。思考默认开启（high），`chat_template_kwargs: {"enable_thinking": false}` 关闭，`reasoning_effort` 可填 1–100。
+- **监控**：模板把 Helios 的 Prometheus 指标映射到平台词表：运行中与排队请求、输入（实际计算的）与输出 token、完成请求数、KV 池容量与空闲量、投机解码的草稿与接受 token。
+
 ## 实测
+
+### Hyperflare（2026-12-04，Vast 4 × RTX PRO 6000 Blackwell Server Edition 容器节点，runveil）
+
+机器：2 × EPYC 9575F、1.5 TB 内存，默认 NVIDIA 驱动参数（595.99，未开 RelaxedOrdering 与强制 P2P），两两卡在一个 PCIe 桥下、两对之间跨 CPU。经模板部署，权重载入 13.6 秒，Engram 表进内存 44–49 秒，启动到就绪 72 秒；KV 池 20,107,904 token。
+
+单用户（并发 1）生成速度，按流式输出从第一个到最后一个 token 计（不含首 token 时间），温度固定 1.0：
+
+| 负载 | 生成速度（中位） | 每轮产出 token |
+| --- | --- | --- |
+| 代码（社区 llm-inference-bench 的代码题，约 1.6K 输入，关思考，输出约 1.4K） | **683–689 token/s** | 6.0 |
+| 同上，开思考 | 416–430 token/s | 3.4 |
+| GSM8K 题目，关思考（回答约 270 token） | 470 token/s | 2.7 |
+
+平台评测（真实文本：GSM8K、HumanEval、MT-Bench 各 80 条，默认开思考）：并发 1 单用户 430.5 token/s（TPOT P50 2.32 ms，TTFT P50 61 ms）；并发 8 总输出 917 token/s，单用户 157 token/s。GSM8K 全部 1,319 题（关思考，16 并发）准确率 96.59%，无截断。速度主要取决于草稿 token 的接受长度：代码、关思考时每轮接受约 6 个 token，数学题和思考段落约 2.4–3.4 个。
+
+### pico spark-max（2026-12-05，4 × DGX Spark，双 200G RoCE 交换机）
+
+客户端在 rank 0 本机直连前端，贪心解码、不开思考。GSM8K 每个并发档取测试集中不重叠的一段；HumanEval 跑官方测试（pass@1）。
+
+| 负载 | 并发 | 无损档 | 极速档 |
+|---|---|---|---|
+| 代码，输出 1024 token | 1 | 143 tok/s | 272 tok/s |
+| 代码，输出 1024 token | 16 / 32 / 64 / 126（合计） | 486 / 673 / 944 / 1,249 tok/s | 790 / 1,170 / 1,636 / 2,017 tok/s |
+| GSM8K | 1 / 126（合计） | 126 / 634 tok/s，126 路 96.8% | 204 / 934 tok/s，126 路 95.4% |
+| HumanEval 全 164 题 | 16（合计） | 315 tok/s，pass@1 97.6% | 429 tok/s，pass@1 94.5% |
+
+单路首 token p50 0.15 s，126 路 1.0–1.6 s。单路明显快于 2 路以上：单会话草稿路径（1 个大槽位与置信度 MLP）只服务一个会话。
 
 ### pico-dgx-ds4 v2.0（2026-11-20，4 × DGX Spark，RoCE 交换机）
 

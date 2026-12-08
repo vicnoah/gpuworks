@@ -19,13 +19,20 @@ func TestPrincipalForCallers(t *testing.T) {
 		check  func(*extapi.Principal) bool
 		access string
 	}{
-		{"admin token", Caller{Kind: extapi.PrincipalToken, UserID: 1, Username: "ada", Role: "admin", LocalAdmin: true, APIKeyID: 9, RequestID: "a", Access: extapi.AccessFull},
+		{"admin token", Caller{Kind: extapi.PrincipalToken, UserID: 1, Username: "ada", Role: "admin", PlatformAdmin: true, LocalAdmin: true, APIKeyID: 9, RequestID: "a", Access: extapi.AccessFull},
 			func(p *extapi.Principal) bool { return p.PlatformAdmin && !p.LocalAdmin && p.APIKeyID == 9 }, "acme.backup=full"},
 		{"member session", Caller{Kind: extapi.PrincipalSession, UserID: 2, Username: "bo", Role: "member", LocalAdmin: true, APIKeyID: 9, RequestID: "a", Access: extapi.AccessReadOnly},
 			func(p *extapi.Principal) bool {
 				return !p.PlatformAdmin && !p.LocalAdmin && p.APIKeyID == 0 && p.Roles[0] == "member"
 			}, "acme.backup=read_only"},
-		{"public", Caller{Kind: extapi.PrincipalPublic, UserID: 3, Username: "x", Role: "admin", RequestID: "a", Access: extapi.AccessFull},
+		// The role does not make a platform administrator: the caller's
+		// PlatformAdmin (the role ceiling's answer) does, and another
+		// tenant's administrator is not one, nor its local administrator.
+		{"another tenant's administrator", Caller{Kind: extapi.PrincipalSession, UserID: 4, Username: "acme", Role: "admin", LocalAdmin: true, RequestID: "a", Access: extapi.AccessFull},
+			func(p *extapi.Principal) bool {
+				return !p.PlatformAdmin && !p.LocalAdmin && p.Roles[0] == "admin"
+			}, "acme.backup=full"},
+		{"public", Caller{Kind: extapi.PrincipalPublic, UserID: 3, Username: "x", Role: "admin", PlatformAdmin: true, RequestID: "a", Access: extapi.AccessFull},
 			func(p *extapi.Principal) bool {
 				return p.UserID == 0 && p.Username == "" && len(p.Roles) == 0 && !p.PlatformAdmin
 			}, "acme.backup=full"},

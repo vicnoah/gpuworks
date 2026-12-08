@@ -1,6 +1,6 @@
 # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions
 
-Date: 2026-11-22 · Status: Accepted, not yet implemented (adds to [ADR 0071](0071-installable-extensions.md) decisions 8, 9 and 11)
+Date: 2026-11-22 · Status: Accepted, not yet implemented (adds to [ADR 0071](0071-installable-extensions.md) decisions 8, 9 and 11); decisions 1, 5, 6 and 9 and step 1 of its implementation order are revised by the proposed [ADR 0101](0101-action-authorization.md) (one refusal code, `ACTION_NOT_ALLOWED`; "administrator" means platform administrator)
 
 ## Background
 
@@ -53,7 +53,7 @@ The code starts only when the first package that pushes roles needs it, and unti
 
 - Not started, waiting for the first package that pushes roles. Today `authorizeDynamic` always passes; apart from `roles.core_actions` there is no table kind about roles; the principal's `roles` holds only the core role.
 
-<!-- translation-source-sha256: 574e3a5a5f9a5895272afa7eec0fe36db1206eef9357ef894b6066e8bd1eb035 # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions -->
+<!-- translation-source-sha256: 2f6b921bb1c158e0b25e55e007d60c5b249a3aba06aed15a74cfc22390ede17d # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions -->
 <!-- translation-source-sha256: faf52af9f10c452d5f2103646de4ad0f90bb10457d89f210036eb5c0f4763254 ## Background -->
 <!-- translation-source-sha256: e247569690bdb8e2dff69c128668e2c8a4f33e5d7e903b221cb3b44098076725 ## Decision -->
 <!-- translation-source-sha256: 28c12fbf53d69174f12687f0cdabf108588778a5bd8cc585eca00276c94cd23a ## Implementation Order -->

@@ -24,6 +24,7 @@ type benchmarkLocale struct {
 	SLAConstraints  map[string]string               `json:"sla_constraints"`
 	Objectives      map[string]benchmarkLocaleEntry `json:"objectives"`
 	Statuses        map[string]benchmarkLocaleEntry `json:"statuses"`
+	ConflictKinds   map[string]benchmarkLocaleEntry `json:"conflict_kinds"`
 }
 
 var benchmarkLocales map[string]benchmarkLocale
@@ -56,6 +57,7 @@ func validateBenchmarkLocales(meta Meta, locales map[string]benchmarkLocale) err
 			{name: "retired dataset", options: meta.RetiredDatasets, entries: locale.RetiredDatasets, requireDescription: true},
 			{name: "objective", options: meta.Objectives, entries: locale.Objectives},
 			{name: "status", options: meta.Statuses, entries: locale.Statuses},
+			{name: "conflict kind", options: meta.ConflictKinds, entries: locale.ConflictKinds, requireDescription: true},
 		} {
 			if err := validateBenchmarkOptionSection(language, section.name, section.options, section.entries, section.requireDescription); err != nil {
 				return err
@@ -110,6 +112,7 @@ func localizeMeta(meta Meta) Meta {
 	meta.RetiredDatasets = localizeBenchmarkOptions(meta.RetiredDatasets, func(locale benchmarkLocale) map[string]benchmarkLocaleEntry { return locale.RetiredDatasets })
 	meta.Objectives = localizeBenchmarkOptions(meta.Objectives, func(locale benchmarkLocale) map[string]benchmarkLocaleEntry { return locale.Objectives })
 	meta.Statuses = localizeBenchmarkOptions(meta.Statuses, func(locale benchmarkLocale) map[string]benchmarkLocaleEntry { return locale.Statuses })
+	meta.ConflictKinds = localizeBenchmarkOptions(meta.ConflictKinds, func(locale benchmarkLocale) map[string]benchmarkLocaleEntry { return locale.ConflictKinds })
 	for index := range meta.SLAConstraints {
 		field := &meta.SLAConstraints[index]
 		field.Label = make(localization.Text, len(requiredBenchmarkLocales))

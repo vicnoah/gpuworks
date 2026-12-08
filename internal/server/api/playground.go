@@ -19,7 +19,9 @@ func (a *apiHandlers) playgroundModels(w http.ResponseWriter, r *http.Request) {
 		HTMLPreview:   dto.PlaygroundHTMLPreview{AllowNetwork: a.d.Store.SecurityPolicy().PlaygroundPreviewNetwork},
 	}
 
-	deps, err := a.d.Store.ListDeployments()
+	// The caller's tenant's deployments only (ADR 0099 decision 6).
+	tenant := a.inTenant(r)
+	deps, err := tenant.ListDeployments()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -36,7 +38,7 @@ func (a *apiHandlers) playgroundModels(w http.ResponseWriter, r *http.Request) {
 		if dep.State != store.DeployActive || strings.TrimSpace(dep.ServedName) == "" {
 			continue
 		}
-		instances, _ := a.d.Store.InstancesForDeployment(dep.ID)
+		instances, _ := tenant.InstancesForDeployment(dep.ID)
 		candidate := deploymentCandidate{deployment: dep, instances: instances, score: playgroundDeploymentScore(instances)}
 		if index, exists := byServedName[dep.ServedName]; exists {
 			// ListDeployments is newest-first. Keep that deterministic fallback,

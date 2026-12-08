@@ -13,9 +13,9 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // evaluateFixturesDir holds one file per representative evaluation, generated
@@ -29,7 +29,7 @@ const evaluateFixturesEnv = "GPUWORKS_UPDATE_UI_FIXTURES"
 
 func evaluateFixtureWorld(t *testing.T) (*apiHandlers, uint) {
 	t.Helper()
-	st, err := store.Open("file:evaluate_fixture_world?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_fixture_world"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func evaluateFixtureWorld(t *testing.T) (*apiHandlers, uint) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &apiHandlers{d: Deps{Store: st}}, template.ID
 }
 

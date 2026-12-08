@@ -2,11 +2,8 @@
 
 package hostidentity
 
-import (
-	"os"
-	"strings"
-)
+import "os"
 
 // local reads the facts from the root file system, with the gaps filled
-// from RunFile.
-func local() Facts { return Load(os.DirFS("/"), strings.TrimPrefix(RunFile, "/")) }
+// from root's copies in the unit's copy directory (Load, CopyDirFrom).
+func local() Facts { return Load(os.DirFS("/"), CopyDirFrom(os.Getenv(CopyDirEnv))) }

@@ -80,6 +80,7 @@ func (h *Hub) watchDirectImageTransfer(imageID, nodeID uint) {
 		// is the evidence that does not lie: the agent reports it every second
 		// while it downloads, so the watcher keeps its own clock for it.
 		lastBytes, lastMoved := initial.TransferredBytes, h.now()
+		var orphan imageOrphanWatch
 		for {
 			select {
 			case <-ctx.Done():
@@ -92,6 +93,10 @@ func (h *Hub) watchDirectImageTransfer(imageID, nodeID uint) {
 			}
 			if row.State != store.ImageStateSyncing || row.TransferID != transferID {
 				return // finished, or something else already moved it on
+			}
+			// A copy whose driver is gone is taken over (image_takeover.go).
+			if orphan.check(ctx, h, row) {
+				continue
 			}
 			if row.TransferredBytes != lastBytes {
 				lastBytes, lastMoved = row.TransferredBytes, h.now()

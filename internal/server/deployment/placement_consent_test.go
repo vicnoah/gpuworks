@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The cards a manual draft names under "gpus" are the operator's choice; an
@@ -36,7 +37,7 @@ func TestEvaluationPlacementConsentsOnlyForManualCards(t *testing.T) {
 // automatic draft's echoed cards are not the operator's choice, else the
 // create would admit a held card the evaluation and the controller refuse.
 func TestCreatePreflightPlacementConsentsOnlyForManualCards(t *testing.T) {
-	st, err := store.Open("file:deployment_preflight_consent?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_preflight_consent"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

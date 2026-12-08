@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestUpsertImageUpdatesAnExistingRow(t *testing.T) {
-	st, err := Open("file:image_update_gpu_labels?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "image_update_gpu_labels"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

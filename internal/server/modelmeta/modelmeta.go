@@ -287,8 +287,8 @@ func weightListingTotal(files []modelrepo.File) (int64, int) {
 // next to an HF-style sharded set; the runtime selects one layout, so the
 // planning estimate must do the same. Prefer the consolidated layout when it
 // is present, otherwise take the ordinary sharded files. A repository with
-// neither is weighed by its GGUF files, so a GGUF-only model is not counted as
-// weightless.
+// neither is weighed by its GGUF files or Strata's native .strata packs, so a
+// GGUF-only or pack-only model is not counted as weightless.
 func selectWeightFiles(files []modelrepo.File) []modelrepo.File {
 	hasConsolidated := false
 	for _, f := range files {
@@ -311,7 +311,7 @@ func selectWeightFiles(files []modelrepo.File) []modelrepo.File {
 	}
 	if len(selected) == 0 {
 		for _, f := range files {
-			if strings.HasSuffix(strings.ToLower(f.Path), ".gguf") {
+			if lower := strings.ToLower(f.Path); strings.HasSuffix(lower, ".gguf") || strings.HasSuffix(lower, ".strata") {
 				selected = append(selected, f)
 			}
 		}

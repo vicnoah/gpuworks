@@ -15,6 +15,7 @@ import (
 // again on a backoff, never on every batch. What the platform said is the
 // provider's own text: it goes to the log, never into the record's params
 // (a provider that needs the record to say more returns a typed error).
+// Only a provider.ReservationRefusedError gets here (launchGeneration).
 func (c *Controller) recordReservationRefused(dep *store.Deployment, launches []rankLaunch, index int, err error) {
 	launch := launches[index]
 	gpus := launch.plan.Output.Result.Plan.GPUIndexes

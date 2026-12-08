@@ -180,7 +180,7 @@ func TestModelSyncReceivesIntoTheTargetStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listenAny, err := r.rpcModelSyncListen(mustRaw(t, proto.ModelSyncListenParams{
+	listenAny, err := r.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		TransferID: "t1", Key: "f9", TargetPath: "Qwen/Qwen3-8B", StorageID: 5, Token: "tok", BindIP: "127.0.0.1",
 	}))
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // MODEL_NODE_OFFLINE is the answer only when a running, awake engine is cut
@@ -40,7 +41,7 @@ func TestNodeOfflineRefusalOnlyWhenNothingElseAnswers(t *testing.T) {
 			wantNode: "live"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:proxy_node_offline_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "proxy_node_offline_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +62,7 @@ func TestNodeOfflineRefusalOnlyWhenNothingElseAnswers(t *testing.T) {
 				}
 				nodes[uuid] = node
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: nodes["lost"].ID, ServedName: "offline-model", Engine: "vllm", State: "active", Sleepable: true})
+			dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: nodes["lost"].ID, ServedName: "offline-model", Engine: "vllm", State: "active", Sleepable: true})
 			if err != nil {
 				t.Fatal(err)
 			}

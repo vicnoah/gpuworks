@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // v1Rig serves the /v1 handler over a rig: keys "k1" and "k2" belong to
@@ -32,9 +34,12 @@ func newV1Rig(t *testing.T) *v1Rig {
 	r := newRig(t, Config{}, echo)
 	r.start()
 	keys := map[string]Owner{"k1": {UserID: 1, APIKeyID: 11}, "k1b": {UserID: 1, APIKeyID: 12}, "k2": {UserID: 2, APIKeyID: 21}}
-	return &v1Rig{rig: r, h: r.svc.V1Handler(func(req *http.Request) (Owner, bool) {
+	return &v1Rig{rig: r, h: r.svc.V1Handler(func(req *http.Request) (Owner, auth.Claims, error) {
 		owner, ok := keys[strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")]
-		return owner, ok
+		if !ok {
+			return Owner{}, auth.Claims{}, ErrInvalidAPIKey
+		}
+		return owner, auth.Claims{UserID: owner.UserID, Role: "user"}, nil
 	})}
 }
 
@@ -129,6 +134,52 @@ func TestV1RoutesRequireAnAPIKeyAndRefuseOtherMethods(t *testing.T) {
 	}
 	if rec := v.do("k1", "GET", "/v1/nothing", "", nil); rec.Code != 404 {
 		t.Errorf("unknown path = %d", rec.Code)
+	}
+}
+
+// A key the gateway could not check (its store failed) is not an invalid
+// key: every route answers 503 with Retry-After, so a client sends the
+// request again instead of replacing its key, and the handler is not reached.
+func TestV1RoutesAnswerAnUncheckedKeyWith503(t *testing.T) {
+	r := newRig(t, Config{}, echo)
+	r.start()
+	storeDown := errors.New("read API key: driver: bad connection")
+	v := &v1Rig{rig: r, h: r.svc.V1Handler(func(*http.Request) (Owner, auth.Claims, error) { return Owner{}, auth.Claims{}, storeDown })}
+	for _, route := range V1Routes {
+		parts := strings.SplitN(route, " ", 2)
+		path := strings.ReplaceAll(parts[1], "{id}", "file-000000000000000000000000")
+		rec := v.do("k1", parts[0], path, "", nil)
+		if rec.Code != 503 || rec.Header().Get("Retry-After") != "2" {
+			t.Errorf("%s with an unchecked key = %d Retry-After=%q, want 503 and 2", route, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if got := rec.Body.String(); got != `{"error":{"message":"the API key could not be checked right now; send the request again","type":"server_error","param":null,"code":"service_unavailable"}}`+"\n" {
+			t.Errorf("%s 503 body = %s", route, got)
+		}
+	}
+	// The refused key keeps its 401 and carries no Retry-After.
+	v.h = r.svc.V1Handler(func(*http.Request) (Owner, auth.Claims, error) { return Owner{}, auth.Claims{}, ErrInvalidAPIKey })
+	if rec := v.do("k1", "GET", "/v1/batches", "", nil); rec.Code != 401 || rec.Header().Get("Retry-After") != "" {
+		t.Errorf("refused key = %d Retry-After=%q, want 401 without Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// The key of a disabled account is answered 403 user_disabled on every route,
+// without Retry-After: the key is fine, the account behind it is not. The
+// handler is not reached.
+func TestV1RoutesAnswerADisabledAccountsKeyWith403(t *testing.T) {
+	r := newRig(t, Config{}, echo)
+	r.start()
+	v := &v1Rig{rig: r, h: r.svc.V1Handler(func(*http.Request) (Owner, auth.Claims, error) { return Owner{}, auth.Claims{}, ErrUserDisabled })}
+	for _, route := range V1Routes {
+		parts := strings.SplitN(route, " ", 2)
+		path := strings.ReplaceAll(parts[1], "{id}", "file-000000000000000000000000")
+		rec := v.do("k1", parts[0], path, "", nil)
+		if rec.Code != 403 || rec.Header().Get("Retry-After") != "" {
+			t.Errorf("%s with a disabled account's key = %d Retry-After=%q, want 403 without Retry-After", route, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if got := rec.Body.String(); got != `{"error":{"message":"this account is disabled; ask an administrator to enable it","type":"permission_error","param":null,"code":"user_disabled"}}`+"\n" {
+			t.Errorf("%s 403 body = %s", route, got)
+		}
 	}
 }
 
@@ -591,7 +642,9 @@ func TestAnInternalFailureIsLogged(t *testing.T) {
 	var logged bytes.Buffer
 	r := newRig(t, Config{Log: slog.New(slog.NewTextHandler(&logged, nil))}, echo)
 	r.start()
-	h := r.svc.V1Handler(func(*http.Request) (Owner, bool) { return Owner{UserID: 1, APIKeyID: 11}, true })
+	h := r.svc.V1Handler(func(*http.Request) (Owner, auth.Claims, error) {
+		return Owner{UserID: 1, APIKeyID: 11}, auth.Claims{}, nil
+	})
 	v := &v1Rig{rig: r, h: h}
 	file := v.uploadBatchFile("k1", `{"custom_id":"a","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[]}}`+"\n")
 	r.repo.mu.Lock()

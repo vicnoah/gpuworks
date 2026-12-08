@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Routine node status reports - every agent, once a minute - are acted on in
@@ -18,7 +19,7 @@ import (
 // Any other node change reconciles, at the next routing tick, the
 // deployments with a replica on that node and every unsettled one.
 func TestNodeStatusReportsReconcileOnlyUnsettledDeployments(t *testing.T) {
-	st, err := store.Open("file:controller_node_status?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_node_status"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestNodeStatusReportsReconcileOnlyUnsettledDeployments(t *testing.T) {
 		if d.State == "" {
 			d.State = store.DeployActive
 		}
-		dep, err := st.CreateDeployment(&d)
+		dep, err := createDeployment(st, &d)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,14 +85,14 @@ func TestNodeStatusReportsReconcileOnlyUnsettledDeployments(t *testing.T) {
 // queries, not a reconcile of every deployment: three thousand settled
 // deployments are left alone and the few waiting ones are queued.
 func TestNodeStatusSettleAtThreeThousandDeployments(t *testing.T) {
-	st, err := store.Open("file:controller_node_status_scale?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_node_status_scale"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	deps := make([]store.Deployment, 3000)
 	for i := range deps {
-		deps[i] = store.Deployment{Name: fmt.Sprintf("d-%d", i), ModelID: 1, NodeID: 1, State: store.DeployActive, Replicas: 1}
+		deps[i] = store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: fmt.Sprintf("d-%d", i), ModelID: 1, NodeID: 1, State: store.DeployActive, Replicas: 1}
 	}
 	if err := st.DB().CreateInBatches(&deps, 500).Error; err != nil {
 		t.Fatal(err)
@@ -101,7 +102,7 @@ func TestNodeStatusSettleAtThreeThousandDeployments(t *testing.T) {
 		if i%100 == 0 {
 			continue // every hundredth deployment waits for a node
 		}
-		insts = append(insts, store.Instance{UUID: fmt.Sprintf("i-%d", i), DeploymentID: d.ID, NodeID: 1, State: proto.InstRunning})
+		insts = append(insts, store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("i-%d", i), DeploymentID: d.ID, NodeID: 1, State: proto.InstRunning})
 	}
 	if err := st.DB().CreateInBatches(&insts, 500).Error; err != nil {
 		t.Fatal(err)

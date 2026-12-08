@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Only an HTTP directory model has an address to move; its identity stays.
 func TestSetModelSourceURLMovesOnlyADirectoryModel(t *testing.T) {
-	st, err := Open("file:model_source_url?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "model_source_url"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

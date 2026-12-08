@@ -12,12 +12,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A push that fails is retried: nothing records it as delivered, and the
 // deployment is requeued.
 func TestSyncSleepPushFailureRequeuesAndRetries(t *testing.T) {
-	st, err := store.Open("file:controller_sleep_failure_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_failure_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestSyncSleepPushFailureRequeuesAndRetries(t *testing.T) {
 	}
 	hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}, pushErr: errors.New("agent offline")}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(5*time.Millisecond, 3)
+	c.Retries().Set(5*time.Millisecond, 3)
 	if err := st.OrderDeploymentSleep(dep.ID, 1, proto.SleepModeWait); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func nextWorkKey(q *workq) <-chan string {
 // for one instance reaches only that one, and the deployment's other replica
 // stays awake.
 func TestSyncSleepPushesEachInstancesOwnIntent(t *testing.T) {
-	st, err := store.Open("file:controller_sleep_success_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_success_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestSyncSleepPushesEachInstancesOwnIntent(t *testing.T) {
 // The pause mode the API stamped into the instance's desired state travels with
 // the level push: the agent needs both in one order.
 func TestSyncSleepCarriesTheStampedPauseMode(t *testing.T) {
-	st, err := store.Open("file:controller_sleep_mode_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_mode_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestSyncSleepCarriesTheStampedPauseMode(t *testing.T) {
 // server restart the agent's reconnect carried its desired state) is pushed
 // only when its reported level differs from its intent, and then once.
 func TestSyncSleepPushesAnUnseenInstanceOnlyWhenItsLevelDiffers(t *testing.T) {
-	st, err := store.Open("file:controller_sleep_observed_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_observed_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestSyncSleepPushesAnUnseenInstanceOnlyWhenItsLevelDiffers(t *testing.T) {
 // A launch push records the intent it carried, so an order written between
 // the instance's creation and that push is pushed on the next sync.
 func TestSyncSleepPushesAnOrderThatRacedTheLaunchPush(t *testing.T) {
-	st, err := store.Open("file:controller_sleep_launch_race_"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sleep_launch_race_"+t.Name()), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

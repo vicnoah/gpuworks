@@ -11,6 +11,12 @@ const (
 	// keeps host memory behind the GPU memory its engine takes, and {node}
 	// has {available_gib} GiB available where {need_gib} GiB is needed.
 	ErrorSleepHostBackingInsufficient = "SLEEP_HOST_BACKING_INSUFFICIENT"
+	// ErrorSleepMemoryLimitInsufficient: an instance on {node} runs under a
+	// container memory limit of {limit_gib} GiB, and an L1 sleep would hold
+	// {need_gib} GiB in it (the weights it moves into host memory, the CPU
+	// KV tier the engine already holds and the engine process's own memory),
+	// ADR 0121.
+	ErrorSleepMemoryLimitInsufficient = "SLEEP_MEMORY_LIMIT_INSUFFICIENT"
 )
 
 // SleepRefusalFallback is the English wire text for a refused sleep order or
@@ -27,6 +33,8 @@ func SleepRefusalFallback(code string) string {
 		return "the role cannot be left without an awake instance; sleep the whole deployment instead"
 	case ErrorSleepHostMemoryInsufficient:
 		return "the node's host memory cannot hold the weights an L1 sleep moves there; sleep at L2 instead"
+	case ErrorSleepMemoryLimitInsufficient:
+		return "the container's memory limit cannot hold the weights an L1 sleep moves into the engine's host memory; sleep at L2 instead, or raise the limit"
 	case ErrorSleepHostBackingInsufficient:
 		return "the node's host memory cannot back the GPU memory a sleepable engine takes on this accelerator; lower gpu_memory_utilization or turn sleep off"
 	case ErrorPDNotPD:

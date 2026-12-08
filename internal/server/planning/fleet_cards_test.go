@@ -191,7 +191,7 @@ func TestFleetCardsReadsDoNotGrowWithTheNodes(t *testing.T) {
 				}
 			}
 			if i%2 == 0 {
-				in := store.Instance{UUID: fmt.Sprintf("sleeper-%d", i), DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", NNodes: 1, SleepLevel: 2, DesiredStateJSON: sleepSpec("x", 2)}
+				in := store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("sleeper-%d", i), DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", NNodes: 1, SleepLevel: 2, DesiredStateJSON: sleepSpec("x", 2)}
 				if err := st.DB().Create(&in).Error; err != nil {
 					t.Fatal(err)
 				}

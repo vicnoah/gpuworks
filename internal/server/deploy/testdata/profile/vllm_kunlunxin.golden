@@ -617,6 +617,7 @@
         "openai_gptoss",
         "poolside_v1",
         "qwen3",
+        "qwen4",
         "seed_oss",
         "step3",
         "step3p5"
@@ -847,6 +848,13 @@
           }
         },
         {
+          "value": "qwen4",
+          "label": {
+            "en": "Qwen4",
+            "zh": "Qwen4"
+          }
+        },
+        {
           "value": "seed_oss",
           "label": {
             "en": "seed_oss",
@@ -932,6 +940,7 @@
         "pythonic",
         "qwen3_coder",
         "qwen3_xml",
+        "qwen4",
         "seed_oss",
         "step3",
         "step3p5",
@@ -1268,6 +1277,13 @@
           }
         },
         {
+          "value": "qwen4",
+          "label": {
+            "en": "Qwen4",
+            "zh": "Qwen4"
+          }
+        },
+        {
           "value": "seed_oss",
           "label": {
             "en": "seed_oss",
@@ -1319,7 +1335,9 @@
       },
       "engines": [
         "vllm"
-      ]
+      ],
+      "layout": "quick",
+      "order": 32
     },
     {
       "key": "limit_mm_per_prompt",
@@ -2056,8 +2074,8 @@
         "zh": "选择算法"
       },
       "help": {
-        "en": "For vLLM the list is only suggestions: type any method name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang, choose from the list. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
-        "zh": "vLLM 的列表只是建议，可直接输入引擎支持的任意方法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 只能从列表中选择。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
+        "en": "The list is only suggestions: type any algorithm name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang a known name in another case takes SGLang's spelling, and vLLM's mtp and draft_model become NEXTN and STANDALONE. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
+        "zh": "列表只是建议，可直接输入引擎支持的任意算法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 下大小写不同的已知名字会换成 SGLang 的写法，vLLM 的 mtp、draft_model 会换成 NEXTN、STANDALONE。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
       },
       "engines": [
         "vllm"

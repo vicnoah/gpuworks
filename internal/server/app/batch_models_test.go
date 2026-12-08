@@ -18,11 +18,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func modelStack(t *testing.T, send batch.Sender) (*store.Store, batchConsole) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func onlineNode(t *testing.T, st *store.Store, uuid string) *store.Node {
 // operator's held sleep when held. A stopped one has none.
 func addDeployment(t *testing.T, st *store.Store, served string, state store.DeploymentState, held bool) {
 	t.Helper()
-	d, err := st.CreateDeployment(&store.Deployment{Name: served + "-dep", ServedName: served, State: state, Sleepable: true, ModelID: modelOf(t, st, served, chatModelOps)})
+	d, err := createDeployment(st, &store.Deployment{Name: served + "-dep", ServedName: served, State: state, Sleepable: true, ModelID: modelOf(t, st, served, chatModelOps)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,7 @@ func TestBatchModelsListAgreesWithLookup(t *testing.T) {
 	// sleep holds it, x when it failed, o when its node is disconnected.
 	deploy := func(served string, sleepable bool, model uint, replicas ...string) {
 		t.Helper()
-		d, err := st.CreateDeployment(&store.Deployment{Name: fmt.Sprintf("%s-%d", served, seq), ServedName: fmt.Sprintf("%s-%d", served, seq), State: store.DeployActive, Sleepable: sleepable, ModelID: model})
+		d, err := createDeployment(st, &store.Deployment{Name: fmt.Sprintf("%s-%d", served, seq), ServedName: fmt.Sprintf("%s-%d", served, seq), State: store.DeployActive, Sleepable: sleepable, ModelID: model})
 		if err != nil {
 			t.Fatal(err)
 		}

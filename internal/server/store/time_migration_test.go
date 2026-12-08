@@ -7,10 +7,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestNormalizeStoredTimesToUTC(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:normalize_times?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "normalize_times")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

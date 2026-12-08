@@ -31,6 +31,8 @@ const (
 // KubeCluster is a Kubernetes cluster whose GPU nodes join through one
 // DaemonSet. The fields below the token are the manifest's parameters,
 // stored so the same manifest can be downloaded again.
+//
+// Ownership: platform.
 type KubeCluster struct {
 	ID   uint   `gorm:"primaryKey"`
 	UUID string `gorm:"uniqueIndex;size:64"`

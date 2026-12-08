@@ -27,7 +27,7 @@ func TestUploadStorageFileStreamsAndAnswers(t *testing.T) {
 		t.Fatalf("upload = %d %s", rec.Code, rec.Body)
 	}
 	node, hdr := rig.streams.lastHeader(t)
-	staging := regexp.MustCompile(`^\.gpuworks/incoming/` + regexp.QuoteMeta(rig.st.ControlPlaneIdentity().ID) + `/upload-[0-9a-f]{32}$`)
+	staging := regexp.MustCompile(`^\.gpuworks/incoming/` + regexp.QuoteMeta(controlPlaneIdentityOf(t, rig.st).ID) + `/upload-[0-9a-f]{32}$`)
 	if node != rig.n1.UUID || hdr.StorageID != rig.shared.ID || hdr.Rel != "files/a.txt" || hdr.Size != 12 || hdr.Extract != "" || !hdr.Overwrite || !staging.MatchString(hdr.Staging) {
 		t.Fatalf("node %s header = %+v", node, hdr)
 	}

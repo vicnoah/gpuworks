@@ -57,6 +57,29 @@ type GPULoad struct {
 	PCIeRXBPS      *float64   `json:"pcie_rx_bytes_per_sec,omitempty"`
 	PCIeTXBPS      *float64   `json:"pcie_tx_bytes_per_sec,omitempty"`
 	UpdatedAt      *time.Time `json:"updated_at,omitempty"`
+	// Clocks is the card's SM clock and what holds it back; absent when
+	// the card reports none of it.
+	Clocks *GPUClocks `json:"clocks,omitempty"`
+}
+
+// GPUClocks is a card's latest SM clock reading and the reasons, decoded by
+// the server (accelerator.ClockLimits), that keep it below its maximum.
+type GPUClocks struct {
+	SMMHz    *float64 `json:"sm_mhz"`
+	SMMaxMHz *float64 `json:"sm_max_mhz"`
+	// Limits are the reasons, most severe first: null when the card does
+	// not report them, empty when nothing holds it back.
+	Limits []GPUClockLimit `json:"limits"`
+	// Level is the worst limit's level: ok, info (normal under load, such
+	// as the power cap) or warning (thermal or hardware slowdown: the card
+	// is degraded); empty when the reasons are not reported.
+	Level string `json:"level"`
+}
+
+// GPUClockLimit is one reason the card runs below its maximum clock.
+type GPUClockLimit struct {
+	Code  string `json:"code"`  // accelerator.ClockLimit*
+	Level string `json:"level"` // info or warning
 }
 
 type PhysicalGPU struct {

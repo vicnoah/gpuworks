@@ -42,7 +42,7 @@ func TestBuiltinIsValid(t *testing.T) {
 	if lm.ID != LMCache || lm.Default || !lm.External || lm.Label != "LMCache" {
 		t.Fatalf("lmcache row = %+v", lm)
 	}
-	if !lm.Supports(accelerator.VendorNVIDIA) || !lm.Supports(accelerator.VendorAscend) || lm.Supports(accelerator.VendorApple) {
+	if !lm.Supports(accelerator.VendorNVIDIA) || lm.Supports(accelerator.VendorAscend) || lm.Supports(accelerator.VendorApple) {
 		t.Fatalf("lmcache vendors = %v", lm.Vendors)
 	}
 	if !slices.Equal(lm.PDRoles, []string{pdmode.RolePrefill}) {

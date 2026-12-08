@@ -95,14 +95,14 @@ func (s *Store) ResidencyDeployments(ids []uint) (map[uint]ResidencyDeployment, 
 		return out, nil
 	}
 	var live []Deployment
-	if err := s.reader().Select(append([]string{"id", "name", "created_at"}, yieldPolicyColumns...)).Where("id IN ?", ids).Find(&live).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Select(append([]string{"id", "name", "created_at"}, yieldPolicyColumns...)).Where("id IN ?", ids).Find(&live).Error; err != nil {
 		return nil, err
 	}
 	for _, d := range live {
 		out[d.ID] = ResidencyDeployment{ID: d.ID, Name: d.Name, Yield: d.Policy().Yield, Since: d.CreatedAt.UTC()}
 	}
 	var gone []DeletedDeployment
-	if err := s.reader().Where("id IN ?", ids).Find(&gone).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Where("id IN ?", ids).Find(&gone).Error; err != nil {
 		return nil, err
 	}
 	for _, d := range gone {

@@ -14,9 +14,10 @@ import (
 )
 
 // pluginPstate runs `plugin pstate clear ID KIND --reason TEXT`: it records
-// the release of one restriction table a plugin pushed (fleet_capacity or
-// node_holds) together with the administrator's overrides of it, for a
-// plugin that cannot release it itself. Grants are never cleared.
+// the release of one restriction table a plugin or a compiled module
+// pushed (fleet_capacity, node_holds or actions.restrictions) together with
+// the administrator's overrides of it, for an owner that cannot release it
+// itself. Grants are never cleared.
 func (o Options) pluginPstate(log *slog.Logger, args []string, stdout io.Writer) error {
 	if len(args) == 0 || args[0] != "clear" {
 		fmt.Fprintln(stdout, "usage:\n"+pluginUsage)
@@ -83,6 +84,8 @@ func heldRows(own ownedState, kind string) string {
 		return fmt.Sprintf("%d node holds", len(own.Rows.NodeHolds))
 	case extapi.KindFleetCapacity:
 		return fmt.Sprintf("%d capacity steps", len(own.Rows.CapacitySteps))
+	case extapi.KindActionRestrictions:
+		return fmt.Sprintf("%d action restrictions", len(own.Rows.ActionRestrictions))
 	}
 	return "its rows"
 }

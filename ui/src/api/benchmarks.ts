@@ -144,7 +144,19 @@ export interface BenchmarkRun {
   };
   keep_detail: boolean;
   detail_cap_mb: number;
-  state: "pending" | "running" | "done" | "failed" | "canceled";
+  /** queued: waiting for a conflicting run to end (ADR 0124); pending: admitted, not yet started. */
+  state: "queued" | "pending" | "running" | "done" | "failed" | "canceled";
+  /** Present only while queued: the run's place and what holds it back, computed by the server. */
+  queue?: BenchmarkQueue;
+  /** When the server admitted the run, on the admitting server's clock; absent until admitted and for runs from before admission was recorded. */
+  admitted_at?: string;
+  /** admitted_at - created_at in milliseconds, observed; null when unknown, never 0 by assumption. */
+  queue_wait_ms: number | null;
+  /** Whether the run can be canceled or deleted now, as the server decides. */
+  can_cancel: boolean;
+  can_delete: boolean;
+  /** Whether the run has finished (done, failed or canceled); the server derives it. */
+  ended: boolean;
   verdict?: BenchmarkVerdict;
   progress?: {
     point_index?: number;
@@ -181,6 +193,14 @@ export interface BenchmarkRun {
   started_at?: string;
   ended_at?: string;
 }
+export interface BenchmarkQueue {
+  /** 1 is next. */
+  position: number;
+  /** For each kind of conflict, the oldest run holding this one back. */
+  blockers: Array<{ run_id: number; run_name: string; kind: string }>;
+  /** When the run is canceled with BENCHMARK_QUEUE_EXPIRED if it is still queued. */
+  expires_at: string;
+}
 export interface BenchmarkSnapshotGPU {
   index: number;
   name?: string;
@@ -189,6 +209,13 @@ export interface BenchmarkSnapshotGPU {
   uuid?: string;
   node_id?: number;
   node_name?: string;
+}
+export interface BenchmarkContainerLimits {
+  cpu_millis: number;
+  memory_bytes: number;
+  /** deployment, template, site_default or none. */
+  cpu_source: string;
+  memory_source: string;
 }
 export interface BenchmarkTargetSnapshot {
   target_kind: "instance" | "external";
@@ -207,6 +234,8 @@ export interface BenchmarkTargetSnapshot {
   argv?: string[];
   env?: Record<string, string>;
   docker_args?: string[];
+  /** The launch's resolved container limits; absent is not recorded (an external endpoint, an older run), not unlimited. Zero is no limit. */
+  container_limits?: BenchmarkContainerLimits;
   gpu_indexes?: number[];
   gpus?: BenchmarkSnapshotGPU[];
   num_gpus: number;
@@ -261,7 +290,8 @@ export interface BenchmarkTimelineRecord {
   };
 }
 export interface BenchmarkRequestTimeline {
-  status: "complete" | "disabled" | "unavailable" | "truncated";
+  // incomplete: the run and point ended without whole detail (ADR 0118).
+  status: "complete" | "disabled" | "unavailable" | "truncated" | "incomplete";
   records: BenchmarkTimelineRecord[];
 }
 export interface BenchmarkViolation {
@@ -331,6 +361,10 @@ export interface BenchmarkMeta {
   }>;
   objectives: BenchmarkMetaOption[];
   statuses: BenchmarkMetaOption[];
+  /** The ways two runs contend, with text for each (load_origin, deployment, target_node). */
+  conflict_kinds: BenchmarkMetaOption[];
+  /** How long a run may stay queued before it is canceled, in seconds. */
+  queue_max_wait_s: number;
   tokenizer_schemes: Record<string, string>;
   detail_cap_mb: { default: number; min: number; max: number; unit: string };
   load_defaults: BenchmarkLoadDefaults;

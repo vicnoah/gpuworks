@@ -34,6 +34,17 @@ func createYieldPolicy(req dto.DeployRequest, engine string, pd bool) (yieldpoli
 	return p, YieldPolicyRefusal(p, planning.DraftYieldPolicyRefusal(req.Sleepable, engine, req.NNodes, pd), engine)
 }
 
+// ValidateEditYieldPolicy directs changes to the deployment's yield policy
+// endpoint. The create-shaped draft does not edit that policy.
+func ValidateEditYieldPolicy(stated *dto.YieldPolicyRequest, field string) error {
+	if stated == nil {
+		return nil
+	}
+	const use = "PUT /api/v1/deployments/{id}/yield-policy"
+	return productError(messages.ErrorRequestFieldMisplaced, "change the deployment's yield policy with "+use,
+		map[string]any{"field": field, "use": use})
+}
+
 // requestYield is the yield policy a request states, for the placement
 // previews that must not refuse what the create would: never when it states
 // none or a malformed one.

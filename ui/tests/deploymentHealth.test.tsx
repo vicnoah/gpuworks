@@ -131,6 +131,20 @@ test("the health tag names each status, with the last time when it answered", as
   screen.getByText("Answered by abcdef01");
   screen.getByText("HTTP 503");
   screen.getByText("None of the last 1 answered in time");
+  cleanup();
+
+  // With no replica ready the server reads an earlier ok as no_replica and
+  // keeps that check as history: the line above it speaks of now, not of
+  // the check below it.
+  render(
+    <I18nextProvider i18n={i18n}>
+      <HealthTag health={health({ status: "no_replica", last: { at_ms: at, status: "ok", latency_ms: 120, instance_uuid: "abcdef0123456789" }, recent: [{ at_ms: at, status: "ok", latency_ms: 120 }], recent_mean_ms: 120, recent_ok: 1 })} />
+    </I18nextProvider>,
+  );
+  fireEvent.focus(screen.getByText("No replica").closest("[tabindex]")!);
+  await waitFor(() => screen.getByText("No replica is running awake now, so checks are paused"));
+  screen.getByText("Last check: Healthy · 120 ms · 2 min ago");
+  assert.equal(screen.queryByText(/no check was sent/i), null, "the tooltip does not deny the check it lists");
 });
 
 test("the detail turns the check off and saves a new threshold, and says why a change was refused", async () => {

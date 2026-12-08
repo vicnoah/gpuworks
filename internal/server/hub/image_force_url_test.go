@@ -9,10 +9,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestPullImageFromURLForceRefetchesPresentArchive(t *testing.T) {
-	h := newArchiveURLHub(t, "file:hub_image_force_url_test?mode=memory&cache=shared", nil)
+	h := newArchiveURLHub(t, memdb.DSN(t, "hub_image_force_url_test"), nil)
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{
 		ImageVersionID: h.image.ID, ImageID: h.image.ID, NodeID: h.node.ID,
 		State: store.ImageStatePresent, Source: imagecatalog.FetchSourceURL, ImageDigestID: "sha256:old",
@@ -52,7 +53,7 @@ func TestPullImageFromURLForceRefetchesPresentArchive(t *testing.T) {
 }
 
 func TestPullImageFromURLRelayForceRefetchesPresentArchive(t *testing.T) {
-	h := newRelayHub(t, "file:hub_image_force_url_relay_test?mode=memory&cache=shared", "/image.tar")
+	h := newRelayHub(t, memdb.DSN(t, "hub_image_force_url_relay_test"), "/image.tar")
 	if _, err := h.store.UpsertImageNode(&store.ImageNode{
 		ImageVersionID: h.image.ID, ImageID: h.image.ID, NodeID: h.node.ID,
 		State: store.ImageStatePresent, Source: imagecatalog.FetchSourceURLRelay, ImageDigestID: "sha256:old",

@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // declared is the admission of a request of priority value that asked to be
@@ -227,7 +228,7 @@ func newBusyRig(t *testing.T) *busyRig {
 	}))
 	t.Cleanup(upstream.Close)
 	t.Cleanup(rig.letAll)
-	st, err := store.Open("file:proxy_busy_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_busy_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +262,7 @@ func newBusyRig(t *testing.T) *busyRig {
 		{"wide", 2, []store.Instance{{DesiredStateJSON: capped("1")}, {DesiredStateJSON: capped("1"), Headless: true, NodeID: other.ID}}, false},
 		{"idle", 1, nil, false},
 	} {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: "vllm", State: "active", NNodes: d.nnodes, PriorityScheduling: d.prio})
+		dep, err := createDeployment(st, &store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: "vllm", State: "active", NNodes: d.nnodes, PriorityScheduling: d.prio})
 		if err != nil {
 			t.Fatal(err)
 		}

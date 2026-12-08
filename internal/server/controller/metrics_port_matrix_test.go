@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // metricsEnv is a small fleet of two-card nodes sharing one model, with a
@@ -29,7 +30,7 @@ type metricsEnv struct {
 func newMetricsEnv(t *testing.T, nodeCount int) *metricsEnv {
 	t.Helper()
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_metrics_matrix_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_metrics_matrix_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func newMetricsEnv(t *testing.T, nodeCount int) *metricsEnv {
 	}
 	e.hub = &distributedTestHub{online: online, updates: map[string][]proto.StateUpdate{}}
 	e.ctrl = New(st, e.hub, nil)
-	e.ctrl.SetRetryPolicy(0, 3)
+	e.ctrl.Retries().Set(0, 3)
 	return e
 }
 
@@ -343,7 +344,7 @@ func TestMetricsPortSurvivesServerRestartReconnectAndReplacement(t *testing.T) {
 
 	// Server restart: a fresh controller, the same rows.
 	restarted := New(e.st, e.hub, nil)
-	restarted.SetRetryPolicy(0, 3)
+	restarted.Retries().Set(0, 3)
 	for pass := 0; pass < 2; pass++ {
 		if err := restarted.reconcileDeployment(context.Background(), live.ID); err != nil {
 			t.Fatal(err)

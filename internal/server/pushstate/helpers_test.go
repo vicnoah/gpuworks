@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/fleetcap"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
@@ -55,7 +56,7 @@ func (f *faultyStore) LoadPushedState(ctx context.Context) (pstate.Snapshot, err
 func openStore(t testing.TB, dsn string) *faultyStore {
 	t.Helper()
 	if dsn == "" {
-		dsn = "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+		dsn = memdb.DSN(t, "")
 	}
 	s, err := store.Open(dsn, bus.New())
 	if err != nil {
@@ -70,7 +71,7 @@ func openStore(t testing.TB, dsn string) *faultyStore {
 // test can close its store ("kill the core") and open another on the same
 // rows without replaying the whole migration chain on a file each time.
 func durableDSN(t testing.TB) string {
-	dsn := "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "_durable?mode=memory&cache=shared"
+	dsn := memdb.DSN(t, strings.ReplaceAll(t.Name(), "/", "_")+"_durable")
 	openStore(t, dsn)
 	return dsn
 }

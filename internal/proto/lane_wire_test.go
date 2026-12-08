@@ -69,3 +69,32 @@ func TestDataLaneEnvelopeWire(t *testing.T) {
 		t.Fatalf("ack wire = %s", ack)
 	}
 }
+
+// The data lane's id and the notice that names it are optional additions to
+// the dual-lane wire: an ack with no body still reads as no id, and the
+// notice's type and key are pinned.
+func TestDataLaneLostWire(t *testing.T) {
+	if TDataLaneLost != "data.lane_lost" {
+		t.Fatalf("data lane lost type changed: %q", TDataLaneLost)
+	}
+	ackBody, _ := json.Marshal(DataAck{LaneID: "l1"})
+	raw, err := json.Marshal(Envelope{T: TDataAck, D: ackBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"t":"data.ack","d":{"lane_id":"l1"}}`; string(raw) != want {
+		t.Fatalf("ack wire = %s, want %s", raw, want)
+	}
+	if empty, _ := json.Marshal(DataAck{}); string(empty) != `{}` {
+		t.Fatalf("an ack without an id = %s, want {}", empty)
+	}
+	lostBody, _ := json.Marshal(DataLaneLost{LaneID: "l1"})
+	raw, _ = json.Marshal(Envelope{T: TDataLaneLost, D: lostBody})
+	if want := `{"t":"data.lane_lost","d":{"lane_id":"l1"}}`; string(raw) != want {
+		t.Fatalf("notice wire = %s, want %s", raw, want)
+	}
+	var got DataLaneLost
+	if err := json.Unmarshal([]byte(`{"lane_id":"l1"}`), &got); err != nil || got.LaneID != "l1" {
+		t.Fatalf("round trip = %+v, %v", got, err)
+	}
+}

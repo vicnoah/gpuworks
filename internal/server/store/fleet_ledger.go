@@ -29,6 +29,7 @@ func liveInstanceStates() []string {
 }
 
 func liveInstancesQuery(db *gorm.DB) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&Instance{}).Where("state IN ?", liveInstanceStates())
 }
 
@@ -41,6 +42,7 @@ func (s *Store) LiveInstances() ([]Instance, error) {
 }
 
 func ledgerDeploymentsQuery(db *gorm.DB) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&Deployment{}).Select(append([]string{"id", "name", "model_id"}, yieldPolicyColumns...))
 }
 
@@ -76,6 +78,7 @@ func (s *Store) LedgerModels(ids []uint) ([]Model, error) {
 // do): a range of the (kind, id) index that holds the automation events of
 // the window and nothing older.
 func yieldEventsQuery(db *gorm.DB, firstID uint) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&InstanceEvent{}).
 		Where("kind = ? AND id >= ? AND code IN ?", EventKindAutomation, firstID, []string{codeAutoSleep, codeYieldedForWake})
 }
@@ -97,7 +100,7 @@ func (s *Store) YieldEvents(since time.Time) ([]InstanceEvent, error) {
 // on a card together with another deployment's, sorted.
 func (s *Store) SharedDeploymentIDs() ([]uint, error) {
 	var ids []uint
-	if err := s.reader().Model(&Deployment{}).Where("yield_policy NOT IN ?", []string{"", yieldpolicy.Never}).Pluck("id", &ids).Error; err != nil {
+	if err := acrossTenants(s.reader()).db.Model(&Deployment{}).Where("yield_policy NOT IN ?", []string{"", yieldpolicy.Never}).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	// Deployments whose live instances sit on one card together share it

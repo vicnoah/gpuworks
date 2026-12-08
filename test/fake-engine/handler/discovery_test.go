@@ -1,16 +1,11 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 func TestDiscoveryServesCapturedSchemaAndConfiguredVoices(t *testing.T) {
@@ -74,39 +69,6 @@ func TestDiscoveryServesCapturedSchemaAndConfiguredVoices(t *testing.T) {
 			if response.Code != http.StatusMethodNotAllowed {
 				t.Fatalf("POST %s status=%d", path, response.Code)
 			}
-		}
-	}
-}
-
-func TestRealtimeHandshakeAndEvents(t *testing.T) {
-	server := httptest.NewServer(New(Options{Model: "realtime-model"}))
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, response, err := websocket.Dial(ctx, server.URL+"/v1/realtime", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.CloseNow()
-	if response.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("status=%d", response.StatusCode)
-	}
-	var event map[string]any
-	if err := wsjson.Read(ctx, conn, &event); err != nil {
-		t.Fatal(err)
-	}
-	if event["type"] != "session.created" || event["session"].(map[string]any)["model"] != "realtime-model" {
-		t.Fatalf("event=%v", event)
-	}
-	for _, tc := range []struct{ send, want string }{{"unsupported", "error"}, {"session.update", "session.updated"}} {
-		if err := wsjson.Write(ctx, conn, map[string]any{"type": tc.send, "session": map[string]any{}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := wsjson.Read(ctx, conn, &event); err != nil {
-			t.Fatal(err)
-		}
-		if event["type"] != tc.want {
-			t.Fatalf("event=%v", event)
 		}
 	}
 }

@@ -17,7 +17,20 @@ import (
 // per rank, distinct, online - and its parallelism and master port, and
 // points the request's leader fields at its first node.
 func (s *Service) PrepareDistributedDeployRequest(req *dto.DeployRequest, dp int) ([]*store.Node, error) {
-	nodes, placement, err := s.distributedNodes(req)
+	return s.prepareDistributed(req, dp, 0)
+}
+
+// PrepareDistributedEdit is PrepareDistributedDeployRequest for an edit of
+// the stored deployment editing: a node list the edit keeps is not checked
+// again for GPU vendors, so a deployment stored across vendors before that
+// rule existed can still be edited (ADR 0057, 2026-12-02 revision). Zero
+// editing is a create.
+func (s *Service) PrepareDistributedEdit(req *dto.DeployRequest, dp int, editing uint) ([]*store.Node, error) {
+	return s.prepareDistributed(req, dp, editing)
+}
+
+func (s *Service) prepareDistributed(req *dto.DeployRequest, dp int, editing uint) ([]*store.Node, error) {
+	nodes, placement, err := s.distributedNodes(req, editing)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +98,11 @@ func nodeParallelism(nodes []*store.Node, placement planning.Placement, dp int) 
 // distributedNodes checks a multi-node request's node count, placement,
 // master port and nodes, in that order, and returns the nodes and the parsed
 // placement.
-func (s *Service) distributedNodes(req *dto.DeployRequest) ([]*store.Node, planning.Placement, error) {
+//
+// The nodes of one replica must share a GPU vendor, unless the request is
+// an edit (editing names the stored deployment) that keeps the node list it
+// has: what was stored before that rule is left alone.
+func (s *Service) distributedNodes(req *dto.DeployRequest, editing uint) ([]*store.Node, planning.Placement, error) {
 	if len(req.NodeUUIDs) != req.NNodes {
 		return nil, planning.Placement{}, productError(messages.ErrorDistributedNodeCount, "node_uuids count must equal nnodes", map[string]any{"actual": len(req.NodeUUIDs), "required": req.NNodes})
 	}
@@ -115,7 +132,62 @@ func (s *Service) distributedNodes(req *dto.DeployRequest) ([]*store.Node, plann
 		}
 		nodes = append(nodes, n)
 	}
+	if !s.keepsStoredNodes(editing, req.NodeUUIDs) {
+		if err := vendorMismatchError(nodes); err != nil {
+			return nil, placement, err
+		}
+	}
 	return nodes, placement, nil
+}
+
+// vendorMismatchError refuses a replica whose ranks span GPU vendors: they
+// cannot form one collective group (ADR 0057, 2026-12-02 revision).
+func vendorMismatchError(nodes []*store.Node) error {
+	mismatch := planning.ReplicaVendorMismatch(nodes)
+	if mismatch == nil {
+		return nil
+	}
+	return productError(messages.ErrorDistributedVendorMismatch,
+		fmt.Sprintf("node %s (rank %d) has %s GPUs, rank 0 has %s: one replica cannot span GPU vendors", mismatch.Node.DisplayName(), mismatch.Rank, mismatch.Got, mismatch.Want),
+		map[string]any{"rank": mismatch.Rank, "node": mismatch.Node.DisplayName(), "vendor": mismatch.Got, "expected_vendor": mismatch.Want})
+}
+
+// keepsStoredNodes says the request names the stored deployment's nodes, in
+// the same rank order; false for a create (editing is zero) or a deployment
+// that cannot be read.
+func (s *Service) keepsStoredNodes(editing uint, nodeUUIDs []string) bool {
+	if editing == 0 {
+		return false
+	}
+	dep, err := s.d.Store.GetDeployment(editing)
+	if err != nil {
+		return false
+	}
+	ids := dep.NodeIDList()
+	if len(ids) != len(nodeUUIDs) {
+		return false
+	}
+	for i, id := range ids {
+		node, err := s.d.Store.NodeByID(id)
+		if err != nil || node.UUID != nodeUUIDs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// distributedArchWarnings warns when a multi-node replica's ranks are of one
+// vendor but not one GPU architecture. It is not refused (ADR 0057,
+// 2026-12-02 revision): tensor parallelism across architectures hangs at
+// initialization, pipeline parallelism may work.
+func distributedArchWarnings(nodes []*store.Node) []messages.Warning {
+	mismatch := planning.ReplicaArchMismatch(nodes)
+	if mismatch == nil {
+		return nil
+	}
+	return []messages.Warning{messages.NewWarning(messages.WarningDistributedArchMixed, map[string]any{
+		"rank": mismatch.Rank, "node": mismatch.Node.DisplayName(), "arch": mismatch.Got, "expected_arch": mismatch.Want,
+	})}
 }
 
 func (s *Service) prepareRankNetwork(req *dto.DeployRequest, nodes []*store.Node) (netplan.Group, error) {

@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,7 +59,9 @@ func newJoinedRaftSession(db *cluster.Database, id uint64, address, raftDir stri
 // It requires a complete existing join identity, maintenance guard, native
 // Raft files, and transport policy before starting the local database. The
 // cache is not a membership or quorum proof; OpenStore checks live membership.
-func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin string, ca, certificate, key []byte) (_ *LegacyJoinedRaftSession, resultErr error) {
+// certificatePath is the file certificate was read from; the database's
+// connections present a renewal installed there (docs/adr/0119).
+func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin string, ca, certificate []byte, certificatePath string, key []byte) (_ *LegacyJoinedRaftSession, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -107,7 +110,7 @@ func StartLegacyJoinedRaft(ctx context.Context, path, address, clusterID, pin st
 		return nil, err
 	}
 	db, err := cluster.StartAuthorizedDatabase(ctx, cluster.DatabaseConfig{
-		Dir: raftDir, Address: address, Seeds: seeds, Name: filepath.Base(path),
+		Dir: raftDir, Address: address, Seeds: seeds, Name: filepath.Base(path), TLSCertPath: certificatePath,
 	}, filepath.Join(joinDir, "transport-policy.json"), trust, certificate, key)
 	if err != nil {
 		return nil, err
@@ -188,29 +191,44 @@ func (s *LegacyJoinedRaftSession) openClassifiedStore(ctx context.Context, b *bu
 	return st, legacy, nil
 }
 
-// Only failed reads inside this known read-only transaction may be observed
-// again. A completion error after successful reads remains fatal, even if the
-// driver calls it ErrBadConn: an unknown COMMIT must never be replayed.
+// The snapshot is a read-only transaction: it does not take the database's
+// writer (BEGIN, not BEGIN IMMEDIATE), so a writer held by another
+// connection (a recovering member's catch-up, a staggered peer's startup
+// write) does not make it wait or fail. It still queues behind this
+// process's own writers on the pool's admission, of which a starting member
+// has none. A begin that failed and failed reads
+// inside it are observed again when the database left them unobserved (busy,
+// interrupted, no leader, a dropped connection). A completion error after
+// successful reads remains fatal, even if the driver calls it ErrBadConn: an
+// unknown COMMIT must never be replayed.
 func observeEstablishedRuntimeSnapshot(ctx context.Context, db *gorm.DB, expected ClusterIdentity, key, address, raftDir string) (bool, error) {
+	wait := 50 * time.Millisecond
 	for {
-		var legacy bool
+		var legacy, ran bool
 		var readErr error
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			ran = true
 			legacy, readErr = classifyEstablishedRuntimeSnapshot(ctx, tx, expected, key, address, raftDir)
 			return readErr
-		})
-		if !retryableClassificationRead(readErr) {
+		}, &sql.TxOptions{ReadOnly: true})
+		unobserved := readErr
+		if !ran {
+			// The begin itself failed: nothing ran, nothing to replay.
+			unobserved = err
+		}
+		if err == nil || !retryableClassificationRead(unobserved) {
 			return legacy, err
 		}
 		// The transaction has rolled back before waiting. Retain the caller's
 		// original attempt budget and the native cause on cancellation/expiry.
-		timer := time.NewTimer(50 * time.Millisecond)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return false, errors.Join(err, ctx.Err())
 		case <-timer.C:
 		}
+		wait = min(2*wait, time.Second)
 	}
 }
 

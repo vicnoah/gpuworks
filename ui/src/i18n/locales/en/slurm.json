@@ -288,6 +288,7 @@
     "blocker": {
       "online": "Some of its agents are still connected. Uninstall them first, then delete the cluster once they are offline.",
       "instances": "Some of its nodes still run instances. Remove those deployments first.",
+      "deployments": "Deployments name some of its nodes. Delete those deployments, or move them to other nodes, first.",
       "unknown": "The cluster cannot be deleted with its nodes now."
     },
     "uninstall": "Uninstall the agents first…",

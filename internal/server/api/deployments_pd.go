@@ -27,6 +27,7 @@ func deploymentPDDTO(rows deployment.Rows, d *store.Deployment, insts []store.In
 	for _, slot := range match.Slots {
 		slots[fmt.Sprintf("%s/%d", slot.Unit.Role, slot.Unit.Index)] = slot
 	}
+	waitRole, waitIndex, waitReason := deployment.PinnedPDWait(rows, d, match)
 	out := &dto.DeploymentPD{Mode: pd.Mode, Fallback: pd.EffectiveFallback(), KVLoadFailure: pd.EffectiveKVLoadFailure(),
 		State: pdStateOf(view, facts), Roles: []dto.DeploymentPDRole{}}
 	for _, role := range view.Roles() {
@@ -41,6 +42,9 @@ func deploymentPDDTO(rows deployment.Rows, d *store.Deployment, insts []store.In
 			item := dto.DeploymentPDUnit{NodeUUID: unit.NodeUUID, NodeName: names[unit.NodeUUID], GPUs: unit.GPUIndexes}
 			if slot, ok := slots[fmt.Sprintf("%s/%d", role, index)]; ok {
 				unitAttempts(rows, &item, slot, match.Failed[slot.Key])
+			}
+			if waitRole == role && waitIndex == index {
+				item.PlacementWait = waitReason
 			}
 			for _, rank := range unit.Followers {
 				item.Followers = append(item.Followers, dto.DeploymentPDRank{NodeUUID: rank.NodeUUID, NodeName: names[rank.NodeUUID], GPUs: rank.GPUIndexes})
@@ -82,5 +86,5 @@ func pdStateOf(view replicaView, facts deployment.Facts) string {
 // the newest failure, and whether the controller gave up on it.
 func unitAttempts(rows deployment.Rows, item *dto.DeploymentPDUnit, slot planning.UnitSlot, attempts []store.Instance) {
 	spent := spentAttempts(rows, slot, attempts)
-	item.FailedAttempts, item.LastFailure, item.RetryExhausted = spent.count, spent.lastFailure, spent.exhausted
+	item.FailedAttempts, item.LastFailure, item.LastRuntimeFailure, item.RetryExhausted = spent.count, spent.lastFailure, spent.lastRuntimeFailure, spent.exhausted
 }

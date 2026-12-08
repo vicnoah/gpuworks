@@ -22,7 +22,7 @@ const (
 	RPCRDMABenchServe      = "rdma.bench.serve"
 	RPCRDMABenchRun        = "rdma.bench.run"
 	RPCAcceleratorPing     = "accelerator.ping"
-	RPCRegisterPath        = "model.register_path"
+	RPCModelInspectDir     = "model.inspect_dir"
 	RPCModelEvict          = "model.evict"
 	RPCCacheEvict          = "model.cache.evict"
 	RPCModelCopyStop       = "model.copy.stop"

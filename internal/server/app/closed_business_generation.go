@@ -36,6 +36,14 @@ func (g *closedBusinessGeneration) Stopping() bool {
 	return g.stopping
 }
 
+// markStopping marks the generation's hub: the member's process stops, so
+// the agents' sessions end keeping their nodes (Hub.MarkStopping).
+func (g *closedBusinessGeneration) markStopping() {
+	if g.business != nil && g.business.hub != nil {
+		g.business.hub.MarkStopping()
+	}
+}
+
 func (g *closedBusinessGeneration) BeginStop() {
 	g.stopOnce.Do(func() {
 		g.owner.store.SuspendBusinessWrites()

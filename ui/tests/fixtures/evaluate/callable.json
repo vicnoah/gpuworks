@@ -291,11 +291,32 @@
           "engine_version": "1.0"
         },
         {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.7.0"
+        },
+        {
           "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5",
           "reason": "catalog_match",
           "compatible": true,
           "engine": "callable",
           "engine_version": "0.1.38"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.2.24"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.5.3"
         }
       ]
     },
@@ -368,16 +389,12 @@
     }
   ],
   "form_values": {
-    "extra_args": "",
-    "served_model_name": ""
+    "extra_args": ""
   },
   "defaults": {
     "model_mount": "/model",
     "master_port": 29500,
     "engine": "vllm"
-  },
-  "effective_params": {
-    "served_model_name": ""
   },
   "template_residual_args": [
     "--model",

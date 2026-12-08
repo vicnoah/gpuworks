@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/placewait"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // cardsWakeFixture is a node of two 24 GiB cards, a sharing deployment
@@ -23,7 +24,7 @@ import (
 // card 1, behind the real adapter.
 func cardsWakeFixture(t *testing.T, replicas ...string) (*automationAdapter, *store.Store, *store.Deployment, *placewait.Registry) {
 	t.Helper()
-	st, err := store.Open("file:automation_cards_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "automation_cards_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func cardsWakeFixture(t *testing.T, replicas ...string) (*automationAdapter, *st
 		t.Fatal(err)
 	}
 	mk := func(name, policy string, replicas int) *store.Deployment {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: name, ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: replicas})
+		dep, err := createDeployment(st, &store.Deployment{Name: name, ModelID: model.ID, NodeID: node.ID, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive, Replicas: replicas})
 		if err != nil {
 			t.Fatal(err)
 		}

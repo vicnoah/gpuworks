@@ -76,17 +76,21 @@ func TestSettingsRoutesHideAndProtectSchedulingFencingFacts(t *testing.T) {
 	}
 }
 
-func TestSettingsRouteStillReportsCorruptPublicJSON(t *testing.T) {
+func TestSettingsRouteMarksCorruptPublicJSONAndListsTheRest(t *testing.T) {
 	st, router, admin, _ := settingsFencingRouter(t)
 	if err := st.SetSetting("scheduling.owner.note", "not-json"); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetSetting("scheduling.owner.label", `"kept"`); err != nil {
+		t.Fatal(err)
+	}
 	rec := settingsFencingRequest(t, router, http.MethodGet, "/api/v1/settings", "", admin)
-	var body map[string]any
+	var body map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusInternalServerError || body["code"] != "SETTING_JSON_INVALID" || !reflect.DeepEqual(body["params"], map[string]any{"setting": "scheduling.owner.note"}) {
-		t.Fatalf("corrupt public setting = %d %+v, want 500 SETTING_JSON_INVALID naming it", rec.Code, body)
+	want := `{"error":{"code":"SETTING_JSON_INVALID","params":{"setting":"scheduling.owner.note"},"message":"setting \"scheduling.owner.note\" is not valid JSON"}}`
+	if rec.Code != http.StatusOK || string(body["scheduling.owner.note"]) != want || string(body["scheduling.owner.label"]) != `"kept"` {
+		t.Fatalf("corrupt public setting = %d %s, want 200 with it marked and the others listed", rec.Code, rec.Body)
 	}
 }

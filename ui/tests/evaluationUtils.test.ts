@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { benchmarkSeriesName, bestPoint, deletedTargetLabelKeys, estimateOpenLoop, estimateRequests, initialBenchmarkDataset, interactivity, metricCardState, modeFormReset, normalizeEndpointURL, parseNumbers, parseRates, pointLoadLabel, pointMeetsSLA, pointParameterLabel, pointSLAValues, pointSLAViolations, pointTimingValue, verdictPresentation } from "../src/pages/evaluations/evaluationUtils.ts";
+import { benchmarkSeriesName, bestPoint, deletedTargetLabelKeys, durationText, estimateOpenLoop, estimateRequests, initialBenchmarkDataset, interactivity, metricCardState, modeFormReset, normalizeEndpointURL, parseNumbers, parseRates, pointLoadLabel, pointMeetsSLA, pointParameterLabel, pointSLAValues, pointSLAViolations, pointTimingValue, verdictPresentation } from "../src/pages/evaluations/evaluationUtils.ts";
 import type { BenchmarkMeta, BenchmarkPoint, BenchmarkRun } from "../src/api.ts";
 
 test("parseNumbers accepts Chinese separators and rejects invalid values", () => {
@@ -79,7 +79,7 @@ test("live cards use current cumulative sample and terminal cards use verdict po
 	assert.ok(Math.abs(live.successRate - 200 / 3) < 1e-10);
 	const waiting = { ...running, progress: { ...running.progress, sample: { ...running.progress!.sample!, success: 0, errors: 0 } } } as BenchmarkRun;
 	assert.equal(metricCardState(waiting).kind, "waiting");
-	const done = { state: "done", mode: "grid", verdict: { kind: "grid_done", best_point_seq: 1 }, points: [{ seq: 1, concurrency: 2, success: 3, errors: 1, output_tput: 20, total_tput: 24, request_tput: 1, p50_ttft: 5, p50_tpot: 2 }] } as BenchmarkRun;
+	const done = { state: "done", ended: true, mode: "grid", verdict: { kind: "grid_done", best_point_seq: 1 }, points: [{ seq: 1, concurrency: 2, success: 3, errors: 1, output_tput: 20, total_tput: 24, request_tput: 1, p50_ttft: 5, p50_tpot: 2 }] } as BenchmarkRun;
 	assert.equal(metricCardState(done).kind, "formal");
 	assert.equal(metricCardState(done).values?.successRate, 75);
 	assert.equal(metricCardState(done).values?.interactivity, 500);
@@ -310,7 +310,7 @@ test("formal token rates cannot turn missing aggregate evidence into measured ze
 			long_tail: { evidence: { version: 1, all: { success: 2, ttft: metric, tpot: metric, last_output_latency: metric,
 				tokens: { input: { count: input, total: 0 }, output: { count: output, total: 0 } } } } },
 		} as unknown as BenchmarkPoint;
-		const state = metricCardState({ state: "failed", verdict: { kind: "failed", best_point_seq: 1 }, points: [point] } as BenchmarkRun);
+		const state = metricCardState({ state: "failed", ended: true, verdict: { kind: "failed", best_point_seq: 1 }, points: [point] } as BenchmarkRun);
 		assert.equal(state.values?.outputTput, expected);
 		assert.equal(state.values?.totalTput, expected);
 		assert.equal(state.values?.requestTput, 2);
@@ -320,7 +320,7 @@ test("formal token rates cannot turn missing aggregate evidence into measured ze
 test("terminal recommendations never recreate an invalid point rejected by the server", () => {
 	const base = { success: 3, concurrency: 1, request_tput: 2, output_tput: 100 };
 	const invalid = ["failed", "canceled", "running"].map((state, index) => ({ ...base, state, seq: index + 1 }));
-	const run = { state: "failed", mode: "grid", verdict: { kind: "failed" }, points: invalid } as unknown as BenchmarkRun;
+	const run = { state: "failed", ended: true, mode: "grid", verdict: { kind: "failed" }, points: invalid } as unknown as BenchmarkRun;
 	assert.equal(bestPoint(run), undefined);
 	assert.equal(metricCardState(run).values, undefined);
 	const completed = { ...base, seq: 4, state: "done", output_tput: 10 };
@@ -361,4 +361,63 @@ test("benchmark failures render from the code and fall back to the English messa
 	// An unknown code and an uncoded run keep the server's text.
 	assert.equal(benchmarkErrorText(t, "boom", { code: "SOMETHING_NEW", message: "boom" }), "boom");
 	assert.equal(benchmarkErrorText(t, "all 3 warmup requests failed"), "all 3 warmup requests failed");
+});
+
+test("a target deleted while queued is named in the reader's language", async () => {
+	const { createInstance } = await import("i18next");
+	const { benchmarkErrorText } = await import("../src/pages/evaluations/evaluationUtils.ts");
+	const zh = (await import("../src/i18n/locales/zh/evaluations.json", { with: { type: "json" } })).default;
+	const en = (await import("../src/i18n/locales/en/evaluations.json", { with: { type: "json" } })).default;
+	const i18n = createInstance();
+	await i18n.init({ lng: "zh", fallbackLng: false, defaultNS: "evaluations", interpolation: { escapeValue: false }, resources: { zh: { evaluations: zh }, en: { evaluations: en } } });
+	// The kinds the server's admission recheck names (internal/server/benchexec/admission.go).
+	const targets = { deployment: "12", instance: "inst-7f3a", node: "node-b2c4" };
+	for (const [what, id] of Object.entries(targets)) {
+		const failure = { code: "BENCHMARK_TARGET_GONE", params: { what, id }, message: `The evaluation's ${what} ${id} was deleted while the evaluation was queued.` };
+		const zhText = benchmarkErrorText(i18n.getFixedT("zh"), failure.message, failure);
+		assert.ok(zhText.includes(id), zhText);
+		assert.doesNotMatch(zhText.replace(id, ""), /[A-Za-z]/, `zh names the ${what} in English: ${zhText}`);
+		const enText = benchmarkErrorText(i18n.getFixedT("en"), failure.message, failure);
+		assert.ok(enText.includes(`(${what} ${id})`), enText);
+	}
+	// A run whose stored credential was refused while it waited says why in
+	// the reader's language, from the code and its reason; a reason this
+	// console has no sentence for falls back to the code's own.
+	const lapsed = { code: "BENCHMARK_CREDENTIAL_EXPIRED", params: { reason: "account_locked" }, message: "The account that created the evaluation was locked while it was queued. Ask an administrator to unlock it, then run it again." };
+	assert.equal(benchmarkErrorText(i18n.getFixedT("zh"), lapsed.message, lapsed), zh.benchmarkErrorReason.BENCHMARK_CREDENTIAL_EXPIRED.account_locked);
+	assert.equal(benchmarkErrorText(i18n.getFixedT("en"), lapsed.message, lapsed), en.benchmarkErrorReason.BENCHMARK_CREDENTIAL_EXPIRED.account_locked);
+	const unknown = { ...lapsed, params: { reason: "a_later_reason" } };
+	assert.equal(benchmarkErrorText(i18n.getFixedT("zh"), unknown.message, unknown), zh.benchmarkError.BENCHMARK_CREDENTIAL_EXPIRED);
+});
+
+// A wait reads in at most two units, keeps milliseconds below a second so a
+// short observed wait does not read as none, and drops an empty second unit.
+test("durationText states a wait in at most two units", () => {
+	assert.equal(durationText(undefined, 0), "0 ms");
+	assert.equal(durationText(undefined, 30), "30 ms");
+	assert.equal(durationText(undefined, 2500), "2.5 s");
+	assert.equal(durationText(undefined, 90_500), "1 min 30 s");
+	assert.equal(durationText(undefined, 3_600_000), "1 h");
+	assert.equal(durationText(undefined, 86_400_000 + 2 * 3_600_000 + 59_000), "1 d 2 h");
+	assert.equal(durationText(undefined, 7 * 86_400_000), "7 d");
+});
+
+// A queued run's title names its place when the server sent one, and no
+// placeholder when it did not.
+test("a queued run's title claims no place it was not given", () => {
+	const queued = { state: "queued", queue: { position: 2, blockers: [], expires_at: "2026-12-05T08:00:00Z" }, points: [] } as unknown as BenchmarkRun;
+	assert.equal(verdictPresentation(queued).title, "Queued · Position 2");
+	assert.equal(verdictPresentation({ ...queued, queue: undefined }).title, "Queued");
+});
+
+// Whether a run has ended is the server's ended, not a list of states kept
+// in the console: a state the console does not know still reads as final
+// when the server says the run ended, and a known final state does not
+// when it says otherwise.
+test("the metric cards follow the server's ended", () => {
+	const point = { seq: 1, concurrency: 2, success: 3, errors: 1, output_tput: 20, total_tput: 24, request_tput: 1, p50_ttft: 5, p50_tpot: 2 };
+	const unknownState = { state: "archived", ended: true, mode: "grid", verdict: { kind: "grid_done", best_point_seq: 1 }, points: [point] } as unknown as BenchmarkRun;
+	assert.equal(metricCardState(unknownState).kind, "formal");
+	const notEnded = { ...unknownState, state: "done", ended: false } as unknown as BenchmarkRun;
+	assert.notEqual(metricCardState(notEnded).kind, "formal");
 });

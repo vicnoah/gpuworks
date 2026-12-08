@@ -53,16 +53,20 @@ func RecentHostMemory(latest func(metric, nodeUUID string, sinceMS int64) (float
 // there would move into host memory exceed what the host has available less
 // its headroom (sleep.HostMemoryHeadroom). An instance whose engine already
 // holds the host buffer of an earlier L1 sleep moves nothing new and is not
-// counted. Each rank of a multi-node replica moves its own share of the
-// weights onto its own host. A node with no recent host memory observation is
-// not refused: the platform does not know, and the operator still decides.
+// counted. An instance's weights are the ones its launch was resolved with
+// (LaunchWeightBytes), the figure the memory limit check uses too; the model's
+// stand in for an instance with no record of them, and an instance whose
+// weights are unknown is not counted. Each rank of a multi-node replica moves
+// its own share of the weights onto its own host. A node with no recent host
+// memory observation is not refused: the platform does not know, and the
+// operator still decides.
 func L1HostMemoryRefusal(st *store.Store, dep *store.Deployment, named []store.Instance, host HostMemory) *SleepRefusal {
 	if host == nil || len(named) == 0 {
 		return nil
 	}
-	model, err := st.GetModel(dep.ModelID)
-	if err != nil || model.WeightBytes <= 0 {
-		return nil
+	var modelWeightBytes int64
+	if model, err := st.GetModel(dep.ModelID); err == nil {
+		modelWeightBytes = model.WeightBytes
 	}
 	need := map[uint]int64{}
 	var order []uint
@@ -75,7 +79,10 @@ func L1HostMemoryRefusal(st *store.Store, dep *store.Deployment, named []store.I
 		if in.SleepLevel > 0 || !proto.InstanceFillsReplica(in.State) || in.L1HostBufferHeld {
 			continue
 		}
-		share := model.WeightBytes / int64(max(in.NNodes, 1))
+		share := LaunchWeightBytes(in, modelWeightBytes) / int64(max(in.NNodes, 1))
+		if share <= 0 {
+			continue
+		}
 		if _, seen := need[in.NodeID]; !seen {
 			order = append(order, in.NodeID)
 		}

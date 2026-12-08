@@ -44,7 +44,7 @@ func (s *Store) DeploymentsForObservation(templateIDs []uint) ([]ObservedDeploym
 	if templateIDs != nil && len(templateIDs) == 0 {
 		return nil, nil
 	}
-	query := s.db.Model(&Deployment{}).Where("desired_state <> ?", DeployDeleting)
+	query := acrossTenants(s.db).db.Model(&Deployment{}).Where("desired_state <> ?", DeployDeleting)
 	if templateIDs != nil {
 		query = query.Where("template_id IN ?", templateIDs)
 	}
@@ -62,7 +62,7 @@ func (s *Store) DeploymentsForObservation(templateIDs []uint) ([]ObservedDeploym
 		byID[deployment.ID] = index
 	}
 	var instances []Instance
-	if err := s.db.Where("deployment_id IN ?", ids).Find(&instances).Error; err != nil {
+	if err := acrossTenants(s.db).db.Where("deployment_id IN ?", ids).Find(&instances).Error; err != nil {
 		return nil, err
 	}
 	grouped := make([][]Instance, len(deployments))

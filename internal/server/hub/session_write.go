@@ -33,9 +33,9 @@ func (s *Session) writeCtrl(line []byte) error {
 	}
 	s.writeMu.Unlock()
 	if err != nil {
-		// Partial JSON lines cannot be resumed. Close this captured session,
+		// Partial JSON lines cannot be resumed. End this captured session,
 		// never a replacement connection with the same node UUID.
-		s.Close()
+		s.End(ctrlWriteEnd(err))
 	}
 	return err
 }

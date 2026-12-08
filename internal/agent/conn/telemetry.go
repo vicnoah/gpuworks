@@ -72,6 +72,10 @@ type telemetryStream struct {
 	mu     sync.Mutex
 	sess   *yamux.Session
 	stream *yamux.Stream
+	// live is stream, readable without mu: a lane retiring closes the
+	// stream on it while a write blocked on that lane holds mu
+	// (closeTelemetryOn).
+	live atomic.Pointer[yamux.Stream]
 }
 
 // begin starts routing for a connection that has completed its handshake.
@@ -185,6 +189,7 @@ func (c *Conn) sendTelemetry(ctx context.Context, t string, d any) error {
 			return err
 		}
 		ts.sess, ts.stream = data, stream
+		ts.live.Store(stream)
 	}
 	timeout := c.tel.writeTimeout
 	if timeout <= 0 {
@@ -227,6 +232,7 @@ func (ts *telemetryStream) closeLocked() {
 		_ = ts.stream.Close()
 	}
 	ts.sess, ts.stream = nil, nil
+	ts.live.Store(nil)
 }
 
 // closeTelemetry ends the telemetry streams with the connection.

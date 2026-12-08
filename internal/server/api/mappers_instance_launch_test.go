@@ -6,13 +6,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An instance's launch fields come from its desired state alone: the image
 // catalog carries no launch configuration to compare against (ADR 0031), so the
 // wire object has no image-defaults snapshot, current value, diff or staleness.
 func TestInstanceDTOReportsTheLaunchFromItsDesiredState(t *testing.T) {
-	st, err := store.Open("file:api_mapper_instance_launch?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_mapper_instance_launch"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +26,7 @@ func TestInstanceDTOReportsTheLaunchFromItsDesiredState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "mapper-launch", NodeID: node.ID, Image: image.ImageRef, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "mapper-launch", NodeID: node.ID, Image: image.ImageRef, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}

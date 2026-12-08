@@ -40,7 +40,7 @@ func TestNativeCatalogPackageGCCommitsTheBarrier(t *testing.T) {
 			t.Fatalf("barrier sequence = %d, want %d", got, want)
 		}
 	}
-	if err := st.DB().WithContext(ctx).Exec(`INSERT INTO instances (uuid, spec) VALUES ('broken', '{invalid')`).Error; err != nil {
+	if err := st.DB().WithContext(ctx).Exec(`INSERT INTO instances (tenant_id, uuid, spec) VALUES (1, 'broken', '{invalid')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if references, err := st.CatalogPackageReferencesForGC(ctx); err == nil || references != nil {

@@ -32,8 +32,9 @@ func (f *fakeMonitorService) Latency(context.Context, uint, time.Duration) (dto.
 
 // Health is the monitor's answer for a deployment with the check on
 // (pending until one is set); off reads off, as monitorapi.Service.Health
-// does.
-func (f *fakeMonitorService) Health(_ uint, enabled bool, thresholdSec int) dto.DeploymentHealth {
+// does. It answers the set health whatever the readiness: tests of the
+// readiness rule use checkerMonitor, which runs monitorapi's own.
+func (f *fakeMonitorService) Health(_ uint, enabled bool, thresholdSec int, _ *int) dto.DeploymentHealth {
 	if !enabled {
 		return dto.DeploymentHealth{Status: "off", ThresholdSec: thresholdSec, Recent: []dto.HealthProbe{}}
 	}

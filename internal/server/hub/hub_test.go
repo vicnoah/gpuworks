@@ -18,10 +18,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestAuthNodeTokenUsesPendingNodeIdentity(t *testing.T) {
-	st, err := store.Open("file:hub_node_token_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_node_token_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestAuthNodeTokenUsesPendingNodeIdentity(t *testing.T) {
 }
 
 func TestPushAndPullImageRejectDisconnectedNodeWithStableError(t *testing.T) {
-	st, err := store.Open("file:hub_push_disconnected_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_push_disconnected_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +51,11 @@ func TestPushAndPullImageRejectDisconnectedNodeWithStableError(t *testing.T) {
 	}
 	image, err := st.UpsertImage(&store.Image{ImageRef: "example/disconnected:1", Engine: "vllm", Enabled: true})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Gone for a minute, not reconnecting: PullImage answers at once instead
+	// of waiting for the agent's next session.
+	if err := st.TouchNodesAt(map[string]time.Time{node.UUID: time.Now().Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	h := New(st, slog.Default())
@@ -129,7 +135,7 @@ func TestSessionRejectsMissingOrDamagedRuntimeAssetReference(t *testing.T) {
 }
 
 func TestWatchImagePullCandidatesAdvancesAndAuditsFailures(t *testing.T) {
-	st, err := store.Open("file:hub_image_pull_watch_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_image_pull_watch_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +241,7 @@ func TestWatchImagePullCandidatesAdvancesAndAuditsFailures(t *testing.T) {
 }
 
 func TestDialAgentRegistersRawServerDial(t *testing.T) {
-	st, err := store.Open("file:hub_server_dial_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_server_dial_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +308,7 @@ func TestDialAgentRegistersRawServerDial(t *testing.T) {
 }
 
 func TestRunServerDialReconnectUsesRegisteredNodeSecret(t *testing.T) {
-	st, err := store.Open("file:hub_server_dial_reconnect_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_server_dial_reconnect_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,8 +363,32 @@ func TestRunServerDialReconnectUsesRegisteredNodeSecret(t *testing.T) {
 	}
 }
 
+// A leadership term's redial starts with no backoff: what this member built
+// up while another led, or in an earlier term, does not hold back the new
+// leader's first dial. The context is already done, so the term's first pass
+// returns at once after the reset.
+func TestEachServerDialRedialTermStartsWithoutBackoff(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "hub_server_dial_term_reset"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(st, slog.Default())
+	h.reconnectMu.Lock()
+	h.reconnect = map[string]reconnectState{"node-a": {failures: 4, next: time.Now().Add(5 * time.Minute)}}
+	h.reconnectMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.RunServerDialReconnect(ctx, time.Hour)
+	h.reconnectMu.Lock()
+	left := len(h.reconnect)
+	h.reconnectMu.Unlock()
+	if left != 0 {
+		t.Fatalf("the new term kept %d backed-off nodes", left)
+	}
+}
+
 func TestServerDialReconnectRetriesPendingNodeAfterInitialFailure(t *testing.T) {
-	st, err := store.Open("file:hub_server_dial_pending_retry_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "hub_server_dial_pending_retry_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

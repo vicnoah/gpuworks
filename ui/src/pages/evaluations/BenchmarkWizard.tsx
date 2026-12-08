@@ -4,7 +4,7 @@ import { Alert, Button, Card, Checkbox, Col, Collapse, Drawer, Form, Input, Inpu
 import type { BenchmarkMeta, BenchmarkRun, Deployment, DeploymentListItem, Node } from "../../api";
 import { api } from "../../api";
 import { APIError } from "../../apiError";
-import { estimateOpenLoop, estimateRequests, initialBenchmarkDataset, modeFormReset, normalizeEndpointURL, parseNumbers, parseRates } from "./evaluationUtils";
+import { durationText, estimateOpenLoop, estimateRequests, initialBenchmarkDataset, modeFormReset, normalizeEndpointURL, parseNumbers, parseRates } from "./evaluationUtils";
 import { formatTime } from "../../i18n/datetime";
 import { localizedText } from "../../i18n/localizedText";
 import { useTranslation } from "react-i18next";
@@ -68,6 +68,8 @@ export type WizardPreset = { mode?: BenchmarkRun["mode"]; deploymentID?: number;
 // Admission refusals the user may override. They are matched by code and never
 // by message text, so reworded copy cannot silently disable the dialog.
 const CONFLICT_CODES = new Set(["BENCHMARK_RUN_CONFLICT", "BENCHMARK_SERVER_ACTIVE"]);
+// What a create asks for when it conflicts with a run not yet finished.
+type ConflictPolicy = "queue" | "start";
 
 // Per-user limits of earlier runs divided throughput by concurrency; they are
 // no longer offered, so a rerun leaves them out and says so.
@@ -352,33 +354,43 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 	};
 
 	// A conflicting create is a decision to put to the user rather than an error
-	// to report: the dialog names what the new run would contend with, and the
-	// same create is retried with the override once they accept.
-	const confirmConflict = (error: APIError, retry: () => void) => {
+	// to report: the dialog names what the new run would contend with and offers
+	// to queue it behind the runs holding it back (the default, ADR 0124), to
+	// start it now anyway, or to go back to the form. The place it would take
+	// comes from the server's refusal.
+	const confirmConflict = (error: APIError, resend: (policy: ConflictPolicy) => void) => {
 		const params = error.params || {};
 		const kind = String(params.kind || "server_active");
 		const originLabel = originOptions.find((item) => item.value === form.getFieldValue("load_origin"))?.label;
 		const targetNode = targetNodeUUID ? knownNodes.get(targetNodeUUID) : undefined;
-		Modal.confirm({
+		const position = Number(params.queue_position) || 1;
+		const dialog = Modal.confirm({
 			title: t("wizard.conflictTitle"),
-			content: <Space direction="vertical" size={4}>
-				<Typography.Text>
+			content: <div className="flex flex-col gap-1">
+				<div>
 					{t(`wizard.conflictKind.${kind}`, {
 						origin: originLabel || form.getFieldValue("load_origin"),
 						deployment: selectedDeployment?.name || `#${form.getFieldValue("deployment_id")}`,
 						node: targetNode?.name || targetNode?.hostname || targetNodeUUID || "",
 					})}
-				</Typography.Text>
-				<Typography.Text type="secondary">{t("wizard.conflictRun", { id: params.run_id, name: String(params.run_name || "").trim() || t("wizard.unnamedRun") })}</Typography.Text>
-				{Number(params.count || 1) > 1 && <Typography.Text type="secondary">{t("wizard.conflictMore", { count: params.count })}</Typography.Text>}
-			</Space>,
-			okText: t("wizard.conflictContinue"),
+				</div>
+				<div className="text-fg-muted">{t(Number(params.count || 1) > 1 ? "wizard.conflictRuns" : "wizard.conflictRun", { id: params.run_id, name: String(params.run_name || "").trim() || t("wizard.unnamedRun"), count: params.count })}</div>
+			</div>,
+			okText: t("wizard.conflictQueue", { position, wait: durationText(t, meta.queue_max_wait_s * 1000) }),
 			cancelText: t("wizard.conflictCancel"),
-			onOk: retry,
+			onOk: () => resend("queue"),
+			// Starting anyway sits between the two: it is today's override, and
+			// the run carries the distortion warning. The queue button says how
+			// long a queued run may wait.
+			footer: (_, { OkBtn, CancelBtn }) => <>
+				<CancelBtn />
+				<Button onClick={() => { dialog.destroy(); resend("start"); }}>{t("wizard.conflictStart")}</Button>
+				<OkBtn />
+			</>,
 		});
 	};
 
-	const submit = async (allowConflict = false) => {
+	const submit = async (conflictPolicy?: ConflictPolicy) => {
 		setSubmitting(true);
 		try {
 			const values = await form.validateFields();
@@ -412,11 +424,12 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 				tokenizer_source: values.tokenizer_source,
 				tokenizer_ref: tokenizerReference(values.tokenizer_source, values.tokenizer_repo, values.tokenizer_ref, meta.tokenizer_schemes),
 				// Sent only after the user has seen the conflict this create
-				// would introduce.
-				allow_conflict: allowConflict || undefined,
+				// would introduce and chosen what to do about it; without it a
+				// conflict is refused and put to the user.
+				conflict_policy: conflictPolicy,
 			});
 			onCreated(created);
-			message.success(t("wizard.created"));
+			message.success(created.queue ? t("wizard.queued", { position: created.queue.position }) : t("wizard.created"));
 			if (values.tokenizer_source === "auto" && created.tokenizer_ref) {
 				const fallback = created.tokenizer_ref.startsWith(ENGINE_REF) ? created.tokenizer_ref.slice(ENGINE_REF.length) : created.tokenizer_ref;
 				const notice = t(automaticTokenizerNoticeKey(created), { ref: fallback, path: fallback });
@@ -424,9 +437,9 @@ export default function BenchmarkWizard({ open, meta, deployments, nodes, onSear
 			}
 		} catch (error) {
 			// Admission conflicts are a decision to put to the user, not an
-			// error to report: the same create is retried with the override.
+			// error to report: the same create is resent with their choice.
 			if (error instanceof APIError && CONFLICT_CODES.has(error.code)) {
-				confirmConflict(error, () => { void submit(true); });
+				confirmConflict(error, (policy) => { void submit(policy); });
 				return;
 			}
 			message.error((error as Error).message);

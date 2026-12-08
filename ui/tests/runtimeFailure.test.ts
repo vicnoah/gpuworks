@@ -34,11 +34,15 @@ const instanceFailureCodes = [
   "SLEEP_STATE_UNCERTAIN", "SERVING_PATH_UNAVAILABLE", "UNIT_RANK_GONE", "UNIT_RANK_NODE_OFFLINE", "UNIT_RANK_FAILED",
 ];
 
-async function translator(language: string) {
+async function translations(language: string) {
   const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${language}/${ns}.json`, import.meta.url), "utf8"));
   const i18n = createInstance();
-  await i18n.init({ lng: language, resources: { [language]: { common: read("common"), ai: read("ai") } }, defaultNS: "common", interpolation: { escapeValue: false } });
-  return i18n.getFixedT(language, "common");
+  await i18n.init({ lng: language, resources: { [language]: { common: read("common"), ai: read("ai"), deployments: read("deployments"), acceleratorFeature: read("acceleratorFeature") } }, defaultNS: "common", interpolation: { escapeValue: false } });
+  return i18n;
+}
+
+async function translator(language: string) {
+  return (await translations(language)).getFixedT(language, "common");
 }
 
 // The params the server sends with every instance failure (the typed fields
@@ -58,6 +62,43 @@ for (const language of ["en", "zh"]) {
       assert.notEqual(text, "old English diagnostic", code);
       assert.doesNotMatch(text, /\{\{|[A-Z]{3,}_[A-Z_]+/, `${code}: ${text}`);
     }
+  });
+
+  // A kill for memory under a limit names the limit the server read from the
+  // launch snapshot and the setting to raise; without one it reads as before.
+  test(`a kill for memory names its memory limit in ${language}`, async () => {
+    const t = await translator(language);
+    const killed = { code: "CONTAINER_OOM_KILLED", params: { exit_code: 137, oom_killed: true, memory_limit_bytes: 512 * 1024 * 1024 }, message: "The container was killed for memory." };
+    const atLimit = runtimeFailureText(t, killed);
+    assert.match(atLimit, /512 MiB/, atLimit);
+    assert.match(atLimit, /137/, atLimit);
+    assert.doesNotMatch(atLimit, /\{\{/, atLimit);
+    const { memory_limit_bytes: _, ...unlimited } = killed.params;
+    const plain = runtimeFailureText(t, { ...killed, params: unlimited });
+    assert.doesNotMatch(plain, /512 MiB/, plain);
+    assert.equal(plain, productMessageText(t, { ...killed, params: unlimited }));
+  });
+
+  test(`a sleep prewarm shows the requested pinned memory and native code in ${language}`, async () => {
+    const i18n = await translations(language);
+    const t = i18n.getFixedT(language, "common");
+    const failure = {
+      code: "SLEEP_PREWARM_FAILED",
+      params: { detail: "/sleep?level=1: http 500", causes: [{
+        code: "PINNED_HOST_ALLOCATION_FAILED", params: { needed_bytes: 64 << 20, native_code: "EL0018" }, message: "legacy cause",
+      }] },
+      message: "legacy prewarm failure",
+    };
+    const text = runtimeFailureText(t, failure);
+    const exhausted = instanceEventText(i18n.getFixedT(language, "deployments"), t, {
+      id: 1, kind: "schedule", code: "UNIT_RETRY_EXHAUSTED", created_at: "2026-12-01T00:00:00Z",
+      params: { attempts: 3, reason: "legacy prewarm failure", failure },
+    });
+    assert.ok(exhausted.includes(text), exhausted);
+    assert.match(exhausted, language === "en" ? /Gave up after 3 failed attempts/ : /连续失败 3 次/);
+    assert.match(text, language === "en" ? /Failed to allocate 64 MiB of pinned host memory \(EL0018\)/ : /申请 64 MiB 锁页主机内存失败（EL0018）/);
+    assert.match(text, /http 500/);
+    assert.doesNotMatch(text, /legacy|\{\{/);
   });
 
   test(`an exit renders its code, root-cause line and output causes in ${language}`, async () => {
@@ -117,6 +158,29 @@ for (const language of ["en", "zh"]) {
     // A UNIT_RANK_ code names the rank itself; it is not wrapped twice.
     const gone = runtimeFailureText(t, { code: "UNIT_RANK_GONE", params: { rank: 1, node: "gpu-b" }, message: "x" });
     assert.equal(gone.split("gpu-b").length, 2, gone);
+  });
+}
+
+for (const language of ["en", "zh"]) {
+  // ADR 0057, 2026-12-02 revision: a multi-node generation that failed while
+  // starting carries the other ranks' last lines; the newest of each is shown
+  // after the failing rank's own text, named by its rank and node.
+  test(`a multi-node failure shows the other ranks' last output in ${language}`, async () => {
+    const read = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${language}/${ns}.json`, import.meta.url), "utf8"));
+    const i18n = createInstance();
+    await i18n.init({ lng: language, resources: { [language]: { common: read("common"), ai: read("ai"), deployments: read("deployments"), acceleratorFeature: read("acceleratorFeature") } }, defaultNS: "common", interpolation: { escapeValue: false } });
+    const t = i18n.getFixedT(language, "common");
+    const params = { ...wireParams, rank: undefined, evidence: ["vLLM is using nccl==2.31.2"],
+      peers: [{ rank: 1, node: "gpu-b", evidence: ["world_size=2 rank=1", "SymmMemCommunicator: Device capability 8.6 not supported"] }] };
+    const text = runtimeFailureText(t, { code: "ENGINE_HEALTH_TIMEOUT", params, message: "x" });
+    assert.match(text, /vLLM is using nccl==2\.31\.2/, text);
+    assert.match(text, /gpu-b/, text);
+    // Every line the server kept shows, the root cause among them.
+    assert.match(text, /world_size=2 rank=1 · SymmMemCommunicator: Device capability 8\.6 not supported$/, text);
+    assert.doesNotMatch(text, /\{\{|runtimeFailure\./, text);
+    // A peer without lines adds nothing, and neither does a failure without peers.
+    const silent = runtimeFailureText(t, { code: "ENGINE_HEALTH_TIMEOUT", params: { ...params, peers: [{ rank: 1, node: "gpu-b" }] }, message: "x" });
+    assert.doesNotMatch(silent, /gpu-b/, silent);
   });
 }
 

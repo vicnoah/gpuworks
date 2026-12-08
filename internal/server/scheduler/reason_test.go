@@ -128,6 +128,26 @@ func TestBlockingReasonWithoutRejectionsKeepsTheCode(t *testing.T) {
 	}
 }
 
+// A recipe for exactly eight cards refuses two and four on an eight-card node;
+// those are shapes it never runs, so the eight-card set it accepted and that
+// failed for memory is the reason, not the smallest refused shape.
+func TestBlockingReasonPrefersOptionsTheResolverAccepted(t *testing.T) {
+	refused := Reason{Code: ReasonPlacementRejected, Params: map[string]any{"detail": "this recipe runs on exactly 8 GPUs"}}
+	noFit := Reason{Code: ReasonNoFit, Params: map[string]any{"gpus": 8}}
+	if got := blockingReason([]Rejected{{TP: 2, Reason: refused}, {TP: 4, Reason: refused}, {TP: 8, Reason: noFit}}); got.Code != ReasonNoFit {
+		t.Fatalf("reason = %+v, want the accepted eight-card option's no_fit", got)
+	}
+	// With every option refused by the resolver, its smallest refusal stays.
+	if got := blockingReason([]Rejected{{TP: 4, Reason: refused}, {TP: 2, Reason: Reason{Code: ReasonPlacementRejected, Params: map[string]any{"detail": "two"}}}}); got.Params["detail"] != "two" {
+		t.Fatalf("reason = %+v, want the TP2 refusal", got)
+	}
+	// Without resolver refusals the least demanding option still binds.
+	small := Reason{Code: ReasonNoFit, Params: map[string]any{"gpus": 2}}
+	if got := blockingReason([]Rejected{{TP: 4, Reason: noFit}, {TP: 2, Reason: small}}); got.Params["gpus"] != 2 {
+		t.Fatalf("reason = %+v, want the TP2 option", got)
+	}
+}
+
 // On a GPU shared by memory a vLLM at 0.8 is refused for its share, not its
 // startup need; the message names the share, or it would read "needs 10 GiB,
 // 48 GiB available".

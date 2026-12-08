@@ -73,16 +73,16 @@ func TestKubeNodeAsksOnlyTheCardsThePlatformHolds(t *testing.T) {
 	if !ok {
 		t.Fatal("a Kubernetes node has no runtime check")
 	}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 
 	if len(asked) != 1 || asked[0] != "1" || heldWhileAsking[0] != 1 || driver.holds() != 0 {
 		t.Fatalf("cards asked = %v (holds open while asking %v, after %d); want only die 1, held while asked and released after", asked, heldWhileAsking, driver.holds())
 	}
-	skips, outcomes := n.cardSmoke.Skips(), n.cardSmoke.Outcomes()
+	skips, outcomes := n.cardSmoke.Load().runner.Skips(), n.cardSmoke.Load().runner.Outcomes()
 	for _, ident := range []string{"pci:0000:95:00.0", "pci:0000:97:00.0"} {
 		if skips[ident].Reason != cardsmoke.SkipNotHeld {
 			t.Fatalf("skip of %s = %+v", ident, skips[ident])
@@ -99,7 +99,7 @@ func TestKubeNodeAsksOnlyTheCardsThePlatformHolds(t *testing.T) {
 	}
 
 	// A recheck of a card Kubernetes owns says so too, and still asks nobody.
-	if _, reason := n.cardSmoke.CheckCard(context.Background(), "pci:0000:97:00.0"); reason != cardsmoke.SkipNotHeld || len(asked) != 1 {
+	if _, reason := n.cardSmoke.Load().runner.CheckCard(context.Background(), "pci:0000:97:00.0"); reason != cardsmoke.SkipNotHeld || len(asked) != 1 {
 		t.Fatalf("recheck of a card that is not held: reason %q, asked %v", reason, asked)
 	}
 }

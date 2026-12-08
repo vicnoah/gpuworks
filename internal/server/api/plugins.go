@@ -71,20 +71,22 @@ type PluginAdmin interface {
 }
 
 // pluginRoutes mounts /api/v1/plugins: administrators read the list by
-// session or token; every change needs an administrator's login session.
+// session or token (plugins.read); every change needs an administrator's
+// login session (plugins.manage). r binds each route to its action's check
+// right before the handler, so a compressed route compresses inside it.
 func (a *apiHandlers) pluginRoutes(r chi.Router) {
-	r.With(a.managementAuth, readTokensRead, a.managementAdmin, compressJSON).Get("/plugins", a.listPlugins)
-	r.With(a.managementAuth, readTokensRead, a.managementAdmin).Get("/metrics/plugins", a.pluginMetrics)
+	r.With(a.managementAuth, readTokensRead).Get("/plugins", compressed(a.listPlugins))
+	r.With(a.managementAuth, readTokensRead).Get("/metrics/plugins", a.pluginMetrics)
 	r.Group(func(r chi.Router) {
-		r.Use(a.managementAuth, readTokensRead, a.managementAdmin)
+		r.Use(a.managementAuth, readTokensRead)
 		// The catalog is registered before the {id} routes, so no package
 		// id can shadow it.
-		r.With(compressJSON).Get("/plugins/catalog", a.pluginCatalog)
+		r.Get("/plugins/catalog", compressed(a.pluginCatalog))
 		r.Get("/plugins/{id}/state", a.pluginState)
 		r.Get("/plugins/{id}/impact", a.pluginImpact)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(a.managementAuth, sessionOnly, a.managementAdmin)
+		r.Use(a.managementAuth, sessionOnly)
 		r.Post("/plugins/install", a.installPlugin)
 		r.Post("/plugins/{id}/enable", a.enablePlugin)
 		r.Post("/plugins/{id}/disable", a.disablePlugin)

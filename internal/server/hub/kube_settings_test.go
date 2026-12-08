@@ -75,7 +75,7 @@ func (k *kubeSessions) connect(t *testing.T, h *Hub, uuid string, initialDone bo
 	h.mu.Lock()
 	h.sessions[uuid] = s
 	h.mu.Unlock()
-	t.Cleanup(s.markClosed)
+	t.Cleanup(func() { s.End(retireSessionClosed) })
 	return s
 }
 

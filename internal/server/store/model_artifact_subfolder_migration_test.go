@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelArtifactSubfolderMigrationAddsIdentityAndIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model_artifact_subfolder_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model_artifact_subfolder_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,7 @@ func TestModelArtifactSubfolderMigrationAddsIdentityAndIsIdempotent(t *testing.T
 }
 
 func TestModelArtifactSubfolderMigrationRollsBackSchemaAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:model_artifact_subfolder_rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "model_artifact_subfolder_rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

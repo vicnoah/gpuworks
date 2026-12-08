@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // routeFleet is a cluster where every deployment is settled except the ones
@@ -27,7 +28,7 @@ type routeFleet struct {
 
 func newRouteFleet(t *testing.T, name string, nodes, deps int) *routeFleet {
 	t.Helper()
-	st, err := store.Open("file:controller_routes_"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_routes_"+name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func newRouteFleet(t *testing.T, name string, nodes, deps int) *routeFleet {
 	}
 	rows := make([]store.Deployment, deps)
 	for i := range rows {
-		rows[i] = store.Deployment{Name: fmt.Sprintf("%s-%d", name, i), ModelID: uint(i + 1), NodeID: f.nodes[i%nodes].ID, State: store.DeployActive, Replicas: 1}
+		rows[i] = store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: fmt.Sprintf("%s-%d", name, i), ModelID: uint(i + 1), NodeID: f.nodes[i%nodes].ID, State: store.DeployActive, Replicas: 1}
 	}
 	if err := st.DB().CreateInBatches(&rows, 500).Error; err != nil {
 		t.Fatal(err)
@@ -51,7 +52,7 @@ func newRouteFleet(t *testing.T, name string, nodes, deps int) *routeFleet {
 	insts := make([]store.Instance, len(rows))
 	for i, d := range rows {
 		f.deps = append(f.deps, d.ID)
-		insts[i] = store.Instance{UUID: fmt.Sprintf("%s-inst-%d", name, i), DeploymentID: d.ID, NodeID: d.NodeID, State: proto.InstRunning}
+		insts[i] = store.Instance{TenantID: store.DefaultTenantID, UUID: fmt.Sprintf("%s-inst-%d", name, i), DeploymentID: d.ID, NodeID: d.NodeID, State: proto.InstRunning}
 	}
 	if err := st.DB().CreateInBatches(&insts, 500).Error; err != nil {
 		t.Fatal(err)
@@ -319,7 +320,7 @@ func TestModelFileRoutingSeesDeploymentsCreatedSince(t *testing.T) {
 	f.c.onEvent(bus.Event{Topic: "modelfile", Key: store.ModelFileKey(mf.ID), Reason: proto.MFPresent})
 	f.c.flushEventRoutes() // builds the index without model 77's user
 	drainQueue(f.c)
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "model_fresh-late", ModelID: 77, NodeID: f.nodes[0].ID, State: store.DeployActive, Replicas: 1})
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "model_fresh-late", ModelID: 77, NodeID: f.nodes[0].ID, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

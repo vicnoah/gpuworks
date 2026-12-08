@@ -1,15 +1,15 @@
 package store
 
 import (
-	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageSyncRetryClearsPreviousProgress(t *testing.T) {
-	st, err := Open("file:store_image_sync_retry?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_sync_retry"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestImageSyncRetryClearsPreviousProgress(t *testing.T) {
 }
 
 func TestImagePresenceDoesNotEraseActiveSync(t *testing.T) {
-	st, err := Open("file:store_image_presence_sync?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_presence_sync"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestImagePresenceDoesNotEraseActiveSync(t *testing.T) {
 }
 
 func TestImagePresenceDoesNotEraseFailedSync(t *testing.T) {
-	st, err := Open("file:store_image_presence_failed?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_presence_failed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestImagePresenceDoesNotEraseFailedSync(t *testing.T) {
 }
 
 func TestFailImageSyncIfActiveIgnoresStaleTransfer(t *testing.T) {
-	st, err := Open("file:store_image_sync_stale?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_sync_stale"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestFailImageSyncIfActiveIgnoresStaleTransfer(t *testing.T) {
 }
 
 func TestImageSyncProgressCannotOverwriteTerminalOrNewerTransfer(t *testing.T) {
-	st, err := Open("file:store_image_sync_progress_cas?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_sync_progress_cas"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestImageSyncProgressCannotOverwriteTerminalOrNewerTransfer(t *testing.T) {
 // the terminal state. That frame still names the finished transfer and must not
 // reopen the row, while a later terminal report is still accepted.
 func TestApplyImageNodeStatusIgnoresLateProgressForFinishedTransfer(t *testing.T) {
-	st, err := Open("file:store_image_late_status?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_late_status"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestRecordImageTransferBytesFinishesAPeerSyncWithTheSendersCount(t *testing
 		{"archive size unknown", 0, false, archive},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			st, err := Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -254,7 +254,7 @@ func TestRecordImageTransferBytesFinishesAPeerSyncWithTheSendersCount(t *testing
 // The count belongs to one transfer: it is not written on a row another
 // transfer owns or finished, nor on a failed one.
 func TestRecordImageTransferBytesLeavesOtherTransfersAlone(t *testing.T) {
-	st, err := Open("file:store_image_count_other?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_count_other"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestApplyImageNodeStatusShowsAFallingCountOutsideAPeerCopy(t *testing.T) {
 		{"archive download restarted from zero", ImageStateSyncing, "url", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			st, err := Open("file:"+strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())+"?mode=memory&cache=shared", bus.New())
+			st, err := Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +327,7 @@ func TestApplyImageNodeStatusShowsAFallingCountOutsideAPeerCopy(t *testing.T) {
 // applies the expression the writer uses to a row read before the count
 // landed.
 func TestImageStatusCountComparesAgainstTheRowAsItIsAtTheUpdate(t *testing.T) {
-	st, err := Open("file:store_image_count_at_update?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_image_count_at_update"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

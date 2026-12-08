@@ -64,6 +64,9 @@ type Config struct {
 	FleetTopic string
 	// Packages are the installed packages at boot.
 	Packages []Package
+	// Modules are the compiled modules that push tables in process; they
+	// stay beside every set of installed packages (SetPackages).
+	Modules []Module
 	// MaxDownGrace is the site's ceiling on any owner's down grace; zero
 	// leaves the owners' own (ADR 0071 decision 9: a site may only lower
 	// it).
@@ -133,9 +136,15 @@ type State struct {
 	// boot extension. It is not persisted, so a restarted server computes
 	// the extension again from the persisted down start.
 	ready map[string]uint64
-	// holdsDirty marks the explicit holds for recombination: a commit, an
-	// installed package set or a load changed what they are built from.
-	holdsDirty bool
+	// routeActions are the actions the compiled extensions' routes take,
+	// by extension (SetExtensionActions): what an action restriction of a
+	// compiled extension's namespace may name.
+	routeActions map[string]map[string]bool
+	// partsDirty marks the parts for recombination: a commit, an installed
+	// package set or a load changed them or who owns them, so a kind whose
+	// combination does not follow the clock (the explicit holds) combines
+	// them again rather than reuse its last combination.
+	partsDirty bool
 
 	// The capacity selection's own state, touched only by its pass.
 	fleet      []fleetcap.Node
@@ -158,8 +167,8 @@ type clockCorrection struct {
 // refuses to start rather than drop or rewrite what a newer core wrote.
 func Markers() map[string]int {
 	out := map[string]int{}
-	for _, k := range extapi.TableKinds() {
-		out["pstate."+k] = 1
+	for _, k := range kindList {
+		out["pstate."+k.name] = 1
 	}
 	return out
 }
@@ -178,7 +187,7 @@ func New(cfg Config) *State {
 	}
 	s := &State{
 		cfg: cfg, log: cfg.Log, wake: make(chan struct{}, 1),
-		reg: newRegistry(cfg.Packages), parts: map[ownerKind]*part{}, pending: map[ownerKind]*pendingPush{}, inflight: map[ownerKind]uint64{},
+		reg: newRegistry(modulesByName(cfg.Modules), cfg.Packages), parts: map[ownerKind]*part{}, pending: map[ownerKind]*pendingPush{}, inflight: map[ownerKind]uint64{},
 		spawn: map[string]uint64{}, ready: map[string]uint64{}, down: map[string]int64{}, downDirty: map[string]bool{},
 		overrides: map[int64]*Override{}, superseded: map[int64]supersededOverride{}, heldByCap: map[uint]bool{},
 	}
@@ -231,9 +240,16 @@ func (s *State) Load(ctx context.Context) error {
 	s.hwmSaved = hwm
 	for _, o := range snap.Owners {
 		k := ownerKind{o.Owner, o.Kind}
+		if s.reg.foreign(o.Owner, o.Kind) {
+			// Not the module's: left out, and kept stored, so a build
+			// without the module enforces it again; uninstalling the
+			// package the id was taken from deletes it.
+			s.log.Warn("pushed state under a compiled module's name, of a kind it does not declare, is left out", "owner", o.Owner, "kind", o.Kind)
+			continue
+		}
 		t := tables[k]
 		if err := t.Validate(); err != nil {
-			if extapi.ClassOf(o.Kind) == extapi.Restrict {
+			if restricts(o.Kind) {
 				return fmt.Errorf("%w: %s of %s: %w", ErrCorruptRestriction, o.Kind, o.Owner, err)
 			}
 			s.log.Warn("stored pushed state does not decode; it is left out", "owner", o.Owner, "kind", o.Kind, "err", err)
@@ -246,11 +262,14 @@ func (s *State) Load(ctx context.Context) error {
 			s.log.Warn("pushed state of a package that is not installed is left out", "owner", o.Owner, "kind", o.Kind)
 		}
 	}
+	// A compiled module runs in the server's process: it is never down.
 	for _, d := range snap.Down {
-		s.down[d.Owner] = d.SinceMS
+		if !s.reg.module(d.Owner) {
+			s.down[d.Owner] = d.SinceMS
+		}
 	}
 	for k := range s.parts {
-		if _, ok := s.down[k.owner]; !ok {
+		if _, ok := s.down[k.owner]; !ok && !s.reg.module(k.owner) {
 			s.down[k.owner] = now
 			s.downDirty[k.owner] = true
 		}
@@ -271,7 +290,7 @@ func (s *State) Load(ctx context.Context) error {
 	if err := s.flushBootLocked(ctx); err != nil {
 		return err
 	}
-	s.holdsDirty = true
+	s.partsDirty = true
 	s.recombineLocked()
 	if s.cur.Load().caps.Limited() && s.cfg.Fleet != nil {
 		fleet, err := s.cfg.Fleet(ctx)
@@ -305,9 +324,39 @@ func (s *State) flushBootLocked(ctx context.Context) error {
 // longer listed stay stored but are left out until Uninstall removes them.
 func (s *State) SetPackages(pkgs []Package) {
 	s.mu.Lock()
-	s.reg = newRegistry(pkgs)
-	s.holdsDirty = true
+	s.reg = newRegistry(s.reg.modules, pkgs)
+	s.partsDirty = true
 	s.changed()
+}
+
+// SetExtensionActions records the actions the compiled extensions' routes
+// take, by extension name, once the router is built: an action
+// restriction may name an action of an extension only when the extension
+// declares it (ADR 0101 decision 5). A plugin package's come with it
+// (Package.Actions).
+func (s *State) SetExtensionActions(actions map[string][]string) {
+	m := make(map[string]map[string]bool, len(actions))
+	for ext, list := range actions {
+		m[ext] = make(map[string]bool, len(list))
+		for _, a := range list {
+			m[ext][a] = true
+		}
+	}
+	s.mu.Lock()
+	s.routeActions = m
+	s.mu.Unlock()
+}
+
+// declaresExtensionLocked reports whether extension, compiled or an
+// installed package, declares any action.
+func (s *State) declaresExtensionLocked(extension string) bool {
+	return len(s.routeActions[extension]) > 0 || len(s.reg.actions[extension]) > 0
+}
+
+// declaresActionLocked reports whether extension, compiled or an
+// installed package, declares action.
+func (s *State) declaresActionLocked(extension, action string) bool {
+	return s.routeActions[extension][action] || s.reg.actions[extension][action]
 }
 
 // Held is the state the core holds for owner, per kind: what the
@@ -316,9 +365,9 @@ func (s *State) Held(owner string) []extapi.HeldState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []extapi.HeldState
-	for _, kind := range extapi.TableKinds() {
-		if p := s.parts[ownerKind{owner, kind}]; p != nil {
-			out = append(out, extapi.HeldState{Kind: kind, Schema: p.schema, Generation: p.gen, Digest: p.digest})
+	for _, k := range kindList {
+		if p := s.parts[ownerKind{owner, k.name}]; p != nil {
+			out = append(out, extapi.HeldState{Kind: k.name, Schema: p.schema, Generation: p.gen, Digest: p.digest})
 		}
 	}
 	return out
@@ -326,32 +375,6 @@ func (s *State) Held(owner string) []extapi.HeldState {
 
 // Now is extclock now.
 func (s *State) Now() time.Time { return time.UnixMilli(s.clock.nowMS()).UTC() }
-
-// OwnedAttestation is one attestation and the package that pushed it.
-type OwnedAttestation struct {
-	Owner string
-	extapi.Attestation
-}
-
-// Attestations are the attestations pushed by installed packages of
-// publisher, for relaying to that publisher's packages; never interpreted.
-func (s *State) Attestations(publisher string) []OwnedAttestation {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []OwnedAttestation
-	for k, p := range s.parts {
-		pkg, ok := s.reg.pkgs[k.owner]
-		t, isAtt := p.table.(*extapi.AttestationsV1)
-		if !ok || !isAtt || pkg.Publisher != publisher || !pkg.Verified {
-			continue
-		}
-		for _, a := range t.Attestations {
-			out = append(out, OwnedAttestation{Owner: k.owner, Attestation: a})
-		}
-	}
-	sortAttestations(out)
-	return out
-}
 
 func nodeKey(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 

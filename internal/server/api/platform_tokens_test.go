@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // tokenRig is a router over a real store with an admin, a login session for
@@ -19,12 +20,13 @@ type tokenRig struct {
 	t       *testing.T
 	h       http.Handler
 	st      *store.Store
+	signer  *auth.TokenSigner
 	session string
 }
 
 func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
 	for _, f := range with {
 		f(&deps)
 	}
-	return &tokenRig{t: t, h: Router(deps), st: st, session: session}
+	return &tokenRig{t: t, h: Router(deps), st: st, signer: signer, session: session}
 }
 
 func (r *tokenRig) do(bearer, method, path, body string) *httptest.ResponseRecorder {

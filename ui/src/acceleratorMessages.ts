@@ -15,5 +15,5 @@ export function acceleratorMessageParams(
   params?: Record<string, unknown>,
 ): Record<string, unknown> {
   const feature = String(params?.feature ?? "");
-  return { ...params, feature: t(`common:acceleratorFeature.names.${feature}`, { defaultValue: feature }) };
+  return { ...params, feature: t(`acceleratorFeature:names.${feature}`, { defaultValue: feature }) };
 }

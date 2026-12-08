@@ -91,7 +91,7 @@ func TestImageRefsForAGoneSessionAreDropped(t *testing.T) {
 	open := make(chan struct{})
 	close(open)
 	s, frames, _ := resyncSession(t, h, open)
-	s.Close()
+	s.End(endRevoked)
 	h.RequestImageRefs(s.NodeUUID, []string{"a:v1"})
 	if got, ok := nextRefs(t, frames, 300*time.Millisecond); ok {
 		t.Fatalf("a closed session was sent refs %v", got)
@@ -111,7 +111,7 @@ func TestImageRefsWaitForTheFirstReplay(t *testing.T) {
 	h.mu.Lock()
 	h.sessions[uuid] = s
 	h.mu.Unlock()
-	t.Cleanup(func() { s.Close(); _ = right.Close() })
+	t.Cleanup(func() { s.End(endRevoked); _ = right.Close() })
 	frames := make(chan proto.Envelope, 16)
 	go func() {
 		defer close(frames)

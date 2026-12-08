@@ -51,15 +51,56 @@ func TestNvidiaPartitionMountsHostAndContainerPathsSymmetrically(t *testing.T) {
 	if ws.Env["CUDA_DEVICE_MEMORY_SHARED_CACHE"] != "/gpuworks/cache/instance-a.cache" {
 		t.Fatalf("cache env=%q", ws.Env["CUDA_DEVICE_MEMORY_SHARED_CACHE"])
 	}
-	if len(ws.Mounts) != 2 || ws.Mounts[0].Source != filepath.Join(state, "dgpu", "libvgpu.so") || ws.Mounts[0].Target != "/gpuworks/libvgpu.so" || ws.Mounts[1].Source != cacheDir || ws.Mounts[1].Target != "/gpuworks/cache" {
+	if len(ws.Mounts) != 2 || ws.Mounts[0].Source != filepath.Join(state, "dgpu", "libvgpu.so") || ws.Mounts[0].Target != "/gpuworks/libvgpu.so" || ws.Mounts[1].Source != old || ws.Mounts[1].Target != "/gpuworks/cache/instance-a.cache" {
 		t.Fatalf("mounts=%+v", ws.Mounts)
 	}
 	info, err := os.Stat(cacheDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o777 || info.Mode()&os.ModeSticky == 0 {
-		t.Fatalf("dGPU cache mode=%v, want sticky 0777", info.Mode())
+	if info.Mode().Perm() != 0o755 || info.Mode()&os.ModeSticky != 0 {
+		t.Fatalf("dGPU cache directory mode=%v, want 0755: containers no longer create files in it", info.Mode())
+	}
+}
+
+// An agent upgraded from one that shared the whole cache directory with
+// every slice finds that directory world-writable and sticky; it takes it
+// back before binding a single file out of it.
+func TestNvidiaPartitionTightensAnOlderSharedCacheDirectory(t *testing.T) {
+	e := nvidiaSliceEngine(t)
+	cacheDir := filepath.Dir(e.DGPUCachePath("instance-a"))
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cacheDir, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	startNvidiaSlice(t, e, "instance-a")
+	info, err := os.Stat(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 || info.Mode()&os.ModeSticky != 0 {
+		t.Fatalf("dGPU cache directory mode=%v after start, want 0755", info.Mode())
+	}
+}
+
+// A cache path that cannot be replaced (here a directory a runtime created
+// for a missing bind source, holding a file) fails the start instead of
+// binding something other than a fresh cache.
+func TestNvidiaPartitionFailsClosedWhenTheOldCacheCannotBeRemoved(t *testing.T) {
+	e := nvidiaSliceEngine(t)
+	cachePath := e.DGPUCachePath("instance-a")
+	if err := os.MkdirAll(cachePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cachePath, "x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws := runtime.WorkloadSpec{Env: map[string]string{}}
+	ok, reason := e.applyPartition(context.Background(), &ws, proto.InstanceDesiredState{UUID: "instance-a", GPUIndexes: []int{0}, VRAMLimitBytes: 1 << 30, PartitionBackend: accelerator.BackendNVIDIALogical})
+	if ok || reason == "" || len(ws.Mounts) != 0 {
+		t.Fatalf("partition=(%v,%q) mounts=%+v, want fail-closed with no mounts", ok, reason, ws.Mounts)
 	}
 }
 

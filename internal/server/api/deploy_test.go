@@ -20,14 +20,16 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
 func TestDeleteDeploymentMarksDeploymentForAsyncCleanup(t *testing.T) {
-	st, err := store.Open("file:api_delete_deployment_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_deployment_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "delete-me", NodeID: 1, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "delete-me", NodeID: 1, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,7 @@ func TestDeleteDeploymentMarksDeploymentForAsyncCleanup(t *testing.T) {
 }
 
 func TestEvaluateKeepsScheduleFailureOutOfWarnings(t *testing.T) {
-	st, err := store.Open("file:api_evaluate_warning_dedup?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_warning_dedup"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +98,7 @@ func TestEvaluateKeepsScheduleFailureOutOfWarnings(t *testing.T) {
 }
 
 func TestEvaluatePerformanceWarningsUseActualNodeCPUAndPlannedGPUs(t *testing.T) {
-	st, err := store.Open("file:api_evaluate_performance_resources?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_performance_resources"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +155,7 @@ func TestEvaluatePerformanceWarningsUseActualNodeCPUAndPlannedGPUs(t *testing.T)
 }
 
 func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
-	st, err := store.Open("file:api_clone_deployment_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_clone_deployment_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +183,7 @@ func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirements := map[string][]string{"gpuworks.ai/vendor": {"nvidia"}, "rack": {"r1", "r2"}}
-	original, err := st.CreateDeploymentWithRequirements(&store.Deployment{
+	original, err := createDeploymentWithRequirements(st, &store.Deployment{
 		Name:                     "source",
 		ServedName:               "source-api",
 		ModelID:                  model.ID,
@@ -198,7 +200,7 @@ func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
 		QuickParams:              `{"max_model_len":8192,"speculative_algorithm":"draft_model","speculative_draft_model":"/models/draft","speculative_tokens":5}`,
 		ExtraArgs:                `--foo "two words"`,
 		Env:                      `{"HF_HOME":"/cache/hf","TOKENIZER_MODE":"fast"}`,
-		ContainerOverrides:       `{"model_mount_path":"/weights","extra_mounts":[{"host_path":"/srv/data","container_path":"/data","read_only":true}]}`,
+		ContainerOverrides:       `{"model_mount_path":"/weights","env":{"LEGACY":"set"},"env_unset":["LEGACY"],"extra_mounts":[{"host_path":"/srv/data","container_path":"/data","read_only":true}]}`,
 		Replicas:                 3,
 		VRAMLimitBytes:           24 << 30,
 		PartitionBackend:         "nvidia-hami",
@@ -230,7 +232,7 @@ func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
 	rctx.URLParams.Add("id", strconv.FormatUint(uint64(original.ID), 10))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/deployments/1/clone", strings.NewReader(`{"name":"copy"}`)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
 	rec := httptest.NewRecorder()
-	(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, req)
+	(&apiHandlers{d: Deps{Store: st}}).cloneDeployment(rec, asDeploymentCaller(req))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status/body=%d %s", rec.Code, rec.Body.String())
 	}
@@ -291,11 +293,11 @@ func TestCloneDeploymentPreservesConfigurationWithNewIdentity(t *testing.T) {
 }
 
 func TestForceDeleteDeploymentRemovesItImmediately(t *testing.T) {
-	st, err := store.Open("file:api_force_delete_deployment_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_force_delete_deployment_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "force-delete-me", NodeID: 1, State: "deleting"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "force-delete-me", NodeID: 1, State: "deleting"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +320,7 @@ func TestForceDeleteDeploymentRemovesItImmediately(t *testing.T) {
 }
 
 func TestListModelsIncludesPerNodeDownloadState(t *testing.T) {
-	st, err := store.Open("file:api_list_models_files_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_list_models_files_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +361,7 @@ func TestListModelsIncludesPerNodeDownloadState(t *testing.T) {
 }
 
 func TestDeleteModelRejectsReferencedModel(t *testing.T) {
-	st, err := store.Open("file:api_delete_model?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_delete_model"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +369,7 @@ func TestDeleteModelRejectsReferencedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, State: "stopped"}); err != nil {
+	if _, err := createDeployment(st, &store.Deployment{ModelID: model.ID, State: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
 	h := &apiHandlers{d: Deps{Store: st}}
@@ -382,7 +384,7 @@ func TestDeleteModelRejectsReferencedModel(t *testing.T) {
 }
 
 func TestEvaluateReturnsEngineSpecificCommandsForEveryRank(t *testing.T) {
-	st, err := store.Open("file:api_distributed_evaluate_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_distributed_evaluate_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +445,7 @@ func TestEvaluateReturnsEngineSpecificCommandsForEveryRank(t *testing.T) {
 }
 
 func TestEvaluateReturnsExplicitRuntimePreviewLayersAndMounts(t *testing.T) {
-	st, err := store.Open("file:api_evaluate_runtime_preview?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_runtime_preview"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +510,7 @@ func TestEvaluateReturnsExplicitRuntimePreviewLayersAndMounts(t *testing.T) {
 }
 
 func TestEvaluateFlatSpecWithoutNodeUsesSymbolicTP(t *testing.T) {
-	st, err := store.Open("file:api_offline_flat_preview?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_offline_flat_preview"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +540,7 @@ func TestEvaluateFlatSpecWithoutNodeUsesSymbolicTP(t *testing.T) {
 }
 
 func TestEvaluateUsesTargetVendorBeforeNodeSelection(t *testing.T) {
-	st, err := store.Open("file:api_target_vendor_without_node?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_target_vendor_without_node"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +586,7 @@ func TestEvaluatePreviewCarriesTheSleepPlatformInjection(t *testing.T) {
 	// The preview must show the launch the create would assemble: with
 	// sleepable on, that includes vllm's --enable-sleep-mode and the dev-mode
 	// env its sleep endpoints require; with it off, neither may appear.
-	st, err := store.Open("file:api_evaluate_sleep_preview?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_evaluate_sleep_preview"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +628,7 @@ func TestEvaluatePreviewCarriesTheSleepPlatformInjection(t *testing.T) {
 }
 
 func TestEvaluateUsesCompatibleCatalogImage(t *testing.T) {
-	st, err := store.Open("file:api_catalog_image_evaluate_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_catalog_image_evaluate_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +670,7 @@ func TestEvaluateUsesCompatibleCatalogImage(t *testing.T) {
 }
 
 func TestDeployAcceptsOlderCUDARuntimeOnNewerDriver(t *testing.T) {
-	st, err := store.Open("file:api_cuda_driver_backward_compatibility?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_cuda_driver_backward_compatibility"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,14 +697,17 @@ func TestDeployAcceptsOlderCUDARuntimeOnNewerDriver(t *testing.T) {
 	}
 	body := fmt.Sprintf(`{"model_id":%d,"node_uuid":"node-cuda13","engine":"vllm","image":%q,"quick_params":{"max_model_len":1024}}`, model.ID, image)
 	rec := httptest.NewRecorder()
-	(&apiHandlers{d: Deps{Store: st}}).createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	(&apiHandlers{d: Deps{Store: st}}).createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status/body = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestDeployAllowsExplicitEngineDefaultCUDAImageOnAscendNodeAfterWarning(t *testing.T) {
-	st, err := store.Open("file:api_incompatible_default_image?mode=memory&cache=shared", bus.New())
+	// The image the request names is the engine's default, which is what the
+	// warning is about; pinned so a default another case set cannot change it.
+	useDefaultImage(t, "vllm", "vllm/vllm-openai:latest")
+	st, err := store.Open(memdb.DSN(t, "api_incompatible_default_image"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +741,7 @@ func TestDeployAllowsExplicitEngineDefaultCUDAImageOnAscendNodeAfterWarning(t *t
 	}
 
 	createRec := httptest.NewRecorder()
-	h.createDeployment(createRec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(createRec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create status/body = %d %s", createRec.Code, createRec.Body.String())
 	}
@@ -752,7 +757,7 @@ func hasWarningCode(warnings []messages.Warning, code string) bool {
 }
 
 func TestOmniQuickParamsRejectInvalidInputBeforePersistence(t *testing.T) {
-	st, err := store.Open("file:api_omni_quick_params_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_omni_quick_params_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +773,7 @@ func TestOmniQuickParamsRejectInvalidInputBeforePersistence(t *testing.T) {
 	createBody := fmt.Sprintf(`{"model_id":%d,"node_uuid":"node-1","engine":"vllm","quick_params":{"limit_mm_per_prompt":"{bad"}}`, model.ID)
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(createBody))
 	createRec := httptest.NewRecorder()
-	h.createDeployment(createRec, createReq)
+	h.createDeployment(createRec, asDeploymentCaller(createReq))
 	if createRec.Code != http.StatusBadRequest || !strings.Contains(createRec.Body.String(), "limit_mm_per_prompt must be valid JSON") {
 		t.Fatalf("create status/body = %d %s", createRec.Code, createRec.Body.String())
 	}
@@ -856,7 +861,7 @@ func TestNodeFSListEndpoint(t *testing.T) {
 }
 
 func TestRegisterModelPathEndpoint(t *testing.T) {
-	st, err := store.Open("file:api_register_model_path_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_register_model_path_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,10 +876,10 @@ func TestRegisterModelPathEndpoint(t *testing.T) {
 	h := apiHandlers{d: Deps{
 		Store: st,
 		CallNode: func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-			if uuid != "node-1" || method != proto.RPCRegisterPath {
+			if uuid != "node-1" || method != proto.RPCModelInspectDir {
 				t.Fatalf("rpc = %q/%q", uuid, method)
 			}
-			return json.RawMessage(`{"path":"/models/Qwen3","size_bytes":30,"metadata":{"entries":[{"path":".","format":"transformers"}]}}`), nil
+			return inspectionAnswer(t, "/models/Qwen3", 30, recognizedReport), nil
 		},
 	}}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/1/register-path", strings.NewReader(`{"node_uuid":"node-1","path":"/models/Qwen3"}`))
@@ -895,7 +900,7 @@ func TestRegisterModelPathEndpoint(t *testing.T) {
 }
 
 func TestRegisterModelPathEndpointRejectsInvalidDirectory(t *testing.T) {
-	st, err := store.Open("file:api_register_model_path_invalid_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_register_model_path_invalid_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +913,10 @@ func TestRegisterModelPathEndpointRejectsInvalidDirectory(t *testing.T) {
 	h := apiHandlers{d: Deps{
 		Store: st,
 		CallNode: func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-			return nil, staticErr("model directory must contain config.json and weight files")
+			if method != proto.RPCModelInspectDir {
+				t.Fatalf("unexpected RPC %s", method)
+			}
+			return inspectionAnswer(t, "/tmp", 10, modelmetadata.Report{}), nil
 		},
 	}}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/1/register-path", strings.NewReader(`{"node_uuid":"node-1","path":"/tmp"}`))
@@ -916,13 +924,12 @@ func TestRegisterModelPathEndpointRejectsInvalidDirectory(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	h.registerModelPath(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
-	}
+	findings := requireDirHTTPError(t, rec, http.StatusConflict, messages.ErrorModelDirectoryRejected)
+	requireFailedFinding(t, findings, modelmetadata.CheckNoModelEntry, "", "")
 }
 
 func TestPreviewLocalModelParsesMetadata(t *testing.T) {
-	st, err := store.Open("file:api_preview_local_model_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_preview_local_model_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -936,19 +943,11 @@ func TestPreviewLocalModelParsesMetadata(t *testing.T) {
 			if uuid != "node-local" {
 				t.Fatalf("uuid = %q", uuid)
 			}
-			switch method {
-			case proto.RPCRegisterPath:
-				return json.RawMessage(`{"path":"/models/Qwen2","size_bytes":123456,"metadata":{"entries":[{"path":".","format":"transformers"}],"config_raw":` + strconv.Quote(config) + `,"readme":"# Qwen2","tasks":["text-generation"]}}`), nil
-			case proto.RPCFSReadFile:
-				p := params.(map[string]any)
-				if strings.HasSuffix(p["path"].(string), "/config.json") {
-					return json.RawMessage(`{"path":"/models/Qwen2/config.json","content":` + strconv.Quote(config) + `,"size_bytes":120,"truncated":false}`), nil
-				}
-				return json.RawMessage(`{"path":"/models/Qwen2/README.md","content":"# Qwen2","size_bytes":600000,"truncated":true}`), nil
-			default:
+			if method != proto.RPCModelInspectDir {
 				t.Fatalf("unexpected rpc method %q", method)
-				return nil, nil
 			}
+			report := modelmetadata.Report{Entries: []modelmetadata.Entry{{Path: ".", Format: "transformers"}}, ConfigRaw: config, README: "# Qwen2", Tasks: []string{"text-generation"}}
+			return inspectionAnswer(t, "/models/Qwen2", 123456, report), nil
 		},
 	}}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/local/preview", strings.NewReader(`{"node_uuid":"node-local","path":"/models/Qwen2"}`))
@@ -974,17 +973,14 @@ func TestPreviewLocalModelParsesMetadata(t *testing.T) {
 
 func TestPreviewLocalModelRejectsInvalidConfigAndMissingWeights(t *testing.T) {
 	tests := []struct {
-		name        string
-		registerErr bool
-		readConfig  string
-		want        string
+		name, check, detail string
 	}{
-		{name: "invalid config", readConfig: "{not-json", want: "parse config.json"},
-		{name: "missing weights", registerErr: true, want: "model directory"},
+		{"invalid config", "metadata_unreadable", "unexpected end of JSON input"},
+		{"missing weights", "unrecognized_model", "Transformers configuration was read, but no supported checkpoint weights or index were found in this directory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st, err := store.Open("file:api_preview_local_invalid_"+strings.ReplaceAll(tt.name, " ", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "api_preview_local_invalid_"+strings.ReplaceAll(tt.name, " ", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -994,21 +990,18 @@ func TestPreviewLocalModelRejectsInvalidConfigAndMissingWeights(t *testing.T) {
 			h := apiHandlers{d: Deps{
 				Store: st,
 				CallNode: func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-					if method == proto.RPCRegisterPath && tt.registerErr {
-						return nil, staticErr("model directory must contain config.json and weight files")
+					if method != proto.RPCModelInspectDir {
+						t.Fatalf("unexpected RPC %s", method)
 					}
-					if method == proto.RPCRegisterPath {
-						return nil, staticErr("parse config.json: invalid model metadata")
-					}
-					return json.RawMessage(`{"path":"/models/Qwen2/config.json","content":` + strconv.Quote(tt.readConfig) + `,"size_bytes":10,"truncated":false}`), nil
+					report := modelmetadata.Report{Issues: []modelmetadata.Issue{{Path: "config.json", Code: tt.check, Detail: tt.detail}}}
+					return inspectionAnswer(t, "/models/Qwen2", 10, report), nil
 				},
 			}}
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/models/local/preview", strings.NewReader(`{"node_uuid":"node-local","path":"/models/Qwen2"}`))
 			rec := httptest.NewRecorder()
 			h.previewLocalModel(rec, req)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tt.want) {
-				t.Fatalf("status/body = %d %s", rec.Code, rec.Body.String())
-			}
+			findings := requireDirHTTPError(t, rec, http.StatusBadRequest, messages.ErrorModelDirectoryRejected)
+			requireFailedFinding(t, findings, tt.check, "config.json", tt.detail)
 		})
 	}
 }

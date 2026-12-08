@@ -150,6 +150,35 @@ func (p *Proxy) probeTarget(id uint) (servedName string, tgt target, ok bool) {
 	return dep.ServedName, tgt, true
 }
 
+// ServesNow says whether the gateway has a replica of the deployment it
+// would send a request to now: a running, awake replica in the route
+// snapshot whose node is connected. It reads memory only (the snapshot and
+// the hub's sessions), so the health check may ask it every few seconds.
+// known is false where the snapshot cannot tell: before its first build, and
+// for a multi-node deployment, whose ranks the gateway reads per request.
+func (p *Proxy) ServesNow(id uint) (ready, known bool) {
+	if p.routes == nil {
+		return false, false
+	}
+	s := p.routes.current.Load()
+	if s == nil {
+		return false, false
+	}
+	rd := s.byID[id]
+	if rd == nil {
+		return false, true
+	}
+	if rd.nnodes > 1 {
+		return false, false
+	}
+	for _, c := range rd.candidates {
+		if p.hub.Online(c.nodeUUID) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 // probeWriter keeps a probe's reply status and the start of its body.
 type probeWriter struct {
 	header http.Header

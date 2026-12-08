@@ -29,7 +29,7 @@ func TestClusterCommandsReachTheEngineOperations(t *testing.T) {
 		_ = app.BackupCluster
 		_ = app.RestoreClusterMember
 		_ = app.ClusterBackupDirectory
-		_ = app.ClusterRestoreResult{}
+		_ = app.ClusterRestoreResult{}.Notices
 		_ = app.ClusterJoinTarget{}
 		_ = app.ClusterJoinInfo{}
 		_ = store.ReadRemoteClusterMaterials

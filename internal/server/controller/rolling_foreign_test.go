@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A partition whose card processes outside the platform took after it was
@@ -22,14 +23,14 @@ import (
 func TestRollingRestartKeepsAReplicaWhoseReplacementTheHeldCardWouldRefuse(t *testing.T) {
 	for i, allow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("enabled=%v", allow), func(t *testing.T) {
-			st, err := store.Open(fmt.Sprintf("file:rolling_foreign_%d?mode=memory&cache=shared", i), bus.New())
+			st, err := store.Open(memdb.DSN(t, fmt.Sprintf("rolling_foreign_%d", i)), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = st.Close() })
 			node := foreignHeldH20(t, st, "h20-3e", proto.PartitionSafetyForeignTracked)
 			model, err := st.UpsertModel(&store.Model{
-				Source: "huggingface", SourceID: "fixture/rolling-foreign", Revision: "main", Name: "rolling-foreign", WeightBytes: 15 << 30,
+				Source: "huggingface", SourceID: "fixture/rolling-foreign", Revision: "main", Name: "rolling-foreign", WeightBytes: 8 << 30,
 				Meta: `{"model_type":"qwen3","num_hidden_layers":1,"hidden_size":256,"num_attention_heads":8,"num_key_value_heads":8,"max_position_embeddings":2048}`,
 			})
 			if err != nil {
@@ -59,7 +60,7 @@ func TestRollingRestartKeepsAReplicaWhoseReplacementTheHeldCardWouldRefuse(t *te
 			}
 			hub := &distributedTestHub{online: map[string]bool{node.UUID: true}, updates: map[string][]proto.StateUpdate{}}
 			c := New(st, hub, nil)
-			c.SetDrainProbe(fakeDrainProbe{})
+			c.SetInstanceViews(fakeDrainProbe{}, nil)
 			if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 				t.Fatal(err)
 			}

@@ -3,6 +3,8 @@ package store
 import "time"
 
 // Provider is a configured cloud account (credentials AES-GCM encrypted).
+//
+// Ownership: platform.
 type Provider struct {
 	ID          uint   `gorm:"primaryKey"`
 	Name        string `gorm:"size:64"`       // user label
@@ -18,6 +20,8 @@ type Provider struct {
 }
 
 // ProviderInstance is a vendor instance discovered under a provider account.
+//
+// Ownership: platform.
 type ProviderInstance struct {
 	ID             uint   `gorm:"primaryKey"`
 	ProviderID     uint   `gorm:"index:idx_pi,unique,priority:1"`
@@ -55,6 +59,8 @@ type ProviderInstance struct {
 // database cleanup/migration compatibility. Current provider installs create a
 // pending Node and authenticate directly with its per-node token; this table
 // is not consulted by the hub.
+//
+// Ownership: platform.
 type ProviderBootstrapToken struct {
 	ID         uint   `gorm:"primaryKey"`
 	TokenHash  string `gorm:"uniqueIndex;size:128"`

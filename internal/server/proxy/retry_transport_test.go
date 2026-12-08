@@ -238,3 +238,116 @@ func TestRetryPickPassesOverAnInstanceOrderedToSleep(t *testing.T) {
 		t.Fatalf("with every untried candidate asleep the retry = %+v", next.c)
 	}
 }
+
+// A replica whose node's data lane failed (plane.ErrDataLaneUnavailable),
+// at the open or under the request before its answer began, takes the node's
+// other replicas off the retry: they ride the same lane, so each would only
+// wait on it again (ADR 0110 decision 10.8, the revision of ADR 0023 for this
+// failure). The retry goes to a replica on another node when there is one;
+// with none, the first failure is the answer. Any other failure still tries
+// the next replica on the same node.
+//
+//	go test ./internal/server/proxy -count=1 -run '^TestARetryAfterADataLaneFailureSkipsTheNodesOtherReplicas$'
+func TestARetryAfterADataLaneFailureSkipsTheNodesOtherReplicas(t *testing.T) {
+	laneLost := &tunnelOpenError{err: fmt.Errorf("%w: node node-a did not reattach within 5s", plane.ErrDataLaneUnavailable)}
+	// The lane closed under the request before its answer began: the hub's
+	// stream error as net/http's transport wraps a broken connection.
+	laneClosed := fmt.Errorf("net/http: HTTP/1.x transport connection broken: %w",
+		fmt.Errorf("%w: node node-a data lane closed under an open stream: %w", plane.ErrDataLaneUnavailable, io.ErrUnexpectedEOF))
+	dialFailed := &tunnelOpenError{err: errors.New("dial failed")}
+	for _, tc := range []struct {
+		name       string
+		candidates []candidate
+		failure    error
+		// want is the replicas tried, in order; ok whether the last answered.
+		want []string
+		ok   bool
+	}{
+		{
+			name: "lane lost, another node",
+			candidates: []candidate{
+				{instanceUUID: "a1", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "a2", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "b1", nodeUUID: "node-b", modelName: "model"},
+			},
+			failure: laneLost, want: []string{"a1", "b1"}, ok: true,
+		},
+		{
+			name: "lane lost, one node",
+			candidates: []candidate{
+				{instanceUUID: "a1", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "a2", nodeUUID: "node-a", modelName: "model"},
+			},
+			failure: laneLost, want: []string{"a1"},
+		},
+		{
+			name: "lane closed under the request, another node",
+			candidates: []candidate{
+				{instanceUUID: "a1", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "a2", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "b1", nodeUUID: "node-b", modelName: "model"},
+			},
+			failure: laneClosed, want: []string{"a1", "b1"}, ok: true,
+		},
+		{
+			name: "lane closed under the request, one node",
+			candidates: []candidate{
+				{instanceUUID: "a1", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "a2", nodeUUID: "node-a", modelName: "model"},
+			},
+			failure: laneClosed, want: []string{"a1"},
+		},
+		{
+			name: "dial failed, one node",
+			candidates: []candidate{
+				{instanceUUID: "a1", nodeUUID: "node-a", modelName: "model"},
+				{instanceUUID: "a2", nodeUUID: "node-a", modelName: "model"},
+			},
+			failure: dialFailed, want: []string{"a1", "a2"}, ok: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBalancer(nil)
+			first, _ := b.pickFailover(tc.candidates, nil, func(string) bool { return true }, admission{})
+			if first == nil || first.c.instanceUUID != "a1" {
+				t.Fatalf("initial target=%v, want a1", first)
+			}
+			attempt := &routeAttempt{
+				candidates: tc.candidates, current: first, tried: map[string]bool{"a1": true},
+				attempts: 1, modelName: "model", policy: "failover", started: time.Now(),
+			}
+			var tried []string
+			transport := &retryTransport{
+				base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					c := attempt.current.c
+					tried = append(tried, c.instanceUUID)
+					// a1 fails; a lost lane fails every replica on its node.
+					if c.instanceUUID == "a1" || (c.nodeUUID == "node-a" && errors.Is(tc.failure, plane.ErrDataLaneUnavailable)) {
+						return nil, tc.failure
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+				}),
+				balancer: b,
+				hub:      readinessTestHub{online: map[string]bool{"node-a": true, "node-b": true}},
+			}
+			req := httptest.NewRequest(http.MethodPost, "http://proxy/v1/chat", strings.NewReader(`{"model":"model"}`))
+			req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(`{"model":"model"}`)), nil }
+			req = req.WithContext(context.WithValue(req.Context(), attemptKey, attempt))
+			resp, err := transport.RoundTrip(req)
+			if fmt.Sprint(tried) != fmt.Sprint(tc.want) {
+				t.Fatalf("tried %v, want %v", tried, tc.want)
+			}
+			if !tc.ok {
+				if !errors.Is(err, plane.ErrDataLaneUnavailable) {
+					t.Fatalf("RoundTrip error = %v, want the data lane failure", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			attempt.current.release(outcomeOK)
+		})
+	}
+}

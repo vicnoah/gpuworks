@@ -1,13 +1,15 @@
 import type { Node } from "../api";
 
 /**
- * The reasons the server cordons a node whose container runtime cannot hand
- * a container its accelerators (Node.runtime_gpu_blocked). The one place
- * that lists them: the scheduling tag's tooltip, the un-cordon warning and
- * the plugin status all read it. A code outside the list (a newer server)
- * is shown as the code itself rather than as nothing.
+ * The reasons the server cordons a node whose container runtime cannot run
+ * instances (Node.runtime_gpu_blocked): it cannot hand a container the
+ * accelerators, or the runtime the agent was told to use never came up
+ * (runtime_unreachable, runtime_setup_failed). The one place that lists
+ * them: the scheduling tag's tooltip, the un-cordon warning and the plugin
+ * status all read it. A code outside the list (a newer server) is shown as
+ * the code itself rather than as nothing.
  */
-export const runtimeGpuBlockedCodes = ["gpu_plugin_missing", "gpu_runtime_unconfigured"] as const;
+export const runtimeGpuBlockedCodes = ["gpu_plugin_missing", "gpu_runtime_unconfigured", "runtime_unreachable", "runtime_setup_failed"] as const;
 
 export type RuntimeGpuBlockedCode = (typeof runtimeGpuBlockedCodes)[number];
 

@@ -125,7 +125,7 @@ function OpenStorageDetail({ id, open, tab: requested, onTab, onClose, onDeleted
           count: current.nodes.total,
           children: current.type === "nfs_cache"
             ? <StorageCacheNodes key={current.id} storage={current} nodes={nodes} files={files.error ? null : currentFiles} isAdmin={isAdmin} onChanged={refresh} onEditScope={() => setEditing(true)} />
-            : <StorageNodesTab storage={current} files={fileRows} />,
+            : <StorageNodesTab storage={current} files={fileRows} isAdmin={isAdmin} onChanged={refresh} />,
         },
         {
           key: "files",

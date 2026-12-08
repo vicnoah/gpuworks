@@ -25,6 +25,9 @@ func (s *Service) planLaunch(ctx context.Context, req planning.LaunchRequest) (p
 		// The controller refuses a launch using a facility the node's agent
 		// lacks (planning.agentCapabilityRefusal); the preview says so too.
 		req.AgentCaps = caps
+		if s.d.ResourceLimitsUnavailable != nil {
+			req.AgentResourceLimitsUnavailable = s.d.ResourceLimitsUnavailable(req.Node.UUID)
+		}
 	}
 	return planning.PlanLaunch(ctx, s.d.Store, s.networks(), req)
 }

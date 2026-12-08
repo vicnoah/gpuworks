@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // selectionAgents stands in for the agents of one cluster. It answers
@@ -99,7 +100,7 @@ func seedDeployment(t *testing.T, st *store.Store, name string) *store.Deploymen
 			return &all[i]
 		}
 	}
-	d, err := st.CreateDeployment(&store.Deployment{Name: name})
+	d, err := createDeployment(st, &store.Deployment{Name: name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func refusal(t *testing.T, code int, body string) json.RawMessage {
 // given agents.
 func newSelectionRig(t *testing.T, agents *selectionAgents) *tokenRig {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

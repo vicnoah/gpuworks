@@ -9,6 +9,10 @@ interface Props {
   loading: boolean;
   error?: Error | null;
   onRetry: () => void;
+  // The point's measured attempts (its evidence); unknown for older records.
+  attempted?: number;
+  // The run recorded BENCHMARK_DETAIL_PARTS_MISSING.
+  partsMissing?: boolean;
 }
 
 const colors = { wait: themeColors.chartPrimary, generate: themeColors.success, finish: themeColors.muted, content: themeColors.chartTeal, failure: themeColors.danger };
@@ -23,7 +27,7 @@ function events(record: BenchmarkTimelineRecord) {
     record.metrics.last_output_at, record.metrics.finished_at].map(time);
 }
 
-export default function BenchmarkRequestTimeline({ data, loading, error, onRetry }: Props) {
+export default function BenchmarkRequestTimeline({ data, loading, error, onRetry, attempted, partsMissing }: Props) {
   const { t } = useTranslation('evaluations');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<BenchmarkTimelineRecord>();
@@ -36,6 +40,9 @@ export default function BenchmarkRequestTimeline({ data, loading, error, onRetry
   const width = 1000, left = 230, right = 975, rowHeight = 34;
   const x = (value: number) => left + (value - start) / (end - start || 1) * (right - left);
   const unknown = t('timeline.unknown');
+  // The records this read returned (bounded by the timeline's read limit),
+  // against the requests the point attempted.
+  const shownOf = t('timeline.shownOf', { shown: records.length, attempted: attempted ?? unknown });
   const identity = (record: BenchmarkTimelineRecord) => `${t('timeline.session')} ${record.session_id || unknown} · ${t('timeline.turn')} ${record.turn ?? unknown} · ${t('timeline.attempt')} ${record.attempt ?? unknown}`;
   const value = (input: string | number | null | undefined) => input === null || input === undefined || input === '' || (typeof input === 'number' && !Number.isFinite(input)) ? unknown : typeof input === 'number' ? input.toLocaleString(undefined, { maximumFractionDigits: 3 }) : input;
   const timestamp = (input: string | null) => time(input) === null ? unknown : input;
@@ -69,9 +76,12 @@ export default function BenchmarkRequestTimeline({ data, loading, error, onRetry
   return <Card className="benchmark-request-timeline" title={t('timeline.title')}>
     {loading ? <Spin tip={t('timeline.loading')}><div style={{ minHeight: 80 }} aria-label={t('timeline.loading')} /></Spin>
       : error ? <Alert type="error" showIcon message={t('timeline.loadFailed')} description={error.message} action={<Button data-report-exclude onClick={onRetry}>{t('timeline.retry')}</Button>} />
-        : !data || data.status === 'disabled' || data.status === 'unavailable' ? <Alert type="info" showIcon message={t(data?.status === 'disabled' ? 'timeline.disabled' : 'timeline.unavailable')} action={data?.status !== 'disabled' ? <Button data-report-exclude onClick={onRetry}>{t('timeline.retry')}</Button> : undefined} />
+        // Incomplete detail cannot arrive any more, so it offers no retry.
+        : !data || data.status === 'disabled' || data.status === 'unavailable' || data.status === 'incomplete' ? <Alert type={data?.status === 'incomplete' ? 'warning' : 'info'} showIcon message={t(data?.status === 'disabled' ? 'timeline.disabled' : data?.status === 'incomplete' ? 'timeline.incomplete' : 'timeline.unavailable')}
+          description={data?.status === 'incomplete' ? [t(partsMissing ? 'timeline.incompletePartsMissing' : 'timeline.incompleteUnknown'), shownOf, t('timeline.rerunHint')].join(' ') : undefined}
+          action={data?.status !== 'disabled' && data?.status !== 'incomplete' ? <Button data-report-exclude onClick={onRetry}>{t('timeline.retry')}</Button> : undefined} />
           : <Space direction="vertical" style={{ width: '100%' }} size="middle">
-            {data.status === 'truncated' && <Alert type="warning" showIcon message={t('timeline.truncated')} />}
+            {data.status === 'truncated' && <Alert type="warning" showIcon message={t('timeline.truncated')} description={shownOf} />}
             {records.length === 0 ? <Empty description={t('timeline.empty')} /> : <>
               <Typography.Text>{t('timeline.scope', { start: (currentPage - 1) * pageSize + 1, end: Math.min(currentPage * pageSize, records.length), total: records.length })}</Typography.Text>
               <Space wrap>{(['wait', 'generate', 'finish', 'content', 'failure'] as const).map((kind) => <span key={kind} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 12, height: 12, background: colors[kind], display: 'inline-block' }} />{t(`timeline.${{ wait: 'legendWait', generate: 'legendGenerate', finish: 'legendFinish', content: 'legendContent', failure: 'legendFailure' }[kind]}`)}</span>)}</Space>

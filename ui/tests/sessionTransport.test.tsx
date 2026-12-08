@@ -277,8 +277,74 @@ test("a new login switches active worker subscriptions without an intervening ex
   }
 });
 
+test("without a shared worker, a stream a refusal closed is reopened after a growing wait, retryNow reopens it at once, and state reaches the page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  const { openChangeStream } = await import("../src/events/changeStream.ts");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "SharedWorker");
+  Reflect.deleteProperty(globalThis, "SharedWorker");
+  const states: string[] = [];
+  let errors = 0;
+  const stream = openChangeStream(() => { errors++; }, (state) => states.push(state));
+  try {
+    const seen: string[] = [];
+    stream.addEventListener("node", (event) => seen.push((event as MessageEvent<string>).data));
+    const first = EventSourceFixture.sources.at(-1)!;
+    first.readyState = EventSourceFixture.OPEN;
+    first.onopen?.();
+    first.emit("node", { key: "one" });
+    // A dropped connection: the browser retries it itself (CONNECTING).
+    first.readyState = 0;
+    first.fail();
+    t.mock.timers.tick(60_000);
+    assert.equal(EventSourceFixture.sources.at(-1), first, "a CONNECTING stream is left to the browser");
+    // A refusal closes it: reopened after 2.7 s (3 s x 0.9), then 5.4 s.
+    first.readyState = EventSourceFixture.CLOSED;
+    first.fail();
+    t.mock.timers.tick(2_699);
+    assert.equal(EventSourceFixture.sources.at(-1), first);
+    t.mock.timers.tick(1);
+    const second = EventSourceFixture.sources.at(-1)!;
+    assert.notEqual(second, first);
+    assert.equal(first.closeCount, 1);
+    second.readyState = EventSourceFixture.CLOSED;
+    second.fail();
+    t.mock.timers.tick(5_399);
+    assert.equal(EventSourceFixture.sources.at(-1), second);
+    // The page's "Reconnect now" does not wait.
+    stream.retryNow();
+    const third = EventSourceFixture.sources.at(-1)!;
+    assert.notEqual(third, second);
+    t.mock.timers.tick(10_000);
+    assert.equal(EventSourceFixture.sources.at(-1), third, "the scheduled reopen was replaced by the retry");
+    third.readyState = EventSourceFixture.OPEN;
+    third.onopen?.();
+    third.emit("node", { key: "two" });
+    assert.deepEqual(seen, ['{"key":"one"}', '{"key":"two"}'], "subscriptions move to the new stream");
+    assert.deepEqual(states, ["open", "down", "down", "down", "open"]);
+    assert.equal(errors, 3);
+    stream.retryNow();
+    assert.equal(EventSourceFixture.sources.at(-1), third, "retryNow on an open stream does nothing");
+    stream.close();
+    assert.equal(third.closeCount, 1);
+  } finally {
+    stream.close();
+    if (original) Object.defineProperty(globalThis, "SharedWorker", original);
+  }
+});
+
 test("two console tabs share one server connection and receive only their subscribed changes", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  const { sseServer } = await import("./helpers/sseServer.ts");
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const authMe = { answer: Response.json({ name: "admin" }) as Response, checks: 0 };
+  const server = sseServer("/api/v1/events", [], (async (input: RequestInfo | URL) => {
+    assert.equal(String(input), "/api/v1/auth/me");
+    authMe.checks++;
+    return authMe.answer.clone();
+  }) as typeof fetch);
+  globalThis.fetch = server.fetch;
   const worker = new dom.window.EventTarget();
   const original = Object.getOwnPropertyDescriptor(globalThis, "self");
   Object.defineProperty(globalThis, "self", { configurable: true, value: worker });
@@ -288,105 +354,143 @@ test("two console tabs share one server connection and receive only their subscr
       const messages: unknown[] = [];
       const port = Object.assign(new dom.window.EventTarget(), {
         postMessage(message: unknown) { messages.push(message); },
-        onmessage: null as null | ((event: { data: { topics?: string[]; close?: boolean } }) => void),
+        onmessage: null as null | ((event: { data: { topics?: string[]; close?: boolean; retry?: boolean } }) => void),
         close() {},
       });
       worker.dispatchEvent(Object.assign(new dom.window.Event("connect"), { ports: [port] }));
       assert.ok(port.onmessage);
       return { messages, subscribe: (...topics: string[]) => port.onmessage!({ data: { topics } }),
+        retry: () => port.onmessage!({ data: { retry: true } }),
         close: () => port.onmessage!({ data: { close: true } }) };
     }
+    const changes = (messages: unknown[]) => messages.filter((m) => (m as { topic?: string }).topic);
+    const states = (messages: unknown[]) => messages.flatMap((m) => (m as { stream?: string }).stream ?? []);
+
     const list = connectTab();
     list.subscribe("network");
-    const source = EventSourceFixture.sources[0];
-    source.readyState = EventSourceFixture.OPEN;
+    await flush();
+    assert.equal(server.connections.length, 1);
+    assert.deepEqual(server.requests.map(({ url, accept, credentials }) => ({ url, accept, credentials })),
+      [{ url: "/api/v1/events", accept: "text/event-stream", credentials: "include" }]);
     const detail = connectTab();
     detail.subscribe("network", "node");
-    assert.equal(EventSourceFixture.sources.length, 1);
-    assert.deepEqual(detail.messages, [{ topic: "node", data: '{"reason":"connected"}' }]);
-    source.emit("network", { id: 3 });
-    assert.deepEqual(list.messages, [{ topic: "network", data: '{"id":3}' }]);
-    assert.deepEqual(detail.messages.slice(1), list.messages);
+    await flush();
+    assert.equal(server.connections.length, 1, "a second tab shares the open stream");
+    assert.deepEqual(changes(detail.messages), [{ topic: "node", data: '{"reason":"connected"}' }]);
+    server.latest().send('{"id":3}', "network");
+    await flush();
+    assert.deepEqual(changes(list.messages), [{ topic: "network", data: '{"id":3}' }]);
+    assert.deepEqual(changes(detail.messages).slice(1), changes(list.messages));
     detail.subscribe("node");
-    source.emit("network", { id: 4 });
-    assert.equal(detail.messages.length, 2);
+    server.latest().send('{"id":4}', "network");
+    await flush();
+    assert.equal(changes(detail.messages).length, 2, "an unsubscribed topic is not delivered");
     list.close();
-    assert.equal(source.closeCount, 0);
-    source.emit("node", { id: 6 });
-    assert.deepEqual(detail.messages.at(-1), { topic: "node", data: '{"id":6}' });
-    assert.equal(list.messages.length, 2);
+    assert.equal(server.latest().aborted, false);
+    server.latest().send('{"id":6}', "node");
+    await flush();
+    assert.deepEqual(changes(detail.messages).at(-1), { topic: "node", data: '{"id":6}' });
     detail.close();
-    assert.equal(source.closeCount, 1);
+    await flush();
+    assert.equal(server.latest().aborted, true, "the last tab leaving closes the stream");
 
-    let checks = 0;
-    globalThis.fetch = async () => { checks++; return Response.json({ code: "AUTHENTICATION_REQUIRED" }, { status: 401 }); };
-    t.mock.method(Math, "random", () => 0.5);
+    // A dropped stream: pages hear "down" at once, the stream is asked again
+    // after 2 s (here 1.8 s with the jitter), and on reopen pages that missed
+    // changes are told to refetch.
     const live = connectTab();
     live.subscribe("network");
-    const lost = EventSourceFixture.sources.at(-1)!;
-    const before = EventSourceFixture.sources.length;
+    await flush();
+    const first = server.latest();
+    first.reset();
+    await flush();
+    assert.deepEqual(states(live.messages), ["open", "down"]);
+    assert.equal(authMe.checks, 1, "a break checks the login once");
     const peer = connectTab();
     peer.subscribe("instance");
-    lost.fail(); // The browser retries while CONNECTING.
-    t.mock.timers.tick(10_000);
-    assert.equal(EventSourceFixture.sources.length, before);
-    await Promise.resolve();
-    await Promise.resolve();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(checks, 1);
-    assert.deepEqual(peer.messages.at(-1), { error: true, status: 401, code: "AUTHENTICATION_REQUIRED" });
+    assert.deepEqual(states(peer.messages), ["down"], "a tab joining a down stream hears it at once");
+    t.mock.timers.tick(1_799);
+    await flush();
+    assert.equal(server.connections.length, 2);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(server.connections.length, 3);
+    assert.deepEqual(states(live.messages), ["open", "down", "open"]);
+    assert.deepEqual(changes(live.messages).at(-1), { topic: "network", data: '{"reason":"resync"}' });
     peer.close();
-    lost.readyState = EventSourceFixture.CLOSED;
-    lost.fail(); lost.fail();
-    t.mock.timers.tick(10_000);
-    assert.equal(EventSourceFixture.sources.length, before + 1, "replace a terminal stream once");
-    for (const delay of [5_400, 10_800, 21_600, 27_000, 27_000]) {
-      const failing = EventSourceFixture.sources.at(-1)!;
-      live.subscribe("network");
-      failing.readyState = EventSourceFixture.CLOSED;
-      failing.fail();
+
+    // A member that is not serving: 503 with Retry-After is asked again after it,
+    // never before (here 2.2 s with the jitter).
+    const refusals = sseServer("/api/v1/events", [{ kind: "refuse", status: 503, headers: { "Retry-After": "2" }, body: "member business service is not ready\n" }]);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/events") return refusals.fetch(input, init);
+      return server.fetch(input, init);
+    }) as typeof fetch;
+    server.latest().end();
+    await flush();
+    t.mock.timers.tick(1_800);
+    await flush();
+    assert.equal(refusals.requests.length, 1);
+    t.mock.timers.tick(2_199);
+    await flush();
+    assert.equal(refusals.requests.length, 1, "not before the server's Retry-After");
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(refusals.connections.length, 1);
+
+    // Refusals without Retry-After (a proxy's 502, a lost login) back off 3 s,
+    // 6 s, 12 s, 24 s, 30 s (times 0.9 here); a page's retry asks at once.
+    authMe.answer = Response.json({ code: "AUTHENTICATION_REQUIRED" }, { status: 401 });
+    const refuse = { kind: "refuse" as const, status: 502, body: "bad gateway" };
+    const gateway = sseServer("/api/v1/events", [refuse, refuse, refuse, refuse, refuse, refuse]);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/events") return gateway.fetch(input, init);
+      return server.fetch(input, init);
+    }) as typeof fetch;
+    refusals.latest().reset();
+    await flush();
+    t.mock.timers.tick(1_800);
+    await flush();
+    assert.equal(gateway.requests.length, 1);
+    assert.deepEqual(live.messages.filter((m) => (m as { error?: boolean }).error).at(-1), { error: true, status: 401, code: "AUTHENTICATION_REQUIRED" });
+    for (const delay of [2_700, 5_400, 10_800, 21_600, 27_000]) {
+      const asked = gateway.requests.length;
       t.mock.timers.tick(delay - 1);
-      assert.equal(EventSourceFixture.sources.at(-1), failing);
+      await flush();
+      assert.equal(gateway.requests.length, asked, `not before ${delay} ms`);
       t.mock.timers.tick(1);
-      assert.notEqual(EventSourceFixture.sources.at(-1), failing);
+      await flush();
+      assert.equal(gateway.requests.length, asked + 1, `asked again after ${delay} ms`);
     }
-    const recovered = EventSourceFixture.sources.at(-1)!;
-    recovered.readyState = EventSourceFixture.OPEN;
-    recovered.onopen?.();
-    assert.deepEqual(live.messages.at(-1), { topic: "network", data: '{"reason":"resync"}' });
-    recovered.emit("network", { id: 7 });
-    assert.deepEqual(live.messages.at(-1), { topic: "network", data: '{"id":7}' });
+    live.retry();
+    await flush();
+    assert.equal(gateway.connections.length, 1, "a page's retry reconnects at once");
+    assert.equal(states(live.messages).at(-1), "open");
+
+    // A tab that stops renewing is forgotten; the stream closes with the last one.
     const abandoned = connectTab();
     abandoned.subscribe("deployment");
     for (let i = 0; i < 12; i++) {
       t.mock.timers.tick(30_000);
       live.subscribe("network");
     }
-    recovered.emit("deployment", { id: 8 });
-    assert.deepEqual(abandoned.messages, [], "discard a tab that never sent close");
+    await flush();
+    gateway.latest().send('{"id":8}', "deployment");
+    await flush();
+    assert.deepEqual(changes(abandoned.messages), [], "discard a tab that never sent close");
     abandoned.subscribe("deployment", "instance");
     const refreshed = ["deployment", "instance"].map(topic => ({ topic, data: '{"reason":"resync"}' }));
-    assert.deepEqual(abandoned.messages, refreshed, "resuming a lease refreshes every subscribed topic");
+    assert.deepEqual(changes(abandoned.messages), refreshed, "resuming a lease refreshes every subscribed topic");
     abandoned.subscribe("deployment", "instance");
-    assert.deepEqual(abandoned.messages, refreshed, "ordinary heartbeat does not refetch");
+    assert.deepEqual(changes(abandoned.messages), refreshed, "ordinary heartbeat does not refetch");
     abandoned.close();
-    recovered.readyState = EventSourceFixture.CLOSED;
-    recovered.fail();
-    t.mock.timers.tick(2_700);
-    assert.notEqual(EventSourceFixture.sources.at(-1), recovered, "successful open resets backoff");
-    const last = EventSourceFixture.sources.at(-1)!;
+    const last = gateway.latest();
     t.mock.timers.tick(360_000);
-    assert.equal(last.closeCount, 1, "close the stream when the last page stops renewing");
-    live.subscribe("network"); // A suspended page can resume on its original port.
-    const resumed = EventSourceFixture.sources.at(-1)!;
-    resumed.emit("network", { id: 9 });
-    assert.deepEqual(live.messages.at(-1), { topic: "network", data: '{"id":9}' });
-    resumed.readyState = EventSourceFixture.CLOSED;
-    resumed.fail();
-    const atClose = EventSourceFixture.sources.length;
-    live.close();
-    t.mock.timers.tick(10_000);
-    assert.equal(EventSourceFixture.sources.length, atClose, "no reconnect after the last page left");
+    await flush();
+    assert.equal(last.aborted, true, "close the stream when the last page stops renewing");
+    const atClose = gateway.requests.length;
+    t.mock.timers.tick(60_000);
+    await flush();
+    assert.equal(gateway.requests.length, atClose, "no reconnect after the last page left");
   } finally {
     if (original) Object.defineProperty(globalThis, "self", original);
     else Reflect.deleteProperty(globalThis, "self");

@@ -5,11 +5,14 @@
 # changes: grep the "--- PASS: <Test> (<n>s)" lines out of .testlogs/l2.log
 # from a full (unsharded) run and write the name and seconds here.
 TestAgentBatchUpgradeConfirmsBothReplacementProcesses 149.23
+TestAgentUpgradeFinishesWhileCredentialsRotate 141.61
 TestProcessOutOfBandRecoveryAdoptsDockerContainer 129.11
 TestHygonUnavailableSurvivesAgentReconnect 103.94
+TestServerUpgradeAndRestartKeepRotatedCredentials 88.17
 TestModelFetchMovesPastAHangingSite 88.15
 TestServerDialAgentUpgradesWithoutReachingTheServer 83.78
 TestAMixedHostSwitchesWhichVendorItsNodeManages 82.82
+TestExperienceEnvironmentServesAcrossCredentialRotation 75.74
 TestAgentUpgradeEndpointAtomicallyReplacesBinary 72.60
 TestConsoleUpgradeRollsBackUnderTheNoSystemdSupervisor 66.68
 TestProcessABatchOnAnOfflineDeploymentSurvivesPreemption 66.34
@@ -72,6 +75,7 @@ TestSSHInstallSHAMismatchDoesNotReplaceFinalBinary 0.02
 TestSSHInstallUploadsVerifiesAndAtomicallyReplacesMissingDirectory 0.02
 TestFleet1000NodesRedeployChurnAcrossProcesses 0.00
 TestFleetAMDPercentRequiresExplicitBoundedConfiguration 0.00
+TestFleetBenchmarkQueueDrainAcrossProcesses 0.00
 TestFleetGatewayLoadAcrossProcesses 0.00
 TestFleetLogCenterScaleAcrossProcesses 0.00
 TestFleetServerOriginBenchmarkAcrossProcesses 0.00

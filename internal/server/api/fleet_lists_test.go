@@ -210,7 +210,7 @@ func TestDashboardSummaryCountsTheFleet(t *testing.T) {
 		t.Fatal(err)
 	}
 	deploy := func(name string, sleepable bool, instanceState string) {
-		dep, err := n.store.CreateDeployment(&store.Deployment{Name: name, ModelID: model.ID, NodeID: nodeA.ID, Replicas: 1, Sleepable: sleepable})
+		dep, err := createDeployment(n.store, &store.Deployment{Name: name, ModelID: model.ID, NodeID: nodeA.ID, Replicas: 1, Sleepable: sleepable})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +298,7 @@ func TestDashboardSummaryGroupsMixedNodeCardsByTheirOwnVendor(t *testing.T) {
 func TestDashboardSummaryOfAnEmptyFleet(t *testing.T) {
 	n := newNetworkAPI(t)
 	raw := n.memberGet("/api/v1/dashboard/summary")
-	const want = `{"current_metrics":{"utilization_pct":null,"temperature_c":null,"power_watts":null,"memory_used_bytes":null,"vram_used_bytes":null,"vram_total_bytes":null},"nodes":{"total":0,"online":0,"offline":0,"connecting":0,"gpus":0,"unusable_gpus":0,"vram_gib":0,"memory_gib":0},"deployments":{"total":0,"running":0,"warming":0,"sleeping":0,"pending":0,"other":0,"sleepable":0},"cards":{"nodes":0,"online_nodes":0,"cards":0,"awake":0,"asleep":0,"free":0,"held_outside":0,"unhealthy":0,"offline":0,"contention":{"waiting_wakes":0,"held_requests":0,"yields_last_hour":0},"allocated":0},"tasks":{"batches":null,"benchmarks":0},"by_vendor":[],"label_keys":[],"label_key":"","by_label":[]}`
+	const want = `{"current_metrics":{"utilization_pct":null,"temperature_c":null,"power_watts":null,"memory_used_bytes":null,"vram_used_bytes":null,"vram_total_bytes":null},"nodes":{"total":0,"online":0,"offline":0,"connecting":0,"gpus":0,"unusable_gpus":0,"vram_gib":0,"memory_gib":0},"deployments":{"total":0,"running":0,"warming":0,"sleeping":0,"pending":0,"other":0,"sleepable":0},"cards":{"nodes":0,"online_nodes":0,"cards":0,"awake":0,"asleep":0,"free":0,"held_outside":0,"unhealthy":0,"offline":0,"contention":{"waiting_wakes":0,"held_requests":0,"yields_last_hour":0},"allocated":0},"tasks":{"batches":null,"benchmarks":0,"benchmarks_queued":0},"by_vendor":[],"label_keys":[],"label_key":"","by_label":[]}`
 	if string(raw) != want+"\n" && string(raw) != want {
 		t.Fatalf("empty summary\n got: %s\nwant: %s", raw, want)
 	}
@@ -400,7 +400,7 @@ func TestDashboardSummaryDoesNotCountSleepingDeploymentsAsRunning(t *testing.T) 
 		t.Fatal(err)
 	}
 	mk := func(name string) uint {
-		dep, err := n.store.CreateDeployment(&store.Deployment{Name: name, ModelID: model.ID, NodeID: nodeA.ID, Replicas: 1, Sleepable: true})
+		dep, err := createDeployment(n.store, &store.Deployment{Name: name, ModelID: model.ID, NodeID: nodeA.ID, Replicas: 1, Sleepable: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,10 +452,10 @@ func TestDashboardSummaryCountsUnnamedStatesAsOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.store.CreateDeployment(&store.Deployment{Name: "queued", ModelID: model.ID, Replicas: 1}); err != nil {
+	if _, err := createDeployment(n.store, &store.Deployment{Name: "queued", ModelID: model.ID, Replicas: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.store.CreateDeployment(&store.Deployment{Name: "stopped", ModelID: model.ID, Replicas: 1, State: store.DeployStopped}); err != nil {
+	if _, err := createDeployment(n.store, &store.Deployment{Name: "stopped", ModelID: model.ID, Replicas: 1, State: store.DeployStopped}); err != nil {
 		t.Fatal(err)
 	}
 	var got dto.DashboardSummary
@@ -482,7 +482,7 @@ func TestDashboardSummaryWireJSONWithUnknownCardsAndEveryBucket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"current_metrics":{"utilization_pct":null,"temperature_c":null,"power_watts":null,"memory_used_bytes":null,"vram_used_bytes":null,"vram_total_bytes":null},"nodes":{"total":0,"online":0,"offline":0,"connecting":0,"gpus":0,"unusable_gpus":0,"vram_gib":0,"memory_gib":0},"deployments":{"total":10,"running":3,"warming":2,"sleeping":1,"pending":2,"other":2,"sleepable":4},"cards":null,"tasks":{"batches":null,"benchmarks":1},"by_vendor":[],"label_keys":[],"label_key":"","by_label":[]}`
+	const want = `{"current_metrics":{"utilization_pct":null,"temperature_c":null,"power_watts":null,"memory_used_bytes":null,"vram_used_bytes":null,"vram_total_bytes":null},"nodes":{"total":0,"online":0,"offline":0,"connecting":0,"gpus":0,"unusable_gpus":0,"vram_gib":0,"memory_gib":0},"deployments":{"total":10,"running":3,"warming":2,"sleeping":1,"pending":2,"other":2,"sleepable":4},"cards":null,"tasks":{"batches":null,"benchmarks":1,"benchmarks_queued":0},"by_vendor":[],"label_keys":[],"label_key":"","by_label":[]}`
 	if string(got) != want {
 		t.Fatalf("wire JSON\n got: %s\nwant: %s", got, want)
 	}

@@ -3,13 +3,17 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store/zstack/cloud"
 	"gpuworks.ai/gpuworks/internal/uninstallcheck"
 )
@@ -19,7 +23,7 @@ import (
 // journal mode. Missing/older schemas remain unknown instead of appearing empty.
 // Persisted status is not evidence that remote processes or billing have stopped.
 func ReadUninstallInventory(ctx context.Context, path string) []uninstallcheck.Item {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, uninstallReadTimeout)
 	defer cancel()
 	unknown := func() []uninstallcheck.Item {
 		return []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Summary: "Persisted resource inventory could not be captured safely within the read-only snapshot limits", Action: "Check the local database, read permissions and temporary disk space; retry when database writes settle and no rollback journal remains. Snapshots allow 256 MiB per database/WAL file and 10 seconds. Inspect nodes and cloud accounts, or explicitly retain resources with --keep-resources."}}
@@ -45,6 +49,71 @@ func ReadUninstallInventory(ctx context.Context, path string) []uninstallcheck.I
 		return unknown()
 	}
 	defer func() { _ = tx.Rollback() }()
+	return uninstallInventoryFrom(ctx, tx)
+}
+
+// uninstallQuerier is the read transaction the inventory queries run in.
+type uninstallQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// UninstallDatabaseUnknown is the one checklist item of a database the
+// inventory could not read, with the reason code (messages.ErrorUninstall*) a
+// script reads instead of the summary.
+func UninstallDatabaseUnknown(code, summary, action string, details ...string) []uninstallcheck.Item {
+	return []uninstallcheck.Item{{ID: "server.database", Status: uninstallcheck.Unknown, Code: code, Summary: summary, Details: details, Action: action}}
+}
+
+// uninstallReadTimeout bounds the inventory queries; starting a replicated
+// database's process has its own bound (uninstallStartTimeout).
+const (
+	uninstallReadTimeout  = 10 * time.Second
+	uninstallStartTimeout = time.Minute
+)
+
+// ReadUninstallInventoryWith is ReadUninstallInventory on o.Backend. A
+// replicated database is opened the way a maintenance command opens it,
+// without migration (o.Release included); a build without the cluster
+// runtime reports a replicated database it cannot read with
+// messages.ErrorUninstallDatabaseNeedsClusterRuntime.
+func ReadUninstallInventoryWith(ctx context.Context, path string, o OpenOptions) []uninstallcheck.Item {
+	if !o.Backend.Replicated() {
+		if o.Release != nil {
+			defer o.Release()
+		}
+		if err := refuseBesideReplica(path); err != nil {
+			return UninstallDatabaseUnknown(messages.ErrorUninstallDatabaseNeedsClusterRuntime, "The database is replicated, which this gpuworks build cannot read", "Run uninstall with the installed gpuworks binary, which is built with the cluster runtime, or explicitly retain resources with --keep-resources.", err.Error())
+		}
+		return ReadUninstallInventory(ctx, path)
+	}
+	var items []uninstallcheck.Item
+	start, cancel := context.WithTimeout(ctx, uninstallStartTimeout)
+	defer cancel()
+	err := readMaintenanceWith(start, path, o, func(ctx context.Context, db *gorm.DB) error {
+		read, cancel := context.WithTimeout(ctx, uninstallReadTimeout)
+		defer cancel()
+		// One snapshot for every query, on the guarded pool: the queries
+		// only read.
+		tx := db.WithContext(read).Begin()
+		if tx.Error != nil {
+			return tx.Error
+		}
+		defer tx.Rollback()
+		items = uninstallInventoryFrom(read, tx.Statement.ConnPool)
+		return nil
+	})
+	if err != nil {
+		var inUse *DatabaseInUseError
+		if errors.As(err, &inUse) {
+			return UninstallDatabaseUnknown(messages.ErrorUninstallDatabaseInUse, "Another gpuworks process holds the replicated database", "Stop the server with `gpuworks stop --dir <installation>` and run uninstall again, or explicitly retain resources with --keep-resources.", err.Error())
+		}
+		return UninstallDatabaseUnknown(messages.ErrorUninstallDatabaseNotRead, "Persisted resource inventory could not be read from the replicated database", "Check the details, or inspect nodes and cloud accounts and explicitly retain resources with --keep-resources.", err.Error())
+	}
+	return items
+}
+
+// uninstallInventoryFrom runs the whitelisted inventory queries in tx.
+func uninstallInventoryFrom(ctx context.Context, tx uninstallQuerier) []uninstallcheck.Item {
 	// Queries name the migrated columns, not the Go fields: GORM spells
 	// Instance.GPUIndexes' column "gp_uindexes", so it is aliased back to the
 	// readable name the checklist details print.

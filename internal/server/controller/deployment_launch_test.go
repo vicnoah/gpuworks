@@ -7,6 +7,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // TestEnsureDeploymentModelsPresentStopsRepushingAfterModelFileFailed proves
@@ -16,7 +17,7 @@ import (
 // reconcileDeployment re-issues the identical doomed download forever with no
 // backoff and no operator-visible signal.
 func TestEnsureDeploymentModelsPresentStopsRepushingAfterModelFileFailed(t *testing.T) {
-	st, err := store.Open("file:controller_model_file_failed_no_repush?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_model_file_failed_no_repush"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestEnsureDeploymentModelsPresentStopsRepushingAfterModelFileFailed(t *test
 // pushed, proving the failed-state check above does not disable pushes
 // generally.
 func TestEnsureDeploymentModelsPresentPushesPendingModelFile(t *testing.T) {
-	st, err := store.Open("file:controller_model_file_pending_pushes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_model_file_pending_pushes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

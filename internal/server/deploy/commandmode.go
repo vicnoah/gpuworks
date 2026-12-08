@@ -1,9 +1,9 @@
 package deploy
 
 import (
-	"encoding/json"
-	"fmt"
-	"strings"
+	"errors"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // CommandMode controls which part of a container's command is owned by the
@@ -75,31 +75,31 @@ func WithEntrypoint(engine Engine, built ResolvedLaunch, entrypoint []string) Re
 	return built
 }
 
-func ParseCommandDisplay(display string) ([]string, error) {
-	display = strings.TrimSpace(display)
-	if display == "" {
-		return nil, fmt.Errorf("command must not be empty")
+// commandFieldPaths names the request path of each command override's form
+// control.
+var commandFieldPaths = map[string]string{
+	ParamFieldContainerCmd:        "container_overrides.cmd_display",
+	ParamFieldContainerEntrypoint: "container_overrides.entrypoint_display",
+}
+
+// ParseCommandDisplay reads a command or entrypoint override typed as text,
+// with the same rules as the extra_args box (parseArgvText), so a quoted value
+// stays one argument. FormatArgsText writes argv back in this form. field is
+// the form control the text came from (ParamFieldContainerCmd or
+// ParamFieldContainerEntrypoint). A refusal is FIELD_INVALID naming the
+// request path in params.field, wrapping a ParamError on the control.
+func ParseCommandDisplay(field, display string) ([]string, error) {
+	argv, err := parseArgvText(field, display)
+	if err == nil && len(argv) == 0 {
+		err = argvTextError(field, ArgvTextEmpty, errors.New("command must not be empty"))
 	}
-	if strings.HasPrefix(display, "[") {
-		var argv []string
-		if err := json.Unmarshal([]byte(display), &argv); err != nil {
-			return nil, fmt.Errorf("expected JSON string array: %w", err)
-		}
-		if len(argv) == 0 {
-			return nil, fmt.Errorf("command array must not be empty")
-		}
-		return argv, nil
+	if err != nil {
+		path := commandFieldPaths[field]
+		params := ArgvTextParams(err)
+		params["field"] = path
+		return nil, messages.WrapProductError(messages.ErrorFieldInvalid, path+": "+err.Error(), params, err)
 	}
-	var out []string
-	for _, part := range strings.Fields(display) {
-		if part != "" {
-			out = append(out, part)
-		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("command must not be empty")
-	}
-	return out, nil
+	return argv, nil
 }
 
 func cloneEnv(in map[string]string) map[string]string {

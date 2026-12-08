@@ -26,7 +26,7 @@ func TestCtrlSendClearsDeadlineAfterEachCompleteEnvelope(t *testing.T) {
 	now := time.Now().Add(time.Hour)
 	h.now = func() time.Time { return now }
 	s := newSession(h, nil, conn)
-	t.Cleanup(func() { _ = right.Close(); s.Close() })
+	t.Cleanup(func() { _ = right.Close(); s.End(endRevoked) })
 	received := make(chan proto.Envelope, 2)
 	go func() {
 		dec := json.NewDecoder(right)

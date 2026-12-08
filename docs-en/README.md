@@ -136,6 +136,7 @@ see the index in [`artifacts/README.md`](../artifacts/README.md)). Chinese origi
 - [AMD Integration and Hardware Validation](dev/amd-hardware-validation.md)
 - [Benchmark Information and Reporting Standards](dev/benchmark-reporting-standard.md)
 - [Observability Limits of Per-Request Engine Queue Time](dev/engine-queue-observation.md)
+- [Rules for Batch Operations](dev/batch-operations.md)
 - [Browser E2E Testing Standards](../test/e2e/browser-e2e-testing-standard.md)
 - [Releases and Embedded Assets](dev/release.md)
 - [Contributing and Document Placement](dev/contributing.md)
@@ -162,5 +163,5 @@ see the index in [`artifacts/README.md`](../artifacts/README.md)). Chinese origi
 <!-- translation-source-sha256: 37a93fcc0763f871e216200ec1fd2f2ee2302d961fd043c647b750848c105844 ### Reference -->
 <!-- translation-source-sha256: f82bd928b3e7493fdc76f8e101c3d5f32b5f94cfb5b2566960cb6edf529e78f8 ## Why It Is Designed This Way -->
 <!-- translation-source-sha256: 51ca17b50a9e4d6b765cd07edb97987efbb50065558fac90c490198271464fcc ## Release Notes -->
-<!-- translation-source-sha256: 685f98c9a390cb15c42062493952623da68b4d4aeaf2cf5ad9bfd652494eea27 ## Developer Documentation -->
+<!-- translation-source-sha256: a096c4546561415f29fc4fdbf6620470b0c551e04e3fc30c62cdfcf6e6011438 ## Developer Documentation -->
 <!-- translation-source-sha256: 69e1dc41f912694773f9570f06e6e98f87d7af73495f7851d6cbd62a14e97720 ## Document Placement Rules -->

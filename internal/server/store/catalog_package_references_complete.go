@@ -28,7 +28,7 @@ func (s *Store) CompleteCatalogPackageReferences(ctx context.Context) ([]string,
 		UNION ALL SELECT 1, id, package_digest FROM inference_specs WHERE package_digest <> ''
 		UNION ALL SELECT 2, id, template_snapshot FROM deployments WHERE template_snapshot <> ''
 		UNION ALL SELECT 3, id, spec FROM instances WHERE spec <> ''`
-	if err := s.db.WithContext(ctx).Raw(query).Scan(&rows).Error; err != nil {
+	if err := acrossTenants(s.db).db.WithContext(ctx).Raw(query).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read catalog package reference inventory: %w", err)
 	}
 	if err := ctx.Err(); err != nil {

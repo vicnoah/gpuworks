@@ -86,7 +86,7 @@ func TestHeartbeatWithoutAnIntervalIsSkippedAndLoggedOnce(t *testing.T) {
 	<-r.storage.trigger
 	r.checkStorages(context.Background(), true)
 	for i := 0; i < 3; i++ {
-		r.refreshHeartbeats()
+		r.storageWork().refreshHeartbeats()
 	}
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(heartbeatFile(shared)); err == nil {
@@ -119,7 +119,7 @@ func TestPeersRequestWithoutFreshnessIsRefused(t *testing.T) {
 	r.applyStorages([]proto.StorageTask{{ID: 2, Name: "shared", Type: proto.StorageSharedDir, Path: shared}})
 	<-r.storage.trigger
 	r.checkStorages(context.Background(), true)
-	if _, err := r.rpcStoragePeers(mustRaw(t, proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", ControlPlaneName: "team-a"})); err == nil ||
+	if _, err := r.OnRPC(context.Background(), proto.RPCStoragePeers, mustRaw(t, proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", ControlPlaneName: "team-a"})); err == nil ||
 		!strings.Contains(err.Error(), "fresh_seconds") {
 		t.Fatalf("peers without freshness = %v", err)
 	}
@@ -127,7 +127,7 @@ func TestPeersRequestWithoutFreshnessIsRefused(t *testing.T) {
 		t.Fatal("a refused request still wrote the heartbeat")
 	}
 	// Removing the heartbeat states no freshness and needs none.
-	if _, err := r.rpcStoragePeers(mustRaw(t, proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", Remove: true})); err != nil {
+	if _, err := r.OnRPC(context.Background(), proto.RPCStoragePeers, mustRaw(t, proto.StoragePeersParams{StorageID: 2, ControlPlaneID: "cp-a", Remove: true})); err != nil {
 		t.Fatalf("remove = %v", err)
 	}
 }

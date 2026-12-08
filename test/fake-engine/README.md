@@ -4,8 +4,8 @@ Static test engine shared by L1 fake drivers and optional L3 Docker tests. It
 validates that the mounted model contains `config.json`, records argv at
 `fake-engine-argv.json` in the standard temporary directory (`/tmp` by default), and serves the health/OpenAI/sleep endpoints.
 Its protocol fixture covers chat and text completions (sync and SSE), embeddings, rerank, audio
-transcription and speech, image generation, and the asynchronous video
-create/poll/content/cancel lifecycle, and vLLM's root `/tokenize` and
+transcription and speech, image generation and edits, the asynchronous video
+create/poll/content/cancel lifecycle, the realtime transcription WebSocket, and vLLM's root `/tokenize` and
 `/detokenize` (prompt or chat messages; a byte-level tokenizer, with vLLM's
 reply keys, defaults and error bodies). Invalid methods, encodings, and required
 fields return OpenAI-shaped errors so upper-layer tests cannot pass against an
@@ -15,10 +15,27 @@ Build locally with `make fake-engine`; build an optional image with
 `make fake-engine-image`. It is test infrastructure and must not be used as a
 production inference image.
 
+The default image is `FROM scratch` and has no shell. Tests that need one in
+the engine container (to write a log marker or open a terminal) use
+`make fake-engine-shell-image`, which builds `Dockerfile.shell` as
+`gpuworks/fake-engine:test-sh`: the same engine on busybox
+(`GPUWORKS_L3_SHELL_BASE_IMAGE`, default `busybox:1.36`), saved to
+`fake-engine-sh.tar`. It is a separate file, so building the default
+`Dockerfile` never needs the busybox base image.
+
 Set `FAKE_ENGINE_STARTUP_DELAY`, `FAKE_ENGINE_CRASH_ON_START`,
 `FAKE_ENGINE_HEALTH_503`, or `FAKE_ENGINE_OOM_EXIT` to exercise the matching
 reconcile/error paths. `--dialect vllm|sglang` is accepted for both CLI
 families; all arguments are recorded for assertions.
+
+Two debug switches force an error status on a running instance.
+`POST /debug/status-override?code=N` makes chat and text completions answer N.
+`POST /debug/health-override?code=N` makes `/health` answer N, which must be
+from 400 to 599. In both, `code=0` clears the switch and `GET` reads it back;
+a cleared health switch leaves `/health` as the engine started, so still 503
+under `FAKE_ENGINE_HEALTH_503=1`. The agent retires an awake engine whose
+`/health` has failed for 3 minutes in a row, so the health switch lets a test
+make an instance need recovery without killing the process.
 
 ## Generation fixture contract
 
@@ -46,6 +63,42 @@ requests. `FAKE_ENGINE_PROMPT_TOKENS`, `FAKE_ENGINE_COMPLETION_TOKENS`, and
 request, but this fixture only reports final totals: it does not simulate
 intermediate cumulative usage or reasoning-token accounting. No token count is
 inferred from character or chunk counts.
+
+## Multimodal input and realtime
+
+Chat messages may carry content-part arrays, parsed as vLLM's
+`chat_utils.py` parses them: a typed part takes its payload from the type's
+field (`text`, `image_url.url`, `audio_url.url`, `video_url.url`,
+`input_audio` with base64 `data` and a `format`, and the other types vLLM
+knows); an untyped part is typed by the media field it carries; a text part
+without text is skipped. A part without a type or media field, an unknown
+type, a data URL that is not base64 or does not decode, a `file:` URL (no
+`--allowed-local-media-path`) or another scheme is refused with a 400
+`invalid_request_error`. Remote URLs are never fetched. The fixture plays a
+model that accepts every modality; refusing a modality a model was not
+declared with is the gateway's check. The answer is the configured text.
+
+`POST /v1/images/edits` follows the captured vLLM-Omni schema: multipart,
+`prompt` required, the source as `image`/`image[]` files or `url`/`url[]`
+fields; the answer is an `ImageGenerationResponse`.
+
+`GET /v1/realtime` speaks vLLM's realtime transcription protocol: the server
+opens with `session.created`; `session.update` names the model at the top
+level; `input_audio_buffer.append` carries base64 PCM16; a commit starts a
+transcription, each chunk appended while it runs is answered with one
+`transcription.delta` (the next word of the configured text), and a commit
+with `final: true` ends it with `transcription.done` (`text` and the
+configured usage). Refusals are `{"type":"error","error":...,"code":...}`
+events (`invalid_event`, `model_not_found`, `model_not_validated`,
+`invalid_audio`, `unknown_event`, `invalid_json`). Two choices follow what the
+product serves rather than pristine upstream: a final commit with nothing
+running transcribes the buffered audio (the catalog's Voxtral patch), and a
+valid `session.update` is acknowledged with `session.updated`, which the
+console's realtime log shows.
+
+Like every `/v1` route except `/v1/models`, chat, image edits and the
+realtime upgrade wait while the engine sleeps and are served after
+`/wake_up`.
 
 ## Sleep and weight validity
 

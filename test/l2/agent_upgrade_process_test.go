@@ -222,7 +222,9 @@ func TestAgentBatchUpgradeConfirmsBothReplacementProcesses(t *testing.T) {
 }
 
 // Local installer confirmation alone does not prove that the durable control
-// plane observed a fresh, normal target-version session.
+// plane observed a fresh, normal target-version session. Callers wait here
+// before waitUpgradeConfirmed: that registration is also what makes the local
+// marker check meaningful.
 func waitUpgradeRunFromResponse(t *testing.T, base, token string, response []byte) {
 	t.Helper()
 	var accepted struct {
@@ -232,7 +234,10 @@ func waitUpgradeRunFromResponse(t *testing.T, base, token string, response []byt
 		t.Fatalf("missing durable upgrade run: %s (%v)", response, err)
 	}
 	var run dto.AgentUpgradeRun
-	deadline := time.Now().Add(30 * time.Second)
+	// Callers wait here first, straight after the upgrade request, so this
+	// covers the download, smoke run and restart as well as registration
+	// (the same 90 s the batch test allows).
+	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		upgradeJSON(t, base, token, http.MethodGet, fmt.Sprintf("/agent-upgrades/%d", accepted.RunID), nil, http.StatusOK, &run)
 		if run.Counts.Succeeded == 1 {

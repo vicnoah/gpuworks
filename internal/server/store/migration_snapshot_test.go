@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // timestampLiteral matches the time literals of a dumped row: migration
@@ -32,7 +33,7 @@ func normalizedDump(t *testing.T, db *gorm.DB) []string {
 
 func openRawMemory(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	gdb, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	gdb, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestAnInMemoryStoreThatAlreadyHasTablesRunsTheRealChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := time.Now().UTC()
-	s, err := Open("file:snapshot_nonempty?mode=memory&cache=shared", bus.New())
+	s, err := Open(memdb.DSN(t, "snapshot_nonempty"), bus.New())
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

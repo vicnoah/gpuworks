@@ -17,8 +17,8 @@ const businessTransientReopenWait = 3 * time.Second
 // successful proof can reopen the current closure: a leadership flap or a
 // rejoin closes admission for seconds while the loop keeps retrying. A
 // stopped, canceled, or never-started loop is a definitive closure and must
-// not hold requests. The invalidation owner is required, as in the
-// background check in waitForReadinessRenewal. A closure is transient only
+// not hold requests. The invalidation owner is required: without one nothing
+// withdraws a generation the loop gave up on. A closure is transient only
 // within the lifetime the last successful proof would have had: a member
 // that has not proven since then (a partitioned minority, or one that never
 // proved) refuses at once instead of after every request's wait budget.
@@ -29,7 +29,7 @@ func (e *materialEligibility) activelyReproofing() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.running && !e.stopped && e.runCtx != nil && e.runCtx.Err() == nil && e.onInvalidated != nil &&
-		!e.provedAt.IsZero() && e.now().Before(e.provedAt.Add(materialEligibilityWindow))
+		!e.provedAt.IsZero() && e.now().Before(e.provedAt.Add(e.timing.window()))
 }
 
 // awaitTransientReopen holds a business request only while a live background

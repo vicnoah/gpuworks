@@ -5,12 +5,11 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
-
-	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 var ErrNotifyConflict = errors.New("notification request conflicts with a committed resource")
 
+// Ownership: platform.
 type CommittedNotification struct {
 	RequestKey string `gorm:"primaryKey;size:128"`
 	ResourceID string `gorm:"size:64;not null;uniqueIndex:idx_notify_topic_resource,priority:2"`
@@ -21,46 +20,6 @@ type CommittedNotification struct {
 }
 
 type agentStatusNoticeKey struct{}
-
-func (s *Store) CommitNotifiedInstance(ctx context.Context, requestKey, instanceUUID string, deliver bool) (*Instance, bool, error) {
-	if requestKey == "" || instanceUUID == "" {
-		return nil, false, errors.New("notification commit requires a request key and instance")
-	}
-	var inst Instance
-	created := false
-	err := s.schedulingWriter().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var existing CommittedNotification
-		err := tx.First(&existing, "request_key = ?", requestKey).Error
-		if err == nil {
-			if existing.ResourceID != instanceUUID {
-				return ErrNotifyConflict
-			}
-			return tx.Where("uuid = ?", existing.ResourceID).First(&inst).Error
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		inst = Instance{UUID: instanceUUID, State: proto.InstPending}
-		if err := tx.Create(&inst).Error; err != nil {
-			return err
-		}
-		note := CommittedNotification{RequestKey: requestKey, ResourceID: instanceUUID, Topic: "instance", Reason: "created"}
-		if err := tx.Create(&note).Error; err != nil {
-			return err
-		}
-		created = true
-		return nil
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	if deliver {
-		if _, err := s.ReconcileDroppedNotifications(ctx); err != nil {
-			return &inst, created, err
-		}
-	}
-	return &inst, created, nil
-}
 
 // ReconcileDroppedNotifications publishes commits whose notify never left the
 // process. It does not insert resources.

@@ -13,10 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestGPUInventoryDerivesPhysicalAndVGPUAllocation(t *testing.T) {
-	st, err := store.Open("file:gpu_inventory_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func TestGPUInventoryDerivesPhysicalAndVGPUAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	node, _ = st.NodeWithGPUs(node.UUID)
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "qwen", NodeID: node.ID, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "qwen", NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestGPUInventoryDerivesPhysicalAndVGPUAllocation(t *testing.T) {
 }
 
 func TestGPUInventoryCachesSnapshotForTwentySeconds(t *testing.T) {
-	st, err := store.Open("file:gpu_inventory_cache_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_cache_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestGPUInventoryCachesSnapshotForTwentySeconds(t *testing.T) {
 // virtual machine, or one held by somebody's own process, was offered in
 // the card list as free.
 func TestCardsThatTakeNoWorkAreNotShownAvailable(t *testing.T) {
-	st, err := store.Open("file:gpu_unusable_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "gpu_unusable_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +216,7 @@ func TestCardsThatTakeNoWorkAreNotShownAvailable(t *testing.T) {
 // starting read as "partitioned, but nothing to see". A stopped one holds
 // nothing and stays off.
 func TestDGPUListsSlicesFromTheMomentTheyHoldTheirQuota(t *testing.T) {
-	st, err := store.Open("file:dgpu_slice_states_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "dgpu_slice_states_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestDGPUListsSlicesFromTheMomentTheyHoldTheirQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	node, _ = st.NodeWithGPUs(node.UUID)
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "slices", NodeID: node.ID, State: "active"})
+	dep, err := createDeployment(st, &store.Deployment{Name: "slices", NodeID: node.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestDGPUListsSlicesFromTheMomentTheyHoldTheirQuota(t *testing.T) {
 // the snapshot is kept for its full lifetime.
 func TestGPUInventoryRebuildsAfterAnInstanceChange(t *testing.T) {
 	events := bus.New()
-	st, err := store.Open("file:gpu_inventory_generation_test?mode=memory&cache=shared", events)
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_generation_test"), events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestGPUInventoryRebuildsAfterAnInstanceChange(t *testing.T) {
 // GPUWORKS_UPDATE_UI_FIXTURES=1.
 func TestGPUInventoryMatchesUIFixtures(t *testing.T) {
 	const dir = "../../../ui/tests/fixtures/gpu-inventory"
-	st, err := store.Open("file:gpu_inventory_ui_fixture?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "gpu_inventory_ui_fixture"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +363,7 @@ func TestGPUInventoryMatchesUIFixtures(t *testing.T) {
 	node, _ = st.NodeWithGPUs(node.UUID)
 	instance := func(name, uuid, state string, gpu int, limit, deploymentLimit int64) {
 		t.Helper()
-		dep, err := st.CreateDeployment(&store.Deployment{Name: name, NodeID: node.ID, State: "active", VRAMLimitBytes: deploymentLimit})
+		dep, err := createDeployment(st, &store.Deployment{Name: name, NodeID: node.ID, State: "active", VRAMLimitBytes: deploymentLimit})
 		if err != nil {
 			t.Fatal(err)
 		}

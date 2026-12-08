@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type serviceTestDriver struct{}
@@ -121,7 +122,7 @@ func (d *installTokenTestDriver) InstallAgent(ctx context.Context, creds Credent
 func TestServiceAddStoresEndpointAndExtraCredentials(t *testing.T) {
 	Register(serviceTestDriver{})
 
-	st, err := store.Open("file:provider_service_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_service_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestServiceAddStoresEndpointAndExtraCredentials(t *testing.T) {
 func TestServiceUpdateMergesExistingCredentials(t *testing.T) {
 	Register(serviceTestDriver{})
 
-	st, err := store.Open("file:provider_service_update_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_service_update_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestServiceInstallIssuesPerNodeToken(t *testing.T) {
 	drv := &installTokenTestDriver{}
 	Register(drv)
 
-	st, err := store.Open("file:provider_install_token_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_token_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestServiceInstallIssuesPerNodeToken(t *testing.T) {
 func TestServiceInstallFallsBackToInstancePublicIP(t *testing.T) {
 	drv := &installTokenTestDriver{}
 	Register(drv)
-	st, err := store.Open("file:provider_install_address_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_address_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +304,7 @@ func TestServiceInstallPrefersInstancePrivateIP(t *testing.T) {
 		PublicIP: "203.0.113.10", PrivateIP: "10.42.0.10",
 	}}
 	Register(drv)
-	st, err := store.Open("file:provider_install_private_address_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_private_address_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +333,7 @@ func TestServiceInstallRefreshesLaggingListSSHFromInstanceDetail(t *testing.T) {
 		detailInstance: &Instance{ExternalID: "inst-1", PublicIP: "198.51.100.21", SSHPort: 5022, SSHUser: "root", SSHConnections: []SSHConnection{{ID: "direct", Type: "direct", Host: "198.51.100.21", Port: 5022, User: "root", InstallSupported: true}}},
 	}
 	Register(drv)
-	st, err := store.Open("file:provider_install_lagging_list_ssh?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_lagging_list_ssh"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +365,7 @@ func TestServiceInstallRefreshesLaggingListSSHFromInstanceDetail(t *testing.T) {
 func TestServiceInstallAcceptsNgrokEndpoint(t *testing.T) {
 	drv := &installTokenTestDriver{}
 	Register(drv)
-	st, err := store.Open("file:provider_install_ngrok_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_ngrok_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +398,7 @@ func (autodlTestDriver) Name() string { return "autodl" }
 // use: such an install is refused before any node is created.
 func TestServiceInstallRefusesServerDialOnAutoDL(t *testing.T) {
 	Register(autodlTestDriver{&installTokenTestDriver{}})
-	st, err := store.Open("file:provider_install_autodl_server_dial_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_autodl_server_dial_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +442,7 @@ func (*portMapperTestDriver) ServerDialAddressFor(context.Context, Credentials, 
 func TestServiceInstallRecordsThePortAProviderChose(t *testing.T) {
 	drv := &portMapperTestDriver{installTokenTestDriver: &installTokenTestDriver{}}
 	Register(drv)
-	st, err := store.Open("file:provider_install_port_mapper_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_install_port_mapper_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +507,7 @@ func TestServiceInstallMapsPortsForCompShareContainersOnly(t *testing.T) {
 				listedInstance: &Instance{ExternalID: "inst-1", Name: "inst-1", PublicIP: "203.0.113.10", Kind: tc.kind},
 			}}}
 			Register(drv)
-			st, err := store.Open("file:provider_install_compshare_mapper_"+tc.kind+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "provider_install_compshare_mapper_"+tc.kind), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -537,7 +538,7 @@ func TestServiceInstallMapsPortsForCompShareContainersOnly(t *testing.T) {
 // Add does and its instances the way Sync does, and asks the vendor nothing.
 func TestServiceRecordStoresWhatASyncWould(t *testing.T) {
 	Register(serviceTestDriver{})
-	st, err := store.Open("file:provider_service_record_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "provider_service_record_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

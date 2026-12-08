@@ -31,7 +31,7 @@ after(() => dom.window.close());
 
 async function renderCurveRun(samples: BenchmarkCurveSample[]) {
   api.benchmark = async () => ({
-    id: 7, name: "Historical metrics", target_kind: "external", model: "model", mode: "grid", state: "done",
+    id: 7, name: "Historical metrics", target_kind: "external", model: "model", mode: "grid", state: "done", ended: true,
     created_at: "2026-10-03T00:00:00Z", dataset: { kind: "random" }, search: {},
   }) as never;
   api.benchmarkMeta = async () => ({ modes: [], statuses: [], datasets: [], dataset_profiles: {}, agentic_presets: [], agentic_defaults: { preset: "agentic", turns: 13, concurrency: [1], sessions_per_point: {}, sessions_per_concurrency: 2, min_sessions_per_point: 4, subsequent_turn_input_tokens: 753, output_tokens: 220 }, load_defaults: { point_duration_s: 60, ignore_eos_datasets: [] }, mode_defaults: {}, detail_cap_mb: { default: 20 }, objectives: [], sla_constraints: [], tokenizer_schemes: {} }) as never;
@@ -93,7 +93,7 @@ test("the Run Curves picker offers all six metrics and selects the P99 latency s
 
 test("a run's data-quality warnings share one warning block, one item each", async () => {
   api.benchmark = async () => ({
-    id: 8, name: "Warned run", target_kind: "external", model: "model", mode: "grid", state: "done",
+    id: 8, name: "Warned run", target_kind: "external", model: "model", mode: "grid", state: "done", ended: true,
     created_at: "2026-10-03T00:00:00Z", dataset: { kind: "random" }, search: {},
     warnings: ["BENCHMARK_CONFLICT_OVERRIDDEN", "BENCHMARK_WARMUP_UNSUPPORTED"],
   }) as never;

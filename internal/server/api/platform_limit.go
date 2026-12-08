@@ -10,9 +10,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-// PlatformLimiter answers how far the whole server is available right now.
-// A separately built server registers one (app.Host.LimitPlatform); the
-// community server has none and never limits itself.
+// PlatformLimiter answers how far the whole server is available right now:
+// fully (possibly refusing growth, PlatformLimit.Growth), read-only or
+// locked. A separately built server registers one (app.Host.LimitPlatform);
+// the community server has none and never limits itself.
 //
 // It runs on every request, so it answers from a snapshot it swaps
 // atomically: one atomic load, no I/O, no lock and no allocation.
@@ -22,14 +23,18 @@ type PlatformLimiter interface {
 
 // PlatformLimit is a PlatformLimiter's answer.
 type PlatformLimit struct {
-	// Access is featuregate.Full (nothing is limited), ReadOnly (reads and
-	// the data plane are served, changes are refused) or Locked (reads are
+	// Access is featuregate.Full (nothing is limited, unless Growth is set:
+	// then only the growth writes are refused), ReadOnly (reads and the
+	// data plane are served, changes are refused) or Locked (reads are
 	// served; the data plane and changes are refused). Hidden is not an
 	// answer for a whole server and reads as Locked, so the zero value
-	// refuses.
+	// refuses. Whether a limit refuses anything is Refusal() != nil, not
+	// Access != Full.
 	Access featuregate.Access
-	// Notice is the refusal to return instead of the core's own, built
-	// when the snapshot changed; nil uses the core's.
+	// Notice is the refusal to return instead of the core's own while
+	// Access is ReadOnly or Locked, built when the snapshot changed; nil
+	// uses the core's. A limit that refuses growth alone carries its code
+	// on Growth, not here.
 	Notice *messages.ProductError
 	// Link is the console page where an administrator lifts the limit;
 	// the console's notice opens it. Empty for none.
@@ -37,6 +42,23 @@ type PlatformLimit struct {
 	// Action names what Link does, for the control that opens it; nil
 	// leaves the console's own wording.
 	Action *messages.ProductError
+	// Growth, when set while Access is Full, refuses the growth writes
+	// (platformGrowthWrites, ADR 0131) with it and serves every other
+	// request: new nodes, deployments and scale-ups, and the starts and
+	// restarts that place instances anew. ReadOnly and Locked already
+	// refuse every growth write as a change, so under them it changes no
+	// answer.
+	Growth *messages.ProductError
+}
+
+// Refusal is what a request the limit refuses is answered with: Growth
+// for a growth write while Access is Full, otherwise Notice or the core's
+// own refusal for the access. Nil when nothing is limited.
+func (l PlatformLimit) Refusal() *messages.ProductError {
+	if l.Access == featuregate.Full {
+		return l.Growth
+	}
+	return platformRefusal(l)
 }
 
 // platformClass is what a limit does to one route. The zero value is the
@@ -61,6 +83,14 @@ const (
 	// need, and what an administrator needs to lift the limit or to repair
 	// the server.
 	platformRecovery
+	// platformReducing only lowers what the server runs or offers to new
+	// work (platformReducingWrites, ADR 0091): served under any limit when
+	// its body, for a route that names a judge, asks only for a reduction.
+	platformReducing
+	// platformUpkeep configures what is already there or wakes what is
+	// already counted (platformUpkeepWrites, ADR 0091): served while
+	// ReadOnly, refused while Locked.
+	platformUpkeep
 )
 
 // platformRecoveryRoutes are served under any limit, by method and route
@@ -100,11 +130,14 @@ var platformRecoveryRoutes = map[string]bool{
 	// The check of a Kubernetes cluster's agents only reads the cluster.
 	"GET /kube/check.sh": true,
 	// Writes that only take access away (ADR 0071: a limit never stops an
-	// administrator from tightening): disabling an account, and removing one
-	// of its links to an external identity, which removes a way to sign in.
-	// Enabling an account and adding a link give access, so they stay
-	// refused like any other change.
+	// administrator from tightening): disabling or locking an account,
+	// revoking all of its API keys, and removing one of its links to an
+	// external identity, which removes a way to sign in (ADR 0100 decision
+	// 6). Enabling or unlocking an account and adding a link give access,
+	// so they stay refused like any other change.
 	"POST /api/v1/users/{id}/disable":                   true,
+	"POST /api/v1/users/{id}/lock":                      true,
+	"POST /api/v1/users/{id}/revoke-api-keys":           true,
 	"DELETE /api/v1/users/{id}/identities/{identityID}": true,
 }
 
@@ -225,6 +258,12 @@ func classifyPlatformRoute(method, pattern, path, owner string) (class platformC
 	if platformRefusedRecovery[key] {
 		return platformChange, true
 	}
+	if _, ok := platformReducingWrites[key]; ok {
+		return platformReducing, true
+	}
+	if platformUpkeepWrites[key] {
+		return platformUpkeep, true
+	}
 	for _, prefix := range platformRecoveryPrefixes {
 		if pattern == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(pattern, strings.TrimSuffix(prefix, "/")+"/") {
 			return platformRecovery, true
@@ -273,7 +312,9 @@ var (
 		"this server is read-only; what runs keeps running and can be viewed, changes are refused", nil)
 )
 
-// allows reports whether a route of class is served under access.
+// allows reports whether a route of class is served under access. While
+// ReadOnly everything but a change is served, the data plane and the upkeep
+// writes included; while Locked only reads, recovery and reducing writes.
 func (c platformClass) allows(access featuregate.Access) bool {
 	switch access {
 	case featuregate.Full:
@@ -281,7 +322,7 @@ func (c platformClass) allows(access featuregate.Access) bool {
 	case featuregate.ReadOnly:
 		return c != platformChange
 	}
-	return c == platformRecovery || c == platformRead
+	return c == platformRecovery || c == platformRead || c == platformReducing
 }
 
 // platformRefusal is what a refused request is answered with under limit.
@@ -302,6 +343,8 @@ func platformRefusal(limit PlatformLimit) *messages.ProductError {
 // A management route (under /api/v1) is refused only to a caller who has
 // authenticated: an anonymous one gets the 401 an unlimited server gives,
 // and so learns neither which routes exist nor that the server is limited.
+// A reducing write's caller is authenticated before its body is read, so
+// an anonymous request is answered 401 with its body unread.
 // The data plane and the routes that hand out enrollment material carry
 // credentials the guard cannot check, and are refused to anyone.
 //
@@ -328,7 +371,7 @@ func (a *apiHandlers) platformGuard(routes chi.Routes) func(http.Handler) http.H
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			limit := limiter.PlatformLimit()
-			if limit.Access == featuregate.Full {
+			if limit.Access == featuregate.Full && limit.Growth == nil {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -345,16 +388,35 @@ func (a *apiHandlers) platformGuard(routes chi.Routes) func(http.Handler) http.H
 				next.ServeHTTP(w, r)
 				return
 			}
+			if limit.Access == featuregate.Full {
+				a.growthGuard(w, r, pattern, limit.Growth, next)
+				return
+			}
 			class, _ := classifyPlatformRoute(r.Method, pattern, path, owner)
 			public, signIn, feature := a.publicExtensionRoute(r.Method, pattern, path)
 			if signIn {
 				class = platformRecovery
 			}
+			management := !public && strings.HasPrefix(pattern, "/api/v1/")
+			authenticated := false
+			if class == platformReducing {
+				if management {
+					if _, err := a.authenticateIdentity(r); err != nil {
+						a.writeManagementAuthError(w, err)
+						return
+					}
+					authenticated = true
+				}
+				var reduces bool
+				if r, reduces = servedAsReducing(r, r.Method+" "+pattern, platformRefusal(limit)); !reduces {
+					class = platformChange
+				}
+			}
 			if class.allows(limit.Access) || (public && feature != "" && a.d.Extensions.Features.Access(feature) == featuregate.Hidden) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !public && strings.HasPrefix(pattern, "/api/v1/") {
+			if management && !authenticated {
 				if _, err := a.authenticateIdentity(r); err != nil {
 					a.writeManagementAuthError(w, err)
 					return
@@ -393,22 +455,32 @@ func (a *apiHandlers) publicExtensionRoute(method, pattern, path string) (public
 	return true, false, route.Feature
 }
 
-// consolePlatform is the limit as the console manifest shows it; nil while
-// nothing is limited, so the community manifest is unchanged.
-func (a *apiHandlers) consolePlatform() *PlatformLimit {
+// consoleGrowthRefused is the console manifest's platform access while
+// the server refuses growth (ADR 0131 decision 7): the pages and every
+// feature work, and the notice says what is refused.
+const consoleGrowthRefused = "growth_refused"
+
+// consolePlatform is the limit as the console manifest shows it, with the
+// access it reports and the notice that explains it; nil while nothing is
+// limited, so the community manifest is unchanged.
+func (a *apiHandlers) consolePlatform() (limit *PlatformLimit, access string) {
 	limiter := a.d.Extensions.Platform
 	if limiter == nil {
-		return nil
+		return nil, ""
 	}
-	limit := limiter.PlatformLimit()
-	if limit.Access == featuregate.Full {
-		return nil
+	l := limiter.PlatformLimit()
+	if l.Access == featuregate.Full {
+		if l.Growth == nil {
+			return nil, ""
+		}
+		l.Notice = l.Growth
+		return &l, consoleGrowthRefused
 	}
-	if limit.Access != featuregate.ReadOnly {
-		limit.Access = featuregate.Locked
+	if l.Access != featuregate.ReadOnly {
+		l.Access = featuregate.Locked
 	}
-	if limit.Notice == nil {
-		limit.Notice = platformRefusal(limit)
+	if l.Notice == nil {
+		l.Notice = platformRefusal(l)
 	}
-	return &limit
+	return &l, l.Access.String()
 }

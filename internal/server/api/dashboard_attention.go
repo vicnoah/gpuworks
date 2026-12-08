@@ -132,7 +132,7 @@ func (a *apiHandlers) attentionFailedDeployments() ([]attentionFound, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, deps, _, err := a.listRows()
+	rows, deps, _, err := a.fleetListRows()
 	if err != nil {
 		return nil, err
 	}

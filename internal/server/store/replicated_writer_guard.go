@@ -28,6 +28,8 @@ type writerGuard struct {
 	// installation whose admission has yet to be recovered. Nothing else can
 	// reach the Store before the constructor returns it.
 	opening atomic.Bool
+	// stopped is what a stopping member's pools gave up (BoundForStop).
+	stopped stopOutcomes
 }
 
 type writerGuardExemptKey struct{}

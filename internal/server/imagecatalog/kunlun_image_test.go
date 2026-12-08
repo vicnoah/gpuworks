@@ -7,12 +7,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSyntheticXREManifestCandidateSelection(t *testing.T) {
 	// This is a synthetic import contract, not a published runner image.
 	data := []byte(`{"schema_version":3,"catalog_version":"fixture","series":[{"name":"XRE fixture","engine":"sglang","purpose":"inference","framework":"xre","versions":[{"image_ref":"registry.example/synthetic:tested","arch":"amd64","framework_version":"5.0.21.46"}]}]}`)
-	st, err := store.Open("file:synthetic_xre_image_fixture?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "synthetic_xre_image_fixture"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

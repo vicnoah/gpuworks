@@ -938,6 +938,9 @@ func TestSplitImageRef(t *testing.T) {
 		{"registry.example:5000/team/image", "registry.example:5000/team/image", "latest"},
 		{"library/ubuntu", "library/ubuntu", "latest"},
 		{"quay.io/gpustack/runner@sha256:deadbeef", "", ""},
+		// A digest in the tag position, as udockerCLIImage writes it.
+		{"quay.io/gpustack/runner:sha256:deadbeef", "quay.io/gpustack/runner", "sha256:deadbeef"},
+		{"registry.example:5000/team/image:sha256:deadbeef", "registry.example:5000/team/image", "sha256:deadbeef"},
 	}
 	for _, tt := range tests {
 		repository, tag := splitImageRef(tt.image)

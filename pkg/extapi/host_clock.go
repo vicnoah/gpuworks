@@ -208,7 +208,7 @@ func (p *PushedState) Held() bool { return p.Generation != 0 }
 
 // Validate checks the answer's rules: either only Kind, or every field.
 func (p *PushedState) Validate() error {
-	f := matches("kind", p.Kind, wordPattern)
+	f := matches("kind", p.Kind, kindPattern)
 	if f == nil && !p.Held() {
 		switch {
 		case p.Schema != 0:

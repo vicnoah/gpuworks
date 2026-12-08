@@ -59,7 +59,7 @@ func TestPasswordPolicyPreservesExistingWeakAccountLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().Create(&User{Username: "admin", PasswordHash: hash, Role: "admin"}).Error; err != nil {
+	if err := s.DB().Create(&User{TenantID: DefaultTenantID, Username: "admin", PasswordHash: hash, Role: "admin"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, _, created, err := s.EnsureAdmin("admin", "123"); err != nil || created {

@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
@@ -219,5 +221,41 @@ func TestHeldCardsNamesThePartitionsCards(t *testing.T) {
 	}
 	if len(held.PartitionIndexes) != 1 || held.PartitionIndexes[0] != 2 {
 		t.Fatalf("partition indexes = %v", held.PartitionIndexes)
+	}
+}
+
+func TestPartitionDescendants(t *testing.T) {
+	root := t.TempDir()
+	for pid, parent := range map[int]int{100: 1, 101: 100, 102: 101, 200: 1, 201: 200, 300: 1} {
+		writeProc(t, root, pid, "same name", 'S', parent, pid, 0, 0, 0, 0)
+	}
+	fs := procFS{root: root}.orHost()
+	roots := map[int]bool{100: true, 200: true}
+	if got := partitionDescendants(fs, roots, []int{300, 102, 101, 201}); !maps.Equal(got, map[int]bool{101: true, 102: true, 201: true}) {
+		t.Fatalf("workers from two containers plus an unrelated process: owned = %v", got)
+	}
+	if got := partitionDescendants(fs, roots, []int{101, 102, 300}); got != nil {
+		t.Fatalf("no GPU worker accounts for the second root: got %v, want unknown", got)
+	}
+	if got := partitionDescendants(fs, roots, []int{101, 102, 201, 301}); got != nil {
+		t.Fatalf("a listed process disappeared during the lookup: got %v, want unknown", got)
+	}
+}
+
+func TestPartitionEpochsFollowTheBoundCard(t *testing.T) {
+	card := nvidiaCard(0, "0000:31:00.0")
+	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
+	e := &Engine{
+		desired: map[string]proto.InstanceDesiredState{
+			"bound":     {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{2}, GPUIdents: []string{ident}},
+			"legacy":    {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}},
+			"other":     {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}, GPUIdents: []string{"another-card"}},
+			"replacing": {DesiredState: "running", VRAMLimitBytes: 1, GPUIndexes: []int{0}},
+		},
+		runtimeEpoch:    map[string]uint64{"bound": 1, "legacy": 2},
+		cleanupRequired: map[string]proto.InstanceDesiredState{"replacing": {}},
+	}
+	if got := e.partitionEpochsOnCard(card); !maps.Equal(got, map[string]uint64{"bound": 1, "legacy": 2}) {
+		t.Fatalf("running partitions bound to card %s = %v", ident, got)
 	}
 }

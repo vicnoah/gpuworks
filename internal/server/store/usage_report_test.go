@@ -57,13 +57,13 @@ func TestUsageFactsReadsTheFleetAndTheDay(t *testing.T) {
 	if err := s.db.Create(&tpl).Error; err != nil {
 		t.Fatal(err)
 	}
-	dep := Deployment{Name: "d1", ModelID: model.ID, TemplateID: tpl.ID, TemplateSpecSource: "upstream", Engine: "vllm",
+	dep := Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "d1", ModelID: model.ID, TemplateID: tpl.ID, TemplateSpecSource: "upstream", Engine: "vllm",
 		State: DeployActive, NNodes: 2, Sleepable: true, PartitionBackend: "nvidia-dgpu", CreatedAt: day.Add(time.Hour)}
 	if err := s.db.Create(&dep).Error; err != nil {
 		t.Fatal(err)
 	}
-	insts := []Instance{{UUID: "i-ready", DeploymentID: dep.ID, State: proto.InstRunning, Role: "prefill"},
-		{UUID: "i-failed", DeploymentID: dep.ID, State: proto.InstFailed}}
+	insts := []Instance{{TenantID: DefaultTenantID, UUID: "i-ready", DeploymentID: dep.ID, State: proto.InstRunning, Role: "prefill"},
+		{TenantID: DefaultTenantID, UUID: "i-failed", DeploymentID: dep.ID, State: proto.InstFailed}}
 	for i := range insts {
 		if err := s.db.Create(&insts[i]).Error; err != nil {
 			t.Fatal(err)

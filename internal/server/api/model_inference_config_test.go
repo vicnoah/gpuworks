@@ -13,10 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestUpdateModelInferenceConfigPersistsCanonicalJSONAndAllowsClear(t *testing.T) {
-	st, err := store.Open("file:model-inference-config-api-test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "model-inference-config-api-test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestUpdateModelInferenceConfigPersistsCanonicalJSONAndAllowsClear(t *testin
 }
 
 func TestUpdateModelInferenceConfigRejectsInvalidOperationAndModality(t *testing.T) {
-	st, err := store.Open("file:model-inference-config-api-invalid-test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "model-inference-config-api-invalid-test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

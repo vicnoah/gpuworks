@@ -31,6 +31,20 @@ type serviceModule struct{ namedModule }
 
 func (serviceModule) Run(ctx context.Context) error { <-ctx.Done(); return nil }
 
+func (serviceModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
+
+// runOnlyModule has a background loop and no Placement: a Service written
+// before placements were declared.
+type runOnlyModule struct{ namedModule }
+
+func (runOnlyModule) Run(ctx context.Context) error { <-ctx.Done(); return nil }
+
+// unplacedModule has a Service that declares no placement.
+type unplacedModule struct{ namedModule }
+
+func (unplacedModule) Run(ctx context.Context) error         { <-ctx.Done(); return nil }
+func (unplacedModule) Placement() (ServicePlacement, string) { return 0, "" }
+
 // Without modules the API is the community API: the same routes, route by
 // route.
 func TestNoModulesKeepTheCommunityRoutes(t *testing.T) {
@@ -107,13 +121,15 @@ func TestModuleListsFollowModuleOrder(t *testing.T) {
 	}
 }
 
-// The services loop starts the server's four independent loops, then each
-// module's Service, in module order, the built-in plugin host last, and the
-// pass of the scheduling holds the plugin host registers.
-func TestServicesAreTheCoreLoopsThenTheModules(t *testing.T) {
+// The plan holds the server's own loops, then the watch of which nodes run
+// instances (idle until a module reads Host.NodeFleetWork), each module's
+// Service in its declared placement, in module order, the built-in plugin
+// host last, and the pass of the scheduling holds the plugin host registers.
+func TestBusinessWorkerPlanHoldsTheModulesServicesInTheirPlacement(t *testing.T) {
 	a, _ := newTestApp(t, "gpuworks-test-password-2026")
-	if n := len(a.services()); n != 6 {
-		t.Fatalf("community services = %d, want 6", n)
+	base, err := a.businessWorkerPlan()
+	if err != nil {
+		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	cfg := Config{Addr: "127.0.0.1:0", DataDir: dir, DBPath: filepath.Join(dir, "gpuworks.db"), AdminUser: "admin", AdminPassword: "gpuworks-test-password-2026",
@@ -123,7 +139,52 @@ func TestServicesAreTheCoreLoopsThenTheModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { b.proxy.Close(); _ = b.store.Close() })
-	if n := len(b.services()); n != 8 {
-		t.Fatalf("services with two module services = %d, want 8", n)
+	plan, err := b.businessWorkerPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := len(plan.LeaderOnly()), len(base.LeaderOnly())+2; got != want {
+		t.Fatalf("leader-only workers with two module services = %d, want %d", got, want)
+	}
+	tail := plan.LeaderOnly()[len(plan.LeaderOnly())-4:]
+	var names []string
+	for _, w := range tail {
+		names = append(names, w.Name)
+	}
+	if strings.Join(names, ",") != "extension_one,extension_two,extension_plugins,extension_scheduling_holds" {
+		t.Fatalf("module workers = %v", names)
+	}
+	var every []string
+	for _, w := range plan.EveryMember() {
+		every = append(every, w.Name)
+	}
+	if !slices.Contains(every, "extension_node_work") {
+		t.Fatalf("every-member workers = %v", every)
+	}
+}
+
+// A module whose Service declares no placement stops New, and so does a
+// module with a background loop and no Placement method at all, which would
+// otherwise silently stop being run: no loop runs without a placement.
+func TestAModuleServiceWithoutAPlacementStopsNew(t *testing.T) {
+	for _, tc := range []struct {
+		module Module
+		want   string
+	}{
+		{unplacedModule{"loose"}, "extension loose: service: worker extension_loose has no placement"},
+		{runOnlyModule{"older"}, "extension older: service: it has Run but no Placement"},
+	} {
+		dir := t.TempDir()
+		cfg := Config{Addr: "127.0.0.1:0", DataDir: dir, DBPath: filepath.Join(dir, "gpuworks.db"), AdminUser: "admin", AdminPassword: "gpuworks-test-password-2026",
+			Extensions: Extensions{Modules: []Module{tc.module}}}
+		b, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err == nil {
+			b.proxy.Close()
+			_ = b.store.Close()
+			t.Fatalf("New accepted %T", tc.module)
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("New with %T = %v", tc.module, err)
+		}
 	}
 }

@@ -21,6 +21,7 @@
 package cardhealth
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"sync"
@@ -73,7 +74,7 @@ type Episode struct {
 // written for the first time.
 type EpisodeStore interface {
 	OpenEpisodes() ([]Episode, error)
-	SaveEpisodes(rows []*Episode) error
+	SaveEpisodes(ctx context.Context, rows []*Episode) error
 	DeleteEpisodesEndedBefore(before time.Time, limit int) (int, error)
 }
 
@@ -149,6 +150,30 @@ func (t *Tracker) Load() error {
 		t.episodes[episodeKey{row.NodeID, row.CardIdent, row.CheckID}] = &episode{row: row, lastRun: row.LastSeenAt, seenAt: t.now()}
 	}
 	t.lastFull = t.now()
+	return nil
+}
+
+// Reload replaces the episodes held in memory with the ones the store has
+// open, as Load does on a first start. A leadership term begins with it:
+// another member may have closed or opened episodes since this one last
+// wrote, and an episode kept from before would reopen a closed row or open a
+// second one for the same problem. What is lost from memory is what no term
+// wrote; the next reports observe it again.
+func (t *Tracker) Reload() error {
+	rows, err := t.store.OpenEpisodes()
+	if err != nil {
+		return err
+	}
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.episodes = make(map[episodeKey]*episode, len(rows))
+	for _, row := range rows {
+		t.episodes[episodeKey{row.NodeID, row.CardIdent, row.CheckID}] = &episode{row: row, lastRun: row.LastSeenAt, seenAt: t.now()}
+	}
+	t.lastFull = t.now()
+	t.generation.Add(1)
 	return nil
 }
 
@@ -299,7 +324,7 @@ func (t *Tracker) LiveEpisodes(nodeID uint) []Episode {
 // Flush writes what is due: urgent changes always, every change when all is
 // true or an hour has passed since the last full write. Closed episodes leave
 // memory once written.
-func (t *Tracker) Flush(all bool) error {
+func (t *Tracker) Flush(ctx context.Context, all bool) error {
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
 	now := t.now()
@@ -320,7 +345,7 @@ func (t *Tracker) Flush(all bool) error {
 	}
 	t.mu.Unlock()
 	if len(rows) > 0 {
-		if err := t.store.SaveEpisodes(rows); err != nil {
+		if err := t.store.SaveEpisodes(ctx, rows); err != nil {
 			return err
 		}
 	}

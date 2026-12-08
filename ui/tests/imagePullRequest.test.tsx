@@ -1,5 +1,5 @@
 import { afterEach } from "node:test";
-import { fireEvent, screen, waitFor, within, message, z, openNightly, PULL, posts, ACCEPTED, assert, test, json, zhCommon, makeRenderPage, cleanup } from "./helpers/imagePullRequest.tsx";
+import { fireEvent, screen, waitFor, within, toast, z, openNightly, PULL, posts, ACCEPTED, assert, test, json, zhCommon, makeRenderPage, cleanup } from "./helpers/imagePullRequest.tsx";
 // What the image page sends when a node pulls an image, part one: a plain pull sends an empty
 // request, the source picker, and how pull failures read. The shared fixture is in
 // helpers/imagePullRequest.tsx.
@@ -7,7 +7,7 @@ import { fireEvent, screen, waitFor, within, message, z, openNightly, PULL, post
 let restoreFetch = () => {};
 afterEach(() => {
   cleanup();
-  message.destroy();
+  toast.dismiss();
   restoreFetch();
 });
 const renderPage = makeRenderPage((restore) => { restoreFetch = restore; });
@@ -47,9 +47,8 @@ test("the source picker offers automatic, a node copy, a URL and a node file, an
   const { row } = await openNightly(user);
   const picker = within(row).getByRole("combobox", { name: z.nodeTable.column.source });
   assert.ok(within(row).getByText(z.nodeTable.sourceAuto), "automatic is the default");
-  fireEvent.mouseDown(picker);
-  await waitFor(() => assert.ok(document.querySelectorAll(".ant-select-item-option-content").length >= 3));
-  const labels = [...document.querySelectorAll(".ant-select-item-option-content")].map((node) => node.textContent);
+  await user.click(picker);
+  const labels = (await screen.findAllByRole("option")).map((option) => option.textContent);
   assert.deepEqual(labels, [z.nodeTable.sourceAuto, z.nodeTable.peerOption, z.nodeTable.sourceFromURL, z.nodeTable.localOption]);
   const shown = labels.join(" ");
   for (const host of ["Quay", "quay.io", "Huawei", "华为云", "Docker Hub", "docker.io"]) {

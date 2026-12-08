@@ -25,7 +25,13 @@ class FakeAdapter:
         if payload.get("sleep"):
             time.sleep(float(payload["sleep"]))
         if operation == "openai.chat":
-            return {"content_type": "application/json", "body": {"choices": [{"delta": {"content": "hello"}}]}}
+            return {
+                "content_type": "application/json",
+                "body": {
+                    "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}],
+                },
+            }
         if operation == "openai.embeddings":
             return {"content_type": "application/json", "body": {"data": [{"embedding": [0.1, 0.2]}]}}
         if operation == "openai.rerank":
@@ -120,6 +126,34 @@ class CallableServerTest(unittest.TestCase):
         ).encode()
         status, actual_type, body = self.fixture.request("POST", "/v1/audio/transcriptions", multipart_body, f"multipart/form-data; boundary={boundary}")
         self.assertEqual((status, actual_type, json.loads(body)["text"]), (200, "application/json", "audio.wav"))
+
+    def test_streaming_chat_converts_completion_message_to_sse_delta(self):
+        status, content_type, body = self.fixture.request(
+            "POST", "/v1/chat/completions", {"messages": [{"role": "user", "content": "hello"}], "stream": True}
+        )
+        self.assertEqual((status, content_type), (200, "text/event-stream"))
+        events = [event for event in body.decode("utf-8").split("\n\n") if event.strip()]
+        self.assertEqual(len(events), 2)
+        self.assertTrue(events[0].startswith("data: "))
+        chunk = json.loads(events[0][len("data: "):])
+        self.assertEqual(chunk["object"], "chat.completion.chunk")
+        self.assertEqual(chunk["choices"], [{"index": 0, "delta": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}])
+        self.assertEqual(events[1], "data: [DONE]")
+
+        status, content_type, body = self.fixture.request(
+            "POST", "/v1/chat/completions", {"messages": [{"role": "user", "content": "hello"}], "stream": False}
+        )
+        self.assertEqual((status, content_type), (200, "application/json"))
+        completion = json.loads(body)
+        self.assertEqual(completion["object"], "chat.completion")
+        self.assertEqual(completion["choices"], [{"index": 0, "message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}])
+
+        self.assertEqual(
+            SERVE.chat_sse_chunk("plain"),
+            {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "plain"}, "finish_reason": "stop"}]},
+        )
+        already_delta = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": "hi"}}]}
+        self.assertEqual(SERVE.chat_sse_chunk(already_delta), already_delta)
 
     def test_async_video_create_poll_content_and_cancel(self):
         status, _, body = self.fixture.request("POST", "/v1/videos", {"prompt": "sunrise"})

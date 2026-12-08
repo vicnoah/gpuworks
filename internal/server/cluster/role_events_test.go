@@ -502,3 +502,28 @@ func TestDecisiveRecordsHaveTheirOwnBudget(t *testing.T) {
 		t.Fatal("which transport records are decisive")
 	}
 }
+
+// A node that stopped itself after its own log write failed is about to take
+// its process down: both records are errors and are filed even when the
+// minute's budget is spent, since nothing from that process follows them.
+func TestALocalWriteStopIsFiledAsAnErrorPastTheBudget(t *testing.T) {
+	tracker, sink := trackerFor(t)
+	clock := time.Unix(1700000000, 0)
+	tracker.now = func() time.Time { return clock }
+	for i := 0; i < 2*roleRecordsPerMinute; i++ {
+		tracker.record(at(int64(i)) + " event=vote_reply candidate=9 granted=0 reason=has_leader pre_vote=1")
+	}
+	before := len(sink.named("cluster database role event"))
+	tracker.record(at(9000) + " event=local_append_failed index=812 commit=812 last_stored=811 was=leader code=22")
+	tracker.record(at(9100) + " event=failstop reason=local_append_failed index=812 code=22")
+	filed := sink.named("cluster database role event")[before:]
+	if len(filed) != 2 {
+		t.Fatalf("filed past the budget: %v", filed)
+	}
+	if filed[0].attrs["event"] != "local_append_failed" || filed[0].attrs["code"] != "22" || filed[0].level != slog.LevelError {
+		t.Fatalf("local_append_failed record: %v at %v", filed[0].attrs, filed[0].level)
+	}
+	if filed[1].attrs["event"] != "failstop" || filed[1].attrs["index"] != "812" || filed[1].level != slog.LevelError {
+		t.Fatalf("failstop record: %v at %v", filed[1].attrs, filed[1].level)
+	}
+}

@@ -457,6 +457,12 @@ func (e *Env) SetControllerRetryPolicy(backoff time.Duration, maxAttempts int) {
 	e.app.SetControllerRetryPolicy(backoff, maxAttempts)
 }
 
+// SetControllerOfflineGrace shortens how long a multi-node rank's node may
+// stay offline before its generation fails, for tests of a lost node.
+func (e *Env) SetControllerOfflineGrace(grace time.Duration) {
+	e.app.SetControllerOfflineGrace(grace)
+}
+
 func (e *Env) SetControllerStartTimeout(seconds int) {
 	e.app.SetControllerStartTimeout(seconds)
 }
@@ -814,7 +820,22 @@ func (e *Env) RestartNode(t testing.TB, name string) {
 	// Let the old websocket observe cancellation before opening the replacement
 	// connection. Starting two sessions for one identity concurrently can cause
 	// stale desired-state/status messages to win under the race detector.
-	n := e.StopNode(t, name)
+	e.StopNode(t, name)
+	e.StartNode(t, name)
+}
+
+// StartNode starts a fresh Agent for a node StopNode stopped, with the same
+// persisted identity, runtime driver and GPU prober, as RestartNode does: a
+// node that was lost for a while and comes back.
+func (e *Env) StartNode(t testing.TB, name string) {
+	t.Helper()
+	e.nodesMu.Lock()
+	n := e.nodes[name]
+	e.nodesMu.Unlock()
+	if n == nil {
+		t.Fatalf("unknown test node %q", name)
+		return
+	}
 	ctx, cancel := context.WithCancel(e.ctx)
 	force := ""
 	if n.Runtime != nil {

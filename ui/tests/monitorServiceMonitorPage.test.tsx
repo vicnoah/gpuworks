@@ -438,10 +438,10 @@ test("the tabs below the breakdown switch between the overview and the request l
   await waitFor(() => assert.ok(screen.getByText("Page 1")));
 });
 
-test("a service with no ready replicas explains recovery without inventing a crash diagnosis", async () => {
+test("a service the server reports as having no ready replica explains recovery without inventing a crash diagnosis", async () => {
   api.monitorDeployment = async () => ({
     ...deployment,
-    deployment: { ...deployment.deployment, replicas: { ready: 0, desired: 2 } },
+    deployment: { ...deployment.deployment, replicas: { ready: 0, desired: 2 }, no_ready_replica: true },
     replicas: deployment.replicas.map((replica) => ({ ...replica, state: "starting" })),
   });
   renderPage();
@@ -450,11 +450,13 @@ test("a service with no ready replicas explains recovery without inventing a cra
   assert.ok(screen.getByRole("link", { name: "Go to deployment" }));
 });
 
-test("a healthy or intentionally stopped service does not show a recovery warning", async () => {
+test("the no-ready-replica warning follows the server's verdict, not the replica counts", async () => {
+  // Zero of two ready with starting replicas, yet the server says the
+  // deployment is not one to warn about (asleep or stopped): no warning.
   api.monitorDeployment = async () => ({
     ...deployment,
-    deployment: { ...deployment.deployment, replicas: { ready: 0, desired: 0 } },
-    replicas: [],
+    deployment: { ...deployment.deployment, replicas: { ready: 0, desired: 2 }, no_ready_replica: false },
+    replicas: deployment.replicas.map((replica) => ({ ...replica, state: "starting" })),
   });
   renderPage();
   await screen.findByRole("heading", { name: deployment.deployment.name });

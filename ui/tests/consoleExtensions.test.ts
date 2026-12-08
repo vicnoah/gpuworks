@@ -129,6 +129,61 @@ test("settings tabs follow the built-in ones with their availability; hidden one
   assert.deepEqual(registry.mergeSettingsTabs(base, [audit], accessFrom({})), base);
 });
 
+// An overlay's cards on built-in settings tabs: one everyone sees, one
+// behind a feature key, one admin-only.
+const Card = () => null;
+const cards: ConsoleExtension = {
+  id: "zone",
+  settingsCards: [
+    { tab: "general", key: "zone-clock", component: Card },
+    { tab: "general", key: "zone-picker", component: Card, feature: "zone.set" },
+    { tab: "access", key: "zone-admin", component: Card, admin: true },
+  ],
+};
+const settingsBase = [{ key: "general", anchors: ["branding"] }, { key: "access", anchors: ["security"] }];
+const placedKeys = (placed: ReadonlyMap<string, readonly { key: string; readOnly: boolean }[]>) =>
+  Object.fromEntries([...placed].map(([tab, list]) => [tab, list.map((card) => `${card.key}${card.readOnly ? " (read-only)" : ""}`)]));
+
+test("settings cards go on the built-in tab they name, after the extensions before them, full or read-only", () => {
+  const alpha: ConsoleExtension = { id: "alpha", settingsCards: [{ tab: "general", key: "alpha-card", component: Card }] };
+  registry.setConsoleExtensionsForTest([cards, alpha]);
+  const placed = registry.mergeSettingsCards(settingsBase, registry.consoleExtensions(), accessFrom({ "zone.set": { access: "read_only" } }), true);
+  assert.deepEqual(placedKeys(placed), { general: ["alpha-card", "zone-clock", "zone-picker (read-only)"], access: ["zone-admin"] });
+  const card = placed.get("general")?.[1];
+  assert.equal(card?.extension, cards.settingsCards?.[0], "the resolved card carries the extension's own entry");
+  assert.equal(registry.needsManifest([cards]), true, "a card's feature key makes the console ask the server");
+  assert.equal(registry.needsManifest([{ id: "plain", settingsCards: [{ tab: "general", key: "plain", component: Card }] }]), false);
+});
+
+test("a settings card that is locked, hidden, not yet answered or admin-only for another viewer is left out", () => {
+  const keys = (table: Record<string, Availability>, isAdmin?: boolean) => placedKeys(registry.mergeSettingsCards(settingsBase, [cards], accessFrom(table), isAdmin));
+  assert.deepEqual(keys({ "zone.set": { access: "full" } }, true), { general: ["zone-clock", "zone-picker"], access: ["zone-admin"] });
+  assert.deepEqual(keys({ "zone.set": { access: "locked", link: "https://example.com/more" } }, true), { general: ["zone-clock"], access: ["zone-admin"] }, "a tab has no room for a locked card");
+  assert.deepEqual(keys({}, true), { general: ["zone-clock"], access: ["zone-admin"] }, "a key the manifest does not list is hidden");
+  assert.deepEqual(placedKeys(registry.mergeSettingsCards(settingsBase, [cards], () => ({ access: "pending" }), true)), { general: ["zone-clock"], access: ["zone-admin"] });
+  assert.deepEqual(keys({ "zone.set": { access: "full" } }, false), { general: ["zone-clock", "zone-picker"] }, "not an administrator: no admin-only card");
+  assert.deepEqual(keys({ "zone.set": { access: "full" } }), { general: ["zone-clock", "zone-picker"] }, "not an administrator unless told");
+  assert.equal(registry.mergeSettingsCards(settingsBase, [], accessFrom({})).size, 0);
+});
+
+test("a settings card on a tab that is not built in, or under a fragment someone has, fails loudly", () => {
+  const all = accessFrom({});
+  assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "nowhere", key: "c", component: Card }] }], all), /settings card c names unknown tab nowhere/);
+  assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "general", key: "security", component: Card }] }], all), /settings fragment security is built in/);
+  assert.throws(() => registry.mergeSettingsCards(settingsBase, [{ id: "x1", settingsCards: [{ tab: "general", key: "access", component: Card }] }], all), /settings fragment access is built in/);
+  assert.throws(() => registry.setConsoleExtensionsForTest([
+    { id: "a1", settingsCards: [{ tab: "general", key: "c", component: Card }] },
+    { id: "b1", settingsCards: [{ tab: "access", key: "c", component: Card }] },
+  ]), /settings fragment c is already contributed by a1/);
+  assert.throws(() => registry.setConsoleExtensionsForTest([
+    { id: "a1", settingsTabs: [{ key: "t", labelKey: "x", component: Page, anchors: ["c"] }] },
+    { id: "b1", settingsCards: [{ tab: "general", key: "c", component: Card }] },
+  ]), /settings fragment c is already contributed by a1/, "a card's fragment clashes with another extension's tab anchor");
+  assert.throws(() => registry.setConsoleExtensionsForTest([
+    { id: "a1", settingsTabs: [{ key: "c", labelKey: "x", component: Page }], settingsCards: [{ tab: "general", key: "c", component: Card }] },
+  ]), /settings fragment c is already contributed by a1/, "and with the same extension's own tab");
+});
+
 test("extension translations merge into i18next without replacing built-in text", async () => {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: { en: { common: { apiError: { NOT_FOUND: "Not found" } } } }, interpolation: { escapeValue: false } });

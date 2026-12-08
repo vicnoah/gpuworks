@@ -87,6 +87,11 @@ func OpenLegacyExpandedRuntime(ctx context.Context, path string, b *bus.Bus, bac
 }
 
 func openRuntimeWith(ctx context.Context, path string, b *bus.Bus, existing bool, open func(context.Context, string, *bus.Bus, bool) (*Store, error)) (*Store, error) {
+	return openRuntimeWithLock(ctx, path, b, existing, LockRuntimeDatabase, open)
+}
+
+// openRuntimeWithLock is openRuntimeWith with the lease taken by lock.
+func openRuntimeWithLock(ctx context.Context, path string, b *bus.Bus, existing bool, lock func(string) (string, func() error, error), open func(context.Context, string, *bus.Bus, bool) (*Store, error)) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -96,7 +101,7 @@ func openRuntimeWith(ctx context.Context, path string, b *bus.Bus, existing bool
 		}
 		return open(ctx, path, b, false)
 	}
-	path, release, err := LockRuntimeDatabase(path)
+	path, release, err := lock(path)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +149,18 @@ func CheckRestoreCompleted(dataDir string) error {
 // lease. Callers must close all database handles before releasing it. The lock
 // file is permanent: removing it could allow two owners on different inodes.
 func LockRuntimeDatabase(path string) (string, func() error, error) {
+	return lockRuntimeDatabase(path, false)
+}
+
+// lockMaintenanceDatabase is the lease of a maintenance command
+// (docs/adr/0107): it never creates the data directory, a lease another
+// process holds is a *DatabaseInUseError, and a lock file root creates
+// belongs to the data directory's owner, so serve can still take it.
+func lockMaintenanceDatabase(path string) (string, func() error, error) {
+	return lockRuntimeDatabase(path, true)
+}
+
+func lockRuntimeDatabase(path string, maintenance bool) (string, func() error, error) {
 	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") {
 		return "", nil, errors.New("runtime database requires a filesystem path, not a SQLite URI or in-memory DSN")
 	}
@@ -152,7 +169,14 @@ func LockRuntimeDatabase(path string) (string, func() error, error) {
 		return "", nil, err
 	}
 	parent := filepath.Dir(abs)
-	if err := os.MkdirAll(parent, 0750); err != nil {
+	if maintenance {
+		if _, err := os.Stat(parent); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", nil, &NoDatabaseError{Path: path}
+			}
+			return "", nil, err
+		}
+	} else if err := os.MkdirAll(parent, 0750); err != nil {
 		return "", nil, err
 	}
 	parent, err = filepath.EvalSymlinks(parent)
@@ -172,8 +196,16 @@ func LockRuntimeDatabase(path string) (string, func() error, error) {
 			return "", nil, fmt.Errorf("runtime database path must not be a symbolic link: %s", candidate)
 		}
 	}
+	if maintenance {
+		if err := createLockLikeDataDir(abs+".runtime.lock", parent); err != nil {
+			return "", nil, err
+		}
+	}
 	release, err := filelock.Acquire(abs + ".runtime.lock")
 	if err != nil {
+		if maintenance && errors.Is(err, filelock.ErrBusy) {
+			return "", nil, &DatabaseInUseError{Path: abs, Err: err}
+		}
 		return "", nil, fmt.Errorf("lock runtime database %s: %w", abs, err)
 	}
 	return abs, release, nil

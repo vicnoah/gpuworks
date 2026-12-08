@@ -54,6 +54,11 @@ type User struct {
 	// Admin: role admin, the local administrators among them.
 	Admin    bool
 	Disabled bool
+	// SignInRefusal is the product error a sign-in to the account is refused
+	// with as it was read (USER_DISABLED, or ACCOUNT_LOCKED naming the lock,
+	// ADR 0100 decision 1), nil when it may sign in. The store decides it;
+	// the rules only pass it on.
+	SignInRefusal error
 }
 
 // ErrNotLinked: no account is linked to the external identity.
@@ -64,8 +69,8 @@ var ErrNotLinked = errors.New("no account is linked to the external identity")
 // *messages.ProductError carrying the code a connector reads
 // (EXTERNAL_IDENTITY_NOT_FOUND, EXTERNAL_IDENTITY_TAKEN,
 // EXTERNAL_IDENTITY_INVALID, IDENTITY_PROTECTED_USER or
-// IDENTITY_USERNAME_TAKEN). A disabled account is refused by SignIn, not by
-// the Store. The writes through a source refuse an administrator in the
+// IDENTITY_USERNAME_TAKEN). A disabled or locked account is refused by
+// SignIn with the User's SignInRefusal, not by the Store. The writes through a source refuse an administrator in the
 // transaction that writes, so an account promoted a moment earlier is never
 // written as an ordinary one.
 type Store interface {
@@ -74,6 +79,13 @@ type Store interface {
 	RenameLinkedAccount(source, subject, username string) (User, error)
 	DisableLinkedAccount(source, subject string) (User, error)
 	EnableLinkedAccount(source, subject string) (User, error)
+	// LockLinkedAccount locks the linked account for reason (policy or
+	// security) until until, or until it is unlocked when nil;
+	// UnlockLinkedAccount unlocks it (ADR 0100 decision 6). A reason the
+	// connector may not write, and a lock an administrator wrote, are
+	// STATE_REASON_INVALID; an end not after now ACCOUNT_LOCK_UNTIL_INVALID.
+	LockLinkedAccount(source, subject, reason string, until *time.Time) (User, error)
+	UnlockLinkedAccount(source, subject string) (User, error)
 	// RevokeLinkedAccountSessions answers the account and how many of its
 	// sessions ended.
 	RevokeLinkedAccountSessions(source, subject string) (u User, ended int, err error)
@@ -139,8 +151,8 @@ func (r *Registry) For(owner string) *Accounts { return &Accounts{owner: owner, 
 // Accounts is one extension's view of the accounts linked through the identity
 // sources it declared. Every operation takes a source and refuses one the
 // extension does not own (IDENTITY_SOURCE_CONFLICT); none can make an
-// administrator, and none can disable, enable, rename or sign one out
-// (IDENTITY_PROTECTED_USER). It is safe for concurrent use; its methods do I/O
+// administrator, and none can disable, enable, lock, unlock, rename or sign
+// one out (IDENTITY_PROTECTED_USER). It is safe for concurrent use; its methods do I/O
 // and must not be called from a hook.
 type Accounts struct {
 	owner string
@@ -153,6 +165,8 @@ const (
 	actionRename         = "rename"
 	actionDisable        = "disable"
 	actionEnable         = "enable"
+	actionLock           = "lock"
+	actionUnlock         = "unlock"
 	actionRevokeSessions = "revoke_sessions"
 )
 
@@ -281,8 +295,8 @@ func (a *Accounts) SignIn(source, subject string, p Profile, handle string) (str
 	if err != nil {
 		return "", err
 	}
-	if u.Disabled {
-		return "", messages.NewProductError(messages.ErrorUserDisabled, "this account is disabled", nil)
+	if u.SignInRefusal != nil {
+		return "", u.SignInRefusal
 	}
 	return a.r.st.IssueSignInTicket(u.ID, link, source, handle, TicketTTL)
 }
@@ -340,6 +354,40 @@ func (a *Accounts) Enable(source, subject string) error {
 		return err
 	}
 	a.changed(actionEnable, source, u.ID)
+	return nil
+}
+
+// Lock locks the account linked to subject (ADR 0100 decision 6): its
+// sessions end and its sign-in and platform tokens are refused with
+// ACCOUNT_LOCKED until until, or until it is unlocked when until is nil,
+// while its inference API keys keep working. reason is policy (a site rule)
+// or security (suspected leaked credentials); admin says an administrator
+// locked the account, so a connector writing it is STATE_REASON_INVALID.
+// An administrator is IDENTITY_PROTECTED_USER, as for Disable.
+func (a *Accounts) Lock(source, subject string, until *time.Time, reason string) error {
+	if err := a.owns(source); err != nil {
+		return err
+	}
+	u, err := a.r.st.LockLinkedAccount(source, subject, reason, until)
+	if err != nil {
+		return err
+	}
+	a.changed(actionLock, source, u.ID)
+	return nil
+}
+
+// Unlock unlocks the account linked to subject. A lock an administrator
+// wrote (reason admin) is the administrator's: unlocking it, or locking
+// over it with Lock, is STATE_REASON_INVALID with reason admin.
+func (a *Accounts) Unlock(source, subject string) error {
+	if err := a.owns(source); err != nil {
+		return err
+	}
+	u, err := a.r.st.UnlockLinkedAccount(source, subject)
+	if err != nil {
+		return err
+	}
+	a.changed(actionUnlock, source, u.ID)
 	return nil
 }
 

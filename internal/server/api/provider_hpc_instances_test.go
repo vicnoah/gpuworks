@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // hpcNodeDriver is a vendor account holding compute nodes of HPC clusters
@@ -35,7 +36,7 @@ func TestProviderHPCComputeNodesAreTheClustersNotTheAccountsInstances(t *testing
 		"i-ehpc": slurm, "i-pbs": pbs, "i-plain": inventoryInstance("i-plain", "plain", "203.0.113.21"),
 	}}}}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_hpc_node?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_hpc_node"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

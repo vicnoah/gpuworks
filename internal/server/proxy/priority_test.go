@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -68,7 +69,7 @@ func newPriorityRig(t testing.TB) *priorityRig {
 		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop"}]}`)
 	}))
 	t.Cleanup(upstream.Close)
-	st, err := store.Open("file:proxy_priority_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_priority_"+strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func newPriorityRig(t testing.TB) *priorityRig {
 		{"off", "vllm", false, `{"argv":["vllm","serve"]}`},
 		{"unlaunched", "vllm", true, `{"argv":["vllm","serve"]}`},
 	} {
-		dep, err := st.CreateDeployment(&store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: d.engine, State: "active", PriorityScheduling: d.on})
+		dep, err := createDeployment(st, &store.Deployment{Name: d.name, ModelID: model.ID, NodeID: node.ID, ServedName: d.name, Engine: d.engine, State: "active", PriorityScheduling: d.on})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,8 +114,8 @@ func (r *priorityRig) key(t testing.TB, binding store.APIKeyPriority) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, ok := r.st.ResolveAPIKey(full)
-	if !ok {
+	identity, resolveErr := r.st.ResolveAPIKey(full)
+	if resolveErr != nil {
 		t.Fatal("key does not resolve")
 	}
 	keys, err := r.st.ListAPIKeys()
@@ -303,6 +304,7 @@ func TestPlaygroundRequestsRunAtTheClassNamed(t *testing.T) {
 	for _, tc := range []struct {
 		name, asked, class string
 		role               string
+		tenant             uint
 		status             int
 		engine             any
 	}{
@@ -312,13 +314,16 @@ func TestPlaygroundRequestsRunAtTheClassNamed(t *testing.T) {
 		{name: "no such class", asked: "platinum", status: http.StatusBadRequest},
 		// Only an administrator may name any class; anyone else runs at the default.
 		{name: "not an administrator", asked: "critical", role: "user", class: "normal", status: http.StatusOK, engine: nil},
+		// Assigning a class is a platform action: another tenant's
+		// administrator runs at the default too (ADR 0101 decision 3).
+		{name: "another tenant's administrator", asked: "critical", tenant: 2, class: "normal", status: http.StatusOK, engine: nil},
 	} {
 		if tc.role == "" {
 			tc.role = "admin"
 		}
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"s","messages":[]}`))
-			req = req.WithContext(auth.WithClaims(req.Context(), auth.Claims{UserID: 1, Username: "admin", Role: tc.role}))
+			req = req.WithContext(auth.WithClaims(req.Context(), auth.Claims{UserID: 1, Username: "admin", Role: tc.role, TenantID: tc.tenant}))
 			req.Header.Set("Content-Type", "application/json")
 			if tc.asked != "" {
 				req.Header.Set(priorityClassHeader, tc.asked)
@@ -515,7 +520,7 @@ func TestGatewayOwnsTheBodyFieldsOnEveryPath(t *testing.T) {
 // A server-origin evaluation's requests come through the playground entry
 // marked with their run: the record says evaluation, they run at the class
 // they name as the playground's do, and the engine never sees the mark. Only
-// an administrator's mark is believed.
+// the platform administrator's mark is believed.
 func TestEvaluationRequestsAreRecordedAsTheirOwnSource(t *testing.T) {
 	rig := newPriorityRig(t)
 	dep, err := rig.st.GetDeployment(rig.deployments["s"])
@@ -528,9 +533,9 @@ func TestEvaluationRequestsAreRecordedAsTheirOwnSource(t *testing.T) {
 	var mu sync.Mutex
 	var sources []uxrecord.Source
 	rig.p.SetRequestSink(func(r uxrecord.Request) { mu.Lock(); sources = append(sources, r.Source); mu.Unlock() })
-	send := func(role, run, class string) *httptest.ResponseRecorder {
+	sendAs := func(role string, tenant uint, run, class string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/playground/v1/chat/completions", strings.NewReader(`{"model":"s","messages":[]}`))
-		req = req.WithContext(auth.WithClaims(req.Context(), auth.Claims{UserID: 1, Username: "u", Role: role}))
+		req = req.WithContext(auth.WithClaims(req.Context(), auth.Claims{UserID: 1, Username: "u", Role: role, TenantID: tenant}))
 		req.Header.Set("Content-Type", "application/json")
 		if run != "" {
 			req.Header.Set(loadgen.BenchmarkRunHeader, run)
@@ -542,6 +547,7 @@ func TestEvaluationRequestsAreRecordedAsTheirOwnSource(t *testing.T) {
 		rig.p.PlaygroundHandler(nil)(rec, req)
 		return rec
 	}
+	send := func(role, run, class string) *httptest.ResponseRecorder { return sendAs(role, 0, run, class) }
 	if rec := send("admin", "12", "high"); rec.Code != http.StatusOK || rec.Header().Get(priorityClassHeader) != "high" {
 		t.Fatalf("evaluation = %d %q", rec.Code, rec.Header().Get(priorityClassHeader))
 	}
@@ -551,9 +557,14 @@ func TestEvaluationRequestsAreRecordedAsTheirOwnSource(t *testing.T) {
 	if rec := send("admin", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("playground = %d", rec.Code)
 	}
+	// Starting an evaluation with a class is a platform action: another
+	// tenant's administrator's mark is not believed (ADR 0101 decision 3).
+	if rec := sendAs("admin", 2, "12", ""); rec.Code != http.StatusOK {
+		t.Fatalf("another tenant's administrator = %d", rec.Code)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []uxrecord.Source{uxrecord.SourceEvaluation, uxrecord.SourcePlayground, uxrecord.SourcePlayground}
+	want := []uxrecord.Source{uxrecord.SourceEvaluation, uxrecord.SourcePlayground, uxrecord.SourcePlayground, uxrecord.SourcePlayground}
 	if !slices.Equal(sources, want) {
 		t.Fatalf("sources = %v, want %v", sources, want)
 	}
@@ -572,7 +583,7 @@ func TestEvaluationRequestsAreRecordedAsTheirOwnSource(t *testing.T) {
 	}
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
-	if !slices.Equal(rig.bench, []string{"", "", "", ""}) {
+	if !slices.Equal(rig.bench, []string{"", "", "", "", ""}) {
 		t.Fatalf("the engine got the run mark: %q", rig.bench)
 	}
 }

@@ -4,6 +4,8 @@ import "time"
 
 // Storage is where model files live. Its type decides where the authoritative
 // copy is and how a node gets a readable path to it (see proto.Storage*).
+//
+// Ownership: platform.
 type Storage struct {
 	ID   uint   `gorm:"primaryKey"`
 	Name string `gorm:"size:128;uniqueIndex"`
@@ -36,6 +38,8 @@ type Storage struct {
 
 // StorageNode applies a storage to a node or to every node carrying a label,
 // and carries a node's overrides. OverrideOnly rows never grant membership.
+//
+// Ownership: platform.
 type StorageNode struct {
 	ID         uint   `gorm:"primaryKey"`
 	StorageID  uint   `gorm:"index:idx_storage_node,priority:1"`
@@ -57,6 +61,8 @@ type StorageNode struct {
 
 // StorageNodeState is a node's latest report for one storage. It is written
 // only when a reported value changes.
+//
+// Ownership: platform.
 type StorageNodeState struct {
 	ID        uint   `gorm:"primaryKey"`
 	StorageID uint   `gorm:"index:idx_storage_node_state,unique,priority:1"`
@@ -73,5 +79,12 @@ type StorageNodeState struct {
 	// same files, which a local storage does not expect.
 	SharedFSType   string `gorm:"size:32"`
 	SharedFSSource string `gorm:"size:256"`
-	UpdatedAt      time.Time
+	// MountOptions are the options the node reported it passed to mount -o
+	// when its agent mounted the storage's export (proto
+	// StorageStatus.MountOptions): what a mount is compared against the
+	// storage's options with, to tell that it predates a change of them (ADR
+	// 0116). Empty when the agent did not mount it or did not say. The size
+	// is storagerules.MaxEffectiveMountOptionsLen.
+	MountOptions string `gorm:"size:266"`
+	UpdatedAt    time.Time
 }

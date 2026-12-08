@@ -71,6 +71,9 @@ type UpgradeReport struct {
 	AheadOfChannel bool
 	Checked        bool
 	RolledBack     bool
+	// FinishedRestore is the snapshot of an interrupted rollback this run
+	// finished instead of upgrading (docs/adr/0108 decision 7).
+	FinishedRestore string
 }
 
 // Upgrade replaces the installed binary with the release the channel (or a
@@ -100,6 +103,13 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 		return UpgradeReport{}, err
 	}
 	defer unlock()
+	// A rollback that was interrupted is finished before anything else: the
+	// data directory is mid-restore and no server will open it.
+	if journal, err := readRestoreJournal(i.layout.DataDir); err != nil {
+		return UpgradeReport{}, err
+	} else if journal != nil {
+		return i.finishInterruptedRestore(ctx, inst, journal.Archive)
+	}
 
 	// Whatever the source staged is never wanted once this returns: on success
 	// it has been moved into place, otherwise it must not linger.
@@ -203,6 +213,9 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	if err := i.checkSnapshotMembers(); err != nil {
 		return fmt.Errorf("%w; %s", err, i.changedSoFar())
 	}
+	if err := i.checkSnapshotSpace("pre-upgrade"); err != nil {
+		return fmt.Errorf("%w; %s", err, i.changedSoFar())
+	}
 	if err := i.preflightSensitiveFiles(ctx); err != nil {
 		return err
 	}
@@ -216,6 +229,19 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 		return err
 	}
 	if err := i.checkEdition(ctx, staged, report.To, req.AllowEditionChange, false); err != nil {
+		return fmt.Errorf("%w; %s", err, i.changedSoFar())
+	}
+	// A build with stopped-service steps asks the staged release for its
+	// own (docs/adr/0093 amendment R2); a build without them never asks.
+	var account ServiceAccount
+	if len(i.stoppedSteps) > 0 {
+		if account, err = i.serviceAccount(cfg); err != nil {
+			return fmt.Errorf("%w; %s", err, i.changedSoFar())
+		}
+		defer i.closeStepLog()
+	}
+	steps, err := i.stagedStepsPlan(ctx, staged, report.To, account)
+	if err != nil {
 		return fmt.Errorf("%w; %s", err, i.changedSoFar())
 	}
 
@@ -250,7 +276,7 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 		i.io.Warn("warning: could not create the install history: %v", err)
 	}
 	i.recordLayoutChanges(ctx, inst.Mode)
-	if err := i.reapplyInstallHooks(ctx, svc); err != nil {
+	if err := i.rewriteUnitForHooks(ctx, svc); err != nil {
 		return fmt.Errorf("%w; the installed binary was not replaced", err)
 	}
 	if err := i.chownTree(ctx, inst.ServiceUser); err != nil {
@@ -285,6 +311,25 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 		return fmt.Errorf("create the pre-upgrade backup: %w", err)
 	}
 	report.Backup = backup
+	if steps {
+		// The read-only checks of an upgrade with steps come before the
+		// hooks: a refusal then removes the snapshot and starts the previous
+		// version with nothing changed.
+		if err := i.checkBeforeSteps(ctx, svc, staged, wasActive, account, report); err != nil {
+			return err
+		}
+	}
+	// The hooks may replace installed files (the database helper): they run
+	// once the snapshot holds what they replace, and a failure rolls back.
+	if err := i.reapplyInstallHooks(ctx, svc); err != nil {
+		cause := fmt.Errorf("install hooks: %w", err)
+		i.rollback(ctx, svc, inst.ServiceUser, backup, req.Addr, report, cause)
+		return fmt.Errorf("upgrade to %s failed before the binary was replaced and was rolled back to %s (backup: %s): %w",
+			report.To, report.From, backup, cause)
+	}
+	if steps {
+		return i.upgradeWithSteps(ctx, req, inst, svc, staged, account, report)
+	}
 
 	cause := i.applyAndCheck(ctx, svc, staged, req.Addr, report.To)
 	if cause != nil {
@@ -299,6 +344,9 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 // applyAndCheck replaces the binary, starts the service and waits for it to
 // answer as release want. It returns nil when the new version is running.
 func (i *Installer) applyAndCheck(ctx context.Context, svc Service, staged, addr, want string) error {
+	if err := i.installStagedHelper(ctx); err != nil {
+		return fmt.Errorf("replace the database helper: %w", err)
+	}
 	if err := i.installStagedBinary(ctx, staged); err != nil {
 		return fmt.Errorf("replace the binary: %w", err)
 	}
@@ -320,9 +368,24 @@ func (i *Installer) applyAndCheck(ctx context.Context, svc Service, staged, addr
 // the failure in the audit log.
 func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, backup, addr string, report *UpgradeReport, cause error) {
 	i.io.Warn("upgrade failed: %v", cause)
+	// A new version that started but never became healthy still holds the
+	// database; a replicated one cannot be put back under it (docs/adr/0108).
+	// When it cannot be stopped nothing is restored and nothing is started.
+	if err := svc.Stop(ctx); err != nil {
+		i.io.Warn("could not stop the new version, so %s was not restored and the service was not started: %v; stop it, then restore the snapshot", backup, err)
+		_ = i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
+			Action: ActionUpgrade, Result: "failed", ReleaseID: report.To,
+			PreviousReleaseID: report.From, Backup: backup, Mode: report.Mode,
+			By: currentUserName(), At: stampNow(i.deps.now()), Error: i.historyError(cause),
+		}, 0o600)
+		return
+	}
 	i.io.Warn("restoring %s", backup)
 	report.RolledBack = true
 	restoreErr := i.restoreBackup(backup)
+	// As the console's rollback records it: the snapshot is back, whether or
+	// not the previous version then came up.
+	restored := restoreErr == nil
 	if restoreErr == nil {
 		// The snapshot is unpacked by root, which would leave the database and
 		// the master key unreadable for the service account that has to open
@@ -343,9 +406,9 @@ func (i *Installer) rollback(ctx context.Context, svc Service, serviceUser, back
 		i.io.Warn("the previous version did not come back cleanly: %v", restoreErr)
 	}
 	_ = i.appendInstalled(ctx, i.layout.HistoryPath(), HistoryEntry{
-		Action: ActionUpgrade, Result: "failed", ReleaseID: report.To,
+		RolledBack: restored, Action: ActionUpgrade, Result: "failed", ReleaseID: report.To,
 		PreviousReleaseID: report.From, Backup: backup, Mode: report.Mode,
-		By: currentUserName(), At: stampNow(i.deps.now()), Error: cause.Error(),
+		By: currentUserName(), At: stampNow(i.deps.now()), Error: i.historyError(cause),
 	}, 0o600)
 }
 
@@ -386,4 +449,28 @@ func installedProbeAddr(cfg serverconfig.File) string {
 // the one permission the operator is guaranteed to have.
 func replaceBinary(staged, target string) error {
 	return os.Rename(staged, target)
+}
+
+// finishInterruptedRestore completes a rollback whose restore was cut short,
+// hands the tree back and starts the service. It installs nothing. Root runs
+// it where the service account cannot finish the restore itself (the legacy
+// shared root, whose binary stays root's).
+func (i *Installer) finishInterruptedRestore(ctx context.Context, inst installation, archive string) (UpgradeReport, error) {
+	report := UpgradeReport{From: inst.ReleaseID, Mode: inst.Mode, Backup: archive, FinishedRestore: archive}
+	cfg := i.unitConfig(inst.ServiceUser, inst.Mode)
+	svc := i.service(inst.Mode, inst.ServiceUser, cfg)
+	if err := svc.Stop(ctx); err != nil {
+		return report, fmt.Errorf("an interrupted restore of %s is pending, and the service could not be stopped to finish it: %w", archive, err)
+	}
+	i.io.Say("finishing the interrupted restore of %s", archive)
+	if err := i.restoreBackup(archive); err != nil {
+		return report, fmt.Errorf("finish the interrupted restore of %s: %w", archive, err)
+	}
+	if err := i.chownTree(ctx, inst.ServiceUser); err != nil {
+		return report, err
+	}
+	if err := svc.Start(ctx); err != nil {
+		return report, err
+	}
+	return report, nil
 }

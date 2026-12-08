@@ -57,7 +57,7 @@ def run(cases, *, entry_path=None, product_sources=(), metadata_offline=False):
     check(manifest["test_function"] == case.__name__, "manifest case binding differs")
     entry_path = Path(entry_path).resolve() if entry_path else ROOT / "test/e2e/image_catalog.py"
     entry_relative = str(entry_path.relative_to(ROOT))
-    source_files = [Path(__file__), entry_path, manifest_path,
+    source_files = [Path(__file__), entry_path, manifest_path, ROOT / "test/e2e/image_catalog_helpers.py",
         ROOT / "test/e2e/local_browser_fixture.py", ROOT / "test/e2e/platform_token_read_revoke.py",
         ROOT / "ui/src/pages/images/ImageImportDrawer.tsx",
         ROOT / "ui/src/i18n/locales/en/images.json", ROOT / "ui/src/i18n/locales/zh/images.json"]

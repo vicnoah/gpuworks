@@ -31,6 +31,10 @@ type serverSettings struct {
 	// snapshot writes a consistent copy of the live database, for the backup
 	// a console upgrade takes; nil when there is no database.
 	snapshot func(dest string) error
+	// replicated: the database is a single member's replicated database,
+	// which the new release copies into the snapshot at its first start
+	// (docs/adr/0108).
+	replicated bool
 	// executablePath replaces os.Executable in tests.
 	executablePath string
 

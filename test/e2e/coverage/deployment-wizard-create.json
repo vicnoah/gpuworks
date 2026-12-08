@@ -158,7 +158,7 @@
       "fields": [
         "kv_offload_backend"
       ],
-      "contract": "MISSING: vllm/lmcache is now published via /engines kv_backends (ADR 0069) on NVIDIA and Ascend targets, and DeployKvOffloadSection renders its card; browser E2E execution against a real LMCache daemon is not yet added, so backend selection, replaced-key tombstones and the instance panel label remain covered by RTL and Go tests"
+      "contract": "MISSING: vllm/lmcache is now published via /engines kv_backends (ADR 0069) on NVIDIA targets (Ascend removed by the ADR 0069 amendment of 2026-12-07), and DeployKvOffloadSection renders its card; browser E2E execution against a real LMCache daemon is not yet added, so backend selection, replaced-key tombstones and the instance panel label remain covered by RTL and Go tests"
     },
     {
       "component": "ContainerOverridesEditor and advanced inputs",

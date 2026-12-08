@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"net/http"
 	"time"
@@ -16,7 +15,8 @@ import (
 // The facts listener precedes Store classification and receiver construction.
 // Known material routes must deny temporarily rather than advertise a missing
 // route. Discovery authenticates this denial; it grants no material authority.
-func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker) {
+// A member that awaits a cluster upgrade says so on the denial (hold).
+func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, hold *clusterUpgradeHold) {
 	reader, supported := session.(interface {
 		ReadQuorumDiscoveryForCluster(context.Context, store.ClusterIdentity, string) (store.ClusterAdmission, []store.ClusterTransportMember, error)
 	})
@@ -42,7 +42,7 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 			return
 		}
 		if !supported {
-			refuseUnstartedMaterialReceiver(w)
+			refuseUnstartedMaterialReceiver(w, hold)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), store.ClusterMembershipGrantTimeout)
@@ -55,6 +55,7 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 			}
 			if status == http.StatusServiceUnavailable {
 				w.Header().Set(materialRefusalHeader, materialRefusalNotStarted)
+				markAwaitingUpgrade(w, hold)
 			}
 			http.Error(w, "material receiver unavailable", status)
 			return
@@ -63,14 +64,10 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 			http.Error(w, "member authentication rejected", http.StatusForbidden)
 			return
 		}
-		provider, err := x509.ParseCertificate(bundle.tls.Certificates[0].Certificate[0])
-		if err != nil {
-			refuseUnstartedMaterialReceiver(w)
-			return
-		}
+		provider := bundle.leaf()
 		providerKey, err := bundle.trust.VerifyMember(provider, time.Now().UTC())
 		if err != nil {
-			refuseUnstartedMaterialReceiver(w)
+			refuseUnstartedMaterialReceiver(w, hold)
 			return
 		}
 		matches := 0
@@ -83,7 +80,7 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 			http.Error(w, "member identity rejected", http.StatusForbidden)
 			return
 		}
-		refuseUnstartedMaterialReceiver(w)
+		refuseUnstartedMaterialReceiver(w, hold)
 	})
 	router.Post(materialBatchPath, deny)
 	for _, method := range []string{http.MethodHead, http.MethodGet, http.MethodPost} {
@@ -97,8 +94,10 @@ func registerClosedMaterialUnavailable(router chi.Router, bundle *enrollmentBund
 // refuseUnstartedMaterialReceiver answers an authenticated member while this
 // member is closed: there is no receiver, so no byte was inspected, and the
 // label lets the sender treat this member as unavailable instead of as a
-// verdict on its material.
-func refuseUnstartedMaterialReceiver(w http.ResponseWriter) {
+// verdict on its material. A member that awaits a cluster upgrade also says
+// that (ADR 0109 decision 13 rule 1), with the same label.
+func refuseUnstartedMaterialReceiver(w http.ResponseWriter, hold *clusterUpgradeHold) {
 	w.Header().Set(materialRefusalHeader, materialRefusalNotStarted)
+	markAwaitingUpgrade(w, hold)
 	http.Error(w, "material receiver unavailable", http.StatusServiceUnavailable)
 }

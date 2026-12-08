@@ -302,7 +302,7 @@ func TestInstallRejectsAFileWhereTheBackupDirectoryBelongs(t *testing.T) {
 func TestInstallWithoutSudoFailsOnAPrivilegedDirectory(t *testing.T) {
 	h := newHarness(t, t.TempDir())
 	h.installSelf("binary")
-	h.binaries["sudo"] = false
+	h.binaries[SudoProgram] = false
 	writeFile(t, h.layout.BackupsDir, "not a directory", 0o644)
 
 	if _, err := h.installer.Install(context.Background(), h.quiet()); err == nil {
@@ -376,7 +376,7 @@ func TestInstallTreeWritesFailWithoutSudo(t *testing.T) {
 		t.Skip("root writes anywhere, so an unwritable directory cannot be staged")
 	}
 	h := newHarness(t, t.TempDir())
-	h.binaries["sudo"] = false
+	h.binaries[SudoProgram] = false
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	if err := os.MkdirAll(blocked, 0o555); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -413,7 +413,7 @@ func TestInstallWithoutPrivilegesExplainsTheUserLevelFallback(t *testing.T) {
 	h.installSelf("binary")
 	h.deps.Euid = func() int { return 1000 }
 	h.installer = New(h.layout, h.deps, h.io)
-	h.binaries["sudo"] = false
+	h.binaries[SudoProgram] = false
 	// A directory only root could create: the mkdir fails, which is how a
 	// rootless install notices it has nowhere to write.
 	h.layout = NewLayout("/sys/gpuworks-install-test/server", "", "")
@@ -433,7 +433,7 @@ func TestInstallRootlessRunsDetachedInAUserDirectory(t *testing.T) {
 	h := newHarness(t, dir)
 	h.installSelf("binary")
 	h.deps.Euid = func() int { return 1000 }
-	h.binaries["sudo"] = false
+	h.binaries[SudoProgram] = false
 	h.users[DefaultServiceUser] = true
 	h.installer = New(h.layout, h.deps, h.io)
 
@@ -482,7 +482,7 @@ func TestInstallWithoutSudoFallsBackToNohup(t *testing.T) {
 			h := newHarness(t, t.TempDir())
 			h.installSelf("binary")
 			h.deps.Euid = func() int { return 1000 }
-			h.binaries["sudo"] = false
+			h.binaries[SudoProgram] = false
 			h.installer = New(h.layout, h.deps, h.io)
 			h.terminal = true
 

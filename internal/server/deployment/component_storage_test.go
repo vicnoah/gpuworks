@@ -187,12 +187,12 @@ func TestStartComponentDownloadsWritesOnceAndSaysSo(t *testing.T) {
 	r.nfsState(t, proto.StorageStateReady, true)
 	r.nfsHoldsModel(t)
 	r.h.d.NodeSync = nodeSyncCallbacks{full: func(string) error { return nil }}
-	dep, err := r.st.CreateDeploymentWithRequirements(&store.Deployment{Name: "h3-image", ModelID: r.model.ID}, nil)
+	dep, err := createDeploymentWithRequirements(r.st, &store.Deployment{Name: "h3-image", ModelID: r.model.ID}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan := r.plan(t, nil, component, nil)
-	if err := r.h.startComponentDownloads([]componentPlan{plan}, []*store.Node{r.node}, dep.ID); err != nil {
+	if err := r.h.startComponentDownloads([]componentPlan{plan}, []*store.Node{r.node}, dep); err != nil {
 		t.Fatalf("startComponentDownloads = %v", err)
 	}
 	row, err := r.st.ModelFileAt(store.FileRef{ModelID: component.model.ID, StorageID: r.nfs.ID})
@@ -219,7 +219,7 @@ func TestStartComponentDownloadsWritesOnceAndSaysSo(t *testing.T) {
 		t.Fatalf("another deployment's source = %+v, %v; want to acquire", src, err)
 	}
 	// Nothing more to write: a second call starts nothing and records nothing.
-	if err := r.h.startComponentDownloads([]componentPlan{{templateComponent: component, plan: ComponentPlanReady}}, []*store.Node{r.node}, dep.ID); err != nil {
+	if err := r.h.startComponentDownloads([]componentPlan{{templateComponent: component, plan: ComponentPlanReady}}, []*store.Node{r.node}, dep); err != nil {
 		t.Fatal(err)
 	}
 	if events, _ := r.st.DeploymentEvents(dep.ID, 10); len(events) != 1 {

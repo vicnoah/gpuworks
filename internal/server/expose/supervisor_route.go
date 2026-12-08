@@ -31,7 +31,7 @@ func (s *Supervisor) refreshRouteAsync(ctx context.Context) {
 	revision := s.revision
 	s.mu.Unlock()
 
-	go func() {
+	s.workers.Go(func() {
 		defer func() {
 			s.mu.Lock()
 			s.checkingRoute = false
@@ -76,7 +76,7 @@ func (s *Supervisor) refreshRouteAsync(ctx context.Context) {
 		case StateAwaitingRoute:
 			s.waitForRoute(ready)
 		}
-	}()
+	})
 }
 
 // adoptRoute makes the address the remote configuration names the published

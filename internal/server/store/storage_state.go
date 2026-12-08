@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/storagerules"
 )
 
 // StorageHeartbeatInterval is how often the picked node refreshes this control
@@ -55,6 +56,7 @@ func (s *Store) ApplyStorageStatus(nodeID uint, report proto.StorageStatusReport
 				Message: truncate(st.Message, 512), Path: truncate(st.Path, 512),
 				CachePath: truncate(st.CachePath, 512), Writable: st.Writable,
 				SharedFSType: truncate(st.SharedFSType, 32), SharedFSSource: truncate(st.SharedFSSource, 256),
+				MountOptions: truncate(st.MountOptions, storagerules.MaxEffectiveMountOptionsLen),
 			}
 			prev, ok := byID[st.ID]
 			var prevState *StorageNodeState
@@ -71,11 +73,12 @@ func (s *Store) ApplyStorageStatus(nodeID uint, report proto.StorageStatusReport
 				changed = append(changed, st.ID)
 			} else if prev.State != next.State || prev.Reason != next.Reason || prev.Message != next.Message ||
 				prev.Path != next.Path || prev.CachePath != next.CachePath || prev.Writable != next.Writable ||
-				prev.SharedFSType != next.SharedFSType || prev.SharedFSSource != next.SharedFSSource {
+				prev.SharedFSType != next.SharedFSType || prev.SharedFSSource != next.SharedFSSource || prev.MountOptions != next.MountOptions {
 				if err := tx.Model(&StorageNodeState{}).Where("id = ?", prev.ID).Updates(map[string]any{
 					"state": next.State, "reason": next.Reason, "message": next.Message, "path": next.Path,
 					"cache_path": next.CachePath, "writable": next.Writable,
-					"shared_fs_type": next.SharedFSType, "shared_fs_source": next.SharedFSSource, "updated_at": time.Now().UTC(),
+					"shared_fs_type": next.SharedFSType, "shared_fs_source": next.SharedFSSource, "mount_options": next.MountOptions,
+					"updated_at": time.Now().UTC(),
 				}).Error; err != nil {
 					return err
 				}

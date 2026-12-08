@@ -55,7 +55,7 @@ func createRuntimeBody(t *testing.T, modelID uint, name, image string, placement
 func requireCreateRefusalWithoutDeployment(t *testing.T, h *apiHandlers, st *store.Store, body, code string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("create = %d %s, want 400 %s", rec.Code, rec.Body.String(), code)
 	}
@@ -101,7 +101,7 @@ func evaluateWarningCodes(t *testing.T, h *apiHandlers, body string) []string {
 func requireCreateSucceeds(t *testing.T, h *apiHandlers, st *store.Store, body string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body.String())
 	}

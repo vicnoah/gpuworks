@@ -4,18 +4,22 @@ Owns a separate page and declared metadata corpora. No image bytes, agent,
 Docker, registry, management interception, or source-derived paginator oracle.
 """
 import json
-import re
 from urllib.parse import urlsplit
 from playwright.sync_api import expect
+from dialog_checks import close_button
 from local_browser_fixture import ROOT
 from platform_token_read_revoke import button, check, collection
 from metadata_table_fixture import OwnedCorpus, SIZES, PAGE_SIZES, corpus, same, page_names, assert_traversal
 
 
 def pagination(page):
-    result = page.locator('.ant-pagination').filter(visible=True)
+    result = page.locator('[data-slot="data-table-pagination"]')
     expect(result).to_have_count(1)
     return result
+
+
+def pager_button(page, common, key):
+    return pagination(page).get_by_role('button', name=common['resourceTable'][key], exact=True)
 
 
 def assert_page(page, declared, identities, size, number, common):
@@ -27,12 +31,14 @@ def assert_page(page, declared, identities, size, number, common):
     expect(rows.locator('td.resource-table-name').get_by_role('button')).to_have_text(expected)
     same(rows.evaluate_all('es => es.map(e => Number(e.dataset.rowKey))'),
          [identities[name] for name in expected], 'exact visible row IDs/order')
-    pager = pagination(page)
-    expect(pager.locator('.ant-pagination-item-active')).to_have_attribute('title', str(number))
-    expect(pager.locator('.ant-pagination-total-text')).to_have_text(
-        common['resourceTable']['total'].replace('{{count}}', str(len(declared))))
-    expect(pager.locator('.ant-pagination-prev')).to_have_attribute('aria-disabled', 'true' if number == 1 else 'false')
-    expect(pager.locator('.ant-pagination-next')).to_have_attribute('aria-disabled', 'true' if number == (len(declared)+size-1)//size else 'false')
+    labels = common['resourceTable']
+    pages = (len(declared) + size - 1) // size
+    summary = labels['pageSummary'].replace('{{current}}', str(number)).replace('{{count}}', str(pages))
+    expect(pagination(page).get_by_text(summary, exact=True)).to_be_visible()
+    total = labels['total'].replace('{{count}}', str(len(declared)))
+    expect(page.locator('.resource-table-footer > span')).to_have_text(total)
+    expect(pager_button(page, common, 'previousPage')).to_be_enabled(enabled=number > 1)
+    expect(pager_button(page, common, 'nextPage')).to_be_enabled(enabled=number < pages)
     return expected
 
 
@@ -40,25 +46,23 @@ def choose_size(page, size):
     pager = pagination(page)
     selector = pager.get_by_role('combobox')
     expect(selector).to_have_count(1)
-    # A selected AntD label overlays its search input. Click the actual
-    # selector shell, as the existing deploy selector helper does; no force.
-    shell = selector.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ant-select-selector ')][1]")
-    expect(shell).to_have_count(1)
-    shell.click()
+    selector.click()
     expect(selector).to_have_attribute('aria-expanded', 'true')
-    popup = page.locator('[id=' + json.dumps(selector.get_attribute('aria-controls')) + ']').locator('..')
-    options = popup.locator('.ant-select-item-option')
-    # Locale suffix varies; the independent allowed numeric set does not.
-    same(options.evaluate_all(r'es => es.map(e => Number(e.title.match(/^\d+/)[0]))'), list(PAGE_SIZES), 'all page-size options')
+    listbox = page.get_by_role('listbox')
+    options = listbox.get_by_role('option')
+    same(options.all_text_contents(), [str(n) for n in PAGE_SIZES], 'all page-size options')
     check(size in PAGE_SIZES, 'undeclared page size selection')
-    options.nth(PAGE_SIZES.index(size)).click()
+    listbox.get_by_role('option', name=str(size), exact=True).click()
     expect(selector).to_have_attribute('aria-expanded', 'false')
+    expect(selector).to_have_text(str(size))
 
 
-def sort_name(page, text, direction='ascending'):
-    header = page.get_by_role('columnheader', name=text['seriesTable']['column']['series'], exact=True)
-    header.get_by_text(text['seriesTable']['column']['series'], exact=True).click()
-    expect(header).to_have_attribute('aria-sort', direction)
+def sort_name(page, text, common):
+    name = text['seriesTable']['column']['series']
+    header = page.get_by_role('columnheader', name=name, exact=True)
+    header.get_by_role('button', name=name, exact=True).click()
+    page.get_by_role('menuitemradio', name=common['resourceTable']['sortAscending'], exact=True).click()
+    expect(header).to_have_attribute('aria-sort', 'ascending')
 
 
 def refresh(page, base, text, *, initial=False, ledger=None):
@@ -158,19 +162,19 @@ def row_detail(page, server, text, name, ident, total, number, state):
     check(independent.status == 200, 'cross-page independent detail GET failed')
     same({k: independent.json()[k] for k in ('id', 'name')}, {'id': ident, 'name': name},
          'cross-page independent detail identity')
-    drawer = page.locator('.ant-drawer-content').filter(visible=True)
+    drawer = page.get_by_role('dialog', name=name, exact=True)
     expect(drawer).to_have_count(1)
     expect(drawer.get_by_text(name, exact=True)).to_be_visible()
-    drawer.locator('.ant-drawer-close').click()
+    close_button(drawer)
     expect(drawer).not_to_be_visible()
     state.setdefault('cross_page_actions', []).append({'total': total, 'page': number,
         'id': ident, 'name': name, 'browser_GET': 200, 'independent_GET': 200, 'returned': True})
 
 
 def selected_page_size(page):
-    selected = pagination(page).locator('.ant-select-selection-item')
+    selected = pagination(page).get_by_role('combobox')
     expect(selected).to_have_count(1)
-    return selected.evaluate(r'e => Number(e.title.match(/^\d+/)[0])')
+    return int(selected.inner_text())
 
 
 def restore_baseline_table(page, server, text, baseline, state):
@@ -217,7 +221,7 @@ def geometry(page, text, common, identities, state):
     for _ in range(40):
         handle.press('ArrowRight')
     expect(handle).to_have_attribute('aria-valuenow', '880')
-    scroller = page.locator('.ant-table-content')
+    scroller = page.locator('[data-slot="table-container"]').filter(has=page.get_by_role('table'))
     expect(scroller).to_have_count(1)
     check(scroller.evaluate('e => e.scrollWidth > e.clientWidth'), 'declared expanded columns did not create table scroll')
     first_name = sorted(identities)[0]
@@ -227,7 +231,7 @@ def geometry(page, text, common, identities, state):
     for side, delta in [('right', 4000), ('left', -4000)]:
         scroller.hover(position={'x': 10, 'y': 10})
         page.mouse.wheel(delta, 0)
-        page.wait_for_function("side => {const e=document.querySelector('.ant-table-content');return side==='left'?e.scrollLeft===0:e.scrollLeft>=e.scrollWidth-e.clientWidth-1}", arg=side)
+        page.wait_for_function("side => {const e=document.querySelector('[data-slot=table-container]');return side==='left'?e.scrollLeft===0:e.scrollLeft>=e.scrollWidth-e.clientWidth-1}", arg=side)
         expect(action).to_be_in_viewport(ratio=1)
         check(page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'metadata page horizontal overflow')
         box = action.bounding_box()
@@ -237,10 +241,10 @@ def geometry(page, text, common, identities, state):
     with page.expect_response(lambda r: r.request.method == 'GET' and urlsplit(r.url).path == '/api/v1/images/' + str(ident)) as detail:
         action.click()
     check(detail.value.status == 200 and detail.value.json()['id'] == ident, 'fixed action opened wrong metadata row')
-    drawer = page.locator('.ant-drawer-content').filter(visible=True)
+    drawer = page.get_by_role('dialog', name=first_name, exact=True)
     expect(drawer).to_have_count(1)
     expect(drawer.get_by_text(first_name, exact=True)).to_be_visible()
-    drawer.locator('.ant-drawer-close').click()
+    close_button(drawer)
     expect(drawer).not_to_be_visible()
     for _ in range(40):
         handle.press('ArrowLeft')
@@ -293,7 +297,7 @@ def exercise(parent, server, artifacts, report, locale, text, engines, framework
             observed = refresh(page, server.base, text, initial=total == SIZES[0], ledger=state)
             same(sorted(r['id'] for r in observed), sorted([r['id'] for r in baseline]+list(identities.values())), 'browser complete unpaged catalogue corpus')
             select_scope(page, text, engine, framework, select_filter, locale, engines, frameworks)
-            sort_name(page, text)
+            sort_name(page, text, common)
             stage = {'total': total, 'names': names, 'ids': identities, 'traversals': []}
             state['datasets'].append(stage)
             if total == SIZES[0]:
@@ -307,11 +311,11 @@ def exercise(parent, server, artifacts, report, locale, text, engines, framework
                     pages = (total+size-1)//size
                     forward = [assert_page(page, names, identities, size, 1, common)]
                     for number in range(2, pages+1):
-                        pagination(page).locator('.ant-pagination-next').click()
+                        pager_button(page, common, 'nextPage').click()
                         forward.append(assert_page(page, names, identities, size, number, common))
                     backward = [forward[-1]]
                     for number in range(pages-1, 0, -1):
-                        pagination(page).locator('.ant-pagination-prev').click()
+                        pager_button(page, common, 'previousPage').click()
                         backward.append(assert_page(page, names, identities, size, number, common))
                     assert_traversal(forward, names, size)
                     assert_traversal(backward, names, size, backwards=True)
@@ -319,17 +323,17 @@ def exercise(parent, server, artifacts, report, locale, text, engines, framework
                 # Stored size survives reload; filters and sort intentionally do not.
                 observed = refresh(page, server.base, text, ledger=state)
                 select_scope(page, text, engine, framework, select_filter, locale, engines, frameworks)
-                sort_name(page, text)
+                sort_name(page, text, common)
                 assert_page(page, names, identities, 100, 1, common)
             if total == 100:
                 choose_size(page, 10)
-                pagination(page).get_by_title('10', exact=True).click()
+                pager_button(page, common, 'lastPage').click()
                 assert_page(page, names, identities, 10, 10, common)
                 # Actual size change resets page1; no page-index injection.
                 report['last_step'] = 'metadata-table-100-size-page-reset'
                 choose_size(page, 20)
                 assert_page(page, names, identities, 20, 1, common)
-                pagination(page).get_by_title('5', exact=True).click()
+                pager_button(page, common, 'lastPage').click()
                 assert_page(page, names, identities, 20, 5, common)
                 report['last_step'] = 'metadata-table-100-filter-page-reset'
                 select_filter(page, text['seriesTable']['column']['status'], [text['common']['enabled']], [text['common']['enabled'], text['common']['disabled']], locale)
@@ -346,14 +350,14 @@ def exercise(parent, server, artifacts, report, locale, text, engines, framework
                 choose_size(page, 10)
                 last_page = (total + 9) // 10
                 if last_page > 1:
-                    pagination(page).get_by_title(str(last_page), exact=True).click()
+                    pager_button(page, common, 'lastPage').click()
                 assert_page(page, names, identities, 10, last_page, common)
                 target = names[-1]
                 row_detail(page, server, text, target, identities[target], total, last_page, state)
                 assert_page(page, names, identities, 10, last_page, common)
             if total == 21:
                 choose_size(page, 10)
-                pagination(page).get_by_title('3', exact=True).click()
+                pager_button(page, common, 'lastPage').click()
                 assert_page(page, names, identities, 10, 3, common)
                 deleted = names[-1]
                 ident = identities[deleted]

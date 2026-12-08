@@ -2,6 +2,7 @@ package planning
 
 import (
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/sleep"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -33,13 +34,18 @@ func SleepPreference(level int) string {
 
 // ResolveSleepLevel is the level a sleep of the named instances of dep lands
 // at for the preference pref, or why it may not: an L1 preference the hosts
-// cannot hold is refused (SLEEP_HOST_MEMORY_INSUFFICIENT), an auto one falls
-// back to L2. host nil knows nothing and refuses nothing.
+// (SLEEP_HOST_MEMORY_INSUFFICIENT) or the instances' container memory limits
+// (SLEEP_MEMORY_LIMIT_INSUFFICIENT) cannot hold is refused, an auto one falls
+// back to L2. host nil knows nothing of the hosts and refuses nothing for
+// them.
 func ResolveSleepLevel(st *store.Store, dep *store.Deployment, named []store.Instance, pref string, host HostMemory) (int, *SleepRefusal) {
 	if pref == yieldpolicy.LevelL2 {
 		return proto.SleepLevelL2, nil
 	}
-	refusal := L1HostMemoryRefusal(st, dep, named, host)
+	refusal := l1MemoryLimitRefusal(st, dep, named)
+	if refusal == nil {
+		refusal = L1HostMemoryRefusal(st, dep, named, host)
+	}
 	switch {
 	case refusal == nil:
 		return proto.SleepLevelL1, nil
@@ -116,6 +122,8 @@ func (r *SleepRefusal) Err() error {
 	switch r.Code {
 	case sleep.CodeHostMemoryInsufficient:
 		fallback = "the host memory cannot hold the weights an L1 sleep moves there"
+	case messages.ErrorSleepMemoryLimitInsufficient:
+		fallback = messages.SleepRefusalFallback(r.Code)
 	case sleep.CodeNotEnabled, sleep.CodeEngineUnsupported:
 		fallback = "the deployment cannot sleep"
 	}
@@ -135,4 +143,38 @@ func instancesNamed(insts []store.Instance, uuids []string) []store.Instance {
 		}
 	}
 	return out
+}
+
+// sleepLimitReads are the rows an L1 sleep's memory limit check reads.
+type sleepLimitReads interface {
+	GetModel(id uint) (*store.Model, error)
+	NodeByID(id uint) (*store.Node, error)
+}
+
+// l1MemoryLimitRefusal reads what L1MemoryLimitRefusal needs of dep: its
+// model's weights (for instances with no record of their launch's), the CPU
+// KV tier its stored launch runs with
+// (deploy.StoredKVCPUTierBytes) and its engine's process memory
+// (deploy.EngineProcessHostBytes). It reads nothing when no named instance
+// was launched with a memory limit.
+func l1MemoryLimitRefusal(reads sleepLimitReads, dep *store.Deployment, named []store.Instance) *SleepRefusal {
+	limited := false
+	for i := range named {
+		limited = limited || named[i].MemoryLimit() > 0
+	}
+	if !limited {
+		return nil
+	}
+	var modelWeightBytes int64
+	if model, err := reads.GetModel(dep.ModelID); err == nil {
+		modelWeightBytes = model.WeightBytes
+	}
+	quick, _, _ := deploymentLaunchSettings(dep)
+	tier := deploy.StoredKVCPUTierBytes(dep.Engine, quick, LaunchSourceFromDeployment(dep).Overrides)
+	return L1MemoryLimitRefusal(modelWeightBytes, tier, deploy.EngineProcessHostBytes(dep.Engine), named, func(in *store.Instance) string {
+		if node, err := reads.NodeByID(in.NodeID); err == nil {
+			return node.DisplayName()
+		}
+		return ""
+	})
 }

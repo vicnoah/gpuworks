@@ -8,10 +8,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestUnresolvedImageIsOnlyAllowedForResourcePreview(t *testing.T) {
-	st, err := store.Open("file:unresolved_image_preview?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "unresolved_image_preview"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -122,6 +122,7 @@
     "details": "详情"
   },
   "versionTable": {
+    "copyRef": "复制镜像引用",
     "enabledLabel": "启用镜像版本 {{ref}}",
     "column": {
       "tag": "镜像 tag",
@@ -141,6 +142,8 @@
     "olderVersion": "旧版本"
   },
   "nodeTable": {
+    "copyDigest": "复制镜像 ID",
+    "copyUUID": "复制节点 UUID",
     "localOption": "从节点本地文件导入…",
     "localAction": "导入本地文件…",
     "sourceRuntime": "节点已有镜像",
@@ -260,6 +263,8 @@
     "seriesName": "镜像系列名称（可选）",
     "seriesNamePlaceholder": "留空则按镜像仓库自动归组",
     "engine": "推理引擎",
+    "enginePlaceholder": "选择推理引擎",
+    "frameworkPlaceholder": "选择框架",
     "engineRequired": "请选择推理引擎",
     "imageRef": "镜像引用",
     "frameworkVersionRequired": "请输入框架版本",

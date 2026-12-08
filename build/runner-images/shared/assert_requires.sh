@@ -112,9 +112,33 @@ print(','.join(sorted(set(v.values()))) if len(set(v.values())) > 1 else '')
     [ -z "${out}" ] || FAILED+=("opencv: coexisting opencv-* distributions have different versions (${out}); cv2/ is shared")
 }
 
-# systemone：System One 决策模型线（cuda/Dockerfile.systemone）的 Python 栈。推理代码随权重仓库，
-# 镜像要保证的是它依赖的东西：Python ≥3.12（inference.py 用了 3.12 的 f-string 语法）、钉住版本的
-# torch 与 transformers，以及 Qwen3.5 的模型类能从 transformers 里取到。
+# systemone：callable 档（cuda/Dockerfile.systemone）的 Python 栈，消费方是 Intern-Decision、Laya 与
+# Qwen-Audio-Jev。推理代码随权重仓库（Laya 是 PyPI 包 laya），镜像要保证的是它们依赖的东西：
+# Python ≥3.12（Intern-Decision 的 inference.py 用了 3.12 的 f-string 语法）、钉住版本的 torch 与
+# transformers、Intern-Decision 用的 Qwen3_5ForConditionalGeneration / AutoProcessor / Pillow、
+# laya.load，以及 Qwen-Audio-Jev 权重仓库里三个 checkpoint 模块（configuration_jev.py、audio_jev.py、
+# modeling_jev.py）按模块路径 import 的类：configuration_jev 用 PreTrainedConfig 与 Qwen3.5 /
+# Qwen3.5-MoE 的 TextConfig；audio_jev 用 Qwen3 的 Config、DecoderLayer、RMSNorm、RotaryEmbedding；
+# modeling_jev 在 Tiny 用 Qwen3_5TextModel + Qwen3_5MoeTextModel，35B 用 Qwen3_5TextModel +
+# Qwen3_5MoeForCausalLM，两者都用 PreTrainedModel 与 transformers.utils.ModelOutput。路径照这三个
+# 文件写，换 transformers 版本时类挪了模块也要在这里失败，而不是到加载权重时才失败。
+SYSTEMONE_JEV_IMPORTS=(
+    # configuration_jev.py
+    "transformers:PreTrainedConfig"
+    "transformers.models.qwen3_5.configuration_qwen3_5:Qwen3_5TextConfig"
+    "transformers.models.qwen3_5_moe.configuration_qwen3_5_moe:Qwen3_5MoeTextConfig"
+    # audio_jev.py
+    "transformers.models.qwen3.configuration_qwen3:Qwen3Config"
+    "transformers.models.qwen3.modeling_qwen3:Qwen3DecoderLayer"
+    "transformers.models.qwen3.modeling_qwen3:Qwen3RMSNorm"
+    "transformers.models.qwen3.modeling_qwen3:Qwen3RotaryEmbedding"
+    # modeling_jev.py
+    "transformers:PreTrainedModel"
+    "transformers.utils:ModelOutput"
+    "transformers.models.qwen3_5.modeling_qwen3_5:Qwen3_5TextModel"
+    "transformers.models.qwen3_5_moe.modeling_qwen3_5_moe:Qwen3_5MoeTextModel"
+    "transformers.models.qwen3_5_moe.modeling_qwen3_5_moe:Qwen3_5MoeForCausalLM"
+)
 check_systemone() {
     py "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" \
         || FAILED+=("systemone: python $(python3 -c 'import sys; print(sys.version.split()[0])') < 3.12")
@@ -128,6 +152,11 @@ check_systemone() {
         && FAILED+=("systemone: transformers ${transformers:-absent} != expected ${TRANSFORMERS_VERSION}")
     py "from transformers import AutoProcessor, AutoTokenizer, Qwen3_5ForConditionalGeneration; import PIL" \
         || FAILED+=("systemone: transformers cannot provide Qwen3_5ForConditionalGeneration / AutoProcessor, or Pillow is missing")
+    local jev
+    for jev in "${SYSTEMONE_JEV_IMPORTS[@]}"; do
+        py "from ${jev%%:*} import ${jev##*:}" \
+            || FAILED+=("systemone: Qwen-Audio-Jev needs 'from ${jev%%:*} import ${jev##*:}', which transformers ${transformers:-absent} cannot satisfy")
+    done
     [ -n "${LAYA_VERSION:-}" ] && [ "${laya}" != "${LAYA_VERSION}" ] \
         && FAILED+=("systemone: laya ${laya:-absent} != expected ${LAYA_VERSION}")
     py "import laya, laya.agent; assert callable(laya.load)" \

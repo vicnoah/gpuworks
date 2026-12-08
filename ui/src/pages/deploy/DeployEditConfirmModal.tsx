@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Modal, Radio, Space, Table, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
-import type { DeploymentChange, DeploymentEditApply, DeploymentEditPlan } from "../../api";
+import type { DeploymentChange, DeploymentEditApply } from "../../api";
 import { APIError, apiErrorText } from "../../apiError";
+import { Notice } from "../../ui-kit/Notice";
 import type { EditChoice, EditReview } from "./useDeployEditSubmit";
 
 // The way an edit reaches the instances, as the radio group offers it: the
@@ -23,8 +24,9 @@ function choiceOf(selection: Selection, start: boolean): EditChoice {
   return { apply: selection, ...(start ? { start: true } : {}) };
 }
 
-function okKey(plan: DeploymentEditPlan, selection: Selection, start: boolean): string {
-  if (!plan.restart) return start ? "edit.ok.startSave" : "edit.ok.save";
+// okKey names the button by the chosen way to reach the instances, "none"
+// when the plan offers no choice.
+function okKey(selection: Selection, start: boolean): string {
   if (selection === "rolling") return "edit.ok.rolling";
   if (selection === "all") return "edit.ok.all";
   if (selection === "wake") return "edit.ok.wake";
@@ -67,7 +69,14 @@ export default function DeployEditConfirmModal({
   const options: Selection[] = plan
     ? [...plan.apply_options, ...(plan.can_wake ? (["wake"] as const) : [])]
     : [];
-  const askApply = Boolean(plan?.restart) && options.length > 0;
+  // The server offers a choice only when the edit can reach the instances in
+  // more than one way, including replacing instances that still run an
+  // earlier configuration (outdated_instances, shown as a count).
+  const askApply = options.length > 0;
+  const lagging = plan?.outdated_instances ?? 0;
+  // With nothing changed there is nothing to save, unless the choice is to
+  // replace instances.
+  const nothingToDo = plan ? plan.changes.length === 0 && (!askApply || selection === "none") : true;
   return (
     <Modal
       open
@@ -85,10 +94,10 @@ export default function DeployEditConfirmModal({
             <Button
               type="primary"
               loading={saving}
-              disabled={conflict || plan.changes.length === 0}
+              disabled={conflict || nothingToDo}
               onClick={() => onSave(askApply ? choiceOf(selection, start) : start ? { start: true } : {})}
             >
-              {t(okKey(plan, askApply ? selection : "none", start))}
+              {t(okKey(askApply ? selection : "none", start))}
             </Button>
           )}
         </Space>
@@ -151,6 +160,9 @@ export default function DeployEditConfirmModal({
               <Typography.Text strong>{t("edit.confirm.apply")}</Typography.Text>
               {plan.apply_note && (
                 <Alert style={{ marginTop: 8 }} type="warning" showIcon message={t(`edit.applyNote.${plan.apply_note}`)} />
+              )}
+              {lagging > 0 && (
+                <Notice className="mt-2" title={t("edit.confirm.outdated", { count: lagging })} />
               )}
               <Radio.Group
                 style={{ display: "block", marginTop: 8 }}

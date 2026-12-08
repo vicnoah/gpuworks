@@ -11,6 +11,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestFlatSpecTensorParallelUsesAllocatedGPUsUnlessArgsPinIt(t *testing.T) {
@@ -55,7 +56,7 @@ func TestFlatSpecPreStartScriptReachesInstanceDesiredState(t *testing.T) {
 
 func TestMultiComponentDeploymentWaitsThenMountsEveryArtifact(t *testing.T) {
 	fixtureName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_components_"+fixtureName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_components_"+fixtureName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestPlacementResolverUsesFourForAutomaticAndAllEightExplicitGPUs(t *testing
 func schedulePlacementResolverFixture(t *testing.T, selected string) proto.InstanceDesiredState {
 	t.Helper()
 	fixtureName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_placement_"+fixtureName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_placement_"+fixtureName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func schedulePlacementResolverFixture(t *testing.T, selected string) proto.Insta
 func scheduleFlatSpecFixture(t *testing.T, snapshot map[string]any) proto.InstanceDesiredState {
 	t.Helper()
 	fixtureName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	st, err := store.Open("file:controller_flat_spec_"+fixtureName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_flat_spec_"+fixtureName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

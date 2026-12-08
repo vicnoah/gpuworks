@@ -1,22 +1,80 @@
 # Qwen3.8-Flash-Next 125B (Strata tiered inference)
 
-[Strata](https://github.com/Niko1221/Strata) keeps the MoE experts tiered across VRAM, RAM and SSD, and this catalog provides four GGUF quantizations of the 125B Qwen3.8-Flash-Next. Each assigned NVIDIA card needs at least 12 GiB of VRAM; the selected quantization also needs sufficient host RAM and disk space (see the table below). The template uses the callable engine: the image entrypoint `/opt/strata/gpuworks-entrypoint.sh` turns the platform's model path, address, port and assigned GPUs into Strata's setup arguments and starts the server.
+[Strata](https://github.com/Niko1221/Strata) keeps the MoE experts tiered across VRAM, RAM and SSD, so a single NVIDIA card with 12 GiB or more runs the 125B Qwen3.8-Flash-Next. This catalog provides four ISTA-DASLab GSQ-RCO GGUF quantizations. Every assigned card needs at least 12 GiB of VRAM, and the host needs the RAM and disk space of the selected quantization (see the table below).
 
-The catalog carries a hash-checked queue-timing patch. Its launcher applies the patch before entering the original image entrypoint, preserving the base image, model arguments and GPU assignment flow. Only the pinned 0.1.38 source is accepted; other versions fail startup explicitly. `timings.queue_ms` in the same response measures FIFO waiting before initial model loading and first-generation admission, excluding model loading, tool execution and later MCP rounds without enabling body monitoring. Update old deployments to this catalog configuration and recreate their instances to emit the field; running instances are not patched live.
+**The CPU must support AVX2.** The CPU computes the experts that do not fit in VRAM; Strata's prebuilt engine is compiled for AVX2 and switches to 512-bit kernels at run time where AVX-512 is present. On an older CPU without AVX2 the engine can exit with an illegal instruction; `grep -c avx2 /proc/cpuinfo` shows whether a node's CPU has it.
 
-## Built-in Strata profiles
+## Built-in profiles
 
-After installing a GPUWorks build containing this catalog, open **Inference Templates → Qwen3.8-Flash-Next 125B (Strata)** and select **Turing+ · <quantization> · Strata r5** matching the weights. The server includes all four profiles at startup; no template import or clone is needed. Choose r5 for new deployments. gw6 is marked as a **legacy image** and retained for existing deployments, with its spec ID and published image sources unchanged.
+Open **Inference Templates → Qwen3.8-Flash-Next 125B (Strata)** and select **Turing+ · <quantization> · Strata 0.2 (parallel)** matching the weights: one each for IQ2_XS, Q2_0, IQ3_XXS and IQ3_S.
 
-All four profiles use the published `quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.1.38-r5`, whose manifest digest is `sha256:19216f47d43e59068266bb4d6d0150f3dea74f202a97e2e3142eeca8240bde9d`. Nodes pull it directly from the public registry without a preloaded image.
+The four profiles use `quay.io/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3` (also published on Huawei SWR and Docker Hub, manifest digest `sha256:5a26bb8f567360f19e6aaa292996e9f8a4c2520f9a54dd8ad814864dd86c87f6`). It is the official Strata image `ghcr.io/niko1221/strata:0.2.24-cuda13` plus one GPUWorks entrypoint layer; Strata itself is unchanged. The entrypoint turns the platform's model path, address, port and assigned GPUs into Strata `setup.py` arguments, writes the run config, and starts the server in the foreground with `strata serve`.
 
-In **Image Catalog → Community Images → Add Community Image**, open the GPUWorks runner repository, search for `strata0.1.38-r5`, and select the tag. The form identifies Callable, CUDA 13.0 and engine version 0.1.38. Select **amd64** in the architecture field before saving. This tag contains only a Linux amd64 image, and its name omits the architecture. r5 retains the pinned Strata engine and fixes model linking and entrypoint compatibility. The new spec IDs contain no image version; the display names and image references identify the version. Publishing an image does not update an older GPUWorks embedded catalog; install a build containing this catalog.
+- The four profiles keep the IDs of the earlier r5 profiles and move to Strata 0.2 in place. Existing deployments keep the snapshot they were created with; new or recreated deployments use the new image.
+- The **Strata gw6 (legacy image)** profile stays for existing deployments, with its ID, image and queue-timing asset unchanged.
 
-Select the registered local GGUF quantization directory matching the profile, or obtain the pinned weights through that profile's sources. The r5 IQ2_XS profile uses the same weights as gw6; the other three profiles use their own quantized weights. All four share the tokenizer, GPU assignment, API and queue-timing contract. r5 adds optional `--ple-io direct|mmap|ram` and `--ple-gguf /absolute/path/to/file.gguf` custom arguments. The default stays `direct`; no host-specific cache path, RAM allocation or unlimited memlock is enabled by this profile. A redirected PLE file must be a byte-identical copy of the matching weight revision, mounted read-only. RAM mode requires enough container memory and a suitable memlock limit; verify actual residency and locking before relying on it.
+## Default arguments and automatic fitting
+
+The template spells out every adjustable option with its value, so the launch-command preview on the deployment page shows them:
+
+| Argument | Template value | Notes |
+|---|---|---|
+| `--context` | From the assigned cards: 32768 when the smallest card has < 14 GiB, 65536 below 20 GiB, otherwise 131072 | Strata's own default. The limit is 262144 (training length); 384K / 512K use yarn extrapolation and are experimental |
+| `--kv` | `int8` | KV precision above 8K context; `q4_0` halves the KV memory at slightly lower quality |
+| `--vision` | `yes` | Image input; the encoder runs on the GPU from 24 GiB, on the CPU below. `no` turns it off |
+| `--parallel` | From the assigned cards, see below | Requests decoded together (batch slots), 1 to 8 |
+
+Automatic `--parallel`:
+
+| Assigned cards | Value | Why |
+|---|---|---|
+| One card under 40 GiB (RTX 3090 / 4090 24 GB, RTX 5090 32 GB, ...) | 1 | Slots turn off the DFlash2 drafter, which costs more than they bring on these cards (measurements below) |
+| One card with 40 GiB or more (RTX 4090 48 GB mod, RTX 6000 Ada, L40S, ...) | Strata setup's recommendation rule, usually 4 | The expert cache has room for the slots |
+| A layer split (two or more cards, each ≥ 20 GiB) | The same rule, usually 4 | A layer split runs no DFlash2 anyway, so slots are a net gain |
+
+The rule is Strata setup's own (upstream #465): the expert cache (each card's memory less 5 GiB, summed over the cards) must still hold half of the experts beside the slots, and the slots may take at most a fifth of it, up to 4.
+
+To change any of these, add the same option to the deployment's **Custom arguments**, for example `--parallel 4` or `--context 65536`. The entrypoint and Strata setup keep the last occurrence, so your value wins. `--parallel` is not recomputed when you change `--context` or `--kv`.
+
+## Parallel slots versus the drafter
+
+Strata 0.2's `--parallel N` decodes N requests together in one window, reading the shared weights and experts once for all of them. It costs two things:
+
+1. **The single-request drafter**: with one slot Strata drafts with the DFlash2 drafter, which makes a single request much faster; with several slots DFlash2 does not run. Upstream also offers the MTP draft layer with `--batch-mtp`, which drafts in every slot (not on by default in the template).
+2. **Expert cache**: each slot takes VRAM from the expert cache, about 0.8 GB at a 128K context with int8 KV.
+
+Measured 2026-12-04 on Vast.ai hosts, 256 output tokens per streaming request, aggregate = all output tokens / wall time, tok/s:
+
+| Card | Quantization | Setting | 1 request | 2 at once | 4 at once |
+|---|---|---|---:|---:|---:|
+| RTX 3090 24 GB | Q2_0 | `--parallel 1` (DFlash2) | 75 | 82 | — |
+| RTX 3090 24 GB | Q2_0 | `--parallel 2` | 53 | 81 | 72 |
+| RTX 5090 32 GB | IQ2_XS | `--parallel 1` (DFlash2) | 225 | 259 | 239 |
+| RTX 5090 32 GB | IQ2_XS | `--parallel 4` | 152 | 220 | 292 |
+
+- On a 24 GB card two slots made a single request about 30% slower and did not raise the two-request total, so a single card defaults to one slot.
+- On a 32 GB card four slots gave about 22% more in total at four concurrent requests and about 32% less for a single request. If four or more users often send requests at the same time, add `--parallel 4` to the custom arguments.
+- Time to first token for a single request stayed under one second. Requests beyond the slots wait in Strata's queue, and the wait counts toward their time to first token.
+
+A 48 GB card (2026-12-04, a Vast.ai RTX 6000 Ada 48 GB, deployed through the platform, load from the platform's evaluation on the node itself, about 180 input and 256 output tokens, same units):
+
+| Setting | 1 request | 2 at once | 4 at once | 8 at once | Max TTFT at 4 |
+|---|---:|---:|---:|---:|---:|
+| `--parallel 1` (DFlash2) | 147 | 148 | 139 | 145 | 6.5 s |
+| `--parallel 4` (template value) | 141 | 139 | 195 | 192 | 1.6 s |
+
+A 48 GB card's expert cache has room for the slots: turning DFlash2 off costs a single request about 4%, while four concurrent requests get 40% more in total and their time to first token drops from 6.5 to 1.6 s. That is why cards of 40 GiB and more default to four slots.
+
+## Metrics
+
+Strata 0.2's `/metrics` answers Prometheus text under vLLM's metric names when the scraper asks for `text/plain`, and the template reads it with the built-in vLLM mapping: running and waiting requests (slots included), prompt and generated tokens, prefix-cache queries and hits, MTP drafts offered and accepted, preemptions, and the time-to-first-token, inter-token and end-to-end histograms.
+
+- `gpu_cache_usage_percent` is the running request's share of the context on Strata, not a KV pool's usage.
+- `timings.prompt_ms` / `timings.predicted_ms` at the end of a reply map to per-request prefill / decode times. With several slots the replies of concurrent requests carry no `timings`, so those requests have no per-request split; the gateway's time to first token and TPOT are recorded as usual.
+- Strata 0.2 no longer reports a queue time in the reply (the legacy image's queue-timing patch applies to 0.1.38 only); `requests_waiting` shows the queue.
+- An agent from before this change scrapes without an `Accept` header and gets JSON, so the engine metrics are empty (deployments and gateway metrics are not affected).
 
 ## Weight formats and quantizations
-
-These profiles select four **ISTA-DASLab GSQ-RCO GGUF** variants of the original Qwen3.8-Flash-Next. Choose the profile matching the registered model's quantization directory. The existing gw6 spec ID and default arguments are preserved.
 
 | Quantization | Weight bytes (two shards) | Upstream setup RAM recommendation |
 |---|---:|---:|
@@ -25,60 +83,25 @@ These profiles select four **ISTA-DASLab GSQ-RCO GGUF** variants of the original
 | IQ3_XXS | 75,839,998,528 | 60 GB |
 | IQ3_S | 83,617,662,656 | 62 GB |
 
-Sizes are the sums of the files at the [pinned weight revision](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/tree/ed59f92082b1e93c0e96d60a8b11aab089b52f09). The new variants declare Hugging Face and ModelScope revisions with matching published shard sizes and SHA-256 metadata; the original IQ2_XS sources remain unchanged. RAM figures come from the image's setup recommendations, not GPUWorks memory admission or measured peak usage. Leave additional headroom for context, preparation and other processes. Every assigned GPU still needs at least 12 GiB. Host RAM is currently not checked during admission, so a low-memory node can pass the VRAM check and fail during setup. See [known issue T109](https://github.com/flitai-io/gpuworks/blob/master/known-issues.md#t109-strata-的宿主机内存不参与准入) for selecting nodes with sufficient memory.
+Sizes are the sums of the files at the [pinned weight revision](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/tree/ed59f92082b1e93c0e96d60a8b11aab089b52f09); the Hugging Face and ModelScope sources have matching shard sizes and SHA-256 values. The RAM figures are Strata setup's recommendations, not GPUWorks admission conditions. Host RAM is not checked during admission, so a low-memory node can pass the VRAM check and fail during setup; see [known issue T109](https://github.com/flitai-io/gpuworks/blob/master/known-issues.md#t109-strata-的宿主机内存不参与准入) for choosing nodes with enough memory.
 
-The non-default profiles append `--model=Q2_0`, `--model=IQ3_XXS` or `--model=IQ3_S`. The equals sign matters: the image consumes `--model PATH` as GPUWorks' model mount; the equals form reaches Strata's setup and overrides its IQ2_XS default. Changing only the weights directory would leave setup looking for the wrong shards. Select the matching profile instead of changing this argument independently of the weight source. Model-source identity checks remain in effect.
+Each profile tells setup which quantization to prepare with `--model=<quantization>`. The equals sign matters: the entrypoint takes `--model PATH` as the platform's model mount, and only the equals form reaches setup. Select the profile matching the weights instead of changing this argument on its own.
 
-**Original BF16/FP8 safetensors are not supported by this image.** The pinned [Strata setup](https://github.com/Niko1221/Strata/blob/09817da3979abfeb5fbdef7c8f1223d120c1ad39/setup.py) prepares GGUF inputs, and the GPUWorks image rejects a directory containing no GGUF files. Upstream's safetensors tools extract only the token embedding, PLE table or MTP draft layer; they do not load the full original checkpoint. The FP8 PLE table is also distinct from an FP8-quantized expert model. Removing template source checks cannot add a checkpoint loader or the required expert execution support. No BF16/FP8 profile or automatic lossy conversion is advertised here. GPUWorks already lists original checkpoints under the separate **Qwen3.8-Flash-Next** inference template, with hardware-specific vLLM/SGLang profiles and their own resource requirements.
+**This image does not support the original BF16/FP8 safetensors.** For the original weights, use the separate **Qwen3.8-Flash-Next** template entry (vLLM/SGLang).
 
-Other repositories and quantizations, including Unsloth's experimental UD-Q4_K_XL, need their own family, preparation and capability settings; the same model name alone does not make them interchangeable. Q2_0/IQ3_XXS/IQ3_S use formats explicitly listed by the pinned engine. Template and image argument checks do not constitute real-weight generation or performance validation for these newly added variants; the previous end-to-end evidence applies to IQ2_XS on r4, not to real-weight inference on r5 or the other quantizations.
+## First start and offline nodes
 
-## Image input
-
-On by default. The image carries Strata's image encoder `strata-vision` and the vision projector `mmproj-Qwen3.8-Flash-Next-BF16.gguf` at the weights' revision (the file sits at the repository root while the template downloads only its selected quantization subfolder, so the image supplies it; a copy of the same name inside the model directory takes precedence). The entrypoint installs with `--vision gpu`: the encoder shares the engine's card, and the engine shrinks its expert cache by what the encoder holds. Previously recorded IQ2_XS figures (not measurements of this r5 release) on one RTX 4090D at a 128K context: the encoder holds about 1.4 GB of VRAM and decoding runs at about 51–55 tok/s, on par with image input off.
-
-- Requests put OpenAI `image_url` parts in a message, as base64 data URLs or http(s) addresses; the GPU encoder turns one image into at most 1024 image tokens.
-- Add `--vision cpu` to the custom arguments to encode on the CPU (no VRAM, at most 300 tokens per image, slower), or `--vision no` to turn image input off and leave all VRAM to the expert cache.
-- When you turn it off, also set the model's input modalities to text only on the Models page, so Playground stops offering image upload.
+- On the first start setup downloads the image encoder's projector (about 0.9 GB) and the DFlash2 drafter (about 1.2 GB) from pinned Hugging Face revisions into the container's writable layer; a recreated container downloads them again. On a node that cannot reach Hugging Face, image input and the drafter are unavailable: add `--vision no` to the custom arguments, and the server runs without a drafter.
+- The engine is the version the image was built with. The entrypoint points setup's update feed at an empty folder, so a start never fetches a newer engine; `--feed <url>` in the custom arguments restores the upstream feed.
+- The first start also prepares a pack of about 1.5 GB in the writable layer and builds the expert index, so it is slower than later starts.
 
 ## How many cards
 
-Strata uses the cards the platform assigns to the deployment: one when placement picks, or as many as you select in the deploy form, and it splits the layers across them. More cards hold more experts in VRAM and generate faster. Every card needs at least 12 GiB, or the deploy evaluation refuses it.
+Strata uses the cards the platform assigns to the deployment: one with automatic placement, or as many as you select in the deployment form; Strata splits the layers across them. More cards hold more experts in VRAM.
 
-Neither the card count nor the indexes appear in the template; that is deliberate. The assigned cards reach Strata like this:
-
-1. The scheduler picks the cards. The template's placement resolver only checks each card's memory and pins no count.
-2. When the agent starts the container it puts those cards in `CUDA_VISIBLE_DEVICES`, as for every engine. On a udocker node these are the physical indexes; on a docker node the container gets only the selected cards and the variable holds their in-container numbers 0..n-1. Either way they are the numbers `nvidia-smi` shows inside the container.
-3. The image entrypoint reads `CUDA_VISIBLE_DEVICES` and passes `--gpu N` for one card or `--gpus A,B` for several. Strata itself picks cards by `nvidia-smi` numbering.
-
-The indexes are not a template variable because they depend on the node's container runtime, which only the agent knows; template variables are expanded on the server, before that is settled. So do not write `--gpu`/`--gpus` into the custom arguments: a fixed index can point at a card another deployment owns.
-
-To see which cards Strata uses, check the `gpu` field of its install config `/opt/strata/strata-<quant>.json` in the container (`<quant>` is the lowercase quantization name: `iq2_xs`, `q2_0`, `iq3_xxs` or `iq3_s`; the instance terminal in the deployment details can show it), or run `nvidia-smi` on the node and confirm that only the deployment's cards hold its memory.
-
-## Configurable arguments
-
-A callable profile has no parameter dictionary; you tune it by adding command-line arguments in the deploy form's custom arguments. The entrypoint hands them to Strata's `setup.py` unchanged. A repeated argument takes its last value, so what you add replaces the entrypoint's default.
-
-| Argument | Default | Meaning |
-|---|---|---|
-| `--context N` | Strata's recommendation for the cards (below) | The context window: the most prompt plus reply tokens of one request |
-| `--kv int8\|q4_0\|k8v4` | `int8` | KV precision above an 8K context; `q4_0` halves the KV memory at a small quality cost |
-| `--kv-streaming auto\|on\|off` | `auto` | From a 64K context, keep the KV cache in RAM and only the attention window in VRAM |
-| `--rope-scaling linear\|yarn`, `--rope-scale F` | yarn past 262144, factor = context / 262144 | RoPE extension past the trained length |
-| `--vision gpu\|cpu\|no` | `gpu` | Run the image encoder on the GPU or the CPU, or turn image input off (see Image input) |
-| `--vram-reserve-mib N` | engine default | VRAM left free for other programs on the card |
-| `--gpu N`, `--gpus A,B` | the cards the platform assigned | Do not change: the entrypoint derives them from `CUDA_VISIBLE_DEVICES` (above), and other cards belong to other deployments |
-
-A request's `max_tokens` caps that reply. Without it Strata generates until the context is full, so one reply is at most the context minus the prompt.
-
-## Context default and limits
-
-- **Default**: without `--context`, Strata recommends by the smallest assigned card: 32K below 14 GB of VRAM, 64K below 20 GB, 128K otherwise. The pinned host-RAM context rule applies only to IQ3_XXS/IQ3_S and never recommends less than 128K, so it does not reduce those defaults. For a context above 128K, setup estimates RAM use for the IQ3 variants and warns when it does not fit. IQ2_XS/Q2_0 are outside that rule but still need sufficient RAM. All four quantizations default to 128K on a 24 GB RTX 4090 / 4090D; an explicit `--context` overrides the recommendation.
-- **Maximum**: the model is trained to 262144 (256K). Strata also offers 384K and 512K through yarn extension, marked experimental.
-- **Cost**: KV is small, about 13.4 KB per token in int8 (7.3 KB with `q4_0`), so a 256K context needs about 3.5 GB of KV split across the cards by layer. That VRAM is shared with the expert cache, though: every GB more of context is a GB fewer of cached experts, and generation slows down accordingly. On small cards keep the default, and pair long contexts with `--kv q4_0` or `--kv-streaming on`.
-- The model's `context_length: 262144` is the trained length, not the context a deployment serves. The served value is in Strata's start log (`context N tokens`) and in `/v1/models` (`meta.n_ctx`).
+The template shows no card numbers on purpose: the agent writes the assigned cards into `CUDA_VISIBLE_DEVICES` when it starts the container, and the entrypoint passes them to Strata as `--gpu N` or `--gpus A,B`. The numbers depend on the node's container runtime, which only the agent knows, so they are not a template variable. Do not write `--gpu` / `--gpus` in the custom arguments; the entrypoint ignores them.
 
 ## Known limits
 
-- `/metrics` is JSON, not Prometheus text; this template supplies the field mapping used by the platform.
-- The first start builds the expert index and is slower than a restart.
+- Host RAM is not part of admission (T109).
+- The MTP draft layer with `--batch-mtp` was not measured.

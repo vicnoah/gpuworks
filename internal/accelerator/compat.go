@@ -8,8 +8,9 @@ import (
 )
 
 // DriverRequirement returns the concise driver requirement that can be
-// derived from a framework version. It is presentation metadata only; image
-// selection remains advisory and never rejects an explicit user choice.
+// derived from a framework version. It is presentation metadata: the one
+// refusal on a driver, a platform CUDA image below its floor, is decided by
+// CUDADriverShortfall.
 func DriverRequirement(framework, frameworkVersion string) string {
 	framework = strings.ToLower(strings.TrimSpace(framework))
 	switch framework {
@@ -62,9 +63,10 @@ func DriverRequirement(framework, frameworkVersion string) string {
 	return ""
 }
 
-// CompatLevel is deliberately advisory. An empty level means that the
-// supplied driver is at least as new as the known minimum. Callers must not
-// use this result to reject an image.
+// CompatLevel is advisory. An empty level means that the supplied driver is
+// at least as new as the known minimum. Callers must not use it to reject an
+// image: the one refusal ADR 0019 allows, a platform CUDA image below its
+// driver floor, is decided by CUDADriverShortfall.
 type CompatLevel string
 
 const (
@@ -111,6 +113,40 @@ func CheckDriverCompat(driver, framework, frameworkVersion string) (CompatLevel,
 	default:
 		return CompatUnknown, "framework compatibility is not known"
 	}
+}
+
+// FrameworkWithDriverFloor is the one framework whose version states a
+// provable minimum driver (ADR 0019): CUDA's minimum driver per major
+// version. The CANN, DTK, HGGC and Metal tables are advisory.
+const FrameworkWithDriverFloor = "cuda"
+
+// FrameworkDriverFloor is the minimum driver major version a framework
+// version needs, 0 when the framework states no provable floor or the version
+// has none known.
+func FrameworkDriverFloor(framework, frameworkVersion string) int {
+	if !strings.EqualFold(strings.TrimSpace(framework), FrameworkWithDriverFloor) {
+		return 0
+	}
+	minimum, _ := cudaMinimumDriver(frameworkVersion)
+	return minimum
+}
+
+// CUDADriverShortfall compares an NVIDIA driver with the minimum driver of a
+// CUDA framework version. known is false when either side does not parse or
+// the CUDA version has no known floor; short is true only when both are known
+// and the driver's major version is below the floor. The caller decides that
+// driver is an NVIDIA driver at all: another vendor's driver version is not
+// comparable with a CUDA floor.
+func CUDADriverShortfall(driver, frameworkVersion string) (minimum int, known, short bool) {
+	minimum, ok := cudaMinimumDriver(frameworkVersion)
+	if !ok {
+		return 0, false, false
+	}
+	parts, ok := firstVersion(strings.TrimSpace(driver))
+	if !ok || len(parts) == 0 {
+		return minimum, false, false
+	}
+	return minimum, true, parts[0] < minimum
 }
 
 func cudaMinimumDriver(version string) (int, bool) {

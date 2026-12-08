@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"errors"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
@@ -8,11 +9,22 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // resolveTemplate reads the request, applies the template selection and
 // starts the response every later exit carries.
 func (r *evaluateState) resolveTemplate() bool {
+	// An automatic request runs the vendor of the image it names; an edit
+	// is judged so only when it changes the image (SettleEditedImageVendor).
+	switch err := r.settleImageVendor(); {
+	case err == nil:
+	case KindOf(err) == KindInternal:
+		r.out.err = err
+		return false
+	default:
+		r.errs.add("node_requirements", err)
+	}
 	// An automatic multi-node or PD request is previewed on the nodes the
 	// server would pick now; the create picks again.
 	autoPlaced, autoErr := r.s.autoPlaceRequest(r.req)
@@ -21,7 +33,12 @@ func (r *evaluateState) resolveTemplate() bool {
 		r.out.fieldErrors(&dto.EvaluateResponse{SchemaVersion: evaluateSchemaVersion, Replicas: r.req.Replicas, AutoPlaced: true}, r.errs)
 		return false
 	}
-	r.reqs = r.s.collectEvaluationRequestErrors(r.req, r.errs)
+	edited, err := r.s.editedDeployment(r.excludeDeployment, r.req)
+	if err != nil {
+		r.out.err = internal(err)
+		return false
+	}
+	r.reqs = r.s.collectEvaluationRequestErrors(r.req, edited, r.errs)
 	r.profileNode, _ = r.s.d.Store.NodeWithGPUs(templateTargetNodeUUID(r.req.NodeUUID, r.req.NodeUUIDs))
 	r.targetVendor = accelerator.NormalizeVendor(r.statedVendor)
 	if strings.TrimSpace(r.statedVendor) != "" && r.targetVendor == "" {
@@ -40,14 +57,13 @@ func (r *evaluateState) resolveTemplate() bool {
 	if hardware.GPU.Vendor == "" && r.req.TemplateSpecName == "" {
 		hardware.GPU.Vendor = r.targetVendor
 	}
-	var err error
 	r.selection, err = r.s.applyTemplateDefaults(r.req, hardware)
 	if err != nil {
 		r.out.fail(err)
 		return false
 	}
-	r.errs.add(fieldPDPlacement, checkPDSpec(r.selection, placementPD(r.req)))
-	preserveEngineModelName(r.req)
+	r.errs.add(fieldPDPlacement, checkPDSpec(r.selection, r.req.Placement))
+	trimServedName(r.req)
 	// The mounts the request states are judged against the assembled launch's
 	// own rules here, so the form learns about a duplicate or nested target at
 	// the same moment it learns everything else about the draft.
@@ -56,12 +72,17 @@ func (r *evaluateState) resolveTemplate() bool {
 	} else if err := r.s.ValidateMountModels(r.req); err != nil {
 		r.errs.add(FieldContainerMounts, err)
 	}
-	// Every refused docker arg, at once, beside the docker args field.
-	// Materialization would refuse only the first, and its errors start on
-	// the extra args field.
-	ownOverrides, _ := RequestContainerOverrides(r.req.ContainerOverrides)
+	// Report every environment conflict and refused Docker arg in one preview.
+	ownOverrides, _ := decodeRequestContainerOverrides(r.req.ContainerOverrides)
+	for _, err := range containerEnvErrors(ownOverrides) {
+		r.errs.add(FieldContainerEnv, err)
+	}
 	for _, err := range deploy.DockerArgErrors(ownOverrides.DockerArgs, ownOverrides.ShmBytes) {
 		r.errs.add(FieldContainerDocker, err)
+	}
+	hostAccessWarnings, ok := r.judgeContainerHostAccess(ownOverrides)
+	if !ok {
+		return false
 	}
 	// Each replica is placed as its own unit; this tree admits no joint
 	// multi-replica group, so the scope is always per-replica. The response
@@ -77,12 +98,32 @@ func (r *evaluateState) resolveTemplate() bool {
 		r.resp.TemplateSpecName = r.selection.Spec.Name
 	}
 	r.resp.Warnings = append(r.resp.Warnings, r.selection.Warnings...)
-	// Host-access docker args are allowed; the preview names each one, the
-	// template's and the deployment's own, refused args or not.
-	r.resp.Warnings = append(r.resp.Warnings, deploy.DockerArgHostAccessWarnings(append(append([]string(nil), r.selection.dockerArgs()...), ownOverrides.DockerArgs...))...)
+	// Host access the template states is the template's (ADR 0129 decision
+	// 1) and only warned about; the deployment's own was judged above.
+	r.resp.Warnings = append(r.resp.Warnings, deploy.HostAccessWarnings(deploy.DockerArgHostAccess(r.selection.dockerArgs()))...)
+	r.resp.Warnings = append(r.resp.Warnings, hostAccessWarnings...)
 	// A placement read failure was collected above; the zero placement keeps
 	// the rest of the answer renderable.
 	r.pool, r.poolErr = requestPool(r.req)
 	r.placement = evaluationPlacement(r.req)
 	return true
+}
+
+// settleImageVendor applies the image's vendor to the draft as a create or
+// the edit it previews would (settleImageVendor, SettleEditedImageVendor).
+// Previewing an edit reads the deployment once; a deployment gone is
+// previewed as a new one.
+func (r *evaluateState) settleImageVendor() error {
+	if r.excludeDeployment == 0 {
+		return r.s.settleImageVendor(r.req)
+	}
+	dep, err := r.s.d.Store.GetDeployment(r.excludeDeployment)
+	if errors.Is(err, store.ErrNotFound) {
+		return r.s.settleImageVendor(r.req)
+	}
+	if err != nil {
+		return internal(err)
+	}
+	_, err = r.s.SettleEditedImageVendor(r.req, dep, nil)
+	return err
 }

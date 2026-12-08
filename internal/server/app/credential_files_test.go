@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -97,7 +99,17 @@ func TestNewRefusesWeakBootstrapBeforeCreatingUsersOrAPIKeys(t *testing.T) {
 	if err == nil || application != nil || !strings.Contains(err.Error(), "password") {
 		t.Fatalf("weak bootstrap result: app=%v err=%v", application, err)
 	}
-	st, err := store.Open(db, bus.New())
+	// Read the database New wrote, on the backend this build serves: a
+	// SQLite open of a replicated data directory would only find (and, before
+	// store.OpenWith refused it, create) an empty file beside it.
+	if ServingBackend().Replicated() {
+		if _, err := os.Lstat(db); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("weak bootstrap left a SQLite file beside the replicated database: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	st, err := store.OpenRuntime(ctx, db, bus.New(), ServingBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

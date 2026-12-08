@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -49,6 +50,14 @@ type ExtensionDeps struct {
 	// is built, for app.Host to hand the modules (CompleteSignIn,
 	// RefuseSignIn).
 	Finish *SignInFinisher
+	// Restrictions answers the action restrictions in force (ADR 0101
+	// decision 5), read once per authenticated request with one atomic
+	// load; nil restricts nothing.
+	Restrictions func() *auth.ActionRestrictions
+	// RouteActions, when set, receives once the router is built the
+	// actions each compiled extension's routes take, by extension name:
+	// what an action restriction of the extension's namespace may name.
+	RouteActions func(byExtension map[string][]string)
 }
 
 // Extension is a set of management routes a separately built server mounts.
@@ -178,6 +187,9 @@ type extensionMounter struct {
 	r    chi.Router
 	name string
 	seen map[string]bool
+	// actions are the actions the mounted routes take, by extension
+	// (ExtensionDeps.RouteActions).
+	actions map[string][]string
 }
 
 // mountExtensions registers the extensions' routes on r, the /api/v1 router,
@@ -191,7 +203,7 @@ func (a *apiHandlers) mountExtensions(r chi.Router) {
 		a.checkSignIns()
 		return
 	}
-	m := &extensionMounter{a: a, r: r, seen: map[string]bool{}}
+	m := &extensionMounter{a: a, r: r, seen: map[string]bool{}, actions: map[string][]string{}}
 	names := map[string]bool{}
 	for _, e := range ext.Extensions {
 		name := e.Name()
@@ -212,6 +224,9 @@ func (a *apiHandlers) mountExtensions(r chi.Router) {
 	}
 	m.name = "" // a Mounter kept past Routes mounts nothing
 	a.checkSignIns()
+	if ext.RouteActions != nil {
+		ext.RouteActions(m.actions)
+	}
 }
 
 func (m *extensionMounter) Handle(spec RouteSpec, h http.Handler) {
@@ -253,8 +268,10 @@ func (m *extensionMounter) Handle(spec RouteSpec, h http.Handler) {
 	m.seen[key] = true
 	if spec.Access == AccessPublic {
 		m.a.notePublic(spec)
+	} else if act := extensionRouteAction(m.name, spec); !slices.Contains(m.actions[m.name], act) {
+		m.actions[m.name] = append(m.actions[m.name], act)
 	}
-	m.r.Method(spec.Method, spec.Pattern, &extensionEndpoint{spec: spec, next: m.a.extensionChain(spec, h)})
+	m.r.Method(spec.Method, spec.Pattern, &extensionEndpoint{spec: spec, next: m.a.extensionChain(m.name, spec, h)})
 }
 
 func (m *extensionMounter) checkFeature(where string, key featuregate.Key, community bool) {
@@ -283,22 +300,29 @@ func (m *extensionMounter) checkNav(n dto.NavContribution) dto.NavContribution {
 	return n
 }
 
-// extensionChain is an extension route's middleware, in the order core routes
-// apply it: authentication (with the session's origin check and renewal),
-// the platform token rules, compression and the administrator check; then the
-// caller's claims for the handler (auth.ClaimsFrom), the assistant rule and
-// the feature gate.
-func (a *apiHandlers) extensionChain(spec RouteSpec, h http.Handler) http.Handler {
-	h = a.featureGuard(spec, h)
+// extensionChain is extension name's route's middleware, in the order core
+// routes apply it: authentication (with the session's origin check and
+// renewal), the platform token rules, compression and, for an
+// administrator's route, the role ceiling of an administrator's action of
+// platform scope (an extension route's scope is the platform until it
+// declares one, ADR 0101 decision 7); then the caller's claims for the
+// handler (auth.ClaimsFrom), the assistant rule, the feature gate and,
+// after it, the action restrictions of the extension's namespace (a hidden
+// feature's 404 stays ahead of a restricted action's 403).
+func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler) http.Handler {
 	if spec.Access == AccessPublic {
-		// No session is read, so there are no claims and no assistant
-		// read; the limiter stands where authentication would.
-		return a.publicRouteLimit(spec, h)
+		// No session is read, so there are no claims, no restriction and
+		// no assistant read; the limiter stands where authentication
+		// would.
+		return a.publicRouteLimit(spec, a.featureGuard(spec, h))
 	}
+	action := extensionRouteAction(name, spec)
+	refusal := actionNotAllowed(action, name)
+	h = a.featureGuard(spec, extensionActionGuard(name, action, refusal, h))
 	h = assistantGuard(spec, h)
 	h = a.withClaims(h)
 	if spec.Access != AccessRead {
-		h = a.managementAdmin(h)
+		h = ceilingGuard(auth.ScopePlatform, auth.LevelAdmin, func(*http.Request) error { return refusal }, h)
 	}
 	h = compressJSON(h)
 	if spec.Access == AccessAdminSession {
@@ -307,6 +331,16 @@ func (a *apiHandlers) extensionChain(spec RouteSpec, h http.Handler) http.Handle
 		h = readTokensRead(h)
 	}
 	return a.managementAuth(h)
+}
+
+// extensionRouteAction is the action extension name's route takes: the one
+// it names or, until every compiled route must name one, <name>.<method in
+// lower case> (ADR 0101 decision 7's transition, as acme.post).
+func extensionRouteAction(name string, spec RouteSpec) string {
+	if spec.Action != "" {
+		return spec.Action
+	}
+	return name + "." + strings.ToLower(spec.Method)
 }
 
 // assistantGuard refuses the assistant's in-process reads of a route not

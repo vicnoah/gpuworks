@@ -304,7 +304,7 @@ func TestDataLaneRoute_CtrlCloseWakesWaiter(t *testing.T) {
 	}()
 	time.Sleep(30 * time.Millisecond)
 	start := time.Now()
-	sess.markClosed()
+	sess.End(retireSessionClosed)
 
 	select {
 	case err := <-done:
@@ -336,58 +336,84 @@ func waitState(t *testing.T, sess *Session, want string) {
 }
 
 // TestSession_AttachDetachReplace covers the data-lane lifecycle bookkeeping:
-// none -> attached -> (drop) detached, and replacement closing the old session.
+// none -> attached -> (drop) detached, and what replacement does to the old
+// lane: closed for an agent that did not declare proto.CapDataLaneRetire,
+// retired for one that did (told on the lane itself, closed once nothing is
+// left on it; ADR 0096).
 func TestSession_AttachDetachReplace(t *testing.T) {
-	h := newTestHub(t)
-	ctrlYS, _ := yamuxPairData(t)
-	pc, _ := net.Pipe()
-	t.Cleanup(func() { _ = pc.Close() })
-	sess := newSession(h, ctrlYS, pc)
+	shortRetirePoll(t)
+	for _, retires := range []bool{false, true} {
+		h := newTestHub(t)
+		ctrlYS, _ := yamuxPairData(t)
+		pc, _ := net.Pipe()
+		t.Cleanup(func() { _ = pc.Close() })
+		sess := newSession(h, ctrlYS, pc)
+		if retires {
+			sess.caps = []string{proto.CapDataLaneRetire}
+		}
 
-	if got := sess.DataLaneState(); got != "none" {
-		t.Fatalf("initial state = %q, want none", got)
-	}
+		if got := sess.DataLaneState(); got != "none" {
+			t.Fatalf("retires=%v: initial state = %q, want none", retires, got)
+		}
 
-	data1, _ := yamuxPairData(t)
-	sess.attachData(data1)
-	if got := sess.DataLaneState(); got != "attached" {
-		t.Fatalf("after attach = %q, want attached", got)
-	}
+		data1, agent1 := yamuxPairData(t)
+		notices := serveLaneAgent(agent1)
+		sess.attachData(data1)
+		if got := sess.DataLaneState(); got != "attached" {
+			t.Fatalf("retires=%v: after attach = %q, want attached", retires, got)
+		}
 
-	// Replacement: attaching a second data lane closes the first.
-	data2, _ := yamuxPairData(t)
-	sess.attachData(data2)
-	if got := sess.DataLaneState(); got != "attached" {
-		t.Fatalf("after replace = %q, want attached", got)
-	}
-	if !waitClosed(data1) {
-		t.Fatal("replaced data session was not closed")
-	}
+		// Replacement: attaching a second data lane ends the first.
+		data2, _ := yamuxPairData(t)
+		sess.attachData(data2)
+		if got := sess.DataLaneState(); got != "attached" {
+			t.Fatalf("retires=%v: after replace = %q, want attached", retires, got)
+		}
+		if !waitClosed(data1) {
+			t.Fatalf("retires=%v: replaced data session was not closed", retires)
+		}
+		if want := map[bool]int32{false: 0, true: 1}[retires]; notices.notices.Load() != want {
+			t.Fatalf("retires=%v: lane.retire notices on the replaced lane = %d, want %d", retires, notices.notices.Load(), want)
+		}
 
-	// Dropping the live data lane transitions to detached (attached before).
-	_ = data2.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && sess.DataLaneState() == "attached" {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := sess.DataLaneState(); got != "detached" {
-		t.Fatalf("after drop = %q, want detached", got)
+		// Dropping the live data lane transitions to detached (attached before).
+		_ = data2.Close()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && sess.DataLaneState() == "attached" {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := sess.DataLaneState(); got != "detached" {
+			t.Fatalf("retires=%v: after drop = %q, want detached", retires, got)
+		}
 	}
 }
 
 // TestSession_CloseClosesData asserts the data lane is a child of the ctrl
-// session: closing the session closes the data lane too.
+// session: closing the session closes the data lane too, for either kind of
+// agent. Close is the end of a broken session; only the three moments of ADR
+// 0096 (closeRetiringData, endReplacedLane) retire a lane instead, and only
+// for an agent that declared it.
 func TestSession_CloseClosesData(t *testing.T) {
-	h := newTestHub(t)
-	ctrlYS, _ := yamuxPairData(t)
-	pa, pb := net.Pipe()
-	t.Cleanup(func() { _ = pb.Close() })
-	sess := newSession(h, ctrlYS, pa)
-	dataYS, _ := yamuxPairData(t)
-	sess.attachData(dataYS)
-	sess.Close()
-	if !waitClosed(dataYS) {
-		t.Fatal("data session not closed when ctrl session closed")
+	shortRetirePoll(t)
+	for _, retires := range []bool{false, true} {
+		h := newTestHub(t)
+		ctrlYS, _ := yamuxPairData(t)
+		pa, pb := net.Pipe()
+		t.Cleanup(func() { _ = pb.Close() })
+		sess := newSession(h, ctrlYS, pa)
+		if retires {
+			sess.caps = []string{proto.CapDataLaneRetire}
+		}
+		dataYS, agent := yamuxPairData(t)
+		notices := serveLaneAgent(agent)
+		sess.attachData(dataYS)
+		sess.End(endRevoked)
+		if !waitClosed(dataYS) {
+			t.Fatalf("retires=%v: data session not closed when ctrl session closed", retires)
+		}
+		if notices.notices.Load() != 0 {
+			t.Fatalf("retires=%v: Close sent a lane.retire notice", retires)
+		}
 	}
 }
 

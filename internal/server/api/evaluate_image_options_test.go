@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // GWKS-516: each catalog image option says which engine and version it runs.
@@ -17,7 +18,7 @@ import (
 // says it selects that engine. A vllm-omni build is an image family, not an
 // engine a draft can switch to, so the list does not offer it.
 func TestEvaluateImageOptionsStateTheirEngine(t *testing.T) {
-	st, err := store.Open("file:api_image_options_engine?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_image_options_engine"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

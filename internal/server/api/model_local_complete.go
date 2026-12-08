@@ -1,9 +1,8 @@
 package api
 
 import (
-	"context"
-
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
 // lacksMetadata reports a model whose source was never read: registered
@@ -18,20 +17,16 @@ func lacksMetadata(m *store.Model) bool {
 // and estimated. What the model already has is never overwritten. A model
 // registered without a commit is pinned to the one the directory was
 // downloaded at, when it is the model's only copy (store.PinModelRevision).
-func (a *apiHandlers) completeFromLocalCopy(ctx context.Context, m *store.Model, node *store.Node, reg registerPathResponse) error {
-	if m.Source == "huggingface" && reg.Revision != "" {
-		if _, err := a.d.Store.PinModelRevision(m.ID, reg.Revision); err != nil {
+func (a *apiHandlers) completeFromLocalCopy(m *store.Model, in modelmetadata.DirInspection) error {
+	if m.Source == "huggingface" && in.Revision != "" {
+		if _, err := a.d.Store.PinModelRevision(m.ID, in.Revision); err != nil {
 			return err
 		}
 	}
-	if !lacksMetadata(m) || reg.Metadata == nil {
+	if !lacksMetadata(m) {
 		return nil
 	}
-	dir, err := a.modelDirFromMetadata(ctx, node.UUID, reg.Path, reg.Metadata)
-	if err != nil {
-		return nil //nolint:nilerr // Metadata completion is optional; retain the already registered local model.
-	}
-	local := dir.model(m.Source, m.SourceID, m.Revision, m.Name, reg.SizeBytes)
+	local := modelDirFromReport(in.Report).model(m.Source, m.SourceID, m.Revision, m.Name, in.SizeBytes)
 	current, err := a.d.Store.GetModel(m.ID)
 	if err != nil {
 		return err

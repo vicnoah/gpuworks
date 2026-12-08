@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/assets"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 func (d *Driver) cliConfigured() bool {
@@ -128,7 +129,7 @@ func (d *Driver) pipInstallUdocker(ctx context.Context) error {
 	}
 	var lastOut string
 	for _, args := range attempts {
-		slog.Info("runtime command", "runtime", "udocker", "args", append([]string{d.pyBin}, args...))
+		slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv(append([]string{d.pyBin}, args...)))
 		out, err := exec.CommandContext(ctx, d.pyBin, args...).CombinedOutput()
 		if err == nil {
 			if d.resolveInstalledExecutable() {
@@ -238,9 +239,9 @@ func (d *Driver) udoWithLevel(ctx context.Context, level slog.Level, args ...str
 	}
 	full := d.udockerArgs(args...)
 	if cliArgsMutate(args) {
-		slog.Info("runtime command", "runtime", "udocker", "args", args)
+		slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv(args))
 	} else {
-		slog.Debug("runtime command", "runtime", "udocker", "args", args)
+		slog.Debug("runtime command", "runtime", "udocker", "args", commandlog.Argv(args))
 	}
 	var cmd *exec.Cmd
 	env := append(os.Environ(),
@@ -262,7 +263,7 @@ func (d *Driver) udoWithLevel(ctx context.Context, level slog.Level, args ...str
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		tail := truncateTail(string(out), 500)
-		slog.Log(ctx, level, "runtime command failed", "runtime", "udocker", "args", args, "err", err, "stderr_tail", tail)
+		slog.Log(ctx, level, "runtime command failed", "runtime", "udocker", "args", commandlog.Argv(args), "err", err, "stderr_tail", tail)
 		return string(out), fmt.Errorf("udocker %v: %w: %s", args, err, tail)
 	}
 	return string(out), nil

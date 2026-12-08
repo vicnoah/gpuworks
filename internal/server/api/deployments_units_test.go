@@ -110,7 +110,7 @@ func TestRetryUnitRefusals(t *testing.T) {
 func TestRetryUnitOfAnOrdinaryDeployment(t *testing.T) {
 	h, st, created := createPDForOps(t)
 	node := mustDeployment(t, st, created.ID).NodeID
-	plain, err := st.CreateDeployment(&store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: node, Replicas: 1})
+	plain, err := createDeployment(st, &store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: node, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRetryUnitOfAnOrdinaryDeployment(t *testing.T) {
 func TestOrdinaryDeploymentReportsTheReplicaThatGaveUp(t *testing.T) {
 	h, st, created := createPDForOps(t)
 	pd := mustDeployment(t, st, created.ID)
-	plain, err := st.CreateDeployment(&store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: pd.NodeID, Replicas: 2})
+	plain, err := createDeployment(st, &store.Deployment{Name: "plain", ServedName: "plain", State: "active", NodeID: pd.NodeID, Replicas: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

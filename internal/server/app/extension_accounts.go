@@ -98,8 +98,16 @@ func (h *Host) OfferSignIn(e SignInEntry) error {
 // connector reads.
 type accountStore struct{ st *store.Store }
 
+// accountUser is u as the account rules see it, its state read once at now
+// through the store's one decision (ADR 0100 decision 7).
 func accountUser(u *store.User) accounts.User {
-	return accounts.User{ID: u.ID, Username: u.Username, Admin: u.IsAdmin(), Disabled: u.DisabledAt != nil}
+	now := time.Now().UTC()
+	state := store.AccountStateOf(u, now)
+	out := accounts.User{ID: u.ID, Username: u.Username, Admin: u.IsAdmin(), Disabled: state.State == store.AccountDisabled}
+	if pe, refused := store.AccountRefusalError(store.AccountRefusalWithLock(u, store.AccountUseSignIn, now)); refused {
+		out.SignInRefusal = pe
+	}
+	return out
 }
 
 func (s accountStore) LinkedAccount(source, subject string) (accounts.User, uint, error) {
@@ -145,6 +153,42 @@ func (s accountStore) EnableLinkedAccount(source, subject string) (accounts.User
 	return accountUser(u), nil
 }
 
+func (s accountStore) LockLinkedAccount(source, subject, reason string, until *time.Time) (accounts.User, error) {
+	// A connector's lock is in the default tenant until ADR 0094's step 3
+	// gives Host.Accounts a tenant.
+	u, err := s.st.InTenant(store.DefaultTenantID).LockLinkedAccount(source, subject, reason, until)
+	if err != nil {
+		return accounts.User{}, accountLockError(err, reason, until)
+	}
+	return accountUser(u), nil
+}
+
+func (s accountStore) UnlockLinkedAccount(source, subject string) (accounts.User, error) {
+	u, err := s.st.InTenant(store.DefaultTenantID).UnlockLinkedAccount(source, subject)
+	if err != nil {
+		return accounts.User{}, accountLockError(err, "", nil)
+	}
+	return accountUser(u), nil
+}
+
+// accountLockError is accountError with the codes of a lock: a reason the
+// extension may not write, a lock an administrator wrote, an end not after
+// now.
+func accountLockError(err error, reason string, until *time.Time) error {
+	switch {
+	case errors.Is(err, store.ErrAdminLockInForce):
+		return messages.WrapProductError(messages.ErrorStateReasonInvalid,
+			"an administrator locked this account; an extension cannot change that lock", map[string]any{"reason": store.LockReasonAdmin}, err)
+	case errors.Is(err, store.ErrStateReasonInvalid):
+		return messages.WrapProductError(messages.ErrorStateReasonInvalid,
+			"an extension locks with policy or security", map[string]any{"reason": reason}, err)
+	case errors.Is(err, store.ErrLockUntilInvalid):
+		return messages.WrapProductError(messages.ErrorAccountLockUntilInvalid,
+			"until must be after now", map[string]any{"until": until.UTC().Format(time.RFC3339Nano)}, err)
+	}
+	return accountError(err, "")
+}
+
 func (s accountStore) RevokeLinkedAccountSessions(source, subject string) (accounts.User, int, error) {
 	u, n, err := s.st.RevokeLinkedAccountSessions(source, subject)
 	if err != nil {
@@ -179,7 +223,7 @@ func accountError(err error, username string) error {
 		return messages.WrapProductError(messages.ErrorExternalIdentityNotFound, "no account is linked to this identity", nil, err)
 	case errors.Is(err, store.ErrProtectedAccount):
 		return messages.WrapProductError(messages.ErrorIdentityProtectedUser,
-			"an identity connector cannot disable, enable, rename or sign out an administrator", nil, err)
+			"an identity connector cannot disable, enable, lock, unlock, rename or sign out an administrator", nil, err)
 	case errors.Is(err, store.ErrUsernameTaken):
 		return messages.WrapProductError(messages.ErrorIdentityUsernameTaken, "another account already has this username",
 			map[string]any{"username": username}, err)

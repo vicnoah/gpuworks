@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The pinned-card replica limit is judged on the node the cards are on: an
@@ -17,7 +18,7 @@ import (
 // evaluation, on scaling and on edit - while the same request on a
 // whole-card node is.
 func TestPinnedReplicaLimitSkipsCardsSharedByMemory(t *testing.T) {
-	st, err := store.Open("file:pinned_replicas_shared_by_memory?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "pinned_replicas_shared_by_memory"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestPinnedReplicaLimitSkipsCardsSharedByMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqs := map[string][]string{"gpuworks.ai/node": {node}}
-		dep, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "pinned-" + node, NodeID: row.ID, Placement: `{"gpus":[0],"tp":1}`, Replicas: 1}, reqs)
+		dep, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "pinned-" + node, NodeID: row.ID, Placement: `{"gpus":[0],"tp":1}`, Replicas: 1}, reqs)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,7 @@ var errStorageReadOnly = errors.New("storage is read-only on this node")
 // their last state. A storage is made usable in the background, so a slow or
 // hanging NFS mount never holds up the control connection.
 type storageRuntime struct {
+	log     *slog.Logger
 	manager *storagemount.Manager
 	// timeouts bound the calls into a share (storageDo); a test shortens its
 	// own runtime's.
@@ -44,6 +46,9 @@ type storageRuntime struct {
 	// (storage_in_use.go).
 	users []func(dir string) bool
 	reads pathUses
+	// gates are the mount points a remount closes to new users
+	// (storages_remount.go).
+	gates mountGates
 
 	mu        sync.RWMutex
 	tasks     map[uint]proto.StorageTask
@@ -73,9 +78,9 @@ type storageRuntime struct {
 
 // runner and nodeRoot are set together, for an agent that mounts on its node
 // from a pod (storagemount.Options.NodeRoot).
-func newStorageRuntime(stateDir string, busy func(string) bool, users []func(dir string) bool, runner storagemount.Runner, nodeRoot string) *storageRuntime {
+func newStorageRuntime(log *slog.Logger, stateDir string, busy func(string) bool, users []func(dir string) bool, runner storagemount.Runner, nodeRoot string) *storageRuntime {
 	s := &storageRuntime{
-		timeouts: defaultStorageTimeouts(), users: users,
+		log: log, timeouts: defaultStorageTimeouts(), users: users,
 		tasks: map[uint]proto.StorageTask{}, statuses: map[uint]storagemount.Status{},
 		heartbeat: map[uint]time.Time{}, hbInvalid: map[uint]bool{}, waiting: map[string]proto.ModelFileTask{},
 		writerWaiting: map[string]proto.ModelFileTask{}, incomingSwept: map[uint]bool{}, trigger: make(chan bool, 1),
@@ -95,6 +100,17 @@ func newStorageRuntime(stateDir string, busy func(string) bool, users []func(dir
 	})
 	return s
 }
+
+// storageWork is the node's storage owner (ADR 0066): the storages it
+// mounts, their last state, and the model-file tasks waiting for one. Nil
+// only on a node a test builds without it. The methods NodeRuntime calls
+// straight through answer for nil: apply, do, roots, readyMount, pathUsage,
+// limits, holdRead, enter, the model-file queue, and handler with every RPC
+// it returns. The rest run only where the caller checked first: check, poke
+// and the heartbeat and upload sweeps under runStorages, root under
+// storageRoot, poke under waitForStorage once park took the task, and inUse
+// from the mount manager this owner built.
+func (n *NodeRuntime) storageWork() *storageRuntime { return n.storage }
 
 // mountBusy reports whether a running instance mounts something under path,
 // so a storage is never unmounted from under a live container.
@@ -119,10 +135,13 @@ func (n *NodeRuntime) mountBusy(path string) bool {
 // applyStorages records the server's storage list and wakes the background
 // loop. A nil list is a server that predates storages: nothing changes.
 func (n *NodeRuntime) applyStorages(tasks []proto.StorageTask) {
-	if tasks == nil || n.storage == nil {
+	n.storageWork().apply(tasks)
+}
+
+func (s *storageRuntime) apply(tasks []proto.StorageTask) {
+	if tasks == nil || s == nil {
 		return
 	}
-	s := n.storage
 	s.mu.Lock()
 	s.known = true
 	previous := s.tasks
@@ -133,7 +152,7 @@ func (n *NodeRuntime) applyStorages(tasks []proto.StorageTask) {
 	// A storage removed or defined anew is no longer the tree a scan of it
 	// was walking: the next page of that scan starts from the root.
 	for id, old := range previous {
-		if next, ok := s.tasks[id]; !ok || n.storageSpec(next) != n.storageSpec(old) {
+		if next, ok := s.tasks[id]; !ok || storageSpec(next) != storageSpec(old) {
 			s.scans.Drop(old.Path)
 		}
 	}
@@ -155,10 +174,15 @@ func (n *NodeRuntime) applyStorages(tasks []proto.StorageTask) {
 		}
 	}
 	s.mu.Unlock()
+	s.poke(true)
+}
+
+// poke asks the background loop for a check now; force makes it report even
+// when nothing changed. A poke while one is pending is dropped.
+func (s *storageRuntime) poke(force bool) {
 	select {
-	case s.trigger <- true:
+	case s.trigger <- force:
 	default:
-		// A pending trigger already forces a report.
 	}
 }
 
@@ -166,7 +190,8 @@ func (n *NodeRuntime) applyStorages(tasks []proto.StorageTask) {
 // storageHealthInterval, report changes, keep heartbeats fresh and retry the
 // model-file tasks that were waiting for a storage.
 func (n *NodeRuntime) runStorages(ctx context.Context) {
-	if n.storage == nil {
+	s := n.storageWork()
+	if s == nil {
 		return
 	}
 	ticker := time.NewTicker(storageHealthInterval)
@@ -176,24 +201,46 @@ func (n *NodeRuntime) runStorages(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case force = <-n.storage.trigger:
+		case force = <-s.pokes():
 		case <-ticker.C:
 		}
 		n.checkStorages(ctx, force)
 	}
 }
 
+// pokes is where the background loop hears a poke.
+func (s *storageRuntime) pokes() <-chan bool { return s.trigger }
+
 func (n *NodeRuntime) checkStorages(ctx context.Context, force bool) {
-	s := n.storage
+	s := n.storageWork()
+	report, changed, waiting, known := s.check(ctx, force)
+	if !known {
+		return
+	}
+	if changed {
+		n.emit(proto.TStatusStorage, proto.StorageStatusReport{Storages: report})
+	}
+	s.refreshHeartbeats()
+	s.sweepIncomingOnce()
+	for _, task := range waiting {
+		n.retryParkedModelFile(ctx, task)
+	}
+}
+
+// check reconciles every storage the server listed, records the result, and
+// returns the report with whether it is to be sent, and the model-file tasks
+// whose storage is ready now. known is false until the server has sent a
+// storage list, and nothing is checked before.
+func (s *storageRuntime) check(ctx context.Context, force bool) (report []proto.StorageStatus, changed bool, waiting []proto.ModelFileTask, known bool) {
 	s.mu.RLock()
-	known := s.known
+	known = s.known
 	specs := make([]storagemount.Spec, 0, len(s.tasks))
 	for _, task := range s.tasks {
-		specs = append(specs, n.storageSpec(task))
+		specs = append(specs, storageSpec(task))
 	}
 	s.mu.RUnlock()
 	if !known {
-		return
+		return nil, false, nil, false
 	}
 	statuses := s.manager.Reconcile(ctx, specs)
 	s.mu.Lock()
@@ -206,20 +253,15 @@ func (n *NodeRuntime) checkStorages(ctx context.Context, force bool) {
 			s.scans.Drop(st.Path)
 		}
 	}
-	report := make([]proto.StorageStatus, 0, len(statuses))
+	report = make([]proto.StorageStatus, 0, len(statuses))
 	for _, st := range statuses {
-		report = append(report, proto.StorageStatus{
-			ID: st.ID, State: st.State, Reason: st.Reason, Message: st.Message, Path: st.Path, Writable: st.Writable,
-			TotalBytes: st.TotalBytes, AvailableBytes: st.AvailableBytes, CachePath: st.CachePath,
-			CacheTotalBytes: st.CacheTotalBytes, CacheAvailableBytes: st.CacheAvailableBytes,
-			SharedFSType: st.SharedFSType, SharedFSSource: st.SharedFSSource,
-		})
+		report = append(report, storageStatusReport(st))
 	}
-	changed := force || storageReportChanged(s.reported, report)
+	changed = force || storageReportChanged(s.reported, report)
 	if changed {
 		s.reported = report
 	}
-	waiting := make([]proto.ModelFileTask, 0, len(s.waiting))
+	waiting = make([]proto.ModelFileTask, 0, len(s.waiting))
 	for _, task := range s.waiting {
 		if st, ok := s.statuses[task.StorageID]; ok && st.State == storagemount.StateReady {
 			// The retry removes or re-parks the task. Until then it stays queued
@@ -229,13 +271,16 @@ func (n *NodeRuntime) checkStorages(ctx context.Context, force bool) {
 		}
 	}
 	s.mu.Unlock()
-	if changed {
-		n.emit(proto.TStatusStorage, proto.StorageStatusReport{Storages: report})
-	}
-	n.refreshHeartbeats()
-	n.sweepIncomingOnce()
-	for _, task := range waiting {
-		n.retryParkedModelFile(ctx, task)
+	return report, changed, waiting, true
+}
+
+// storageStatusReport is what the server is told of one storage.
+func storageStatusReport(st storagemount.Status) proto.StorageStatus {
+	return proto.StorageStatus{
+		ID: st.ID, State: st.State, Reason: st.Reason, Message: st.Message, Path: st.Path, Writable: st.Writable,
+		TotalBytes: st.TotalBytes, AvailableBytes: st.AvailableBytes, CachePath: st.CachePath,
+		CacheTotalBytes: st.CacheTotalBytes, CacheAvailableBytes: st.CacheAvailableBytes,
+		SharedFSType: st.SharedFSType, SharedFSSource: st.SharedFSSource, MountOptions: st.MountOptions,
 	}
 }
 
@@ -260,7 +305,7 @@ func storageReportChanged(prev, next []proto.StorageStatus) bool {
 		old, ok := byID[st.ID]
 		if !ok || old.State != st.State || old.Reason != st.Reason || old.Message != st.Message ||
 			old.Path != st.Path || old.Writable != st.Writable || old.CachePath != st.CachePath ||
-			old.SharedFSType != st.SharedFSType || old.SharedFSSource != st.SharedFSSource ||
+			old.SharedFSType != st.SharedFSType || old.SharedFSSource != st.SharedFSSource || old.MountOptions != st.MountOptions ||
 			moved(old.AvailableBytes, st.AvailableBytes, st.TotalBytes) || moved(old.TotalBytes, st.TotalBytes, st.TotalBytes) ||
 			moved(old.CacheAvailableBytes, st.CacheAvailableBytes, st.CacheTotalBytes) {
 			return true
@@ -273,7 +318,7 @@ func storageReportChanged(prev, next []proto.StorageStatus) bool {
 // always sends explicit directories (merged with the node's overrides), so
 // there are no agent-side defaults: a missing one makes the storage fail with
 // path_missing in the mount manager.
-func (n *NodeRuntime) storageSpec(task proto.StorageTask) storagemount.Spec {
+func storageSpec(task proto.StorageTask) storagemount.Spec {
 	return storagemount.Spec{ID: task.ID, Name: task.Name, Type: task.Type, Path: task.Path,
 		Export: task.Export, MountOptions: task.MountOptions, Existing: task.Existing, CachePath: task.CachePath}
 }
@@ -283,10 +328,14 @@ func (n *NodeRuntime) storageSpec(task proto.StorageTask) storagemount.Spec {
 // read-only here can never take the write, which is an error rather than a
 // wait.
 func (n *NodeRuntime) storageRoot(task proto.ModelFileTask) (string, bool, error) {
-	if task.StorageID == 0 || n.storage == nil {
+	if task.StorageID == 0 || n.storageWork() == nil {
 		return n.ModelsRoot(), true, nil
 	}
-	s := n.storage
+	return n.storageWork().root(task)
+}
+
+// root is storageRoot for a task on one of the storages.
+func (s *storageRuntime) root(task proto.ModelFileTask) (string, bool, error) {
 	s.mu.RLock()
 	storageTask, ok := s.tasks[task.StorageID]
 	status, checked := s.statuses[task.StorageID]
@@ -294,7 +343,7 @@ func (n *NodeRuntime) storageRoot(task proto.ModelFileTask) (string, bool, error
 	if !ok {
 		return "", false, fmt.Errorf("storage %d is not configured on this node", task.StorageID)
 	}
-	spec := n.storageSpec(storageTask)
+	spec := storageSpec(storageTask)
 	switch {
 	case spec.Type == proto.StorageLocal:
 		if strings.TrimSpace(spec.Path) == "" {
@@ -323,27 +372,29 @@ func (n *NodeRuntime) storageRoot(task proto.ModelFileTask) (string, bool, error
 // one per caller. It returns storagemount.ErrUnresponsive when the call did not
 // finish or an earlier one still has not.
 func (n *NodeRuntime) storageDo(storageID uint, op string, timeout time.Duration, fn func() error) error {
-	if n.storage == nil {
+	return n.storageWork().do(storageID, op, timeout, fn)
+}
+
+// do is storageDo; without storage support fn runs unguarded.
+func (s *storageRuntime) do(storageID uint, op string, timeout time.Duration, fn func() error) error {
+	if s == nil {
 		return fn()
 	}
-	return n.storage.manager.Do(storageID, op, timeout, fn)
+	return s.manager.Do(storageID, op, timeout, fn)
 }
 
 // waitForStorage parks a task until its storage is ready and asks for a check
 // now; the check retries it.
 func (n *NodeRuntime) waitForStorage(task proto.ModelFileTask, retry bool) {
 	if n.parkStorageModelFile(task, retry) {
-		select {
-		case n.storage.trigger <- false:
-		default:
-		}
+		n.storageWork().poke(false)
 	}
 }
 
 // dropWaitingUnder forgets the parked tasks whose target is, or lies below or
 // above, a directory that was evicted.
 func (n *NodeRuntime) dropWaitingUnder(target string) {
-	if n.storage == nil {
+	if n.storageWork() == nil {
 		return
 	}
 	for _, task := range n.parkedModelFiles() {
@@ -378,35 +429,45 @@ func (n *NodeRuntime) pruneWaiting(desired []proto.ModelFileTask) {
 		}
 	}
 	n.dlMu.Unlock()
-	if n.storage == nil {
+	n.storageWork().pruneParked(listed)
+}
+
+// pruneParked drops the parked tasks whose key is not listed.
+func (s *storageRuntime) pruneParked(listed map[string]bool) {
+	if s == nil {
 		return
 	}
-	n.storage.mu.Lock()
-	for key := range n.storage.waiting {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.waiting {
 		if !listed[key] {
-			delete(n.storage.waiting, key)
+			delete(s.waiting, key)
 		}
 	}
-	for key := range n.storage.writerWaiting {
+	for key := range s.writerWaiting {
 		if !listed[key] {
-			delete(n.storage.writerWaiting, key)
+			delete(s.writerWaiting, key)
 		}
 	}
-	n.storage.mu.Unlock()
 }
 
 // storageRoots lists every directory model files may be written to or removed
 // from on this node: the models root, local storages and node caches. A
 // shared storage's own files are removed through storage.remove instead.
 func (n *NodeRuntime) storageRoots() []string {
-	roots := []string{filepath.Clean(n.ModelsRoot())}
-	if n.storage == nil {
-		return roots
+	return append([]string{filepath.Clean(n.ModelsRoot())}, n.storageWork().roots()...)
+}
+
+// roots is storageRoots without the models root.
+func (s *storageRuntime) roots() []string {
+	if s == nil {
+		return nil
 	}
-	n.storage.mu.RLock()
-	defer n.storage.mu.RUnlock()
-	for _, task := range n.storage.tasks {
-		spec := n.storageSpec(task)
+	var roots []string
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, task := range s.tasks {
+		spec := storageSpec(task)
 		if spec.Type == proto.StorageLocal && spec.Path != "" {
 			roots = append(roots, filepath.Clean(spec.Path))
 		}
@@ -418,14 +479,14 @@ func (n *NodeRuntime) storageRoots() []string {
 }
 
 // readyMount is a shared storage's mount point when it is ready here.
-func (n *NodeRuntime) readyMount(storageID uint) (string, storagemount.Status, error) {
-	if n.storage == nil {
-		return "", storagemount.Status{}, errors.New("storages are not available on this agent")
+func (s *storageRuntime) readyMount(storageID uint) (string, storagemount.Status, error) {
+	if s == nil {
+		return "", storagemount.Status{}, errStoragesUnavailable
 	}
-	n.storage.mu.RLock()
-	task, ok := n.storage.tasks[storageID]
-	status, checked := n.storage.statuses[storageID]
-	n.storage.mu.RUnlock()
+	s.mu.RLock()
+	task, ok := s.tasks[storageID]
+	status, checked := s.statuses[storageID]
+	s.mu.RUnlock()
 	if !ok {
 		return "", status, fmt.Errorf("storage %d is not configured on this node", storageID)
 	}
@@ -435,20 +496,24 @@ func (n *NodeRuntime) readyMount(storageID uint) (string, storagemount.Status, e
 	if !checked || status.State != storagemount.StateReady {
 		return "", status, fmt.Errorf("storage %s is not ready on this node (%s)", task.Name, status.State)
 	}
-	return n.storageSpec(task).Path, status, nil
+	return storageSpec(task).Path, status, nil
 }
 
 // storagePathUsage reports the last known capacity of each storage on this
 // node without touching the filesystems again (a hung NFS mount must not stall
 // the node status report).
 func (n *NodeRuntime) storagePathUsage() []proto.PathUsage {
-	if n.storage == nil {
+	return n.storageWork().pathUsage()
+}
+
+func (s *storageRuntime) pathUsage() []proto.PathUsage {
+	if s == nil {
 		return nil
 	}
-	n.storage.mu.RLock()
-	defer n.storage.mu.RUnlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var out []proto.PathUsage
-	for id, st := range n.storage.statuses {
+	for id, st := range s.statuses {
 		if st.State != storagemount.StateReady {
 			continue
 		}
@@ -512,8 +577,13 @@ func defaultStorageTimeouts() storageTimeouts {
 // storageTimeouts are the runtime's limits, the defaults when it has no
 // storage support.
 func (n *NodeRuntime) storageTimeouts() storageTimeouts {
-	if n.storage == nil {
+	return n.storageWork().limits()
+}
+
+// limits is storageTimeouts.
+func (s *storageRuntime) limits() storageTimeouts {
+	if s == nil {
 		return defaultStorageTimeouts()
 	}
-	return n.storage.timeouts
+	return s.timeouts
 }

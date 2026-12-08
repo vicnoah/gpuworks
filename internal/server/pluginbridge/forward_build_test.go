@@ -93,7 +93,7 @@ func TestForwardKeepsAuthorizationWithTheMatchedBuild(t *testing.T) {
 	if n := calls.Load(); n != 2 {
 		t.Errorf("replacement handled a stale authorization: %d calls, want 2", n)
 	}
-	admin := Caller{Kind: extapi.PrincipalSession, UserID: 1, Username: "ada", Role: "admin", RequestID: "after-upgrade"}
+	admin := Caller{Kind: extapi.PrincipalSession, UserID: 1, Username: "ada", Role: "admin", PlatformAdmin: true, RequestID: "after-upgrade"}
 	if body, err := forward(match(), admin); err != nil || body != extapi.PrincipalSession+":admin" {
 		t.Fatalf("fresh administrator authorization = %q, %v", body, err)
 	}

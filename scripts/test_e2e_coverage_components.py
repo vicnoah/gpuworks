@@ -271,7 +271,9 @@ class ComponentsTest(unittest.TestCase):
         architecture = [row for row in data["contracts"] if row["id"] == "gpuworks/image-catalog/architecture-options"]
         self.write("test/e2e/image_catalog_enums.py", (root / "test/e2e/image_catalog_enums.py").read_text())
         ui = (root / "ui/src/pages/images/ImageImportDrawer.tsx").read_text()
-        self.write("ui/src/pages/images/ImageImportDrawer.tsx", ui.replace('{ value: "arm64", label: "arm64" },', '{ value: "arm64", label: "arm64" }, { value: "riscv64", label: "riscv64" },'))
+        arch = '["multi", "amd64", "arm64"]'
+        self.assertEqual(ui.count(arch), 1)
+        self.write("ui/src/pages/images/ImageImportDrawer.tsx", ui.replace(arch, '["multi", "amd64", "arm64", "riscv64"]'))
         row = next(row for row in components(self.root, {"contracts": architecture}) if row["dimension"] == "enum")
         self.assertEqual((row["numerator"], row["denominator"], row["percent"]), (3, 4, 75.0))
         self.assertEqual(row["missing"], ["riscv64"])

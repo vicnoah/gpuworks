@@ -27,7 +27,7 @@ func newTestOpsStats(t *testing.T, now *time.Time) (*opsStats, *store.Store, *ob
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(dir, 72*time.Hour, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,15 +123,22 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	}
 
 	// The day has not ended: nothing rolls up. Past its end and the grace,
-	// it does, once.
+	// it does, once: this member's stats.db by every member's loop, the
+	// replicated token usage only by the leader's.
+	var usageThrough rollup.Day
 	ops.rollupDays(ctx)
+	ops.rollupUsageDays(ctx, &usageThrough)
 	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
 		t.Fatal("rolled up an unfinished day")
 	}
 	now = time.Date(2026, 10, 23, 0, 6, 0, 0, shanghai)
 	ops.rollupDays(ctx)
-	if rolled, _ := st.UsageDayRolled(ctx, 20261022); !rolled {
-		t.Fatal("yesterday did not roll up")
+	if rolled, _ := st.UsageDayRolled(ctx, 20261022); rolled {
+		t.Fatal("a member's own loop rolled up the replicated token usage")
+	}
+	ops.rollupUsageDays(ctx, &usageThrough)
+	if rolled, _ := st.UsageDayRolled(ctx, 20261022); !rolled || usageThrough != 20261022 {
+		t.Fatalf("yesterday's token usage did not roll up on the leader: through %d", usageThrough)
 	}
 	if rolled, _ := ops.stats.RolledDay(ctx, 20261022); !rolled {
 		t.Fatal("yesterday's statistics did not roll up")
@@ -166,7 +173,13 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.AddDate(0, 0, 8)
+	// This member's own stores are retained by every member; the replicated
+	// token usage only by the leader's retainUsage.
 	ops.retain(ctx)
+	if left := usageRows(t, st); len(left) != 2 {
+		t.Fatalf("a member's own retention pruned the replicated token usage: %+v", left)
+	}
+	ops.retainUsage(ctx)
 	if left := usageRows(t, st); len(left) != 0 {
 		t.Fatalf("hours left = %+v", left)
 	}
@@ -176,7 +189,7 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	ops.mu.Lock()
 	last := ops.last
 	ops.mu.Unlock()
-	if last.retainAt.IsZero() || last.retainErr != "" || last.flushRows == 0 {
+	if last.retainAt.IsZero() || last.retainErr != "" || last.usageRetainErr != "" || last.flushRows == 0 {
 		t.Fatalf("passes = %+v", last)
 	}
 }
@@ -203,8 +216,8 @@ func TestOpsStatsSamplesCardTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	whole, _ := st.CreateDeployment(&store.Deployment{Name: "whole", ServedName: "whole", State: store.DeployActive})
-	dgpu, _ := st.CreateDeployment(&store.Deployment{Name: "dgpu", ServedName: "dgpu", State: store.DeployActive, VRAMLimitBytes: 21 << 30})
+	whole, _ := createDeployment(st, &store.Deployment{Name: "whole", ServedName: "whole", State: store.DeployActive})
+	dgpu, _ := createDeployment(st, &store.Deployment{Name: "dgpu", ServedName: "dgpu", State: store.DeployActive, VRAMLimitBytes: 21 << 30})
 	for _, in := range []store.Instance{
 		{UUID: "w", DeploymentID: whole.ID, NodeID: node.ID, State: "running", GPUIndexes: "[0]", GPUIdents: `["GPU-a"]`},
 		{UUID: "d", DeploymentID: dgpu.ID, NodeID: node.ID, State: "running", GPUIndexes: "[1]", GPUIdents: `["GPU-b"]`},
@@ -263,7 +276,7 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 	if err := obs.UX().Sync(); err != nil {
 		t.Fatal(err)
 	}
-	ops, err := newOpsStats(dir, 72*time.Hour, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,5 +374,23 @@ func TestOpsStatsCountsAHeldCardAsSchedulableOnlyWhenAnOperatorEnabledIt(t *test
 				t.Fatalf("capacity = %+v, want %v schedulable seconds", c, tc.schedulable)
 			}
 		})
+	}
+}
+
+// A leader's token usage maintenance errors belong to its term: once the
+// term ends they are no longer this member's to report.
+func TestUsageMaintenanceErrorsEndWithTheTerm(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	ops, _, _ := newTestOpsStats(t, &now)
+	ops.mu.Lock()
+	ops.last.usageRollupErr, ops.last.usageRetainErr = "database is locked", "token usage: database is locked"
+	ops.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ops.runUsageMaintenance(ctx)
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	if ops.last.usageRollupErr != "" || ops.last.usageRetainErr != "" {
+		t.Fatalf("after the term: rollup %q retain %q", ops.last.usageRollupErr, ops.last.usageRetainErr)
 	}
 }

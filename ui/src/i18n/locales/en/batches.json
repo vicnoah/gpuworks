@@ -1,7 +1,7 @@
 {
   "page": {
     "title": "Batches",
-    "description": "Run large sets of requests offline at batch priority: upload a JSONL file, follow the progress and download the results",
+    "description": "Upload JSONL requests, track batch progress, and download results.",
     "loadFailed": "Could not load the batches",
     "detailLoadFailed": "Could not load this batch"
   },
@@ -221,6 +221,20 @@
       "poll": "3. Check its progress and status",
       "download": "4. Download the results",
       "sdk": "Or with the OpenAI Python SDK"
-    }
+    },
+    "action": "API usage",
+    "drawerTitle": "Call the Batch API",
+    "summary": "Use an API key with the OpenAI-compatible Batch API.",
+    "tokenLink": "API keys",
+    "examples": "Code examples",
+    "copy": "Copy {{step}} example"
+  },
+  "list": {
+    "loading": "Loading batches",
+    "updating": "Updating",
+    "loadFailed": "Could not load batches",
+    "loadFailedDescription": "The batch list is unavailable. Please reload.",
+    "retry": "Reload",
+    "updateFailed": "Update failed. Showing previous data."
   }
 }

@@ -39,7 +39,7 @@ func (r *evaluateState) prepareDistributed() bool {
 		if recommend && checkManualCommandRanks(r.req) == nil {
 			nodes, err = r.s.recommendDistributed(r.ctx, &normalized, dp, r.eng, r.launch, r.selection, r.model)
 		} else {
-			nodes, err = r.s.PrepareDistributedDeployRequest(&normalized, dp)
+			nodes, err = r.s.PrepareDistributedEdit(&normalized, dp, r.excludeDeployment)
 		}
 		if err != nil {
 			field := distributedErrorField(err, r.placement)
@@ -87,6 +87,7 @@ func (r *evaluateState) prepareDistributed() bool {
 			}
 			r.rankNodes = append(r.rankNodes, withGPUs)
 		}
+		r.resp.Warnings = append(r.resp.Warnings, distributedArchWarnings(r.rankNodes)...)
 	}
 	return true
 }

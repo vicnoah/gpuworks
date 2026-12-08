@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageNodeRuntimeSizeMigration(t *testing.T) {
@@ -23,7 +25,7 @@ func TestImageNodeRuntimeSizeMigration(t *testing.T) {
 	}
 
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +90,7 @@ func TestImageNodeRuntimeSizeMigration(t *testing.T) {
 		t.Fatalf("restart after rollback: err=%v", err)
 	}
 
-	empty, err := gorm.Open(sqlite.Open("file:image-runtime-size-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "image-runtime-size-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

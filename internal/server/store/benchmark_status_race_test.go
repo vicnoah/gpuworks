@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Hold only the first run read, after SQL returned, so the competing operation
@@ -53,12 +54,12 @@ func TestBenchmarkConcurrentCancelPreservesTerminalStateAndPoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events := bus.New()
-			st, err := Open("file:cancel_race_"+tc.name+"?mode=memory&cache=shared", events)
+			st, err := Open(memdb.DSN(t, "cancel_race_"+tc.name), events)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid"})
+			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid"}, BenchmarkConflictStart)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,12 +129,12 @@ func TestBenchmarkConcurrentCompletionWinsStaleCancel(t *testing.T) {
 	for _, terminal := range []string{"done", "failed"} {
 		t.Run(terminal, func(t *testing.T) {
 			events := bus.New()
-			st, err := Open("file:complete_cancel_race_"+terminal+"?mode=memory&cache=shared", events)
+			st, err := Open(memdb.DSN(t, "complete_cancel_race_"+terminal), events)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid", Search: `{"concurrency":[1]}`})
+			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid", Search: `{"concurrency":[1]}`}, BenchmarkConflictStart)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,12 +174,12 @@ func TestBenchmarkConcurrentCompletionWinsStaleCancel(t *testing.T) {
 
 func TestBenchmarkPointFailureRollsBackStatusWithoutPublishing(t *testing.T) {
 	events := bus.New()
-	st, err := Open("file:benchmark_point_status_rollback?mode=memory&cache=shared", events)
+	st, err := Open(memdb.DSN(t, "benchmark_point_status_rollback"), events)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "running", Mode: "grid"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,12 +206,12 @@ func TestBenchmarkPointFailureRollsBackStatusWithoutPublishing(t *testing.T) {
 
 func TestBenchmarkDeletedCanceledRunCannotAcquireLatePoint(t *testing.T) {
 	events := bus.New()
-	st, err := Open("file:benchmark_deleted_partial_point?mode=memory&cache=shared", events)
+	st, err := Open(memdb.DSN(t, "benchmark_deleted_partial_point"), events)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "canceled", Mode: "grid"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "canceled", Mode: "grid"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

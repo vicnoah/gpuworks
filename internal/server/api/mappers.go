@@ -76,9 +76,9 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 		DistGroup: d.DistGroup, DistRole: d.DistRole, NNodes: d.NNodes, NodeRank: d.NodeRank,
 		MasterAddr: d.MasterAddr, MasterPort: d.MasterPort,
 		RoutingPolicy: policy, StartTimeoutSec: d.StartTimeoutSec, RestartRequestedAt: utcTimePtr(d.RestartRequestedAt),
+		LaunchConfigChangedAt: utcTimePtr(d.LaunchConfigChangedAt), OutdatedInstances: planning.OutdatedInstances(d, insts),
 	}
 	out.ExtraArgs = d.ExtraArgs
-	out.Health = a.deploymentHealth(d)
 	out.TokenizeEnabled = !d.TokenizeDisabled
 	out.PriorityScheduling = d.PriorityScheduling
 	out.YieldPolicy = dto.YieldPolicyOf(d.Policy())
@@ -152,6 +152,9 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 			}
 		}
 	}
+	// Health reads after readiness: a check result from before the last
+	// ready replica went away does not stand beside zero ready replicas.
+	out.Health = a.deploymentHealth(d, out.ReadyReplicas)
 	out.Operations = []dto.DeploymentOperation{}
 	model := rows.Model(d.ModelID)
 	contract := inferenceapi.ResolveDeploymentContract(nil, d) // no operations
@@ -333,6 +336,7 @@ func replicaFields(out *dto.Instance, dep *store.Deployment, view replicaView, i
 	}
 	out.CanSleepAlone = planning.InstanceSleepRefusal(dep, match, in, true) == nil
 	out.CanWakeAlone = planning.InstanceSleepRefusal(dep, match, in, false) == nil
+	out.LaunchConfigOutdated = planning.LaunchConfigOutdated(dep, in)
 }
 
 func (a *apiHandlers) instanceDTOFrom(rows deployment.Rows, in *store.Instance) dto.Instance {
@@ -379,6 +383,7 @@ func (a *apiHandlers) instanceDTOFrom(rows deployment.Rows, in *store.Instance) 
 			d.PreStartArgv, d.PreStartScript = spec.PreStartArgv, spec.PreStartScript
 			d.Entrypoint, d.Argv, d.Env, d.DockerArgs, d.ModelMount = spec.Entrypoint, spec.Argv, spec.Env, spec.DockerArgs, spec.ModelMount
 			d.ShmBytes = spec.ShmBytes
+			d.Resources = containerResourcesDTO(spec.Resources)
 			d.VRAMLimitBytes = spec.VRAMLimitBytes
 			if d.Env == nil {
 				d.Env = map[string]string{}

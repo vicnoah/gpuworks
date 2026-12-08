@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -61,7 +60,7 @@ func TestScriptSelectedConnectionSurvivesInheritedEnvironment(t *testing.T) {
 					data, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 					args := strings.Split(string(data), "\x00")
 					if len(args) >= 4 && args[0] == filepath.Join(dir, "gpuworks-agent") && args[2] == "--state" && args[3] == dir {
-						_ = syscall.Kill(pid, syscall.SIGTERM)
+						stopAgent(t, pid)
 					}
 				}
 			})
@@ -85,20 +84,7 @@ func TestScriptSelectedConnectionSurvivesInheritedEnvironment(t *testing.T) {
 			} else {
 				run(env, "--token", "new-node-token", "--connect-mode", "server_dial", "--listen", address)
 				verifyInstalledServerDialToken(t, dir, address, "new-node-token")
-				pid := pids[len(pids)-1]
-				_ = syscall.Kill(pid, syscall.SIGTERM)
-				wait := time.NewTicker(10 * time.Millisecond)
-				defer wait.Stop()
-				for {
-					if data, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); len(data) == 0 {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						t.Fatal("agent did not stop")
-					case <-wait.C:
-					}
-				}
+				stopAgent(t, pids[len(pids)-1])
 				command := exec.CommandContext(ctx, "sh", filepath.Join(dir, "agent-restart.sh"))
 				command.Env = stale
 				if out, err := command.CombinedOutput(); err != nil {

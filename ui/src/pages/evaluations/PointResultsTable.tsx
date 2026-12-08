@@ -60,7 +60,7 @@ function pointColumnTitles(t: TFunction): Record<PointColumnKey, string> {
 
 function columnRegistry(run: BenchmarkRun, t: TFunction, titles: Record<PointColumnKey, string>): Record<PointColumnKey, ColumnsType<BenchmarkPoint>[number]> {
 	const markedSeq = run.verdict?.best_point_seq ?? bestPoint(run)?.seq;
-	const terminal = run.state === "done" || run.state === "failed" || run.state === "canceled";
+	const terminal = run.ended;
 	const metric = (title: string, render: (point: BenchmarkPoint) => number | undefined, suffix = "", help?: MetricHelpKey) => ({ title: help ? <MetricLabel label={title} help={help} /> : title, width: 145, render: (_: unknown, point: BenchmarkPoint) => { const value = render(point); return value == null || !Number.isFinite(value) ? "—" : `${format(value)}${suffix}`; } });
 	return {
 		point: { title: titles.point, dataIndex: "seq", fixed: "left", width: 72, render: (value) => `#${value}` },

@@ -42,7 +42,7 @@ func TestDeploymentOperationsResolveCurrentModelConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: tc.name, ServedName: tc.name, ModelID: model.ID, NodeID: node.ID, State: "active", Engine: "vllm", CatalogSelectionSnapshot: `{"api":{"operations":[{"type":"openai.audio.speech"}]}}`})
+			dep, err := createDeployment(st, &store.Deployment{Name: tc.name, ServedName: tc.name, ModelID: model.ID, NodeID: node.ID, State: "active", Engine: "vllm", CatalogSelectionSnapshot: `{"api":{"operations":[{"type":"openai.audio.speech"}]}}`})
 			if err != nil {
 				t.Fatal(err)
 			}

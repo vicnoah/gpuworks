@@ -235,7 +235,7 @@ func TestConsoleUpgradeRefusesAReleaseFromBeforeIt(t *testing.T) {
 	token := loginWithPassword(t, fx.base, controlPlanePassword)
 
 	status, body := consoleUpload(t, fx.base, token, archive)
-	if status != http.StatusBadRequest || !strings.Contains(body, "SERVER_UPGRADE_ARCHIVE_INVALID") ||
+	if status != http.StatusBadRequest || !strings.Contains(body, "SERVER_UPGRADE_CONSOLE_PROTOCOL_TOO_OLD") ||
 		!strings.Contains(body, "predates console upgrades") || !strings.Contains(body, "gpuworks upgrade --archive") {
 		t.Fatalf("upload of a release from before console upgrades = %d %s", status, body)
 	}

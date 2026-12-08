@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type networkAPI struct {
@@ -33,7 +34,7 @@ type networkAPI struct {
 
 func newNetworkAPI(t *testing.T) *networkAPI {
 	t.Helper()
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +553,7 @@ func TestNodeListCarriesTheComputeNetworkAndInstancesKeepRankZero(t *testing.T) 
 	}
 
 	model, _ := n.store.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/m", Name: "m"})
-	dep, _ := n.store.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, State: "active", NNodes: 2})
+	dep, _ := createDeployment(n.store, &store.Deployment{ModelID: model.ID, NodeID: node.ID, State: "active", NNodes: 2})
 	if _, err := n.store.CreateInstance(&store.Instance{UUID: "leader", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, NodeRank: 0}); err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,10 @@ type Rows interface {
 	// HeldCards is the cards processes outside the platform hold on these
 	// nodes, by node: one read for all of them (InstanceNotes).
 	HeldCards(nodeIDs []uint) map[uint][]store.GPU
+	// NodesWithoutRuntime is those of these nodes whose runtime never came
+	// up (proto.RuntimeUnavailable), by id: one read for all of them
+	// (InstanceNotes).
+	NodesWithoutRuntime(nodeIDs []uint) map[uint]store.Node
 }
 
 // StoreRows asks the store for each row as it is needed. It suits a single
@@ -78,6 +82,26 @@ func (l StoreRows) Node(id uint) *store.Node {
 		n.State = n.ConnectionStateForSession(l.online(n.UUID))
 	}
 	return n
+}
+
+// NodesWithoutRuntime reads which of the nodes have no runtime in one
+// query (nodesWithoutRuntime).
+func (l StoreRows) NodesWithoutRuntime(nodeIDs []uint) map[uint]store.Node {
+	return nodesWithoutRuntime(l.st, nodeIDs)
+}
+
+// nodesWithoutRuntime is those of these nodes whose runtime never came up,
+// by id, in one query; none when it cannot be read.
+func nodesWithoutRuntime(st *store.Store, nodeIDs []uint) map[uint]store.Node {
+	out := map[uint]store.Node{}
+	nodes, err := st.NodesWithoutRuntime(nodeIDs)
+	if err != nil {
+		return out
+	}
+	for _, node := range nodes {
+		out[node.ID] = node
+	}
+	return out
 }
 
 // HeldCards reads the nodes' held cards in one indexed query
@@ -213,8 +237,11 @@ type ListRows struct {
 	byUUID  map[string]*store.Node
 	latest  map[uint]store.InstanceEvent
 	timeout time.Duration
-	// st is the store the list was read from.
-	st *store.Store
+	// st is the store the list was read from; tenant, when it is not nil,
+	// the tenant handle its deployments and instances were read through,
+	// which Fresh reads them again through.
+	st     *store.Store
+	tenant *store.TenantStore
 	PreparationReads
 	// deploymentRows and instanceRows are the rows the list was built from,
 	// in their read order.
@@ -387,6 +414,13 @@ func (l *ListRows) Deployment(id uint) *store.Deployment { return l.deployments[
 func (l *ListRows) Node(id uint) *store.Node { return l.nodes[id] }
 
 func (l *ListRows) Model(id uint) *store.Model { return l.models[id] }
+
+// NodesWithoutRuntime reads which of the page's nodes have no runtime in
+// one query, each time it is asked, as HeldCards does: it changes with
+// the nodes' reports, so it is not kept in the shared list snapshot.
+func (l *ListRows) NodesWithoutRuntime(nodeIDs []uint) map[uint]store.Node {
+	return nodesWithoutRuntime(l.st, nodeIDs)
+}
 
 // HeldCards reads the page's nodes' held cards in one indexed query, each
 // time it is asked: a card's holders change with every report, so they are

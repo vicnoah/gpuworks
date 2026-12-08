@@ -69,37 +69,40 @@ type EvaluateResponse struct {
 	AutoPlaced bool `json:"auto_placed,omitempty"`
 	// One breakdown/plan describes one replica. Repeated replicas compete for
 	// shared capacity and are admitted separately at scheduling time.
-	Replicas           int                   `json:"replicas"`
-	PlanScope          string                `json:"plan_scope"`
-	PreStartArgv       []string              `json:"pre_start_argv,omitempty"`
-	PreStartScript     string                `json:"pre_start_script,omitempty"`
-	OK                 bool                  `json:"ok"`
-	Skipped            bool                  `json:"skipped,omitempty"`
-	SkipReason         string                `json:"skip_reason,omitempty"`
-	TemplateSpecSource string                `json:"template_spec_source,omitempty"`
-	TemplateSpecName   string                `json:"template_spec_name,omitempty"`
-	TemplateMatch      string                `json:"template_match,omitempty"`
-	MatchedBy          string                `json:"matched_by,omitempty"`
-	TemplateDeviated   bool                  `json:"template_deviated"`
-	Entrypoint         []string              `json:"entrypoint,omitempty"`
-	Argv               []string              `json:"argv"`
-	Command            []string              `json:"command,omitempty"`
-	Env                map[string]string     `json:"env,omitempty"`
-	EnvLayers          *EnvLayers            `json:"env_layers,omitempty"`
-	CommandMode        string                `json:"command_mode,omitempty"`
-	ModelMount         string                `json:"model_mount_path,omitempty"`
-	DockerArgs         []string              `json:"docker_args,omitempty"`
-	ShmBytes           int64                 `json:"shm_bytes,omitempty"`
-	Mounts             []EvaluateMount       `json:"mounts,omitempty"`
-	RankCommands       []EvaluateRankCommand `json:"rank_commands,omitempty"`
-	Image              string                `json:"image"`
-	Warnings           []messages.Warning    `json:"warnings"`
-	Breakdown          any                   `json:"breakdown,omitempty"` // estimate.Breakdown
-	Eviction           []EvictionSuggestion  `json:"eviction,omitempty"`
-	Plan               any                   `json:"plan,omitempty"` // scheduler.Result (chosen GPUs + explain)
-	SelectedNode       *PlacementNode        `json:"selected_node,omitempty"`
-	Candidates         []PlacementCandidate  `json:"candidates,omitempty"`
-	Acquisition        *AcquisitionResult    `json:"acquisition,omitempty"`
+	Replicas           int               `json:"replicas"`
+	PlanScope          string            `json:"plan_scope"`
+	PreStartArgv       []string          `json:"pre_start_argv,omitempty"`
+	PreStartScript     string            `json:"pre_start_script,omitempty"`
+	OK                 bool              `json:"ok"`
+	Skipped            bool              `json:"skipped,omitempty"`
+	SkipReason         string            `json:"skip_reason,omitempty"`
+	TemplateSpecSource string            `json:"template_spec_source,omitempty"`
+	TemplateSpecName   string            `json:"template_spec_name,omitempty"`
+	TemplateMatch      string            `json:"template_match,omitempty"`
+	MatchedBy          string            `json:"matched_by,omitempty"`
+	TemplateDeviated   bool              `json:"template_deviated"`
+	Entrypoint         []string          `json:"entrypoint,omitempty"`
+	Argv               []string          `json:"argv"`
+	Command            []string          `json:"command,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	EnvLayers          *EnvLayers        `json:"env_layers,omitempty"`
+	CommandMode        string            `json:"command_mode,omitempty"`
+	ModelMount         string            `json:"model_mount_path,omitempty"`
+	DockerArgs         []string          `json:"docker_args,omitempty"`
+	ShmBytes           int64             `json:"shm_bytes,omitempty"`
+	// Resources are the container limits the launch resolved, each with the
+	// layer it came from; absent when neither resource is limited.
+	Resources    *ContainerResources   `json:"resources,omitempty"`
+	Mounts       []EvaluateMount       `json:"mounts,omitempty"`
+	RankCommands []EvaluateRankCommand `json:"rank_commands,omitempty"`
+	Image        string                `json:"image"`
+	Warnings     []messages.Warning    `json:"warnings"`
+	Breakdown    any                   `json:"breakdown,omitempty"` // estimate.Breakdown
+	Eviction     []EvictionSuggestion  `json:"eviction,omitempty"`
+	Plan         any                   `json:"plan,omitempty"` // scheduler.Result (chosen GPUs + explain)
+	SelectedNode *PlacementNode        `json:"selected_node,omitempty"`
+	Candidates   []PlacementCandidate  `json:"candidates,omitempty"`
+	Acquisition  *AcquisitionResult    `json:"acquisition,omitempty"`
 	// WeightSources lists the template spec's declared weight sources with
 	// the suggested and registered facts, so the form renders a choice instead
 	// of resolving one.

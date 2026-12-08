@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Real-Chrome acceptance for the inference catalog and Playground.
 
+Run `make fake-engine-image` and (re)create the fixture deployment before this
+lane; the vector checks require the current image with SHA-derived embeddings.
+
 The caller provisions a running browser-e2e deployment from
 test/e2e/testdata/browser-catalog.yaml before invoking this script.  This file
 deliberately drives visible controls and the real server proxy; it does not
@@ -13,6 +16,7 @@ import argparse
 import re
 from pathlib import Path
 
+from playground_vector import check_vector_modes
 from playwright.sync_api import Page, expect, sync_playwright
 
 
@@ -46,16 +50,6 @@ def chat(page: Page) -> None:
     composer.fill("hello through the real browser")
     page.locator(".playground-composer button.ant-btn-primary").click()
     expect(page.get_by_text("hello from fake-engine")).to_be_visible(timeout=10_000)
-
-
-def vector(page: Page) -> None:
-    select_mode(page, "Vector & Rerank")
-    expect(page.get_by_role("heading", name="Input")).to_be_visible()
-    page.locator(".playground-operation-grid button.ant-btn-primary").click()
-    expect(page.get_by_text("0.125", exact=False)).to_be_visible()
-    page.locator(".playground-operation-toolbar .ant-segmented-item").filter(has_text="Rerank").click()
-    page.locator(".playground-operation-grid button.ant-btn-primary").click()
-    expect(page.get_by_text("relevance_score", exact=False)).to_be_visible()
 
 
 def audio(page: Page, upload_file: Path) -> None:
@@ -124,7 +118,7 @@ def main() -> None:
             login(page, args.base_url.rstrip("/"), args.password)
             open_from_catalog(page)
             chat(page)
-            vector(page)
+            check_vector_modes(page)
             audio(page, upload_file)
             image(page)
             video(page)

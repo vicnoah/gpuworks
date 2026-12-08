@@ -249,7 +249,7 @@ func (i *Installer) keepNativeDatabasePrivate(ctx context.Context) error {
 		if !e.IsDir() {
 			continue
 		}
-		if name := e.Name(); name == "gpuworks.db.dqlite" || strings.HasPrefix(name, ".gpuworks-sqlite-import-") {
+		if name := e.Name(); name == replicaDirName || name == replicaRestoreName || name == replicaReplacedName || strings.HasPrefix(name, ".gpuworks-sqlite-import-") {
 			private = append(private, filepath.Join(i.layout.DataDir, name))
 		}
 	}

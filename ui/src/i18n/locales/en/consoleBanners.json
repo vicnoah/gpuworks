@@ -1,3 +1,5 @@
 {
-  "acknowledge": "Acknowledge"
+  "acknowledge": "Acknowledge",
+  "liveUpdatesDown": "Live updates are disconnected, so this page may be out of date. Reconnecting automatically.",
+  "reconnectNow": "Reconnect now"
 }

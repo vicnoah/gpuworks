@@ -6,6 +6,9 @@
 #   install -m 0644 scripts/gitsync/gitsync.service /etc/systemd/system/
 #   install -m 0600 gitsync.env /etc/gitsync.env   # see gitsync.env.example
 #   install -m 0600 -o gitsync app.pem /etc/gitsync-github-app.pem
+#   ssh-keygen -t ed25519 -N '' -C gitsync -f gitsync-gitlab-ssh-key
+#   install -m 0600 -o gitsync gitsync-gitlab-ssh-key /etc/
+#   ssh-keyscan -p <port> <gitlab host> > /etc/gitsync-gitlab-known-hosts
 #   systemctl daemon-reload && systemctl enable --now gitsync
 #
 # Logs: journalctl -u gitsync

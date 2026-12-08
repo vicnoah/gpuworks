@@ -34,6 +34,7 @@ func TestSchedulingActivityReasons(t *testing.T) {
 		{EventDeploymentUnschedulable, `{}`, ActivityQueued},
 		{"WAKE_WAIT_TIMEOUT", `{}`, ActivityFailure},
 		{"SCHEDULE_ACTION_FAILED", `{}`, ActivityFailure},
+		{"SCHEDULE_ACTION_SKIPPED", `{}`, ActivityFailure},
 		{EventReplicaRebuilt, `{}`, ActivityFailure},
 		{"NODE_REPLACED", `{}`, ActivityFailure},
 		{"NODE_REPLACE_NO_CANDIDATE", `{}`, ActivityFailure},
@@ -63,12 +64,12 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 	s, node, ids := seedResidency(t)
 	var seen []ObservedEvent
 	s.SetEventObserver(func(ev ObservedEvent) { seen = append(seen, ev) })
-	inst, err := s.CreateInstance(&Instance{UUID: "obs-1", DeploymentID: ids["alpha"], NodeID: node.ID, GPUIndexes: "[1,0]"})
+	inst, err := s.CreateInstance(&Instance{TenantID: DefaultTenantID, UUID: "obs-1", DeploymentID: ids["alpha"], NodeID: node.ID, GPUIndexes: "[1,0]"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AddDeploymentEventCode(ids["alpha"], EventKindAutomation, codeAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
-	s.AddDeploymentEventCode(ids["alpha"], EventKindLifecycle, EventSleepOrdered, map[string]any{"instances": []string{"obs-1"}})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoSleep, map[string]any{"trigger": "preempt", "reason": "turn", "for_deployment": ids["beta"], "instances": []string{"obs-1"}})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindLifecycle, EventSleepOrdered, map[string]any{"instances": []string{"obs-1"}})
 	if err := s.UpdateInstanceStatus(proto.InstanceStatus{UUID: "obs-1", State: proto.InstRunning}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 		t.Fatalf("handed over %v", codes)
 	}
 	s.SetEventObserver(nil)
-	s.AddDeploymentEventCode(ids["alpha"], EventKindAutomation, codeAutoWake, map[string]any{"trigger": "request"})
+	s.AddDeploymentEventCode(DefaultTenantID, ids["alpha"], EventKindAutomation, codeAutoWake, map[string]any{"trigger": "request"})
 	if len(seen) != 4 {
 		t.Fatal("a removed observer was still called")
 	}
@@ -107,14 +108,14 @@ func TestEventObserverSeesCommittedEvents(t *testing.T) {
 // its start, and every other instance's row dated now.
 func TestReplayHandsOverResidencyInOrder(t *testing.T) {
 	s, node, ids := seedResidency(t)
-	never, err := s.CreateDeployment(withPolicy(&Deployment{ModelID: 1, NodeID: node.ID, Name: "resident", ServedName: "resident", Engine: "vllm", State: DeployActive}, yieldpolicy.Never))
+	never, err := s.CreateDeployment(withPolicy(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, ModelID: 1, NodeID: node.ID, Name: "resident", ServedName: "resident", Engine: "vllm", State: DeployActive}, yieldpolicy.Never))
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, in := range []Instance{
-		{UUID: "a-1", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)},
-		{UUID: "r-1", DeploymentID: never.ID, NodeID: node.ID, State: proto.InstRunning, SleepLevel: 1, GPUIndexes: "[1]", CreatedAt: now.Add(-30 * time.Hour)},
+		{TenantID: DefaultTenantID, UUID: "a-1", DeploymentID: ids["alpha"], NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: now.Add(-30 * time.Hour)},
+		{TenantID: DefaultTenantID, UUID: "r-1", DeploymentID: never.ID, NodeID: node.ID, State: proto.InstRunning, SleepLevel: 1, GPUIndexes: "[1]", CreatedAt: now.Add(-30 * time.Hour)},
 	} {
 		in := in
 		if err := s.DB().Create(&in).Error; err != nil {

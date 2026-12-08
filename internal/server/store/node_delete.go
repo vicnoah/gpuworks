@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -32,48 +33,17 @@ func (e *NodeReferenceError) AllIdle() bool { return allIdle(e.Deployments) }
 // offline keeps its row until the node confirms) goes with the node.
 var nodeLeavingStates = []string{proto.InstRemoving, proto.InstPendingRemoval}
 
-// nodeReferences lists the deployments that use any of the nodes in db:
-// those with an instance on one that is not only leaving, and those that
-// name one among their nodes. A deployment naming a node that no longer
-// exists is one the controller cannot reconcile, start or tear down any more
-// (Controller.reconcileDeployment reads its node first), so naming is use
-// even when nothing runs. An unreadable node list names every node
-// (deploymentReferencesNode fails closed). The nodes' own leaving rows are
-// not counted as the deployments' instances: they go with the nodes, so a
-// stopped deployment whose only row is one a dead node will never confirm
-// still goes with it. Deleting nodes is an operator's or a sweep's action,
-// not a per-event path; only deployments that can name a node (by node_id or
-// a node list) are read for their node columns.
+// nodeReferences lists the deployments that use any of the nodes in db
+// (nodeUsers). The nodes' own leaving rows are not counted as the
+// deployments' instances: they go with the nodes, so a stopped deployment
+// whose only row is one a dead node will never confirm still goes with it.
 func nodeReferences(db *gorm.DB, nodeIDs []uint) ([]DeploymentReference, error) {
-	if len(nodeIDs) == 0 {
-		return nil, nil
-	}
-	var running []uint
-	if err := db.Model(&Instance{}).Where("node_id IN ? AND state NOT IN ?", nodeIDs, nodeLeavingStates).
-		Distinct().Pluck("deployment_id", &running).Error; err != nil {
+	users, err := nodeUsers(db, nodeIDs)
+	if err != nil || len(users) == 0 {
 		return nil, err
 	}
-	var placed []Deployment
-	if err := db.Select("ID", "NodeID", "NodeIDs").Where("node_id IN ? OR node_ids <> ''", nodeIDs).Find(&placed).Error; err != nil {
-		return nil, err
-	}
-	using := map[uint]bool{}
-	for _, id := range running {
-		using[id] = true
-	}
-	for _, dep := range placed {
-		for _, nodeID := range nodeIDs {
-			if deploymentReferencesNode(dep, nodeID) {
-				using[dep.ID] = true
-				break
-			}
-		}
-	}
-	if len(using) == 0 {
-		return nil, nil
-	}
-	ids := make([]uint, 0, len(using))
-	for id := range using {
+	ids := make([]uint, 0, len(users))
+	for id := range users {
 		ids = append(ids, id)
 	}
 	return deploymentReferences(db,
@@ -82,6 +52,70 @@ func nodeReferences(db *gorm.DB, nodeIDs []uint) ([]DeploymentReference, error) 
 			return q.Where("NOT (node_id IN ? AND state IN ?)", nodeIDs, nodeLeavingStates)
 		})
 }
+
+// nodeUsers maps each deployment that uses any of the nodes in db to the
+// ones of them it uses: those it has an instance on that is not only
+// leaving, and those it names among its nodes (node_id, or its stored node
+// list). A deployment naming a node that no longer exists is one the
+// controller cannot reconcile, start or tear down any more
+// (Controller.reconcileDeployment reads its node first), so naming is use
+// even when nothing runs. The node list is the one record of every node a
+// deployment's ranks and units run on: every writer of a placement writes it
+// too (create, PUT replicas and PD scaling, failover), and an edit does not
+// move them. An unreadable list names every node asked about (fail closed).
+// Deleting nodes is an operator's or a sweep's action, not a per-event path:
+// the instances and node_id are read over their node indexes, and of the
+// stored lists only those that can name a node other than the deployment's
+// own node_id (listsOtherNodes).
+func nodeUsers(db *gorm.DB, nodeIDs []uint) (map[uint][]uint, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	asked := make(map[uint]bool, len(nodeIDs))
+	for _, id := range nodeIDs {
+		asked[id] = true
+	}
+	users := map[uint][]uint{}
+	use := func(deployment, node uint) {
+		if deployment != 0 && !slices.Contains(users[deployment], node) {
+			users[deployment] = append(users[deployment], node)
+		}
+	}
+	var placed []struct{ DeploymentID, NodeID uint }
+	if err := acrossTenants(db).db.Raw(`SELECT deployment_id, node_id FROM instances WHERE node_id IN @ids AND state NOT IN @leaving
+UNION SELECT id, node_id FROM deployments WHERE node_id IN @ids`,
+		map[string]any{"ids": nodeIDs, "leaving": nodeLeavingStates}).Scan(&placed).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range placed {
+		use(p.DeploymentID, p.NodeID)
+	}
+	var listed []Deployment
+	if err := acrossTenants(db).db.Select("ID", "NodeIDs").Where(listsOtherNodes).Find(&listed).Error; err != nil {
+		return nil, err
+	}
+	for _, dep := range listed {
+		ids, err := dep.StoredNodeIDs()
+		if err != nil {
+			ids = nodeIDs
+		}
+		for _, id := range ids {
+			if asked[id] {
+				use(dep.ID, id)
+			}
+		}
+	}
+	return users, nil
+}
+
+// listsOtherNodes selects the deployments whose stored node list can name a
+// node other than their own node_id. That misses nothing whatever the list's
+// encoding - a list of two or more nodes never equals '[' || node_id || ']',
+// and one that does names only node_id - and skips every single-node
+// deployment, whose list create writes as exactly `[node_id]`; NULL, the
+// empty string, null and [] name nothing. The lists are decoded in Go
+// (Deployment.StoredNodeIDs), not in SQL.
+const listsOtherNodes = "node_ids NOT IN ('', 'null', '[]') AND node_ids <> '[' || node_id || ']'"
 
 // DeleteNode removes a node no deployment uses (DeleteNodeAndDeployments).
 func (s *Store) DeleteNode(uuid string) error {
@@ -101,11 +135,12 @@ func (s *Store) DeleteNode(uuid string) error {
 func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) ([]DeploymentReference, error) {
 	var nodeID uint
 	var removals []InstanceEvent
+	var leftWith []string
 	var gone map[uint]deletedDeployment
 	var deleted []DeploymentReference
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var n Node
-		err := tx.Where("uuid = ?", uuid).First(&n).Error
+		err := acrossTenants(tx).db.Where("uuid = ?", uuid).First(&n).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		}
@@ -137,14 +172,14 @@ func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) 
 		// Any instance left on the node that is not only leaving belongs to
 		// no deployment row; it still keeps the node.
 		var instanceCount int64
-		if err := tx.Model(&Instance{}).Where("node_id = ? AND state NOT IN ?", n.ID, nodeLeavingStates).Count(&instanceCount).Error; err != nil {
+		if err := acrossTenants(tx).db.Model(&Instance{}).Where("node_id = ? AND state NOT IN ?", n.ID, nodeLeavingStates).Count(&instanceCount).Error; err != nil {
 			return err
 		}
 		if instanceCount > 0 {
 			return fmt.Errorf("node %s has %d instance(s); stop deployments before deleting the node", uuid, instanceCount)
 		}
 		var leaving []Instance
-		if err := tx.Where("node_id = ? AND state IN ?", n.ID, nodeLeavingStates).Find(&leaving).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ? AND state IN ?", n.ID, nodeLeavingStates).Find(&leaving).Error; err != nil {
 			return err
 		}
 		for i := range leaving {
@@ -153,35 +188,36 @@ func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) 
 				return err
 			}
 			removals = append(removals, removed...)
+			leftWith = append(leftWith, leaving[i].UUID)
 		}
-		if err := checkNoCacheDeletion(tx.Where("node_id = ?", n.ID)); err != nil {
+		if err := checkNoCacheDeletion(acrossTenants(tx).db.Where("node_id = ?", n.ID)); err != nil {
 			return err
 		}
 		if err := deleteNodeStorageRecords(tx, n.ID); err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&ModelFile{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&ModelFile{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&ImageNode{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&ImageNode{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&ProviderBootstrapToken{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&ProviderBootstrapToken{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&NodeSSHCredential{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&NodeSSHCredential{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&ProviderInstance{}).Where("node_id = ?", n.ID).Update("node_id", 0).Error; err != nil {
+		if err := acrossTenants(tx).db.Model(&ProviderInstance{}).Where("node_id = ?", n.ID).Update("node_id", 0).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&NetworkAttachment{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&NetworkAttachment{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&GPU{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&GPU{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", n.ID).Delete(&CardHealthEpisode{}).Error; err != nil {
+		if err := acrossTenants(tx).db.Where("node_id = ?", n.ID).Delete(&CardHealthEpisode{}).Error; err != nil {
 			return err
 		}
 		if err := rememberDeletedNode(tx, n, time.Now().UTC()); err != nil {
@@ -190,7 +226,7 @@ func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) 
 		if err := forgetSlurmListedNode(tx, n); err != nil {
 			return err
 		}
-		if err := tx.Delete(&Node{}, n.ID).Error; err != nil {
+		if err := acrossTenants(tx).db.Delete(&Node{}, n.ID).Error; err != nil {
 			return err
 		}
 		nodeID = n.ID
@@ -204,6 +240,12 @@ func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) 
 	}
 	for _, ev := range removals {
 		s.observe(ev, nil)
+	}
+	// The rows that went with the node are deleted instances like any
+	// other: what is cached by the instance generation (the gateway's
+	// routes, wake leases) is stale without them (GWKS-599).
+	for _, inst := range leftWith {
+		s.Bus.PublishChange("instance", inst, "deleted")
 	}
 	s.publishNode(uuid, fmt.Sprintf("deleted:%d", nodeID))
 	s.publishNodeFleet(nodeID, NodeDeleted)

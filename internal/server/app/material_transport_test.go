@@ -302,7 +302,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if _, err := st.InitializeClusterSeedAdmission(t.Context(), clusterID, serverKey, "127.0.0.1:9910"); err != nil {
 		t.Fatal(err)
 	}
-	admin := store.User{Username: "admin", Role: "admin"}
+	admin := store.User{TenantID: store.DefaultTenantID, Username: "admin", Role: "admin"}
 	if err := st.DB().Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}

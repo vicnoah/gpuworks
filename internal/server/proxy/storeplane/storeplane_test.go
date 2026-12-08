@@ -17,11 +17,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func openStore(t *testing.T, b *bus.Bus) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:storeplane_"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", b)
+	st, err := store.Open(memdb.DSN(t, "storeplane_"+strings.ReplaceAll(t.Name(), "/", "_")), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +64,11 @@ func seed(t *testing.T, st *store.Store) (store.Deployment, store.Instance, stor
 	if err := st.DB().Create(&node).Error; err != nil {
 		t.Fatal(err)
 	}
-	dep := store.Deployment{Name: "d", ServedName: "served", Engine: "vllm", Replicas: 1, NNodes: 1, State: store.DeployActive}
+	dep := store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, Name: "d", ServedName: "served", Engine: "vllm", Replicas: 1, NNodes: 1, State: store.DeployActive}
 	if err := st.DB().Create(&dep).Error; err != nil {
 		t.Fatal(err)
 	}
-	in := store.Instance{UUID: "inst-1", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30001}
+	in := store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-1", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30001}
 	if err := st.DB().Create(&in).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestLookupsOfMissingRowsAreNotFound(t *testing.T) {
 			t.Errorf("%s of a missing row: %v, want plane.ErrNotFound", name, err)
 		}
 	}
-	if _, ok := src.ResolveAPIKey("gw-no-such-key"); ok {
+	if _, resolveErr := src.ResolveAPIKey("gw-no-such-key"); resolveErr == nil {
 		t.Error("ResolveAPIKey resolved a key nobody issued")
 	}
 	if deps, err := src.DeploymentsByServedName("no-such-name"); err != nil || len(deps) != 0 {

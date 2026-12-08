@@ -67,12 +67,14 @@ func (s *Service) buildDeployment(ctx context.Context, id uint, rng time.Duratio
 		return dto.MonitorDeployment{}, err
 	}
 
+	ready := monitor.ReadyReplicas(dep, instances)
 	return dto.MonitorDeployment{
 		AsOf:  timeMillis(snap.AsOf),
 		Stale: snap.Stale,
 		Deployment: dto.MonitorDeploymentSummary{
 			ID: dep.ID, Name: dep.Name, Engine: dep.Engine, Placement: deploymentPlacement(dep, instances, nodeNames),
-			Replicas: dto.MonitorReplicaCount{Ready: monitor.ReadyReplicas(dep, instances), Desired: dep.ReplicasDesired},
+			Replicas:       dto.MonitorReplicaCount{Ready: ready, Desired: dep.ReplicasDesired},
+			NoReadyReplica: noReadyReplica(dep, ready),
 		},
 		Alignment:     alignment,
 		TTFTBreakdown: ttftBreakdownDTO(snap.Window),
@@ -81,8 +83,24 @@ func (s *Service) buildDeployment(ctx context.Context, id uint, rng time.Duratio
 		LogInstances:  logInstances,
 		PD:            s.withPrefillStageP95(ctx, id, now, pdDTO(snap.Window.PD)),
 		Sources:       sourcesDTO(snap.Sources),
-		Health:        s.Health(id, dep.HealthCheck, dep.HealthCheckThresholdSec),
+		Health:        s.Health(id, dep.HealthCheck, dep.HealthCheckThresholdSec, &ready),
 	}, nil
+}
+
+// noReadyReplica says the deployment should be serving and cannot: it
+// desires replicas, none is ready, and it is neither asleep (the gateway
+// refuses it for sleep and a request wakes it) nor stopped. The state is the
+// one its list row shows (deploymentState), so a deployment the list reads
+// as asleep or stopped is never warned about, whatever its replica count.
+func noReadyReplica(dep monitor.DeploymentRef, ready int) bool {
+	if dep.ReplicasDesired <= 0 || ready > 0 {
+		return false
+	}
+	switch deploymentState(dep) {
+	case serviceAsleep, serviceStopped:
+		return false
+	}
+	return true
 }
 
 // pdDTO is the PD summary of a window; nil for an ordinary deployment.

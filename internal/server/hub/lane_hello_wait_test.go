@@ -47,7 +47,7 @@ func TestDataLaneHello_WaitsForItsSessionToRegister(t *testing.T) {
 	t.Cleanup(func() { <-registered })
 	t.Cleanup(func() {
 		h.deregister(sess)
-		sess.Close()
+		sess.End(endRevoked)
 	})
 
 	env := dialDataRaw(t, srv, proto.DataHello{NodeToken: token, SessionID: sessionID})
@@ -105,7 +105,7 @@ func TestDataLaneHello_MismatchedSessionRejectedAtOnce(t *testing.T) {
 	h.register(sess)
 	t.Cleanup(func() {
 		h.deregister(sess)
-		sess.Close()
+		sess.End(endRevoked)
 	})
 
 	start := time.Now()
@@ -140,7 +140,7 @@ func TestDataLaneHello_AnotherSessionRegisteredMidWaitRejectsAtOnce(t *testing.T
 	t.Cleanup(func() {
 		<-registered
 		h.deregister(other)
-		other.Close()
+		other.End(endRevoked)
 	})
 
 	start := time.Now()

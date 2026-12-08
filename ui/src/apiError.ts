@@ -53,6 +53,16 @@ export function isGenericAPIErrorCode(code: string): boolean {
   return genericCodes.has(code);
 }
 
+// The command boxes whose FIELD_INVALID is the argument-text parser's
+// refusal (deploy.ParseCommandDisplay names them in params.field).
+// FIELD_INVALID is generic: a reason on any other field is not one of
+// argument text's, even when the word is the same.
+const ARGV_TEXT_FIELDS = new Set(["container_overrides.cmd_display", "container_overrides.entrypoint_display"]);
+
+function argvTextRefusal(code: string, params: Record<string, unknown>): boolean {
+  return code === "EXTRA_ARGS_INVALID" || (code === "FIELD_INVALID" && ARGV_TEXT_FIELDS.has(String(params.field ?? "")));
+}
+
 export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   if (!(error instanceof APIError)) return error instanceof Error ? error.message : String(error ?? "");
   if (isGenericAPIErrorCode(error.code)) {
@@ -64,6 +74,14 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
     return t("apiErrorDetail", { category, detail, defaultValue: `${category}: ${detail}` });
   }
   const params = { ...error.params };
+  if (error.code === "WAKE_INSUFFICIENT_GPU_MEMORY" && (params.held_by === "sleepers" || params.held_by === "unknown")) {
+    // The server says what keeps the memory; awake occupants are the code's
+    // own text, the other two answers have their own words.
+    const sleepers = Array.isArray(params.sleepers) ? params.sleepers.map(String) : [];
+    return t(`deployments:wakeRefusalError.${String(params.held_by)}`, {
+      ...params, sleepers: sleepers.join(t("deployments:wakeRefusalError.listSeparator", { defaultValue: ", " })), defaultValue: error.fallback || error.code,
+    });
+  }
   if (error.code === "IMAGE_ARCHIVE_LOAD_FAILED") {
     const reason = String(params.reason ?? "load_failed");
     const fallback = t("apiError.IMAGE_ARCHIVE_LOAD_FAILED", {});
@@ -80,6 +98,15 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
       : params.route === "/api/v1/pull/proxies" ? "proxies"
       : params.route === "/api/v1/pull/credentials" ? "credentials" : undefined;
     if (target) return t(`removedSetting.${target}`, { ...params, defaultValue: error.fallback || error.code });
+  }
+  if (argvTextRefusal(error.code, params) && typeof params.reason === "string" && params.reason) {
+    // Argument text the parser refused: the reason in the reader's language,
+    // the server's English detail when the console does not know the reason.
+    params.detail = t(`deploy:argvTextReason.${params.reason}`, { defaultValue: String(params.detail ?? params.reason) });
+  }
+  if ((error.code === "STORAGE_REMOUNT_PROBE_FAILED" || error.code === "STORAGE_REMOUNT_MOUNT_FAILED") && typeof params.reason === "string" && params.reason) {
+    // The mount's reason in the words the storage pages use for it.
+    params.reason = t(`storageReason.${params.reason}`, { ns: ["common", "storage"], defaultValue: params.reason });
   }
   if (error.code === "PULL_SETTING_INVALID") {
     const field = String(params.field ?? "");
@@ -100,16 +127,23 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
       params.reason = reason ? t(`slurmApplyReason.${reason}`, { defaultValue: step }) : t("slurmApplyReason.unknown", {});
     }
   }
+  if (error.code === "CLUSTER_STALLS_EXCEED_TIER" && Array.isArray(params.steps)) {
+    // The tiers to roll through, in order (ADR 0125).
+    params.steps = params.steps.map(String).join(" → ");
+  }
   if (error.code === "SLURM_APPLY_NOT_APPLICABLE") {
     const reason = String(params.reason ?? "");
     params.reason = t(`slurmApplyNotApplicable.${reason}`, { defaultValue: reason });
   }
   if (error.code === "ACCELERATOR_FEATURE_UNSUPPORTED") {
-    return t("acceleratorFeature.unsupported", { ...acceleratorMessageParams(t, params), defaultValue: error.fallback || error.code });
+    return t("acceleratorFeature:unsupported", { ...acceleratorMessageParams(t, params), defaultValue: error.fallback || error.code });
   }
   if (error.code === "ACCELERATOR_RUNTIME_UNSUPPORTED") params.required = hostRequirement(params);
   if (error.code === "UNIT_PLACEMENT_NONE") params.reasons = placementShortfall(t, params);
   if (error.code === "PINNED_GPUS_TOO_FEW" && Array.isArray(params.gpus)) params.gpus = params.gpus.join(", ");
+  // The server names the resource by its code (cpu, memory); the reader gets
+  // its word.
+  if (error.code === "CONTAINER_LIMIT_INVALID") params.resource = t(`deploy:containerLimitName.${String(params.resource)}`, { defaultValue: String(params.resource) });
   if (error.code === "DISTRIBUTED_PARALLELISM_UNAVAILABLE") params.reason = distributedRefusal(t, params);
   if (error.code === "BENCHMARK_DATASET_TOO_LARGE") {
     // Sizes for a reader: the same formatter every byte count on the page uses.
@@ -131,11 +165,18 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   return text;
 }
 
-const placementChecks = ["unmet", "cordoned", "offline", "busy", "no_network", "ucx_netlink_hang"] as const;
+const placementChecks = ["unmet", "cordoned", "offline", "busy", "no_network", "ucx_netlink_hang", "image_driver_too_old"] as const;
 
-// The first few nodes left out for a kernel that hangs UCX, as the server names them.
-function ucxNetlinkNames(params: Record<string, unknown>): string {
-  const names = params.ucx_netlink_nodes;
+// The first few nodes a check left out, as the server names them: those whose
+// kernel hangs UCX, or whose driver is below the image's floor.
+const placementCheckNames: Partial<Record<(typeof placementChecks)[number], string>> = {
+  ucx_netlink_hang: "ucx_netlink_nodes",
+  image_driver_too_old: "image_driver_too_old_nodes",
+};
+
+function placementNames(params: Record<string, unknown>, check: (typeof placementChecks)[number]): string {
+  const key = placementCheckNames[check];
+  const names = key ? params[key] : undefined;
   return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string").join(", ") : "";
 }
 
@@ -146,7 +187,7 @@ function ucxNetlinkNames(params: Record<string, unknown>): string {
 export function placementShortfall(t: APIErrorTranslator, params: Record<string, unknown>): string {
   const parts = placementChecks
     .filter((check) => Number(params[check]) > 0)
-    .map((check) => t(`placementShortfall.${check === "busy" && params.per_rank != null ? "busyPerRank" : check}`, { n: params[check], per_rank: params.per_rank, names: ucxNetlinkNames(params) }));
+    .map((check) => t(`placementShortfall.${check === "busy" && params.per_rank != null ? "busyPerRank" : check}`, { n: params[check], per_rank: params.per_rank, names: placementNames(params, check), minimum_driver: params.minimum_driver }));
   if (params.largest != null) parts.push(t("placementShortfall.largest", { n: params.largest }));
   return parts.join(" · ");
 }

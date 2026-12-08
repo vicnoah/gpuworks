@@ -291,8 +291,9 @@ type NodeContext struct {
 	Name       string
 	State      string
 	Scheduling string
-	// RuntimeGPUBlocked is why the node's container runtime cannot give a
-	// container its accelerators (the platform cordons it while set);
+	// RuntimeGPUBlocked is why the node's container runtime cannot run
+	// instances: it cannot give a container the accelerators, or it never
+	// came up (the platform cordons it while set);
 	// GPUProbeError why the vendor tool did not answer, so the card facts
 	// it alone supplies are as it last left them.
 	RuntimeGPUBlocked string
@@ -328,7 +329,7 @@ func (c NodeContext) Prompt() string {
 		b.WriteString("container runtime: " + c.RuntimeDriver + "\n")
 	}
 	if c.RuntimeGPUBlocked != "" {
-		b.WriteString("container runtime cannot use the accelerators: " + c.RuntimeGPUBlocked + "\n")
+		b.WriteString("container runtime cannot run instances: " + c.RuntimeGPUBlocked + "\n")
 	}
 	if c.RuntimeFallbackFrom != "" {
 		b.WriteString("runtime passed over for runveil (udocker): " + c.RuntimeFallbackFrom + " (" + c.RuntimeFallbackReason + ")\n")

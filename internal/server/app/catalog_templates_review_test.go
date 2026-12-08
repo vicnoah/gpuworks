@@ -54,7 +54,7 @@ func TestTemplateExportRefusesSavedEditsThatTheInstanceHasNotRun(t *testing.T) {
 			case "image":
 				next.Image = "different:runner"
 			}
-			if err := f.st.EditDeployment(read, nil, store.DeploymentEdit{Next: &next, Apply: store.EditApplyNone}); err != nil {
+			if _, err := f.st.EditDeployment(read, nil, store.DeploymentEdit{Next: &next, Apply: store.EditApplyNone}); err != nil {
 				t.Fatal(err)
 			}
 			_, err = loadTemplateSource(f.st, read.ID, nil)

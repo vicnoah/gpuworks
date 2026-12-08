@@ -113,7 +113,7 @@ Administrators have these in the row's Actions:
   2. After one health check interval run `… | sudo sh -s -- --remove`: it removes the block from `slurm.conf`, restores the commented-out original `HealthCheck*` lines (the backup stays), runs `scontrol reconfigure`, and deletes `token` and `uninstall-agents` in the Slurm manager node's script directory (when the script directory is not shared, the `token` copies on the nodes are not deleted; delete them yourself if you want to). When there is no block of ours it does nothing.
 
   The dialog gives both commands; for a cluster connected from a cloud account the platform runs them (two buttons; after the first the page counts down one health check interval, and the second can be clicked when it ends). Running only the second step does not remove agents: those installed keep running.
-- **Delete**: deletes only the cluster record here; it does not uninstall agents or touch `slurm.conf`. It is refused while the cluster still has nodes (`SLURM_CLUSTER_HAS_NODES`). After the agents are uninstalled and the nodes are offline, ticking "Delete the cluster together with its N nodes" in the confirmation deletes them too; it cannot be done while a node's agent is online or a node has instances, and the confirmation says which. Deleting with the nodes revokes the entry first, then deletes the nodes, then the entry, so the health check cannot enroll a node again with the token the moment it is deleted; if a step after the revocation fails the entry stays revoked.
+- **Delete**: deletes only the cluster record here; it does not uninstall agents or touch `slurm.conf`. It is refused while the cluster still has nodes (`SLURM_CLUSTER_HAS_NODES`). After the agents are uninstalled and the nodes are offline, ticking "Delete the cluster together with its N nodes" in the confirmation deletes them too; it cannot be done while a node's agent is online, a node has instances, or a deployment (stopped ones included) names one of the nodes, and the confirmation says which. Deleting with the nodes revokes the entry first, then deletes the nodes, then the entry, so the health check cannot enroll a node again with the token the moment it is deleted; if a step after the revocation fails the entry stays revoked.
 
 ## Alibaba Cloud E-HPC
 
@@ -215,7 +215,7 @@ Register a directory on a shared file system as a **Mounted shared directory**, 
 <!-- translation-source-sha256: e9d49bbec54973b5eb3b385e8e34d824b5f25d034b96f4d3cea3157f232322e3 ### How Nodes Join -->
 <!-- translation-source-sha256: fc19d1ab91ae8b7a8b728420cd89a61ae916800124109e6e492f8488c2fff663 ### Run the Agent as an Ordinary Account -->
 <!-- translation-source-sha256: ec170b58cb49c07fe8a9671bb6b40f541b8d8f7d8111a69d080727a4597568b6 ## The Cluster Row -->
-<!-- translation-source-sha256: 87cf3a5cb78b26f83340740c4f743d12273c7f6d6b7e7317b555b6bb3412ad25 ## Edit, Revoke, Uninstall, Delete -->
+<!-- translation-source-sha256: b29c851af2011dcfea52931fa54cb04dad9d2224ddb3c51774e1ca6c5133a66a ## Edit, Revoke, Uninstall, Delete -->
 <!-- translation-source-sha256: 3f75832333aad49b0ca77617fd60cb5a0b89d03f33f8969c09c15c936ea97339 ## Alibaba Cloud E-HPC -->
 <!-- translation-source-sha256: 9739225cd6ce5227716e7894cb9075d61ec60ff9a85ed9c48d62a7e07cb25c66 ### What Check and Apply Does -->
 <!-- translation-source-sha256: 69c314defe0737b0c79d84fa9641c87f2ed32c93cc1b96a8b020a624c3d594e4 ### Cloud Account Permissions -->

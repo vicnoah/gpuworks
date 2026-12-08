@@ -14,8 +14,9 @@ import (
 )
 
 // Uploads retain their individual durable acknowledgements. Readback batches
-// prove all bytes before any new receipt from that batch is recorded; each
-// receipt still follows its own fresh check of the exact admitted peer.
+// prove all bytes before the group's one membership grant, which checks the
+// exact admitted peer and records the group's receipts in the same replicated
+// write. Receipts remain verification hints.
 func replicateMaterialInventoryToPeer(ctx context.Context, st *store.Store, client *http.Client, member store.ClusterTransportMember, expected store.ClusterIdentity, localKey string, files []MaterialFile, local map[string]string, onTransfer func()) (bool, error) {
 	return replicateMaterialInventoryToPeerWithYield(ctx, st, client, member, expected, localKey, files, local, onTransfer, nil)
 }
@@ -43,12 +44,9 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 		}
 		receipts := make([]store.MaterialRemoteReceipt, 0, len(pending))
 		for _, file := range pending {
-			if err := requireCurrentMaterialPeer(ctx, st, member, expected, localKey); err != nil {
-				return err
-			}
 			receipts = append(receipts, store.MaterialRemoteReceipt{Digest: file.Digest, MemberID: int64(member.ID), Bytes: file.Bytes})
 		}
-		if err := st.RecordMaterialRemoteReceipts(ctx, receipts); err != nil {
+		if err := st.RecordVerifiedMaterialRemoteReceipts(ctx, expected, localKey, member, receipts); err != nil {
 			return err
 		}
 		pending = pending[:0]
@@ -81,7 +79,6 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 	}
 	// Replica rows only nominate bytes for verification. Their paths are remote
 	// metadata and must never be opened by the sender.
-	indexHints := make(map[string]bool)
 	verifiedHints := make([]store.MaterialRemoteReceipt, 0, materialBatchLegacyCount)
 	recordHints := func() error {
 		if len(verifiedHints) == 0 {
@@ -93,19 +90,16 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 		if err := flush(); err != nil {
 			return err
 		}
-		if err := st.RecordMaterialRemoteReceipts(ctx, verifiedHints); err != nil {
+		// One grant for the group, also when every file already has its
+		// receipt: the peer is confirmed per group, not per new receipt.
+		if err := st.RecordVerifiedMaterialRemoteReceipts(ctx, expected, localKey, member, verifiedHints); err != nil {
 			return err
 		}
 		verifiedHints = verifiedHints[:0]
 		return nil
 	}
-	checkPeer := func(file materialBatchItem) error {
-		if err := requireCurrentMaterialPeer(ctx, st, member, expected, localKey); err != nil {
-			return err
-		}
-		if indexHints[file.Digest] {
-			verifiedHints = append(verifiedHints, store.MaterialRemoteReceipt{Digest: file.Digest, MemberID: int64(member.ID), Bytes: file.Bytes})
-		}
+	collectVerified := func(file materialBatchItem) error {
+		verifiedHints = append(verifiedHints, store.MaterialRemoteReceipt{Digest: file.Digest, MemberID: int64(member.ID), Bytes: file.Bytes})
 		return nil
 	}
 	// Receipts and replica rows are only hints. A failed group returns to the
@@ -113,7 +107,7 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 	recheck := func(file materialBatchItem) error {
 		err := probeRemoteMaterialReplica(ctx, client, member.EnrollmentOrigin, file.Digest, file.Bytes, member.ID)
 		if err == nil {
-			return checkPeer(file)
+			return collectVerified(file)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
@@ -130,7 +124,7 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 	hints := make([]materialBatchItem, 0, materialBatchLegacyCount)
 	hintBytes := int64(0)
 	flushHints := func() error {
-		if err := flushMaterialReceiptHintsWithYield(ctx, client, member.EnrollmentOrigin, member.ID, hints, checkPeer, recheck, beforeWarmBatch); err != nil {
+		if err := flushMaterialReceiptHintsWithYield(ctx, client, member.EnrollmentOrigin, member.ID, hints, collectVerified, recheck, beforeWarmBatch); err != nil {
 			return err
 		}
 		// No new index-hint receipt escapes a partially checked group. Repair
@@ -167,7 +161,6 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 				return transferredAny, err
 			}
 			hasHint = count != 0
-			indexHints[file.SHA256] = hasHint
 		}
 		item := materialBatchItem{Digest: file.SHA256, Bytes: info.Size()}
 		if hasHint && item.Bytes > 0 && item.Bytes <= maxMaterialBatchBytes {
@@ -201,22 +194,9 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 	return transferredAny, flush()
 }
 
-func requireCurrentMaterialPeer(ctx context.Context, st *store.Store, member store.ClusterTransportMember, expected store.ClusterIdentity, localKey string) error {
-	_, current, err := st.GrantClusterMembership(ctx, expected, localKey)
-	if err != nil {
-		return err
-	}
-	for _, candidate := range current {
-		if candidate.ID == member.ID && candidate.KeyFingerprint == member.KeyFingerprint && candidate.EnrollmentOrigin == member.EnrollmentOrigin {
-			return nil
-		}
-	}
-	return fmt.Errorf("material member %d changed during transfer", member.ID)
-}
-
 // Hint batches use the legacy bounds, independently of proof-side capability
-// negotiation. Successful full-byte verification still requires every original
-// per-file current-member check; a failed group provides no accepted prefix.
+// negotiation. The caller accepts every verified file and then commits the
+// group with one grant; a failed group provides no accepted prefix.
 func flushMaterialReceiptHints(ctx context.Context, client *http.Client, origin string, memberID uint64, hints []materialBatchItem, checkPeer, recheck func(materialBatchItem) error) error {
 	return flushMaterialReceiptHintsWithYield(ctx, client, origin, memberID, hints, checkPeer, recheck, nil)
 }
@@ -246,8 +226,9 @@ func flushMaterialReceiptHintsWithYield(ctx context.Context, client *http.Client
 		}
 		return nil
 	}
-	// The hint HTTP also obtains a fresh durable material grant. Yield before
-	// it as well as before each file check, sharing the original group budget.
+	// The hint HTTP obtains a fresh durable material grant on the receiver.
+	// Yield before it, and once more before the group's own grant, sharing the
+	// original group budget.
 	if err := yield(); err != nil {
 		return err
 	}
@@ -258,10 +239,23 @@ func flushMaterialReceiptHintsWithYield(ctx context.Context, client *http.Client
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	check := checkPeer
-	if err != nil {
-		check = recheck
+	if err == nil {
+		// The caller grants the whole verified group right after this.
+		if err := yield(); err != nil {
+			return err
+		}
+		for _, file := range hints {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := checkPeer(file); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
+	// Each fallback file makes its own probe or upload request, and each such
+	// request is a fresh durable grant on the receiver: yield before each.
 	for _, file := range hints {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -269,7 +263,7 @@ func flushMaterialReceiptHintsWithYield(ctx context.Context, client *http.Client
 		if err := yield(); err != nil {
 			return err
 		}
-		if err := check(file); err != nil {
+		if err := recheck(file); err != nil {
 			return err
 		}
 	}

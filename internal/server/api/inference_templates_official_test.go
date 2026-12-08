@@ -23,6 +23,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/seed"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type officialCatalogRun struct {
@@ -39,7 +40,7 @@ type officialCatalogRun struct {
 // projected as the upstream catalog.
 func newOfficialCatalogRun(t *testing.T) *officialCatalogRun {
 	t.Helper()
-	database, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	database, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

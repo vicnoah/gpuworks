@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The column for why a container runtime cannot use this node's cards
@@ -83,7 +85,7 @@ func TestRuntimeGPUBlockedMigrationRollsBackAndCanRetry(t *testing.T) {
 // touch, optionally carrying extra columns an earlier schema left.
 func nodesOnlyDB(t *testing.T, extraColumns string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

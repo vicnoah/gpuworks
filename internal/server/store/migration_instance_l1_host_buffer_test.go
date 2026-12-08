@@ -14,16 +14,16 @@ import (
 func openBefore192(t *testing.T) *gorm.DB {
 	t.Helper()
 	s := newTestStore(t)
-	if err := dropColumns(s.db, "instances", "l1_host_buffer_held"); err != nil {
+	if err := dropColumns(uncheckedDB(s.db), "instances", "l1_host_buffer_held"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Exec("DELETE FROM schema_migrations WHERE version = 192").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.Exec(`INSERT INTO instances (id, uuid, deployment_id, state, sleep_level) VALUES (71, 'before-192', 7, 'running', 0)`).Error; err != nil {
+	if err := s.db.Exec(`INSERT INTO instances (id, tenant_id, uuid, deployment_id, state, sleep_level) VALUES (71, 1, 'before-192', 7, 'running', 0)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	return s.db
+	return uncheckedDB(s.db)
 }
 
 func TestInstanceL1HostBufferMigration(t *testing.T) {
@@ -99,7 +99,7 @@ func checkL1HostBufferRollback(t *testing.T, m migration, ms []migration, check 
 // new process clears it (planning.L1HostMemoryRefusal reads it).
 func TestInstanceStatusKeepsTheL1HostBufferUntilANewProcess(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.db.Create(&Instance{UUID: "buf-1", DeploymentID: 1, State: proto.InstStarting}).Error; err != nil {
+	if err := s.db.Create(&Instance{TenantID: DefaultTenantID, UUID: "buf-1", DeploymentID: fixtureDeploymentID(t, s), State: proto.InstStarting}).Error; err != nil {
 		t.Fatal(err)
 	}
 	read := func() bool {

@@ -2,11 +2,19 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/engine"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
+	"gpuworks.ai/gpuworks/internal/agent/runtime/recording"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
@@ -83,6 +91,104 @@ func TestACardWithAWholeCardInstanceIsNotReadByCount(t *testing.T) {
 		n.CardHealthFindings(context.Background(), cards, true)
 		if got := cards[0].ForeignProcesses; len(got) != 0 {
 			t.Fatalf("%s: %+v, want the card not read by count", name, got)
+		}
+	}
+}
+
+type partitionRootDriver struct {
+	*recording.Driver
+	lookup func(context.Context, string) (int, error)
+}
+
+func (d *partitionRootDriver) RootPID(ctx context.Context, container string) (int, error) {
+	return d.lookup(ctx, container)
+}
+
+func TestPartitionGPUWorkersBelongToOneContainer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("host PID ancestry uses Linux procfs")
+	}
+	worker := func() int {
+		t.Helper()
+		cmd := exec.Command("sleep", "300")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		return cmd.Process.Pid
+	}
+	cards := twoOwnedCards()
+	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: cards}}
+	available := false
+	driver := &partitionRootDriver{Driver: recording.New(filepath.Join(t.TempDir(), "calls")), lookup: func(_ context.Context, container string) (int, error) {
+		if container != "gpuworks-speech" || !available {
+			return 0, errors.New("container root unavailable")
+		}
+		return os.Getpid(), nil
+	}}
+	n := newNodeRuntime(slog.New(slog.DiscardHandler), driver, t.TempDir(), "", prober, nil)
+	// Install the desired binding without launching a second workload in the recording runtime.
+	setup, cancel := context.WithCancel(t.Context())
+	cancel()
+	n.engine.SetDesiredFull(setup, []proto.InstanceDesiredState{{
+		UUID: "speech", DesiredState: "running", GPUIndexes: []int{0}, VRAMLimitBytes: 24 << 30,
+	}})
+	read := func(processes ...gpu.ComputeProcess) []proto.CardProcess {
+		prober.procs = processes
+		cards := twoOwnedCards()
+		n.CardHealthFindings(t.Context(), cards, true)
+		return cards[0].ForeignProcesses
+	}
+	stage0 := gpu.ComputeProcess{PID: worker(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 8 << 30}
+	stage1 := gpu.ComputeProcess{PID: worker(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 6 << 30}
+	external := gpu.ComputeProcess{PID: os.Getppid(), PCIeBDF: cards[0].PCIeBDF, Name: "python", MemoryBytes: 1 << 30}
+	read(stage0)
+	if got := read(stage0, stage1); len(got) != 1 || got[0].PID != stage1.PID {
+		t.Fatalf("without container roots, expected the existing conservative report, got %+v", got)
+	}
+	available = true
+	for range occupancyReleaseRounds {
+		read(stage0, stage1)
+	}
+	if got := read(stage0, stage1); len(got) != 0 {
+		t.Fatalf("the partition's own second GPU worker is still reported as foreign: %+v", got)
+	}
+	if got := read(stage0, stage1, external); len(got) != 1 || got[0].PID != external.PID || got[0].MemoryBytes != external.MemoryBytes {
+		t.Fatalf("expected only the unrelated same-name process and its memory, got %+v", got)
+	}
+	available = false
+	if got := read(stage0, stage1, external); len(got) != 2 {
+		t.Fatalf("lost ownership evidence: expected only one worker slot, got %+v", got)
+	}
+}
+
+func TestPartitionRootLookupsShareOneReportDeadline(t *testing.T) {
+	var deadlines []time.Time
+	driver := &partitionRootDriver{Driver: recording.New(filepath.Join(t.TempDir(), "calls")), lookup: func(ctx context.Context, _ string) (int, error) {
+		deadline, _ := ctx.Deadline()
+		deadlines = append(deadlines, deadline)
+		return 0, context.DeadlineExceeded
+	}}
+	cards := twoOwnedCards()
+	prober := &occupiedProber{FixedProber: gpu.FixedProber{VendorName: "nvidia", GPUs: cards}}
+	for i, card := range cards {
+		prober.procs = append(prober.procs,
+			gpu.ComputeProcess{PID: 10 + i, PCIeBDF: card.PCIeBDF, Name: "worker"},
+			gpu.ComputeProcess{PID: 20 + i, PCIeBDF: card.PCIeBDF, Name: "worker"})
+	}
+	n := newNodeRuntime(slog.New(slog.DiscardHandler), driver, t.TempDir(), "", prober, nil)
+	setup, cancel := context.WithCancel(t.Context())
+	cancel()
+	n.engine.SetDesiredFull(setup, []proto.InstanceDesiredState{{
+		UUID: "two-cards", DesiredState: "running", GPUIndexes: []int{0, 1}, VRAMLimitBytes: 24 << 30,
+	}})
+	n.CardHealthFindings(t.Context(), cards, true)
+	if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[0].Equal(deadlines[1]) {
+		t.Fatalf("container queries should share one bounded lookup window: %v", deadlines)
+	}
+	for _, c := range cards {
+		if len(c.ForeignProcesses) != 1 {
+			t.Fatalf("GPU %d lost its conservative report on timeout: %+v", c.Index, c.ForeignProcesses)
 		}
 	}
 }

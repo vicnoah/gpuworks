@@ -33,8 +33,17 @@ func (a *App) Hub() *hub.Hub { return a.hub }
 // SetControllerRetryPolicy is intentionally small and test-oriented: L1
 // harnesses need to exercise bounded failure recovery without waiting for the
 // production 15-second backoff. It does not alter the default configuration.
+// The recoverable instances of Host.NodeFleetWork are counted with the same
+// attempt cap, which they read from the controller.
 func (a *App) SetControllerRetryPolicy(backoff time.Duration, maxAttempts int) {
-	a.ctrl.SetRetryPolicy(backoff, maxAttempts)
+	a.ctrl.Retries().Set(backoff, maxAttempts)
+}
+
+// SetControllerOfflineGrace shortens how long a multi-node rank's node may
+// stay offline before its generation fails, for integration tests of a lost
+// node; normal applications keep the controller's default.
+func (a *App) SetControllerOfflineGrace(grace time.Duration) {
+	a.ctrl.SetOfflineGrace(grace)
 }
 
 // SetControllerStartTimeout shortens the agent health budget for integration

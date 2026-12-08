@@ -39,6 +39,13 @@ func (p *Phases[K]) Set(key K, phase string, now time.Time) {
 	p.entries.put(key, phase, now)
 }
 
+// Reset retires every key.
+func (p *Phases[K]) Reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.entries = newExpiring[K, string](PhaseTTL, PhaseLimit)
+}
+
 func (p *Phases[K]) Get(key K, now time.Time) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()

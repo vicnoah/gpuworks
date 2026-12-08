@@ -19,7 +19,7 @@ KV 卸载后端决定实例的 KV 缓存在 GPU 之外由谁保存：引擎自�
 | `PDRoles` | PD 部署中保留该后端的角色，必须包含 prefill；其他角色以无卸载启动 |
 | `Topology` | 节点数上限与是否允许 PP、DP |
 
-行只放用于判断的数据，没有 `init()` 注册，也没有包级可变状态。目前内置 `vllm/native`（默认）与 `vllm/lmcache`（首个外部后端）两行。
+行只放用于判断的数据，没有 `init()` 注册，也没有包级可变状态。目前内置 `vllm/native`（默认）与 `vllm/lmcache`（首个外部后端）两行。`vllm/lmcache` 的厂商白名单只有 NVIDIA：它的 connector 由引擎进程从镜像里的 lmcache 包导入，昇腾 runner 镜像都不带这个包（[ADR 0069](../adr/0069-kv-offload-backends.md)「修订（2026-12-07）」）。外部后端的厂商写进白名单之前，要确认该厂商的镜像带着后端需要的包，并有真机记录。
 
 ## 各部分落在哪里
 
@@ -52,6 +52,25 @@ KV 卸载后端决定实例的 KV 缓存在 GPU 之外由谁保存：引擎自�
   选中时 `projectDraft` 取消该项 `replaces` 中的键；画像不再列出的已选后端（换了目标）不发送并被取消。
   部署详情里每个实例带 `kv_offload_backend`（`{id, label}`，服务端按实例的 PD 角色裁剪），实例面板据此显示。
   `ui/src` 不写后端 id。
+
+## 镜像对原生层的声明
+
+原生后端（vLLM 自己的内存层与磁盘层）能不能跑，取决于镜像里的引擎构建，不取决于厂商（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。
+镜像目录里每个版本可以声明四个事实，来源是 `build/runner-images/matrix.yaml` 各档的 `kv_offload` 块，经镜像清单写进
+`images` 表（`kv_memory_tier`、`kv_disk_tier`、`kv_needs_hma_off`、`kv_disk_min_kernel`）。只有系统镜像行带声明，每次目录同步按清单整体覆盖；
+社区与自定义镜像、目录里查不到的镜像都不声明，行为不变。
+
+| 声明 | 效果 |
+|---|---|
+| 内存层或磁盘层为 `unsupported` | 最终命令里该层生效时，`ResolveLaunch` 返回 `KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE`（参数 `image`、`tier`、`key`），评估挂在该层的字段上，创建与启动同样拒绝 |
+| `needs_hma_off` | 原生层生效时 vLLM 适配器注入 `--disable-hybrid-kv-cache-manager`，评估的命令预览里可见；命令里已有 `--no-disable-hybrid-kv-cache-manager`（模板、用户参数或 PD 混合模型的自动注入）时返回 `KV_OFFLOAD_NEEDS_HMA_OFF`（参数 `image`、`key`、`source`，`source` 为 `user`、`template`、`pd` 或 `command`），不删对方的开关 |
+| `disk_min_kernel` | 磁盘层生效时（按最终命令判断，参数里原样写的磁盘层也算）调度器避开内核低于下限的节点，原因 `kv_disk_kernel_too_old`（参数 `kernel`、`min_kernel`）；节点内核读不出时放行 |
+
+「生效」按合成后的最终命令判断（快速参数、模板参数与用户参数）。选中外部后端时不判断这些声明。
+`planning` 在解析启动时按镜像引用读一次目录行（`catalogImageLookup`），与镜像大小、节点缓存记录共用这次读取；
+评估与创建的预检按每个 rank 的镜像各自读取（`planning.ImageKVOffloadOf`）。
+
+新增一条声明前要有真机证据：该档 `note` 写硬件型号、内核版本、镜像、日期与现象。机器地址与主机名不出现在任何公开的地方（仓库、发布目录、合并请求）。
 
 ## 新增一个后端
 

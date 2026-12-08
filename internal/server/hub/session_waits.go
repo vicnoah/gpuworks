@@ -28,7 +28,8 @@ type sessionWaits struct {
 	tunnelBudget time.Duration
 	helloBudget  time.Duration
 	// parkedHook, set only by tests, is told each time a waiter is about to
-	// block, so a test can act once it is parked.
+	// block, and each time a data lane is about to attach (attachData), so a
+	// test can act once it is parked or order an end before the attach.
 	parkedHook func(site string)
 }
 

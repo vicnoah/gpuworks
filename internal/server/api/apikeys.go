@@ -61,7 +61,7 @@ func (a *apiHandlers) apiKeyDTOs(r *http.Request) ([]dto.APIKey, error) {
 	claims, _ := a.claimsFromRequest(r)
 	var keys []store.APIKey
 	var err error
-	if claims.Role == "admin" {
+	if claims.May(auth.ActionAPIKeysManageAll) {
 		keys, err = a.d.Store.ListAPIKeys()
 	} else {
 		keys, err = a.d.Store.UserAPIKeys(claims.UserID)
@@ -131,7 +131,7 @@ func (a *apiHandlers) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	var binding *store.APIKeyPriority
 	if req.Priority != nil {
-		if !a.requireManagementAdmin(w, r) {
+		if !a.requireAction(w, r, auth.ActionPriorityClassesAssign) {
 			return
 		}
 		parsed, ok := apiKeyPriority(w, *req.Priority)
@@ -239,7 +239,7 @@ func (a *apiHandlers) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 // the following scope/revoke transaction can safely recheck the key's state.
 func (a *apiHandlers) requireAPIKeyOwner(w http.ResponseWriter, r *http.Request, prefix string) bool {
 	claims, _ := a.claimsFromRequest(r)
-	if claims.Role == "admin" {
+	if claims.May(auth.ActionAPIKeysManageAll) {
 		return true
 	}
 	owner, err := a.d.Store.APIKeyOwner(prefix)

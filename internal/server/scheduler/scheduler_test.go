@@ -395,6 +395,26 @@ func TestScheduleCatalogResourceContractOverridesWeightEstimateButNotLiveCapacit
 	}
 }
 
+func TestScheduleDGPUStartupUsesTheMeasuredContractWhenPresent(t *testing.T) {
+	const backend = accelerator.BackendNVIDIALogical
+	card := gpu(0, 24, true, 0)
+	card.PartitionBackends = []string{backend}
+	node := NodeSnapshot{UUID: "dgpu", DtypeSupported: true, DiskAvailBytes: 1 << 40, GPUs: []GPU{card}}
+	req := Request{
+		WeightBytes: 9 * giB, PerGPULimitBytes: 8 * giB, DGPUStartupBudgetBytes: 7 * giB,
+		PartitionBackend: backend, GPUMemUtil: 0.9,
+	}
+	for _, contracted := range []int64{8 * giB, 9 * giB} {
+		req.EvaluateCandidate = func([]GPU) CandidateEvaluation {
+			return CandidateEvaluation{GPUMemoryBytesPerDevice: contracted}
+		}
+		wantFit := contracted <= req.PerGPULimitBytes
+		if got := Schedule(req, node); got.OK != wantFit {
+			t.Errorf("contract %d: got %+v, want fit=%t", contracted, got, wantFit)
+		}
+	}
+}
+
 func TestScheduleRejectsInsufficientRuntimeFilesystem(t *testing.T) {
 	node := NodeSnapshot{
 		UUID: "runtime-disk", DtypeSupported: true,

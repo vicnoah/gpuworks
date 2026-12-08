@@ -53,11 +53,11 @@ func takeServerLock(dataDir string, wait time.Duration) (func(), error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, serverLockFile)
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := openLockFile(path, os.O_RDWR|os.O_CREATE)
 	if errors.Is(err, fs.ErrPermission) {
 		// A file another account left behind: flock needs only a read
 		// descriptor, and the refusal message just loses this pid.
-		f, err = os.OpenFile(path, os.O_RDONLY, 0)
+		f, err = openLockFile(path, os.O_RDONLY)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open the server lock %s: %w", path, err)

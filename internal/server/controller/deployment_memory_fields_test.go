@@ -37,7 +37,7 @@ func TestEveryControllerFieldIsClassified(t *testing.T) {
 		"hub":                  "a dependency",
 		"log":                  "a dependency",
 		"servingDial":          "a dependency",
-		"drainProbe":           "a dependency",
+		"views":                "dependencies",
 		"inferenceNodeHandler": "a dependency",
 		"now":                  "the clock",
 		"q":                    "the work queue",

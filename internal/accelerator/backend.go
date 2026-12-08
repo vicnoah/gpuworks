@@ -22,6 +22,9 @@ const (
 	DGPUEnvMemoryCache       = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
 	DGPUEnvMemoryLimitPrefix = "CUDA_DEVICE_MEMORY_LIMIT_"
 	DGPUEnvSMLimit           = "CUDA_DEVICE_SM_LIMIT"
+	DGPUEnvMemoryLimit       = "CUDA_DEVICE_MEMORY_LIMIT"
+	DGPUEnvSMPolicy          = "GPU_CORE_UTILIZATION_POLICY"
+	DGPUEnvRedirect          = "CUDA_REDIRECT"
 
 	AscendLibraryTarget       = "/opt/gpuworks/partition/libvruntime.so"
 	AscendPreloadTarget       = "/etc/ld.so.preload"

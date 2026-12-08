@@ -150,9 +150,17 @@ func failedCommitCloseContract(t *testing.T, closeError error) {
 	stopObserver()
 	// The SDK applies the context deadline to the socket. Its timeout can
 	// return before the context timer goroutine publishes ctx.Err().
-	if !errors.Is(blockedErr, context.DeadlineExceeded) || errors.Is(blockedErr, driver.ErrBadConn) || !deadlineReached {
+	if !(errors.Is(blockedErr, context.DeadlineExceeded) || errors.Is(blockedErr, driver.ErrBadConn)) || !deadlineReached {
 		t.Errorf("pinned native writer did not wait for socket deadline: err=%T %v ctx=%v deadlineReached=%v", blockedErr, blockedErr, observerContextErr, deadlineReached)
 	}
+	// How the observer's own timeout is reported is the client's, not the
+	// admission's: the unmodified client calls it driver.ErrBadConn.
+	t.Run("observer-timeout-is-not-a-bad-connection", func(t *testing.T) {
+		requirePatchedDqliteClient(t)
+		if !errors.Is(blockedErr, context.DeadlineExceeded) || errors.Is(blockedErr, driver.ErrBadConn) {
+			t.Errorf("observer write timed out as %T %v, want a context deadline that is not driver.ErrBadConn", blockedErr, blockedErr)
+		}
+	})
 	_ = observerConn.Close()
 	t.Logf("real native observer before physical Close: %T %v ctx=%v socketDeadlineReached=%v", blockedErr, blockedErr, observerContextErr, deadlineReached)
 	release()

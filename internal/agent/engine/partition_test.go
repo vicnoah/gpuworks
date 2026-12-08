@@ -38,6 +38,9 @@ func TestAscendPartitionGeneratesPrivateConfig(t *testing.T) {
 	if !ok {
 		t.Fatalf("apply failed: %s", reason)
 	}
+	if ws.Env[accelerator.EnvLDPreload] != accelerator.AscendLibraryTarget {
+		t.Fatalf("Ascend workload preload = %q", ws.Env[accelerator.EnvLDPreload])
+	}
 	if ws.Env["ENPU_DSMI_HOOK"] != "1" || mountAt(ws, accelerator.AscendConfigTarget) == nil ||
 		mountAt(ws, accelerator.AscendPreloadTarget) == nil || mountAt(ws, accelerator.AscendLibraryTarget) == nil {
 		t.Fatalf("env/mounts = %+v/%+v", ws.Env, ws.Mounts)
@@ -277,24 +280,110 @@ func (p *probeLibraryPPUProber) PartitionProbeLibraries(context.Context) ([]gpu.
 type imageEnvDriver struct {
 	agentruntime.Driver
 	env map[string]string
+	err error
 }
 
 func (d imageEnvDriver) InspectImage(context.Context, string) (agentruntime.ImageInspection, error) {
-	return agentruntime.ImageInspection{Env: d.env}, nil
+	return agentruntime.ImageInspection{Env: d.env}, d.err
 }
 
 func TestSeedImageLibraryPathPreservesExplicitEnvAndHydratesImageDefault(t *testing.T) {
 	driver := imageEnvDriver{env: map[string]string{"LD_LIBRARY_PATH": "/image/cann:/image/hccl"}}
 	e := &Engine{driver: driver}
 	workload := &agentruntime.WorkloadSpec{Image: "cann-image", Env: map[string]string{}}
-	e.seedImageLibraryPath(context.Background(), workload)
+	if err := e.seedImageLoaderEnv(context.Background(), workload, accelerator.EnvLDLibraryPath); err != nil {
+		t.Fatal(err)
+	}
 	if got := workload.Env["LD_LIBRARY_PATH"]; got != "/image/cann:/image/hccl" {
 		t.Fatalf("hydrated LD_LIBRARY_PATH = %q", got)
 	}
 	workload.Env["LD_LIBRARY_PATH"] = "/deployment/override"
-	e.seedImageLibraryPath(context.Background(), workload)
+	if err := e.seedImageLoaderEnv(context.Background(), workload, accelerator.EnvLDLibraryPath); err != nil {
+		t.Fatal(err)
+	}
 	if got := workload.Env["LD_LIBRARY_PATH"]; got != "/deployment/override" {
 		t.Fatalf("explicit LD_LIBRARY_PATH was replaced: %q", got)
+	}
+}
+
+func TestAscendPartitionPreservesLoaderEnv(t *testing.T) {
+	root := t.TempDir()
+	partitionAssets(t, root, "ascend", "libvruntime.so")
+	const lib = accelerator.AscendLibraryTarget
+	e := &Engine{stateDir: root, driver: imageEnvDriver{env: map[string]string{
+		accelerator.EnvLDPreload:     "/image/a.so " + lib + ":/image/b.so",
+		accelerator.EnvLDLibraryPath: "/image/cann",
+	}}}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"image", nil, lib + ":/image/a.so:/image/b.so"},
+		{"deployment", map[string]string{accelerator.EnvLDPreload: "/deployment/c.so"}, lib + ":/deployment/c.so"},
+		{"explicit-empty", map[string]string{accelerator.EnvLDPreload: ""}, lib},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &agentruntime.WorkloadSpec{Image: "test", Env: tc.env}
+			spec := proto.InstanceDesiredState{UUID: tc.name, GPUIndexes: []int{0}, VRAMLimitBytes: 8 << 30}
+			ok, reason := (ascendPartitionInjector{}).applyWithUsageMount(e, t.Context(), ws, spec, false)
+			if !ok {
+				t.Fatal(reason)
+			}
+			if ws.InheritImagePreload {
+				t.Fatal("image metadata or explicit deployment value already supplied the preloads")
+			}
+			if got := ws.Env[accelerator.EnvLDPreload]; got != tc.want {
+				t.Errorf("preload = %q, want %q", got, tc.want)
+			}
+			if !strings.HasSuffix(ws.Env[accelerator.EnvLDLibraryPath], ":/image/cann") {
+				t.Errorf("library search path = %q", ws.Env[accelerator.EnvLDLibraryPath])
+			}
+		})
+	}
+	// The legacy inspector may succeed with only an ID.
+	e.driver = imageEnvDriver{}
+	ws := &agentruntime.WorkloadSpec{Image: "legacy"}
+	ok, reason := (ascendPartitionInjector{}).applyWithUsageMount(e, t.Context(), ws, proto.InstanceDesiredState{
+		UUID: "legacy", GPUIndexes: []int{0}, VRAMLimitBytes: 8 << 30,
+	}, false)
+	if !ok || !ws.InheritImagePreload || ws.Env[accelerator.EnvLDPreload] != lib {
+		t.Fatalf("legacy image inheritance = %t, preload %q, preparation %q", ws.InheritImagePreload, ws.Env[accelerator.EnvLDPreload], reason)
+	}
+}
+
+func TestAscendPartitionImageInspection(t *testing.T) {
+	root := t.TempDir()
+	partitionAssets(t, root, "ascend", "libvruntime.so")
+	spec := proto.InstanceDesiredState{UUID: "inspect", GPUIndexes: []int{0}, VRAMLimitBytes: 8 << 30}
+	ws := &agentruntime.WorkloadSpec{Image: "runner"}
+	e := &Engine{stateDir: root, driver: imageEnvDriver{err: errors.New("daemon unavailable")}}
+	injector := ascendPartitionInjector{}
+	ok, reason := injector.applyWithUsageMount(e, t.Context(), ws, spec, false)
+	if ok || !strings.Contains(reason, "daemon unavailable") || !strings.Contains(reason, ws.Image) {
+		t.Fatalf("inspection failure = %t, %q", ok, reason)
+	}
+	if len(ws.Env) != 0 || len(ws.Mounts) != 0 {
+		t.Fatal("failed inspection modified the workload")
+	}
+	if _, err := os.Stat(filepath.Join(root, partitionStateRoot, "instances", spec.UUID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected partition state after inspection failure: %v", err)
+	}
+
+	explicit := &agentruntime.WorkloadSpec{Image: ws.Image, Env: map[string]string{
+		accelerator.EnvLDPreload: "/deployment/hook.so", accelerator.EnvLDLibraryPath: "/deployment/lib",
+	}}
+	if ok, reason := injector.applyWithUsageMount(e, t.Context(), explicit, spec, false); !ok {
+		t.Fatalf("explicit loader settings should not require image inspection: %s", reason)
+	}
+	if got := explicit.Env[accelerator.EnvLDPreload]; got != accelerator.AscendLibraryTarget+":/deployment/hook.so" {
+		t.Fatalf("explicit preload = %q", got)
+	}
+
+	e.driver = imageEnvDriver{env: map[string]string{}}
+	ok, reason = injector.applyWithUsageMount(e, t.Context(), ws, spec, false)
+	if !ok || ws.InheritImagePreload || ws.Env[accelerator.EnvLDPreload] != accelerator.AscendLibraryTarget {
+		t.Fatalf("retry with empty image environment: %t, %q, inheritance %t, preload %q", ok, reason, ws.InheritImagePreload, ws.Env[accelerator.EnvLDPreload])
 	}
 }
 

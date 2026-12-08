@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // copyTestHub is the agent hub as the automatic image copy sees it: it
@@ -65,7 +66,7 @@ func (h *copyTestHub) copy(imageID uint, target, source string, rate int64, rela
 // target lacks and holder has. Both nodes are online.
 func imageCopyFixture(t *testing.T, name string) (*Controller, *store.Store, *store.Deployment, *store.Node, *store.Node, *store.Image, *copyTestHub) {
 	t.Helper()
-	st, err := store.Open("file:"+name+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

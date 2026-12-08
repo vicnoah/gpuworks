@@ -19,9 +19,9 @@ import (
 // stays open. Three real voters; no peer is handed to the publication, as
 // when every peer was skipped as unreachable.
 func TestNativeReplicationPassWithoutAMajorityOfAnswersKeepsTheMemberOpen(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	before, beforeErr := f.stores[0].MaterialManifestBySource(ctx, int64(f.databases[0].ID))
 	err := f.stores[0].PublishMaterialManifest(ctx, f.expected(), f.databases[0].ID, f.keys[0], f.pointers[0].Digest, f.pointers[0].Bytes, nil)
 	if !errors.Is(err, store.ErrMaterialManifestNoMajority) {

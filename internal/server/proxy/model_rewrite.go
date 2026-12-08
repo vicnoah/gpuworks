@@ -18,6 +18,11 @@ func rewriteModel(r *http.Request, name string, maxBody int64) (func(), error) {
 		query := r.URL.Query()
 		query.Set("model", name)
 		r.URL.RawQuery = query.Encode()
+		// The engine must not compress the frames: the gateway renames the
+		// model in the client's session.update (realtime_model.go). Only a
+		// connection that is renamed pays for it in bandwidth; one whose
+		// engine answers under the public name never comes through here.
+		r.Header.Del("Sec-WebSocket-Extensions")
 		return func() {}, nil
 	}
 	contentType := strings.TrimSpace(r.Header.Get("Content-Type"))

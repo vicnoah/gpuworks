@@ -1,8 +1,12 @@
 import { useIsAdmin } from "../../components/useIsAdmin";
-import { Button as ActionButton } from "../../components/ui/button";
+import { Button } from "../../components/ui/button";
 import { PeerTransferDetails } from "../../components/peerTransfer/PeerTransferDetails";
 import { productMessageText } from "../../apiError";
-import { Button, Popconfirm, Progress, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import ResourceTable, { storedPageSize, type ResourceColumn } from "../../components/resourceTable/ResourceTable";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
+import { Tooltip } from "../../components/ui/tooltip";
+import { ConfirmPopover } from "../../ui-kit/ConfirmPopover";
+import InstanceLaunchValue from "../InstanceLaunchValue";
 import { useState } from "react";
 import type { ImageCatalogEntry, ImageNode } from "../../api";
 import { useTranslation } from "react-i18next";
@@ -18,13 +22,13 @@ import {
   shortDigest,
   stateTag,
 } from "./ImagePageHelpers";
-import { detailExpandable } from "../../components/detail/DetailDrawer";
 import ImageArchiveURLDialog from "./ImageArchiveURLDialog";
 import ImagePeerSyncDialog from "./ImagePeerSyncDialog";
 import ImageArchivePathDialog from "./ImageArchivePathDialog";
 import { Badge } from "../../components/ui/badge";
+import { Progress } from "../../ui-kit/Progress";
 
-const { Text } = Typography;
+const tableId = "image-node-distribution";
 type FetchMode = "peer" | string;
 
 type Props = {
@@ -129,6 +133,35 @@ export default function ImageNodeTable({
       { value: "local", label: t("nodeTable.localOption"), disabled: !isAdmin },
     ];
   };
+  const sourceLabels = new Map([
+    ["local", t("nodeTable.sourceLocal")], ["runtime", t("nodeTable.sourceRuntime")],
+    ["offline", t("nodeTable.offline")], ["url", t("nodeTable.sourceURL")], ["url-relay", t("nodeTable.sourceURLRelay")],
+    ["quay", "Quay"], ["huaweicloud", "Huawei Cloud"], ["mirror", t("nodeTable.sourceMirror")],
+  ]);
+  const recordedSource = (row: ImageNode) => {
+    const active = row.state !== "present";
+    const source = row.source?.trim();
+    if (row.source_node_uuid) {
+      const node = row.source_node_name || row.source_node_uuid.slice(0, 8);
+      return <Badge size="sm" color="cyan">{t("nodeTable.peerFrom", { node })}</Badge>;
+    }
+    if (source) {
+      const label = sourceLabels.get(source) ?? (source === "direct" ? registryName(selectedVersion.image_ref)
+        : source.includes("/") && !source.includes("://") ? registryName(source) : source);
+      return <Badge size="sm" status={active ? "info" : undefined} title={source}>
+        {row.state === "pulling" ? t("nodeTable.pullingFrom", { source: label }) : label}
+      </Badge>;
+    }
+    if (active) {
+      const key = row.state === "pulling" ? "nodeTable.pullingPending" : "nodeTable.sourceUnknown";
+      return <span className="text-fg-muted">{t(key)}</span>;
+    }
+    return (
+      <Tooltip content={t("nodeTable.sourceUnknownHelp")}>
+        <span className="text-fg-muted">{t("nodeTable.sourceUnknown")}</span>
+      </Tooltip>
+    );
+  };
   // The row's own facts beyond its state, and the actions on an image the node
   // already holds: one step down from the row, so the row keeps to what the
   // table is read for and the actions that move bytes (detailDrawer.css).
@@ -138,16 +171,16 @@ export default function ImageNodeTable({
     const at = row.updated_at ? Date.parse(row.updated_at) : NaN;
     return (
       <div className="image-node-extra">
-        <dl className="detail-extra">
+        <dl className="detail-extra image-node-facts">
           <div>
             <dt>{t("nodeTable.column.digest")}</dt>
-            <dd>{row.image_digest_id ? <Text code copyable={{ text: row.image_digest_id }}>{shortDigest(row.image_digest_id)}</Text> : "—"}</dd>
+            <dd>{row.image_digest_id ? <InstanceLaunchValue copy={{ label: t("nodeTable.copyDigest"), text: row.image_digest_id }}>{shortDigest(row.image_digest_id)}</InstanceLaunchValue> : "—"}</dd>
           </div>
           <div>
             <dt>{t("nodeTable.column.updated")}</dt>
             <dd>
               {Number.isNaN(at) ? "—" : (
-                <Tooltip title={formatTime(row.updated_at)}>
+                <Tooltip content={formatTime(row.updated_at)}>
                   <span>{agoText(t, Math.max(0, (Date.now() - at) / 1000))}</span>
                 </Tooltip>
               )}
@@ -155,37 +188,49 @@ export default function ImageNodeTable({
           </div>
           <div>
             <dt>UUID</dt>
-            <dd><Text code copyable>{row.node_uuid}</Text></dd>
+            <dd><InstanceLaunchValue copy={{ label: t("nodeTable.copyUUID") }}>{row.node_uuid}</InstanceLaunchValue></dd>
           </div>
-          <div style={{ gridColumn: "1 / -1" }}>
+          <div className="image-node-message">
             <dt>{t("nodeTable.column.message")}</dt>
-            <dd>{displayMessage ? <Text type="warning">{displayMessage}</Text> : "—"}</dd>
+            <dd><span className={row.state === "failed" || row.transfer_error_code ? "text-fg-warning" : undefined}>{displayMessage || "—"}</span></dd>
           </div>
+          {row.transfer_id && !row.source_node_uuid && (
+            <div className="image-node-message">
+              <dt>{common("peerTransfer.transferId")}</dt>
+              <dd><code>{row.transfer_id}</code></dd>
+            </div>
+          )}
         </dl>
-        {row.transfer_id && <PeerTransferDetails transferId={row.transfer_id} transferErrorCode={row.transfer_error_code} />}
-        <Space size={8} wrap className="detail-extra-actions">
-          <Tooltip title={t("nodeTable.inspectHelp")}>
-          <Button
-            size="small"
-            disabled={row.state !== "present"}
-            loading={inspecting === `${selectedVersion.id}:${row.node_uuid}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              inspectVersion(selectedVersion, row.node_uuid);
-            }}
-          >
-            {t("nodeTable.refreshInspect")}
-          </Button>
+        {row.transfer_id && row.source_node_uuid && (
+          <PeerTransferDetails
+            key={row.transfer_id}
+            transferId={row.transfer_id}
+            transferErrorCode={row.transfer_error_code}
+            showEmptyFields
+          />
+        )}
+        <div className="detail-extra-actions flex flex-wrap items-center gap-2">
+          <Tooltip content={t("nodeTable.inspectHelp")}>
+            <span tabIndex={row.state === "present" ? undefined : 0}>
+              <Button
+                type="button" size="sm" variant="tertiary"
+                disabled={row.state !== "present"}
+                loading={inspecting === `${selectedVersion.id}:${row.node_uuid}`}
+                onClick={() => inspectVersion(selectedVersion, row.node_uuid)}
+              >
+                {t("nodeTable.refreshInspect")}
+              </Button>
+            </span>
           </Tooltip>
           {row.state === "present" && isAdmin ? (
-            <ActionButton type="button" size="sm" onClick={(event) => { event.stopPropagation(); setPathDialog({ version: selectedVersion, row }); }}>
+            <Button type="button" size="sm" variant="tertiary" onClick={(event) => { event.stopPropagation(); setPathDialog({ version: selectedVersion, row }); }}>
               {t("nodeTable.localDialog.replace")}
-            </ActionButton>
+            </Button>
           ) : null}
           {row.state === "present" && selectedVersion.rolling_tag ? (
-            <Tooltip title={t("nodeTable.repullHelp")}>
+            <Tooltip content={t("nodeTable.repullHelp")}>
               <Button
-                size="small"
+                size="sm" variant="tertiary"
                 onClick={(event) => {
                   event.stopPropagation();
                   repullVersion(selectedVersion, row.node_uuid);
@@ -196,148 +241,108 @@ export default function ImageNodeTable({
             </Tooltip>
           ) : null}
           {row.state === "present" ? (
-            <Popconfirm
+            <ConfirmPopover
+              destructive
               title={t("nodeTable.removeConfirm", { ref: selectedVersion.image_ref, node: nodeLabel(row) })}
-              description={t("nodeTable.removeImpact")}
-              okText={t("nodeTable.removeConfirmOk")}
+              confirmText={t("nodeTable.removeConfirmOk")}
               cancelText={t("common.cancel")}
               onConfirm={() => removeFromNode(selectedVersion, row.node_uuid)}
+              trigger={<Button type="button" size="sm" variant="tertiary" className="text-fg-danger">{t("nodeTable.remove")}</Button>}
             >
-              <Button
-                size="small"
-                danger
-                onClick={(event) => event.stopPropagation()}
-              >
-                {t("nodeTable.remove")}
-              </Button>
-            </Popconfirm>
+              <p>{t("nodeTable.removeImpact")}</p>
+            </ConfirmPopover>
           ) : null}
-        </Space>
+        </div>
       </div>
     );
   };
-  const nodeColumns = [
+  const nodeColumns: ResourceColumn<ImageNode>[] = [
     {
       title: t("nodeTable.column.node"),
+      key: "node",
       dataIndex: "node_uuid",
-      // Keep the hostname readable when the source and action columns grow.
-      width: 150,
+      width: 128,
       render: (value: string, row: ImageNode) => {
         return (
-          <Space direction="vertical" size={0}>
-            <Text>{nodeLabel(row)}</Text>
-            <Text type="secondary" code>
-              {value.slice(0, 12)}
-            </Text>
-          </Space>
+          <div className="image-node-name">
+            <div className="truncate" title={nodeLabel(row)}>{nodeLabel(row)}</div>
+            <code className="text-fg-muted">{value.slice(0, 12)}</code>
+          </div>
         );
       },
     },
     {
       title: t("nodeTable.column.status"),
+      key: "state",
+      width: 82,
+      className: "image-node-state",
       dataIndex: "state",
       render: (value: string) => stateTag(t, value),
     },
     {
       title: t("nodeTable.column.progress"),
       key: "progress",
+      className: "image-node-progress-cell pe-1",
+      width: 130,
       render: (_: unknown, row: ImageNode) => {
         if (row.state !== "pulling" && row.state !== "syncing") {
-          return <Text type="secondary">—</Text>;
+          return <span className="text-fg-muted">—</span>;
         }
         if (row.source === "local") return <span className="text-fg-muted">{t("nodeTable.localLoading")}</span>;
         if (row.source === "runtime") return <span className="text-fg-muted">{t("nodeTable.namespaceCopy", { size: bytes(row.transferred_bytes || 0) })}</span>;
         const expected = row.size_bytes || selectedVersion.size_bytes || 0;
         const done = row.transferred_bytes || 0;
+        const percent = expected > 0 ? Math.min(100, Math.round((done / expected) * 100)) : undefined;
         return (
-          <Space direction="vertical" style={{ width: 108 }} size={2}>
-            {expected > 0 && (
-              <Progress
-                percent={Math.min(100, Math.round((done / expected) * 100))}
-                size="small"
-              />
+          <div className="image-node-progress">
+            {percent !== undefined && (
+              <div className="image-node-progress-bar">
+                <Progress value={percent} label={t("nodeTable.column.progress")} />
+                <span>{percent}%</span>
+              </div>
             )}
-            <Text type="secondary">
-              {bytes(done)}{expected > 0 ? ` / ${bytes(expected)}` : ""}
-              {row.rate_bps ? ` · ${bytes(row.rate_bps)}/s` : ""}
-            </Text>
-          </Space>
+            <div>
+              <span className="whitespace-nowrap">{bytes(done)}</span>
+              {expected > 0 && <> <span className="whitespace-nowrap">/ {bytes(expected)}</span></>}
+            </div>
+            {!!row.rate_bps && <span className="whitespace-nowrap">{bytes(row.rate_bps)}/s</span>}
+          </div>
         );
       },
     },
     {
       title: t("nodeTable.column.source"),
       key: "source",
+      width: 190,
+      className: "image-node-source",
       render: (_: unknown, row: ImageNode) =>
-        row.state === "present" ? (
-          row.source_node_uuid ? (
-            <Tag color="cyan">{t("nodeTable.peerFrom", {
-              node: row.source_node_name || row.source_node_uuid.slice(0, 8),
-            })}</Tag>
-          ) : row.source === "quay" ? (
-            <Tag>Quay</Tag>
-          ) : row.source === "huaweicloud" ? (
-            <Tag>Huawei Cloud</Tag>
-          ) : row.source === "mirror" ? (
-            <Tag>{t("nodeTable.sourceMirror")}</Tag>
-          ) : row.source === "local" || row.source === "runtime" ? (
-            <Badge size="sm" status="neutral">{t(row.source === "runtime" ? "nodeTable.sourceRuntime" : "nodeTable.sourceLocal")}</Badge>
-          ) : row.source === "offline" ? (
-            <Tag>{t("nodeTable.offline")}</Tag>
-          ) : row.source === "url" ? (
-            <Tag>{t("nodeTable.sourceURL")}</Tag>
-          ) : row.source === "url-relay" ? (
-            <Tag>{t("nodeTable.sourceURLRelay")}</Tag>
-          ) : row.source && /[./]/.test(row.source) ? (
-            // The node reports the reference it pulled; its registry is the source.
-            <Tag title={row.source}>{registryName(row.source)}</Tag>
-          ) : row.source ? (
-            <Tag>{registryName(selectedVersion.image_ref)}</Tag>
-          ) : (
-            // Present without a recorded transfer: a replica pulled it at
-            // launch, or someone pulled it on the node by hand.
-            <Tooltip title={t("nodeTable.sourceUnknownHelp")}>
-              <Text type="secondary">{t("nodeTable.sourceUnknown")}</Text>
-            </Tooltip>
-          )
-        ) : row.state === "pulling" || row.state === "syncing" ? (
-          // A transfer in flight: where the bytes come from right now - the
-          // node copying it over, or the registry of the reference the node
-          // is pulling (it reports each candidate as it tries it).
-          row.source_node_uuid ? (
-            <Tag color="cyan">{t("nodeTable.peerFrom", {
-              node: row.source_node_name || row.source_node_uuid.slice(0, 8),
-            })}</Tag>
-          ) : row.source === "local" || row.source === "runtime" ? (
-            <Badge size="sm" status="info">{t(row.source === "runtime" ? "nodeTable.sourceRuntime" : "nodeTable.sourceLocal")}</Badge>
-          ) : row.source && /[./]/.test(row.source) ? (
-            <Tag color="processing" title={row.source}>{t("nodeTable.pullingFrom", { source: registryName(row.source) })}</Tag>
-          ) : (
-            <Text type="secondary">{t("nodeTable.pullingPending")}</Text>
-          )
-        ) : (
+        row.state === "present" || row.state === "pulling" || row.state === "syncing" ? recordedSource(row) : (
           // A click in the picker must not also expand the row.
           <span onClick={(event) => event.stopPropagation()}>
-            <Select
-              size="small"
-              style={{ minWidth: 156 }}
-              aria-label={t("nodeTable.column.source")}
-              value={modeFor(selectedVersion, row)}
-              onChange={(value) => setMode(selectedVersion, row.node_uuid, value)}
-              options={sourceOptions(row)}
-            />
+            <Select size="sm" value={modeFor(selectedVersion, row)} onValueChange={(value) => setMode(selectedVersion, row.node_uuid, value)}>
+              <SelectTrigger aria-label={t("nodeTable.column.source")} />
+              <SelectContent>
+                {sourceOptions(row).map((option) => (
+                  <SelectItem key={option.value} value={option.value} disabled={"disabled" in option && option.disabled}
+                    title={"title" in option ? option.title : undefined}>{option.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </span>
         ),
     },
     {
       title: t("nodeTable.column.actions"),
       key: "action",
-      render: (_: unknown, row: ImageNode) => (
-        <Space>
-          {row.state === "pulling" || row.state === "syncing" ? (
+      className: "image-node-action",
+      width: 104,
+      render: (_: unknown, row: ImageNode) => {
+        if (row.state === "present") return null;
+        if (row.state === "pulling" || row.state === "syncing") {
+          return (
             <Button
-              size="small"
-              danger
+              size="sm"
+              variant="tertiary" className="text-fg-danger"
               onClick={(event) => {
                 event.stopPropagation();
                 cancelTransfer(selectedVersion, row.node_uuid);
@@ -345,74 +350,75 @@ export default function ImageNodeTable({
             >
               {t("nodeTable.cancel")}
             </Button>
-          ) : null}
-          {row.state === "present" ? null : (
-            <Button
-              size="small"
-              disabled={!isAdmin && modeFor(selectedVersion, row) === "local"}
-              loading={row.state === "pulling" || row.state === "syncing"}
-              onClick={() => {
-                const mode = String(modeFor(selectedVersion, row));
-                const chosen = imageSourceOptions(selectedVersion.registry_sources, t)
-                  .find((option) => option.value === mode);
-                // A URL is fetched through the dialog: it asks for the
-                // address, resolves it and refuses an archive that carries a
-                // different image. A failed URL transfer reopens it on the
-                // address this image already declares.
-                const retriedURL =
-                  row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
-                    ? declaredArchiveURL(selectedVersion)
-                    : "";
-                if (mode === "local") {
-                  setPathDialog({ version: selectedVersion, row });
-                  return;
-                }
-                if (mode === "peer") {
-                  setPeerDialog({ version: selectedVersion, row });
-                  return;
-                }
-                if (isArchiveURL(mode) || chosen?.opensDialog || retriedURL) {
-                  setDialog({
-                    version: selectedVersion,
-                    row,
-                    url: isArchiveURL(mode) ? mode : retriedURL,
-                  });
-                  return;
-                }
-                pullVersion(selectedVersion, row.node_uuid, row.state === "failed");
-              }}
-            >
-              {/* The label names what the click does, not what happened last
-                  time: a URL fetch opens the dialog again, so it stays the URL
-                  action even after a failure. */}
-              {isArchiveURL(String(modeFor(selectedVersion, row))) ||
-              modeFor(selectedVersion, row) === archiveURLDialogValue
-                ? t("nodeTable.pullFromURL")
-                : modeFor(selectedVersion, row) === "peer"
-                  ? t("nodeTable.peerAction")
-                  : modeFor(selectedVersion, row) === "local"
-                    ? t("nodeTable.localAction")
-                    : t("nodeTable.pull")}
-            </Button>
-          )}
-        </Space>
-      ),
+          );
+        }
+        return (
+          <Button
+            size="sm" variant="tertiary"
+            disabled={!isAdmin && modeFor(selectedVersion, row) === "local"}
+            onClick={(event) => {
+              event.stopPropagation();
+              const mode = String(modeFor(selectedVersion, row));
+              const chosen = imageSourceOptions(selectedVersion.registry_sources, t)
+                .find((option) => option.value === mode);
+              // A URL is fetched through the dialog: it asks for the
+              // address, resolves it and refuses an archive that carries a
+              // different image. A failed URL transfer reopens it on the
+              // address this image already declares.
+              const retriedURL =
+                row.state === "failed" && /^url(-relay)?$/.test(row.source || "")
+                  ? declaredArchiveURL(selectedVersion)
+                  : "";
+              if (mode === "local") {
+                setPathDialog({ version: selectedVersion, row });
+                return;
+              }
+              if (mode === "peer") {
+                setPeerDialog({ version: selectedVersion, row });
+                return;
+              }
+              if (isArchiveURL(mode) || chosen?.opensDialog || retriedURL) {
+                setDialog({
+                  version: selectedVersion,
+                  row,
+                  url: isArchiveURL(mode) ? mode : retriedURL,
+                });
+                return;
+              }
+              pullVersion(selectedVersion, row.node_uuid, row.state === "failed");
+            }}
+          >
+            {/* The label names what the click does, not what happened last
+                time: a URL fetch opens the dialog again, so it stays the URL
+                action even after a failure. */}
+            {isArchiveURL(String(modeFor(selectedVersion, row))) ||
+            modeFor(selectedVersion, row) === archiveURLDialogValue
+              ? t("nodeTable.pullFromURL")
+              : modeFor(selectedVersion, row) === "peer"
+                ? t("nodeTable.peerAction")
+                : modeFor(selectedVersion, row) === "local"
+                  ? t("nodeTable.localAction")
+                  : t("nodeTable.pull")}
+          </Button>
+        );
+      },
     },
   ];
   return (
     <>
-      <Table
-        rowKey="node_uuid"
-        size="small"
-        dataSource={selectedVersion.nodes ?? []}
-        loading={loading}
-        columns={nodeColumns}
-        className="detail-expandable image-node-table"
-        scroll={{ x: "max-content" }}
-        expandable={detailExpandable<ImageNode>(renderExtra, { expand: t("nodeTable.expand"), collapse: t("nodeTable.collapse") })}
-        // An image reaches every node of the fleet; the drawer pages them.
-        pagination={{ defaultPageSize: 20, hideOnSinglePage: true, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100] }}
-      />
+      <div className="image-node-table">
+        <ResourceTable
+          tableId={tableId}
+          rowKey="node_uuid"
+          columns={nodeColumns}
+          data={selectedVersion.nodes}
+          loading={loading}
+          columnSettings={false}
+          expandable={{ expandRowByClick: true, expandedRowRender: renderExtra }}
+          pageResetKey={String(selectedVersion.id)}
+          pagination={(selectedVersion.nodes?.length ?? 0) <= storedPageSize(tableId, 20) ? false : undefined}
+        />
+      </div>
       {pathDialog && (
         <ImageArchivePathDialog
           replace={pathDialog.row.state === "present"}

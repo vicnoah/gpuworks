@@ -45,9 +45,18 @@ type telemetryHeaderValue struct {
 // TelemetryExport returns the stored setting with header values decrypted;
 // no row is export off. A value that does not parse or decrypt is an error,
 // not a silent "off": the operator turned export on and should hear why it
-// is not running.
+// is not running. So is a read that fails.
 func (s *Store) TelemetryExport() (TelemetryExport, error) {
-	raw := s.GetSetting(SettingTelemetryExport)
+	raw, err := s.LookupSetting(SettingTelemetryExport)
+	if err != nil {
+		return TelemetryExport{}, fmt.Errorf("read telemetry export setting: %w", err)
+	}
+	return s.DecodeTelemetryExport(raw)
+}
+
+// DecodeTelemetryExport is TelemetryExport for a value already read from the
+// setting row: "" is export off.
+func (s *Store) DecodeTelemetryExport(raw string) (TelemetryExport, error) {
 	if raw == "" {
 		return TelemetryExport{}, nil
 	}

@@ -80,6 +80,8 @@ Command mode selects **how to interpret the launch command** for a deployment. T
 | `image-entry` | Keeps the image entrypoint; the platform only appends engine arguments as cmd | Community images that use entrypoint as a launcher |
 | `manual` | Your command text is the source of truth; engine parameters are no longer injected | Dedicated images with fixed commands, or experts who need complete control |
 
+The Entrypoint override, and the Cmd override under `engine` and `image-entry`, take a JSON string array or text. Text is split into words by the same rules as extra arguments: whitespace separates them, quotes join a value with spaces into one argument, and the quotes themselves do not reach the argv. For example, `--served-model-name "my model"` is two arguments. Quotes are read by POSIX sh rules, with no expansion. Inside single quotes every character is kept as is. Inside double quotes a backslash escapes only `\`, `"`, `$`, `` ` `` and a newline; before any other character it is an ordinary character, so `"^\d+$"` gives `^\d+$` and `"a\"b"` gives `a"b`. Outside quotes a backslash is dropped and the next character is kept literally, so `a\d+` gives `ad+`. Outside single quotes a backslash and a newline are a line continuation and both are removed, so arguments split over several lines with `\` the way a shell expects read the same as on one line. `$`, `${NAME}` and `#` are not expanded and reach the argv as written. When a quote is not closed or the text ends with a backslash, evaluation puts the error on that input and create refuses the request with 400 `FIELD_INVALID`, whose `params.field` names the field.
+
 ### Manual Is the Only Way to Take Over the Complete Command
 
 `manual` is the only mode that bypasses the parameter dictionary. Its boundaries are:
@@ -148,7 +150,7 @@ The deployment's launch configuration is determined by materializing and resolvi
 <!-- translation-source-sha256: e52519412a630c8ad4885bd0ca4be73e5974213a8f0610c30f818ef401f6173b ## Not Set and Clear -->
 <!-- translation-source-sha256: d2730fa05cfe55d55629c5f7e19e215296c2e50927523d6e0d00328fba5099c9 ## How Conflicts Are Handled -->
 <!-- translation-source-sha256: 23655fc4b8a0b7940d08317bd21f9d003819164b91c3ea431a8c4bea59d172d0 ## Parameters Left to the Engine -->
-<!-- translation-source-sha256: fd91912ae3a4712ca5e41d49ca964ff7b7326d8d6a9ad16c3fdbf96b1ab9ed05 ## The Three Command Modes -->
+<!-- translation-source-sha256: add80e7fc7e0fa142b2d3eab42988853fd7f77b1dd338923cc15ab50c7b8522f ## The Three Command Modes -->
 <!-- translation-source-sha256: 374ada004f44f962f0986cc7dd81c7a9627036a26ae654772e7d5e63dc36687d ### Manual Is the Only Way to Take Over the Complete Command -->
 <!-- translation-source-sha256: 625d97afe2584ee2fdf816cf302eb94e9b66e165cf71b922467875d115e625d2 ### Ports and Platform Variables in a Manual Command -->
 <!-- translation-source-sha256: 71995a467d55f734f2196e6946ed49953054a23909052a712bb62382067ff313 ### Manual Commands for Multi-Node and PD Deployments -->

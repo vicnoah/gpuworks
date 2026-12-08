@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The archive URL and the registry refs below are declared together on one
@@ -20,7 +21,7 @@ const (
 // reference to pull: the evaluation's pull forecast never lists it, and the
 // registry sources keep their order.
 func TestForecastPullRefsLeaveOutTheArchiveURL(t *testing.T) {
-	st, _ := imageWithSources(t, "file:api_forecast_url_test?mode=memory&cache=shared", []string{"quay.io/team/runner:v1", consumerArchiveURL})
+	st, _ := imageWithSources(t, memdb.DSN(t, "api_forecast_url_test"), []string{"quay.io/team/runner:v1", consumerArchiveURL})
 	node, err := st.RegisterNode("archive-forecast", store.HashToken("token"), "archive-forecast")
 	if err != nil {
 		t.Fatal(err)

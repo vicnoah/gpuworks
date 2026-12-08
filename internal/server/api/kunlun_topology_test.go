@@ -13,10 +13,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
-	st, err := store.Open("file:kunlun_multinode_tp?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun_multinode_tp"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 		}
 	}
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", created.Code, created.Body.String())
 	}
@@ -92,7 +93,7 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 			t.Fatalf("invalid topology accepted: %s", bad)
 		}
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(bad)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(bad))))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid create: %d %s", rec.Code, rec.Body.String())
 		}
@@ -102,18 +103,16 @@ func TestKunlunMultiNodeEvaluateAndCreatePreserveGlobalTP(t *testing.T) {
 	}
 }
 
-func TestKunlunFollowerRankReportsItsOwnSleepRefusal(t *testing.T) {
-	st, err := store.Open("file:kunlun_rank_refusal?mode=memory&cache=shared", bus.New())
+// kunlunRankStore registers one online node per entry, each with two cards
+// of its vendor, in rank order.
+func kunlunRankStore(t *testing.T, name string, nodes []struct{ uuid, vendor, card, archID string }) (*store.Store, *store.Model) {
+	t.Helper()
+	st, err := store.Open(memdb.DSN(t, name), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	for rank, tc := range []struct {
-		uuid, vendor, name, archID string
-	}{
-		{uuid: "nvidia-a", vendor: "nvidia", name: "H100", archID: "sm_90"},
-		{uuid: "p800-b", vendor: "kunlunxin", name: "P800 PCIe", archID: "kl3"},
-	} {
+	for rank, tc := range nodes {
 		if _, err := st.RegisterNode(tc.uuid, store.HashToken("token"), tc.uuid); err != nil {
 			t.Fatal(err)
 		}
@@ -121,8 +120,8 @@ func TestKunlunFollowerRankReportsItsOwnSleepRefusal(t *testing.T) {
 			Sys:     proto.SysInfo{Hostname: tc.uuid, OS: "linux", Arch: "amd64", RuntimeDriver: "docker", GPUVendor: tc.vendor},
 			Network: testManagement(fmt.Sprintf("192.0.2.%d", rank+20)),
 			GPUs: []proto.GPUInfo{
-				{Index: 0, Name: tc.name, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
-				{Index: 1, Name: tc.name, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
+				{Index: 0, Name: tc.card, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
+				{Index: 1, Name: tc.card, Vendor: tc.vendor, ArchID: tc.archID, MemoryTotalBytes: 96 << 30, Healthy: true},
 			},
 		}); err != nil {
 			t.Fatal(err)
@@ -133,28 +132,67 @@ func TestKunlunFollowerRankReportsItsOwnSleepRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return st, model
+}
+
+func evaluateKunlunRanks(t *testing.T, st *store.Store, body string) (int, dto.EvaluateResponse, string) {
+	t.Helper()
 	h := &apiHandlers{d: Deps{Store: st}}
-	body := fmt.Sprintf(`{"model_id":%d,"engine":"vllm","image":"example/generic:test","nnodes":2,"node_uuids":["nvidia-a","p800-b"],"placement":{"tp":2,"pp":1},"sleepable":true}`, model.ID)
 	rec := httptest.NewRecorder()
 	h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
 	var result dto.EvaluateResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	// The create refuses this request on the follower rank's own sleep
-	// support (ACCELERATOR_FEATURE_UNSUPPORTED), and the preview runs the
-	// same launch preflight, so it is a blocking error here too; the rank
-	// commands and the follower's eligibility reason still render.
-	if rec.Code != http.StatusOK || result.OK || len(result.Errors) != 1 || result.Errors[0].Code != messages.ErrorAcceleratorFeatureUnsupported ||
+	return rec.Code, result, rec.Body.String()
+}
+
+// A Kunlun follower behind an NVIDIA leader used to reach the rank preview
+// and be refused there on its own sleep support. One replica can no longer
+// span GPU vendors (ADR 0057, 2026-12-02 revision), so it is refused on the
+// node list, naming the Kunlun rank, before any rank is previewed.
+func TestKunlunFollowerBehindAnNVIDIALeaderIsRefusedOnItsVendor(t *testing.T) {
+	st, model := kunlunRankStore(t, "kunlun_rank_vendor", []struct{ uuid, vendor, card, archID string }{
+		{uuid: "nvidia-a", vendor: "nvidia", card: "H100", archID: "sm_90"},
+		{uuid: "p800-b", vendor: "kunlunxin", card: "P800 PCIe", archID: "kl3"},
+	})
+	code, result, raw := evaluateKunlunRanks(t, st, fmt.Sprintf(`{"model_id":%d,"engine":"vllm","image":"example/generic:test","nnodes":2,"node_uuids":["nvidia-a","p800-b"],"placement":{"tp":2,"pp":1},"sleepable":true}`, model.ID))
+	if code != http.StatusOK || result.OK || len(result.Errors) != 1 || result.Errors[0].Code != messages.ErrorDistributedVendorMismatch ||
+		result.Errors[0].Field != "node_uuids" || result.Errors[0].Params["node"] != "p800-b" || result.Errors[0].Params["vendor"] != "kunlunxin" {
+		t.Fatalf("cross-vendor preview=%d %s", code, raw)
+	}
+	if len(result.RankCommands) != 0 {
+		t.Fatalf("a refused node list previewed ranks: %+v", result.RankCommands)
+	}
+}
+
+// Every Kunlun rank of a sleepable multi-node request is refused on its own
+// sleep support: the preview runs the same launch preflight as create, and
+// each node's eligibility carries the reason.
+func TestKunlunRanksReportTheirOwnSleepRefusal(t *testing.T) {
+	st, model := kunlunRankStore(t, "kunlun_rank_refusal", []struct{ uuid, vendor, card, archID string }{
+		{uuid: "p800-a", vendor: "kunlunxin", card: "P800 PCIe", archID: "kl3"},
+		{uuid: "p800-b", vendor: "kunlunxin", card: "P800 PCIe", archID: "kl3"},
+	})
+	code, result, raw := evaluateKunlunRanks(t, st, fmt.Sprintf(`{"model_id":%d,"engine":"vllm","image":"example/generic:test","nnodes":2,"node_uuids":["p800-a","p800-b"],"placement":{"tp":2,"pp":1},"sleepable":true}`, model.ID))
+	if code != http.StatusOK || result.OK || len(result.Errors) != 1 || result.Errors[0].Code != messages.ErrorAcceleratorFeatureUnsupported ||
 		result.Errors[0].Params["feature"] != "engine_sleep" || result.Errors[0].Params["vendor"] != "Kunlunxin" {
-		t.Fatalf("rank preview=%d %s", rec.Code, rec.Body.String())
+		t.Fatalf("rank preview=%d %s", code, raw)
 	}
-	if len(result.RankCommands) != 2 || result.RankCommands[0].NodeUUID != "nvidia-a" || len(result.RankCommands[0].Command) == 0 || result.RankCommands[1].NodeUUID != "p800-b" || len(result.RankCommands[1].Command) != 0 {
-		t.Fatalf("per-rank vendor resolution=%+v", result.RankCommands)
+	// Each rank is still previewed in rank order on its own node, and a rank
+	// its own sleep support refuses gets no command.
+	if len(result.RankCommands) != 2 || result.RankCommands[0].NodeUUID != "p800-a" || result.RankCommands[1].NodeUUID != "p800-b" ||
+		len(result.RankCommands[0].Command) != 0 || len(result.RankCommands[1].Command) != 0 || !result.RankCommands[1].Headless {
+		t.Fatalf("per-rank resolution=%+v", result.RankCommands)
 	}
+	refused := 0
 	for _, node := range result.EligibleNodes {
-		if node.UUID == "p800-b" && (node.Eligible || len(node.Reasons) == 0 || node.Reasons[0].Code != "sleep_unsupported_on_node" || node.Reasons[0].Params["vendor"] != "Kunlunxin") {
-			t.Fatalf("follower rank refusal=%+v", node)
+		if node.Eligible || len(node.Reasons) == 0 || node.Reasons[0].Code != "sleep_unsupported_on_node" || node.Reasons[0].Params["vendor"] != "Kunlunxin" {
+			t.Fatalf("rank refusal=%+v", node)
 		}
+		refused++
+	}
+	if refused != 2 {
+		t.Fatalf("eligible nodes = %+v, want both ranks refused", result.EligibleNodes)
 	}
 }

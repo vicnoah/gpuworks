@@ -230,6 +230,54 @@ func TestDeploymentPDRequiredPrefillAsleepRefuses(t *testing.T) {
 	}
 }
 
+func TestDeploymentPDStateWithMissingRole(t *testing.T) {
+	for _, tt := range []struct {
+		name, fallback string
+		missing        []string
+		want           string
+	}{
+		{"strict mode without prefill", "fail", []string{"prefill-0", "prefill-1"}, "partial"},
+		{"decode fallback without prefill", "decode", []string{"prefill-0", "prefill-1"}, "running"},
+		{"decode fallback without decode", "decode", []string{"decode-0"}, "partial"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newPDStateFixture(t)
+			dep := mustDeployment(t, f.store, f.id)
+			var placement struct {
+				PD map[string]json.RawMessage `json:"pd"`
+			}
+			if err := json.Unmarshal([]byte(dep.Placement), &placement); err != nil {
+				t.Fatal(err)
+			}
+			placement.PD["fallback"], _ = json.Marshal(tt.fallback)
+			raw, err := json.Marshal(placement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.DB().Model(dep).Update("placement", string(raw)).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, uuid := range tt.missing {
+				if err := f.store.UpdateInstanceStatus(proto.InstanceStatus{UUID: uuid, State: proto.InstStopped}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.dto(t); got.State != tt.want || got.RuntimeState != "running" || got.PDState != "partial" {
+				t.Errorf("detail = %v, want state=%s runtime=running pd_state=partial", got, tt.want)
+			}
+			if got := f.listRow(t); got.State != tt.want {
+				t.Errorf("list state = %q, want %q", got.State, tt.want)
+			}
+			if err := f.store.DB().Model(&store.Instance{}).Where("uuid IN ?", tt.missing).Update("state", proto.InstRunning).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got := f.dto(t); got.State != "running" || got.PDState != "running" {
+				t.Errorf("detail after recovery = %v, want state=running pd_state=running", got)
+			}
+		})
+	}
+}
+
 // A scale-down leaves the newer replica awake and the placement no longer
 // claims it: the gateway still routes to it (the ordinary path does not filter
 // the excess replica, which the controller drains on a later pass), so the row
@@ -291,7 +339,7 @@ func TestDeploymentMultiNodeIncompleteAsleepReadsAsleep(t *testing.T) {
 	}
 	a, _ := f.st.NodeByUUID("list-a")
 	b, _ := f.st.NodeByUUID("list-b")
-	dep, err := f.st.CreateDeployment(&store.Deployment{Name: "incomplete", State: store.DeployActive, Sleepable: true,
+	dep, err := createDeployment(f.st, &store.Deployment{Name: "incomplete", State: store.DeployActive, Sleepable: true,
 		NodeID: a.ID, NodeIDs: fmt.Sprintf("[%d,%d]", a.ID, b.ID), NNodes: 2, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)

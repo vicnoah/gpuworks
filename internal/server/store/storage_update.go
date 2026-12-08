@@ -15,7 +15,7 @@ func checkStorageReaderTargets(tx *gorm.DB, before, after Storage, previousTarge
 	}
 	var nodes []Node
 	readers := liveReads(tx).Where("model_files.storage_id = ?", before.ID).Select("instances.node_id")
-	if err := tx.Where("id IN (?)", readers).Order("id asc").Find(&nodes).Error; err != nil {
+	if err := acrossTenants(tx).db.Where("id IN (?)", readers).Order("id asc").Find(&nodes).Error; err != nil {
 		return err
 	}
 	var inUse StorageInUseError

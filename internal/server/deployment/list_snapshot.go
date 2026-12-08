@@ -33,13 +33,31 @@ var listTopics = []string{"deployment", "instance", "model", "modelfile", "stora
 // Whole-list facts - which rows match a filter, their order, their states -
 // come from the snapshot; the rows a page shows are read again with Fresh,
 // so their progress is current.
+//
+// A snapshot is kept per tenant for the API's lists, which answer a caller
+// with its tenant's deployments and instances only (ADR 0099 decision 6),
+// and one across tenants for the readers that see the whole installation
+// (the monitor's inventory, the batch models). With only the default tenant
+// there are at most these two.
 type Lists struct {
 	st     *store.Store
 	prep   ModelPreparation
 	now    func() time.Time
 	online func(string) bool
 
-	mu      sync.Mutex
+	mu        sync.Mutex
+	snapshots map[listScope]*listSnapshot
+}
+
+// listScope names whose rows a snapshot holds: one tenant's, or with
+// across every tenant's.
+type listScope struct {
+	tenant store.TenantID
+	across bool
+}
+
+// listSnapshot is one kept ListRows with what it is current against.
+type listSnapshot struct {
 	rows    *ListRows
 	started time.Time
 	marks   []uint64
@@ -51,44 +69,80 @@ func NewLists(st *store.Store, prep ModelPreparation, now func() time.Time) *Lis
 	if now == nil {
 		now = time.Now
 	}
-	return &Lists{st: st, prep: prep, now: now}
+	return &Lists{st: st, prep: prep, now: now, snapshots: map[listScope]*listSnapshot{}}
 }
 
-// ReadListRows reads every deployment and instance and what they join
-// against for one request, the read Lists keeps between changes.
+// ReadListRows reads every deployment and instance of every tenant and what
+// they join against for one request, the read Lists keeps between changes.
 func ReadListRows(st *store.Store, prep ModelPreparation) (*ListRows, error) {
 	return ReadListRowsWithConnections(st, prep, nil)
 }
 
-// ReadListRowsWithConnections reads one presentation snapshot using the current
-// authenticated sessions. A nil predicate retains the stored-state fallback.
+// ReadListRowsWithConnections reads one presentation snapshot of every
+// tenant using the current authenticated sessions. A nil predicate retains
+// the stored-state fallback.
 func ReadListRowsWithConnections(st *store.Store, prep ModelPreparation, online func(string) bool) (*ListRows, error) {
+	return readListRowsOnce(st, prep, online, listScope{across: true})
+}
+
+// ReadTenantListRows is ReadListRowsWithConnections over one tenant's
+// deployments and instances: what the API's lists answer a caller with.
+func ReadTenantListRows(st *store.Store, tenant store.TenantID, prep ModelPreparation, online func(string) bool) (*ListRows, error) {
+	return readListRowsOnce(st, prep, online, listScope{tenant: tenant})
+}
+
+func readListRowsOnce(st *store.Store, prep ModelPreparation, online func(string) bool, scope listScope) (*ListRows, error) {
 	nodes, err := st.NodeIdentities()
 	if err != nil {
 		return nil, err
 	}
 	projectNodeConnections(nodes, online)
-	return readListRows(st, prep, nodes, false)
+	return readListRows(st, prep, nodes, false, scope)
 }
 
-// readListRows reads every deployment and instance and builds their rows over
-// nodes.
-func readListRows(st *store.Store, prep ModelPreparation, nodes []store.Node, everyNode bool) (*ListRows, error) {
-	deps, err := st.ListDeployments()
+// readListRows reads the scope's deployments and instances and builds
+// their rows over nodes.
+func readListRows(st *store.Store, prep ModelPreparation, nodes []store.Node, everyNode bool, scope listScope) (*ListRows, error) {
+	var tenant *store.TenantStore
+	var source listSource = st
+	if !scope.across {
+		tenant = st.InTenant(scope.tenant)
+		source = tenant
+	}
+	deps, err := source.ListDeployments()
 	if err != nil {
 		return nil, err
 	}
-	insts, err := st.ListInstances()
+	insts, err := source.ListInstances()
 	if err != nil {
 		return nil, err
 	}
-	return newListRows(st, prep, deps, insts, nodes, everyNode)
+	rows, err := newListRows(st, prep, deps, insts, nodes, everyNode)
+	if err != nil {
+		return nil, err
+	}
+	rows.tenant = tenant
+	return rows, nil
 }
 
-// Rows is the snapshot of every deployment and instance, rebuilt first when
-// it is stale. The rows are shared by every reader and must not be changed;
-// Deployments and AllInstances hand out copies.
-func (l *Lists) Rows() (*ListRows, error) {
+// listSource is where a list's deployments and instances are read: the
+// store across tenants, or one tenant's handle.
+type listSource interface {
+	ListDeployments() ([]store.Deployment, error)
+	ListInstances() ([]store.Instance, error)
+}
+
+// Rows is the snapshot of every tenant's deployments and instances, rebuilt
+// first when it is stale. The rows are shared by every reader and must not
+// be changed; Deployments and AllInstances hand out copies.
+func (l *Lists) Rows() (*ListRows, error) { return l.scoped(listScope{across: true}) }
+
+// TenantRows is Rows over one tenant's deployments and instances.
+func (l *Lists) TenantRows(tenant store.TenantID) (*ListRows, error) {
+	return l.scoped(listScope{tenant: tenant})
+}
+
+func (l *Lists) scoped(scope listScope) (*ListRows, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -98,18 +152,21 @@ func (l *Lists) Rows() (*ListRows, error) {
 	}
 	projectNodeConnections(nodes, l.online)
 	marks := l.marks0()
-	if l.rows != nil && now.Sub(l.started) < listsMaxAge && slices.Equal(marks, l.marks) && sameNodeIdentities(nodes, l.rows) {
-		return l.rows, nil
+	if kept := l.snapshots[scope]; kept != nil && now.Sub(kept.started) < listsMaxAge && slices.Equal(marks, kept.marks) && sameNodeIdentities(nodes, kept.rows) {
+		return kept.rows, nil
 	}
 	// The marks were taken before the rows are read: a change landing while
 	// they are read makes the next read rebuild again.
-	rows, err := readListRows(l.st, l.prep, nodes, true)
+	rows, err := readListRows(l.st, l.prep, nodes, true, scope)
 	if err != nil {
 		return nil, err
 	}
 	rows.shared = true
 	rows.now = l.now
-	l.rows, l.started, l.marks = rows, now, marks
+	if l.snapshots == nil {
+		l.snapshots = map[listScope]*listSnapshot{}
+	}
+	l.snapshots[scope] = &listSnapshot{rows: rows, started: now, marks: marks}
 	return rows, nil
 }
 
@@ -136,6 +193,8 @@ func (l *Lists) marks0() []uint64 {
 // sameNodeIdentities reports whether nodes are the ones rows were built
 // from: a node's routine status report can change its hostname or state
 // without a node change being announced, and the lists show both.
+// last_seen_at is left out: every heartbeat moves it, and the rows read only
+// whether it is set, which changes with the state (a node's first session).
 func sameNodeIdentities(nodes []store.Node, rows *ListRows) bool {
 	if len(nodes) != len(rows.nodes) {
 		return false
@@ -167,7 +226,13 @@ func (l *ListRows) Fresh(deploymentIDs []uint) (*ListRows, error) {
 	if !l.shared || len(deploymentIDs) == 0 {
 		return l, nil
 	}
-	insts, err := l.st.InstancesForDeployments(deploymentIDs)
+	var insts []store.Instance
+	var err error
+	if l.tenant != nil {
+		insts, err = l.tenant.InstancesForDeployments(deploymentIDs)
+	} else {
+		insts, err = l.st.InstancesForDeployments(deploymentIDs)
+	}
 	if err != nil {
 		return nil, err
 	}

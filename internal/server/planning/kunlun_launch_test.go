@@ -8,11 +8,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Exercise the public launch contract, including previews used by EverFits.
 func TestKunlunLaunchRestrictionsAreRefusals(t *testing.T) {
-	st, err := store.Open("file:kunlun-refusals?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun-refusals"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func kunlunReviewRequest(t *testing.T) LaunchRequest {
 		Source: LaunchSourceFromDeployment(&store.Deployment{Image: "registry.example/kunlun:v1"}), Topology: DistTopology{NNodes: 1}, ModelMount: "/model"}
 }
 func TestKunlunMixedNodeUsesSelectedCardCapabilities(t *testing.T) {
-	st, err := store.Open("file:kunlun-mixed?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun-mixed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestKunlunMixedNodeUsesSelectedCardCapabilities(t *testing.T) {
 	}
 }
 func TestKunlunEverFitsSleepIsIndependentOfNodeOrder(t *testing.T) {
-	st, err := store.Open("file:kunlun-order?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun-order"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestKunlunEverFitsSleepIsIndependentOfNodeOrder(t *testing.T) {
 // Browser regression: a Kunlun template plus a manual sleep flag must not
 // select the NVIDIA peer on a mixed node just because that peer supports sleep.
 func TestMixedNodeKeepsTemplateContractBeforeCapabilityFiltering(t *testing.T) {
-	st, err := store.Open("file:mixed-template-capability?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "mixed-template-capability"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestMixedNodeKeepsTemplateContractBeforeCapabilityFiltering(t *testing.T) {
 
 // Supported whole-card modes must reach placement in both preview and launch.
 func TestKunlunSupportedParallelModesReachPlacement(t *testing.T) {
-	st, err := store.Open("file:kunlun-parallel-modes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun-parallel-modes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

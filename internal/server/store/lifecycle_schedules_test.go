@@ -24,11 +24,15 @@ func TestLifecycleScheduleFiredMarkStartsAtWriteAndOnlyMovesForward(t *testing.T
 		t.Fatalf("new order = %+v err=%v", got, err)
 	}
 	later := time.Now().UTC().Add(time.Hour)
-	if err := st.MarkLifecycleScheduleFired(sc.ID, later); err != nil {
-		t.Fatal(err)
+	if claimed, err := st.ClaimLifecycleScheduleOccurrence(sc.ID, later); err != nil || !claimed {
+		t.Fatalf("first claim = %v, %v", claimed, err)
 	}
-	if err := st.MarkLifecycleScheduleFired(sc.ID, later.Add(-30*time.Minute)); err != nil {
-		t.Fatal(err)
+	// The same occurrence, and an earlier one, are claimed already.
+	if claimed, err := st.ClaimLifecycleScheduleOccurrence(sc.ID, later); err != nil || claimed {
+		t.Fatalf("second claim of the same occurrence = %v, %v", claimed, err)
+	}
+	if claimed, err := st.ClaimLifecycleScheduleOccurrence(sc.ID, later.Add(-30*time.Minute)); err != nil || claimed {
+		t.Fatalf("claim of an earlier occurrence = %v, %v", claimed, err)
 	}
 	got, _ = st.LifecycleSchedule(dep.ID, sc.ID)
 	if !got.LastFiredAt.Equal(later) {

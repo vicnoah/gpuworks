@@ -37,7 +37,7 @@ func TestNodesUnpagedAnswersListEnvelope(t *testing.T) {
 	if len(listed) != 1 {
 		t.Fatalf("nodes = %s", body)
 	}
-	want := `{"gpus":[{"index":0,"cpu_affinity":"0-23","numa_node":0}],"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0}]],"fast_cliques":[[0]],"nvlink_cliques":[[0]],"numa_groups":{"0":[0]}}`
+	want := `{"gpus":[{"index":0,"cpu_affinity":"0-23","numa_node":0}],"matrix":[[{"raw":"X","class":7,"nvlink_bonds":0,"tier":"self"}]],"fast_cliques":[[0]],"nvlink_cliques":[[0]],"numa_groups":{"0":[0]},"spread":{"numa":[{"numa":0,"gpus":[0]}],"cross_cpu_pairs":[]}}`
 	if got := string(listed[0]["topology"]); got != want {
 		t.Fatalf("listed topology\n got %s\nwant %s", got, want)
 	}

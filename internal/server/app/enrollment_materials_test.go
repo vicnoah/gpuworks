@@ -93,7 +93,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 	if _, err := st.InitializeClusterSeedAdmission(t.Context(), clusterID, serverFP, "127.0.0.1:9910"); err != nil {
 		t.Fatal(err)
 	}
-	admin := store.User{Username: "admin", Role: "admin"}
+	admin := store.User{TenantID: store.DefaultTenantID, Username: "admin", Role: "admin"}
 	if err := st.DB().Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(routes)
-	wantRoutes := []string{"POST /_cluster/bootstrap-secrets", "POST /_cluster/catalog-packages", "POST /_cluster/catalog-packages/{digest}", "POST /_cluster/enrollment-origin", "POST /_cluster/members", "POST /_cluster/transport-authorization", "POST /_cluster/transport-policy", "POST /api/v1/cluster/enrollment/certificate", "POST /api/v1/cluster/enrollment/certificate/recover", "POST /api/v1/cluster/invitations"}
+	wantRoutes := []string{"POST /_cluster/bootstrap-secrets", "POST /_cluster/catalog-packages", "POST /_cluster/catalog-packages/{digest}", "POST /_cluster/certificate-renewal", "POST /_cluster/enrollment-origin", "POST /_cluster/members", "POST /_cluster/transport-authorization", "POST /_cluster/transport-policy", "POST /api/v1/cluster/enrollment/certificate", "POST /api/v1/cluster/enrollment/certificate/recover", "POST /api/v1/cluster/invitations"}
 	if !slices.Equal(routes, wantRoutes) {
 		t.Fatalf("enrollment route inventory changed: %v", routes)
 	}

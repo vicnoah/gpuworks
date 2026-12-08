@@ -63,6 +63,7 @@ func (s *Store) ResidencyWindowEnd(until time.Time) (uint, bool, error) {
 // residencyBoundaryQuery reads the first event at or after since by the
 // created_at index. Normalize the bound to match UTC timestamps stored as text.
 func residencyBoundaryQuery(db *gorm.DB, since time.Time) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&InstanceEvent{}).Select("id").Where("created_at >= ?", since.UTC()).Order("created_at, id").Limit(1)
 }
 
@@ -71,6 +72,7 @@ func residencyBoundaryQuery(db *gorm.DB, since time.Time) *gorm.DB {
 // its data, which is decoded rather than queried (ADR 0032); the range holds
 // the removals of the window and nothing else, so it stays small.
 func residencyRemovedQuery(db *gorm.DB, firstID uint) *gorm.DB {
+	db = acrossTenants(db).db
 	return db.Model(&InstanceEvent{}).Where("kind = ? AND id >= ?", EventKindResidency, firstID)
 }
 
@@ -78,6 +80,7 @@ func residencyRemovedQuery(db *gorm.DB, firstID uint) *gorm.DB {
 // from firstID up to, not including, endID (0: to the newest): a range of the
 // (instance_uuid, id) index per instance.
 func residencyWindowQuery(db *gorm.DB, uuids []string, firstID, endID uint) *gorm.DB {
+	db = acrossTenants(db).db
 	q := db.Model(&InstanceEvent{}).Where("instance_uuid IN ? AND id >= ? AND code IN ?", uuids, firstID, residencyWindowCode)
 	if endID > 0 {
 		q = q.Where("id < ?", endID)
@@ -98,7 +101,7 @@ func residencyPriorQuery(db *gorm.DB, uuids []string, beforeID uint, codes []str
 		args = append(args, uuid)
 	}
 	args = append(args, beforeID, codes, limit)
-	return db.Raw(`WITH u(uuid) AS (VALUES `+values+`)
+	return acrossTenants(db).db.Raw(`WITH u(uuid) AS (VALUES `+values+`)
 		SELECT e.* FROM u JOIN instance_events e ON e.id IN (
 		SELECT p.id FROM instance_events p WHERE p.instance_uuid = u.uuid AND p.id < ? AND p.code IN ? ORDER BY p.id DESC LIMIT ?)`, args...)
 }
@@ -175,7 +178,7 @@ func (s *Store) residencyInputs(since, until time.Time, where string, ids []uint
 		}
 	}
 	var rows []Instance
-	if err := db.Select("ID", "UUID", "DeploymentID", "NodeID", "State", "Phase", "SleepLevel", "GPUIndexes", "CreatedAt", "Headless", "DistGroup", "DistAttempt").
+	if err := acrossTenants(db).db.Select("ID", "UUID", "DeploymentID", "NodeID", "State", "Phase", "SleepLevel", "GPUIndexes", "CreatedAt", "Headless", "DistGroup", "DistAttempt").
 		Where(where, ids).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
@@ -245,7 +248,7 @@ func (s *Store) residencyFollowers(rows []Instance, insts []ResidencyInstance) e
 		ids = append(ids, id)
 	}
 	var leaders []Instance
-	if err := s.reader().Select("uuid", "deployment_id", "dist_group", "dist_attempt").
+	if err := acrossTenants(s.reader()).db.Select("uuid", "deployment_id", "dist_group", "dist_attempt").
 		Where("deployment_id IN ? AND headless = ? AND dist_group <> ''", ids, false).Find(&leaders).Error; err != nil {
 		return err
 	}

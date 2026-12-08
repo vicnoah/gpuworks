@@ -2,21 +2,19 @@
 
 package app
 
-import dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
+import "gpuworks.ai/gpuworks/internal/server/cluster"
 
+// materialCheckpointContention reports a statement the database leader
+// refused for its WAL checkpoint, so that it never ran: contention, not a
+// finding about material. The cluster package recognises the refusal
+// (cluster.RefusedForCheckpoint): CLUSTER_DATABASE_CHECKPOINT_BUSY once the
+// native connection gave up waiting, or the gateway's refusal beside the
+// context's error when the caller's context ended during the wait.
+//
+// It must be the only cause: an error that joins more than one cause, as a
+// pass that also found a peer unavailable or changed bytes, or a wait whose
+// context ended, keeps the classification of its other branches; the
+// refusal's own branch is contention.
 func materialCheckpointContention(err error) bool {
-	for err != nil {
-		if _, multiple := err.(interface{ Unwrap() []error }); multiple {
-			return false
-		}
-		if wrapped, ok := err.(interface{ Unwrap() error }); ok {
-			err = wrapped.Unwrap()
-			continue
-		}
-		// The pinned native gateway rejects Exec/Query before execution when
-		// its checkpoint lock is held: SQLITE_BUSY, exactly this message.
-		native, ok := err.(dqlitedriver.Error)
-		return ok && native.Code == 5 && native.Message == "checkpoint in progress"
-	}
-	return false
+	return cluster.RefusedForCheckpoint(err)
 }

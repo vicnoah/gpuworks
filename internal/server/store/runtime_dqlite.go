@@ -30,7 +30,11 @@ type replicatedRuntimeDatabase struct{}
 // open opens the single-member runtime database. It never falls back to
 // SQLite: an existing SQLite file is refused.
 func (replicatedRuntimeDatabase) open(ctx context.Context, path string, b *bus.Bus, existing bool) (*Store, error) {
-	return openRuntimeDatabaseMode(ctx, path, b, existing, false)
+	mode := runtimeOpenServe
+	if existing {
+		mode = runtimeOpenExisting
+	}
+	return openRuntimeDatabaseMode(ctx, path, b, mode, nil)
 }
 
 // openWith is the single-member open with OpenWith's options.
@@ -56,10 +60,36 @@ func (replicatedRuntimeDatabase) openForMigration(ctx context.Context, path stri
 	if !existing {
 		return nil, errors.New("offline migration requires an existing database")
 	}
-	return openRuntimeDatabaseMode(ctx, path, b, existing, true)
+	return openRuntimeDatabaseMode(ctx, path, b, runtimeOpenOfflineMigration, nil)
 }
 
-func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, existing, migration bool) (*Store, error) {
+// runtimeOpenMode is what a single-member open does once the database runs.
+type runtimeOpenMode int
+
+const (
+	// runtimeOpenServe creates the database when it is missing, applies
+	// the schema and runs serve's startup writes.
+	runtimeOpenServe runtimeOpenMode = iota
+	// runtimeOpenExisting requires existing files and a current schema.
+	runtimeOpenExisting
+	// runtimeOpenOfflineMigration requires existing files and applies only
+	// schema migrations.
+	runtimeOpenOfflineMigration
+	// runtimeOpenMaintenance requires existing files, applies the schema
+	// and defaults as serve does, and runs none of serve's startup writes.
+	runtimeOpenMaintenance
+	// runtimeOpenRead requires existing files and neither migrates nor
+	// checks the schema.
+	runtimeOpenRead
+)
+
+// openRuntimeDatabaseMode opens the single-member database at path. as is
+// the account the database process runs as, nil for this process's; only a
+// maintenance open passes one, and only that open accepts root running the
+// process for the directory's owner. Every other open keeps the strict
+// owner check.
+func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, mode runtimeOpenMode, as *cluster.HelperAccount) (*Store, error) {
+	existing := mode != runtimeOpenServe
 	if isInMemoryDSN(path) || strings.HasPrefix(path, "file:") {
 		return nil, errors.New("dqlite runtime requires a database filesystem path, not a SQLite URI or in-memory DSN")
 	}
@@ -70,7 +100,8 @@ func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, exist
 	}
 	if info, err := os.Stat(path + ".dqlite"); err == nil {
 		owner, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || owner.Uid != uint32(os.Geteuid()) {
+		runsAsOwner := ok && as != nil && effectiveUID() == 0 && as.UID == owner.Uid
+		if !ok || (owner.Uid != uint32(effectiveUID()) && !runsAsOwner) {
 			return nil, fmt.Errorf("run the native database as its directory owner; a different user could create unreadable persistence files in %s.dqlite", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -81,7 +112,17 @@ func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, exist
 			return nil, err
 		}
 	}
-	db, err := cluster.OpenConfiguredDatabase(ctx, path+".dqlite", filepath.Base(path))
+	var db *cluster.Database
+	var err error
+	if as != nil {
+		// A maintenance open has refused a transport identity already.
+		db, err = cluster.OpenSingleDatabaseAs(ctx, path+".dqlite", filepath.Base(path), as)
+		if err != nil {
+			return nil, fmt.Errorf("%w; the database process runs as the database's owner (uid %d): run the installed gpuworks, whose %s that account can execute", err, as.UID, "gpuworks-dqlite")
+		}
+	} else {
+		db, err = cluster.OpenConfiguredDatabase(ctx, path+".dqlite", filepath.Base(path))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -103,18 +144,24 @@ func openRuntimeDatabaseMode(ctx context.Context, path string, b *bus.Bus, exist
 		bindNativeClusterIdentity(st, db, ClusterIdentity{ClusterID: clusterID, CAFingerprint: pin, Protocol: ClusterProtocolVersion}, ctx)
 		bindSingleMemberDatabase(st, db, path+".dqlite")
 	}
-	if existing {
-		var err error
-		if migration {
-			err = st.migrateSchemaOffline(ctx)
-		} else {
-			err = st.CheckCurrentSchema(ctx)
-		}
-		if err != nil {
+	switch mode {
+	case runtimeOpenRead:
+		return st, nil
+	case runtimeOpenMaintenance:
+		if err := st.InitializeSchema(ctx); err != nil {
 			_ = st.Close()
-			if migration {
-				return nil, fmt.Errorf("offline schema migration: %w", err)
-			}
+			return nil, err
+		}
+		return st, nil
+	case runtimeOpenOfflineMigration:
+		if err := st.migrateSchemaOffline(ctx); err != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("offline schema migration: %w", err)
+		}
+		return st, nil
+	case runtimeOpenExisting:
+		if err := st.CheckCurrentSchema(ctx); err != nil {
+			_ = st.Close()
 			return nil, fmt.Errorf("offline cluster initialization requires an existing current-schema database: %w", err)
 		}
 		return st, nil
@@ -202,7 +249,15 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 		leader, err := db.Leader(ctx)
 		return err == nil && db.ID != 0 && leader.ID == db.ID, err
 	}
-
+	st.presentedDatabaseCertificate = db.PresentedCertificate
+	st.nodeLeader = db.NodeLeader
+	if db.Readiness != nil {
+		// readyz's read runs on its own connections (ADR 0109 decision
+		// 14); it only reads, so it has no writer admission.
+		if readiness, err := bindReplicated(&replicatedWriterPool{DB: db.Readiness, guard: st.writerGuard}); err == nil {
+			st.readinessDB = readiness
+		}
+	}
 }
 
 func bindNativeClusterIdentity(st *Store, db *cluster.Database, expected ClusterIdentity, ctx context.Context) {
@@ -279,22 +334,4 @@ func checkExistingNativeFiles(dir string) error {
 		}
 	}
 	return errors.New("existing native database has no persisted Raft log or snapshot; explicit recovery is required")
-}
-
-// SQLiteConversionRequiredError is the replicated runtime refusing a SQLite
-// main database. It is converted by the install of a build with the cluster
-// runtime, before the service starts (docs/adr/0093); the source is left as
-// it was. InstallDir is where this executable is installed.
-type SQLiteConversionRequiredError struct{ Database, InstallDir string }
-
-func (e *SQLiteConversionRequiredError) Error() string {
-	return fmt.Sprintf("existing SQLite database %q must be converted before this server can start: unpack this release and run its `gpuworks install --dir %s`, which converts it before the service starts; source left unchanged", e.Database, e.InstallDir)
-}
-
-func sqliteConversionRequired(path string) error {
-	dir := "<install directory>"
-	if exe, err := os.Executable(); err == nil {
-		dir = filepath.Dir(exe)
-	}
-	return &SQLiteConversionRequiredError{Database: path, InstallDir: dir}
 }

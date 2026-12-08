@@ -13,10 +13,10 @@ import (
 
 func TestInstanceRuntimeFailureMigration(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.db.Create(&Instance{UUID: "legacy", Message: "old detail"}).Error; err != nil {
+	if err := s.db.Create(&Instance{TenantID: DefaultTenantID, UUID: "legacy", Message: "old detail"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := dropColumns(s.db, "instances", "runtime_failure"); err != nil {
+	if err := dropColumns(uncheckedDB(s.db), "instances", "runtime_failure"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Exec("DELETE FROM schema_migrations WHERE version = 201").Error; err != nil {
@@ -31,7 +31,7 @@ func TestInstanceRuntimeFailureMigration(t *testing.T) {
 		}
 		return boom
 	}
-	if err := applyMigration(s.db, failed); !errors.Is(err, boom) {
+	if err := applyMigration(uncheckedDB(s.db), failed); !errors.Is(err, boom) {
 		t.Fatalf("rollback=%v", err)
 	}
 	if s.db.Migrator().HasColumn(&Instance{}, "RuntimeFailure") {
@@ -51,7 +51,7 @@ func TestInstanceRuntimeFailureMigration(t *testing.T) {
 	if err != nil || in.Message != "old detail" || in.RuntimeFailure != "" {
 		t.Fatalf("legacy=%+v %v", in, err)
 	}
-	if err := dropColumns(s.db, "instances", "runtime_failure"); err != nil {
+	if err := dropColumns(uncheckedDB(s.db), "instances", "runtime_failure"); err != nil {
 		t.Fatal(err)
 	}
 	s.db.Exec("DELETE FROM schema_migrations WHERE version = 201")
@@ -62,7 +62,7 @@ func TestInstanceRuntimeFailureMigration(t *testing.T) {
 
 func TestInstanceRuntimeFailureMigrationAfterModelSourceIDIndex(t *testing.T) {
 	s := newTestStore(t)
-	if err := dropColumns(s.db, "instances", "runtime_failure"); err != nil {
+	if err := dropColumns(uncheckedDB(s.db), "instances", "runtime_failure"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Exec("DELETE FROM schema_migrations WHERE version = 201").Error; err != nil {
@@ -86,7 +86,7 @@ func TestInstanceRuntimeFailureMigrationAfterModelSourceIDIndex(t *testing.T) {
 
 func TestInstanceRuntimeFailureLifecycleAndOldAgent(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.db.Create(&Instance{UUID: "failure", State: proto.InstStarting}).Error; err != nil {
+	if err := s.db.Create(&Instance{TenantID: DefaultTenantID, UUID: "failure", State: proto.InstStarting}).Error; err != nil {
 		t.Fatal(err)
 	}
 	failure := &proto.RuntimeFailure{Code: proto.ErrorAcceleratorResourceUnavailable, Vendor: "kunlunxin", Resource: "memlock"}
@@ -132,18 +132,18 @@ func TestInstanceRuntimeFailureLifecycleAndOldAgent(t *testing.T) {
 
 func TestConditionalInstanceTransitionClearsRuntimeFailure(t *testing.T) {
 	s := newTestStore(t)
-	row := Instance{UUID: "conditional", DeploymentID: 7, State: proto.InstFailed, Message: "injection failure", RuntimeFailure: `{"code":"ACCELERATOR_RESOURCE_UNAVAILABLE","resource":"memlock"}`}
+	row := Instance{TenantID: DefaultTenantID, UUID: "conditional", DeploymentID: fixtureDeploymentID(t, s), State: proto.InstFailed, Message: "injection failure", RuntimeFailure: `{"code":"ACCELERATOR_RESOURCE_UNAVAILABLE","resource":"memlock"}`}
 	if err := s.db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TransitionInstances(7, []string{row.UUID}, []string{proto.InstRunning}, proto.InstStopped, "operator stop"); !errors.Is(err, ErrStateChanged) {
+	if err := s.TransitionInstances(row.DeploymentID, []string{row.UUID}, []string{proto.InstRunning}, proto.InstStopped, "operator stop"); !errors.Is(err, ErrStateChanged) {
 		t.Fatalf("stale transition=%v", err)
 	}
 	before, err := s.InstanceByUUID(row.UUID)
 	if err != nil || before.RuntimeFailure != row.RuntimeFailure {
 		t.Fatalf("rejected transition changed evidence: %+v %v", before, err)
 	}
-	if err := s.TransitionInstances(7, []string{row.UUID}, []string{proto.InstFailed}, proto.InstStopped, "operator stop"); err != nil {
+	if err := s.TransitionInstances(row.DeploymentID, []string{row.UUID}, []string{proto.InstFailed}, proto.InstStopped, "operator stop"); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.InstanceByUUID(row.UUID)

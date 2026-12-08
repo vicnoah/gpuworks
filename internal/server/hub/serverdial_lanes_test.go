@@ -82,7 +82,7 @@ func TestServerDialIndependentDataLaneLifecycle(t *testing.T) {
 	if s == nil {
 		t.Fatal("control session missing")
 	}
-	defer s.Close()
+	defer s.End(endRevoked)
 	if s.sessionID == "" {
 		t.Fatal("reverse control handshake did not issue a data parent session")
 	}
@@ -142,7 +142,7 @@ func TestServerDialIndependentDataLaneLifecycle(t *testing.T) {
 	s.dataMu.Lock()
 	second := s.data
 	s.dataMu.Unlock()
-	s.Close()
+	s.End(endRevoked)
 	waitFor(t, 5*time.Second, second.IsClosed, "child data close")
 	waitFor(t, 5*time.Second, func() bool { return !h.Online(node.UUID) }, "old control removal")
 	waitFor(t, 5*time.Second, func() bool { return h.DialAgentWithSecret(ctx, ln.Addr().String(), bootstrapToken) == nil }, "new control registration")
@@ -150,7 +150,7 @@ func TestServerDialIndependentDataLaneLifecycle(t *testing.T) {
 	if next == nil {
 		t.Fatal("new control missing")
 	}
-	defer next.Close()
+	defer next.End(endRevoked)
 	if next.sessionID == s.sessionID {
 		t.Fatal("control generation was reused")
 	}

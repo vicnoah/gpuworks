@@ -38,6 +38,10 @@ func (s *Session) CallOnDataStream(ctx context.Context, kind, method string, par
 		return nil, ErrDataLaneUnavailable
 	}
 	dataClosed := lane.ysess.CloseChan()
+	// A retirement of the lane (ADR 0096) resets this stream while the lane
+	// stays up for its tunnels; the agent may then never answer, so the reset
+	// ends the wait as the lane closing would.
+	streamReset := lane.resetDone()
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	data, err := json.Marshal(rpcRequest{Method: method, Params: params})
@@ -69,6 +73,16 @@ func (s *Session) CallOnDataStream(ctx context.Context, kind, method string, par
 	select {
 	case env := <-ch:
 		return peerRelayRPCResult(method, env)
+	case <-streamReset:
+		select {
+		case env := <-ch:
+			return peerRelayRPCResult(method, env)
+		default:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, ErrDataLaneUnavailable
+		}
 	case <-dataClosed:
 		select {
 		case env := <-ch:

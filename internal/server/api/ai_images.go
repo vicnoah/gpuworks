@@ -71,6 +71,8 @@ func writeAskErr(w http.ResponseWriter, err error, req aihelper.AskRequest) bool
 		writeProductError(w, http.StatusConflict, ErrorAIImageInputOff, "the AI service in use is not marked as accepting images", nil)
 	case (len(req.Images) > 0 || historyImages(req.History) > 0) && aihelper.ImageRefused(err):
 		writeProductError(w, http.StatusUnprocessableEntity, ErrorAIImageRejected, "the AI service refused the images", nil)
+	case errors.Is(err, aihelper.ErrStreamStalled):
+		writeProductError(w, http.StatusGatewayTimeout, ErrorAIUpstreamStalled, err.Error(), nil)
 	default:
 		writeErr(w, http.StatusBadGateway, err)
 	}

@@ -270,7 +270,7 @@ test("a wake the cards cannot take all at once offers to wake what fits", async 
   const wakes: unknown[] = [];
   stub("wakeDeployment", async (_id: number, opts: { partial?: boolean }) => {
     wakes.push(opts);
-    if (!opts.partial) throw new APIError("WAKE_INSUFFICIENT_GPU_MEMORY", { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: ["other"] }, "GPU [1] cannot take it back", 409);
+    if (!opts.partial) throw new APIError("WAKE_INSUFFICIENT_GPU_MEMORY", { node: "n1", gpu_indexes: [1], shortfall_gib: "21.6", occupants: ["other"], sleepers: [], held_by: "occupants", can_yield: true }, "GPU [1] cannot take it back", 409);
     return { status: "waking", woken: ["inst-a"], refused: [{ instances: ["inst-b"], node: "n1", gpu_indexes: [1], occupants: ["other"], shortfall_gib: "21.6" }] };
   });
   await openDetail();
@@ -294,7 +294,7 @@ test("a GPU held by a process outside the platform is named, and waking what fit
   const wakes: unknown[] = [];
   stub("wakeDeployment", async (_id: number, opts: { partial?: boolean }) => {
     wakes.push(opts);
-    if (!opts.partial) throw new APIError("WAKE_GPU_HELD_OUTSIDE", { node: "n1", gpu_indexes: [1], shortfall_gib: "0.0", occupants: [] }, "GPU [1] is held outside", 409);
+    if (!opts.partial) throw new APIError("WAKE_GPU_HELD_OUTSIDE", { node: "n1", gpu_indexes: [1], shortfall_gib: "0.0", occupants: [], sleepers: [], held_by: "unknown", can_yield: false }, "GPU [1] is held outside", 409);
     return { status: "waking", woken: ["inst-a"], refused: [{ instances: ["inst-b"], node: "n1", gpu_indexes: [1], occupants: [], shortfall_gib: "0.0", held_outside: true }, { instances: ["inst-c"], node: "n1", gpu_indexes: [1], occupants: [], shortfall_gib: "0.0", held_outside: true }] };
   });
   await openDetail();
@@ -318,7 +318,7 @@ test("waking what fits counts replicas: a multi-node replica's ranks count once"
   stub("deploymentsPage", async () => listPage([asleep]));
   stub("deployment", async () => asleep);
   stub("wakeDeployment", async (_id: number, opts: { partial?: boolean }) => {
-    if (!opts.partial) throw new APIError("WAKE_INSUFFICIENT_GPU_MEMORY", { node: "n2", gpu_indexes: [1], shortfall_gib: "4.0", occupants: ["other"] }, "GPU [1] cannot take it back", 409);
+    if (!opts.partial) throw new APIError("WAKE_INSUFFICIENT_GPU_MEMORY", { node: "n2", gpu_indexes: [1], shortfall_gib: "4.0", occupants: ["other"], sleepers: [], held_by: "occupants", can_yield: true }, "GPU [1] cannot take it back", 409);
     return { status: "waking", woken: ["g1-leader", "g1-follower"], refused: [{ instances: ["g2-leader", "g2-follower"], node: "n2", gpu_indexes: [1], occupants: ["other"], shortfall_gib: "4.0" }] };
   });
   await openDetail();

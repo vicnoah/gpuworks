@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The controller rechecks a deployment's node requirements before every
@@ -31,7 +32,7 @@ func TestReconcileDeploymentRechecksNodeRequirements(t *testing.T) {
 		"its own vendor and node":             {map[string][]string{"gpuworks.ai/vendor": {"nvidia"}, "gpuworks.ai/node": {"requirement-node"}}, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st, err := store.Open("file:controller_requirements_"+strings.ReplaceAll(name, " ", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "controller_requirements_"+strings.ReplaceAll(name, " ", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}

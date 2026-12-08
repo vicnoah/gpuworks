@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestStorageOutageIsOnTheTimelineOfDeploymentsReadingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	readsShared := []InstanceModelFile{{ModelID: 1, ModelFileID: shared.ID, HostPath: "/mnt/gpuworks/model-archive/Qwen/Qwen3-0.6B"}}
-	if err := st.CreateInstances([]*Instance{
+	if err := st.CreateInstances(context.Background(), []*Instance{
 		{UUID: "q06-0", DeploymentID: onNFS.ID, NodeID: f.n1.ID, State: proto.InstStarting},
 		{UUID: "local-0", DeploymentID: onLocal.ID, NodeID: f.n1.ID, State: proto.InstRunning},
 		{UUID: "n2-0", DeploymentID: elsewhere.ID, NodeID: f.n2.ID, State: proto.InstRunning},

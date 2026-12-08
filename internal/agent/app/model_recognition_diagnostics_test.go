@@ -1,46 +1,49 @@
 package app
 
 import (
-	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-func TestRegisterPathPreservesRecognitionReasons(t *testing.T) {
-	for _, tc := range []struct{ name, config, cause string }{
-		{"identity", `{}`, "neither model_type nor architectures"},
-		{"weights", `{"model_type":"example"}`, "no supported checkpoint weights"},
-		{"json", `{`, "unexpected end of JSON input"},
+func TestInspectModelDirPreservesRecognitionReasons(t *testing.T) {
+	for _, tc := range []struct{ name, config, check, cause string }{
+		{"identity", `{}`, "unrecognized_model", "neither model_type nor architectures"},
+		{"weights", `{"model_type":"example"}`, "unrecognized_model", "no supported checkpoint weights"},
+		{"json", `{`, "metadata_unreadable", "unexpected end of JSON input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(tc.config), 0644); err != nil {
 				t.Fatal(err)
 			}
-			_, err := (&NodeRuntime{}).OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": dir, "inspect_metadata": true}))
-			if err == nil || !strings.Contains(err.Error(), "config.json") || !strings.Contains(err.Error(), tc.cause) {
-				t.Fatalf("recognition reason lost: %v", err)
+			got := inspectModelDirRPC(t, dir)
+			if got.Report.Recognized() || !slices.ContainsFunc(got.Findings, func(f modelmetadata.Finding) bool {
+				return f.Check == tc.check && f.Path == "config.json" && strings.Contains(f.Detail, tc.cause)
+			}) {
+				t.Fatalf("recognition reason lost: %+v", got)
 			}
-			if strings.Count(err.Error(), tc.cause) != 1 {
-				t.Fatalf("repeated cause: %v", err)
+			if strings.Count(modelmetadata.FindingsText(got.Findings), tc.cause) != 1 {
+				t.Fatalf("repeated cause: %+v", got.Findings)
 			}
 		})
 	}
 }
 
-func TestRegisterPathPreservesAssetFailures(t *testing.T) {
+func TestInspectModelDirPreservesAssetFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
-		want  []string
+		check string
+		paths []string
 	}{
-		{"empty weight", map[string]string{"config.json": `{"model_type":"example"}`, "model.safetensors": ""}, []string{"model.safetensors", "file is empty"}},
-		{"empty ONNX", map[string]string{"config.json": `{"model_type":"example"}`, "model.onnx": ""}, []string{"model.onnx", "file is empty"}},
-		{"empty SavedModel", map[string]string{"saved_model.pb": "", "variables/variables.index": ""}, []string{"saved_model.pb", "variables/variables.index", "file is empty"}},
+		{"empty weight", map[string]string{"config.json": `{"model_type":"example"}`, "model.safetensors": ""}, "metadata_unreadable", []string{"model.safetensors"}},
+		{"empty ONNX", map[string]string{"config.json": `{"model_type":"example"}`, "model.onnx": ""}, "unrecognized_model", []string{"model.onnx"}},
+		{"empty SavedModel", map[string]string{"saved_model.pb": "", "variables/variables.index": ""}, "unrecognized_model", []string{"saved_model.pb", "variables/variables.index"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -53,13 +56,15 @@ func TestRegisterPathPreservesAssetFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := (&NodeRuntime{}).OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]any{"path": dir, "inspect_metadata": true}))
-			if err == nil {
-				t.Fatal("invalid model assets were admitted")
+			got := inspectModelDirRPC(t, dir)
+			if got.Report.Recognized() {
+				t.Fatalf("recognized invalid model assets: %+v", got.Report)
 			}
-			for _, want := range tc.want {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("cause %q missing from %v", want, err)
+			for _, path := range tc.paths {
+				if !slices.ContainsFunc(got.Findings, func(f modelmetadata.Finding) bool {
+					return f.Check == tc.check && f.Path == path && f.Detail == "file is empty"
+				}) {
+					t.Errorf("missing empty-file finding for %q: %+v", path, got.Findings)
 				}
 			}
 		})

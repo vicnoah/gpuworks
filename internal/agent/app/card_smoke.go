@@ -35,7 +35,7 @@ func (n *NodeRuntime) startCardSmoke(ctx context.Context) {
 	if gpu.IsSynthetic(n.prober) {
 		return
 	}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	runner := cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card { return n.smokeCards(ctx, check) },
 		Try:   cardSmokeAttempt(check),
 		Busy: func(card cardsmoke.Card) bool {
@@ -61,10 +61,29 @@ func (n *NodeRuntime) startCardSmoke(ctx context.Context) {
 		Interval:    accelerator.RuntimeCheckPeriod,
 	})
 	if n.engine != nil {
-		n.engine.SetCardGate(n.cardSmoke.WaitIdle)
+		n.engine.SetCardGate(runner.WaitIdle)
 	}
-	n.cardSmokeCtx = ctx
-	go n.cardSmoke.Run(ctx)
+	n.cardSmoke.Store(&cardSmokeRun{runner: runner, ctx: ctx})
+	go runner.Run(ctx)
+}
+
+// cardSmokeRun is the started runtime check together with the lifetime it
+// runs for, so a check asked for outside the schedule ends when the agent
+// does. The two are published as one: a reader never sees the runner without
+// its lifetime.
+type cardSmokeRun struct {
+	runner *cardsmoke.Runner
+	ctx    context.Context
+}
+
+// runnerOrNil is the check's runner, nil where no check runs. Begin, Record,
+// Touched, CheckCard and CheckCardBudget do nothing on a nil runner, so their
+// callers need not guard.
+func (s *cardSmokeRun) runnerOrNil() *cardsmoke.Runner {
+	if s == nil {
+		return nil
+	}
+	return s.runner
 }
 
 // cardSmokeAttempt translates a runtime that never reached the card into the
@@ -149,10 +168,11 @@ func (n *NodeRuntime) CardHealthFindings(ctx context.Context, gpus []proto.GPUIn
 
 // applyRuntimeFindings marks the cards the runtime check last failed on.
 func (n *NodeRuntime) applyRuntimeFindings(gpus []proto.GPUInfo) {
-	if n.cardSmoke == nil {
+	smoke := n.cardSmoke.Load()
+	if smoke == nil {
 		return
 	}
-	outcomes := n.cardSmoke.Outcomes()
+	outcomes := smoke.runner.Outcomes()
 	if len(outcomes) == 0 {
 		return
 	}
@@ -243,7 +263,8 @@ func runtimeAttemptEvidence(outcome cardsmoke.Outcome) []accelerator.HealthField
 // failed is still found: its instances stop serving, and the failure of the
 // last of them asks it.
 func (n *NodeRuntime) recheckCardsAfterStartFailure(uuid string) {
-	if n.cardSmoke == nil || uuid == "" {
+	smoke := n.cardSmoke.Load()
+	if smoke == nil || uuid == "" {
 		return
 	}
 	idents := map[string]bool{}
@@ -263,13 +284,12 @@ func (n *NodeRuntime) recheckCardsAfterStartFailure(uuid string) {
 	if len(idents) == 0 {
 		return
 	}
-	ctx := n.cardSmokeCtx
-	if ctx == nil {
+	if smoke.ctx == nil {
 		return
 	}
 	// Off the reporting path: the check shells out per card, and an instance
 	// status must not wait for it.
-	go n.cardSmoke.CheckNow(ctx, idents)
+	go smoke.runner.CheckNow(smoke.ctx, idents)
 }
 
 // instanceCards is a seam over the engine, which starts containers and has no

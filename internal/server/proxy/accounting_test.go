@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/proxy/storeplane"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // Unit-level tests for classification and the Accountant itself. HTTP/proxy
@@ -64,7 +65,7 @@ func TestClassifyStatus(t *testing.T) {
 // reports the level; a headless follower sleeps with the leader's engine and
 // reports none of its own.
 func TestSelectDeploymentInstanceDistributedAsleepFlag(t *testing.T) {
-	st, err := store.Open("file:proxy_acct_dist_asleep?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "proxy_acct_dist_asleep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestSelectDeploymentInstanceDistributedAsleepFlag(t *testing.T) {
 	nodeA, _ := st.RegisterNode("dist-a", store.HashToken("a"), "dist-a")
 	nodeB, _ := st.RegisterNode("dist-b", store.HashToken("b"), "dist-b")
 	nodeIDsJSON := fmt.Sprintf("[%d,%d]", nodeA.ID, nodeB.ID)
-	dep, err := st.CreateDeployment(&store.Deployment{
+	dep, err := createDeployment(st, &store.Deployment{
 		ModelID: model.ID, NodeID: nodeA.ID, NodeIDs: nodeIDsJSON, ServedName: "dist",
 		Engine: "vllm", State: "active", NNodes: 2, DistGroup: "group-x",
 	})

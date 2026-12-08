@@ -3,6 +3,7 @@ import { type ColumnDef, type ColumnFiltersState, type SortingState, type RowSel
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Skeleton } from "../ui/skeleton";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../ui/table";
 import { useDataTable, DataTablePagination, DataTableColumnHeader } from "../ui/data-table";
 import { ColumnFilter } from "../../ui-kit/ColumnFilter";
@@ -165,12 +166,12 @@ export function compareSortValues(a: SortValue, b: SortValue): number {
 
 const EMPTY_ROWS: never[] = [];
 const EMPTY_FILTERS: ToolbarFilter[] = [];
-export default function ResourceTable<T extends object>({ tableId, columns, data, rowKey, loading, error, onRefresh, updatedAt,
+export default function ResourceTable<T extends object>({ tableId, columns, data, rowKey, loading, loadingRows = 0, error, errorContent, onRefresh, updatedAt,
   toolbar, toolbarExtra, pagination, pageResetKey, sort, onSortChange, onFiltersChange, onFilterStateChange, rowSelection, expandable, onRow,
   emptyDescription, emptyKind = "data", emptyAction, filteredEmptyDescription, columnSettings = true, extraFilters = EMPTY_FILTERS,
 }: {
   tableId: string; columns: ResourceColumn<T>[]; data?: T[]; rowKey: ResourceRowKey<T>;
-  loading?: boolean; error?: Error | null; onRefresh?: () => void; updatedAt?: Date | null;
+  loading?: boolean; loadingRows?: number; error?: Error | null; errorContent?: ReactNode; onRefresh?: () => void; updatedAt?: Date | null;
   toolbar?: ReactNode; toolbarExtra?: ReactNode; pagination?: ResourcePagination | false;
   /** A new external search starts the locally paginated result set at page one. */
   pageResetKey?: string;
@@ -307,6 +308,7 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
     <span className="font-semibold">{name}</span>{t("resourceTable.filterValues", { values })}
   </Button>;
   // A table with nothing to put above it (no search, filters, refresh or column settings) starts at its header.
+  const skeletonLoading = !!loading && loadingRows > 0 && !updatedAt && rows.length === 0;
   const hasToolbar = toolbar != null || chipCount > 0 || toolbarExtra != null || !!updatedAt || !!onRefresh || !!columnSettings;
   return <div className="resource-table">
     {hasToolbar && <div className="resource-table-toolbar">
@@ -324,12 +326,12 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
       <div className="resource-table-toolbar-right flex flex-nowrap items-center gap-2">
         {toolbarExtra}{updatedAt && <span className="resource-table-updated whitespace-nowrap text-label text-fg-muted" title={t("dataTable.updatedAt", { time: formatTime(updatedAt) })}>{t("dataTable.updatedAt", { time: formatClock(updatedAt) })}</span>}
         {/* Same family and size as the menu and top bar: HugeIcons at 16px in a 32px control that lines up with the search box. */}
-        {onRefresh && <Button iconOnly variant="tertiary" className="[&_svg]:size-4!" aria-label={t("dataTable.refresh")} onClick={onRefresh}><RefreshIcon /></Button>}
+        {onRefresh && <Button iconOnly variant="tertiary" className="[&_svg]:size-4!" aria-label={t("dataTable.refresh")} onClick={onRefresh} disabled={loadingRows > 0 && loading}><RefreshIcon /></Button>}
         {columnSettings && <Button iconOnly variant="tertiary" className="[&_svg]:size-4!" aria-label={t("resourceTable.settings")} onClick={() => setSettingsOpen(true)}><ColumnsIcon /></Button>}
       </div>
     </div>}
-    {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-fg-danger"><strong>{t("dataTable.loadFailed")}</strong><span>{error.message}</span>{onRefresh && <Button onClick={onRefresh}>{t("actions.retry")}</Button>}</div> : <>
-      {loading && <Spinner label={t("dataTable.refresh")} />}
+    {error && !errorContent ? <div role="alert" className="flex flex-wrap items-center gap-2 text-fg-danger"><strong>{t("dataTable.loadFailed")}</strong><span>{error.message}</span>{onRefresh && <Button onClick={onRefresh}>{t("actions.retry")}</Button>}</div> : <>
+      {loading && !loadingRows && <Spinner label={t("dataTable.refresh")} />}
       {/* DataTable has no row-props or header-cell slot at the pinned release. Table preserves
           row-specific state/title and resize handles; useDataTable owns all query mechanics. */}
       {/* Medium size: cells 14px like Zeron's DataTable, so a column's first line
@@ -368,6 +370,12 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
           })}
         </TableRow></TableHeader>
         <TableBody>
+          {skeletonLoading && Array.from({ length: loadingRows }, (_, row) => <TableRow key={`loading-${row}`} aria-hidden="true" data-loading-row>
+            {rowSelection && <TableCell><Skeleton className="h-4 w-4" /></TableCell>}
+            {expandable && <TableCell><Skeleton className="h-4 w-4" /></TableCell>}
+            {arranged.map((column, index) => <TableCell key={column.key} className="resource-table-cell" style={pinnedStyle(column, index)}><div className="flex h-8 items-center"><Skeleton className={row % 2 ? "h-4 w-2/3" : "h-4 w-3/4"} /></div></TableCell>)}
+          </TableRow>)}
+          {error && errorContent && <TableRow><TableCell colSpan={arranged.length + (rowSelection ? 1 : 0) + (expandable ? 1 : 0)}><div className="sticky left-3 w-[calc(100cqw-1.5rem)]">{errorContent}</div></TableCell></TableRow>}
           {table.getRowModel().rows.map((row, index) => {
             const props = onRow?.(row.original, row.index) ?? {};
             const checkboxProps = rowSelection?.getCheckboxProps?.(row.original);
@@ -382,7 +390,7 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
               <div className="sticky left-3 w-[calc(100cqw-1.5rem)]">{expandable.expandedRowRender(row.original, row.index, 0, true)}</div>
             </TableCell></TableRow>}</Fragment>;
           })}
-          {!table.getRowModel().rows.length && <TableRow><TableCell colSpan={arranged.length + (rowSelection ? 1 : 0) + (expandable ? 1 : 0)}>{/* The empty state holds to the visible part of a table wider than its container (100cqw
+          {!skeletonLoading && !error && !table.getRowModel().rows.length && <TableRow><TableCell colSpan={arranged.length + (rowSelection ? 1 : 0) + (expandable ? 1 : 0)}>{/* The empty state holds to the visible part of a table wider than its container (100cqw
               is the container's width, the cell pads 12px a side), so it centers in what the user sees. */}
             {/* Filtered down to nothing is not "no data": say the filters match nothing, and offer to clear them. */}
             {!loading && <div className="sticky left-3 w-[calc(100cqw-1.5rem)]">{filtered && filteredEmptyDescription
@@ -391,7 +399,7 @@ export default function ResourceTable<T extends object>({ tableId, columns, data
         </TableBody>
       </Table>
       {/* One footer row: the total on the left, Zeron's pager on the right, both in its 12px label size. */}
-      {pagination !== false && <div className="resource-table-footer flex items-center justify-between gap-4 pt-2"><span className="shrink-0 whitespace-nowrap text-label tabular-nums text-fg-muted">{t("resourceTable.total", { count: pagination ? pagination.total ?? rows.length : table.getFilteredRowModel().rows.length })}</span><DataTablePagination className="w-auto min-w-0 flex-1 px-0 py-0" table={table} pageSizeOptions={PAGE_SIZE_OPTIONS} labels={{
+      {pagination !== false && !skeletonLoading && !error && <div className="resource-table-footer flex items-center justify-between gap-4 pt-2"><span className="shrink-0 whitespace-nowrap text-label tabular-nums text-fg-muted">{t("resourceTable.total", { count: pagination ? pagination.total ?? rows.length : table.getFilteredRowModel().rows.length })}</span><DataTablePagination className="w-auto min-w-0 flex-1 px-0 py-0" table={table} pageSizeOptions={PAGE_SIZE_OPTIONS} labels={{
         firstPage: t("resourceTable.firstPage"), lastPage: t("resourceTable.lastPage"), nextPage: t("resourceTable.nextPage"), previousPage: t("resourceTable.previousPage"), rowsPerPage: t("resourceTable.rowsPerPage"),
         pageSummary: (current, count) => t("resourceTable.pageSummary", { current, count }),
         selectedRows: (_selected, total) => t("resourceTable.total", { count: pagination ? pagination.total ?? total : table.getFilteredRowModel().rows.length }),

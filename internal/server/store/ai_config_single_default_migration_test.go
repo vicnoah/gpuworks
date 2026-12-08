@@ -5,6 +5,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // openBeforeSingleDefault is a database written before the one-default
@@ -12,7 +14,7 @@ import (
 // state that build could leave behind.
 func openBeforeSingleDefault(t *testing.T, name string, rows string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +133,7 @@ func TestAIConfigSingleDefaultMigrationIndexesAnEmptyTable(t *testing.T) {
 // A database with no ai_configs table at all - a fixture that only creates what
 // it exercises - is left alone rather than failing startup.
 func TestAIConfigSingleDefaultMigrationSkipsADatabaseWithoutTheTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:ai-default-no-table?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "ai-default-no-table")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

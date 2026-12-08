@@ -239,8 +239,10 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if !slices.Equal(gotBatches, []int{32, 1}) || gotHeads != 0 || gotUploads != 0 || gotGets != 0 || changed || notices != 0 {
 					t.Errorf("warm counts batches=%v HEAD/POST/GET=%d/%d/%d notices=%d changed=%v", gotBatches, gotHeads, gotUploads, gotGets, notices, changed)
 				}
-				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 35 {
-					t.Errorf("warm native grants=%d want 2 receiver + 33 fresh sender checks", delta)
+				// Two batch reads, each one receiver grant, and one sender
+				// grant per group of 32 and 1 (ADR 0115).
+				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 4 {
+					t.Errorf("warm native grants=%d want 2 receiver + 2 sender group grants", delta)
 				}
 			case "mixed":
 				if !slices.Equal(gotBatches, []int{1, 2}) || gotHeads != 0 || gotUploads != 1 || gotGets != 1 || !changed || notices != 1 {

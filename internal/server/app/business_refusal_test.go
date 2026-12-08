@@ -148,7 +148,7 @@ func TestGateAndMemberHandlerRefusalsNameTheirReason(t *testing.T) {
 		{"gate without a generation", gate, "/api/v1/nodes", 503, refusalNoGeneration, true, "member business service is not ready"},
 		{"gate without a generation, readiness probe", gate, "/api/v1/readyz", 503, refusalNoGeneration, false, "member business service is not ready"},
 		{"gate closed for a cluster upgrade", upgrading, "/api/v1/nodes", 503, refusalClusterUpgrade, true, "CLUSTER_UPGRADE_IN_PROGRESS"},
-		{"gate liveness", gate, "/healthz", 200, "", false, ""},
+		{"gate liveness", gate, "/healthz", 200, "", false, `"status":"ok"`},
 		{"member handler without business", func(b *businessRefusals) http.Handler { return memberServiceHandler(nil, nil, b) }, "/api/v1/nodes", 503, refusalNoHandler, true, "member business service is not ready"},
 		{"member handler without a member", func(b *businessRefusals) http.Handler { return memberServiceHandler(ok, nil, b) }, "/api/v1/nodes", 503, refusalNoHandler, true, "member business service is not ready"},
 		{"member handler liveness", func(b *businessRefusals) http.Handler { return memberServiceHandler(ok, nil, b) }, "/healthz", 200, "", false, ""},
@@ -195,8 +195,7 @@ func TestRefusalHeaderCarriesOnlyListedCodes(t *testing.T) {
 		"no_business_generation": "no_business_generation", "generation_changed": "generation_changed",
 		"proof_missing": "proof_missing", "expired": "proof_expired", "stopped": "proof_stopped",
 		"run_canceled": "proof_run_canceled", "proof_canceled": "proof_canceled", "headroom": "proof_headroom",
-		"epoch_changed": "proof_epoch_changed", "proof_owner_changed": "proof_owner_changed",
-		"renewal_unavailable": "renewal_unavailable", "request_canceled": "request_canceled", "request_deadline": "request_deadline",
+		"renewal_unavailable": "other", "request_deadline": "request_deadline",
 		"10.0.0.7:9002 refused": "other", "": "other",
 	}
 	for word := range gateWordCodes {

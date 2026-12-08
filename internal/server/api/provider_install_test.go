@@ -18,12 +18,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstallAgentOnInstanceContinuesAfterPrecheckError(t *testing.T) {
 	drv := &apiPrecheckErrorProviderDriver{}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_install_precheck_error_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_install_precheck_error_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestInstallAgentOnInstanceContinuesAfterPrecheckError(t *testing.T) {
 func TestInstallAgentOnInstanceRejectsInvalidServerURLBeforeCreatingNode(t *testing.T) {
 	drv := &apiInstallProviderDriver{}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_install_invalid_url_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_install_invalid_url_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func (d *apiInstallFailingProviderDriver) InstallAgentWithReport(context.Context
 // and tunnels (Cloudflare) replace 502 bodies with their own error page.
 func TestInstallAgentOnInstanceFailureKeepsReasonOutOfGatewayStatus(t *testing.T) {
 	provider.Register(&apiInstallFailingProviderDriver{})
-	st, err := store.Open("file:api_provider_install_failure_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_install_failure_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func TestInstallAgentOnInstanceFailureKeepsReasonOutOfGatewayStatus(t *testing.T
 func providerInstallHandlers(t *testing.T, drv provider.Driver, dbName, kind string) (*apiHandlers, *store.Store, uint) {
 	t.Helper()
 	provider.Register(drv)
-	st, err := store.Open("file:"+dbName+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, dbName), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

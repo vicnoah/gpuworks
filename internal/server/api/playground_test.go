@@ -15,11 +15,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
 func TestPlaygroundCatalogIncludesDeploymentsWithoutAssistantConfigs(t *testing.T) {
-	st, err := store.Open("file:playground_catalog_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_catalog_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestPlaygroundCatalogIncludesDeploymentsWithoutAssistantConfigs(t *testing.
 		t.Fatal(err)
 	}
 	node, _ := st.RegisterNode("playground-node", store.HashToken("token"), "playground-node")
-	dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "qwen-asr", State: "active", Engine: "vllm", PriorityScheduling: true})
+	dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "qwen-asr", State: "active", Engine: "vllm", PriorityScheduling: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestPlaygroundCatalogIncludesDeploymentsWithoutAssistantConfigs(t *testing.
 		t.Fatal(err)
 	}
 	emptyModel, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/empty", Revision: "main", Name: "empty", Operations: `[]`, InputModalities: `[]`})
-	emptyDep, _ := st.CreateDeployment(&store.Deployment{ModelID: emptyModel.ID, NodeID: node.ID, ServedName: "empty", State: "active", Engine: "vllm"})
+	emptyDep, _ := createDeployment(st, &store.Deployment{ModelID: emptyModel.ID, NodeID: node.ID, ServedName: "empty", State: "active", Engine: "vllm"})
 	if _, err := st.CreateInstance(&store.Instance{UUID: "empty-instance", DeploymentID: emptyDep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30001}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,13 +113,13 @@ func TestPlaygroundCatalogIncludesDeploymentsWithoutAssistantConfigs(t *testing.
 }
 
 func TestPlaygroundCatalogUsesCurrentModelOperations(t *testing.T) {
-	st, err := store.Open("file:playground_snapshot_contract_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_snapshot_contract_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	model, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/video", Revision: "main", Name: "video", Meta: `{"architectures":["CausalLM"]}`, Operations: `[{"type":"openai.video.generate"}]`, InputModalities: `["text"]`})
 	node, _ := st.RegisterNode("snapshot-node", store.HashToken("token"), "snapshot-node")
-	dep, _ := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video", State: "active", Engine: "sglang"})
+	dep, _ := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "video", State: "active", Engine: "sglang"})
 	contract := json.RawMessage(`{"health_endpoint":"/health","operations":[{"type":"openai.embeddings"}]}`)
 	desired, _ := json.Marshal(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{APIContract: contract}})
 	_, _ = st.CreateInstance(&store.Instance{UUID: "snapshot-instance", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, DesiredStateJSON: string(desired)})
@@ -141,19 +142,19 @@ func TestPlaygroundCatalogUsesCurrentModelOperations(t *testing.T) {
 }
 
 func TestPlaygroundCatalogDeduplicatesRolloutsAndPrefersServingDeployment(t *testing.T) {
-	st, err := store.Open("file:playground_rollout_dedupe_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_rollout_dedupe_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	model, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/video", Revision: "main", Name: "video", Operations: `[{"type":"openai.video.generate"}]`, InputModalities: `["text"]`})
 	node, _ := st.RegisterNode("rollout-node", store.HashToken("token"), "rollout-node")
-	serving, _ := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", State: "active", Engine: "sglang"})
+	serving, _ := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", State: "active", Engine: "sglang"})
 	contract := json.RawMessage(`{"health_endpoint":"/health","operations":[{"type":"openai.embeddings"}]}`)
 	desired, _ := json.Marshal(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{APIContract: contract}})
 	_, _ = st.CreateInstance(&store.Instance{UUID: "serving-instance", DeploymentID: serving.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, DesiredStateJSON: string(desired)})
 	// Written as a row from before served names were unique: a create now
 	// refuses the name the serving deployment holds.
-	pending := &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", State: "active", Engine: "vllm"}
+	pending := &store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: node.ID, ServedName: "stable-name", State: "active", Engine: "vllm"}
 	if err := st.DB().Create(pending).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestPlaygroundCatalogDeduplicatesRolloutsAndPrefersServingDeployment(t *tes
 }
 
 func TestPlaygroundCatalogDropsTranscriptionTheEngineDoesNotServe(t *testing.T) {
-	st, err := store.Open("file:playground_openapi_paths?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_openapi_paths"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestPlaygroundCatalogDropsTranscriptionTheEngineDoesNotServe(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, State: "active", Engine: "vllm"})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, State: "active", Engine: "vllm"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +249,7 @@ func TestPlaygroundCatalogDropsTranscriptionTheEngineDoesNotServe(t *testing.T) 
 }
 
 func TestPlaygroundCatalogOmitsDeploymentsThatCannotServe(t *testing.T) {
-	st, err := store.Open("file:playground_unservable_catalog_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_unservable_catalog_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func TestPlaygroundCatalogOmitsDeploymentsThatCannotServe(t *testing.T) {
 	}
 	add := func(name, uuid, state string, sleep, port int) *store.Deployment {
 		t.Helper()
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, State: "active", Engine: "vllm"})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: name, State: "active", Engine: "vllm"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +312,7 @@ func TestPlaygroundCatalogOmitsDeploymentsThatCannotServe(t *testing.T) {
 	add("starting-model", "starting-instance", proto.InstStarting, 0, 0)
 	// A newer failed rollout of a name that is already serving must not
 	// replace that serving deployment, and must not add a second entry.
-	failedRollout := &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "running-model", State: "active", Engine: "vllm"}
+	failedRollout := &store.Deployment{TenantID: store.DefaultTenantID, OwnerAccountID: 1, ModelID: model.ID, NodeID: node.ID, ServedName: "running-model", State: "active", Engine: "vllm"}
 	if err := st.DB().Create(failedRollout).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +367,7 @@ func TestPlaygroundCatalogOmitsDeploymentsThatCannotServe(t *testing.T) {
 // the declared count, one when the stored contract predates the field, and no
 // key at all for an operation that takes none.
 func TestPlaygroundCatalogResolvesReferenceImageLimits(t *testing.T) {
-	st, err := store.Open("file:playground_reference_images_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_reference_images_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +380,7 @@ func TestPlaygroundCatalogResolvesReferenceImageLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: item.served, State: "active", Engine: "vllm"})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: item.served, State: "active", Engine: "vllm"})
 		if err != nil {
 			t.Fatal(err)
 		}

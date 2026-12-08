@@ -19,7 +19,7 @@ export function cacheNodeRows(storage: Storage, nodes: Node[]): CacheNodeRow[] {
   for (const [uuid, target] of targets) {
     if (active.has(uuid) || !target.override_only) continue;
     const node = inventory.get(uuid);
-    rows.push({ node_uuid: uuid, node_name: target.node_name || node?.name || node?.hostname || uuid, state: "inactive", writable: false, active: false, target, node });
+    rows.push({ node_uuid: uuid, node_name: target.node_name || node?.name || node?.hostname || uuid, state: "inactive", writable: false, checks: [], active: false, target, node });
   }
   return rows;
 }

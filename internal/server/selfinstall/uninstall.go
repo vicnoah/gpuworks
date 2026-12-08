@@ -68,11 +68,20 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 	}
 	i.adoptLayout(inst.Config, false, false)
 	report.Layout, report.Mode, report.ServiceUser = i.layout, inst.Mode, inst.ServiceUser
+	// After adoptLayout, so a data directory server.yaml puts outside the
+	// installation is the one asked (docs/adr/0113 decision 8).
+	if err := i.refuseClusterMember("uninstall"); err != nil {
+		return report, err
+	}
 	paths, err := i.uninstallPaths(req.Purge, inst.Config.Log.File)
 	if err != nil {
 		return report, err
 	}
 	if err := i.validateUninstall(paths, req.Purge); err != nil {
+		return report, err
+	}
+	dropIns, err := i.uninstallDropIns(ctx, inst.Mode)
+	if err != nil {
 		return report, err
 	}
 	if req.Purge {
@@ -86,12 +95,13 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 	if inst.ServiceUser != "" {
 		report.Kept = append(report.Kept, "service account and group: "+inst.ServiceUser+" (existing accounts may be shared)")
 	}
+	report.Kept = append(report.Kept, dropIns.Keep...)
 	var resources []uninstallcheck.Item
 	report.Checklist, resources = i.uninstallChecklist(ctx, req, report, inst)
 	if err := i.printUninstallChecklist(report.Checklist); err != nil {
 		return report, err
 	}
-	if err := i.printUninstallPlan(report, paths); err != nil {
+	if err := i.printUninstallPlan(report, paths, dropIns.Remove); err != nil {
 		return report, err
 	}
 	if req.DryRun {
@@ -101,6 +111,7 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 		} else if inst.Mode == ModeLaunchd {
 			report.Removed = append(report.Removed, i.layout.LaunchdPath())
 		}
+		report.Removed = append(report.Removed, dropIns.Remove...)
 		return report, nil
 	}
 	if err := checkUninstallResources(req, resources); err != nil {
@@ -134,6 +145,12 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 	}
 	if err := i.validateUninstall(paths, req.Purge); err != nil {
 		return report, err
+	}
+	// Only the drop-ins the operator confirmed are removed.
+	if freshDropIns, err := i.uninstallDropIns(ctx, inst.Mode); err != nil {
+		return report, err
+	} else if !sameDropInPlan(freshDropIns, dropIns) {
+		return report, errors.New("installation changed during confirmation; run uninstall again")
 	}
 	report.Checklist, resources = i.uninstallChecklist(ctx, req, report, fresh)
 	if err := i.printUninstallChecklist(report.Checklist); err != nil {
@@ -196,9 +213,20 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 		}
 		report.Removed = append(report.Removed, path)
 	}
+	// The product's drop-ins go only once the unit is gone: had removing it
+	// failed, the unit written back above would still start with them. Under
+	// another mode these are a retry's (uninstallDropIns).
+	if err := i.removeProductDropIns(ctx, dropIns.Remove, &report); err != nil {
+		return report, err
+	}
 	// The build's host steps are undone while the files they may read are
 	// still there.
 	if err := i.runUninstallHooks(ctx, inst.Mode); err != nil {
+		return report, err
+	}
+	// After the hooks, which remove what else they left beside the drop-ins
+	// (an earlier release's host-identity-exec).
+	if err := i.removeEmptyDropInDir(ctx, dropIns, &report); err != nil {
 		return report, err
 	}
 	for _, path := range paths {
@@ -223,7 +251,7 @@ func (i *Installer) Uninstall(ctx context.Context, req UninstallRequest, beforeS
 	return report, nil
 }
 
-func (i *Installer) printUninstallPlan(report UninstallReport, paths []string) error {
+func (i *Installer) printUninstallPlan(report UninstallReport, paths, dropIns []string) error {
 	if i.io.Quiet || i.io.Out == nil {
 		return nil
 	}
@@ -232,6 +260,9 @@ func (i *Installer) printUninstallPlan(report UninstallReport, paths []string) e
 	say("installation: %s (%s)", i.layout.Dir, report.Mode)
 	say("stop: the local server and its public entry point; remove their autostart definitions")
 	for _, path := range paths {
+		say("remove: %s", path)
+	}
+	for _, path := range dropIns {
 		say("remove: %s", path)
 	}
 	if report.Purge {

@@ -22,6 +22,7 @@ import { useConsoleUpgrade } from "./useConsoleUpgrade";
 import ServerAgentNotice from "./ServerAgentNotice";
 import TemplatesSkippedNotice from "./TemplatesSkippedNotice";
 import UsageReportSwitch from "./UsageReportSwitch";
+import { consoleExtensions } from "../../extensions";
 
 const { Text } = Typography;
 
@@ -223,11 +224,14 @@ export default function UpdatesCard() {
     return <Badge size="sm" status="warning">{t("updates.available")}</Badge>;
   };
 
+  // Without an online channel (the server says so) nothing can be picked,
+  // checked or applied from one; the uploads and the archive command remain.
+  const hasChannel = status?.has_channel !== false;
   const actionsOf = (row: Row) => {
     const canApply = Boolean(status?.available && row.latest && row.updateAvailable && row.compatible);
     if (row.key === "server") {
       if (!status?.server.self_upgrade) {
-        const browseVersions = <Button variant="secondary" size="sm" onClick={openVersions}>{t("versionPicker.browse")}</Button>;
+        const browseVersions = hasChannel && <Button variant="secondary" size="sm" onClick={openVersions}>{t("versionPicker.browse")}</Button>;
         const dir = status?.server.install_dir;
         // An installed server that nothing would start again: the fix is to
         // run it behind its supervisor, which restart does on a host and the
@@ -251,13 +255,25 @@ export default function UpdatesCard() {
           );
         }
         // A cluster member is not offered the single-server command: it
-        // refuses there too.
+        // refuses there too. Without a channel it upgrades from an archive.
         const offerCommand = status?.server.self_upgrade_blocker !== "cluster_member";
+        // A settings tab that upgrades the cluster takes the package there.
+        const clusterTab = offerCommand ? undefined : clusterUpgradeTab();
+        if (clusterTab) {
+          const tab = t(clusterTab.labelKey);
+          return (
+            <div className="flex flex-col gap-0.5">
+              <span className="text-muted-foreground">{t("updates.blocker.cluster_member_tab", { tab })}</span>
+              <a href={`#${clusterTab.key}`}>{t("updates.openClusterUpgrade", { tab })}</a>
+            </div>
+          );
+        }
+        const command = hasChannel ? "sudo gpuworks upgrade" : "sudo gpuworks upgrade --archive <file>";
         return (
           <Space direction="vertical" size={2}>
-              {browseVersions}
-            {offerCommand && <span className="inline-flex items-center gap-1"><Text code>sudo gpuworks upgrade</Text>
-              <CopyButton size="small" text="sudo gpuworks upgrade" label={tCommon("gpuHealth.copyCommand")} />
+            {browseVersions}
+            {offerCommand && <span className="inline-flex items-center gap-1"><Text code>{command}</Text>
+              <CopyButton size="small" text={command} label={tCommon("gpuHealth.copyCommand")} />
             </span>}
             {status?.server.self_upgrade_blocker && <Text type="secondary">{t(`updates.blocker.${status.server.self_upgrade_blocker}`, { defaultValue: status.server.self_upgrade_blocker })}</Text>}
           </Space>
@@ -265,9 +281,9 @@ export default function UpdatesCard() {
       }
       return (
         <Space wrap>
-          <Button size="sm" onClick={openVersions} disabled={serverState === "upToDate" || Boolean(busy) || waiting || loading}>
+          {hasChannel && <Button size="sm" onClick={openVersions} disabled={serverState === "upToDate" || Boolean(busy) || waiting || loading}>
             {t("versionPicker.title")}
-          </Button>
+          </Button>}
           <UploadButton label={t("updates.uploadServer")} accept=".tgz,.gz,application/gzip"
             disabled={busy !== "" || waiting} loading={busy === "serverUpload"}
             onFile={file => upgradeServer("serverUpload", () => api.uploadServerArchive(file))} />
@@ -278,11 +294,11 @@ export default function UpdatesCard() {
     return (
       <Space wrap>
         {/* The channel's catalog replaces an uploaded one only on request: it would delete the versions only the upload has. */}
-        <Button variant="secondary" size="sm" disabled={!(canApply || row.replacesUpload) || busy !== ""}
+        {hasChannel && <Button variant="secondary" size="sm" disabled={!(canApply || row.replacesUpload) || busy !== ""}
           loading={busy === (images ? "images" : "templates")}
           onClick={() => row.replacesUpload ? setReplacing(row) : void (images ? updateImages() : updateTemplates())}>
           {t(row.replacesUpload ? "updates.useChannel" : "updates.apply")}
-        </Button>
+        </Button>}
         <UploadButton label={images ? t("updates.uploadManifest") : t("updates.uploadPackage")}
           accept={images ? ".json,application/json" : ".tgz,.gz,application/gzip"}
           disabled={busy !== ""} loading={busy === (images ? "imagesUpload" : "templatesUpload")}
@@ -294,8 +310,10 @@ export default function UpdatesCard() {
   const columns: ColumnsType<Row> = [
     { title: t("updates.updateItem"), dataIndex: "name", key: "name", render: (_, row) => <span className="gw-item-name">{row.name}</span> },
     { title: t("updates.current"), key: "current", render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.current")}</span>{row.current || "—"}</> },
-    { title: t("updates.channelLatest"), key: "latest", render: (_, row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
-    { title: t("updates.state"), key: "state", render: (_, row) => stateOf(row) },
+    ...(hasChannel ? [
+      { title: t("updates.channelLatest"), key: "latest", render: (_: unknown, row: Row) => <><span className="gw-mini-label" aria-hidden="true">{t("updates.channelLatest")}</span>{row.latest ? <Text>{row.latest}</Text> : <Text type="secondary">—</Text>}</> },
+      { title: t("updates.state"), key: "state", render: (_: unknown, row: Row) => stateOf(row) },
+    ] : []),
     { title: t("updates.actions"), key: "actions", render: (_, row) => actionsOf(row) },
   ];
 
@@ -332,7 +350,7 @@ export default function UpdatesCard() {
     <Card id="updates" classNames={{ header: "gw-card-head", body: "gw-card-body" }} title={<div className="gw-card-title">
       <span>{t("updates.title")}</span>
       <div className="gw-preferences">
-        {status && (
+        {status && hasChannel && (
           <Space align="center">
             <Switch id="update-auto-check" label={t("updates.autoCheck")} checked={status.auto_check}
               className="p-0" aria-busy={savingAutoCheck}
@@ -353,7 +371,7 @@ export default function UpdatesCard() {
             {loadError && <Notice tone="danger" title={loadError} />}
             {status && notChecked && !loading && !loadError && <Notice tone="info" title={t("updates.notChecked")}>{t("updates.notCheckedHelp")}</Notice>}
             {status && !notChecked && !status.available && !loading && <UnavailableAlert status={status} channelName={channelName(status.channel)} />}
-            <div className="gw-toolbar">
+            {hasChannel && <div className="gw-toolbar">
               {status && <div className="gw-channel">
                 <span className="gw-channel-label">{t("updates.channel")}</span>
                 <OptionSelect aria-label={t("updates.channel")} value={channel} options={channelOptions}
@@ -365,7 +383,7 @@ export default function UpdatesCard() {
                 {status && (loading || !notChecked) && <span>{loading ? t("updates.checking") : t("updates.checkedAt", { time: formatTime(status.checked_at) })}</span>}
                 <Button variant="secondary" leadingIcon={ConsoleIcon.refresh} loading={loading} aria-busy={loading} onClick={() => void check(true)}>{t("updates.check")}</Button>
               </div>
-            </div>
+            </div>}
             {status && <div className="gw-items-table">
               <Table<Row> rowKey="key" size="small" pagination={false} loading={loading}
                 dataSource={rowsOf(status, names)} columns={columns}
@@ -462,10 +480,13 @@ function RunningBuild({ version, build }: { version: string; build?: ServerBuild
 
 // UnavailableAlert says why the channel could not be read, so an empty channel
 // is not mistaken for a network problem and a proxy that rewrites answers is
-// not mistaken for either.
+// not mistaken for either. An edition with no online channel is told how it
+// updates instead.
 function UnavailableAlert({ status, channelName }: { status: UpdateStatus; channelName: string }) {
   const { t } = useTranslation("settings");
   switch (status.unavailable_reason) {
+    case "no_channel":
+      return <Notice tone="info" title={t("updates.noChannel")}>{t("updates.noChannelFix")}</Notice>;
     case "unpublished":
       return <Notice tone="info" title={t("updates.unpublished", { channel: channelName })}>{t("updates.unpublishedHelp")}</Notice>;
     case "invalid":
@@ -473,4 +494,9 @@ function UnavailableAlert({ status, channelName }: { status: UpdateStatus; chann
     default:
       return <Notice tone="warning" title={t("updates.unavailable")}>{t("updates.unavailableHelp")}</Notice>;
   }
+}
+
+/** clusterUpgradeTab is the extension settings tab that upgrades a control-plane cluster, if one is registered. */
+function clusterUpgradeTab() {
+  return consoleExtensions().flatMap((extension) => extension.settingsTabs ?? []).find((tab) => tab.serves?.includes("cluster-upgrade"));
 }

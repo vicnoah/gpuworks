@@ -44,7 +44,7 @@ func newSleepStateFixture(t *testing.T) sleepStateFixture {
 	fix := sleepStateFixture{listFixture: f, node: node}
 
 	makeDeployment := func(name string, replicas int) *store.Deployment {
-		dep, err := f.st.CreateDeployment(&store.Deployment{Name: name, ServedName: name, Engine: "vllm", ModelID: model.ID,
+		dep, err := createDeployment(f.st, &store.Deployment{Name: name, ServedName: name, Engine: "vllm", ModelID: model.ID,
 			NodeID: node.ID, Replicas: replicas, Sleepable: true})
 		if err != nil {
 			t.Fatal(err)
@@ -253,7 +253,7 @@ func TestDeploymentWithoutServingReplicaIsNotAsleep(t *testing.T) {
 		{name: "failed-instance", state: proto.InstFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dep, err := f.st.CreateDeployment(&store.Deployment{Name: tc.name, ServedName: tc.name, Engine: "vllm",
+			dep, err := createDeployment(f.st, &store.Deployment{Name: tc.name, ServedName: tc.name, Engine: "vllm",
 				NodeID: f.node.ID, Replicas: 1, Sleepable: true})
 			if err != nil {
 				t.Fatal(err)

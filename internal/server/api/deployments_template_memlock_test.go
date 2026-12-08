@@ -9,13 +9,14 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The preview is the launch the instance will get, so the runtime block the
 // deploy page and the instance detail show carries the ulimit the spec asked
 // for, and the deployment's own memlock setting replaces it.
 func TestEvaluatePreviewCarriesTheTemplateMemlockUlimit(t *testing.T) {
-	st, err := store.Open("file:evaluate_template_memlock?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "evaluate_template_memlock"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestEvaluatePreviewCarriesTheTemplateMemlockUlimit(t *testing.T) {
 		"the spec asks for unlimited locked memory": {body("pinned", ""), []string{"--ulimit", "memlock=-1:-1"}},
 		"a spec stating none adds nothing":          {body("plain", ""), nil},
 		"the draft's own limit replaces the spec's": {body("pinned", `,"container_overrides":{"docker_args":["--ulimit","memlock=4096"]}`), []string{"--ulimit", "memlock=4096"}},
-		"other docker args keep their place":        {body("pinned", `,"container_overrides":{"docker_args":["--cap-add","SYS_NICE"]}`), []string{"--cap-add", "SYS_NICE", "--ulimit", "memlock=-1:-1"}},
+		"other docker args keep their place":        {body("pinned", `,"container_overrides":{"docker_args":["--group-add","video"]}`), []string{"--group-add", "video", "--ulimit", "memlock=-1:-1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, raw := evaluateForFieldErrors(t, h, test.body)

@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A transient SELECT failure must not look like a real restrictive policy.
@@ -19,7 +20,7 @@ import (
 func TestSecuritySettingsReadFailureDoesNotReplacePolicy(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPatch} {
 		t.Run(method, func(t *testing.T) {
-			st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, ""), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +34,7 @@ func TestSecuritySettingsReadFailureDoesNotReplacePolicy(t *testing.T) {
 				router.ServeHTTP(w, req)
 				return w
 			}
-			const original = `{"playground_preview_network":true,"inference_open_access":true}`
+			const original = `{"playground_preview_network":true,"inference_open_access":true,"container_host_access":true}`
 			if w := call(http.MethodPatch, original); w.Code != http.StatusOK {
 				t.Fatalf("initial policy: %d %s", w.Code, w.Body)
 			}

@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sort"
 	"time"
@@ -75,8 +76,12 @@ type Actions interface {
 	// ScaleReplicas sets the deployment's replica count; of a PD deployment,
 	// the count of one role (role is empty for any other).
 	ScaleReplicas(deploymentID uint, role string, replicas int) error
-	// MarkFired records that a schedule's occurrence at at was handled.
-	MarkFired(scheduleID uint, at time.Time) error
+	// ClaimOccurrence records that a schedule's occurrence at at is being
+	// handled, before it is carried out, and reports whether this call made
+	// the claim. A claim never moves back: an occurrence one evaluator
+	// claimed (another member's, after a leader change mid-action, or a late
+	// evaluation) is not claimed again, so it is carried out at most once.
+	ClaimOccurrence(scheduleID uint, at time.Time) (bool, error)
 	// Record adds an event to the deployment's timeline.
 	Record(deploymentID uint, code string, params map[string]any)
 }
@@ -114,6 +119,9 @@ type Evaluator struct {
 	wake    chan struct{}
 	// res is the residency arbiter, nil when off (WithResidency).
 	res *residencyState
+	// limits is the server's limit, nil when nothing limits it
+	// (WithLimits).
+	limits Limits
 }
 
 // New returns an evaluator. log may be nil.
@@ -268,7 +276,7 @@ func (e *Evaluator) schedules(now time.Time) {
 			continue
 		}
 		if stale {
-			if err := e.actions.MarkFired(s.ID, at); err != nil {
+			if _, err := e.actions.ClaimOccurrence(s.ID, at); err != nil {
 				e.log.Warn("automation: mark a stale occurrence", "schedule", s.ID, "err", err)
 			}
 			continue
@@ -283,12 +291,30 @@ func (e *Evaluator) schedules(now time.Time) {
 	}
 }
 
-// fire carries out one occurrence and marks it handled whatever the outcome:
-// a failed order is recorded and not retried, so an order that cannot be
-// carried out (say, a deployment that cannot sleep) does not repeat every tick.
+// fire claims one occurrence and, when the claim is this evaluator's, carries
+// it out. The claim comes first and stands whatever the outcome: a failed
+// order is recorded and not retried, so an order that cannot be carried out
+// (say, a deployment that cannot sleep) does not repeat every tick, and an
+// occurrence whose order was cut short (the leader stopped mid-action) is not
+// carried out a second time by the next leader. An occurrence whose claim
+// cannot be written is not carried out; the next tick tries again.
 func (e *Evaluator) fire(s Schedule, at time.Time) {
+	claimed, err := e.actions.ClaimOccurrence(s.ID, at)
+	if err != nil {
+		e.log.Warn("automation: claim an occurrence", "schedule", s.ID, "err", err)
+		return
+	}
+	if !claimed {
+		return
+	}
 	params := map[string]any{"trigger": TriggerSchedule, "schedule_id": s.ID, "scheduled_at": at.UTC().Format(time.RFC3339)}
-	var err error
+	if code, skip := e.skipped(s); skip {
+		skipped := copyParams(params)
+		skipped["action"] = s.Action
+		skipped["reason_code"] = code
+		e.actions.Record(s.DeploymentID, EventScheduleActionSkipped, skipped)
+		return
+	}
 	switch s.Action {
 	case "sleep":
 		params["level"] = s.SleepLevel
@@ -320,6 +346,10 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 	default:
 		return
 	}
+	if errors.Is(err, ErrOrderCut) {
+		e.log.Warn("automation: scheduled order cut short by a new leadership term", "schedule", s.ID, "deployment", s.DeploymentID, "action", s.Action, "err", err)
+		return
+	}
 	if err != nil {
 		failed := copyParams(params)
 		failed["action"] = s.Action
@@ -330,9 +360,6 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 		e.actions.Record(s.DeploymentID, EventScheduleActionFailed, failed)
 		e.log.Warn("automation: scheduled order failed", "schedule", s.ID, "deployment", s.DeploymentID, "action", s.Action, "err", err)
 	}
-	if err := e.actions.MarkFired(s.ID, at); err != nil {
-		e.log.Warn("automation: mark an occurrence handled", "schedule", s.ID, "err", err)
-	}
 }
 
 func copyParams(in map[string]any) map[string]any {
@@ -342,6 +369,14 @@ func copyParams(in map[string]any) map[string]any {
 	}
 	return out
 }
+
+// ErrOrderCut is the error of an order the leadership term could no longer
+// carry out because another member's term has begun (the scheduling
+// generation it began with is no longer current). Like an order cut short
+// when the leader stops, it is neither recorded as failed nor carried out
+// again: the occurrence was claimed, and the member that leads now places
+// what the deployment then asks for.
+var ErrOrderCut = errors.New("the order was cut short: another member's leadership term has begun")
 
 // coded is an error with a stable product code (messages.ProductError).
 type coded interface{ Code() string }

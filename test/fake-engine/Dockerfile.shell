@@ -1,0 +1,13 @@
+# The fake engine on busybox (gpuworks/fake-engine:test-sh), for tests that
+# need a shell inside the engine container: writing a log marker, opening a
+# terminal. It is a separate file so that a plain `docker build` of the
+# default Dockerfile, with or without BuildKit, never needs this base image.
+# Build it with `make fake-engine-shell-image`.
+#
+# The base image must be declared before the first FROM (see
+# Dockerfile.prestart). GPUWORKS_L3_SHELL_BASE_IMAGE is the same variable the
+# L3 suite and CI already set to point at a mirror.
+ARG GPUWORKS_L3_SHELL_BASE_IMAGE=busybox:1.36
+FROM ${GPUWORKS_L3_SHELL_BASE_IMAGE}
+ADD aliases.tar /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/fake-engine"]

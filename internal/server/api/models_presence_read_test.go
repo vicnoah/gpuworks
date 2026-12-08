@@ -43,7 +43,7 @@ func TestModelPresenceReadWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := store.User{Username: "presence-reader", PasswordHash: admin.PasswordHash, Role: "user"}
+	user := store.User{TenantID: store.DefaultTenantID, Username: "presence-reader", PasswordHash: admin.PasswordHash, Role: "user"}
 	if err := rig.st.DB().Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}

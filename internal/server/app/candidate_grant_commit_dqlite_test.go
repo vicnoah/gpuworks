@@ -58,9 +58,9 @@ func (tx *candidateGrantCommitTx) Commit() error {
 }
 
 func TestNativeCandidateFinalUnknownCommitDoesNotAuthorize(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	var before store.ClusterAdmission
 	db := f.stores[0].DB()
 	if err := db.Where("key_fingerprint = ?", f.keys[0]).First(&before).Error; err != nil {
@@ -87,9 +87,9 @@ func TestNativeCandidateFinalUnknownCommitDoesNotAuthorize(t *testing.T) {
 }
 
 func TestNativePublicManifestVerifierRetainsFreshGrantsAndFinalPointerOrder(t *testing.T) {
+	f := newCandidateGrantFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	f := newCandidateGrantFixture(t, ctx)
 	db := f.stores[0].DB()
 	source := f.pointers[0]
 	var before store.ClusterAdmission

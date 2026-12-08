@@ -11,6 +11,8 @@ const (
 
 // PlatformToken authenticates the management API and MCP as its user. Only
 // the SHA-256 of the token is kept; the clear prefix is for display.
+//
+// Ownership: tenant.
 type PlatformToken struct {
 	ID         uint   `gorm:"primaryKey"`
 	UserID     uint   `gorm:"index"`

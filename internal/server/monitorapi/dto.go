@@ -7,6 +7,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/monitor"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
@@ -192,13 +193,14 @@ func deploymentPlacement(dep monitor.DeploymentRef, instances []monitor.Instance
 // per-instance sibling for replicas[].state). It derives nothing of its own,
 // so the monitor cannot read a deployment differently from its list row: a
 // deployment reads asleep exactly when the gateway refuses it for sleep.
-func deploymentState(deployment monitor.DeploymentRef) string {
-	switch deployment.State {
+func deploymentState(dep monitor.DeploymentRef) string {
+	switch dep.State {
 	case serviceRunning, serviceOffline, serviceFailed:
-		return deployment.State
+		return dep.State
 	case "asleep", "sleeping":
 		return serviceAsleep
-	case "pending", "pulling", "starting":
+	case "pending", "pulling", "starting", deployment.StatePartial:
+		// A partial PD deployment still needs a required role before it can serve.
 		return serviceStarting
 	default: // stopped, deleting
 		return serviceStopped

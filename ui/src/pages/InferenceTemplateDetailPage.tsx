@@ -7,9 +7,10 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next";
 
 import { api, type EvaluateResponse, type InferenceSpec, type InferenceTemplate, type InferenceTemplateDetail, type InferenceTemplateIssue } from "../api";
-import { apiErrorText } from "../apiError";
+import { APIError, apiErrorText } from "../apiError";
 import { Button as ActionButton } from "../components/ui/button";
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
+import { Result } from "../ui-kit/Result";
 import { confirm, message as feedback } from "../ui-kit/feedback";
 import TemplateWarnings from "../components/TemplateWarnings";
 import PageHeader from "../components/PageHeader";
@@ -90,7 +91,11 @@ export default function InferenceTemplateDetailPage() {
       setYAML(""); setSavedYAML(""); setYAMLState("idle"); setEditError(undefined);
       const values = [...new Set(value.specs.map((spec) => spec.engine))];
       setEngine((current) => values.includes(current) ? current : (values.includes(value.detected_support?.preferred_engine || "") ? value.detected_support!.preferred_engine : values[0] || ""));
-    } catch (reason) { setError((reason as Error).message); }
+    } catch (reason) {
+      // The server has no template under this model_id: nothing to retry.
+      if (reason instanceof APIError && reason.status === 404) setModel(undefined);
+      else setError((reason as Error).message);
+    }
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, [modelID]);
@@ -240,7 +245,7 @@ export default function InferenceTemplateDetailPage() {
 
   if (loading) return <div className="template-detail-loading"><Spin size="large" /></div>;
   if (error) return <Alert type="error" showIcon message={t("detail.loadFailed", { detail: error })} action={<Button onClick={() => void load()}>{t("flat.retry")}</Button>} />;
-  if (!model) return <Empty description={t("detail.notFound")} />;
+  if (!model) return <Result title={t("detail.notFound")} actions={<ActionButton variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</ActionButton>} />;
 
   return <div className="resource-page inference-template-detail-page">
     <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL}>{t("breadcrumb.templates")}</Link>]} extra={<Space wrap><Button icon={<ArrowLeftOutlined />} onClick={() => navigate(listURL)}>{t("detail.back")}</Button><Button icon={<CopyOutlined />} onClick={() => void clone()}>{t("detail.clone")}</Button>{model.specs.some((spec) => spec.source === "user") && <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}

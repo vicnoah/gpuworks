@@ -11,8 +11,8 @@ const (
 	closeProofCanceled    admissionCloseCause = "proof_canceled"      // an admission check found the proof in progress cancelled
 	closeProofExpired     admissionCloseCause = "proof_expired"       // the last proof's admission ran out
 	closeProofRunCanceled admissionCloseCause = "proof_run_canceled"  // the worker's run ended before a proof could start
-	closeProofContextEnd  admissionCloseCause = "proof_context_ended" // the proof's context ended for another reason than its window
-	closeProofFailed      admissionCloseCause = "proof_failed"        // a proof ended on a verdict, or without an answer for too long
+	closeProofContextEnd  admissionCloseCause = "proof_context_ended" // the proof's context ended before its window, or outlived it without a prior successful proof or with a refusal
+	closeProofFailed      admissionCloseCause = "proof_failed"        // a proof ended on a verdict, or on an answer nothing classifies
 
 	// Closes from outside the proof worker.
 	closeProofStopped      admissionCloseCause = "proof_stopped"             // the proof worker was stopped

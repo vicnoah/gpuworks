@@ -4,12 +4,63 @@ display_title: DeepSeek-V4-Flash
 parameter_count: 284B
 architecture: moe
 context_length: 1048576
+readme_zh_cn: README.zh-CN.md
 release_date: '2026-04-22'
 model_config: {model_type: deepseek_v4, num_hidden_layers: 43, hidden_size: 4096, num_attention_heads: 64, num_key_value_heads: 1, head_dim: 512, max_position_embeddings: 1048576, sliding_window: 128, qk_rope_head_dim: 64}
 kv_bytes_per_token:
   vllm: 44032
   sglang: 44032
 specs:
+- name: int8-sglang-hygon-k100-tp8
+  display_name_zh_cn: 海光 K100 · INT8 W8A8 · TP8
+  display_name_en: Hygon K100 · INT8 W8A8 · TP8
+  scenario: balanced
+  engine: sglang
+  image: harbor.sourcefind.cn:5443/dcu/admin/base/custom:sglang0.5.15-deepseek-v4-flash-k100ai-20260814
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/DeepSeek-V4-Flash-Channel-INT8-w8a8
+        revision: 80015b23f337a3b4c9e341166cd8ca4a6807b594
+  weight_bytes: 294346442368
+  shm_bytes: 17179869184
+  gpus:
+    vendor: hygon
+    name: '^K100([ _-]?AI)?$'
+  args:
+  - --tp-size
+  - '8'
+  - --context-length
+  - '524288'
+  - --mem-fraction-static
+  - '0.8'
+  - --attention-backend
+  - dsv4
+  - --page-size
+  - '256'
+  - --log-level
+  - info
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_OPT_SWIGLU_CLAMP_FUSION: '0'
+    SGLANG_OPT_USE_JIT_KERNEL_FUSED_TOPK: '0'
+  placement:
+    language: starlark
+    resolver: |-
+      def resolve(gpu):
+          if gpu.nnodes == 1 and gpu.count == 8:
+              return {}
+          if gpu.nnodes == 2 and gpu.count == 4:
+              return {}
+          return reject("TP8 requires one 8-GPU K100 node or two 4-GPU K100 nodes")
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: fp8-vllm-ppu-pp4-60d8d707
   display_name_zh_cn: PPU · FP8 · 4 卡
   display_name_en: PPU · FP8 · 4 GPUs

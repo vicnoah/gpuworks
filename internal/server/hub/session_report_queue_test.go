@@ -36,7 +36,7 @@ func newQueueFixture(t *testing.T, instances ...string) *queueFixture {
 		t.Fatal(err)
 	}
 	for _, uuid := range instances {
-		if _, err := st.CreateInstance(&store.Instance{UUID: uuid, NodeID: node.ID, State: proto.InstPulling, Phase: proto.PhaseImagePull}); err != nil {
+		if _, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: uuid, NodeID: node.ID, State: proto.InstPulling, Phase: proto.PhaseImagePull}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,7 +261,7 @@ func TestFullReportQueueReleasesOnClose(t *testing.T) {
 		t.Fatal("a full queue accepted another report")
 	case <-time.After(50 * time.Millisecond):
 	}
-	f.s.markClosed()
+	f.s.End(retireSessionClosed)
 	select {
 	case <-blocked:
 	case <-time.After(time.Second):
@@ -325,4 +325,45 @@ func TestFirstReportOfAPhaseIsNeverReplaced(t *testing.T) {
 		}
 	}
 	t.Fatalf("the phase's first report was replaced: no timeline event carries its message (events %+v)", events)
+}
+
+func adoptObservation(uuid, image string) proto.InstanceStatus {
+	return proto.InstanceStatus{UUID: uuid, RuntimeObservation: &proto.InstanceRuntimeObservation{Runtime: "docker",
+		Container: proto.RuntimeContainerObservation{Status: proto.ObservationObserved, ImageID: image}}}
+}
+
+// An adopting agent's observation of an instance is batched with the
+// session's progress but never coalesced: a later observation does not
+// replace it, it does not replace waiting progress, and the progress after
+// it of the same state and phase is still not that phase's first report, so
+// it keeps one slot. Everything lands in receipt order.
+func TestObservationsAreBatchedButNeverCoalesced(t *testing.T) {
+	f := newQueueFixture(t, "a")
+	created := f.events(t, "a")
+	release := f.holdWriter(t)
+	f.report(t, pullProgress("a", 1))
+	f.waitTaken(t)
+
+	f.report(t, pullProgress("a", 2))
+	f.report(t, adoptObservation("a", "sha256:first"))
+	f.report(t, adoptObservation("a", "sha256:second"))
+	f.report(t, pullProgress("a", 3))
+	f.report(t, pullProgress("a", 4)) // replaces 3: same state and phase, not its first report
+	if n := f.pending(); n != 4 {
+		t.Fatalf("pending = %d, want 4: progress, both observations, the newest progress", n)
+	}
+	for _, job := range f.s.reportQ.Load().jobs {
+		if job.progress == nil {
+			t.Fatalf("a queued report was not batchable: %+v", job)
+		}
+	}
+	release()
+	f.s.drainReports()
+	row := f.row(t, "a")
+	if row.BytesDone != 4 || row.ImageDigestID != "sha256:second" || row.RuntimeObservationReceivedAt == nil {
+		t.Fatalf("row bytes_done=%d digest=%q received=%v, want every report applied in order", row.BytesDone, row.ImageDigestID, row.RuntimeObservationReceivedAt)
+	}
+	if got := f.events(t, "a") - created; got != 0 {
+		t.Fatalf("timeline events = %d, want none: neither progress nor an observation is a milestone", got)
+	}
 }

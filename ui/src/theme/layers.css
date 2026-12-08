@@ -1,3 +1,5 @@
+@import "../pages/images/imageTypography.css";
+
 /* Overlay stacking while antd and Zeron coexist (loaded after app.css, which
    the Zeron CLI owns). antd modals and drawers sit at 1000 and their popups at
    1050+; Zeron's defaults (40/50/60) put a Zeron dialog, select or copy

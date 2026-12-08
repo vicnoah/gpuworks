@@ -18,4 +18,8 @@ Out of scope: no new persistent data structures or wire protocol changes (the `D
 
 Later: the metric and log batches the agent ships are routed by the same rule; see [ADR 0064](0064-telemetry-stream-on-the-data-lane.md). Also, a `server_dial` node gets a second lane dialed by the server when the agent enables the data lane, so it is not permanently in the `none` state.
 
-<!-- translation-source-sha256: 3b4e806412a8ee9a796f7b8e9d3bae0ec3b600a4e29700ced68742621c83a07e # ADR 0024: Do Not Fall Back to the Control Plane When the Data Lane Disconnects -->
+Also: when a data lane is taken out of use (the member stops leading the database, the node's session is replaced, or the session's data lane is replaced), the old lane of an agent that declared `datalane.retire` is no longer closed but retired, and inference streams in progress on it run to their end; see [ADR 0096](0096-inference-streams-survive-a-session-move.md). The `none` state is unchanged.
+
+Also: once [ADR 0110](0110-session-migration.md) is implemented, whether a data lane is retired or closed when its session ends is no longer decided by each end path on its own. The session's `End(reason)` looks it up in one table by end reason, and a data lane that attaches after the session ended goes through the same table.
+
+<!-- translation-source-sha256: 3a52d96386bcf02c11b4df04bacb27f43817d3301ba5d16a8370877ab8b2bd08 # ADR 0024: Do Not Fall Back to the Control Plane When the Data Lane Disconnects -->

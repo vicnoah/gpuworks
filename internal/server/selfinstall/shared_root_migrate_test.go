@@ -246,7 +246,7 @@ func TestLegacySharedRootReadOnlyUpgradeDoesNotMigrate(t *testing.T) {
 
 func TestLegacySharedRootWithoutPrivilegeRefusesWithTheCommand(t *testing.T) {
 	h, root := withLegacySharedRoot(t)
-	h.binaries["sudo"] = false
+	h.binaries[SudoProgram] = false
 	h.useSite("v2.0.0", []byte("new binary"))
 	_, err := h.installer.Upgrade(t.Context(), h.upgradeReq())
 	if err == nil {

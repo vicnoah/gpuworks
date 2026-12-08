@@ -189,6 +189,11 @@ func resolveNodeNames(dep DeploymentRef, instances []InstanceRef, nodeNames map[
 // ReadyReplicas uses the domain readiness count when supplied; otherwise it
 // counts running API-facing leaders. Headless workers never count as replicas.
 // Both the cluster overview and deployment detail use this policy.
+//
+// The server's inventory always supplies the count (app's deploymentRef,
+// from online nodes only), so the fallback only serves inventories built
+// without it, such as this package's test fixtures. It does not know which
+// nodes are online: do not use it as a readiness rule.
 func ReadyReplicas(dep DeploymentRef, instances []InstanceRef) int {
 	if dep.ReplicasReady != nil {
 		return *dep.ReplicasReady

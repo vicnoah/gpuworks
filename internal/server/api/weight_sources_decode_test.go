@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // weightSourcesColumnValues are the shapes an inference_specs.weight_sources
@@ -60,7 +61,7 @@ func TestSpecWeightSourcesReadersKeepTheirHandlingOfEveryColumnShape(t *testing.
 // The template index lists each profile's declared repositories; a profile
 // whose column yields none carries no weight_repo_ids key at all.
 func TestInferenceTemplateIndexWeightRepoIDsForEveryColumnShape(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

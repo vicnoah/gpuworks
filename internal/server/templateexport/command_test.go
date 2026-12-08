@@ -31,6 +31,8 @@ func TestCommandOfSaysWhichCommandsASpecCanState(t *testing.T) {
 		{"engine mode named", deploy.ContainerOverrides{CommandMode: "engine"}, Command{}, ""},
 		{"entrypoint", deploy.ContainerOverrides{EntrypointDisplay: `["python3","-m","vllm.entrypoints.openai.api_server"]`},
 			Command{Entrypoint: []string{"python3", "-m", "vllm.entrypoints.openai.api_server"}}, ""},
+		{"entrypoint text with a quoted word", deploy.ContainerOverrides{EntrypointDisplay: `/bin/sh -c "exec vllm serve"`},
+			Command{Entrypoint: []string{"/bin/sh", "-c", "exec vllm serve"}}, ""},
 		{"manual script", deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: "  " + editorScript + "\n"},
 			Command{ManualCommand: editorScript}, ""},
 		{"manual script with preparation", deploy.ContainerOverrides{CommandMode: "manual", CmdDisplay: editorScript, CommandIncludesPreparation: true},

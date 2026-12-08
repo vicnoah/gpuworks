@@ -9,6 +9,7 @@
     "waiting": "Waiting for the upgrade window",
     "window": "Service paused while the database is upgraded",
     "migrating": "Upgrading the database",
+    "rolling": "Replacing the members one at a time; the schema stays",
     "idle": "Restoring service",
     "unobserved": "Progress cannot be read right now"
   }

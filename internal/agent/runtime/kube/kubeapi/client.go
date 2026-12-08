@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -214,4 +215,37 @@ func (c *Client) Stream(ctx context.Context, path string) (io.ReadCloser, error)
 		return nil, err
 	}
 	return resp.Body, nil
+}
+
+// Unreachable reports whether err says the API server could not be asked:
+// the request got no answer (refused, timed out, reset) or the server
+// answered that it is unavailable (5xx, 429). It passes with time. An
+// answer that refuses (403, 404, ...), a TLS handshake that fails on the
+// certificate or the protocol (a CA the pod does not trust, a name the
+// certificate does not cover, a TLS alert), and a failure before any
+// request (the service account token) do not: someone has to change the
+// cluster or the node. Decided on error types only.
+func Unreachable(err error) bool {
+	var e *APIError
+	if errors.As(err, &e) {
+		return e.Code >= http.StatusInternalServerError || e.Code == http.StatusTooManyRequests
+	}
+	if tlsRefused(err) {
+		return false
+	}
+	var transport *url.Error
+	return errors.As(err, &transport)
+}
+
+// tlsRefused reports whether err is a TLS handshake that failed on what the
+// two ends present rather than on the network.
+func tlsRefused(err error) bool {
+	var verification *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var alert tls.AlertError
+	var record tls.RecordHeaderError
+	return errors.As(err, &verification) || errors.As(err, &unknownAuthority) || errors.As(err, &hostname) ||
+		errors.As(err, &invalid) || errors.As(err, &alert) || errors.As(err, &record)
 }

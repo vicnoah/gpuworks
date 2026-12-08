@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func service(t *testing.T, w fixtures.World, afterPick func(string)) *deployment.Service {
@@ -125,7 +126,7 @@ func TestPlacementModeByAllocationAndOccupancy(t *testing.T) {
 						if err != nil || len(before) != rows {
 							t.Fatalf("preview wrote deployment rows: %+v %v", before, err)
 						}
-						created, err := svc.Create(context.Background(), req)
+						created, err := svc.Create(context.Background(), fixtureCaller, req)
 						if (err == nil) != want.created || (created != nil) != want.created {
 							t.Fatalf("create=%+v err=%v, want created=%v", created, err, want.created)
 						}
@@ -169,7 +170,7 @@ func TestAutomaticCreateRechecksClaimsAfterPicking(t *testing.T) {
 			w.Instance(t, dep, fmt.Sprintf("winner-%d", index), proto.InstPending, "", index, 0)
 		}
 	})
-	created, err := svc.Create(context.Background(), request(w))
+	created, err := svc.Create(context.Background(), fixtureCaller, request(w))
 	if called != 1 || created != nil || err == nil || deployment.KindOf(err) != deployment.KindConflict {
 		t.Fatalf("picks=%d created=%+v err=%v", called, created, err)
 	}
@@ -178,3 +179,6 @@ func TestAutomaticCreateRechecksClaimsAfterPicking(t *testing.T) {
 		t.Fatalf("refused create wrote rows: %+v %v", rows, listErr)
 	}
 }
+
+// fixtureCaller creates as an account of the default tenant.
+var fixtureCaller = deployment.Caller{Tenant: store.DefaultTenantID, Account: 1}

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func createStep(version int, name, stmt string) Migration {
@@ -323,7 +324,7 @@ func TestOpenWithoutExtensionsCreatesNoNamespaceTable(t *testing.T) {
 func TestInMemorySnapshotStaysCoreOnly(t *testing.T) {
 	// Not newTestStore's name: the community store below must be a database
 	// of its own.
-	s := mustOpenWithSets(t, "file:"+t.Name()+"-extended?mode=memory&cache=shared", quotaSet())
+	s := mustOpenWithSets(t, memdb.DSN(t, t.Name()+"-extended"), quotaSet())
 	if !s.db.Migrator().HasTable("ee_quota_items") || !s.db.Migrator().HasTable(&NamespaceMigration{}) {
 		t.Fatal("the extension did not run on the in-memory database")
 	}

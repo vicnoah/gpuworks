@@ -102,8 +102,17 @@
       "writable": "Writable",
       "capacity": "Capacity",
       "cache": "Cache",
-      "updated": "In this state since"
+      "updated": "In this state since",
+      "mountOptions": "Mount options"
     }
+  },
+  "remount": {
+    "action": "Remount",
+    "confirmTitle": "Remount the storage on {{node}}?",
+    "confirmHelp": "The node takes the storage's mount off and mounts it again with its options now. Nothing on the node may use the storage meanwhile: the node refuses if something does, and instances about to start wait until the mount is back.",
+    "done": "Remounted on {{node}}",
+    "doneWith": "Remounted with {{options}}.",
+    "noAnswer": "The server did not say how the remount went; refresh to see the node's state."
   },
   "files": {
     "column": {

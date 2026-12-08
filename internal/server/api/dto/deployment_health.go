@@ -7,7 +7,8 @@ type DeploymentHealth struct {
 	// Status is ok (answered within the threshold), timeout, failed (an
 	// error reply, or no replica reachable), off (the check is not on),
 	// no_replica (nothing running awake to check) or pending (on, not
-	// checked yet).
+	// checked yet; or the latest no_replica or failed came while no replica
+	// was ready and one is ready now, so the check again is due).
 	Status string `json:"status"`
 	// ThresholdSec is how long a check waits for its reply.
 	ThresholdSec int `json:"threshold_sec"`

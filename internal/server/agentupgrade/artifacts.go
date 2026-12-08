@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,11 +59,21 @@ func (s *Service) seal(name string, data []byte) (artifact, error) {
 	}
 	return a, nil
 }
+
+// readArtifact returns a batch's fixed bytes from this member's sealed copy.
+// The copy is in the data directory of the member that sealed it, while the
+// batch and its manifest are in the shared store, so a member that took over
+// leadership mid-batch has no copy (ADR 0090 decision 10). It then seals
+// one from its own build when that build's bytes are the fixed ones, by size
+// and SHA-256; different bytes are never sealed or sent.
 func (s *Service) readArtifact(a artifact) ([]byte, error) {
 	if len(a.SHA256) != 64 || strings.ContainsAny(a.SHA256, "/\\.") {
 		return nil, errors.New("invalid sealed artifact digest")
 	}
 	b, err := os.ReadFile(filepath.Join(s.cfg.ArtifactDir, a.SHA256))
+	if errors.Is(err, os.ErrNotExist) {
+		return s.resealFromBuild(a, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +81,26 @@ func (s *Service) readArtifact(a artifact) ([]byte, error) {
 		return nil, errors.New("sealed agent artifact checksum mismatch")
 	}
 	return b, nil
+}
+
+// resealFromBuild seals this member's copy of a fixed artifact it does not
+// have, from the running build. missing is the read that found no copy, kept
+// in the error when the build cannot supply the fixed bytes.
+func (s *Service) resealFromBuild(a artifact, missing error) ([]byte, error) {
+	if s.cfg.ReadBinary == nil {
+		return nil, missing
+	}
+	live, err := s.cfg.ReadBinary(a.Name)
+	if err != nil {
+		return nil, errors.Join(missing, err)
+	}
+	if int64(len(live)) != a.Size || digest(live) != a.SHA256 {
+		return nil, fmt.Errorf("%w; this server's %s is not the fixed artifact of the batch", missing, a.Name)
+	}
+	if _, err := s.seal(a.Name, live); err != nil {
+		return nil, err
+	}
+	return live, nil
 }
 func (s *Service) loadManifest(runID uint) (manifest, error) {
 	items, err := s.st.AgentUpgradeItems(runID)

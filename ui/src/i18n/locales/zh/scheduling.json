@@ -138,6 +138,7 @@
       "WAKE_WAITING": "唤醒等位",
       "WAKE_WAIT_TIMEOUT": "等位超时放弃",
       "SCHEDULE_ACTION_FAILED": "自动动作失败",
+      "SCHEDULE_ACTION_SKIPPED": "自动动作已跳过",
       "YIELDED_FOR_WAKE": "让位休眠",
       "UNIT_PLACED": "自动放置副本",
       "NODE_DRAIN_MOVED": "排空迁移副本",

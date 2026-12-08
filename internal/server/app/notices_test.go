@@ -2,9 +2,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -223,4 +225,35 @@ func TestNoticesRefreshIsThrottled(t *testing.T) {
 	if requests := asked(); requests != 1 {
 		t.Fatalf("the sources were asked %d times within the TTL", requests)
 	}
+}
+
+// An edition that publishes no online channel has no notices to fetch: the
+// bell stays empty and nothing is asked, not even in the background.
+func TestNoticesOfAnEditionWithoutAChannelAskNobody(t *testing.T) {
+	r := newNoticeRig(t)
+	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.source.publish(t, r.key, notice("community-only", distribution.SeverityCritical, distribution.KindSecurity, r.rig.now.Add(-time.Hour)))
+	var asked []string
+	recording := &http.Client{Transport: roundTripRecorder(func(req *http.Request) { asked = append(asked, req.URL.String()) })}
+	client := distribution.Profile{Edition: "acme"}.Client(recording)
+	r.notices.client = func() *distribution.Client { return client }
+	r.notices.Refresh()
+	if r.notices.refreshing.Load() {
+		t.Fatal("a refresh started for an edition without a channel")
+	}
+	r.notices.fetch(context.Background())
+	list, err := r.notices.List(1)
+	if err != nil || len(list.Notices) != 0 || len(asked) != 0 {
+		t.Fatalf("notices = %+v, %v; asked %q", list, err, asked)
+	}
+	if strings.Contains(r.logs.String(), "notices not fetched") {
+		t.Fatalf("a missing channel was logged as a failure: %s", r.logs.String())
+	}
+}
+
+type roundTripRecorder func(*http.Request)
+
+func (f roundTripRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	f(req)
+	return nil, errors.New("no request may leave this test")
 }

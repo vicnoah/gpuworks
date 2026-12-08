@@ -15,6 +15,8 @@
     "ui/src/pages/DeploymentsPage.tsx",
     "ui/src/pages/playground/route.ts",
     "ui/src/pages/playground/ChatPage.tsx",
+    "ui/src/pages/playground/VectorPage.tsx",
+    "ui/src/pages/playground/vectorExperiments.ts",
     "ui/src/pages/playground/api.ts",
     "ui/src/pages/playground/conversations/db.ts",
     "internal/server/api/playground.go",
@@ -150,9 +152,92 @@
       }
     ]
   },
+  "vector_experiment_evidence": {
+    "tested_source": "471e10783ad43cedd20dfbd47a0e11c9330f8e34",
+    "scope": "Registered gateway browser case, including operation links for both rerank dialects and the shared catalog/existing-deployment vector mode switch.",
+    "cohort": "vector-rerank-index-471e10783",
+    "normal_binary_sha256": "e4546f0ee4f25af7b8a42b1be60b30d7d75ccbaf67aa56bfa971807f95e7d5f4",
+    "fake_engine_image_id": "sha256:6755b4e70533148a7054a7a8f1695b7085123e011f726ef9f8d36d0b280ebfc3",
+    "runs": {
+      "en": {
+        "run_id": "20261201T092715Z-f01e86cc",
+        "report_sha256": "a716e005c664132a1cbe0d67796fab3e2f4306c33e614089ed860c5e725c356f",
+        "command": "python3 -B test/e2e/playground_chat_gateway.py --locale en"
+      },
+      "zh": {
+        "run_id": "20261201T093039Z-1df465c0",
+        "report_sha256": "716c8f29033d93fda533802a38022125585b613c9e61128508ae8daaa6010f32",
+        "command": "python3 -B test/e2e/playground_chat_gateway.py --locale zh",
+        "prior_attempts": [
+          {
+            "run_id": "20261201T092833Z-fd330e62",
+            "report_sha256": "e4b8057bf8efba09301bad8b14890ad5bcc824fbf06bd21547edee99ca3ea42b",
+            "status": "FAIL_TEST",
+            "detail": "Vector assertions passed; the chat preview link confirmation stayed open after the dismiss click."
+          }
+        ]
+      }
+    },
+    "fault_runs": [
+      {
+        "item": "20.2",
+        "name": "rerank-by-list-position",
+        "cohort": "vector-rerank-index-471e10783",
+        "locale": "en",
+        "run_id": "20261201T092922Z-1a20670d",
+        "report_sha256": "96cbd6e9ed528f62f4a0c02c2bf8636fdf442a8697640514f9aa14aa4390483c",
+        "binary_sha256": "b8e1821b628ec95668c57bf85d6f33782539d05ae61fb356eb1b4262772b001c",
+        "mutation": {
+          "sites": [
+            "ui/src/pages/playground/vectorExperiments.ts"
+          ],
+          "source_restored": true,
+          "intent": "map each returned score to the next input position, ignoring its document index"
+        },
+        "review_note": "English vLLM ranking expected Document 2 at rank 1; the UI showed Document 1."
+      },
+      {
+        "item": "20.2",
+        "name": "read-vllm-score-on-sglang",
+        "cohort": "vector-rerank-index-471e10783",
+        "locale": "zh",
+        "run_id": "20261201T092943Z-16cf874c",
+        "report_sha256": "8e66f6feea3a293f18f3e70774936be70db9b7966c171c46083ea87d828271d7",
+        "binary_sha256": "8a107faccd9147c55a806270c2208300d1098be4ba4341ca7e127fdff12bb920",
+        "mutation": {
+          "sites": [
+            "ui/src/pages/playground/vectorExperiments.ts"
+          ],
+          "source_restored": true,
+          "intent": "read relevance_score from SGLang rows instead of score"
+        },
+        "review_note": "Chinese SGLang ranking expected eight rows; the UI had zero."
+      },
+      {
+        "item": "20.2",
+        "name": "reverse-semantic-ranking",
+        "run_id": "20261201T085003Z-c6b1f5a3",
+        "report_sha256": "480b5db75467a63a28a579e1686258df453c7571d03996b8ec7f799a82bac71a",
+        "binary_sha256": "64c4a585fd2b37090dc1d4b21d537a2b3044b9a724a61ea28ef00101955fa470",
+        "mutation": {
+          "sites": [
+            "ui/src/pages/playground/vectorExperiments.ts"
+          ],
+          "intent": "sort semantic search by ascending cosine similarity",
+          "source_restored": true
+        },
+        "review_note": "Killed in English at rank 1: expected Document 1, got Document 2. Only the ranking comparator in the isolated test binary was changed.",
+        "cohort": "vector-semantic-sort-c9454686d",
+        "locale": "en",
+        "tested_source": "c9454686d954f00eafb1a2a1f5a5b7c87e19b13b",
+        "baseline_run_id": "20261201T084902Z-0b0b4c24",
+        "baseline_report_sha256": "13cabfb5394d72829483f8e90864816008b71f3e71b7cff9cecd7b01415d2e35"
+      }
+    ]
+  },
   "checklist_items": {
     "20.1": "The deployment declares chat, embeddings and rerank; opening an operation the model does not declare lists the declared ones, and each link opens its own renderer: chat -> /playground/chat, embeddings and rerank -> /playground/vector. Nothing degrades to chat. Verified en+zh; killed by routing every operation to chat, after which embeddings arrives at /playground/chat instead of /playground/vector.",
-    "20.2": "Each declared operation sends its own method, path and body and returns its own business result: chat streams SSE to [DONE] with the engine marker, embeddings POSTs {input} to the gateway's /v1/embeddings and returns one numeric vector, rerank POSTs {query, documents} to /v1/rerank and returns indexed relevance scores in descending order with no chat wire reuse. Verified en+zh.",
+    "20.2": "Each declared operation sends its own method, path and body and returns its own business result: chat streams SSE to [DONE] with the engine marker, semantic search sends eight documents and then the query, maps out-of-order indexed vectors and ranks all eight by independently calculated cosine scores. Raw output sends a single string and displays the original embedding response. Rerank sends query and documents, displays indexed scores and preserves the original JSON. The browser asserts the first three rows and keyboard expansion of the remaining five. Verified en+zh for vLLM and SGLang rerank responses. Both dialects promote a later document. Mapping scores by list position and reading the wrong SGLang score field fail browser assertions. The earlier semantic-sort fault is recorded with its own baseline in vector_experiment_evidence.",
     "20.9": "Both credential planes are exercised and proved not to substitute for each other. An inference key copied from the UI reaches the public /v1/models with Bearer only and no cookies (200), while the signed-in browser session gets 401 there and the inference key gets 401 on the session path /api/v1/playground/models; the key keeps authenticating its own path afterwards. Revoking the key returns it to 401 while the guard key still authenticates. Verified en+zh; killed by letting the public gateway accept the session cookie, after which the session reached /v1/models with 200.",
     "20.7": "A reply's HTML block is opened through the product's own preview button and the generated page really runs. Its frame carries sandbox \"allow-scripts allow-modals allow-downloads\" with no allow-same-origin, so the page sits in an opaque origin: it reports window.origin as null and reading the console location raises SecurityError, while the product's in-memory storage stand-in keeps localStorage usable. Under the restrictive policy the document carries the CSP with connect-src 'none', and the page's http(s) open request becomes a confirmation carrying the URL instead of navigating the frame. Verified en+zh. Two mutants were killed: dropping the CSP injection ('CSP presence does not match allow_network=False') and adding allow-same-origin to the sandbox ('the preview sandbox was granted the console origin').",
     "20.8": "The administrator's security setting decides the preview's network policy end to end. The settings page's playground_preview_network switch was flipped through the UI and saved, the stored policy changed false->true, and the next preview carried no CSP while the sandbox string stayed byte-identical, so allowing the network never grants the console origin; the setting was then restored through the same switch and re-read from the API. Verified en+zh. Killed by the same two mutants as 20.7, which both fail the restricted-policy run.",

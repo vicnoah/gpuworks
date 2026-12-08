@@ -19,9 +19,9 @@ import threading
 import time
 
 from playwright.sync_api import expect
-from image_catalog import button, cleanup, observe, open_custom, read_detail, strings
+from image_catalog_helpers import button, cleanup, imported_series, observe, open_custom, read_detail, strings
 from image_runtime_runner import run
-from platform_token_read_revoke import check, collection
+from platform_token_read_revoke import check
 
 
 def wait_node_state(page, server, series_id, version_id, node_uuid, state):
@@ -47,23 +47,11 @@ def open_version(page, text, name, image_ref):
     # finds no row and the drawer never opens.
     expect(button(page, name)).to_be_visible()
     button(page, name).click()
-    # ImageDetailDrawer.tsx:131-132 titles the drawer with the series name alone
-    # and puts engine/framework on a subtitle, so the "{{name}} · Details" label
-    # this used to wait for no longer exists.
-    detail = page.get_by_role("dialog", name=re.compile('^' + re.escape(name)))
+    detail = page.get_by_role("dialog", name=name, exact=True)
     expect(detail).to_be_in_viewport(ratio=1)
-    # The drawer has two tabs: versions and nodes. The version picker and node
-    # table live on the nodes tab, which a version row opens
-    # (ImageDetailDrawer.tsx:191 onRow -> openVersion). Clicking that row replaces
-    # the old link click, and landing on the picker is what proves the version is
-    # selected.
-    tag = detail.locator('[aria-label=' + json.dumps(image_ref) + ']')
-    expect(tag).to_have_count(1)
-    tag.first.locator('xpath=ancestor::tr[1]').click()
-    # Both tabs keep their own picker mounted, so there is more than one; the
-    # point of the assertion is that the version is selected and actionable.
-    picker = detail.locator('[aria-label=' + json.dumps(text["detail"]["version"]) + ']')
-    expect(picker.first).to_be_visible()
+    detail.get_by_role("link", name=image_ref, exact=True).click()
+    picker = detail.get_by_role("combobox", name=text["detail"]["version"], exact=True)
+    expect(picker).to_have_text(image_ref)
     return detail
 
 
@@ -75,7 +63,7 @@ def test_url_acquire_remove(page, server, fixture, artifacts, report, locale):
     payload = {"series": [{"name": name, "engine": "callable", "source": "custom", "versions": [{
         "image_ref": fixture.image_ref, "arch": fixture.arch, "engine_version": "1",
         "source": "custom", "registry_sources": [fixture.archive_url]}]}]}
-    created = collection(page.request.post(server.base + "/api/v1/images/import", data=payload))
+    created = imported_series(page.request.post(server.base + "/api/v1/images/import", data=payload))
     check(len(created) == 1, "fixture must create one series")
     series_id = created[0]["id"]
     before = read_detail(page, server.base, series_id)
@@ -127,7 +115,7 @@ def test_url_acquire_remove(page, server, fixture, artifacts, report, locale):
     source.focus()
     source.press("ArrowDown")
     host = urlsplit(fixture.archive_url).netloc
-    page.get_by_text(host, exact=True).filter(visible=True).click()
+    page.get_by_role("option", name=host, exact=True).click()
     expect(source).to_have_attribute("aria-expanded", "false")
     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/images/preview-archive-url" and r.request.method == "POST") as previewed:
         button(row, text["nodeTable"]["pullFromURL"]).click()
@@ -204,20 +192,11 @@ def test_url_acquire_remove(page, server, fixture, artifacts, report, locale):
     # A named confirmation describes the node-local impact; cancellation cannot
     # remove bytes or change the authoritative node inventory.
     confirmation = text["nodeTable"]["removeConfirm"].replace("{{ref}}", fixture.image_ref).replace("{{node}}", fixture.node_name)
-    # The delete control lives one step below the row, behind the expander: the
-    # table row itself keeps to what the table is read for and the actions that
-    # move bytes sit in the expanded area (ImageNodeTable.tsx:120-125). Opening it
-    # is part of reaching the control, not a way of finding it by another name.
-    expander = detail.get_by_role("button", name=text["nodeTable"]["expand"], exact=True)
-    expect(expander).to_have_count(1)
-    expander.click()
-    # The table renders the expanded content once; assert on the control it
-    # contains rather than on the expander's own attribute, which antd flips on
-    # the re-rendered node.
-    remove = detail.get_by_role("button", name=re.compile(r"^\s*Delete\s+image\s*$"))
+    row.get_by_role("button", expanded=False).click()
+    remove = detail.get_by_role("button", name=text["nodeTable"]["remove"], exact=True)
     expect(remove).to_have_count(1)
     remove.click()
-    popup = page.get_by_role("tooltip").filter(has_text=confirmation)
+    popup = page.locator('[data-slot="popover-content"]').filter(has_text=confirmation)
     expect(popup).to_be_in_viewport(ratio=1)
     expect(popup.get_by_text(confirmation, exact=True)).to_be_visible()
     expect(popup.get_by_text(text["nodeTable"]["removeImpact"], exact=True)).to_be_visible()
@@ -230,7 +209,7 @@ def test_url_acquire_remove(page, server, fixture, artifacts, report, locale):
           "cancel altered node inventory")
     # The expanded area stays open across the cancelled confirmation, so the same
     # control is reachable again.
-    detail.get_by_role("button", name=re.compile(r"^\s*Delete\s+image\s*$")).click()
+    remove.click()
     with page.expect_response(lambda r: urlsplit(r.url).path == path and r.request.method == "DELETE") as removed:
         button(popup, text["nodeTable"]["removeConfirmOk"]).click()
     result = removed.value

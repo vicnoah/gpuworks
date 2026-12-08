@@ -12,6 +12,8 @@ var ErrAgentUpgradeRequestChanged = errors.New("idempotency key was used for a d
 
 // AgentUpgradeRun retains user intent and immutable target artifacts. Counts
 // and the aggregate state are derived from its items.
+//
+// Ownership: platform.
 type AgentUpgradeRun struct {
 	ID                 uint `gorm:"primaryKey"`
 	RequestedBy        string
@@ -28,6 +30,8 @@ type AgentUpgradeRun struct {
 
 // AgentUpgradeItem records one attempt; VerifiedAt resolves an unconfirmed
 // reservation without rewriting the historical timeout outcome.
+//
+// Ownership: platform.
 type AgentUpgradeItem struct {
 	ID                uint   `gorm:"primaryKey"`
 	RunID             uint   `gorm:"index;uniqueIndex:idx_agent_upgrade_member"`

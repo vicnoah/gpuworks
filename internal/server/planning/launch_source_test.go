@@ -16,10 +16,14 @@ func TestLaunchSourceConstructorsAgreeOnOneDeployment(t *testing.T) {
 	dep := &store.Deployment{
 		ID: 7, Image: "registry.example/app:v1", TemplateID: 3, TemplateSpecName: "balanced",
 		ContainerOverrides: `{"env":{"USER":"1"},"extra_mounts":[{"host_path":"/data","container_path":"/data"}]}`,
+		CPULimitMillis:     -1, MemoryLimitBytes: 8 << 30,
 	}
 	fromRow := LaunchSourceFromDeployment(dep)
 	if fromRow.DeploymentID != 7 || fromRow.Image != "registry.example/app:v1" {
 		t.Fatalf("row source = %+v", fromRow)
+	}
+	if fromRow.Resources != (deploy.ResourceLayer{CPUMillis: -1, MemoryBytes: 8 << 30}) {
+		t.Fatalf("row resources = %+v", fromRow.Resources)
 	}
 	if fromRow.Overrides.Env["USER"] != "1" || len(fromRow.Overrides.ExtraMounts) != 1 {
 		t.Fatalf("row overrides = %+v", fromRow.Overrides)
@@ -27,7 +31,7 @@ func TestLaunchSourceConstructorsAgreeOnOneDeployment(t *testing.T) {
 
 	// The api decodes the request's override map into the same type and states
 	// the image the request confirmed.
-	fromRequest := LaunchSourceFromRequest(dep.Image, fromRow.Overrides)
+	fromRequest := LaunchSourceFromRequest(dep.Image, fromRow.Overrides, deploy.ResourceLayer{CPUMillis: -1, MemoryBytes: 8 << 30})
 	if fromRequest.DeploymentID != 0 {
 		t.Fatalf("a preview names no deployment yet: %+v", fromRequest)
 	}
@@ -45,7 +49,7 @@ func TestLaunchSourceConstructorsAgreeOnOneDeployment(t *testing.T) {
 	if got := LaunchSourceFromDeployment(nil); !reflect.DeepEqual(got, LaunchSource{}) {
 		t.Fatalf("nil deployment source = %+v", got)
 	}
-	if got := LaunchSourceFromRequest("", deploy.ContainerOverrides{}); !reflect.DeepEqual(got, LaunchSource{}) {
+	if got := LaunchSourceFromRequest("", deploy.ContainerOverrides{}, deploy.ResourceLayer{}); !reflect.DeepEqual(got, LaunchSource{}) {
 		t.Fatalf("empty request source = %+v", got)
 	}
 }

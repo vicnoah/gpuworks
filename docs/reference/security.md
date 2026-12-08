@@ -52,6 +52,15 @@ AI 服务/云厂商凭证（AI/provider）使用 server 的 AES-GCM secretbox �
 - server 不存储也不推断自己的对外地址。节点安装命令里的地址由调用方（浏览器、API 调用方、`--server`）显式给出，见 [ADR 0025](../adr/0025-server-holds-no-external-address.md)。
 - 安装与升级都会写审计到 `<data>/install-history.jsonl`（默认 `0600`；可信 Linux 平台组共享安装为 `0660`）。
 
+## 推理容器的宿主访问
+
+能创建部署的人（成员级别即可）写的 docker 参数与挂载，默认不能让容器取得节点本身的访问权限：`--privileged`、宿主命名空间、docker 默认之外的能力、放宽的安全配置、宿主设备，以及挂载 `/etc`、`/var/run`、`/var/lib` 这类宿主系统目录，都会被拒绝。完整的清单见[取得宿主访问的项](deployment-launch-sources.md#取得宿主访问的项)，依据见 [ADR 0129](../adr/0129-container-host-access-refused-by-default.md)。
+
+- 平台管理员可以打开安全设置里的 `container_host_access`（默认关闭，控制台「设置 → 安全」，或 `PATCH /api/v1/security/settings`）放行；打开后能创建部署的人都能让容器拿到节点的 root 权限。
+- 模板自带的这些参数照常生效，只在评估时警告：模板只有平台管理员能写。
+- 已经带着这些项的部署不受开关影响，照常运行；成员可以编辑时保留它们，但不能新加，克隆也会被拒绝。
+- 挂载只按路径字面判断，节点上指向受保护目录的符号链接拦不住。
+
 ## udocker/runveil 的目录权限
 
 root agent 以专用用户（`udocker`）运行 udocker/runveil 时，state 目录里既有该用户要执行的 patched PRoot 与 runtime-mounts，也有 agent 私有的 identity 与日志。

@@ -135,7 +135,7 @@ func TestImportInferenceTemplatePackagePersistsContentAddressedAssets(t *testing
 	snapshot, _ := json.Marshal(map[string]any{"runtime_assets": []map[string]any{{
 		"file": "assets/serve.py", "package_digest": cloned.PackageDigest, "model_id": cloned.ModelID,
 	}}})
-	deployment, err := database.CreateDeployment(&store.Deployment{Name: "asset-package-reference", CatalogSelectionSnapshot: string(snapshot)})
+	deployment, err := createDeployment(database, &store.Deployment{Name: "asset-package-reference", CatalogSelectionSnapshot: string(snapshot)})
 	if err != nil {
 		t.Fatal(err)
 	}

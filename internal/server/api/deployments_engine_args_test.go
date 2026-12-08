@@ -14,11 +14,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func engineArgsFixture(t *testing.T) (*apiHandlers, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func engineArgsRequest(t *testing.T, h *apiHandlers, modelID uint, create bool, 
 	}
 	rec := httptest.NewRecorder()
 	if create {
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw))))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw)))))
 	} else {
 		h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(string(raw))))
 	}
@@ -83,7 +84,6 @@ func TestEngineArgsRejectInvalidTargetEnumBeforeLaunch(t *testing.T) {
 	h, modelID := engineArgsFixture(t)
 	for _, extra := range []string{
 		"--kv-cache-dtype fp8", "--kv-cache-dtype=fp8", "--kv-cache-dtype",
-		"--speculative-algorithm mtp", "--speculative-algorithm=draft_model",
 		"--context-length not-a-number",
 	} {
 		t.Run(extra, func(t *testing.T) {
@@ -222,7 +222,6 @@ func TestEngineArgsRejectUnsupportedStructuredValues(t *testing.T) {
 		// Shared keys whose values are not interchangeable between engines.
 		{"max_model_len", -1},
 		{"kv_cache_dtype", "fp8"},
-		{"speculative_algorithm", "mtp"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			for _, create := range []bool{false, true} {
@@ -244,6 +243,12 @@ func TestEngineArgsKeepTargetValuesAndAdvancedPassthrough(t *testing.T) {
 		{"open parser plugins", map[string]any{"extra_args": "--reasoning-parser future_reasoning_plugin --tool-call-parser future_tool_plugin --foo"}, map[string]string{"--reasoning-parser": "future_reasoning_plugin", "--tool-call-parser": "future_tool_plugin"}},
 		{"shared compatible values", map[string]any{"quick_params": map[string]any{"max_model_len": 16384, "kv_cache_dtype": "fp8_e4m3", "gpu_memory_utilization": 0.92, "enable_prefix_caching": false}}, map[string]string{"--context-length": "16384", "--kv-cache-dtype": "fp8_e4m3", "--mem-fraction-static": "0.92"}},
 		{"case-normalized speculative method", map[string]any{"quick_params": map[string]any{"speculative_algorithm": "eagle3", "speculative_draft_model": "/models/draft", "speculative_tokens": 5}}, map[string]string{"--speculative-algorithm": "EAGLE3", "--speculative-draft-model-path": "/models/draft", "--speculative-num-draft-tokens": "5"}},
+		// The speculative list is suggestions: vLLM's method names take
+		// SGLang's spelling from the form, a typed name reaches SGLang as
+		// written for SGLang to judge.
+		{"vLLM speculative method in SGLang spelling", map[string]any{"quick_params": map[string]any{"speculative_algorithm": "mtp"}}, map[string]string{"--speculative-algorithm": "NEXTN"}},
+		{"typed speculative algorithm as written", map[string]any{"extra_args": "--speculative-algorithm=draft_model"}, map[string]string{"--speculative-algorithm": "draft_model"}},
+		{"algorithm newer than the dictionary", map[string]any{"quick_params": map[string]any{"speculative_algorithm": "FUTURE_ALGO"}}, map[string]string{"--speculative-algorithm": "FUTURE_ALGO"}},
 		{"neutral unsupported values keep their contract", map[string]any{"quick_params": map[string]any{"performance_mode": "balanced", "enable_request_metrics": true, "kv_offload_read_threads": 16, "kv_offload_write_threads": 16}}, nil},
 		{"manual command owns its dialect", map[string]any{"extra_args": "--kv-cache-dtype fp8 --max-model-len auto", "container_overrides": map[string]any{"command_mode": "manual", "cmd_display": `["python3","custom_server.py"]`}}, nil},
 	} {
@@ -338,7 +343,7 @@ func TestEngineArgsPreviewPreservesOnlyUnchangedStoredPassthrough(t *testing.T) 
 	// A historical row can carry an advanced value that the current dictionary
 	// cannot decode. Seeding it models an older deployment, not a new request
 	// that should be allowed to bypass the write boundary.
-	stored, err := h.d.Store.CreateDeployment(&store.Deployment{
+	stored, err := createDeployment(h.d.Store, &store.Deployment{
 		Name: "historical", ServedName: "historical", ModelID: modelID, NodeID: node.ID,
 		Engine: "sglang", Image: "lmsysorg/sglang:v0.5.21", Replicas: 1,
 		QuickParams: `{}`, ExtraArgs: "--kv-cache-dtype future_dtype", Placement: `{"tp":1,"gpus":[0]}`,

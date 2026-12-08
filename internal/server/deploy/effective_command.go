@@ -35,7 +35,7 @@ func ResolveEffectiveCommand(overrides ContainerOverrides, templateEntrypoint []
 		templateEffective = true
 	}
 	if strings.TrimSpace(overrides.EntrypointDisplay) != "" {
-		override, err := parseOptionalCommand(overrides.EntrypointDisplay)
+		override, err := parseOptionalCommand(ParamFieldContainerEntrypoint, overrides.EntrypointDisplay)
 		if err != nil {
 			return EffectiveCommand{}, fmt.Errorf("invalid deployment entrypoint: %w", err)
 		}

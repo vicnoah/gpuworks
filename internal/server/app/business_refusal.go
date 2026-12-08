@@ -10,17 +10,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 // gateWordCodes is the refusal code of each reason the gate and the material
 // proof name differently in the readiness log line; their other reasons are
 // the codes themselves.
 var gateWordCodes = map[string]string{
-	"expired":       refusalProofExpired,
-	"stopped":       refusalProofStopped,
-	"run_canceled":  refusalProofRunCanceled,
-	"headroom":      refusalProofHeadroom,
-	"epoch_changed": refusalProofEpochChanged,
+	"expired":      refusalProofExpired,
+	"stopped":      refusalProofStopped,
+	"run_canceled": refusalProofRunCanceled,
+	"headroom":     refusalProofHeadroom,
 }
 
 // refusalCodeOf is the refusal code of a reason given as a code or in the
@@ -198,7 +199,14 @@ func (b *businessRefusals) refuse(w http.ResponseWriter, r *http.Request, reason
 }
 
 // answerNotReady is a closed member's answer, without a reason or a count.
+// When the state passes by itself it says when to ask again: an agent's
+// connect comes back after the Retry-After instead of its growing backoff.
+// A state an operator has to end (the refusal code mark set is one that
+// persists) says nothing about when, and the agent keeps its backoff.
 func answerNotReady(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !proto.RefusalPersists(w.Header().Get(businessRefusalHeader)) {
+		w.Header().Set("Retry-After", closedRetryAfter)
+	}
 	http.Error(w, "member business service is not ready", http.StatusServiceUnavailable)
 }

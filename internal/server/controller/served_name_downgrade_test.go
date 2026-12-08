@@ -10,6 +10,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A replica launched with --served-model-name /model on a host agent that
@@ -20,7 +21,7 @@ import (
 // expected name, so the gateway reaches it under its host model path. The
 // failure is an ordinary charged one: only ENGINE_PORT_REFUSED is free.
 func TestDowngradedHostAgentRetriesAFlaggedReplicaWithoutTheName(t *testing.T) {
-	st, err := store.Open("file:controller_served_name_downgrade?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_served_name_downgrade"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestDowngradedHostAgentRetriesAFlaggedReplicaWithoutTheName(t *testing.T) {
 		caps:               map[string][]string{node.UUID: {proto.CapLaunchNameVerbatim}},
 	}
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}

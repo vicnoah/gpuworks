@@ -12,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // cardDefaultNode is a node whose cards are given one by one, so a case can
@@ -51,7 +52,7 @@ func TestEvaluateAndCreateAgreeOnTheCardDerivedShare(t *testing.T) {
 		{"an 80 GiB card is unchanged", nvidiaCard(0, "A100-SXM4-80GB", "8.0", 80), 0.9},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open("file:card_default_"+strings.ReplaceAll(tc.name, " ", "_")+"?mode=memory&cache=shared", bus.New())
+			st, err := store.Open(memdb.DSN(t, "card_default_"+strings.ReplaceAll(tc.name, " ", "_")), bus.New())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +91,7 @@ func TestEvaluateAndCreateAgreeOnTheCardDerivedShare(t *testing.T) {
 			}
 
 			created := httptest.NewRecorder()
-			handler.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+			handler.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 			if created.Code != http.StatusCreated {
 				t.Fatalf("create=%d: %s", created.Code, created.Body.String())
 			}
@@ -117,7 +118,7 @@ func TestEvaluateAndCreateAgreeOnTheCardDerivedShare(t *testing.T) {
 // taken against those and not against the node's smallest card. On a mixed
 // node the difference is the whole point: the big card keeps its share.
 func TestPinnedGPUsDecideTheShareOnAMixedNode(t *testing.T) {
-	st, err := store.Open("file:card_default_mixed?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "card_default_mixed"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

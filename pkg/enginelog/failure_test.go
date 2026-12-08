@@ -17,6 +17,9 @@ func TestMatchRecognisesEachSignature(t *testing.T) {
 		{CodeGLIBCTooOld, "libc.so.6: version `GLIBC_2.33' not found (required by /opt/libvruntime.so)", "INFO: glibc 2.35 detected"},
 		{CodeDGPUMemoryLimit, "[HAMI-core ERROR (pid:9 thread=1 allocator.c:52)]: Device 1 OOM 9663676416 / 8589934592", "[HAMI-core Info(9:1:allocator.c:50)]: _usage=1 limit=2 new_allocated=1"},
 		{CodeKVCacheInsufficient, "ValueError: The model's max seq len (32768) is larger than the maximum number of tokens that can be stored in KV cache (12000).", "INFO: # GPU blocks: 4096, maximum number of tokens that can be stored in KV cache: 65536"},
+		{CodeKVOffloadUnsupported, "    assert isinstance(layer_kv_cache, torch.Tensor)", "    assert isinstance(block, CPUBlockStatus)"},
+		{CodeKVDiskTierUnsupported, "ValueError: Unsupported spec type: TieringOffloadingSpec", "INFO: Creating offloading spec with name: TieringOffloadingSpec"},
+		{CodeKVOffloadHMAConflict, "ValueError: Connector OffloadingConnector does not support HMA but HMA is enabled.", "INFO: Creating v1 connector with name: OffloadingConnector"},
 		{CodeCUDAOOM, "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.", "INFO: Memory profiling takes 3.2 seconds"},
 		{CodeSHMInsufficient, "RuntimeError: unable to open shared memory object </torch_1_2> in read-write mode", "INFO: shm broadcast enabled"},
 		{CodeNCCLFailure, "torch.distributed.DistBackendError: NCCL error in: ProcessGroupNCCL.cpp:1970, unhandled system error, ncclSystemError", "INFO: NCCL version 2.21.5+cuda12.4"},
@@ -30,7 +33,8 @@ func TestMatchRecognisesEachSignature(t *testing.T) {
 		{CodeModelFilesMissing, "OSError: /models/qwen does not appear to have a file named config.json.", "INFO: Loading config.json"},
 		{CodeHFDownloadFailed, "huggingface_hub.errors.RepositoryNotFoundError: 401 Client Error. Repository Not Found for url: https://huggingface.co/api/models/x", "INFO: Downloading from https://huggingface.co"},
 	}
-	covered := map[string]bool{CodeNoOutput: true}
+	// No output and a correlated sleep failure are tested at their own entry points.
+	covered := map[string]bool{CodeNoOutput: true, CodePinnedHostAllocationFailed: true}
 	for _, c := range cases {
 		covered[c.code] = true
 		got := Match([]string{c.hit})

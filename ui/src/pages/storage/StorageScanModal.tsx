@@ -5,6 +5,8 @@ import { api } from "../../api";
 import { productMessageText } from "../../apiError";
 import type { Storage, StorageImportItem, StorageImportResult, StorageScanCandidate, StorageScanSkipped } from "../../storageTypes";
 import { storageErrorText } from "../../storageDisplay";
+import RegisterStorageModelModal from "./RegisterStorageModelModal";
+import { Button as ZeronButton } from "../../components/ui/button";
 import { formatBytes } from "../../format";
 
 const pageLimit = 200;
@@ -38,6 +40,8 @@ export default function StorageScanModal({ storage, onClose, onImported }: {
   onImported: () => void;
 }) {
   const { t } = useTranslation("storage");
+  const { t: tModels } = useTranslation("models");
+  const [manual, setManual] = useState(false);
   const { t: tCommon } = useTranslation("common");
   const [candidates, setCandidates] = useState<StorageScanCandidate[]>([]);
   const [skipped, setSkipped] = useState<StorageScanSkipped[]>([]);
@@ -142,10 +146,12 @@ export default function StorageScanModal({ storage, onClose, onImported }: {
       width={980}
       destroyOnHidden
       footer={[
+        <ZeronButton key="manual" type="button" variant="secondary" onClick={() => setManual(true)}>{tModels("register.manualDirectory")}</ZeronButton>,
         <Button key="close" onClick={onClose}>{t("scan.close")}</Button>,
         <Button key="import" type="primary" loading={importing} disabled={selectedCount === 0} onClick={() => void doImport()}>{t("scan.import", { count: selectedCount })}</Button>,
       ]}
     >
+      {manual && storage && <RegisterStorageModelModal key={storage.id} storageId={storage.id} onClose={() => setManual(false)} onRegistered={onImported} />}
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
         <Typography.Text type="secondary">{t("scan.help")}</Typography.Text>
         {error && <Alert type="error" showIcon message={t("scan.failed")} description={error} action={!scanned ? <Button size="small" onClick={() => void scan()}>{t("scan.retry")}</Button> : undefined} />}

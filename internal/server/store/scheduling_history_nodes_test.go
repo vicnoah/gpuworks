@@ -18,11 +18,15 @@ func nodesFixture(t *testing.T, s *Store) (a, b Node) {
 			t.Fatal(err)
 		}
 	}
+	// The instances' deployment, id 1, which the events name.
+	if dep := fixtureDeploymentID(t, s); dep != 1 {
+		t.Fatalf("the fixture deployment is %d, want 1", dep)
+	}
 	for _, inst := range []Instance{
-		{UUID: "inst-a1", DeploymentID: 1, NodeID: a.ID},
-		{UUID: "inst-a2", DeploymentID: 1, NodeID: a.ID},
-		{UUID: "inst-b1", DeploymentID: 1, NodeID: b.ID},
-		{UUID: "inst-unplaced", DeploymentID: 1},
+		{TenantID: DefaultTenantID, UUID: "inst-a1", DeploymentID: 1, NodeID: a.ID},
+		{TenantID: DefaultTenantID, UUID: "inst-a2", DeploymentID: 1, NodeID: a.ID},
+		{TenantID: DefaultTenantID, UUID: "inst-b1", DeploymentID: 1, NodeID: b.ID},
+		{TenantID: DefaultTenantID, UUID: "inst-unplaced", DeploymentID: 1},
 	} {
 		if err := s.DB().Create(&inst).Error; err != nil {
 			t.Fatal(err)
@@ -52,7 +56,7 @@ func TestSchedulingEventsRecordTheirNodes(t *testing.T) {
 	nodesFixture(t, s)
 
 	params := map[string]any{"trigger": "preempt", "instances": []string{"inst-b1", "inst-a1", "inst-a2"}}
-	s.AddDeploymentEventCode(1, EventKindAutomation, "AUTO_SLEEP", params)
+	s.AddDeploymentEventCode(DefaultTenantID, 1, EventKindAutomation, "AUTO_SLEEP", params)
 	if got := lastEventParams(t, s)[EventParamNodeUUIDs]; !reflect.DeepEqual(got, []any{"node-a", "node-b"}) {
 		t.Fatalf("AUTO_SLEEP node_uuids = %#v, want the instances' nodes, sorted, each once", got)
 	}
@@ -71,7 +75,7 @@ func TestSchedulingEventsRecordTheirNodes(t *testing.T) {
 	}
 
 	// A single "instance" param counts too (REPLICA_RESTARTED).
-	s.AddDeploymentEventCode(1, EventKindSchedule, EventReplicaRestarted, map[string]any{"instance": "inst-a2"})
+	s.AddDeploymentEventCode(DefaultTenantID, 1, EventKindSchedule, EventReplicaRestarted, map[string]any{"instance": "inst-a2"})
 	if got := lastEventParams(t, s)[EventParamNodeUUIDs]; !reflect.DeepEqual(got, []any{"node-a"}) {
 		t.Fatalf("REPLICA_RESTARTED node_uuids = %#v", got)
 	}
@@ -88,7 +92,7 @@ func TestSchedulingEventsRecordTheirNodes(t *testing.T) {
 		{"no placed instance", EventWakeOrdered, map[string]any{"instances": []string{"inst-unplaced", "inst-gone"}}, nil},
 		{"no instance at all", EventReplicasChanged, map[string]any{"from": 1, "to": 2}, nil},
 	} {
-		s.AddDeploymentEventCode(1, EventKindSchedule, c.code, c.params)
+		s.AddDeploymentEventCode(DefaultTenantID, 1, EventKindSchedule, c.code, c.params)
 		if got := lastEventParams(t, s)[EventParamNodeUUIDs]; !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: node_uuids = %#v, want %#v", c.name, got, c.want)
 		}

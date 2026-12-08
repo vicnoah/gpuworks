@@ -92,7 +92,7 @@ type clusterGrantPurposeKey struct{}
 func clusterBeginDiagnosticTimings(ctx context.Context, observation *cluster.TransactionBeginObservation) []slog.Attr {
 	purpose, _ := ctx.Value(clusterGrantPurposeKey{}).(string)
 	switch purpose {
-	case "transport_admissions", "private_material_grant":
+	case "transport_admissions", "private_material_grant", "material_receipt_grant":
 	default:
 		purpose = "cluster_write"
 	}

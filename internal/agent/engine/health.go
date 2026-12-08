@@ -3,10 +3,13 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
@@ -103,6 +106,15 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 					loadResult = requestStrataLoad(ctx, client, spec.APIPort)
 				}
 			}
+			if ready && !fresh {
+				// A sleepable engine this probe did not start (adopted, or
+				// brought back by readiness recovery) is running only at a
+				// known level: reporting one the agent has not learned would
+				// let the next order wake it the wrong way.
+				if target, result, learned := e.learnSleepLevelNotStartedHere(ctx, spec); !learned {
+					ready, lastTarget, lastResult = false, target, result
+				}
+			}
 			if ready {
 				return e.reportHealthy(ctx, client, spec, id, fresh, readLogs, healthStarted)
 			}
@@ -147,6 +159,76 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 	}
 	e.failHealthTimeout(ctx, spec, id, fresh, healthStarted, lastObservedAt, lastTarget, lastResult, stall)
 	return false
+}
+
+// adoptedEngineLoading says whether the engine of an adopted container is
+// still loading: nothing answers on its API port yet. It is asked once,
+// retried when no attempt reached the engine. Any answer (503 included) or
+// a timeout means its API server is up, so it may be serving and must not be
+// put through the cold sleep/wake prewarm.
+func (e *Engine) adoptedEngineLoading(ctx context.Context, spec proto.InstanceDesiredState) bool {
+	req, err := engineHealthRequest(ctx, spec)
+	if err != nil {
+		return false
+	}
+	client := &http.Client{Timeout: engineHealthTimeout}
+	for attempt := 1; ; attempt++ {
+		resp, err := client.Do(req.Clone(ctx))
+		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			return false
+		}
+		if ctx.Err() != nil || !apiServerAbsent(err) {
+			return false
+		}
+		if attempt == 2 {
+			return true
+		}
+		timer := time.NewTimer(engineHealthRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+// apiServerAbsent says a health request found no API server: the port is
+// not bound, or a proxy in front of it (a published container port)
+// accepted the connection and closed it without an answer.
+func apiServerAbsent(err error) bool {
+	return healthTransportResult(err) == healthResultRefused ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
+}
+
+// learnSleepLevelNotStartedHere learns the sleep level of a sleepable engine
+// that answers healthy and that this startup probe did not start: an adopted
+// container, or one readiness recovery brings back. Nothing is asked when the
+// level is known (a level this agent applied is exact; the probe is only a
+// boolean) or when the prewarm in reportHealthy is about to set it. On a
+// failed probe it returns what the startup probe shows as its last answer.
+func (e *Engine) learnSleepLevelNotStartedHere(ctx context.Context, spec proto.InstanceDesiredState) (target, result string, learned bool) {
+	if !spec.Sleepable {
+		return "", "", true
+	}
+	e.mu.Lock()
+	process := e.processOfLocked(spec.UUID)
+	e.mu.Unlock()
+	if process.sleepKnown || (spec.DesiredSleep == 0 && !process.prewarmed) {
+		return "", "", true
+	}
+	err := e.adoptSleepLevel(ctx, spec)
+	if err == nil {
+		return "", "", true
+	}
+	result = "sleep state probe failed: " + err.Error()
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		result = "sleep state probe " + healthTransportResult(err)
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/is_sleeping", spec.APIPort), result, false
 }
 
 // strataChildReady reads a strata supervisor's healthy answer: its engine
@@ -198,15 +280,33 @@ func (e *Engine) reportHealthy(ctx context.Context, client *http.Client, spec pr
 	}
 	e.mu.Lock()
 	process := e.processLocked(spec.UUID)
-	doPrewarm := spec.Sleepable && spec.DesiredSleep == 0 && !process.prewarmed
-	if doPrewarm {
+	// The server decides whether the prewarm may run (SkipSleepPrewarm): an
+	// L1 sleep a memory limit cannot hold would get the engine killed. A
+	// skipped prewarm counts as done; the instance only sleeps at L2.
+	due := spec.Sleepable && spec.DesiredSleep == 0 && !process.prewarmed
+	doPrewarm := due && !spec.SkipSleepPrewarm
+	skipPrewarm := due && spec.SkipSleepPrewarm
+	if due {
 		process.prewarmed = true
 	}
+	if skipPrewarm {
+		// A prewarm would leave the engine awake; so does not running it.
+		e.setSleepLevelLocked(spec.UUID, 0)
+	}
 	e.mu.Unlock()
+	if skipPrewarm {
+		e.log.Info("sleep prewarm skipped: the memory limit cannot hold an L1 sleep", "uuid", spec.UUID)
+	}
 	if doPrewarm {
 		e.reportState(spec, proto.InstOptimizing, id, "", "prewarming sleep")
-		if err := e.prewarmSleep(ctx, spec); err != nil {
-			e.failAfterContainer(ctx, spec, proto.RuntimeFailure{Code: proto.ErrorSleepPrewarmFailed, Phase: proto.PhaseHealthCheck, Detail: err.Error()}, "sleep prewarm failed: "+err.Error())
+		if err := e.prewarmSleep(ctx, spec, id); err != nil {
+			var died *engineDied
+			if errors.As(err, &died) {
+				failure, message := e.deadEngineFailure(ctx, spec, died, proto.PhaseHealthCheck, proto.ErrorSleepPrewarmFailed, "sleep prewarm")
+				e.failAfterContainer(ctx, spec, failure, message)
+				return false
+			}
+			e.failAfterContainer(ctx, spec, failureOf(err, proto.ErrorSleepPrewarmFailed, proto.PhaseHealthCheck), "sleep prewarm failed: "+err.Error())
 			return false
 		}
 	}
@@ -308,7 +408,7 @@ func (e *Engine) probeHeadlessAndReport(ctx context.Context, spec proto.Instance
 				e.log.Info("headless worker stable", "uuid", spec.UUID, "rank", spec.NodeRank)
 				e.report(proto.InstanceStatus{
 					UUID: spec.UUID, State: proto.InstRunning, ContainerID: id,
-					Message: fmt.Sprintf("headless rank %d ready", spec.NodeRank),
+					Phase: proto.PhaseHeadlessUp,
 				})
 				return true
 			}

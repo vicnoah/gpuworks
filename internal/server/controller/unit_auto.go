@@ -17,8 +17,10 @@ import (
 // whose node stopped taking replicas, no longer satisfies the deployment's
 // node requirements, or would be refused at launch (its cards taken by
 // others) has those ranks moved to other nodes, with the same candidates,
-// trial plans and write as node replacement; its other ranks stay. A node
-// that is offline or gone is node replacement's, with its wait.
+// trial plans and write as node replacement; its other ranks stay. A unit
+// recovered after a failure keeps a node only a scheduling holder holds
+// (takesUnit): it is recovered there, not moved. A node that is offline or
+// gone is node replacement's, with its wait.
 
 // EventUnitPlaced records an automatic re-pick of a unit's nodes.
 const EventUnitPlaced = "UNIT_PLACED"
@@ -31,7 +33,7 @@ const autoRepickRetry = time.Minute
 // the platform places, when the nodes it names cannot take it. It reports
 // whether it rewrote the deployment's units; the pass then ends and the next
 // one launches on the new nodes.
-func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot) (bool, error) {
+func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployment, model *store.Model, slot planning.UnitSlot, rec *replicaRecovery) (bool, error) {
 	dep := deployment.dep
 	if !dep.UnitsAuto || slot.Unit.Pool() {
 		return false, nil
@@ -62,7 +64,7 @@ func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployme
 	for i, rank := range unit.Ranks() {
 		node := nodes[rank.NodeUUID]
 		switch {
-		case !node.Scheduling.TakesReplicas():
+		case !takesUnit(node, rec, i, []string{rank.NodeUUID}):
 			reason = &scheduler.Reason{Code: scheduler.ReasonNodeCordoned, Params: map[string]any{"node": node.DisplayName()}}
 		case c.matchDeploymentRequirements(deployment, node) != nil:
 			reason = &scheduler.Reason{Code: scheduler.ReasonPlacementRejected, Params: map[string]any{"node": node.DisplayName()}}
@@ -97,7 +99,10 @@ func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployme
 		return false, nil
 	}
 	current[role][index] = moved
-	if err := c.writeUnits(dep, deployment, current); err != nil {
+	if err := c.writeUnits(ctx, dep, deployment, current); err != nil {
+		if staleTerm(err) {
+			return false, err
+		}
 		c.log.Warn("automatic placement could not be written", "dep", dep.ID, "err", err)
 		c.autoRepickFailed(dep.ID)
 		return false, nil
@@ -110,7 +115,7 @@ func (c *Controller) autoPlaceUnit(ctx context.Context, deployment *unitDeployme
 	if reason != nil {
 		params["reason"] = reason.Code
 	}
-	c.store.AddDeploymentEventCode(dep.ID, nodeReplaceEventKind, EventUnitPlaced, params)
+	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, nodeReplaceEventKind, EventUnitPlaced, params)
 	c.log.Info("unit placed on other nodes", "dep", dep.ID, "role", role, "unit", index, "from", unit.Ranks(), "to", moved.Ranks())
 	c.q.add(depKey(dep.ID))
 	return true, nil

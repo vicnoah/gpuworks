@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -17,10 +15,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-func readAll(r *http.Request) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(r.Body, 1<<20))
-}
 
 // providerKindsDTO lists the kinds an account can be added for, and the
 // platform types to offer them under, in order, each naming its kinds.
@@ -384,14 +378,7 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 		if v == "" {
 			continue
 		}
-		// Settings are persisted as JSON documents. Invalid values indicate a
-		// corrupt/obsolete database and are intentionally not translated here;
-		// old isolated data can be cleared instead of keeping compatibility code.
-		if !json.Valid([]byte(v)) {
-			writeProductError(w, http.StatusInternalServerError, ErrorSettingJSONInvalid, fmt.Sprintf("setting %q is not valid JSON", k), map[string]any{"setting": k})
-			return
-		}
-		out[k] = json.RawMessage(v)
+		out[k] = settingValueJSON(store.SettingKey(k), v)
 	}
 	// The telemetry export setting holds encrypted header values; it is read
 	// through its own route only.
@@ -444,16 +431,23 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "security is set through PATCH /api/v1/security/settings", map[string]any{"setting": key, "route": "/api/v1/security/settings"})
 		return
 	}
-	body, err := readAll(r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+	// A setting's value is JSON whose shape the key decides, so it is read
+	// as bytes, refused unless it is one JSON value, decoded by the keys the
+	// API validates itself below, and checked as the key's type before it is
+	// stored. Nothing else is stored: one unreadable setting would be
+	// reported by every read of it.
+	body, ok := readJSONBody(w, r, rawRequestBody)
+	if !ok {
 		return
 	}
+	if !json.Valid(body) {
+		writeErr(w, http.StatusBadRequest, store.InvalidSettingError(store.SettingKey(key), nil))
+		return
+	}
+	var err error
 	if key == "image_community_catalog" {
 		var cfg community.Catalog
-		if !decodeJSONBytes(w, body, &cfg, jsonBody{Invalid: func(w http.ResponseWriter, _ error) {
-			writeProductError(w, http.StatusBadRequest, ErrorCommunityCatalogJSONInvalid, "image_community_catalog must be valid JSON", nil)
-		}}) {
+		if !decodeJSONBytes(w, body, &cfg, jsonBody{}) {
 			return
 		}
 		if err := community.ValidateRepos(cfg.Repos); err != nil {
@@ -476,20 +470,16 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if key == store.SettingDeploymentPolicy.String() {
-		if body, err = a.deploymentPolicyBody(w, r, body); err != nil {
+		if body, err = a.deploymentPolicyBody(w, body); err != nil {
 			return
 		}
 	}
 	if key == store.SettingTerminalPolicy.String() {
-		// This route only requires an authenticated user, but these values govern
-		// a feature that hands out a root shell on every GPU node: without this
-		// check a non-admin could re-enable a terminal an admin switched off, or
-		// raise the concurrency limits.
-		if !a.requireManagementAdmin(w, r) {
-			return
-		}
-		// Start from the defaults so a partial body keeps documented values
-		// instead of silently zeroing a limit.
+		// These values govern a feature that hands out a root shell on
+		// every GPU node; the route's settings.manage, an administrator's
+		// action, keeps a member from re-enabling a terminal an
+		// administrator switched off. Start from the defaults so a partial
+		// body keeps documented values instead of silently zeroing a limit.
 		cfg := store.DefaultTerminalSettings()
 		if !decodeJSONBytes(w, body, &cfg, jsonBody{}) {
 			return
@@ -504,21 +494,14 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// What the key's readers would refuse is not stored (SETTING_JSON_INVALID).
+	if body, err = checkedSettingBody(store.SettingKey(key), body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	// The generic settings route carries an arbitrary key from the URL path.
 	// This is the one boundary where an untyped key legitimately enters the
 	// store; every in-process caller names a store.Setting* constant instead.
-	if key == "orphan_cleanup" {
-		var enabled bool
-		if err := json.Unmarshal(body, &enabled); err != nil {
-			writeProductError(w, http.StatusBadRequest, ErrorSettingJSONInvalid, "orphan_cleanup must be a JSON boolean", map[string]any{"setting": key})
-			return
-		}
-		body, err = json.Marshal(enabled)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
 	if err := setSettingWithWriteRetry(r.Context(), a.d.Store.RuntimeBackend(), func(ctx context.Context) error {
 		return a.d.Store.SetBusinessSetting(ctx, store.SettingKey(key), string(body))
 	}, settingsWriteRetryBudget); err != nil {

@@ -28,6 +28,13 @@ func createCapacityKeepTable(db *gorm.DB) error {
 	return db.AutoMigrate(&pstate.CapacityKeep{})
 }
 
+// createActionRestrictionTable creates the table of the action
+// restrictions compiled modules push (ADR 0101 decision 5), on a database
+// whose pushed state tables predate it.
+func createActionRestrictionTable(db *gorm.DB) error {
+	return db.AutoMigrate(&pstate.ActionRestriction{})
+}
+
 // pushedBatchSize bounds the rows of one INSERT.
 const pushedBatchSize = 500
 
@@ -54,6 +61,7 @@ func (s *Store) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
 			{&r.Banners, "owner, banner_id"},
 			{&r.BannerSteps, "owner, banner_id, step"},
 			{&r.Attestations, "owner, name"},
+			{&r.ActionRestrictions, "owner, tenant_id, user_id, extension"},
 			{&r.Params, "owner, kind, entry, slot, key"},
 			{&snap.Down, "owner"},
 			{&snap.Overrides, "id"},
@@ -180,6 +188,8 @@ var kindTables = map[string][]struct {
 	extapi.KindNodeHolds:     {{&pstate.NodeHold{}, "node_id"}},
 	extapi.KindBanners:       {{&pstate.Banner{}, "banner_id"}, {&pstate.BannerStep{}, "banner_id"}},
 	extapi.KindAttestations:  {{&pstate.Attestation{}, "name"}},
+	// Written whole on every push, so never deleted by entry.
+	extapi.KindActionRestrictions: {{&pstate.ActionRestriction{}, ""}},
 }
 
 // deleteKindRows deletes an owner's rows of kind: all of them, or those of
@@ -250,6 +260,7 @@ func insertPushedRows(tx *gorm.DB, r *pstate.Rows) error {
 		{len(r.Banners), &r.Banners},
 		{len(r.BannerSteps), &r.BannerSteps},
 		{len(r.Attestations), &r.Attestations},
+		{len(r.ActionRestrictions), &r.ActionRestrictions},
 		{len(r.Params), &r.Params},
 	} {
 		if rows.n == 0 {

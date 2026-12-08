@@ -112,7 +112,7 @@ test("the dialog submits from the keyboard", async () => {
 
 test("a refused create says why and keeps the dialog", async () => {
   const api = stub(async () => []);
-  api.failCreateWith(new APIError("PLATFORM_TOKEN_NOT_ALLOWED", undefined, "platform tokens are managed from a login session", 403));
+  api.failCreateWith(new APIError("PLATFORM_TOKEN_NOT_ALLOWED", undefined, "this route needs a login session; platform tokens cannot use it", 403));
   const user = renderCard();
   await screen.findByText(p.empty);
   await user.click(screen.getByRole("button", { name: p.create }));

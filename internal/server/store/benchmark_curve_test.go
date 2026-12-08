@@ -8,16 +8,17 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 )
 
 func TestBenchmarkCurveIsIncrementalBoundedAndPreservedByFinalPoint(t *testing.T) {
-	st, err := Open("file:benchmark_curve?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_curve"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "curve", State: "running"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "curve", State: "running"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,12 +54,12 @@ func TestBenchmarkCurveIsIncrementalBoundedAndPreservedByFinalPoint(t *testing.T
 // A hub status can be ignored successfully before a concurrent HTTP delete,
 // while the same status's sample arrives at the curve entry afterward.
 func TestBenchmarkDeletedRunCannotAcquireLateCurve(t *testing.T) {
-	st, err := Open("file:benchmark_deleted_late_curve?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_deleted_late_curve"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "canceled", Mode: "grid"})
+	run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: "canceled", Mode: "grid"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +85,14 @@ func TestBenchmarkDeletedRunCannotAcquireLateCurve(t *testing.T) {
 }
 
 func TestBenchmarkTerminalRunRetainsFinalCurveWithoutChangingFacts(t *testing.T) {
-	st, err := Open("file:benchmark_terminal_final_curve?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "benchmark_terminal_final_curve"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	for _, state := range []string{"done", "failed", "canceled"} {
 		t.Run(state, func(t *testing.T) {
-			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: state, Mode: "grid", Error: "terminal reason"})
+			run, err := st.CreateBenchmarkRun(&BenchmarkRun{LoadOrigin: "server", State: state, Mode: "grid", Error: "terminal reason"}, BenchmarkConflictStart)
 			if err != nil {
 				t.Fatal(err)
 			}

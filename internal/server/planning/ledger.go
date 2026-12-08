@@ -89,6 +89,20 @@ func suggestEviction(st *store.Store, node *store.Node, req scheduler.Request, v
 // hands it to callers that reach the policy through planning.
 type WakeVerdict = sleep.Verdict
 
+// What keeps the memory a refused wake lacks (sleep.HeldBy), for callers that
+// reach the policy through planning.
+const (
+	WakeHeldByOccupants = sleep.HeldByOccupants
+	WakeHeldBySleepers  = sleep.HeldBySleepers
+	WakeHeldByUnknown   = sleep.HeldByUnknown
+)
+
+// WakeHeldBy is sleep.HeldBy.
+func WakeHeldBy(occupants, sleepers []string) string { return sleep.HeldBy(occupants, sleepers) }
+
+// WakeCanYield is sleep.CanYield.
+func WakeCanYield(heldBy string) bool { return sleep.CanYield(heldBy) }
+
 // NeedsRoomToWake reports whether waking an instance needs its GPU memory
 // back: exactly the sleepers the ledger charges residue for (chargesResidue).
 // Any other instance is charged its full claim already - one only ordered to
@@ -157,6 +171,7 @@ func AdmitWake(st *store.Store, groups [][]store.Instance, partial bool) ([]stor
 		var refused []WakeRefusal
 		for _, id := range order {
 			if verdict := sleep.AdmitWake(states[id], claimsFor(st, nodes[id], byNode[id])); !verdict.OK() {
+				nameSleepers(st, &verdict)
 				refused = append(refused, WakeRefusal{Node: nodes[id], Instances: byNode[id], Verdict: verdict})
 			}
 		}
@@ -184,6 +199,7 @@ func AdmitWake(st *store.Store, groups [][]store.Instance, partial bool) ([]stor
 		for _, id := range groupOrder {
 			claims := append(append([]sleep.Claim{}, admittedClaims[id]...), own[id]...)
 			if verdict := sleep.AdmitWake(states[id], claims); !verdict.OK() {
+				nameSleepers(st, &verdict)
 				refused = append(refused, WakeRefusal{Node: nodes[id], Instances: group, Verdict: verdict})
 				fits = false
 				break
@@ -201,7 +217,7 @@ func AdmitWake(st *store.Store, groups [][]store.Instance, partial bool) ([]stor
 }
 
 // wakeStates is the node's GPUs as the sleep policy weighs a wake: awake
-// claims, sleepers' residue, and who is awake on each.
+// claims, sleepers' residue, who is awake on each and who sleeps there.
 func wakeStates(st *store.Store, node *store.Node) []sleep.GPUState {
 	allocations := GPUAllocations(st, node)
 	var states []sleep.GPUState
@@ -210,6 +226,7 @@ func wakeStates(st *store.Store, node *store.Node) []sleep.GPUState {
 		state := sleep.GPUState{Index: g.Index, MemoryTotal: g.MemoryTotal, AwakeBytes: a.AllocatedBytes, SleepingBytes: a.SleepingBytes, HeldOutside: g.HeldOutsidePlatform()}
 		for i := range a.Instances {
 			if chargesResidue(st, &a.Instances[i]) {
+				state.Sleepers = append(state.Sleepers, sleep.Sleeper{Instance: a.Instances[i].UUID, DeploymentID: a.Instances[i].DeploymentID})
 				continue
 			}
 			name := a.Instances[i].UUID
@@ -221,6 +238,33 @@ func wakeStates(st *store.Store, node *store.Node) []sleep.GPUState {
 		states = append(states, state)
 	}
 	return states
+}
+
+// deploymentReader reads one deployment row.
+type deploymentReader interface {
+	GetDeployment(id uint) (*store.Deployment, error)
+}
+
+// nameSleepers fills in the names of the sleeping deployments a refusal says
+// keep memory on its cards, read only once a wake is refused. A deployment
+// gone since is left unnamed.
+func nameSleepers(st deploymentReader, verdict *sleep.Verdict) {
+	names := map[uint]string{}
+	for i := range verdict.Shortfalls {
+		s := &verdict.Shortfalls[i]
+		for _, id := range s.SleeperDeployments {
+			name, ok := names[id]
+			if !ok {
+				if dep, err := st.GetDeployment(id); err == nil {
+					name = dep.Name
+				}
+				names[id] = name
+			}
+			if name != "" {
+				s.Sleepers = append(s.Sleepers, name)
+			}
+		}
+	}
 }
 
 // wakeClaims is the GPU memory a sleeper takes back when it wakes; none for
@@ -242,7 +286,7 @@ func wakeClaims(st *store.Store, node *store.Node, in *store.Instance, residue *
 			// A whole-GPU engine reclaims its utilization share of the card.
 			bytes = int64(float64(capacity[gi]) * instanceGPUMemUtil(st, in, ledgerFactsOf(in).Engine))
 		}
-		claims = append(claims, sleep.Claim{GPUIndex: gi, Bytes: bytes, ResidueBytes: residue.of(in)})
+		claims = append(claims, sleep.Claim{GPUIndex: gi, Instance: in.UUID, Bytes: bytes, ResidueBytes: residue.of(in)})
 	}
 	return claims
 }
@@ -413,12 +457,14 @@ func nodeSnapshot(st *store.Store, node *store.Node, dtypeOK bool, dtypeReason s
 	return scheduler.NodeSnapshot{
 		UUID:     node.UUID,
 		Vendor:   vendor,
+		Kernel:   node.Kernel,
 		GPUs:     gpus,
 		Topology: st.NodeTopology(node.ID),
-		// A node whose runtime cannot hand a container its accelerators is
-		// not refused here: the platform cordons it (Node.RuntimeGPUBlocked),
-		// because the operator must be able to override that, and a gate
-		// in the snapshot they could not.
+		// A node whose runtime cannot run instances (it cannot hand a
+		// container the accelerators, or never came up) is not refused
+		// here: the platform cordons it (Node.RuntimeGPUBlocked), because
+		// the operator must be able to override that, and a gate in the
+		// snapshot they could not.
 		DtypeSupported:        dtypeOK,
 		DtypeReason:           dtypeReason,
 		DiskAvailBytes:        modelDiskAvailable(node),

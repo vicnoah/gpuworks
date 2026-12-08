@@ -477,17 +477,19 @@ func (s *Store) AccountInstances(providerID uint) ([]ProviderInstance, error) {
 // query, keyed by provider id; an account without any is absent.
 func (s *Store) AccountInstanceCounts() (map[uint]int, error) {
 	var rows []struct {
-		ProviderID uint
-		Instances  int
+		ProviderID    uint
+		InstanceCount int
 	}
+	// The count is not named instances: that is a tenant-owned table's
+	// name, which the tenant check reads as a read of it.
 	err := accountInstances(s.reader().Model(&ProviderInstance{})).
-		Select("provider_id, COUNT(*) AS instances").Group("provider_id").Scan(&rows).Error
+		Select("provider_id, COUNT(*) AS instance_count").Group("provider_id").Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[uint]int, len(rows))
 	for _, r := range rows {
-		out[r.ProviderID] = r.Instances
+		out[r.ProviderID] = r.InstanceCount
 	}
 	return out, nil
 }

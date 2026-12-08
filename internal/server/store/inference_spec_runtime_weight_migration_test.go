@@ -6,10 +6,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceSpecRuntimeWeightMigrationIsIdempotent(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:spec_runtime_weight_migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "spec_runtime_weight_migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +40,7 @@ func TestInferenceSpecRuntimeWeightMigrationIsIdempotent(t *testing.T) {
 }
 
 func TestInferenceSpecRuntimeWeightMigrationRollsBackSchemaAndMarker(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:spec_runtime_weight_migration_rollback?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "spec_runtime_weight_migration_rollback")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

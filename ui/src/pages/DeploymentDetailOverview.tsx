@@ -17,7 +17,7 @@ import { HealthCheckEditor } from "./DeploymentHealthEditor";
 import { DeploymentPreparation } from "./DeploymentPreparation";
 import DeploymentInfoField, { DeploymentInfoList } from "./DeploymentInfoField";
 import DeploymentPdPanel from "./DeploymentPdPanel";
-import { ReplicaRetryAlert } from "./DeploymentLifecycleActions";
+import { OutdatedConfigAlert, ReplicaRetryAlert } from "./DeploymentLifecycleActions";
 import DeploymentSchedulingPolicy from "./DeploymentSchedulingPolicy";
 import SleepControls from "./DeploymentSleepControls";
 import PlacementModeControl from "./DeploymentPlacementMode";
@@ -111,6 +111,7 @@ function DeploymentServiceFields({ dep, onChanged, routingPolicies, routingOptio
             {partial && <span className="text-fg-subtle">{t("sleep.partial", { asleep: dep.asleep_replicas, total: desired })}</span>}
           </span>
           {!dep.pd && <ReplicaRetryAlert dep={dep} onChanged={onChanged} />}
+          <OutdatedConfigAlert dep={dep} onChanged={onChanged} />
         </div>
       </DeploymentInfoField>
       {!dep.pd && (

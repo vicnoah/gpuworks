@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/templateexport"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 const templateCommit = "48d788eca847d4d7548f375ad03d3c9312f6139e"
@@ -39,7 +40,7 @@ type templateFixture struct {
 // by hardware identity, and the model copy that instance reads.
 func newTemplateFixture(t *testing.T) *templateFixture {
 	t.Helper()
-	st, err := store.Open(fmt.Sprintf("file:app_templateexport_%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_")), bus.New())
+	st, err := store.Open(memdb.DSN(t, fmt.Sprintf("app_templateexport_%s", strings.ReplaceAll(t.Name(), "/", "_"))), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,13 +62,14 @@ func newTemplateFixture(t *testing.T) *templateFixture {
 		}}
 	mustCreateRow(t, db.Create(&node).Error)
 	f.deployment = store.Deployment{
+		TenantID: store.DefaultTenantID, OwnerAccountID: 1,
 		Name: "olmo", ModelID: f.model.ID, NodeID: node.ID, Engine: "vllm", Image: "runner:vllm@sha", State: store.DeployActive,
 		QuickParams:        `{"max_model_len":4096,"gpu_memory_utilization":0.9}`,
 		ExtraArgs:          "--seed 7",
 		ContainerOverrides: `{"env":{"HF_TOKEN":"secret"}}`,
 	}
 	mustCreateRow(t, db.Create(&f.deployment).Error)
-	f.instance = store.Instance{UUID: "inst-1", DeploymentID: f.deployment.ID, NodeID: node.ID, State: proto.InstRunning,
+	f.instance = store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-1", DeploymentID: f.deployment.ID, NodeID: node.ID, State: proto.InstRunning,
 		GPUIdents: `["GPU-aaa"]`, Image: "runner:vllm@sha"}
 	mustCreateRow(t, db.Create(&f.instance).Error)
 	file := store.ModelFile{ModelID: f.model.ID, NodeID: node.ID, State: "ready", Revision: templateCommit, SizeBytes: 2969854224}

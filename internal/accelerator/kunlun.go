@@ -38,7 +38,7 @@ var kunlunVendor = vendorSpec{
 	hostOS:          "linux",
 	hostArch:        "amd64",
 	explicitDevices: true,
-	// Engine sleep and PD are not offered on the P800.
+	// Engine sleep, PD and CPU weight offload are not offered on the P800.
 	supports:            []Feature{FeatureMultiNode, FeatureKVDiskTier, FeaturePipelineParallel, FeatureDataParallel, FeatureExternalKVCache},
 	collectiveInterface: true,
 	ownCatalogImage:     true,

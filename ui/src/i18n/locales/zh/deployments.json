@@ -113,6 +113,7 @@
       "yieldOk": "让位唤醒",
       "yieldCancel": "取消",
       "theOccupants": "占用者",
+      "hintWaitOnly": "等位会先唤醒放得下的副本，其余在 GPU 腾出空间后自动唤醒（{{limit}}后放弃）。",
       "hint": "等位会先唤醒放得下的副本，其余在 GPU 腾出空间后自动唤醒（{{limit}}后放弃）。让位唤醒会先让占用者休眠；占用者无法休眠时不做任何改动。",
       "heldOutside": "平台外的进程占用着 GPU"
     },
@@ -206,7 +207,9 @@
       "confirmOk": "重启",
       "cancel": "取消",
       "started": "已发起重启",
-      "failed": "重启失败：{{detail}}"
+      "failed": "重启失败：{{detail}}",
+      "outdated_one": "{{count}} 个实例仍是 {{time}} 前的配置，重启（替换全部副本）后生效。",
+      "outdated_other": "{{count}} 个实例仍是 {{time}} 前的配置，重启（替换全部副本）后生效。"
     },
     "retry": {
       "exhausted": "有一个副本连续失败 {{attempts}} 次，已停止重建：{{reason}}",
@@ -316,6 +319,7 @@
       },
       "roleSummary": "{{role}} · TP {{tp}} · 就绪 {{ready}}/{{desired}}",
       "roleAsleep": "{{count}} 个休眠",
+      "placementWait": "{{role}} 副本 {{index}} 正在等待放置",
       "scale": {
         "action": "调整角色实例",
         "title": "调整 PD 角色实例",
@@ -442,6 +446,7 @@
       "container_launch": "启动容器",
       "health_check": "等待引擎就绪",
       "optimizing": "优化中",
+      "headless_up": "容器已启动，整组是否就绪看 rank 0",
       "sleep": "休眠/唤醒失败",
       "image_pull_retry": "镜像来源失败",
       "default": "准备中"
@@ -452,6 +457,7 @@
       "INSTANCE_STATE_CHANGED": "状态已变更为{{state}}",
       "INSTANCE_STATUS_UPDATED": "状态上报为{{state}}",
       "INSTANCE_SLEEP_RESULT": "休眠转换{{result}}（L{{level}}）",
+      "INSTANCE_EARLIER_ATTEMPT_ENDED": "更早的容器（{{container}}）已结束，状态为{{state}}；本实例运行的是更新的容器",
       "PD_HANDOFF_VERIFIED": "KV 交接已验证：经 {{transport}} 传输 {{bytes}}",
       "PD_HANDOFF_NOT_RDMA": "KV 交接没有走 RDMA：传输了 {{bytes}}，RDMA 端口只统计到 {{rdmaBytes}}",
       "PD_HANDOFF_FAILED": "KV 交接失败（{{reason}}）",
@@ -480,12 +486,14 @@
       "WAKE_WAIT_TIMEOUT": "等位 {{waited}} 仍未腾出空间，已放弃唤醒实例 {{instances}}",
       "SCHEDULE_ACTION_FAILED": "定时{{action}}失败：{{reason}}",
       "SCHEDULE_ACTION_FAILED_preempt": "让出 GPU 时{{action}}失败：{{reason}}",
+      "SCHEDULE_ACTION_SKIPPED": "定时{{action}}已跳过：平台当前的限制不允许，下一次到点时再判断",
       "YIELDED_FOR_WAKE": "已休眠（L{{level}}），为 {{deployment}} 的唤醒让位",
       "NODE_REPLACED": "节点失联重调度：节点 {{from}} 离线超过 {{after}}，{{what}} {{target}}",
       "NODE_REPLACE_REVERTED": "{{what}} 在 {{from}} 上跑起来前节点 {{to}} 已恢复，重调度已撤回",
       "NODE_REPLACE_NO_CANDIDATE": "节点 {{nodes}} 持续离线，但没有别的节点能接收它们的副本",
       "NODE_DRAIN_MOVED": "{{what}} 已从排空中的节点迁走",
-      "UNIT_PLACED": "自动放置：{{what}} 已放到 {{to}}{{from}}{{cause}}"
+      "UNIT_PLACED": "自动放置：{{what}} 已放到 {{to}}{{from}}{{cause}}",
+      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "镜像 {{image}} 要求驱动 ≥ {{minimum_driver}}，没有节点满足，副本已放到驱动 {{driver}} 的节点 {{node}}"
     },
     "actorNote": "（操作人：{{actor}}）",
     "reasonNote": "；上次失败：{{reason}}",
@@ -581,6 +589,7 @@
     },
     "diagnoseButton": "AI 诊断",
     "previousAttempt": "先前的尝试",
+    "outdatedConfig": "旧配置",
     "commandMode": {
       "manual": "手动命令"
     },
@@ -1146,7 +1155,9 @@
   },
   "instanceNote": {
     "INSTANCE_CARD_SHARED_OUTSIDE": "与平台外进程共用 GPU {{gpu_indexes}}（外部占用 {{foreign_gib}} GiB），推理可能变慢。",
-    "INSTANCE_CARD_SHARED_OUTSIDE_UNKNOWN": "与平台外进程共用 GPU {{gpu_indexes}}（外部显存用量未知），推理可能变慢。"
+    "INSTANCE_CARD_SHARED_OUTSIDE_UNKNOWN": "与平台外进程共用 GPU {{gpu_indexes}}（外部显存用量未知），推理可能变慢。",
+    "INSTANCE_NODE_RUNTIME_UNREACHABLE": "{{node}} 的容器运行时无应答，恢复前无法启动、检查或删除该实例。",
+    "INSTANCE_NODE_RUNTIME_SETUP_FAILED": "{{node}} 的容器运行时没能准备好，无法启动、检查或删除该实例。"
   },
   "imagePreparation": {
     "label": "镜像准备进度",
@@ -1161,5 +1172,13 @@
     "unavailable": "暂时无法获取进度",
     "transferred": "已传输 {{size}}",
     "reload": "重新获取"
+  },
+  "wakeRefusalError": {
+    "listSeparator": "、",
+    "sleepers": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。休眠中的部署 {{sleepers}} 仍占着这张卡的部分显存，停止它们可以释放。",
+    "unknown": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。"
+  },
+  "runtimeFailure": {
+    "oomKilledAtLimitError": "容器在内存上限 {{limit}} 处被终止（退出码 {{exit_code}}），请调高部署的内存上限。"
   }
 }

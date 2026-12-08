@@ -40,9 +40,12 @@ type Run struct {
 	DetailCapMB    int
 	Warnings       []string
 	CreatedAt      time.Time
-	StartedAt      *time.Time
-	EndedAt        *time.Time
-	Points         []Point
+	// AdmittedAt is when the server admitted the run, on the admitting
+	// server's clock (ADR 0124); nil when no admission was recorded.
+	AdmittedAt *time.Time
+	StartedAt  *time.Time
+	EndedAt    *time.Time
+	Points     []Point
 }
 
 type Point struct {
@@ -408,6 +411,7 @@ func runProperties(run Run, dataset datasetConfig, target targetSnapshot) [][2]s
 		{"State", run.State}, {"Mode", run.Mode}, {"Model", first(target.ServedName, target.Model, run.Model)},
 		{"Created", run.CreatedAt.UTC().Format(time.RFC3339)}, {"Workload", dataset.Kind},
 	}
+	properties = append(properties, queueProperties(run)...)
 	if run.PriorityClass != "" {
 		properties = append(properties, [2]string{"Requested priority class", run.PriorityClass})
 	}
@@ -459,6 +463,26 @@ func runProperties(run Run, dataset datasetConfig, target targetSnapshot) [][2]s
 		}
 	}
 	return properties
+}
+
+// queueProperties states how long the run waited for admission, kept apart
+// from the measurement window, which starts at the first point. The wait is
+// observed: admitted_at - created_at, two server clocks that on a cluster may
+// belong to different members, so the source is named. With no admission
+// recorded the wait is unknown, never zero.
+func queueProperties(run Run) [][2]string {
+	switch {
+	case run.AdmittedAt != nil:
+		wait := run.AdmittedAt.Sub(run.CreatedAt).Seconds()
+		return [][2]string{
+			{"Admitted", run.AdmittedAt.UTC().Format(time.RFC3339)},
+			{"Queue wait", strconv.FormatFloat(wait, 'f', 3, 64) + " s (observed; created_at from the server that accepted the create, admitted_at from the admitting server's clock)"},
+		}
+	case run.State == "queued":
+		return [][2]string{{"Queue wait", "still queued"}}
+	default:
+		return [][2]string{{"Queue wait", "unknown (no admission recorded)"}}
+	}
 }
 
 // pointLabel names a point by its load: C=<concurrency> for closed loop,

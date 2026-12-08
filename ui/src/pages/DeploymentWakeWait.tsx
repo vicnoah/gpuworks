@@ -4,12 +4,20 @@ import { formatTime } from "../i18n/datetime";
 import { durationText } from "./durationText";
 
 // WakeRefusalState is why the last wake was refused: the server's own words,
-// and who holds the memory. A card held by a process outside the platform
-// cannot be freed by any order of ours.
+// who holds the memory, and whether yielding is offered (params.can_yield,
+// decided by the server: awake occupants are on a short card). A card held
+// by a process outside the platform cannot be freed by any order of ours.
 export interface WakeRefusalState {
   code: "WAKE_INSUFFICIENT_GPU_MEMORY" | "WAKE_GPU_HELD_OUTSIDE";
   text: string;
   occupants: string[];
+  canYield: boolean;
+}
+
+// yieldOffered reads params.can_yield, the server's answer to whether yielding
+// is offered.
+export function yieldOffered(value: unknown): boolean {
+  return value === true;
 }
 
 // occupantNames reads the occupants a refusal names: the server sends them as a
@@ -21,10 +29,11 @@ export function occupantNames(value: unknown): string[] {
 
 // WakeRefusalAlert shows a refused wake. When the cards are short because
 // other deployments hold them, it offers the two ways on: wait for room (the
-// server wakes the sleepers once the cards are free) or put the occupants to
-// sleep and then wake. Putting them to sleep is confirmed first: the
-// occupants an operator's wake puts to sleep stay asleep, held, until someone
-// wakes them by hand (docs/explanation/service-levels.md).
+// server wakes the sleepers once the cards are free) or, when the server says
+// yielding frees them, put the occupants to sleep and then wake. Putting them
+// to sleep is confirmed first: the occupants an operator's wake puts to sleep
+// stay asleep, held, until someone wakes them by hand
+// (docs/explanation/service-levels.md).
 export function WakeRefusalAlert({ refusal, limitSec, busy, onWait, onYield }: {
   refusal: WakeRefusalState;
   // How long a waiting wake waits for room, as the server says.
@@ -49,7 +58,7 @@ export function WakeRefusalAlert({ refusal, limitSec, busy, onWait, onYield }: {
           <Typography.Text>{refusal.text}</Typography.Text>
           <Space wrap>
             <Button size="small" loading={busy} onClick={onWait}>{t("sleep.refused.wait")}</Button>
-            <Popconfirm
+            {refusal.canYield && <Popconfirm
               title={t("sleep.refused.yieldConfirm", { occupants })}
               description={t("sleep.refused.yieldHeld", { occupants })}
               onConfirm={onYield}
@@ -57,9 +66,9 @@ export function WakeRefusalAlert({ refusal, limitSec, busy, onWait, onYield }: {
               cancelText={t("sleep.refused.yieldCancel")}
             >
               <Button size="small" type="primary" loading={busy}>{t("sleep.refused.yield", { occupants })}</Button>
-            </Popconfirm>
+            </Popconfirm>}
           </Space>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t("sleep.refused.hint", { limit: durationText(t, limitSec) })}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t(refusal.canYield ? "sleep.refused.hint" : "sleep.refused.hintWaitOnly", { limit: durationText(t, limitSec) })}</Typography.Text>
         </Space>
       }
     />

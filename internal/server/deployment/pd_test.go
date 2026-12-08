@@ -5,19 +5,19 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestCheckPDSpec(t *testing.T) {
 	pdOnly := templateSelection{Spec: &store.InferenceSpecRow{Name: "bf16-pd", PDMode: "vllm-nixl"}}
 	ordinary := templateSelection{Spec: &store.InferenceSpecRow{Name: "bf16"}}
-	nixl := &planning.PDPlacement{Mode: "vllm-nixl"}
-	other := &planning.PDPlacement{Mode: "sglang-mooncake"}
+	nixl := &placement.Document{PD: &placement.PD{Mode: "vllm-nixl"}}
+	other := &placement.Document{PD: &placement.PD{Mode: "sglang-mooncake"}}
 	for _, c := range []struct {
 		name      string
 		selection templateSelection
-		pd        *planning.PDPlacement
+		doc       *placement.Document
 		code      string
 	}{
 		{"pd spec as pd", pdOnly, nixl, ""},
@@ -27,7 +27,7 @@ func TestCheckPDSpec(t *testing.T) {
 		{"ordinary spec as ordinary", ordinary, nil, ""},
 		{"no template", templateSelection{}, nixl, ""},
 	} {
-		err := checkPDSpec(c.selection, c.pd)
+		err := checkPDSpec(c.selection, c.doc)
 		var product *messages.ProductError
 		got := ""
 		if errors.As(err, &product) {

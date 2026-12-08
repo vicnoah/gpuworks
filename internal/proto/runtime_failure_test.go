@@ -58,7 +58,7 @@ func TestRuntimeFailureBounded(t *testing.T) {
 		Evidence: []string{"1", "2", "3", "4", long},
 	}
 	for i := 0; i < MaxFailureCauses+2; i++ {
-		f.Causes = append(f.Causes, FailureCause{Code: "C", Evidence: []string{"a", "b", "c", "d"}})
+		f.Causes = append(f.Causes, FailureCause{Code: "C", NativeCode: long, Evidence: []string{"a", "b", "c", "d"}})
 	}
 	b := f.Bounded()
 	if len(b.Causes) != MaxFailureCauses || !reflect.DeepEqual(b.Causes[0].Evidence, []string{"b", "c", "d"}) {
@@ -67,7 +67,7 @@ func TestRuntimeFailureBounded(t *testing.T) {
 	if len(b.Evidence) != MaxFailureEvidence || b.Evidence[0] != "3" {
 		t.Fatalf("evidence = %q", b.Evidence)
 	}
-	for _, s := range []string{b.Detail, b.Evidence[2]} {
+	for _, s := range []string{b.Detail, b.Evidence[2], b.Causes[0].NativeCode} {
 		if len(s) > MaxFailureEvidenceChars || !strings.HasSuffix(s, "…") || !strings.HasPrefix(s, "显") {
 			t.Fatalf("clipped = %q (%d bytes)", s, len(s))
 		}

@@ -25,21 +25,25 @@ func TestHealthBannersAreForAdministratorsAndConvertedOncePerList(t *testing.T) 
 	if got := src.Banners(ctx, auth.Claims{Role: "user"}); got != nil {
 		t.Fatalf("a member saw %v", got)
 	}
-	first := src.Banners(ctx, auth.Claims{Role: adminRole})
+	// Another tenant's administrator is no platform administrator.
+	if got := src.Banners(ctx, auth.Claims{Role: auth.RoleAdmin, TenantID: 2}); got != nil {
+		t.Fatalf("a tenant administrator saw %v", got)
+	}
+	first := src.Banners(ctx, auth.Claims{Role: auth.RoleAdmin})
 	if len(first) != 1 || first[0].ID != "plugins.crashloop.acme_backup" || first[0].Severity != extapi.SeverityDanger ||
 		first[0].Message.Code != messages.ErrorPluginCrashloop || first[0].Message.Params["crashes"] != 5 {
 		t.Fatalf("admin banners = %+v", first)
 	}
-	if again := src.Banners(ctx, auth.Claims{Role: adminRole}); &again[0] != &first[0] {
+	if again := src.Banners(ctx, auth.Claims{Role: auth.RoleAdmin}); &again[0] != &first[0] {
 		t.Fatal("the same list was converted again")
 	}
 	set([]pushstate.Banner{{ID: "plugins.revoked.acme_backup", Severity: extapi.SeverityDanger,
 		Notice: messages.NewProductError(messages.ErrorPluginRevoked, "plugin acme_backup is revoked", map[string]any{"id": "acme_backup"})}})
-	if got := src.Banners(ctx, auth.Claims{Role: adminRole}); len(got) != 1 || got[0].Message.Code != messages.ErrorPluginRevoked {
+	if got := src.Banners(ctx, auth.Claims{Role: auth.RoleAdmin}); len(got) != 1 || got[0].Message.Code != messages.ErrorPluginRevoked {
 		t.Fatalf("after a change = %+v", got)
 	}
 	set(nil)
-	if got := src.Banners(ctx, auth.Claims{Role: adminRole}); got != nil {
+	if got := src.Banners(ctx, auth.Claims{Role: auth.RoleAdmin}); got != nil {
 		t.Fatalf("with no banner = %+v", got)
 	}
 }

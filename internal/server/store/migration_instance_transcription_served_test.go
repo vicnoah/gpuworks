@@ -9,11 +9,12 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInstanceTranscriptionServedMigration(t *testing.T) {
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +78,7 @@ func TestInstanceTranscriptionServedMigration(t *testing.T) {
 		t.Fatalf("restart after rollback: err=%v", err)
 	}
 
-	empty, err := gorm.Open(sqlite.Open("file:instance-openapi-paths-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "instance-openapi-paths-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestInstanceTranscriptionServedMigration(t *testing.T) {
 }
 
 func TestTranscriptionObservationRemainsWhenALaterReportOmitsIt(t *testing.T) {
-	st, err := Open("file:openapi-paths-keep?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "openapi-paths-keep"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

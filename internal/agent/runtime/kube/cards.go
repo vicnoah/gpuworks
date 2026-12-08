@@ -55,6 +55,12 @@ type cardPool struct {
 	// cardBDFs maps device index to PCI address, for the device plugins that
 	// name their devices that way (cardPool.cardOf); nil when the node has none.
 	cardBDFs func(context.Context) (map[int]string, error)
+	// holdCards reads which cards' own device nodes a running hold pod's
+	// container got, by card number (Driver.holdCardIndexes); nil when the
+	// node's cards have none to compare.
+	holdCards func(context.Context, kubeapi.Pod) (map[int]bool, error)
+	// holdReads keeps what holdCards read, by container.
+	holdReads holdCardReads
 	// idleReturn is how long an unused borrowed card is kept; negative keeps
 	// it for good.
 	idleReturn time.Duration
@@ -84,8 +90,13 @@ type cardPool struct {
 	// (cards_mode.go).
 	view cardView
 	// sig is the signature of the view the held and stale maps were read for.
-	sig  string
-	held map[string]string // card UUID -> hold pod name
+	sig string
+	// hamiNamesSeen are HAMi's card names to card UUIDs by the last HAMi
+	// registration that named them: a view that names none (the node left
+	// HAMi, or its registration is unreadable for now) names the hold pods
+	// borrowed through HAMi by them.
+	hamiNamesSeen map[string]string
+	held          map[string]string // card UUID -> hold pod name
 	// stale are the cards held by hold pods created for another mode than the
 	// node's now (cards_switch.go).
 	stale     map[string]staleHold
@@ -185,6 +196,14 @@ func (p *cardPool) load(ctx context.Context) error {
 	view, err := p.classify(ctx)
 	if err != nil {
 		return err
+	}
+	switch {
+	case view.hami != nil:
+		p.hamiNamesSeen = view.hami.byID
+	case view.hamiNames != nil:
+		p.hamiNamesSeen = view.hamiNames
+	default:
+		view.hamiNames = p.hamiNamesSeen
 	}
 	p.view = view
 	sig := view.signature()

@@ -1,11 +1,12 @@
 import type { NavGroup, NavItem } from "../navigation";
 import type { Availability } from "./featureAccess";
-import type { ConsoleExtension, ExtensionHeaderItem, ExtensionRoute, ExtensionSettingsTab } from "./types";
+import type { ConsoleExtension, ExtensionHeaderItem, ExtensionRoute, ExtensionSettingsCard, ExtensionSettingsTab } from "./types";
 
 // Console overlays: a separately built console copies its modules into
 // ui/src/extensions/<id>/ (git-ignored here) and each index.ts default-exports
 // a ConsoleExtension. The community tree has none, so this list is empty and
-// the menu, settings tabs, routes and top bar are exactly the built-in ones.
+// the menu, settings tabs and cards, routes and top bar are exactly the
+// built-in ones.
 // Keep the glob call syntactically direct so Vite expands it; Node's test
 // runner has no import.meta.env and skips it (tests register their own
 // extensions with setConsoleExtensionsForTest).
@@ -18,7 +19,8 @@ let registered: readonly ConsoleExtension[] = checkedExtensions(builtIn);
 
 /**
  * checkedExtensions orders extensions by id and refuses two contributions to
- * the same id, route, menu entry, settings tab or top bar control: a clash is
+ * the same id, route, menu entry, settings fragment (a tab, one of its
+ * anchors or a card) or top bar control: a clash is
  * an overlay build mistake, so it fails loudly instead of one entry
  * shadowing the other.
  */
@@ -37,7 +39,11 @@ function checkedExtensions(extensions: readonly ConsoleExtension[]): readonly Co
     for (const route of extension.routes ?? []) claim(`route ${route.path}`, extension.id);
     for (const group of extension.navGroups ?? []) claim(`menu group ${group.id}`, extension.id);
     for (const item of extension.navItems ?? []) claim(`menu entry ${item.key}`, extension.id);
-    for (const tab of extension.settingsTabs ?? []) claim(`settings tab ${tab.key}`, extension.id);
+    for (const tab of extension.settingsTabs ?? []) {
+      claim(`settings tab ${tab.key}`, extension.id);
+      for (const name of [tab.key, ...(tab.anchors ?? [])]) claim(`settings fragment ${name}`, extension.id);
+    }
+    for (const card of extension.settingsCards ?? []) claim(`settings fragment ${card.key}`, extension.id);
     for (const item of extension.headerItems ?? []) claim(`top bar control ${item.key}`, extension.id);
   }
   return [...extensions].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -59,7 +65,8 @@ export function setConsoleExtensionsForTest(extensions: readonly ConsoleExtensio
 /** needsManifest reports whether any registered entry carries a feature key, i.e. whether the console must ask the server. */
 export function needsManifest(extensions: readonly ConsoleExtension[] = registered): boolean {
   return extensions.some((extension) => [
-    ...(extension.routes ?? []), ...(extension.navItems ?? []), ...(extension.settingsTabs ?? []), ...(extension.headerItems ?? []),
+    ...(extension.routes ?? []), ...(extension.navItems ?? []), ...(extension.settingsTabs ?? []), ...(extension.settingsCards ?? []),
+    ...(extension.headerItems ?? []),
   ].some((entry) => Boolean(entry.feature)));
 }
 
@@ -196,6 +203,42 @@ export function mergeSettingsTabs<T extends { key: string; anchors: string[] }>(
     }
   }
   return merged;
+}
+
+/** ResolvedSettingsCard is an extension's card on a built-in tab, shown full or read-only. */
+export interface ResolvedSettingsCard {
+  key: string;
+  readOnly: boolean;
+  extension: ExtensionSettingsCard;
+}
+
+/**
+ * mergeSettingsCards places the extensions' cards on the built-in tabs they
+ * name, by tab key, in extension order. Only full and read-only cards are
+ * placed: a tab has no room for a locked card, so it is left out like a
+ * hidden, not-yet-answered or (for a viewer who is not an administrator)
+ * admin-only one. A card naming a tab that is not built in, or a fragment a
+ * built-in tab already uses, is an overlay build mistake and throws.
+ */
+export function mergeSettingsCards(
+  base: readonly { key: string; anchors: string[] }[],
+  extensions: readonly ConsoleExtension[],
+  availabilityOf: (feature?: string) => Availability,
+  isAdmin = false,
+): ReadonlyMap<string, readonly ResolvedSettingsCard[]> {
+  const placed = new Map<string, ResolvedSettingsCard[]>();
+  const tabs = new Set(base.map((tab) => tab.key));
+  const builtIn = new Set(base.flatMap((tab) => [tab.key, ...tab.anchors]));
+  for (const extension of extensions) {
+    for (const card of extension.settingsCards ?? []) {
+      if (!tabs.has(card.tab)) throw new Error(`console extension ${extension.id}: settings card ${card.key} names unknown tab ${card.tab}`);
+      if (builtIn.has(card.key)) throw new Error(`console extension ${extension.id}: settings fragment ${card.key} is built in`);
+      const { access } = entryAvailability(card, availabilityOf, isAdmin);
+      if (access !== "full" && access !== "read_only") continue;
+      placed.set(card.tab, [...(placed.get(card.tab) ?? []), { key: card.key, readOnly: access === "read_only", extension: card }]);
+    }
+  }
+  return placed;
 }
 
 /** isExtensionTab tells an extension's tab from a built-in one. */

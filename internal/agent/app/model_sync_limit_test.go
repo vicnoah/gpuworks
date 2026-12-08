@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"math"
@@ -75,7 +76,7 @@ func TestModelSyncListenRefusesModelAboveTransferLimit(t *testing.T) {
 		}
 		return nil
 	})
-	_, err := node.rpcModelSyncListen(mustRaw(t, proto.ModelSyncListenParams{
+	_, err := node.rpcModelSyncListen(context.Background(), mustRaw(t, proto.ModelSyncListenParams{
 		Key: "1", TransferID: "too-large", TargetPath: "model", Token: "secret", BindIP: "127.0.0.1",
 		ExpectedFileBytes: modelArchiveHardLimit,
 	}))

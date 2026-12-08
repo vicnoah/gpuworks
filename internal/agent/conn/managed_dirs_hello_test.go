@@ -17,10 +17,15 @@ type helloInventoryHandlers struct {
 	streamTestHandlers
 	assets, groups []string
 	managedDirs    bool
+	// limitsKnown says the runtime was asked about container limits, and
+	// limitsUnavailable is its answer ("" for yes).
+	limitsKnown       bool
+	limitsUnavailable string
 }
 
-func (h *helloInventoryHandlers) HelloInventory() ([]string, []string, bool) {
-	return h.assets, h.groups, h.managedDirs
+func (h *helloInventoryHandlers) HelloInventory() Inventory {
+	return Inventory{AssetDigests: h.assets, ManagedDirGroups: h.groups, ManagedDirs: h.managedDirs,
+		ResourceLimitsKnown: h.limitsKnown, ResourceLimitsUnavailable: h.limitsUnavailable}
 }
 
 func helloFrom(t *testing.T, handlers Handlers) proto.Hello {

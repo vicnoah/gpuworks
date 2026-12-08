@@ -43,7 +43,7 @@ func (i *Installer) checkPrivileges() (Privileges, error) {
 	if i.deps.Euid() == 0 {
 		return Privileges{Root: true}, nil
 	}
-	if !i.deps.hasBinary("sudo") {
+	if !i.deps.hasSudo() {
 		return Privileges{}, nil
 	}
 	return Privileges{Sudo: true}, nil
@@ -170,7 +170,7 @@ func (i *Installer) checkUserLevelDir() error {
 	}
 	tmp, err := os.CreateTemp(i.layout.Dir, ".write-probe*")
 	if err != nil {
-		return fmt.Errorf("cannot write to %s and sudo is unavailable (try --dir ~/gpuworks/server, or run with sudo): %w", i.layout.Dir, err)
+		return fmt.Errorf("cannot write to %s and %s is unavailable (try --dir ~/gpuworks/server, or run with sudo): %w", i.layout.Dir, SudoProgram, err)
 	}
 	name := tmp.Name()
 	tmp.Close()

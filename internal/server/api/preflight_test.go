@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestProbeTargetUsesHostOnlyAddress(t *testing.T) {
@@ -37,7 +38,7 @@ func TestProbeTargetRequiresPort(t *testing.T) {
 }
 
 func TestDistributedPreflightOrchestratesAuthenticatedDirectedPairs(t *testing.T) {
-	st, err := store.Open("file:preflight_orchestration_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "preflight_orchestration_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

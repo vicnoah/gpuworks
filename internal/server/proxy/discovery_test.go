@@ -34,7 +34,7 @@ func TestPlaygroundRealtimeStripsControlPlaneOriginBeforeUpstreamHandshake(t *te
 	defer st.Close()
 	model, _ := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "test/realtime", Name: "realtime", Operations: `[{"type":"openai.realtime"}]`})
 	node, _ := st.RegisterNode("realtime-node", store.HashToken("node"), "realtime-node")
-	dep, _ := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "realtime", Engine: "vllm", State: "active"})
+	dep, _ := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: "realtime", Engine: "vllm", State: "active"})
 	desired, _ := json.Marshal(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{APIContract: json.RawMessage(`{"operations":[{"type":"openai.realtime"}]}`)}})
 	if _, err := st.CreateInstance(&store.Instance{UUID: "realtime", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, DesiredStateJSON: string(desired)}); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestPlaygroundDiscoveryForwardsUnmodifiedSchemaAndRejectsWrites(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: op, Engine: "vllm", State: "active"})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: op, Engine: "vllm", State: "active"})
 		if err != nil {
 			t.Fatal(err)
 		}

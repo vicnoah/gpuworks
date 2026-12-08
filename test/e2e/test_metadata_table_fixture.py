@@ -133,47 +133,41 @@ class SeparatePageNavigation(unittest.TestCase):
 
 
 class SelectedPageSizeOpening(unittest.TestCase):
-    def test_selected_label_does_not_require_clicking_covered_input(self):
-        import metadata_table_checks as browser
-        page,pager,selector,shell=Mock(),Mock(),Mock(),Mock()
-        pager.get_by_role.return_value=selector
-        selector.locator.return_value=shell
-        selector.get_attribute.return_value='owned-listbox'
-        options=page.locator.return_value.locator.return_value.locator.return_value
-        options.evaluate_all.return_value=[10,20,50,100]
-        with patch.object(browser,'pagination',return_value=pager),patch.object(browser,'expect'):
-            browser.choose_size(page,10)
-        selector.click.assert_not_called()
-        shell.click.assert_called_once_with()
-        self.assertIn('ant-select-selector',selector.locator.call_args.args[0])
-        options.nth.assert_called_once_with(0)
-        options.nth.return_value.click.assert_called_once_with()
-        options.filter.assert_not_called()
+    def selection(self, labels):
+        page = Mock()
+        selector = page.locator.return_value.get_by_role.return_value
+        listbox = page.get_by_role.return_value
+        options, choice = Mock(), Mock()
+        listbox.get_by_role.side_effect = lambda role, **kwargs: choice if 'name' in kwargs else options
+        options.all_text_contents.return_value = labels
+        return page, selector, listbox, choice
 
-    def test_selection_index_comes_from_declared_order_not_english_labels(self):
+    def test_trigger_opens_the_accessible_listbox(self):
         import metadata_table_checks as browser
-        for index,size in enumerate((10,20,50,100)):
-            page,pager,selector=Mock(),Mock(),Mock()
-            pager.get_by_role.return_value=selector
-            selector.get_attribute.return_value='owned-listbox'
-            options=page.locator.return_value.locator.return_value.locator.return_value
-            options.evaluate_all.return_value=[10,20,50,100]
-            with patch.object(browser,'pagination',return_value=pager),patch.object(browser,'expect'):
-                browser.choose_size(page,size)
-            options.nth.assert_called_once_with(index)
-            options.filter.assert_not_called()
+        page, selector, listbox, choice = self.selection(['10', '20', '50', '100'])
+        with patch.object(browser, 'expect'):
+            browser.choose_size(page, 10)
+        selector.click.assert_called_once_with()
+        page.get_by_role.assert_called_once_with('listbox')
+        listbox.get_by_role.assert_any_call('option', name='10', exact=True)
+        choice.click.assert_called_once_with()
+
+    def test_every_declared_size_is_selected_by_its_numeric_value(self):
+        import metadata_table_checks as browser
+        for size in (10, 20, 50, 100):
+            with self.subTest(size=size):
+                page, _, listbox, choice = self.selection(['10', '20', '50', '100'])
+                with patch.object(browser, 'expect'):
+                    browser.choose_size(page, size)
+                listbox.get_by_role.assert_any_call('option', name=str(size), exact=True)
+                choice.click.assert_called_once_with()
 
     def test_page_size_universe_is_not_shrunk_to_rendered_subset(self):
         import metadata_table_checks as browser
-        page,pager,selector=Mock(),Mock(),Mock()
-        pager.get_by_role.return_value=selector
-        selector.get_attribute.return_value='owned-listbox'
-        options=page.locator.return_value.locator.return_value.locator.return_value
-        options.evaluate_all.return_value=[10,20]
-        with patch.object(browser,'pagination',return_value=pager),patch.object(browser,'expect'):
-            with self.assertRaisesRegex(AssertionError,'all page-size options'):
-                browser.choose_size(page,10)
-        options.nth.assert_not_called()
+        page, _, _, choice = self.selection(['10', '20'])
+        with patch.object(browser, 'expect'), self.assertRaisesRegex(AssertionError, 'all page-size options'):
+            browser.choose_size(page, 10)
+        choice.click.assert_not_called()
 
 
 class CrossPageDetailIdentity(unittest.TestCase):

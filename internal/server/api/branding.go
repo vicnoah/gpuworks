@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // Branding limits. The logo travels inline with every sign-in page and console
@@ -26,8 +27,19 @@ var brandingLogoTypes = []string{"image/png", "image/jpeg", "image/webp", "image
 
 // getBranding is open to the sign-in page, which shows the product name, logo
 // and blurb before anyone signs in; branding is not a secret.
+// A read that fails answers 503 with a code only (the route is open): an
+// empty answer would read as "no branding", and the settings page saves what
+// it was given back whole. The sign-in page keeps its defaults on a failure.
 func (a *apiHandlers) getBranding(w http.ResponseWriter, r *http.Request) {
-	b := a.d.Store.Branding()
+	b, err := a.d.Store.ReadBranding()
+	if err != nil {
+		writeProductError(w, http.StatusServiceUnavailable, ErrorBrandingUnavailable, "branding could not be read; retry in a moment", nil)
+		return
+	}
+	writeBranding(w, b)
+}
+
+func writeBranding(w http.ResponseWriter, b store.Branding) {
 	w.Header().Set("Cache-Control", "no-cache")
 	writeJSON(w, http.StatusOK, dto.Branding{
 		ProductName:      b.ProductName,
@@ -50,7 +62,11 @@ func (a *apiHandlers) patchBranding(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBodyAs(w, r, &req, jsonBody{Limit: 2 * brandingLogoMaxBytes}) {
 		return
 	}
-	b := a.d.Store.Branding()
+	b, err := a.d.Store.ReadBranding()
+	if err != nil {
+		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		return
+	}
 	for _, f := range []struct {
 		name      string
 		in        *string
@@ -84,7 +100,9 @@ func (a *apiHandlers) patchBranding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	a.getBranding(w, r)
+	// What was just written, not a second read that could fail after the
+	// save succeeded.
+	writeBranding(w, b)
 }
 
 func validBrandingText(value string, max int, multiline bool) error {

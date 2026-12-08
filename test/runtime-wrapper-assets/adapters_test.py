@@ -21,12 +21,27 @@ def load(name):
 
 
 class RuntimeAdaptersTest(unittest.TestCase):
-    def test_ernie_catalog_bundle_contains_tested_sources(self):
+    def test_catalog_and_overlay_bundles_contain_tested_sources(self):
         root = HERE.parents[1]
-        bundle = root / "internal/server/inferencecatalog/seed/catalog/models/paddlepaddle/ernie-image/assets/gpuworks-diffusers-runtime.tar.gz"
-        with tarfile.open(bundle) as archive:
-            for name in ("diffusers_adapter.py", "gpuworks_serve.py"):
-                self.assertEqual(archive.extractfile(name).read(), (HERE / name).read_bytes())
+        models = root / "internal/server/inferencecatalog/seed/catalog/models"
+        overlays = root / "build/runner-images/overlays"
+        bundles = [
+            (models / "paddlepaddle/ernie-image/assets/gpuworks-diffusers-runtime.tar.gz", ("diffusers_adapter.py", "gpuworks_serve.py")),
+            (overlays / "gpuworks-diffusers-runtime.tar.gz", ("diffusers_adapter.py", "gpuworks_serve.py")),
+            (models / "ath-maas/ovis2.5-2b/assets/gpuworks-vision_remote-runtime.tar.gz", ("gpuworks_serve.py", "vision_remote_adapter.py")),
+            (models / "ath-maas/ovis2.5-9b/assets/gpuworks-vision_remote-runtime.tar.gz", ("gpuworks_serve.py", "vision_remote_adapter.py")),
+            (models / "zai-org/glm-4.1v-9b-base/assets/gpuworks-vision_remote-runtime.tar.gz", ("gpuworks_serve.py", "vision_remote_adapter.py")),
+            (overlays / "gpuworks-vision_remote-runtime.tar.gz", ("gpuworks_serve.py", "vision_remote_adapter.py")),
+            (models / "tencent-hunyuan/hy-mt1.5-7b/assets/gpuworks-transformers-runtime.tar.gz", ("gpuworks_serve.py", "transformers_adapter.py")),
+            (models / "tencent-hunyuan/hy-mt2-7b/assets/gpuworks-transformers-runtime.tar.gz", ("gpuworks_serve.py", "transformers_adapter.py")),
+            (models / "baai/bge-reranker-v2-m3/assets/gpuworks-transformers-runtime.tar.gz", ("gpuworks_serve.py", "transformers_adapter.py")),
+            (overlays / "gpuworks-transformers-runtime.tar.gz", ("gpuworks_serve.py", "transformers_adapter.py")),
+        ]
+        for bundle, names in bundles:
+            with self.subTest(bundle=bundle.relative_to(root)):
+                with tarfile.open(bundle) as archive:
+                    for name in names:
+                        self.assertEqual(archive.extractfile(name).read(), (HERE / name).read_bytes())
 
     def test_diffusers_resolves_json_dtype_before_loading(self):
         module = load("diffusers_adapter")

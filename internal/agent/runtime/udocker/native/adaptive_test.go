@@ -612,10 +612,19 @@ func TestPullReadsOnlyTheLayerWithoutRangeSupportWhole(t *testing.T) {
 // A slow connection that is replaced before it added a byte, over and over
 // (here every resume is answered with the whole blob and spends its window
 // skipping what is already held), is given up on rather than recycled forever.
+//
+// Every attempt at the blob opens with a plain request that delivers 1.5 MiB
+// and is cut, so every resume after it has 1.5 MiB to skip. At 200 KiB/s that
+// takes 7 s, and the fake registry's pacing never sends faster than that,
+// while a resume is recycled after two 100 ms windows below the floor. So no
+// resume adds a byte whatever the scheduler does, and the count of requests
+// is exact. (A fault keyed on the first request alone left the later attempts
+// opening with a slow plain read; their resumes then had only a few KiB to
+// skip, raced the recycling, and sometimes added a byte and reset the count.)
 func TestPullStopsRecyclingConnectionsThatNeverAddAByte(t *testing.T) {
 	f := newRegFixture(t, fakeregistry.Options{IgnoreRange: true}, 4, 2*miB)
 	f.reg.SetFault(func(r fakeregistry.Request) *fakeregistry.Fault {
-		if r.N == 1 {
+		if r.Range == "" {
 			return &fakeregistry.Fault{AbortAfter: 1500 << 10}
 		}
 		return &fakeregistry.Fault{Rate: 200 << 10} // skipping the 1.5 MiB held takes 7 s
@@ -633,8 +642,10 @@ func TestPullStopsRecyclingConnectionsThatNeverAddAByte(t *testing.T) {
 	if took := time.Since(started); took > 30*time.Second {
 		t.Fatalf("took %s", took)
 	}
-	if got := len(f.reg.Requests()); got > blobAttempts*(slowAttempts+1)+1 {
-		t.Fatalf("%d requests: recycling did not stop", got)
+	// Each attempt: the plain request that is cut, then slowAttempts resumes
+	// recycled before they added a byte.
+	if got, want := len(f.reg.Requests()), blobAttempts*(slowAttempts+1); got != want {
+		t.Fatalf("%d requests, want %d: recycling did not stop where it should: %+v", got, want, f.reg.Requests())
 	}
 }
 

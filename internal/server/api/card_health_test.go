@@ -169,7 +169,7 @@ func TestNodeHealthRecords(t *testing.T) {
 		StartedAt: started, EndedAt: &ended, LastSeenAt: ended, Count: 3, FirstEvidence: "Detail=cuCtxCreate=999", LatestEvidence: "Detail=cuCtxCreate=999"}
 	open := &store.CardHealthEpisode{NodeID: node.ID, CardIdent: accelerator.CardIdent("GPU-b", "0000:40:00.0"), CheckID: "pcie_link", Level: "warn",
 		Reason: accelerator.HealthPCIeLinkDegraded, StartedAt: started, LastSeenAt: started, Count: 1}
-	if err := st.SaveCardHealthEpisodes([]*store.CardHealthEpisode{closed, open}); err != nil {
+	if err := st.SaveCardHealthEpisodes(context.Background(), []*store.CardHealthEpisode{closed, open}); err != nil {
 		t.Fatal(err)
 	}
 	fake.live = []cardhealth.Episode{{ID: open.ID, NodeID: node.ID, CardIdent: open.CardIdent, CheckID: open.CheckID, Status: open.Level,

@@ -114,7 +114,7 @@ export default function NodesPage() {
   const [confirmingDelete, setConfirmingDelete] = useState<Node | null>(null);
   const [forceDelete, setForceDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [inUse, setInUse] = useState<{ node: Node; force: boolean; deployments: DeploymentReference[]; deletable: boolean } | null>(null);
+  const [inUse, setInUse] = useState<{ node: Node; force: boolean; deployments: DeploymentReference[]; deletable: boolean; agentUninstalled: boolean } | null>(null);
   const [editingLabels, setEditingLabels] = useState<Node | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const onUpgradeEvent = (event: UpgradeEvent) => {
@@ -186,11 +186,13 @@ export default function NodesPage() {
     [data?.labels],
   );
 
-  const deleteNode = async (node: Node, force = forceDelete, withStoppedDeployments = false) => {
+  // uninstalledBefore: an earlier attempt's refusal said the agent was
+  // already uninstalled, so this one only removes the record.
+  const deleteNode = async (node: Node, force = forceDelete, withStoppedDeployments = false, uninstalledBefore = false) => {
     setDeleting(true);
     try {
       const result = await api.deleteNode(node.uuid, force, { withStoppedDeployments });
-      const agentUninstalled = result?.agent_uninstalled ?? !force;
+      const agentUninstalled = uninstalledBefore || (result?.agent_uninstalled ?? !force);
       message.success(t(agentUninstalled ? "message.deleted" : "message.forceDeleted"));
       setConfirmingDelete(null);
       setInUse(null);
@@ -204,7 +206,9 @@ export default function NodesPage() {
         const refs = deploymentReferences(e.params);
         if (refs.deployments.length > 0) {
           setConfirmingDelete(null);
-          setInUse({ node, force, ...refs });
+          // A refusal after the agent was uninstalled says so; the
+          // server's answer is to retry with force (GWKS-588).
+          setInUse({ node, force, ...refs, agentUninstalled: uninstalledBefore || e.params?.agent_uninstalled === true });
           return;
         }
       }
@@ -372,8 +376,8 @@ export default function NodesPage() {
         </Checkbox>
         {forceDelete && <p role="alert">{t("delete.forceWarning")}</p>}
       </Modal>
-      {inUse && <NodeInUseDialog name={nodeDisplayName(inUse.node)} deployments={inUse.deployments} deletable={inUse.deletable}
-        onDeleteWith={() => deleteNode(inUse.node, inUse.force, true)} onClose={() => setInUse(null)} />}
+      {inUse && <NodeInUseDialog name={nodeDisplayName(inUse.node)} deployments={inUse.deployments} deletable={inUse.deletable} agentUninstalled={inUse.agentUninstalled}
+        onDeleteWith={() => deleteNode(inUse.node, inUse.force || inUse.agentUninstalled, true, inUse.agentUninstalled)} onClose={() => setInUse(null)} />}
       {scheduling && (
         <NodeSchedulingModal node={scheduling} onClose={() => setScheduling(null)} onChanged={() => refetch()} />
       )}

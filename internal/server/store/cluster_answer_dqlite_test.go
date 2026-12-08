@@ -35,8 +35,10 @@ var answerPolicies = []struct {
 	{"ProofClusterLost", ProofClusterLost},
 	{"ManifestReadUnanswered", ManifestReadUnanswered},
 	{"ManifestRecheckInterrupted", ManifestRecheckInterrupted},
+	{"MaterialIndexUnanswered", MaterialIndexUnanswered},
 	{"ReplicationUndecided", ReplicationUndecided},
 	{"PeerUnreachable", PeerUnreachable},
+	{"StartupClassificationUnanswered", StartupClassificationUnanswered},
 }
 
 type answerCase struct {
@@ -82,6 +84,8 @@ func answerLeaves() []answerCase {
 		{"no-majority", ErrMaterialManifestNoMajority},
 		{"db-busy", dqlitedriver.Error{Code: dqlitedriver.ErrBusy, Message: "database is locked"}},
 		{"db-busy-extended", dqlitedriver.Error{Code: dqlitedriver.ErrBusy | 2<<8, Message: "database is locked"}},
+		{"db-interrupted", dqlitedriver.Error{Code: sqliteInterrupt, Message: "interrupted"}},
+		{"db-corrupt", dqlitedriver.Error{Code: 11, Message: "database disk image is malformed"}},
 		{"db-failure", dqlitedriver.Error{Code: 3, Message: "key"}},
 		{"net-reset", op("read", syscall.ECONNRESET)},
 		{"net-refused", op("dial", syscall.ECONNREFUSED)},

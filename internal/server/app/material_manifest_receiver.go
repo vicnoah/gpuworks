@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"gorm.io/gorm"
+
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -140,6 +142,11 @@ func verifyReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, r
 
 func checkReceivedMaterialRow(ctx context.Context, st *store.Store, receiver *materialReceiver, digest, path string) error {
 	row, err := st.MaterialReplicaByDigest(ctx, digest, int64(receiver.memberID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// One %w only: a second would make this a join whose other branch
+		// (the not-found) is not "never received" (materialNeverReceived).
+		return fmt.Errorf("%w: material %s has no index row", errMaterialNeverReceived, digest)
+	}
 	if err != nil {
 		return err
 	}
@@ -157,7 +164,7 @@ func checkReceivedMaterialRows(ctx context.Context, st *store.Store, receiver *m
 		if err != nil {
 			return err
 		}
-		if len(rows) != len(batch) {
+		if len(rows) > len(batch) {
 			return errors.New("material replica index is incomplete")
 		}
 		seen := make(map[string]bool, len(rows))
@@ -168,10 +175,17 @@ func checkReceivedMaterialRows(ctx context.Context, st *store.Store, receiver *m
 			}
 			seen[row.Digest] = true
 		}
+		var missing []string
 		for _, digest := range batch {
 			if !seen[digest] {
-				return errors.New("material replica index is missing an expected digest")
+				missing = append(missing, digest)
 			}
+		}
+		if len(missing) > 0 {
+			if nothingAtCanonicalPaths(receiver, missing) {
+				return fmt.Errorf("%w: material replica index is missing an expected digest", errMaterialNeverReceived)
+			}
+			return errors.New("material replica index is missing an expected digest")
 		}
 	}
 	return nil

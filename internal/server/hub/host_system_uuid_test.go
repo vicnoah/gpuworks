@@ -19,7 +19,7 @@ func TestHandshakeRecordsTheHostSystemUUID(t *testing.T) {
 	defer sub.Close()
 	ctrl, peer := net.Pipe()
 	s := newSession(h, nil, ctrl, "10.0.0.1:5000")
-	t.Cleanup(func() { s.Close(); _ = peer.Close() })
+	t.Cleanup(func() { s.End(endRevoked); _ = peer.Close() })
 
 	handshake := func(id string) {
 		t.Helper()

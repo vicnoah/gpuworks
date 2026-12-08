@@ -22,7 +22,7 @@ func TestALaunchUsingAnAgentFacilityNeedsTheAgentsCapability(t *testing.T) {
 	plain := deploy.ResolvedLaunch{Mounts: []proto.MountSpec{{Target: "/model", Source: "/models/x", ReadOnly: true}}}
 	older := []string{proto.CapNetworkUpdate}
 
-	refusal := agentCapabilityRefusal(older, node, withDirs)
+	refusal := agentCapabilityRefusal(older, "", node, withDirs)
 	if refusal == nil || refusal.Code != scheduler.ReasonAgentCapabilityMissing {
 		t.Fatalf("refusal = %+v, want %s", refusal, scheduler.ReasonAgentCapabilityMissing)
 	}
@@ -37,7 +37,7 @@ func TestALaunchUsingAnAgentFacilityNeedsTheAgentsCapability(t *testing.T) {
 		"agent not connected":     {nil, withDirs},
 		"launch uses no facility": {older, plain},
 	} {
-		if refusal := agentCapabilityRefusal(test.caps, node, test.launch); refusal != nil {
+		if refusal := agentCapabilityRefusal(test.caps, "", node, test.launch); refusal != nil {
 			t.Fatalf("%s: refusal = %+v", name, refusal)
 		}
 	}

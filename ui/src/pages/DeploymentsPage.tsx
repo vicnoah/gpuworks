@@ -51,7 +51,7 @@ export { actualNodesDiffer, DeploymentRuntimeNodeLinks } from "./DeploymentDetai
 const DETAIL_REFRESH_MS = 15_000;
 const DEPLOYMENT_PAGE_SIZE = 20;
 const DEPLOYMENT_TABLE_ID = "deployments";
-const DEPLOYMENT_LIST_STATES = ["running", "sleeping", "asleep", "offline", "starting", "pulling", "pending", "failed", "stopped", "deleting"];
+const DEPLOYMENT_LIST_STATES = ["running", "partial", "sleeping", "asleep", "offline", "starting", "pulling", "pending", "failed", "stopped", "deleting"];
 
 export function deploymentTerminalInstances(deployment: Deployment): Instance[] {
   return (deployment.instances || []).filter((instance) => ["starting", "optimizing", "running"].includes(instance.state) && Boolean(instance.node_uuid && instance.container_id));
@@ -173,7 +173,7 @@ export default function DeploymentsPage() {
           disabled: !running, onClick: () => void copyCurl(d) },
       ],
       terminal: { key: "terminal", label: t("instanceTerminal.open"), icon: <CodeOutlined />,
-        disabled: !["starting", "optimizing", "running", "sleeping", "asleep"].includes(state), onClick: () => void openTerminal(d) },
+        disabled: !["starting", "optimizing", "running", "partial", "sleeping", "asleep"].includes(state), onClick: () => void openTerminal(d) },
       menu: [
         { key: "edit", label: t("page.edit"), icon: <EditOutlined />, disabled: d.desired_state === "deleting", onClick: () => navigate(`/deploy?edit=${d.id}`) },
         { key: "clone", label: t("page.clone"), icon: <CopyOutlined />, onClick: () => void clone(d) },

@@ -27,7 +27,7 @@ func TestImageAdmissionChecksEveryTargetNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes := []*store.Node{{UUID: "leader", Arch: "arm64"}, {UUID: "follower", Arch: "amd64"}}
-	err := rig.h.admitImagePlatforms("vllm", templateSelection{}, image, nodes)
+	_, err := rig.h.admitImagePlatforms("vllm", templateSelection{}, image, nodes)
 	var product *messages.ProductError
 	if !errors.As(err, &product) || product.Code() != messages.WarningImageOverrideIncompatible || product.Params()["node"] != "follower" {
 		t.Fatalf("rank admission: %v", err)

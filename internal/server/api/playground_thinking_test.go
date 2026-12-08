@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
@@ -241,7 +242,7 @@ func TestPlaygroundThinkingFamilyTableIsOrderedAndUnique(t *testing.T) {
 }
 
 func TestPlaygroundCatalogServesThinkingPresetPerModel(t *testing.T) {
-	st, err := store.Open("file:playground_thinking_toggle_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "playground_thinking_toggle_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func TestPlaygroundCatalogServesThinkingPresetPerModel(t *testing.T) {
 	node, _ := st.RegisterNode("thinking-node", store.HashToken("token"), "thinking-node")
 	add := func(model *store.Model, served, engine string, port int) {
 		t.Helper()
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: served, State: "active", Engine: engine})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: served, State: "active", Engine: engine})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -22,8 +22,8 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	userA := store.User{Username: "key-owner-a", PasswordHash: admin.PasswordHash, Role: "user"}
-	userB := store.User{Username: "key-owner-b", PasswordHash: admin.PasswordHash, Role: "user"}
+	userA := store.User{TenantID: store.DefaultTenantID, Username: "key-owner-a", PasswordHash: admin.PasswordHash, Role: "user"}
+	userB := store.User{TenantID: store.DefaultTenantID, Username: "key-owner-b", PasswordHash: admin.PasswordHash, Role: "user"}
 	for _, user := range []*store.User{&userA, &userB} {
 		if err := rig.st.DB().Create(user).Error; err != nil {
 			t.Fatal(err)
@@ -64,9 +64,9 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 		key   string
 		owner uint
 	}{{keyA, userA.ID}, {keyB, userB.ID}} {
-		identity, ok := rig.st.ResolveAPIKey(row.key)
-		if !ok || identity.UserID != row.owner {
-			t.Errorf("key owner=%d valid=%v, want %d from login", identity.UserID, ok, row.owner)
+		identity, resolveErr := rig.st.ResolveAPIKey(row.key)
+		if resolveErr != nil || identity.UserID != row.owner {
+			t.Errorf("key owner=%d valid=%v, want %d from login", identity.UserID, resolveErr == nil, row.owner)
 		}
 	}
 	legacy, err := rig.st.CreateAPIKey("legacy", 0)
@@ -132,13 +132,13 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := rig.st.ResolveAPIKey(keyB); !ok {
+	if _, resolveErr := rig.st.ResolveAPIKey(keyB); resolveErr != nil {
 		t.Error("another user's revoke invalidated the key")
 	}
 	// An unavailable owner read must not become a successful mutation, even
 	// when writes remain healthy. Keep the callback registered throughout;
 	// toggling an atomic flag also keeps this fixture safe under -race.
-	deployment, err := rig.st.CreateDeployment(&store.Deployment{Name: "scope-target", ServedName: "scope-target"})
+	deployment, err := createDeployment(rig.st, &store.Deployment{Name: "scope-target", ServedName: "scope-target"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +163,9 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Errorf("unavailable key read=%d %s", rec.Code, rec.Body)
 		}
-		identity, ok := rig.st.ResolveAPIKey(keyA)
-		if !ok || identity.Restricted {
-			t.Errorf("unavailable owner read changed key: valid=%v restricted=%v", ok, identity.Restricted)
+		identity, resolveErr := rig.st.ResolveAPIKey(keyA)
+		if resolveErr != nil || identity.Restricted {
+			t.Errorf("unavailable owner read changed key: valid=%v restricted=%v", resolveErr == nil, identity.Restricted)
 		}
 	}
 	for _, session := range []string{sessionA, rig.session} {
@@ -182,10 +182,10 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 			t.Errorf("owner/admin revoke=%d %s", rec.Code, rec.Body)
 		}
 	}
-	if _, ok := rig.st.ResolveAPIKey(keyA); ok {
+	if _, resolveErr := rig.st.ResolveAPIKey(keyA); resolveErr == nil {
 		t.Error("owner-revoked key still authenticates")
 	}
-	if _, ok := rig.st.ResolveAPIKey(keyB); ok {
+	if _, resolveErr := rig.st.ResolveAPIKey(keyB); resolveErr == nil {
 		t.Error("admin-revoked key still authenticates")
 	}
 	if rec := rig.do(rig.session, http.MethodPut, "/api/v1/apikeys/"+auth.PrefixOf(legacy)+"/scope", `{"all_deployments":true}`); rec.Code != 200 {

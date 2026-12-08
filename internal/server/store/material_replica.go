@@ -20,6 +20,8 @@ import (
 
 // MaterialReplica is one member's durable copy of a required file digest.
 // Readiness needs two readable copies so one fault still leaves the bytes.
+//
+// Ownership: platform.
 type MaterialReplica struct {
 	Digest string `gorm:"primaryKey;size:64"`
 	// SQLite stores the full uint64 Raft ID bit pattern as a signed INTEGER.
@@ -32,6 +34,8 @@ type MaterialReplica struct {
 // for a content-addressed file on another member. The key (digest, member ID)
 // and byte length identify the receipt; a replicated row alone never proves
 // that the remote bytes remain readable.
+//
+// Ownership: platform.
 type MaterialRemoteReceipt struct {
 	Digest string `gorm:"primaryKey;size:64"`
 	// Keep the uint64 Raft ID bit pattern in SQLite's signed INTEGER range.

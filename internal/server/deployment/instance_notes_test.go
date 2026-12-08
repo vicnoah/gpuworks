@@ -12,21 +12,34 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // noteRows answers the reads InstanceNotes makes and counts them.
 type noteRows struct {
 	Rows
-	nodes     map[uint]*store.Node
-	held      map[uint][]store.GPU
-	heldCalls int
-	nodeReads int
-	asked     [][]uint
+	nodes        map[uint]*store.Node
+	held         map[uint][]store.GPU
+	heldCalls    int
+	runtimeCalls int
+	nodeReads    int
+	asked        [][]uint
 }
 
 func (r *noteRows) Node(id uint) *store.Node {
 	r.nodeReads++
 	return r.nodes[id]
+}
+
+func (r *noteRows) NodesWithoutRuntime(nodeIDs []uint) map[uint]store.Node {
+	r.runtimeCalls++
+	out := map[uint]store.Node{}
+	for _, id := range nodeIDs {
+		if node := r.nodes[id]; node != nil && proto.RuntimeUnavailable(node.RuntimeGPUBlocked) {
+			out[id] = *node
+		}
+	}
+	return out
 }
 
 func (r *noteRows) HeldCards(nodeIDs []uint) map[uint][]store.GPU {
@@ -162,7 +175,7 @@ func TestInstanceNotesReadNothingPerInstance(t *testing.T) {
 // StoreRows answers the held cards of many nodes with one indexed query,
 // whatever the number of nodes, and only the held cards.
 func TestStoreRowsHeldCardsIsOneQuery(t *testing.T) {
-	st, err := store.Open("file:deployment_held_cards_query?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "deployment_held_cards_query"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,5 +214,86 @@ func TestStoreRowsHeldCardsIsOneQuery(t *testing.T) {
 		if cards := held[id]; len(cards) != 1 || cards[0].Index != 0 {
 			t.Fatalf("node %d held = %+v", id, cards)
 		}
+	}
+}
+
+// A node whose runtime never came up (ADR 0097) can start, check or remove
+// none of its instances. Each live instance there says so, a replica placed
+// just before the node was cordoned included: it waits in pending, and this
+// is the reason its deployment shows. It goes when the runtime comes back.
+func TestInstanceNotesSayTheNodeHasNoRuntime(t *testing.T) {
+	rows := &noteRows{
+		nodes: map[uint]*store.Node{
+			1: {ID: 1, UUID: "n1", Name: "kube-gpu-node", RuntimeDriver: "kube", RuntimeGPUBlocked: proto.RuntimeUnavailableUnreachable},
+			2: {ID: 2, UUID: "n2", Name: "broken", RuntimeGPUBlocked: proto.RuntimeUnavailableSetupFailed},
+			3: {ID: 3, UUID: "n3", Name: "no-plugin", RuntimeDriver: "docker", RuntimeGPUBlocked: "gpu_plugin_missing"},
+		},
+		held: map[uint][]store.GPU{},
+	}
+	insts := []store.Instance{
+		{UUID: "placed-before-the-cordon", NodeID: 1, State: proto.InstPending, GPUIndexes: "[0]"},
+		{UUID: "running-in-a-pod", NodeID: 1, State: proto.InstRunning, GPUIndexes: "[1]"},
+		{UUID: "being-removed", NodeID: 1, State: proto.InstRemoving, GPUIndexes: "[1]"},
+		{UUID: "failed-history", NodeID: 1, State: proto.InstFailed, GPUIndexes: "[0]"},
+		{UUID: "setup-failed", NodeID: 2, State: proto.InstPending, GPUIndexes: "[0]"},
+		{UUID: "plugin-missing", NodeID: 3, State: proto.InstPending, GPUIndexes: "[0]"},
+	}
+	notes := InstanceNotes(rows, insts)
+	unreachable := []messages.Warning{{Code: messages.InstanceNodeRuntimeUnreachable, Params: map[string]any{"node": "kube-gpu-node"}}}
+	for _, uuid := range []string{"placed-before-the-cordon", "running-in-a-pod", "being-removed"} {
+		if !reflect.DeepEqual(notes[uuid], unreachable) {
+			t.Fatalf("%s notes = %+v, want %+v", uuid, notes[uuid], unreachable)
+		}
+	}
+	setup := []messages.Warning{{Code: messages.InstanceNodeRuntimeSetupFailed, Params: map[string]any{"node": "broken"}}}
+	if !reflect.DeepEqual(notes["setup-failed"], setup) {
+		t.Fatalf("setup-failed notes = %+v", notes["setup-failed"])
+	}
+	for _, uuid := range []string{"failed-history", "plugin-missing"} {
+		if len(notes[uuid]) != 0 {
+			t.Fatalf("%s notes = %+v, want none", uuid, notes[uuid])
+		}
+	}
+	if rows.runtimeCalls != 1 || rows.nodeReads != 0 {
+		t.Fatalf("runtime reads %d node reads %d, want one batched read", rows.runtimeCalls, rows.nodeReads)
+	}
+	rows.nodes[1].RuntimeGPUBlocked = ""
+	if notes := InstanceNotes(rows, insts[:1]); len(notes) != 0 {
+		t.Fatalf("after the runtime came back = %+v", notes)
+	}
+}
+
+// Through the store: one query answers which of many nodes have no runtime,
+// and only those.
+func TestStoreRowsNodesWithoutRuntimeIsOneQuery(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "deployment_nodes_without_runtime"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ok := true
+	var ids []uint
+	for i, blocked := range []string{proto.RuntimeUnavailableUnreachable, "", "gpu_plugin_missing", proto.RuntimeUnavailableSetupFailed} {
+		name := fmt.Sprintf("rt-%d", i)
+		node, err := st.RegisterNode(name, store.HashToken(name), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, node.ID)
+		if err := st.UpdateNodeStatus(name, proto.NodeStatus{GPUProbeOK: &ok, Sys: proto.SysInfo{Hostname: name, RuntimeGPUBlocked: blocked}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var queries atomic.Int64
+	if err := st.DB().Callback().Query().After("gorm:query").Register("count_runtime_queries", func(*gorm.DB) { queries.Add(1) }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DB().Callback().Query().Remove("count_runtime_queries") })
+	got := NewStoreRows(st, nil).NodesWithoutRuntime(ids)
+	if n := queries.Load(); n != 1 {
+		t.Fatalf("queries = %d, want 1", n)
+	}
+	if len(got) != 2 || got[ids[0]].RuntimeGPUBlocked != proto.RuntimeUnavailableUnreachable || got[ids[3]].RuntimeGPUBlocked != proto.RuntimeUnavailableSetupFailed || got[ids[0]].DisplayName() != "rt-0" {
+		t.Fatalf("nodes without a runtime = %+v", got)
 	}
 }

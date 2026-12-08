@@ -1,7 +1,7 @@
 """First-open inventory of the custom image drawer used by tagged registration."""
 from __future__ import annotations
 
-from image_catalog import button
+from image_catalog_helpers import button
 from platform_token_read_revoke import check
 from playwright.sync_api import expect
 
@@ -15,7 +15,7 @@ def exercise_register_inventory(page, dialog, form, mutations):
     url = form["url"]
     address = dialog.get_by_role("textbox", name=url["label"], exact=True)
     expect(address).to_have_attribute("name", ARCHIVE_NAME)
-    expect(address).to_have_attribute("type", "text")
+    expect(address).to_have_js_property("type", "text")
     expect(address).to_have_value("")
     expect(address).to_have_attribute("placeholder", ARCHIVE_PLACEHOLDER)
     check(address.get_attribute("maxlength") is None, "the archive URL has a maximum length")
@@ -25,10 +25,10 @@ def exercise_register_inventory(page, dialog, form, mutations):
     expect(dialog.get_by_text(url["tags"], exact=True)).to_have_count(0)
     expect(dialog.get_by_text(form["community"]["title"], exact=True)).to_have_count(0)
 
-    series = dialog.get_by_label(form["seriesName"], exact=True)
-    reference = dialog.get_by_label(form["imageRef"], exact=True)
-    engine_version = dialog.get_by_label(form["engineVersion"], exact=True)
-    framework_version = dialog.get_by_label(form["frameworkVersion"], exact=True)
+    series = dialog.get_by_role("textbox", name=form["seriesName"], exact=True)
+    reference = dialog.get_by_role("textbox", name=form["imageRef"], exact=True)
+    engine_version = dialog.get_by_role("textbox", name=form["engineVersion"], exact=True)
+    framework_version = dialog.get_by_role("textbox", name=form["frameworkVersion"], exact=True)
     expect(series).to_have_value("")
     check(series.get_attribute("aria-required") != "true", "the series name is required")
     check(series.get_attribute("maxlength") is None, "the series name has a maximum length")
@@ -43,11 +43,13 @@ def exercise_register_inventory(page, dialog, form, mutations):
     expect(framework_version).to_have_value("")
     expect(framework_version).to_have_attribute("aria-required", "true")
     expect(framework_version).to_have_attribute("placeholder", form["exampleFrameworkVersion"])
-    expect(dialog.get_by_label(form["engine"], exact=True)).to_be_visible()
-    expect(dialog.get_by_label(form["framework"], exact=True)).to_be_visible()
+    expect(dialog.get_by_role("combobox", name=form["engine"], exact=True)).to_be_visible()
+    expect(dialog.get_by_role("combobox", name=form["framework"], exact=True)).to_be_visible()
     expect(dialog.get_by_role("combobox", name=form["hostArch"], exact=True)).to_have_attribute("aria-expanded", "false")
-    expect(dialog.locator(".ant-select-selection-item")).to_have_count(1)
-    expect(dialog.locator(".ant-select-selection-item")).to_have_text("multi")
+    for name in ("engine", "framework"):
+        control = dialog.get_by_role("combobox", name=form[name], exact=True)
+        expect(control.locator('[data-slot="select-value"][data-placeholder]')).to_be_visible()
+    expect(dialog.get_by_role("combobox", name=form["hostArch"], exact=True)).to_have_text("multi")
     switch = dialog.get_by_role("switch", name=form["rollingTag"], exact=True)
     expect(switch).to_be_visible()
     expect(switch).not_to_be_checked()

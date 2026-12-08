@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
@@ -35,8 +34,9 @@ type Impact struct {
 	Banners int
 	// Overrides are the ids of the owner's overrides, which go with it.
 	Overrides []int64
-	// UsersAffected counts the users whose roles or mappings the owner
-	// pushed; no table kind of schema 1 binds users, so it is 0.
+	// UsersAffected counts the accounts whose own action restriction
+	// (ADR 0101 decision 5) the uninstall loosens; a tenant's row, which
+	// binds every account of the tenant, is not counted per account.
 	UsersAffected int
 	// Digest is over everything above and each table's generation and
 	// digest, so a push between the preview and the confirmation changes
@@ -94,9 +94,9 @@ func nonNilList[T any](l []T) []T {
 
 func (s *State) impactLocked(owner string) Impact {
 	var im Impact
-	for _, kind := range extapi.TableKinds() {
-		if p := s.parts[ownerKind{owner, kind}]; p != nil {
-			im.Tables = append(im.Tables, ImpactTable{Kind: kind, Entries: EntriesOf(p.table), Generation: p.gen, Digest: p.digest})
+	for _, k := range kindList {
+		if p := s.parts[ownerKind{owner, k.name}]; p != nil {
+			im.Tables = append(im.Tables, ImpactTable{Kind: k.name, Entries: EntriesOf(p.table), Generation: p.gen, Digest: p.digest})
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.overrides)) {
@@ -110,60 +110,39 @@ func (s *State) impactLocked(owner string) Impact {
 		}
 	}
 
-	now := s.clock.nowMS()
-	ignore := func(int64) {}
-	overrides := s.overridesLocked()
-	withAvail := s.combineAvailabilityLocked(now, ignore)
-	with := &Combined{}
-	s.combineCapacityLocked(with, now, ignore, overrides)
-	withHolds := s.combineHoldsLocked(overrides)
-
-	// The same combination with owner left out of the installed packages,
-	// as Uninstall leaves it; the registry is put back before the lock is
-	// released, so no reader ever sees it.
+	// Every kind combined as it stands, and again with owner left out of
+	// the installed packages, as Uninstall leaves it; the registry is put
+	// back before the lock is released, so no reader ever sees it. Each
+	// kind then names what it would lose (tableKind.impact).
+	with := s.combineAllLocked()
 	reg := s.reg
 	s.reg = reg.without(owner)
-	withoutAvail := s.combineAvailabilityLocked(now, ignore)
-	without := &Combined{}
-	s.combineCapacityLocked(without, now, ignore, overrides)
-	withoutHolds := s.combineHoldsLocked(overrides)
+	without := s.combineAllLocked()
 	s.reg = reg
-
-	released := map[uint]bool{}
-	for id := range withHolds {
-		if _, still := withoutHolds[id]; !still {
-			released[id] = true
+	for _, k := range kindList {
+		if k.impact != nil {
+			k.impact(s, with, without, &im)
 		}
 	}
-	if with.caps.Limited() && !without.caps.Limited() {
-		if snap := s.cur.Load().capacity; snap != nil {
-			for id, n := range snap.nodes {
-				if n.held {
-					if _, explicit := withoutHolds[id]; !explicit {
-						released[id] = true
-					}
-				}
-			}
-		}
-	}
-	if len(released) > 0 {
-		im.Nodes = slices.Sorted(maps.Keys(released))
-	}
-	if with.caps.NodesWithCards.Limited && without.caps.NodesWithCards != with.caps.NodesWithCards {
-		im.Caps = append(im.Caps, EntryMaxNodesWithCards)
-	}
-	if with.caps.Cards.Limited && without.caps.Cards != with.caps.Cards {
-		im.Caps = append(im.Caps, EntryMaxCards)
-	}
-	for _, k := range slices.Sorted(maps.Keys(withAvail)) {
-		if withAvail[k].Access == featuregate.Locked {
-			continue
-		}
-		if av, ok := withoutAvail[k]; !ok || av.Access == featuregate.Locked {
-			im.Features = append(im.Features, string(k))
-		}
+	if len(im.Nodes) > 0 {
+		slices.Sort(im.Nodes)
+		im.Nodes = slices.Compact(im.Nodes)
 	}
 	return im
+}
+
+// combineAllLocked combines every kind at extclock now into a snapshot
+// that is never published: no prior snapshot is reused and no kind's
+// reaction to a change runs.
+func (s *State) combineAllLocked() *Combined {
+	c := &Combined{}
+	e := &combineEnv{now: s.clock.nowMS(), soon: func(int64) {}, overrides: s.overridesLocked(), dirty: true}
+	for _, k := range kindList {
+		if k.combine != nil {
+			k.combine(s, c, e)
+		}
+	}
+	return c
 }
 
 // bannerOf reports whether an administrator banner is owner's: one it
@@ -184,9 +163,9 @@ func bannerOf(b Banner, owner string) bool {
 func (r *registry) without(id string) *registry {
 	pkgs := make([]Package, 0, len(r.pkgs))
 	for pid, p := range r.pkgs {
-		if pid != id {
+		if pid != id && !r.module(pid) {
 			pkgs = append(pkgs, p)
 		}
 	}
-	return newRegistry(pkgs)
+	return newRegistry(r.modules, pkgs)
 }

@@ -405,6 +405,14 @@
           "selects_engine": "sglang"
         },
         {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.7.0",
+          "selects_engine": "callable"
+        },
+        {
           "image": "gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2",
           "reason": "catalog_match",
           "compatible": true,
@@ -418,6 +426,22 @@
           "compatible": true,
           "engine": "callable",
           "engine_version": "0.1.38",
+          "selects_engine": "callable"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-strata0.2.24-r3",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.2.24",
+          "selects_engine": "callable"
+        },
+        {
+          "image": "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.2-flare0.5.3-r1",
+          "reason": "catalog_match",
+          "compatible": true,
+          "engine": "callable",
+          "engine_version": "0.5.3",
           "selects_engine": "callable"
         },
         {
@@ -475,8 +499,7 @@
     "extra_args": "--load-format safetensors",
     "gpu_memory_utilization": 0.9,
     "kv_cache_dtype": "auto",
-    "performance_mode": "balanced",
-    "served_model_name": ""
+    "performance_mode": "balanced"
   },
   "defaults": {
     "model_mount": "/model",
@@ -488,8 +511,7 @@
     "enable_cache_report": true,
     "gpu_memory_utilization": 0.9,
     "kv_cache_dtype": "auto",
-    "performance_mode": "balanced",
-    "served_model_name": ""
+    "performance_mode": "balanced"
   },
   "engine_decides_param_keys": [
     "enable_request_metrics",

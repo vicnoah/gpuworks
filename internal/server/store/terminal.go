@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -77,9 +78,15 @@ func ValidateTerminalSettings(t TerminalSettings) error {
 	return nil
 }
 
-// EnsureTerminalSettings seeds defaults when the key is unset.
+// EnsureTerminalSettings seeds defaults when the key is unset. A read that
+// fails is returned and nothing is written, so it never replaces a policy an
+// operator saved with the defaults.
 func (s *Store) EnsureTerminalSettings() error {
-	if strings.TrimSpace(s.GetSetting(SettingTerminalPolicy)) != "" {
+	raw, err := s.LookupSetting(SettingTerminalPolicy)
+	if err != nil {
+		return fmt.Errorf("read terminal policy: %w", err)
+	}
+	if strings.TrimSpace(raw) != "" {
 		return nil
 	}
 	b, err := json.Marshal(DefaultTerminalSettings())
@@ -94,18 +101,29 @@ func (s *Store) EnsureTerminalSettings() error {
 // down, and it must not silently unlock a larger limit either, so any field left
 // out of the stored JSON keeps its default.
 func (s *Store) TerminalSettings() TerminalSettings {
-	out := DefaultTerminalSettings()
 	raw := strings.TrimSpace(s.GetSetting(SettingTerminalPolicy))
 	if raw == "" {
-		return out
-	}
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return DefaultTerminalSettings()
 	}
-	if err := ValidateTerminalSettings(out); err != nil {
+	out, err := decodeTerminalSettings(raw)
+	if err != nil {
 		return DefaultTerminalSettings()
 	}
 	return out
+}
+
+// decodeTerminalSettings reads a terminal value: a JSON object laid over the
+// defaults whose limits ValidateTerminalSettings accepts, the same bounds
+// PUT /settings/terminal enforces.
+func decodeTerminalSettings(raw string) (TerminalSettings, error) {
+	out := DefaultTerminalSettings()
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return DefaultTerminalSettings(), errors.New("terminal must be a JSON object of the web terminal switch and limits")
+	}
+	if err := ValidateTerminalSettings(out); err != nil {
+		return DefaultTerminalSettings(), err
+	}
+	return out, nil
 }
 
 // CreateTerminalSession opens an audit record and returns it with its ID set.

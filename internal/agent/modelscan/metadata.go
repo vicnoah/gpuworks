@@ -2,6 +2,8 @@ package modelscan
 
 import (
 	"context"
+	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,14 +11,37 @@ import (
 	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 )
 
-// ParseMetadata parses dir using that directory as its file scope.
+// ParseMetadata parses dir using that directory as its file scope - or, for a
+// Hugging Face cache snapshot, the cached repository it belongs to
+// (hubCacheRepository).
 func ParseMetadata(ctx context.Context, dir string) (modelmetadata.Report, error) {
-	v, err := OpenView(dir)
+	scope, name := dir, "."
+	if repo, ok := hubCacheRepository(dir); ok {
+		scope, name = repo, path.Join("snapshots", filepath.Base(filepath.Clean(dir)))
+	}
+	v, err := OpenView(scope)
 	if err != nil {
 		return modelmetadata.Report{}, err
 	}
 	defer v.Close()
-	return modelmetadata.Parse(ctx, modelmetadata.Input{Path: "."}, v)
+	return modelmetadata.Parse(ctx, modelmetadata.Input{Path: name}, v)
+}
+
+// hubCacheRepository is the huggingface_hub cache folder that the snapshot
+// directory dir belongs to: <hub>/models--<org>--<name>/snapshots/<commit>,
+// beside the blobs folder. Every file in a snapshot is a relative link into
+// ../../blobs, so the repository folder - not the snapshot - is the boundary
+// those links stay within; a view confined to the snapshot refuses all of them.
+func hubCacheRepository(dir string) (string, bool) {
+	snapshots := filepath.Dir(filepath.Clean(dir))
+	repo := filepath.Dir(snapshots)
+	if filepath.Base(snapshots) != "snapshots" || !strings.HasPrefix(filepath.Base(repo), "models--") {
+		return "", false
+	}
+	if info, err := os.Stat(filepath.Join(repo, "blobs")); err != nil || !info.IsDir() {
+		return "", false
+	}
+	return repo, true
 }
 
 // ParseMetadataWithin rebuilds ancestor metadata within root, then parses dir.

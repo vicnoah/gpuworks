@@ -148,9 +148,26 @@ install 时的密码优先级：
 
 - `ExecStart=<dir>/gpuworks serve --config <dir>/server.yaml`；nohup 模式跑的是同一条命令行，日志、数据和探活行为一致。
 - `User=` 为 `--service-user` 指定的服务账户；`Restart=always`、`RestartSec=3`；`TimeoutStopSec=30`，给进行中的模型与镜像同步留出优雅退出时间。
-- `KillMode` 保持默认（control-group）：server 不拥有推理容器，子进程应随它一起退出（agent 的单元则相反）。
-- `Delegate=yes`：把单元的 cgroup 交给 server，server 把自己迁进其中的 `server` 子 cgroup，给每个插件建带内存、CPU 与进程数限制的 cgroup（[扩展点：跳板](../dev/extensions.md#跳板gpuworks-plugin-exec)）。命令行 `install` 与带核心安装钩子的 `upgrade` 重写单元并保留这一行；控制台升级不重写单元，未委派 cgroup 时由 RSS 看门狗限制插件内存。
-- drop-in `/etc/systemd/system/gpuworks.service.d/host-identity.conf`（0644，只在 systemd 模式下由命令行 `gpuworks install`、`gpuworks upgrade` 写入，`uninstall` 删除；独立运行与 launchd 模式没有它）：`ExecStartPre=-+/etc/systemd/system/gpuworks.service.d/host-identity-exec host-identity --write /run/gpuworks/host-identity.json --group gpuworks`（服务账户为 root 时不带 `--group`）。`+` 让这一步以 root 运行，`-` 让它失败时 server 照常启动，只是读不到 root 才能读的两项。它写出的 `/run/gpuworks/` 目录为 `root:root`、0755，不允许额外的访问 ACL 或默认 ACL，`host-identity.json` 为 `root:gpuworks`、0440：服务账户能读、不能改也不能替换；该目录有额外访问或默认 ACL 时拒绝写入，避免 0440 激活继承的第三方读取权限；`/run` 是内存文件系统，每次开机重写。安装目录含空格或 `%` 时按单元 `ExecStart` 的同样规则加引号；含 `$` 或换行的路径拒绝。控制台升级以服务账户运行，不写 drop-in：只经控制台升级、从未以 root 执行过本版本命令行 `install`/`upgrade` 的安装没有这一步，系统 UUID 与主板序列号一直读不到，也不报错（`-` 忽略失败）；以 root 再执行一次 `gpuworks install`（重复安装）或下一次命令行 `gpuworks upgrade` 即补上。命令行升级因此每次都重写 `gpuworks.service` 并 `daemon-reload`，让新的 drop-in 在重启时生效，手工改动单元文件会被覆盖，自己的改动请另写 drop-in。见 [`gpuworks host-identity`](cli.md#gpuworks-host-identity)。 root 执行的是同目录中的 `host-identity-exec` 副本，不是服务账户可替换的主程序。命令行安装/升级从本次正在执行的安装器映像原子发布该副本；副本与全部路径祖先必须由 root 所有、不可被组或其他用户写入，且不允许符号链接或额外 ACL。控制台升级保留上次可信副本，不从主程序目录刷新；后续版本须兼容已有身份文件格式。卸载只删除本功能的副本和 drop-in，保留其他 drop-in。
+- `KillMode=mixed`：`systemctl stop` 只给 server 发 SIGTERM，server 按自己的顺序停它启动的子进程：先排空请求、停插件，集群成员再撤出成员，最后停数据库辅助程序（集群成员与单成员副本库才有）。server 退出后，或到 `TimeoutStopSec` 时，systemd 给单元 cgroup 里剩下的进程发 SIGKILL，包括交给 server 的整棵子树。子进程不比 server 活得久，只是不再在 server 停下它们之前就收到信号（[ADR 0112](../adr/0112-server-unit-kill-mode-mixed.md)）。agent 的单元是 `KillMode=process`，不杀它启动的推理容器。
+- `Delegate=yes`：把单元的 cgroup 交给 server，server 把自己迁进其中的 `server` 子 cgroup，给每个插件建带内存、CPU 与进程数限制的 cgroup（[扩展点：跳板](../dev/extensions.md#跳板gpuworks-plugin-exec)）。控制台升级不重写单元，未委派 cgroup 时由 RSS 看门狗限制插件内存。
+- 单元何时重写：命令行 `install` 写单元；systemd 模式下，命令行 `upgrade` 每次都在停服之前重写单元并 `daemon-reload`，所以这次停服已经按新单元进行。重写用的是执行 `upgrade` 的那个二进制，也就是已安装的旧版本：升到改了单元的版本的第一次命令行 `upgrade` 写出的仍是旧单元，下一次命令行 `upgrade` 或 `install` 才写成新的。例如单元里还没有 `KillMode=mixed` 时，那次停服仍按默认的 control-group 进行。控制台升级以服务账户运行，不重写单元。
+- drop-in `/etc/systemd/system/gpuworks.service.d/host-identity.conf`（0644，只在 systemd 模式下由命令行 `gpuworks install`、`gpuworks upgrade` 写入，`uninstall` 删除；独立运行与 launchd 模式没有它），每次启动前把内核只让 root 读的两个文件复制给服务账户（[主机身份](../dev/extensions.md#管理-server-的主机身份)）：
+
+  ```ini
+  # Written by gpuworks install: copies the host identity files only root may read.
+  [Service]
+  Environment=GPUWORKS_HOST_IDENTITY_DIR=/run/gpuworks/host-identity.gpuworks.service
+  ExecStartPre=-+/usr/bin/install -d -m 0755 -o root -g root /run/gpuworks
+  ExecStartPre=-+/bin/rm -rf /run/gpuworks/host-identity.gpuworks.service
+  ExecStartPre=-+/usr/bin/install -d -m 0755 -o root -g root /run/gpuworks/host-identity.gpuworks.service
+  ExecStartPre=-+/usr/bin/install -m 0440 -o root -g gpuworks /sys/class/dmi/id/product_uuid /run/gpuworks/host-identity.gpuworks.service/product_uuid
+  ExecStartPre=-+/usr/bin/install -m 0440 -o root -g gpuworks /sys/class/dmi/id/board_serial /run/gpuworks/host-identity.gpuworks.service/board_serial
+  ```
+
+  服务账户为 root 时组是 `root`。`+` 让每一步以 root 运行，`-` 让它失败时 server 照常启动，例如硬件没有 `board_serial` 时，这一项读不到。root 只运行 coreutils 的 `install` 与 `rm`，路径全是固定的，不执行 server 二进制或服务账户能改的任何东西（[ADR 0092](../adr/0092-host-identity-root-steps-run-system-tools.md)）。副本目录是 `gpuworks.service` 自己的 `/run/gpuworks/host-identity.gpuworks.service`，单元名在渲染时直接写入，没有要 systemd 展开的 specifier；`Environment=` 告诉 server 读这个目录。第一步把 `/run/gpuworks` 建成（已存在时改成）`root:root`、0755，从此只有 root 能在里面增删改名；第二步删掉本单元副本目录处原有的东西，是符号链接就只删链接本身、不跟随；第三步重新建这个目录，同样是 `root:root`、0755。它只删、只建这一个目录，同机其他单元的副本目录不受影响。两级目录都与单元的 `UMask=` 无关，服务组能进入。之后每个文件原样复制成 `root:gpuworks`、0440，服务账户能读，不能改写、替换或删除。server 启动时读一次副本，之后整个进程都用这次读到的值；只用属 root、组和其他人都不可写、所在各级目录也是这样的副本（`host-identity.json` 同样），所以 `/run/gpuworks` 曾属于别的账户时留在里面的文件不会被当真。`/run` 是内存文件系统，每次开机清空。组名含空格或 `%` 时按单元 `ExecStart` 的同样规则加引号；含 `$` 或换行时拒绝。
+  控制台升级以服务账户运行，不写 drop-in；命令行 `gpuworks upgrade` 执行的是正在运行的那个二进制的钩子。所以更早版本装的 drop-in（以 root 执行同目录里的 server 二进制副本 `host-identity-exec`，写 `/run/gpuworks/host-identity.json`）会一直留到本版本或更新版本以 root 执行命令行 `install`（重复安装）或 `upgrade`：那时新 drop-in 覆盖旧的，再删掉 `host-identity-exec`。在那之前 server 照旧从 `host-identity.json` 补这两项。命令行升级每次都重写 `gpuworks.service` 并 `daemon-reload`，让新的 drop-in 在重启时生效，手工改动单元文件会被覆盖，自己的改动请另写 drop-in。卸载认得产品自己写的 drop-in：`gpuworks.service.d/` 里的 `host-identity.conf`（企业版还有 `license-host-identity.conf`），单元删掉之后删除它们（被改过也删，计划里逐个列出），再删旧版的 `host-identity-exec`，目录空了一并删除；同一目录里其他的 `.conf`，或者别的 systemd 搜索路径里的 drop-in，都当作操作者自己的覆盖，卸载拒绝并逐个列出，先检查、删掉后再卸载（[ADR 0113](../adr/0113-uninstall-removes-product-drop-ins.md)）；`/run/gpuworks/` 里的副本只有 root 和服务组能读，留到重启清空。
+  降级到旧版 drop-in 那一代（以 root 执行 `host-identity-exec`）的版本后，旧 server 只读 `/run/gpuworks/host-identity.json`，而留下的新 drop-in 不写这个文件，所以系统 UUID 与主板序列号未知，server 照常运行。用那个版本以 root 再执行一次命令行 `./gpuworks install`，`--dir`、`--service-user` 与原安装相同（重复安装保留既有 `server.yaml` 的值），换回它自己的 drop-in，然后重启服务。
+  这两项未知时按下面的顺序查。`ls -l /run/gpuworks/host-identity.gpuworks.service/` 正常列出 `product_uuid`（硬件有时还有 `board_serial`），都是 `root gpuworks`、`-r--r-----`。目录不存在或是空的，先看 `ls -l /usr/bin/install /bin/rm`：缺了就装上发行版的 coreutils，再 `systemctl restart gpuworks`。工具都在时看 `systemctl cat gpuworks`：应有 `host-identity.conf`，内容同上；没有它，或里面还是 `host-identity-exec`，就以 root 重新执行一次命令行 `install`。journal 里通常找不到原因：每一步都带 `-`，失败不影响启动。`systemctl status gpuworks` 的 `Process:` 行列出每一步的退出状态，失败的一步记为失败并被忽略（例如硬件没有 `board_serial` 时那一步是 `status=1/FAILURE`）；程序本身不存在时，较早的 systemd 同样记为失败（`status=203/EXEC`），较新的（如 255）直接跳过这一步、记为 `status=0/SUCCESS`，journal 里也没有错误，所以以 `/run/gpuworks/host-identity.gpuworks.service/` 里的文件为准。副本是在 server 运行期间才补上的，要重启服务才会读到。
 
 只有在有可用 root/`sudo`、`systemctl` 存在且 `/run/systemd/system` 真的存在（容器里装了 systemctl 但没有 systemd 不算）时才写单元；macOS 上只在 `--autostart`（或提问回答 `yes`、重装已有 launch daemon 的安装）时写下面的 launchd plist；都不满足时使用 nohup 后台进程加 PID 文件。
 
@@ -169,7 +186,12 @@ macOS 上 systemd 单元的对应物是 system 域的 launch daemon `/Library/La
 
 - install 与 upgrade 启动服务后轮询 `/healthz`，最长 60 秒；探测地址是监听地址对应的回环地址（通配地址用 `127.0.0.1`）。
 - nohup 模式下这个等待会在进程已经退出时提前结束：该模式没有监管者，启动留下的进程一旦消失就不会再有人应答，继续等满只是推迟回滚（例如新版本缺少动态库、或拒绝某项配置而启动即退出）。systemd 单元与 launchd plist 都会拉起崩溃的 server，所以那里的 60 秒正是留给重试的，不提前结束。
-- 备份是 `backups/<release_id>-<UTC时间戳>.tar.gz`，包含 `data/gpuworks.db`（含 `-wal` / `-shm`）、`data/master.key`、`server.yaml` 和 `bin/gpuworks`，不含模型、镜像等数据目录里的其他内容。恢复会先删掉旧库的 WAL/SHM，避免新版本写入的前滚日志被旧 schema 重放。
+- 备份是 `backups/<release_id>-<UTC时间戳>.tar.gz`，按顺序包含数据库（`data/gpuworks.db` 含 `-wal` / `-shm`；单成员副本库是 `data/gpuworks.db.dqlite/` 整个目录）、`data/master.key`、`server.yaml`、数据库辅助程序 `bin/gpuworks-dqlite`（二进制旁边有时），`bin/gpuworks` 最后；不含模型、镜像等数据目录里的其他内容，也不含锁文件。`upgrade` 在快照之后才执行安装钩子，回滚时辅助程序与二进制一起放回；命令行回滚放回快照后，安装历史记 `rolled_back`。副本库只在没有进程持有 `gpuworks.db.runtime.lock` 与 `gpuworks.db.dqlite.helper.lock` 时拷贝；控制台升级由新版本第一次启动、在打开数据库之前补进快照。
+- 恢复时数据在前、二进制最后。SQLite 快照先删掉旧库的 WAL/SHM，避免新版本写入的前滚日志被旧 schema 重放，不写恢复记录。带副本库的快照先写恢复记录 `data/.restore-in-progress`，把快照里的副本库解到 `.gpuworks.db.dqlite.restore`、把现有的移到 `.gpuworks.db.dqlite.replaced`、换入、删掉旁边多出的 SQLite 文件，最后删掉被换下的副本库与记录；记录在时存储拒绝打开数据库，下一次启动（或 `upgrade`）按记录做完恢复。
+- 注册了停服步骤的构建（开源构建没有，见 [ADR 0093](../adr/0093-install-steps-with-the-service-stopped.md) 修订）：
+  - `upgrade` 向暂存的版本询问它的停服步骤（`service-stopped-steps`）。有事要做时，顺序是：暂存（连同归档里的 `gpuworks-dqlite`）、`check`、停服、快照、再 `check`、写 `data/.gpuworks-pending-install.json` 并删掉 `tmp/upgrade-pending.json`、换上二进制与辅助程序、`apply`、启动、探活。`apply` 之后失败不回滚，服务停着，错误给出快照路径与新包的 `install --dir`；步骤命令的输出在 `logs/service-stopped-steps-<时间>.log`。
+  - `install` 取升级锁，写记录时同样删掉控制台升级标记。
+  - 服务后端是副本库的构建，控制台升级后第一次启动遇到 SQLite 主库时立即退回：恢复快照里的 `master.key`、`server.yaml` 与二进制，数据库与 `-wal`、`-shm` 原样不动，记一条已回滚的升级。
 - 每次安装和升级向 `<data>/install-history.jsonl` 追加一行审计：动作、结果、release、操作者（`sudo` 下取 `SUDO_USER`）、时间；失败时含 `previous_release_id` 与错误。文件在把安装树交给服务账户之前创建，因此归服务账户所有，控制台升级由服务账户自己确认时也能追加。审计写不进去不会让安装或升级失败：控制台升级照常确认，服务日志记一条 `console upgrade confirmed without an install history entry` 警告。
 
 ## 日志与轮转

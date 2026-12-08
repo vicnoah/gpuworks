@@ -14,7 +14,7 @@ import (
 // server restart, say) the refusal is history and it leaves the list.
 func TestBoardPendingListsOnlyDeploymentsStillWaiting(t *testing.T) {
 	rig := newScheduleRig(t)
-	rig.st.AddDeploymentEventCode(rig.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable,
+	rig.st.AddDeploymentEventCode(rig.plain.TenantID, rig.plain.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable,
 		map[string]any{"scheduler": map[string]any{"code": "pool_empty", "params": map[string]any{"offline": 1}}})
 	pending := func() []string {
 		t.Helper()

@@ -16,14 +16,14 @@ import (
 func (s *Store) ReferencedCatalogPackageDigests() ([]string, error) {
 	references := map[string]struct{}{}
 	var modelDigests []string
-	if err := s.db.Model(&InferenceModel{}).Where("package_digest <> ''").Pluck("package_digest", &modelDigests).Error; err != nil {
+	if err := acrossTenants(s.db).db.Model(&InferenceModel{}).Where("package_digest <> ''").Pluck("package_digest", &modelDigests).Error; err != nil {
 		return nil, err
 	}
 	for _, digest := range modelDigests {
 		addCatalogPackageDigest(references, digest)
 	}
 	var specDigests []string
-	if err := s.db.Model(&InferenceSpecRow{}).Where("package_digest <> ''").Pluck("package_digest", &specDigests).Error; err != nil {
+	if err := acrossTenants(s.db).db.Model(&InferenceSpecRow{}).Where("package_digest <> ''").Pluck("package_digest", &specDigests).Error; err != nil {
 		return nil, err
 	}
 	for _, digest := range specDigests {
@@ -31,7 +31,7 @@ func (s *Store) ReferencedCatalogPackageDigests() ([]string, error) {
 	}
 
 	var snapshots []string
-	if err := s.db.Model(&Deployment{}).Where("template_snapshot <> ''").Pluck("template_snapshot", &snapshots).Error; err != nil {
+	if err := acrossTenants(s.db).db.Model(&Deployment{}).Where("template_snapshot <> ''").Pluck("template_snapshot", &snapshots).Error; err != nil {
 		return nil, err
 	}
 	for _, raw := range snapshots {
@@ -45,7 +45,7 @@ func (s *Store) ReferencedCatalogPackageDigests() ([]string, error) {
 	}
 
 	var desiredStates []string
-	if err := s.db.Model(&Instance{}).Where("spec <> ''").Pluck("spec", &desiredStates).Error; err != nil {
+	if err := acrossTenants(s.db).db.Model(&Instance{}).Where("spec <> ''").Pluck("spec", &desiredStates).Error; err != nil {
 		return nil, err
 	}
 	for _, raw := range desiredStates {

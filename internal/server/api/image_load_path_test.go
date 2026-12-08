@@ -12,10 +12,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestImageLocalImportAndRetryKeepNodeFileSource(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_local_import?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_local_import"), nil)
 	signer, admin := roleTestToken(t, st, "admin")
 	_, viewer := roleTestToken(t, st, "viewer")
 	for _, action := range []string{"load", "replace", "retry"} {
@@ -56,7 +57,7 @@ func TestImageLocalImportAndRetryKeepNodeFileSource(t *testing.T) {
 }
 
 func TestImageLocalImportRejectsAmbiguousSources(t *testing.T) {
-	st, image := imageWithSources(t, "file:api_local_invalid?mode=memory&cache=shared", nil)
+	st, image := imageWithSources(t, memdb.DSN(t, "api_local_invalid"), nil)
 	signer, admin := roleTestToken(t, st, "admin")
 	for _, body := range []string{
 		`{"source":"local"}`,
@@ -94,7 +95,7 @@ func TestImageLocalImportRejectsAmbiguousSources(t *testing.T) {
 
 func TestViewerCanSyncFromRegistryDeclaredURLAndPeer(t *testing.T) {
 	const archiveURL = "https://mirror.example/runner.tar"
-	st, image := imageWithSources(t, "file:viewer_image_sync_sources?mode=memory&cache=shared", []string{archiveURL})
+	st, image := imageWithSources(t, memdb.DSN(t, "viewer_image_sync_sources"), []string{archiveURL})
 	signer, viewer := roleTestToken(t, st, "viewer")
 	path := fmt.Sprintf("/api/v1/images/%d/nodes/node-1/sync", image.ID)
 	for _, tc := range []struct{ name, body string }{

@@ -32,18 +32,32 @@ await i18n.use(initReactI18next).init({
 });
 
 const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { default: RejectedAgentsNotice, rejectedAgents } = await import("../src/components/RejectedAgentsNotice.tsx");
 const { formatTime } = await import("../src/i18n/datetime.ts");
+const { SessionUserContext } = await import("../src/components/sessionUser.ts");
 
 const original = api.agentRejects;
 afterEach(async () => {
   await act(async () => { cleanup(); });
   api.agentRejects = original;
   await i18n.changeLanguage("en");
+  window.localStorage.clear();
 });
 
 const en = locale("en", "nodes").rejects as Record<string, string> & { fix: Record<string, string> };
+const dismiss = { name: en.ignore };
+const howTo = { name: en.howTo };
+// The how-to opens from its link-style button, by keyboard as by pointer.
+const openHowTo = async () => {
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", howTo);
+  trigger.focus();
+  assert.equal(document.activeElement, trigger, "a keyboard reaches the how-to");
+  await user.keyboard("{Enter}");
+  return within(await screen.findByRole("dialog"));
+};
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 // What GET /api/v1/agent/rejects answers: newest first, the remote with the
 // port of that attempt, the credential cut to the eight characters the server
@@ -96,28 +110,35 @@ test("a refusal that is not about the credential, or is no longer recent, is not
   assert.equal(view.container.textContent, "");
 });
 
-test("refused Agents are named with host, credential prefix, attempts and times, and the next step", async () => {
+test("the notice states the hosts and the latest attempt in one line, and the fix behind How to fix", async () => {
   const events = [reject("192.0.2.230:41374", "891e71d7", 1), reject("192.0.2.230:41001", "891e71d7", 6), reject("192.0.2.231:5000", "", 3)];
   api.agentRejects = (async () => list(events)) as never;
   let opened = 0;
-  mount(() => { opened += 1; });
+  const view = mount(() => { opened += 1; });
   assert.ok(await screen.findByText(en.summary.replace("{{count}}", "2")));
+  // One compact line, as the upgrade notice's facts: the hosts and the
+  // latest attempt. The per-source lines and the fixes are not on the page.
+  assert.equal(view.container.querySelector('[data-part="facts"]')?.textContent, `192.0.2.230, 192.0.2.231 · last ${formatTime(events[0].at)}`);
+  assert.equal(view.container.querySelector('[data-part="sources"]'), null);
+  assert.equal(view.container.querySelector('[data-part="fixes"]'), null);
+  assert.ok(!document.body.textContent?.includes("41374"), "the per-attempt port is not shown");
+  // The tone of the upgrade notice, not a warning box.
+  assert.equal(view.container.querySelector('[data-slot="alert"]')?.getAttribute("data-status"), "default");
+
+  const how = await openHowTo();
   const rows = [...document.querySelectorAll('[data-part="sources"] li')].map((li) => li.textContent);
   assert.deepEqual(rows, [
     `192.0.2.230 · credential 891e71d7… · 2 attempts · first ${formatTime(events[1].at)} · last ${formatTime(events[0].at)}`,
     `192.0.2.231 · credential ${en.emptyToken}… · 1 attempts · first ${formatTime(events[2].at)} · last ${formatTime(events[2].at)}`,
   ]);
-  assert.ok(!document.body.textContent?.includes("41374"), "the per-attempt port is not shown");
-
-  // The ways out are on the notice, not behind the help: one line each, and
-  // the uninstall command as a block that names the state directory, since
-  // two Agents on one host differ only by it.
+  // Both ways out, one line each, and the uninstall command as a block that
+  // names the state directory, since two Agents on one host differ only by it.
   const fixes = document.querySelector('[data-part="fixes"]') as HTMLElement;
   assert.deepEqual([...fixes.querySelectorAll("p")].map((p) => p.textContent), [en.fix.readd, en.fix.uninstall]);
-  assert.equal(fixes.querySelector("pre")?.textContent, `gpuworks-agent uninstall --state ${en.stateDir}`);
-  assert.ok(within(fixes).getByRole("button", { name: locale("en", "nodes").gpuIsolation.copy }));
+  assert.equal(how.getByLabelText(en.fix.uninstall).textContent, `gpuworks-agent uninstall --state ${en.stateDir}`);
+  assert.ok(how.getByRole("button", { name: locale("en", "nodes").gpuIsolation.copy }));
 
-  // Both controls are buttons a keyboard reaches: the explanation and the action.
+  // The explanation and both actions are buttons a keyboard reaches.
   const help = screen.getByRole("button", { name: locale("en", "common").helpTip.label });
   help.focus();
   assert.equal(document.activeElement, help);
@@ -126,6 +147,7 @@ test("refused Agents are named with host, credential prefix, attempts and times,
   assert.equal(document.activeElement, add);
   fireEvent.click(add);
   assert.equal(opened, 1);
+  assert.ok(screen.getByRole("button", dismiss));
 });
 
 test("a viewer who cannot add nodes sees the refusals without the action", async () => {
@@ -133,14 +155,18 @@ test("a viewer who cannot add nodes sees the refusals without the action", async
   mount();
   assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")));
   assert.equal(screen.queryByRole("button", { name: locale("en", "nodes").action.add }), null);
+  assert.ok(screen.getByRole("button", dismiss), "a viewer can still dismiss it");
 });
 
-test("more sources than fit are counted, not listed", async () => {
+test("more hosts than the line names are counted, and more sources than the how-to lists", async () => {
   api.agentRejects = (async () => list(Array.from({ length: 7 }, (_, index) => reject(`192.0.2.${index + 1}:4000`, `tok${index}tok${index}`, index + 1)))) as never;
   mount();
   assert.ok(await screen.findByText(en.summary.replace("{{count}}", "7")));
-  assert.equal(document.querySelectorAll("li").length, 6);
-  assert.ok(screen.getByText(en.more.replace("{{count}}", "2")));
+  assert.equal(document.querySelector('[data-part="facts"]')?.textContent?.split(" · ")[0],
+    en.hostsMore.replace("{{hosts}}", "192.0.2.1, 192.0.2.2, 192.0.2.3").replace("{{count}}", "7"));
+  const how = await openHowTo();
+  assert.equal(document.querySelectorAll('[data-part="sources"] li').length, 6);
+  assert.ok(how.getByText(en.more.replace("{{count}}", "2")));
 });
 
 test("a list that cannot be read shows nothing and adds no second Retry to the page", async () => {
@@ -162,7 +188,25 @@ test("the Chinese copy names the same facts", async () => {
   api.agentRejects = (async () => list([event])) as never;
   mount();
   assert.ok(await screen.findByText(zh.summary.replace("{{count}}", "1")));
-  assert.ok(screen.getByText(`192.0.2.230 · 凭据 891e71d7… · 1 次 · 首次 ${formatTime(event.at)} · 最近 ${formatTime(event.at)}`));
+  assert.equal(document.querySelector('[data-part="facts"]')?.textContent, `192.0.2.230 · 最近 ${formatTime(event.at)}`);
+  assert.ok(screen.getByRole("button", { name: "忽略本次提示" }));
+  const user = userEvent.setup();
+  screen.getByRole("button", { name: "查看处理方法" }).focus();
+  await user.keyboard("{Enter}");
+  const how = within(await screen.findByRole("dialog"));
+  assert.ok(how.getByText(`192.0.2.230 · 凭据 891e71d7… · 1 次 · 首次 ${formatTime(event.at)} · 最近 ${formatTime(event.at)}`));
+});
+
+test("several sources on one host are one host in the line, in Chinese joined by 、", async () => {
+  await i18n.changeLanguage("zh");
+  const zh = locale("zh", "nodes").rejects as Record<string, string>;
+  const events = [reject("192.0.2.230:1", "aaaaaaaa", 1), reject("192.0.2.230:2", "bbbbbbbb", 2), reject("192.0.2.231:3", "cccccccc", 3),
+    reject("192.0.2.232:4", "dddddddd", 4), reject("192.0.2.233:5", "eeeeeeee", 5)];
+  api.agentRejects = (async () => list(events)) as never;
+  mount();
+  assert.ok(await screen.findByText(zh.summary.replace("{{count}}", "5")));
+  assert.equal(document.querySelector('[data-part="facts"]')?.textContent,
+    `192.0.2.230、192.0.2.231、192.0.2.232 等 4 台 · 最近 ${formatTime(events[0].at)}`);
 });
 
 test("an address with no port, IPv6 included, is the host as it stands", () => {
@@ -190,4 +234,115 @@ test("the title states the problem, the help holds only the causes, and the fix 
     // The command is built by the component, not written into a sentence.
     for (const text of [rejects.summary, rejects.fix.readd, rejects.fix.uninstall]) assert.ok(!text.includes("--state"), text);
   }
+});
+
+const mountAs = (userID: number) =>
+  render(<I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={{ id: userID, username: "preview", role: "admin" }}><RejectedAgentsNotice /></SessionUserContext.Provider>
+  </I18nextProvider>);
+
+test("dismissing hides the listed sources for this user until another host or credential is refused", async () => {
+  let events = [reject("192.0.2.230:41374", "891e71d7", 1), reject("192.0.2.231:5000", "aaaaaaaa", 2)];
+  api.agentRejects = (async () => list(events)) as never;
+  const close = dismiss;
+  const first = mountAs(101);
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "2")));
+  const button = screen.getByRole("button", close);
+  button.focus();
+  assert.equal(document.activeElement, button, "a keyboard reaches Close");
+  fireEvent.click(button);
+  assert.equal(first.container.textContent, "");
+  first.unmount();
+
+  // The same sources keep retrying: the same user does not see them again.
+  events = [reject("192.0.2.230:41374", "891e71d7", 0), ...events];
+  const same = mountAs(101);
+  await act(async () => { await Promise.resolve(); });
+  assert.equal(same.container.textContent, "");
+  same.unmount();
+
+  // Another user has not closed it.
+  const other = mountAs(102);
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "2")));
+  other.unmount();
+
+  // A new source brings the notice back with only that source.
+  events = [reject("192.0.2.240:6000", "bbbbbbbb", 0), ...events];
+  mountAs(101);
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")));
+  assert.equal(document.querySelector('[data-part="facts"]')?.textContent?.split(" · ")[0], "192.0.2.240");
+});
+
+test("without a session user, dismissing lasts for this visit and stored garbage is ignored", async () => {
+  window.localStorage.setItem("gpuworks.rejects-notice.101", "{not json");
+  api.agentRejects = (async () => list([reject("192.0.2.230:41374", "891e71d7", 1)])) as never;
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", dismiss));
+  assert.equal(view.container.textContent, "");
+  view.unmount();
+  mountAs(101);
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")));
+});
+
+// Right after login the page renders before /auth/me answers, so the session
+// user is unknown at first and known a moment later, in the same mounted
+// notice (GWKS-726).
+const mountUntilKnown = () => {
+  const tree = (userID?: number) => <I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={userID === undefined ? undefined : { id: userID, username: "preview", role: "admin" }}><RejectedAgentsNotice /></SessionUserContext.Provider>
+  </I18nextProvider>;
+  const view = render(tree());
+  return { view, knowAs: (userID: number) => view.rerender(tree(userID)) };
+};
+
+// What the notice lists once the answer is in: the summary count and the
+// hosts of its one line. Waiting for a listed source, rather than for an
+// empty notice, proves the answer was read, not merely still loading.
+const listed = async (count: number, hosts: string) => {
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", String(count))));
+  assert.equal(document.querySelector('[data-part="facts"]')?.textContent?.split(" · ")[0], hosts);
+};
+
+test("sources a user closed stay hidden when the notice renders before the user is known", async () => {
+  // User 101 closed 192.0.2.230 on an earlier visit; 192.0.2.231 is new.
+  window.localStorage.setItem("gpuworks.rejects-notice.101", JSON.stringify(["192.0.2.230\n891e71d7"]));
+  api.agentRejects = (async () => list([reject("192.0.2.230:41374", "891e71d7", 1), reject("192.0.2.231:5000", "aaaaaaaa", 2)])) as never;
+  const { knowAs } = mountUntilKnown();
+  // Before the user is known nothing is known to be closed.
+  await listed(2, "192.0.2.230, 192.0.2.231");
+  knowAs(101);
+  await listed(1, "192.0.2.231");
+});
+
+test("a close made before the user is known stays closed once the user is known, and is remembered", async () => {
+  let events = [reject("192.0.2.230:41374", "891e71d7", 1)];
+  api.agentRejects = (async () => list(events)) as never;
+  const { view, knowAs } = mountUntilKnown();
+  fireEvent.click(await screen.findByRole("button", dismiss));
+  assert.equal(view.container.textContent, "");
+  // Another host is refused by the time the user is known: it is listed,
+  // the one closed before is not.
+  events = [reject("192.0.2.231:5000", "aaaaaaaa", 0), ...events];
+  knowAs(101);
+  await listed(1, "192.0.2.231");
+  view.unmount();
+  // The next visit of the same user remembers the close.
+  mountAs(101);
+  await listed(1, "192.0.2.231");
+});
+
+test("a close made before the user is known is not handed to the next user of the tab", async () => {
+  api.agentRejects = (async () => list([reject("192.0.2.230:41374", "891e71d7", 1)])) as never;
+  const tree = (userID?: number) => <I18nextProvider i18n={i18n}>
+    <SessionUserContext.Provider value={userID === undefined ? undefined : { id: userID, username: "preview", role: "admin" }}><RejectedAgentsNotice /></SessionUserContext.Provider>
+  </I18nextProvider>;
+  const view = render(tree());
+  fireEvent.click(await screen.findByRole("button", dismiss));
+  view.rerender(tree(101));
+  await act(async () => { await Promise.resolve(); });
+  // Signed out, then another user signs in in the same tab.
+  view.rerender(tree());
+  view.rerender(tree(102));
+  assert.ok(await screen.findByText(en.summary.replace("{{count}}", "1")), "user 102 never closed it");
+  assert.equal(window.localStorage.getItem("gpuworks.rejects-notice.102"), null);
 });

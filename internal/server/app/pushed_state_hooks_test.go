@@ -14,11 +14,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/pushstate"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
 func TestPushedStateHooksAdaptWithoutAllocating(t *testing.T) {
-	st, err := store.Open("file:pushed_state_hooks?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "pushed_state_hooks"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +71,14 @@ func TestPushedStateHooksAdaptWithoutAllocating(t *testing.T) {
 	if a := hooks.Features().Availability("acme.backup"); a.Access != featuregate.Locked {
 		t.Fatalf("availability = %+v", a)
 	}
-	admin, member := hooks.Banners().Banners(ctx, auth.Claims{Role: adminRole}), hooks.Banners().Banners(ctx, auth.Claims{Role: "user"})
+	admin, member := hooks.Banners().Banners(ctx, auth.Claims{Role: auth.RoleAdmin}), hooks.Banners().Banners(ctx, auth.Claims{Role: "user"})
 	if len(admin) != 1 || admin[0].ID != "acme_authority.grace" || admin[0].Message.Code != "ACME_GRACE" || len(member) != 0 {
 		t.Fatalf("banners: admin=%+v member=%+v", admin, member)
+	}
+	// Another tenant's administrator is no platform administrator: the
+	// administrator banners are not theirs (ADR 0101 decision 3).
+	if tenantAdmin := hooks.Banners().Banners(ctx, auth.Claims{Role: auth.RoleAdmin, TenantID: 2}); len(tenantAdmin) != 0 {
+		t.Fatalf("banners: tenant administrator=%+v", tenantAdmin)
 	}
 
 	var (
@@ -87,7 +93,7 @@ func TestPushedStateHooksAdaptWithoutAllocating(t *testing.T) {
 		"no hold":    func() { held = holder.Hold(store.NodeHoldFacts{ID: 3, OwnedCards: 0}) },
 		"guard":      func() { refusal = hooks.GuardNode(store.FleetCapacity{}) },
 		"feature":    func() { av = hooks.Features().Availability("acme.backup") },
-		"banners":    func() { shown = bs.Banners(ctx, auth.Claims{Role: adminRole}) },
+		"banners":    func() { shown = bs.Banners(ctx, auth.Claims{Role: auth.RoleAdmin}) },
 		"no banners": func() { shown = bs.Banners(ctx, auth.Claims{Role: "user"}) },
 	} {
 		if n := testing.AllocsPerRun(1000, fn); n != 0 {
@@ -107,7 +113,7 @@ func TestPushedStateHooksAdaptWithoutAllocating(t *testing.T) {
 	if _, w := state.Push(ctx, pusher, &extapi.StatePush{Kind: extapi.KindBanners, Schema: 1, Generation: 2, Body: json.RawMessage(body)}); w != nil {
 		t.Fatalf("push: %+v", w)
 	}
-	if got := bs.Banners(ctx, auth.Claims{Role: adminRole}); len(got) != 1 || got[0].Message.Code != "ACME_EXPIRED" || got[0].Severity != extapi.SeverityDanger {
+	if got := bs.Banners(ctx, auth.Claims{Role: auth.RoleAdmin}); len(got) != 1 || got[0].Message.Code != "ACME_EXPIRED" || got[0].Severity != extapi.SeverityDanger {
 		t.Fatalf("banners after a push: %+v", got)
 	}
 

@@ -134,6 +134,12 @@ func TestBusinessHandlerGateSwitchesWhileServing(t *testing.T) {
 	}
 
 	business := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			// The business service answers liveness as the API router does.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","nodes":0,"sessions":0}` + "\n"))
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 	})
 	for range 12 {

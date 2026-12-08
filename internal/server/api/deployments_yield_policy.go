@@ -52,8 +52,11 @@ func (a *apiHandlers) setYieldPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// idleNeighbours names the other idle-policy deployments with an instance on
-// one of dep's cards.
+// idleNeighbours names the other idle-policy deployments of dep's tenant
+// with an instance on one of dep's cards. Cards are shared across tenants
+// (ADR 0099 decision 6), but another tenant's deployment is never named to
+// this one: its name is that tenant's (ADR 0099 decision 3). The
+// neighbours' instances are read in one statement, in dep's tenant.
 func (a *apiHandlers) idleNeighbours(dep *store.Deployment) ([]string, error) {
 	mine, err := a.d.Store.InstancesForDeployment(dep.ID)
 	if err != nil {
@@ -67,19 +70,29 @@ func (a *apiHandlers) idleNeighbours(dep *store.Deployment) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	names := map[uint]string{}
+	var ids []uint
 	for i := range sharing {
 		other := &sharing[i]
-		if other.ID == dep.ID || !yieldpolicy.IdleNeighbours(yieldpolicy.Idle, other.YieldPolicy) {
+		if other.ID == dep.ID || other.TenantID != dep.TenantID || !yieldpolicy.IdleNeighbours(yieldpolicy.Idle, other.YieldPolicy) {
 			continue
 		}
-		insts, err := a.d.Store.InstancesForDeployment(other.ID)
-		if err != nil {
-			return nil, err
-		}
-		for card := range planning.InstanceCards(insts) {
+		names[other.ID] = other.Name
+		ids = append(ids, other.ID)
+	}
+	insts, err := a.d.Store.InTenant(dep.TenantID).InstancesForDeployments(ids)
+	if err != nil {
+		return nil, err
+	}
+	byDeployment := map[uint][]store.Instance{}
+	for _, in := range insts {
+		byDeployment[in.DeploymentID] = append(byDeployment[in.DeploymentID], in)
+	}
+	var out []string
+	for _, id := range ids {
+		for card := range planning.InstanceCards(byDeployment[id]) {
 			if cards[card] {
-				out = append(out, other.Name)
+				out = append(out, names[id])
 				break
 			}
 		}

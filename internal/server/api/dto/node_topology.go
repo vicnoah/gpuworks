@@ -26,9 +26,19 @@ func ParseNodeTopology(raw string) *NodeTopology {
 	for _, row := range t.Matrix {
 		links := make([]TopologyLink, 0, len(row))
 		for _, l := range row {
-			links = append(links, TopologyLink{Raw: l.Raw, Class: int(l.Class), NVLinkBonds: l.NVLinkBonds})
+			links = append(links, TopologyLink{Raw: l.Raw, Class: int(l.Class), NVLinkBonds: l.NVLinkBonds, Tier: string(topoparse.TierOf(l.Class))})
 		}
 		out.Matrix = append(out.Matrix, links)
 	}
+	out.Spread = topologySpread(t.SpreadOf(nil))
+	return out
+}
+
+func topologySpread(s topoparse.Spread) TopologySpread {
+	out := TopologySpread{NUMA: make([]TopologyNUMAGroup, 0, len(s.NUMA)), CrossCPUPairs: make([][2]int, 0, len(s.CrossCPUPairs))}
+	for _, g := range s.NUMA {
+		out.NUMA = append(out.NUMA, TopologyNUMAGroup{NUMA: g.NUMA, GPUs: g.GPUs})
+	}
+	out.CrossCPUPairs = append(out.CrossCPUPairs, s.CrossCPUPairs...)
 	return out
 }

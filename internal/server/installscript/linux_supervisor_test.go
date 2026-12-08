@@ -1,11 +1,13 @@
 package installscript
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // linuxAgentStub is the binary the script installs on a Linux host: it
@@ -93,14 +95,67 @@ func (h *linuxHost) withUnit(args string) {
 	}
 }
 
+// run installs and returns once the agent a nohup install starts in the
+// background has exited too, so nothing the install started still writes
+// into the test's directories when they are read or removed.
 func (h *linuxHost) run(extraEnv []string, args ...string) (string, error) {
 	h.t.Helper()
 	full := append([]string{"-c", Script, "install.sh", "--install-dir", h.stateDir}, args...)
 	cmd := exec.Command(filepath.Join(h.bin, "sh"), full...)
 	cmd.Env = []string{"PATH=" + h.bin, "HOME=" + h.t.TempDir(), "CALLS=" + h.calls, "UNIT=" + h.unit, "WRITTEN=" + h.written, "GPUWORKS_AGENT_BINARY=" + h.uploaded, "REAL_RM=" + h.realRM}
 	cmd.Env = append(cmd.Env, extraEnv...)
-	out, err := cmd.CombinedOutput()
+	out, err := runAndReap(h.t, cmd)
 	return string(out), err
+}
+
+// runAndReap runs cmd and returns once every process it started has exited,
+// those it left running in the background included. They all inherit the
+// write end of a pipe as file descriptor 3, and the read end reaches end of
+// file only when the last of them has gone.
+func runAndReap(t *testing.T, cmd *exec.Cmd) ([]byte, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	cmd.ExtraFiles = append(cmd.ExtraFiles, w)
+	out, runErr := cmd.CombinedOutput()
+	w.Close()
+	if err := r.SetReadDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Fatalf("a process %s started is still running: %v", filepath.Base(cmd.Path), err)
+	}
+	return out, runErr
+}
+
+// requireCall fails unless the calls file records line. run has waited for
+// the background agent, so what it records is already there.
+func (h *linuxHost) requireCall(line string) {
+	h.t.Helper()
+	if calls := h.read(h.calls); !strings.Contains(calls, line+"\n") {
+		h.t.Fatalf("agent did not record %q:\n%s", line, calls)
+	}
+}
+
+// The agent a nohup install starts in the background has exited, and written
+// all it writes, by the time run returns, however slowly it starts.
+func TestRunReturnsAfterTheBackgroundAgentHasExited(t *testing.T) {
+	h := newLinuxHost(t)
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep")
+	}
+	slow := strings.Replace(linuxAgentStub, "#!/bin/sh\n", "#!/bin/sh\n[ \"$1\" = run ] && "+sleep+" 0.5\n", 1)
+	if err := os.WriteFile(h.uploaded, []byte(slow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := h.run([]string{"GPUWORKS_NO_SYSTEMD=1"}, "--server", "http://gw:8800", "--token", "t"); err != nil || !strings.Contains(out, "started via nohup") {
+		t.Fatalf("install = %v\n%s", err, out)
+	}
+	h.requireCall("agent run --state " + h.stateDir)
 }
 
 func (h *linuxHost) read(path string) string {
@@ -254,9 +309,8 @@ func TestScriptKeepStaysOnNohupForANohupInstall(t *testing.T) {
 	if out, err := h.run(nil, "--server", "http://gw:8800", "--token", "t", "--supervisor", "nohup"); err != nil {
 		t.Fatalf("install = %v\n%s", err, out)
 	}
-	// Each install returns before the background agent records its run.
 	runCall := "agent run --state " + h.stateDir
-	h.waitForCall(runCall)
+	h.requireCall(runCall)
 	if err := os.Remove(h.calls); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +318,7 @@ func TestScriptKeepStaysOnNohupForANohupInstall(t *testing.T) {
 	if err != nil || !strings.Contains(out, "started via nohup") || strings.Contains(h.read(h.calls), "tee") {
 		t.Fatalf("keep moved a nohup install off nohup: %v\n%s\n%s", err, out, h.read(h.calls))
 	}
-	h.waitForCall(runCall)
+	h.requireCall(runCall)
 }
 
 // Replacing the agent another server installed says so, whether the unit or

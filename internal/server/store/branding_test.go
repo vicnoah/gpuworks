@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A database without the row, or with a corrupt one, is the default branding;
 // a written branding reads back unchanged and stores only the fields set.
 func TestBrandingDefaultsAndRoundTrip(t *testing.T) {
-	st, err := Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

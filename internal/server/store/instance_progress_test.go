@@ -8,10 +8,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestUpdateInstanceStatusPersistsStartupProgressAndEventData(t *testing.T) {
-	st, err := Open("file:store_instance_progress_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "store_instance_progress_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestUpdateInstanceStatusSummarizesTheEndedPhase(t *testing.T) {
 // the state it reached, so everything that reconciles on state keeps working.
 func TestUpdateInstanceStatusPublishesProgressAndMilestonesDistinctly(t *testing.T) {
 	b := bus.New()
-	st, err := Open("file:store_instance_progress_reason_test?mode=memory&cache=shared", b)
+	st, err := Open(memdb.DSN(t, "store_instance_progress_reason_test"), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestUpdateInstanceStatusPublishesProgressAndMilestonesDistinctly(t *testing
 
 func TestUpdateInstanceStatusPublishesSleepTransitionsAsRoutingEvents(t *testing.T) {
 	b := bus.New()
-	st, err := Open("file:store_instance_sleep_reason_test?mode=memory&cache=shared", b)
+	st, err := Open(memdb.DSN(t, "store_instance_sleep_reason_test"), b)
 	if err != nil {
 		t.Fatal(err)
 	}

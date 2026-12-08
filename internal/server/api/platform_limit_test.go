@@ -82,6 +82,16 @@ func TestEveryRouteIsClassifiedForAPlatformLimit(t *testing.T) {
 			}
 		}
 	}
+	for key := range platformReducingWrites {
+		if !seen[key] {
+			t.Errorf("platform_limit_reducing.go names %q, which is not a route", key)
+		}
+	}
+	for key := range platformUpkeepWrites {
+		if !seen[key] {
+			t.Errorf("platform_limit_upkeep.go names %q, which is not a route", key)
+		}
+	}
 	for _, prefix := range platformRecoveryPrefixes {
 		found := false
 		for key := range seen {
@@ -159,7 +169,7 @@ func TestPlatformLimitRoutesAreTheKnownOnes(t *testing.T) {
 		if class == platformChange && byMethod == platformChange {
 			continue
 		}
-		name := map[platformClass]string{platformChange: "change", platformRead: "read", platformServe: "serve", platformRecovery: "recovery"}[class]
+		name := map[platformClass]string{platformChange: "change", platformRead: "read", platformServe: "serve", platformRecovery: "recovery", platformReducing: "reducing", platformUpkeep: "upkeep"}[class]
 		got = append(got, name+" "+method+" "+pattern)
 	}
 	sort.Strings(got)
@@ -243,6 +253,10 @@ func TestPlatformLimitServesByClass(t *testing.T) {
 		{"a read with a read token", read, "GET", "/api/v1/nodes", 200, 200, 200},
 		{"a read without a session", "", "GET", "/api/v1/nodes", 401, 401, 401},
 		{"a change", rig.session, "PUT", "/api/v1/nodes/n1/labels", 400, refused, refused},
+		// An upkeep write reaches its handler while read-only (here its
+		// validation of the empty body) and is refused while locked.
+		{"an upkeep write", rig.session, "PUT", "/api/v1/settings/orphan_cleanup", 400, 400, refused},
+		{"an upkeep write without a session", "", "PUT", "/api/v1/settings/orphan_cleanup", 401, 401, 401},
 		// A caller who has not signed in learns nothing from a limit: the
 		// answer is the one an unlimited server gives.
 		{"a change without a session", "", "PUT", "/api/v1/nodes/n1/labels", 401, 401, 401},

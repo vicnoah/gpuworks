@@ -22,12 +22,12 @@ func (s *Store) MarkWakeWaiting(depID uint, uuids []string, at time.Time) error 
 		return nil
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&Instance{}).
+		if err := acrossTenants(tx).db.Model(&Instance{}).
 			Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NULL", depID, uuids).
 			Update("wake_waiting_since", at.UTC()).Error; err != nil {
 			return err
 		}
-		return tx.Model(&Instance{}).Where("deployment_id = ? AND uuid IN ? AND sleep_held = ?", depID, uuids, true).
+		return acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id = ? AND uuid IN ? AND sleep_held = ?", depID, uuids, true).
 			Update("sleep_held", false).Error
 	})
 	if err != nil {
@@ -43,7 +43,7 @@ func (s *Store) EndWakeWaiting(depID uint, uuids []string) error {
 	if len(uuids) == 0 {
 		return nil
 	}
-	res := s.db.Model(&Instance{}).
+	res := acrossTenants(s.db).db.Model(&Instance{}).
 		Where("deployment_id = ? AND uuid IN ? AND wake_waiting_since IS NOT NULL", depID, uuids).
 		Update("wake_waiting_since", nil)
 	if res.Error != nil {
@@ -60,6 +60,6 @@ func (s *Store) EndWakeWaiting(depID uint, uuids []string) error {
 // no wake waits.
 func (s *Store) InstancesWakeWaiting() ([]Instance, error) {
 	var out []Instance
-	err := s.db.Where("wake_waiting_since IS NOT NULL").Order("wake_waiting_since, id").Find(&out).Error
+	err := acrossTenants(s.db).db.Where("wake_waiting_since IS NOT NULL").Order("wake_waiting_since, id").Find(&out).Error
 	return out, err
 }

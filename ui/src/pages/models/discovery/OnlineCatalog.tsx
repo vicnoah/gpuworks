@@ -1,3 +1,4 @@
+import { timeoutSignal } from "../../../abortSignals";
 import CatalogDetails from "./CatalogDetails";
 import { useCatalogPages } from "./useCatalogPages";
 import { CatalogDetailSkeleton, CatalogResultsSkeleton } from "./CatalogSkeleton";
@@ -23,7 +24,6 @@ import { OptionSelect } from "../../../ui-kit/OptionSelect";
 import { Segmented } from "../../../ui-kit/Segmented";
 import { CatalogAvatar } from "./CatalogAvatar";
 import {
-  catalogSignal,
   readHub,
   problem,
   providers,
@@ -162,7 +162,7 @@ export default function OnlineCatalog({active, provider: source, onProvider, onM
     const controller = new AbortController();
     const key = idKey(source, revisionID);
     const url = "https://modelscope.cn/api/v1/models/" + revisionID.split("/").map(encodeURIComponent).join("/") + "/commits?Revision=master&PageSize=1";
-    readHub(source, url, catalogSignal(controller.signal, 6000)).then(async response => {
+    readHub(source, url, timeoutSignal(controller.signal, 6000)).then(async response => {
       if (!response.ok) throw new Error(t("catalog.revisionError"));
       const revision = (await response.json()).Data?.Commit?.[0]?.Id;
       if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error(t("catalog.revisionError"));

@@ -17,7 +17,7 @@ func TestWriteHandlersRejectUnsafeNames(t *testing.T) {
 		"model":       h.createModel,
 		"quick model": h.quickRegisterModel,
 		"AI config":   h.createAIConfig,
-		"deployment":  h.createDeployment,
+		"deployment":  withDeploymentCaller(h.createDeployment),
 		"network":     h.createNetwork,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestSmallWritesRejectTrailingAndOversizedJSON(t *testing.T) {
 	rig := newTokenRig(t)
 	t.Cleanup(func() { _ = rig.st.Close() })
 	h := &apiHandlers{d: Deps{Store: rig.st}}
-	for name, handler := range map[string]http.HandlerFunc{"api key": h.createAPIKey, "AI config": h.createAIConfig, "deployment": h.createDeployment} {
+	for name, handler := range map[string]http.HandlerFunc{"api key": h.createAPIKey, "AI config": h.createAIConfig, "deployment": withDeploymentCaller(h.createDeployment)} {
 		t.Run(name, func(t *testing.T) {
 			for _, body := range []string{`{"name":"valid"} {}`, `{"name":"valid","padding":"` + strings.Repeat("a", 2<<20) + `"}`} {
 				rec := httptest.NewRecorder()

@@ -3,6 +3,7 @@ package native
 import (
 	"gpuworks.ai/gpuworks/internal/agent/connbudget"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 
 	"context"
 	"errors"
@@ -347,13 +348,13 @@ func cloneRoot(ctx context.Context, source, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	slog.Info("runtime command", "runtime", "udocker", "args", []string{"cp", "-a", "--reflink=auto", source, target})
+	slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"cp", "-a", "--reflink=auto", source, target}))
 	if err := exec.CommandContext(ctx, "cp", "-a", "--reflink=auto", source, target).Run(); err == nil {
 		return nil
 	}
 	// BSD/macOS cp has no --reflink flag; preserve correctness there while
 	// retaining reflink acceleration on Linux filesystems that support it.
-	slog.Info("runtime command", "runtime", "udocker", "args", []string{"cp", "-a", source, target})
+	slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"cp", "-a", source, target}))
 	return exec.CommandContext(ctx, "cp", "-a", source, target).Run()
 }
 

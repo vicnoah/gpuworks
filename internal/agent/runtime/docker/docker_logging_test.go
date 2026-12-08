@@ -41,7 +41,7 @@ func TestMutatingCommandsLogAtInfoAndReadsStayQuiet(t *testing.T) {
 	if err := d.Remove(context.Background(), "ctr"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logs.String(), "[rm -f ctr]") {
+	if !strings.Contains(logs.String(), `args="rm -f ctr"`) {
 		t.Fatalf("expected INFO log of the rm command, got: %q", logs.String())
 	}
 

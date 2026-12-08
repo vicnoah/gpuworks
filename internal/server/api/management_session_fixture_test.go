@@ -35,7 +35,7 @@ func managementSessionTestToken(t *testing.T, st *store.Store, signer *auth.Toke
 		if hashErr != nil {
 			t.Fatal(hashErr)
 		}
-		user = store.User{Username: claims.Username, Role: claims.Role, PasswordHash: hash}
+		user = store.User{TenantID: store.DefaultTenantID, Username: claims.Username, Role: claims.Role, PasswordHash: hash}
 		if err := st.DB().Create(&user).Error; err != nil {
 			t.Fatal(err)
 		}

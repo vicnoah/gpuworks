@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // panicOnlineHub makes exactly one node's reconcile pass blow up, the way a
@@ -88,7 +89,7 @@ func (b *lockedBuffer) String() string {
 // the supervisor restarted it, the same deployment was primed back onto the
 // queue, and the server crash-looped until someone deleted the deployment.
 func TestWorkerSurvivesReconcilePanicAndKeepsDrainingTheQueue(t *testing.T) {
-	st, err := store.Open("file:controller_worker_panic_guard?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_worker_panic_guard"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

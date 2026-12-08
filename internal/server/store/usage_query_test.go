@@ -144,13 +144,19 @@ func TestAnalyticsNames(t *testing.T) {
 	if _, _, _, err := st.EnsureAdmin("admin", "gpuworks-test-password-2026"); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := st.UserNames([]uint{1, 42}); err != nil || u[1] != "admin" || len(u) != 1 {
+	// Usage does not carry a tenant yet (ADR 0094 step 2), so its names are
+	// read across tenants: an account of another tenant is named too.
+	other := &User{TenantID: 2, Username: "other-tenant", Role: "user"}
+	if err := st.DB().Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	if u, err := st.UserNamesAcrossTenants([]uint{1, other.ID, 42}); err != nil || u[1] != "admin" || u[other.ID] != "other-tenant" || len(u) != 2 {
 		t.Fatalf("users = %v %v", u, err)
 	}
 	for _, empty := range []func() (int, error){
 		func() (int, error) { m, err := st.DeploymentNames(nil); return len(m), err },
 		func() (int, error) { m, err := st.NodeNamesByUUID(nil); return len(m), err },
-		func() (int, error) { m, err := st.UserNames(nil); return len(m), err },
+		func() (int, error) { m, err := st.UserNamesAcrossTenants(nil); return len(m), err },
 	} {
 		if n, err := empty(); n != 0 || err != nil {
 			t.Fatal("empty lookups")

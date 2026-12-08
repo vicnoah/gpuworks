@@ -12,7 +12,7 @@ export function node(uuid: string, hostname: string, extra: Record<string, unkno
 }
 
 export function nodeStatus(uuid: string, name: string, state: string, extra: Partial<StorageNodeStatus> = {}): StorageNodeStatus {
-  return { node_uuid: uuid, node_name: name, state, writable: state === "ready", ...extra };
+  return { node_uuid: uuid, node_name: name, state, writable: state === "ready", checks: [{ id: "mount_options", status: "na" }], ...extra };
 }
 
 export function localStorage(extra: Partial<Storage> = {}): Storage {

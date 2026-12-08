@@ -146,9 +146,9 @@ type pdRankRefusal struct {
 // recordPinnedRankRefusal records why a PD rank held its generation back,
 // naming who holds the cards it was pinned to (recordPinnedRefusal). A nil
 // refusal is a rank whose model is still arriving, which says so elsewhere.
-func (c *Controller) recordPinnedRankRefusal(dep *store.Deployment, refusal *pdRankRefusal, rank planning.GroupRank, node *store.Node) {
+func (c *Controller) recordPinnedRankRefusal(dep *store.Deployment, refusal *pdRankRefusal, at *rankPlace) {
 	if refusal == nil {
 		return
 	}
-	c.recordPinnedRefusal(dep, refusal.reason, rankAt(rank, node), pinnedCards{node: node, gpus: refusal.pinned, refusal: refusal.reason})
+	c.recordPinnedRefusal(dep, refusal.reason, at, pinnedCards{node: at.Node, gpus: refusal.pinned, refusal: refusal.reason})
 }

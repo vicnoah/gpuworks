@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,13 +14,14 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A storage's detail page lists what it holds: the shared copy first, then
 // each node's cache with when it was last used, and the deployments bound to
 // the storage that use the model. Its node list carries each node's capacity.
 func TestStorageDetailListsModelFilesAndNodeCapacity(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +89,11 @@ func TestStorageDetailListsModelFilesAndNodeCapacity(t *testing.T) {
 	}
 	// The deployment's instance on gpu3 reads gpu3's cache entry; that row,
 	// not the storage's shared copy, lists it.
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "q8", ServedName: "q8", ModelID: model.ID, SaveToStorageID: cache.ID})
+	dep, err := createDeployment(st, &store.Deployment{Name: "q8", ServedName: "q8", ModelID: model.ID, SaveToStorageID: cache.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateInstances([]*store.Instance{{UUID: "q8-0", DeploymentID: dep.ID, NodeID: gpu3.ID, State: proto.InstRunning}},
+	if err := st.CreateInstances(context.Background(), []*store.Instance{{UUID: "q8-0", DeploymentID: dep.ID, NodeID: gpu3.ID, State: proto.InstRunning}},
 		[][]store.InstanceModelFile{{{ModelID: model.ID, ModelFileID: gpu3Cache.ID, HostPath: gpu3Cache.Path}}}); err != nil {
 		t.Fatal(err)
 	}

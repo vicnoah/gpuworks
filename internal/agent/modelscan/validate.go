@@ -30,14 +30,39 @@ var errEmptyModelDir = errors.New("model directory holds no files")
 // for this check is what holds for every layout: the directory is readable,
 // holds at least one non-empty file, and carries no unfinished transfer.
 func ValidateModelDir(dir string) (int64, error) {
+	contents, err := readModelDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	if contents.unfinished != "" {
+		return 0, fmt.Errorf("model directory has an unfinished download: %s (a download into it is still running or was interrupted; resume the download, or remove the model from this node and download it again)", contents.unfinished)
+	}
+	if contents.payload == 0 {
+		return 0, errEmptyModelDir
+	}
+	return contents.total, nil
+}
+
+// modelDirContents is what one walk of a model directory found: its total
+// size, the bytes of its model files, and the first unfinished download.
+type modelDirContents struct {
+	total, payload int64
+	// unfinished is the first unfinished download's path relative to the
+	// directory, or "" when there is none.
+	unfinished string
+}
+
+// readModelDir walks dir once. An unfinished download stops the walk: the
+// directory is still being written, so its size means nothing yet.
+func readModelDir(dir string) (modelDirContents, error) {
 	// WalkDir lstats the root, so a root that is itself a symlink yields just
 	// the link entry and the directory looks empty. Resolve it first: model
 	// paths legitimately arrive as symlinks to a versioned download dir.
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return 0, err
+		return modelDirContents{}, err
 	}
-	var total, payload int64
+	var out modelDirContents
 	err = filepath.WalkDir(resolved, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -54,33 +79,31 @@ func ValidateModelDir(dir string) (int64, error) {
 				return nil
 			}
 			rel, _ := filepath.Rel(resolved, path)
-			return fmt.Errorf("model directory has an unfinished download: %s (a download into it is still running or was interrupted; resume the download, or remove the model from this node and download it again)", filepath.ToSlash(rel))
+			out.unfinished = filepath.ToSlash(rel)
+			return filepath.SkipAll
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		total += info.Size()
-		if name == CompletionMarker {
-			return nil
-		}
-		// A snapshot directory links its files to shared blobs; what counts
-		// is the bytes behind the link.
+		// A snapshot directory links its files to shared blobs; what counts,
+		// in the size as in the payload, is the bytes behind the link.
 		if info.Mode()&os.ModeSymlink != 0 {
-			if target, statErr := os.Stat(path); statErr == nil {
+			if target, statErr := os.Stat(path); statErr == nil && target.Mode().IsRegular() {
 				info = target
 			}
 		}
+		out.total += info.Size()
+		if name == CompletionMarker {
+			return nil
+		}
 		if info.Mode().IsRegular() {
-			payload += info.Size()
+			out.payload += info.Size()
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return modelDirContents{}, err
 	}
-	if payload == 0 {
-		return 0, errEmptyModelDir
-	}
-	return total, nil
+	return out, nil
 }

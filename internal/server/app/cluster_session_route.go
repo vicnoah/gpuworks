@@ -101,10 +101,10 @@ func (a *App) routeClusterMemberSessions(ctx context.Context, sessions memberSes
 
 func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessions memberSessionHub) error {
 	bundle, err := readEnrollmentBundle(a.cfg.DataDir, false)
-	if err != nil || bundle == nil || bundle.tls == nil || bundle.trust == nil || len(bundle.tls.Certificates) != 1 {
+	if err != nil || bundle == nil || bundle.tls == nil || bundle.trust == nil || !bundle.hasCertificate() {
 		return errors.New("native session route requires local enrollment identity")
 	}
-	localKey, err := bundle.trust.VerifyMember(bundle.tls.Certificates[0].Leaf, time.Now().UTC())
+	localKey, err := bundle.trust.VerifyMember(bundle.leaf(), time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -169,7 +169,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 		if peerKey == "" {
 			return nil, errors.New("member session target is not live and admitted")
 		}
-		client := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{bundle.tls.Certificates[0]}, SessionTicketsDisabled: true,
+		client := &tls.Config{MinVersion: tls.VersionTLS13, GetClientCertificate: bundle.getClientCertificate, SessionTicketsDisabled: true,
 			// The confirmed membership pins the target address and public key. The
 			// enrollment hostname can differ from the Raft address, so validate
 			// the pinned member certificate instead of a DNS name.
@@ -195,17 +195,22 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 
 // memberRouteMembershipAge is how old a confirmed member list may be and
 // still admit a connection between members: the lifetime of the proof that
-// keeps this member's own business open, and renewed by that proof.
-const memberRouteMembershipAge = materialEligibilityWindow
+// keeps this member's own business open on the cluster's storage tier, and
+// renewed by that proof.
+func memberRouteMembershipAge() time.Duration {
+	return processMaterialProofTiming().window()
+}
 
 // memberRouteUnansweredAge is how old that list may be when a fresh grant
 // brought no answer: as long as a member's own business stays open without
-// an answer, by the same constant.
+// an answer, by the same timing.
 //
 // What it costs: a member revoked during a storage outage is accepted by its
 // peers for up to this long. The member that commits the revocation drops
 // its list at once, and so does a member whose own admission closes.
-const memberRouteUnansweredAge = materialUnconfirmedLimit
+func memberRouteUnansweredAge() time.Duration {
+	return processMaterialProofTiming().unconfirmedLimit()
+}
 
 // memberRouteKey picks a member key for one connection between members. It
 // answers from the membership this process last confirmed, so that opening a
@@ -219,7 +224,7 @@ const memberRouteUnansweredAge = materialUnconfirmedLimit
 // refusal: the last confirmed list then stands in for it up to
 // memberRouteUnansweredAge.
 func memberRouteKey(ctx context.Context, confirmed func(time.Duration) ([]store.ClusterTransportMember, bool), grant func(context.Context) ([]store.ClusterTransportMember, error), pick func([]store.ClusterTransportMember) string) (string, error) {
-	if members, ok := confirmed(memberRouteMembershipAge); ok {
+	if members, ok := confirmed(memberRouteMembershipAge()); ok {
 		if key := pick(members); key != "" {
 			return key, nil
 		}
@@ -227,7 +232,7 @@ func memberRouteKey(ctx context.Context, confirmed func(time.Duration) ([]store.
 	members, err := grant(ctx)
 	if err != nil {
 		if store.GrantUndecided.Unanswered(err) {
-			if members, ok := confirmed(memberRouteUnansweredAge); ok {
+			if members, ok := confirmed(memberRouteUnansweredAge()); ok {
 				if key := pick(members); key != "" {
 					return key, nil
 				}

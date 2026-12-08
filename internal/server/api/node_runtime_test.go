@@ -29,6 +29,14 @@ type fakeNodeRuntime struct {
 	failWith     error
 	// dialed is the server address each connected agent reported dialing.
 	dialed map[string]string
+	// limitsUnavailable is why each agent cannot enforce container limits.
+	limitsUnavailable map[string]string
+}
+
+func (f *fakeNodeRuntime) ResourceLimitsUnavailable(uuid string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.limitsUnavailable[uuid]
 }
 
 func (f *fakeNodeRuntime) DialedServerURL(uuid string) string {

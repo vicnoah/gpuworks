@@ -1,10 +1,13 @@
-import { Space, Switch, Tag, Tooltip, Typography } from "antd";
-import type { ColumnsType } from "antd/es/table";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Switch } from "../../components/ui/switch";
+import { Tooltip } from "../../components/ui/tooltip";
+import { DetailList, DetailListItem, DetailListLabel, DetailListValue } from "../../components/ui/detail-list";
+import CopyButton from "../../components/CopyButton";
+import type { ResourceColumn } from "../../components/resourceTable/ResourceTable";
 import type { ImageCatalogEntry } from "../../api";
 import { rollingTag, upstreamGoneTag } from "./ImagePageHelpers";
 import type { TFunction } from "i18next";
-
-const { Text } = Typography;
 
 type Props = {
   seriesEnabled: boolean;
@@ -19,34 +22,38 @@ export function buildVersionColumns({
   seriesEnabled,
   onSelect,
   onToggle,
-}: Props, t: TFunction): ColumnsType<ImageCatalogEntry> {
+}: Props, t: TFunction): ResourceColumn<ImageCatalogEntry>[] {
   return [
     {
       title: t("versionTable.column.tag"),
+      key: "image_ref",
       dataIndex: "image_ref",
+      width: 308,
       // The tag tells a series' versions apart; the repository they share
       // goes under it. The link keeps the full reference as its name.
       render: (value: string, row) => {
         const { repository, tag } = splitImageRef(value);
         return (
-          <div className="image-version-ref">
-            <Space size={4}>
-              <a
-                href="#image-version"
-                aria-label={value}
-                title={value}
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onSelect(row);
-                }}
-              >
-                <Text code>{tag}</Text>
-              </a>
+          <div className="grid min-w-0 gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <Button asChild variant="link" size="sm" className="h-auto min-h-control-xs max-w-full justify-start px-0 text-left">
+                <a
+                  href="#image-version"
+                  aria-label={value}
+                  title={value}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onSelect(row);
+                  }}
+                >
+                  <code className="whitespace-normal [overflow-wrap:anywhere]">{tag}</code>
+                </a>
+              </Button>
               {rollingTag(t, row)}
               {upstreamGoneTag(t, row)}
-            </Space>
-            {repository && <Text type="secondary">{repository}</Text>}
+            </div>
+            {repository && <span className="truncate text-label text-fg-muted" title={repository}>{repository}</span>}
           </div>
         );
       },
@@ -54,36 +61,38 @@ export function buildVersionColumns({
     {
       title: t("versionTable.column.distributed"),
       key: "coverage",
+      width: 108,
       render: (_value, row) =>
         `${row.present_nodes ?? 0} / ${row.total_nodes ?? 0}`,
     },
     {
       title: t("versionTable.column.status"),
       key: "enabled",
+      width: 176,
       render: (_value, row) =>
         row.deprecated ? (
           <Tooltip
-            title={row.deprecated_since ? t("versionTable.deprecatedSince", { version: row.deprecated_since }) : undefined}
+            content={row.deprecated_since ? t("versionTable.deprecatedSince", { version: row.deprecated_since }) : undefined}
           >
-            <Tag color="orange">
+            <Badge size="sm" status="warning">
               {row.reference_count
                 ? t("versionTable.deprecatedRefs", { refs: row.reference_count })
                 : t("versionTable.olderVersion")}
-            </Tag>
+            </Badge>
           </Tooltip>
         ) : (
-          <Space size={6}>
+          <div className="flex flex-wrap items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
             <Switch
-              size="small"
-              aria-label={t("versionTable.enabledLabel", { ref: row.image_ref })}
+              className="p-0"
+              labelVisibility="sr-only"
+              label={t("versionTable.enabledLabel", { ref: row.image_ref })}
               checked={row.effective_enabled ?? row.enabled}
               disabled={!seriesEnabled}
               title={!seriesEnabled ? t("versionTable.disabledBySeries") : undefined}
-              onClick={(_, event) => event.stopPropagation()}
-              onChange={(checked) => onToggle(row, checked)}
+              onCheckedChange={(checked) => onToggle(row, checked)}
             />
-            {!seriesEnabled && <Tag>{t("versionTable.disabledBySeries")}</Tag>}
-          </Space>
+            {!seriesEnabled && <Badge size="sm" status="neutral">{t("versionTable.disabledBySeries")}</Badge>}
+          </div>
         ),
     },
   ];
@@ -102,24 +111,25 @@ export function splitImageRef(ref: string): { repository: string; tag: string } 
 // VersionExtra is a version row's expanded detail: runtime metadata beside the
 // tag, coverage and state the row keeps.
 export function VersionExtra({ row, t }: { row: ImageCatalogEntry; t: TFunction }) {
+  const fields = [
+    [t("versionTable.column.engineVersion"), row.engine_version || "—"],
+    [t("versionTable.column.frameworkVersion"), [row.framework || "—", row.framework_version].filter(Boolean).join(" ")],
+    [t("versionTable.column.arch"), row.arch || "multi"],
+  ];
   return (
-    <dl className="detail-extra">
-      <div>
-        <dt>{t("versionTable.column.engineVersion")}</dt>
-        <dd>{row.engine_version || "—"}</dd>
-      </div>
-      <div>
-        <dt>{t("versionTable.column.frameworkVersion")}</dt>
-        <dd>{`${row.framework || "—"} ${row.framework_version || ""}`}</dd>
-      </div>
-      <div>
-        <dt>{t("versionTable.column.arch")}</dt>
-        <dd>{row.arch || "multi"}</dd>
-      </div>
-      <div style={{ gridColumn: "1 / -1" }}>
-        <dt>{t("versionTable.column.ref")}</dt>
-        <dd><Text code copyable>{row.image_ref}</Text></dd>
-      </div>
-    </dl>
+    <DetailList>
+      {fields.map(([label, value]) => (
+        <DetailListItem key={label}>
+          <DetailListLabel>{label}</DetailListLabel><DetailListValue>{value}</DetailListValue>
+        </DetailListItem>
+      ))}
+      <DetailListItem>
+        <DetailListLabel>{t("versionTable.column.ref")}</DetailListLabel>
+        <DetailListValue className="flex items-center gap-1">
+          <code className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.image_ref}</code>
+          <CopyButton text={row.image_ref} label={t("versionTable.copyRef")} size="xs" />
+        </DetailListValue>
+      </DetailListItem>
+    </DetailList>
   );
 }

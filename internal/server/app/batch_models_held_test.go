@@ -16,7 +16,7 @@ import (
 func TestBatchModelsAHeldReplicaLeavesTheOthersServing(t *testing.T) {
 	st, _ := modelStack(t, &scriptedSender{reply: func(string, []byte) batch.Reply { return batch.Reply{Status: 200} }})
 	node := onlineNode(t, st, "n1")
-	d, err := st.CreateDeployment(&store.Deployment{Name: "chat", ServedName: "chat", State: store.DeployActive, Sleepable: true, Replicas: 2, ModelID: modelOf(t, st, "chat", chatModelOps)})
+	d, err := createDeployment(st, &store.Deployment{Name: "chat", ServedName: "chat", State: store.DeployActive, Sleepable: true, Replicas: 2, ModelID: modelOf(t, st, "chat", chatModelOps)})
 	if err != nil {
 		t.Fatal(err)
 	}

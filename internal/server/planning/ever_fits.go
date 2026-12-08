@@ -14,13 +14,18 @@ import (
 
 // NeverFits says why no node of a pool could ever run a replica: how many
 // nodes the requirements admit, how many hardware shapes they come in, and
-// the first shape's refusal on the node that stood for it. Node is empty when
-// the requirements admit no node at all.
+// one shape's refusal on the node that stood for it - the first shape whose
+// cards the template's hardware contract takes (templateTakes), or the first
+// shape when it takes none. Node is empty when the requirements admit no node
+// at all.
 type NeverFits struct {
 	Pool   int
 	Shapes int
 	Node   string
 	Reason scheduler.Reason
+	// CardCount is set when Reason is the template's placement rule refusing
+	// the card count the request states (CardCountOf).
+	CardCount *CardCountRefusal
 }
 
 // EverFits checks whether any node reqs admit - online or not - could run one
@@ -38,10 +43,19 @@ type NeverFits struct {
 // answer, as it was before other shapes were tried - it names what to change
 // more precisely than a refusal would. A canceled context, a failed build and
 // any other planning failure (a store read) stop the check as errors.
+//
+// The refusal that explains a pool nothing fits is one on a node whose cards
+// the template takes, when there is one: a node the template never runs on
+// says only that its cards are not the template's, which is not what the
+// request can change, while the template's own node names what keeps it out
+// (its memory, say, with the figures). A node the template does not take
+// explains the pool only when no node does, wherever it comes in the list.
 func EverFits(ctx context.Context, st *store.Store, networks Networks, nodes []*store.Node, facts NodeFacts, reqs nodelabel.Requirements, build func(*store.Node) (LaunchRequest, deploy.CatalogSelection, error)) ([]messages.Warning, *NeverFits, error) {
 	shapes := map[string]bool{}
 	out := &NeverFits{}
 	var unresolved error
+	var refusals []refusedShape
+	explainedByTemplateNode := false
 	for _, node := range nodes {
 		if MatchRequirements(node, facts, reqs) != nil {
 			continue
@@ -73,15 +87,41 @@ func EverFits(ctx context.Context, st *store.Store, networks Networks, nodes []*
 		if refusal == nil {
 			return plan.Output.Warnings, nil, nil
 		}
-		if out.Node == "" {
-			out.Node, out.Reason = node.DisplayName(), *refusal
+		if !explainedByTemplateNode {
+			takes := templateTakes(node, layer)
+			if out.Node == "" || takes {
+				out.Node, out.Reason, explainedByTemplateNode = node.DisplayName(), *refusal, takes
+			}
 		}
+		refusals = append(refusals, refusedShape{node: node.DisplayName(), reason: *refusal, input: plan.Input})
 	}
 	if unresolved != nil {
 		return nil, nil, unresolved
 	}
+	if refused, count := cardCountAcross(refusals); count != nil {
+		out.Node, out.Reason, out.CardCount = refused.node, refused.reason, count
+	}
 	out.Shapes = len(shapes)
 	return nil, out, nil
+}
+
+// templateTakes reports whether some card of node meets the template's
+// hardware contract (TemplateGPUValidator): the cards a launch of the template
+// may be placed on, each judged by the vendor the node reports for it as the
+// planner judges it. A template without a contract, or one that cannot be
+// read, takes every node: what it does not take is then not known.
+func templateTakes(node *store.Node, layer deploy.CatalogSelection) bool {
+	validate, err := TemplateGPUValidator(layer)
+	if err != nil || validate == nil {
+		return true
+	}
+	for _, card := range node.OwnedGPUs() {
+		card.Vendor = node.VendorOf(card)
+		if validate(card) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // UnloadedRefusal reads the unloaded plan of one node (req.UnloadedPreview
@@ -190,4 +230,49 @@ func NeverFitting(ctx context.Context, networks Networks, nodes []*store.Node, o
 		}
 	}
 	return never, fits, failed
+}
+
+// refusedShape is one hardware shape's refusal in EverFits.
+type refusedShape struct {
+	node   string
+	reason scheduler.Reason
+	input  Input
+}
+
+// cardCountAcross reads the shapes' refusals as one refusal of the card count
+// the request states (CardCountOf), asked only once no shape fits. The answer
+// does not depend on the order the nodes come in: of the shapes whose rule
+// turned the count down, one with counts its own cards can take comes first,
+// for then the pool has a node to set the count for; among those, and among
+// the others when none has any, the one with the most cards like the one
+// asked about, whose counts are the most a node of the pool can take, and of
+// nodes alike in both the first by name. It is nil when no shape's refusal is
+// about the count.
+func cardCountAcross(refusals []refusedShape) (refusedShape, *CardCountRefusal) {
+	var best refusedShape
+	var count *CardCountRefusal
+	for _, refused := range refusals {
+		candidate := CardCountOf(refused.input, &refused.reason)
+		if candidate == nil {
+			continue
+		}
+		if count == nil || betterCardCount(candidate, refused.node, count, best.node) {
+			best, count = refused, candidate
+		}
+	}
+	return best, count
+}
+
+// betterCardCount says whether a, on node aNode, is the better answer than b
+// on bNode: a node of a's kind can take some of its counts and b's cannot, or
+// neither or both can and a's node has more cards like the one asked about,
+// or as many and its name comes first.
+func betterCardCount(a *CardCountRefusal, aNode string, b *CardCountRefusal, bNode string) bool {
+	if fits, other := len(a.OnNode()) > 0, len(b.OnNode()) > 0; fits != other {
+		return fits
+	}
+	if a.NodeGPUs != b.NodeGPUs {
+		return a.NodeGPUs > b.NodeGPUs
+	}
+	return aNode < bNode
 }

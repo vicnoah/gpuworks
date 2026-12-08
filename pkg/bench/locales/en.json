@@ -57,10 +57,16 @@
     "total_tps": { "label": "Total Token Throughput" }
   },
   "statuses": {
+    "queued": { "label": "Queued" },
     "pending": { "label": "Pending" },
     "running": { "label": "Running" },
     "done": { "label": "Completed" },
     "failed": { "label": "Failed" },
     "canceled": { "label": "Canceled" }
+  },
+  "conflict_kinds": {
+    "load_origin": { "label": "Same load origin", "description": "Both runs send load from the same place, so each would distort the other's timings." },
+    "deployment": { "label": "Same deployment", "description": "Both runs measure the same deployment, so they would share one engine." },
+    "target_node": { "label": "Same target node", "description": "The deployments both runs measure run on the same node, so they would share its GPUs and host." }
   }
 }

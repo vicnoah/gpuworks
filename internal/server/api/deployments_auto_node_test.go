@@ -24,7 +24,7 @@ func TestAutomaticCreateWithoutANodePicksTheEvaluatedNode(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf(`{"name":%q,"served_name":%q,"model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","quick_params":{}%s}`, name, name, modelID, extra)
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		var got dto.Deployment
 		if rec.Code == http.StatusCreated {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -59,7 +59,7 @@ func TestAutomaticCreateWithoutANodeReportsWhyNoneFits(t *testing.T) {
 	modelID := automaticPlacementModel(t, st)
 	body := fmt.Sprintf(`{"name":"nofit","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","node_requirements":{"gpuworks.ai/node":["auto-small"]},"quick_params":{}}`, modelID)
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}
@@ -89,7 +89,7 @@ func TestAutomaticCreateWithoutANodePicksAgainWhenThePickIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	occupier, err := st.CreateDeployment(&store.Deployment{Name: "occupier", ModelID: big.ID, State: "active"})
+	occupier, err := createDeployment(st, &store.Deployment{Name: "occupier", ModelID: big.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAutomaticCreateWithoutANodePicksAgainWhenThePickIsTaken(t *testing.T) {
 	t.Cleanup(func() { afterAutomaticPick = nil })
 
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"again","served_name":"again","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","quick_params":{}}`, big.ID))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"again","served_name":"again","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","quick_params":{}}`, big.ID)))))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d body = %s, want the second pick to succeed", rec.Code, rec.Body.String())
 	}
@@ -127,7 +127,7 @@ func TestAutomaticCreateWithoutANodeStopsPickingAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	occupier, err := st.CreateDeployment(&store.Deployment{Name: "occupier", ModelID: big.ID, State: "active"})
+	occupier, err := createDeployment(st, &store.Deployment{Name: "occupier", ModelID: big.ID, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestAutomaticCreateWithoutANodeStopsPickingAgain(t *testing.T) {
 	t.Cleanup(func() { afterAutomaticPick = nil })
 
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"never","served_name":"never","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","quick_params":{}}`, big.ID))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(fmt.Sprintf(`{"name":"never","served_name":"never","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"auto","quick_params":{}}`, big.ID)))))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d body = %s, want a conflict once no pick holds", rec.Code, rec.Body.String())
 	}

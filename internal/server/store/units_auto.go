@@ -21,7 +21,7 @@ func (s *Store) SetDeploymentUnitsAuto(id uint, auto bool, placement string) err
 	if placement != "" {
 		updates["placement"] = placement
 	}
-	res := s.db.Model(&Deployment{}).Where("id = ?", id).Updates(updates)
+	res := acrossTenants(s.db).db.Model(&Deployment{}).Where("id = ?", id).Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}

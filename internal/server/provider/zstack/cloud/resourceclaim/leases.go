@@ -277,6 +277,12 @@ func (s *Service) ReserveCloudResources(ctx context.Context, nodeUUID, instanceU
 	compensate := func(cause error) ([]cloudstore.CloudResourceLease, error) {
 		for _, prior := range acquired {
 			if releaseErr := s.releaseCloudResourceLease(ctx, prior.ID); releaseErr != nil {
+				// A card this reservation took is still held: that is
+				// this side's to settle, not the platform's refusal.
+				var refused *provider.ReservationRefusedError
+				if errors.As(cause, &refused) {
+					cause = refused.Err
+				}
 				cause = fmt.Errorf("%w (resource compensation: %v)", cause, releaseErr)
 			}
 		}
@@ -341,17 +347,23 @@ func (s *Service) ReserveCloudResources(ctx context.Context, nodeUUID, instanceU
 		}
 		if err := s.applyResourceMutation(ctx, host.ProviderID, mutation); err != nil {
 			var apiErr *apiclient.APIError
+			var ledgerErr error
 			if lookupErr == cloudstore.ErrNotFound && errors.As(err, &apiErr) && !apiErr.OutcomeUnknown {
 				if deleteErr := s.cloudStore.DeletePendingCloudResourceLease(lease.ID); deleteErr != nil {
-					err = errors.Join(err, fmt.Errorf("remove rejected Cloud reservation: %w", deleteErr))
+					ledgerErr = fmt.Errorf("remove rejected Cloud reservation: %w", deleteErr)
 				}
 			} else {
 				// A rejected retry does not settle an earlier uncertain request.
 				if stateErr := s.cloudStore.SetCloudResourceLeaseState(lease.ID, cloudstore.CloudLeaseReservePending, "provider_write_unknown"); stateErr != nil {
-					err = errors.Join(err, stateErr)
+					ledgerErr = stateErr
 				}
 			}
-			return compensate(err)
+			if ledgerErr != nil {
+				// The ledger could not record what Cloud answered: this
+				// side failed, whatever Cloud said.
+				return compensate(errors.Join(err, ledgerErr))
+			}
+			return compensate(platformRefusal(err))
 		}
 		if err := s.cloudStore.SetCloudResourceLeaseState(lease.ID, cloudstore.CloudLeaseReserved, ""); err != nil {
 			return compensate(err)

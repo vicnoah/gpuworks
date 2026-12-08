@@ -7,6 +7,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // legacyChatPlaceholderFixture is the value migration 80 wrote, spelled the
@@ -17,7 +19,7 @@ const legacyChatPlaceholderFixture = `[{"type":"openai.chat"}]`
 
 func legacyTemplateOperationsDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +175,7 @@ func TestLegacyTemplateModelOperationsMigrationRollsBackWithItsMarker(t *testing
 }
 
 func TestLegacyTemplateModelOperationsMigrationSkipsSparseSchema(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:legacy_template_operations_sparse?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "legacy_template_operations_sparse")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,17 +1,33 @@
-// One native, cookie-authenticated EventSource per origin / session generation.
-// Subscribe to topic names supplied by pages, so new server events need no registry here.
-const pages = new Map<MessagePort, Set<string>>();
-const handlers = new Map<string, EventListener>();
-let source: EventSource | null = null;
-let reconnect: ReturnType<typeof setTimeout> | undefined;
+import { openLiveStream, type LiveStream } from "../liveStream";
+import { CHANGE_STREAM_IDLE_MS, CHANGE_STREAM_KEEPALIVE_EVENT } from "./keepalive";
 
+// One cookie-authenticated change stream per origin / session generation,
+// read with fetch so a refusal's Retry-After is honoured (a native
+// EventSource closes on any refusal and cannot read it). Pages subscribe to
+// topic names, so new server events need no registry here. Pages are told
+// when the stream is down ({stream: "down"}) and open again ({stream: "open"}).
+const pages = new Map<MessagePort, Set<string>>();
+let source: LiveStream | null = null;
+let open = false;
+// The stream reported down and has not opened since.
+let down = false;
+
+// A refusal without Retry-After (a proxy's 502, a lost login) is asked again
+// after a growing wait; one with Retry-After after what it says, a dropped
+// connection after 2 s (liveStream.ts), and one that went silent after its
+// keepalive at once (keepalive.ts).
 const initialRetry = 3_000;
-let retryDelay = initialRetry;
+const refusedDelay = (refusals: number) =>
+  Math.min(30_000, initialRetry * 2 ** (refusals - 1)) * (0.8 + 0.2 * Math.random());
 const pendingRefresh = new Set<MessagePort>();
 let checkingSession = false;
 
 function refresh(port: MessagePort, topic: string) {
   port.postMessage({ topic, data: '{"reason":"resync"}' });
+}
+
+function tellPages(stream: "open" | "down") {
+  for (const port of pages.keys()) port.postMessage({ stream });
 }
 
 // One credential check per shared connection failure, even with many tabs.
@@ -33,61 +49,43 @@ async function checkSession() {
 function syncTopics() {
   const topics = new Set([...pages.values()].flatMap(names => [...names]));
   if (!topics.size) {
-    clearTimeout(reconnect);
-    reconnect = undefined;
-    retryDelay = initialRetry;
     source?.close();
     source = null;
-    handlers.clear();
+    open = down = false;
     return;
   }
-  if (reconnect !== undefined) return;
-  if (!source) {
-    source = new EventSource("/api/v1/events");
-    const current = source;
-    current.onopen = () => {
-      if (source !== current) return;
-      retryDelay = initialRetry;
+  if (source) return;
+  source = openLiveStream({
+    url: "/api/v1/events",
+    refusedDelay,
+    keepalive: { event: CHANGE_STREAM_KEEPALIVE_EVENT, idleMs: CHANGE_STREAM_IDLE_MS },
+    onOpen: () => {
+      open = true;
       for (const port of pendingRefresh) {
         // The server already sends the initial node event on every connection.
         for (const topic of pages.get(port) ?? []) if (topic !== "node") refresh(port, topic);
       }
       pendingRefresh.clear();
-    };
-    source.onerror = () => {
-      if (source !== current) return;
-      for (const port of pages.keys()) pendingRefresh.add(port);
+    },
+    onState: (state) => {
+      if (state === "open") {
+        down = false;
+        tellPages("open");
+        return;
+      }
+      const wasOpen = open;
+      open = false;
+      down = true;
+      if (wasOpen) for (const port of pages.keys()) pendingRefresh.add(port);
+      tellPages("down");
       void checkSession();
-      // CONNECTING streams retry natively. CLOSED streams (e.g. an HTTP 502)
-      // will never reopen, even when another tab joins this named worker.
-      if (current.readyState === EventSource.CLOSED) {
-        current.close();
-        source = null;
-        handlers.clear();
-        const delay = retryDelay * (0.8 + 0.2 * Math.random());
-        retryDelay = Math.min(30_000, retryDelay * 2);
-        reconnect = setTimeout(() => {
-          reconnect = undefined;
-          syncTopics();
-        }, delay);
-      }
-    };
-  }
-  for (const [topic, handler] of handlers) {
-    if (topics.has(topic)) continue;
-    source.removeEventListener(topic, handler);
-    handlers.delete(topic);
-  }
-  for (const topic of topics) {
-    if (handlers.has(topic)) continue;
-    const handler = (event: Event) => {
+    },
+    onEvent: (topic, data) => {
       for (const [port, interests] of pages) {
-        if (interests.has(topic)) port.postMessage({ topic, data: (event as MessageEvent<string>).data });
+        if (interests.has(topic)) port.postMessage({ topic, data });
       }
-    };
-    handlers.set(topic, handler);
-    source.addEventListener(topic, handler);
-  }
+    },
+  });
 }
 
 self.addEventListener("connect", (event: Event) => {
@@ -101,10 +99,12 @@ self.addEventListener("connect", (event: Event) => {
   };
   port.onmessage = ({ data }) => {
     if (data.close) { forget(); port.close(); return; }
+    if (data.retry) { source?.retryNow(); return; }
     // A crashed page cannot send close. Live pages renew every 30 seconds;
     // allow background timer throttling and reattach if a frozen page resumes.
     clearTimeout(expiry);
-    const wasOpen = source?.readyState === EventSource.OPEN;
+    const wasOpen = open;
+    const known = pages.has(port);
     const hadNode = pages.get(port)?.has("node");
     const names = new Set<string>(data.topics);
     if (!names.size) { forget(); return; }
@@ -113,6 +113,8 @@ self.addEventListener("connect", (event: Event) => {
     const resumed = expired || data.resume;
     if (resumed && !wasOpen) pendingRefresh.add(port);
     syncTopics();
+    // A page that joins while the stream is down hears it at once.
+    if (!known && down) port.postMessage({ stream: "down" });
     // A new page joining an already open stream also gets the server's initial node refresh.
     if (resumed && wasOpen) {
       for (const topic of names) refresh(port, topic);

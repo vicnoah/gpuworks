@@ -12,8 +12,9 @@ type Reason struct {
 // text for these codes lives in the UI locale resources.
 const (
 	// ReasonRuntimeUnavailable is no longer produced — a node whose runtime
-	// cannot use its cards is cordoned instead (store.Node.RuntimeGPUBlocked)
-	// — but it stays defined because recorded refusals carry it.
+	// cannot run instances (it cannot use the cards, or never came up) is
+	// cordoned instead (store.Node.RuntimeGPUBlocked) — but it stays defined
+	// because recorded refusals carry it.
 	ReasonRuntimeUnavailable                 = "runtime_unavailable"
 	ReasonRuntimeUnsupported                 = "runtime_unsupported"
 	ReasonLaunchFeaturesUnknown              = "launch_features_unknown"
@@ -34,7 +35,11 @@ const (
 	// ReasonKVBackendUnsupportedOnNode: the node's vendor cannot run the
 	// deployment's KV offload backend (ADR 0069).
 	ReasonKVBackendUnsupportedOnNode = "kv_backend_unsupported_on_node"
-	ReasonInsufficientRuntimeDisk    = "insufficient_runtime_disk"
+	// ReasonKVDiskKernelTooOld: the launch's image runs its KV disk tier only
+	// on a kernel of at least {min_kernel}, and the node runs {kernel}
+	// (ADR 0098).
+	ReasonKVDiskKernelTooOld      = "kv_disk_kernel_too_old"
+	ReasonInsufficientRuntimeDisk = "insufficient_runtime_disk"
 	// ReasonInsufficientManagedDirDisk: the disk the node keeps managed
 	// directories on cannot hold the template's declared directories on top
 	// of the disk reserve (and the image and weights when they share it).
@@ -89,7 +94,8 @@ const (
 	// ReasonExternalResourceUnavailable: the platform the node runs on (a
 	// cloud's GPU leases) refused to reserve the resources behind the cards
 	// the replica was planned on ({node}, {gpus}); nothing was started, and
-	// the replica is placed again later.
+	// the replica is placed again later. Only a provider.ReservationRefusedError
+	// is recorded so; a failure on this side fails the reconcile.
 	ReasonExternalResourceUnavailable = "external_resource_unavailable"
 	ReasonTopologyNVLink              = "topology_nvlink"
 	ReasonTopologyNUMA                = "topology_numa"
@@ -107,6 +113,12 @@ const (
 	ReasonDegradedGPUsUsed     = "degraded_gpus_used"
 	ReasonPlacementRejected    = "placement_rejected"
 	ReasonEnginePortsExhausted = "engine_ports_exhausted"
+	// ReasonImageDriverTooOld: the node's NVIDIA driver ({driver}) is below
+	// the floor ({minimum_driver}) of the platform's own CUDA image the
+	// deployment runs ({image}, {framework} {framework_version}); the image
+	// cannot start there, so the node is not a candidate (ADR 0019,
+	// 2026-12-02 amendment). Params also name the node.
+	ReasonImageDriverTooOld    = "image_driver_too_old"
 	ReasonImageDeliveryFailed  = "image_delivery_failed"
 	ReasonImageDeliveryWaiting = "image_delivery_waiting"
 	// ReasonImageSourceForbidden: the pull source rules that apply to the
@@ -139,6 +151,9 @@ const (
 	ReasonWaitingForYield = "waiting_for_yield"
 	// ReasonDGPUStartupMemory remains a wire code for persisted scheduling history.
 	ReasonDGPUStartupMemory = "dgpu_startup_memory"
+	// ReasonDGPUStartupBudgetExceeded means {required_gib} cannot fit the
+	// engine's {budget_gib} share of a {quota_gib} GiB dGPU slice.
+	ReasonDGPUStartupBudgetExceeded = "dgpu_startup_budget_exceeded"
 	// ReasonReservedForSleepers: the replica would fit on {node}'s cards
 	// {gpus} but deployments asleep there ({sleepers}: each one's {deployment}
 	// and yield {policy}) keep them for a request's wake, and the replica's

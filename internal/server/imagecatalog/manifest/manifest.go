@@ -11,10 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/engines"
 )
 
-// RunnerSchema carries automatic selection constraints and registry manifest digests.
-const RunnerSchema = 4
+const (
+	// SelectionSchema carries automatic selection constraints and registry
+	// manifest digests. Servers up to v26.12.0 read it and nothing newer.
+	SelectionSchema = 4
+	// KVOffloadSchema adds each version's KV offload declaration (ADR 0098).
+	KVOffloadSchema = 5
+	// RunnerSchema is the schema the runner catalog generator writes.
+	RunnerSchema = KVOffloadSchema
+)
 
 type Manifest struct {
 	SchemaVersion  int              `json:"schema_version"`
@@ -61,6 +70,37 @@ type ManifestVersion struct {
 	AutoSelect      string `json:"auto_select,omitempty"`
 	RollingTag      bool   `json:"rolling_tag,omitempty"`
 	Notes           string `json:"notes,omitempty"`
+	// KVOffload is what the version's engine build declares about the
+	// engine's native KV offload (ADR 0098); nil declares nothing.
+	KVOffload *KVOffload `json:"kv_offload,omitempty"`
+}
+
+// KVOffload is one image version's KV offload declaration (ADR 0098). Each
+// fact is optional; an empty one is not declared.
+type KVOffload struct {
+	// MemoryTier and DiskTier are engines.KVTierSupport values.
+	MemoryTier string `json:"memory_tier,omitempty"`
+	DiskTier   string `json:"disk_tier,omitempty"`
+	// NeedsHMAOff: a native tier runs only with the hybrid KV cache manager off.
+	NeedsHMAOff bool `json:"needs_hma_off,omitempty"`
+	// DiskMinKernel is the lowest "major.minor" kernel the disk tier runs on.
+	DiskMinKernel string `json:"disk_min_kernel,omitempty"`
+}
+
+// Validate holds a declaration to the closed vocabulary.
+func (k KVOffload) Validate() error {
+	if k == (KVOffload{}) {
+		return errors.New("kv_offload declares nothing; leave it out")
+	}
+	for field, value := range map[string]string{"memory_tier": k.MemoryTier, "disk_tier": k.DiskTier} {
+		if !engines.KVTierSupport(value).Valid() {
+			return fmt.Errorf("kv_offload.%s %q is not supported or unsupported", field, value)
+		}
+	}
+	if k.DiskMinKernel != "" && !engines.ValidKernelFloor(k.DiskMinKernel) {
+		return fmt.Errorf("kv_offload.disk_min_kernel %q is not a major.minor release", k.DiskMinKernel)
+	}
+	return nil
 }
 
 type CommonArg struct {
@@ -75,7 +115,7 @@ type CommonEnv struct {
 }
 
 func (m Manifest) Validate() error {
-	if m.SchemaVersion != 2 && m.SchemaVersion != 3 && m.SchemaVersion != RunnerSchema {
+	if m.SchemaVersion < 2 || m.SchemaVersion > RunnerSchema {
 		return fmt.Errorf("unsupported manifest schema_version %d", m.SchemaVersion)
 	}
 	if strings.TrimSpace(m.CatalogVersion) == "" {
@@ -93,8 +133,16 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("series %q must contain at least one version", s.Name)
 		}
 		for _, v := range s.Versions {
-			if m.SchemaVersion != RunnerSchema && (v.AutoSelect != "" || v.RegistryDigest != "") {
-				return fmt.Errorf("%s: selection policy and registry digest require schema %d", v.ImageRef, RunnerSchema)
+			if m.SchemaVersion < SelectionSchema && (v.AutoSelect != "" || v.RegistryDigest != "") {
+				return fmt.Errorf("%s: selection policy and registry digest require schema %d", v.ImageRef, SelectionSchema)
+			}
+			if v.KVOffload != nil {
+				if m.SchemaVersion < KVOffloadSchema {
+					return fmt.Errorf("%s: kv_offload requires schema %d", v.ImageRef, KVOffloadSchema)
+				}
+				if err := v.KVOffload.Validate(); err != nil {
+					return fmt.Errorf("%s: %w", v.ImageRef, err)
+				}
 			}
 			switch v.AutoSelect {
 			case "", "manual":

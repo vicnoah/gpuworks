@@ -302,9 +302,9 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 	// in for a refusal, and it does not admit a key it does not name.
 	// The member route gives up exactly when a member's own business does:
 	// one constant, sixty seconds, four times the list's ordinary age.
-	routeAge, businessLimit := time.Duration(memberRouteUnansweredAge), time.Duration(materialUnconfirmedLimit)
+	routeAge, businessLimit := time.Duration(memberRouteUnansweredAge()), time.Duration(materialUnconfirmedLimit)
 	if routeAge != businessLimit || businessLimit != 60*time.Second {
-		t.Fatalf("member route unanswered age %s, business limit %s, list age %s", memberRouteUnansweredAge, materialUnconfirmedLimit, memberRouteMembershipAge)
+		t.Fatalf("member route unanswered age %s, business limit %s, list age %s", memberRouteUnansweredAge(), materialUnconfirmedLimit, memberRouteMembershipAge())
 	}
 	short := func(parent context.Context) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(parent, 50*time.Millisecond)
@@ -315,11 +315,11 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 		key  string
 		want string
 	}{
-		{"inside the limit", memberRouteMembershipAge + time.Second, "peer", "peer"},
-		{"where half the limit used to end it", 2*memberRouteMembershipAge + 5*time.Second, "peer", "peer"},
-		{"just inside the limit", memberRouteUnansweredAge - time.Second, "peer", "peer"},
-		{"past the limit", memberRouteUnansweredAge + time.Second, "peer", ""},
-		{"key the list does not name", memberRouteMembershipAge + time.Second, "stranger", ""},
+		{"inside the limit", memberRouteMembershipAge() + time.Second, "peer", "peer"},
+		{"where half the limit used to end it", 2*memberRouteMembershipAge() + 5*time.Second, "peer", "peer"},
+		{"just inside the limit", memberRouteUnansweredAge() - time.Second, "peer", "peer"},
+		{"past the limit", memberRouteUnansweredAge() + time.Second, "peer", ""},
+		{"key the list does not name", memberRouteMembershipAge() + time.Second, "stranger", ""},
 	} {
 		stallCtx, stop := short(t.Context())
 		key, err := memberRouteKey(stallCtx, confirmed(tc.age), stalled, pick(tc.key))
@@ -331,7 +331,7 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 	refusedGrant := func(context.Context) ([]store.ClusterTransportMember, error) {
 		return nil, store.ErrClusterAdmissionRejected
 	}
-	if key, err := memberRouteKey(t.Context(), confirmed(memberRouteMembershipAge+time.Second), refusedGrant, pick("peer")); key != "" || !errors.Is(err, store.ErrClusterAdmissionRejected) {
+	if key, err := memberRouteKey(t.Context(), confirmed(memberRouteMembershipAge()+time.Second), refusedGrant, pick("peer")); key != "" || !errors.Is(err, store.ErrClusterAdmissionRejected) {
 		t.Fatalf("an aged list stood in for a refusal: key=%q err=%v", key, err)
 	}
 	var grants atomic.Int32

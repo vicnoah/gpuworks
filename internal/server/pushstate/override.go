@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -177,7 +175,7 @@ func OverrideNotFound(id int64) *messages.ProductError {
 
 // checkOverrideLocked validates req against the owner's held table.
 func (s *State) checkOverrideLocked(req OverrideRequest) (Override, *messages.ProductError) {
-	if extapi.ClassOf(req.Kind) != extapi.Restrict {
+	if !restricts(req.Kind) {
 		return Override{}, overrideRejected(req, "not_restrict", "only a restriction can be overridden")
 	}
 	p := s.parts[ownerKind{req.Owner, req.Kind}]
@@ -186,39 +184,21 @@ func (s *State) checkOverrideLocked(req OverrideRequest) (Override, *messages.Pr
 	}
 	o := Override{Owner: req.Owner, Kind: req.Kind, Entry: req.Entry, Generation: p.gen, Action: req.Action,
 		Value: copyInt(req.Value), ByUser: req.ByUser, At: time.UnixMilli(s.clock.nowMS()).UTC(), Reason: req.Reason}
-	switch t := p.table.(type) {
-	case *extapi.NodeHoldsV1:
-		if _, ok := t.Nodes[req.Entry]; !ok {
-			return Override{}, overrideRejected(req, "no_entry", "the plugin does not hold that node")
-		}
-		if req.Action != OverrideDelete || req.Value != nil {
-			return Override{}, overrideRejected(req, "action", "a node hold can only be deleted")
-		}
-	case *extapi.FleetCapacityV1:
-		if req.Entry != EntryMaxNodesWithCards && req.Entry != EntryMaxCards {
-			return Override{}, overrideRejected(req, "no_entry", "a fleet capacity entry is one of its caps")
-		}
-		i := stepAt(len(p.capacity.steps), func(i int) int64 { return p.capacity.steps[i].at }, s.clock.nowMS())
-		if i < 0 {
-			return Override{}, overrideRejected(req, "no_entry", "no cap is in force yet")
-		}
-		cap := p.capacity.steps[i].caps.Cards
-		if req.Entry == EntryMaxNodesWithCards {
-			cap = p.capacity.steps[i].caps.NodesWithCards
-		}
-		switch {
-		case !cap.Limited:
-			return Override{}, overrideRejected(req, "no_entry", "that cap is not set")
-		case req.Action == OverrideDelete && req.Value == nil:
-		case req.Action == OverrideLoosen && req.Value != nil:
-			if *req.Value <= cap.Max {
-				return Override{}, overrideRejected(req, "not_looser", "an override only raises a cap")
-			}
-		default:
-			return Override{}, overrideRejected(req, "action", "delete takes no value; loosen takes the raised cap")
+	if k := kindNamed(req.Kind); k.override != nil {
+		if perr := k.override(p, req, s.clock.nowMS()); perr != nil {
+			return Override{}, perr
 		}
 	}
 	return o, nil
+}
+
+// entryValue is the value of one override entry in a restriction table:
+// what a new push must change for the override to be superseded.
+func entryValue(t extapi.Table, entry string) any {
+	if k := kindOf(t); k != nil && k.entryValue != nil {
+		return k.entryValue(t, entry)
+	}
+	return nil
 }
 
 // Overrides are the overrides in force, by id.
@@ -231,13 +211,4 @@ func (s *State) Overrides() []Override {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
-}
-
-func sortAttestations(list []OwnedAttestation) {
-	slices.SortFunc(list, func(a, b OwnedAttestation) int {
-		if c := strings.Compare(a.Owner, b.Owner); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
 }

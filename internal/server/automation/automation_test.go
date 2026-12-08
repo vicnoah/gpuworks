@@ -26,8 +26,13 @@ type fakeWorld struct {
 	events []string
 	params []map[string]any
 	fired  map[uint]time.Time
-	ended  [][]string
-	held   []bool
+	// claimErr fails every claim of an occurrence.
+	claimErr error
+	// raced are occurrences another evaluator claims after this one read
+	// the schedules and before its own claim, by schedule.
+	raced map[uint]time.Time
+	ended [][]string
+	held  []bool
 }
 
 func newFakeWorld() *fakeWorld {
@@ -81,11 +86,18 @@ func (w *fakeWorld) ScaleReplicas(id uint, role string, n int) error {
 	}
 	return w.scaleErr
 }
-func (w *fakeWorld) MarkFired(id uint, at time.Time) error {
-	if at.After(w.fired[id]) {
-		w.fired[id] = at
+func (w *fakeWorld) ClaimOccurrence(id uint, at time.Time) (bool, error) {
+	if w.claimErr != nil {
+		return false, w.claimErr
 	}
-	return nil
+	if other, ok := w.raced[id]; ok && other.After(w.fired[id]) {
+		w.fired[id] = other
+	}
+	if !at.After(w.fired[id]) {
+		return false, nil
+	}
+	w.fired[id] = at
+	return true, nil
 }
 func (w *fakeWorld) Record(id uint, code string, params map[string]any) {
 	w.events = append(w.events, fmt.Sprintf("%d %s", id, code))
@@ -224,6 +236,39 @@ func TestAFailedScheduledOrderIsRecordedOnce(t *testing.T) {
 	}
 }
 
+// An occurrence is claimed before its order is carried out. One another
+// evaluator claimed (another member's, across a leader change mid-action)
+// is not carried out again, and one whose claim cannot be written waits for
+// the next tick instead of running unclaimed.
+func TestAnOccurrenceIsCarriedOutOnlyByTheEvaluatorThatClaimedIt(t *testing.T) {
+	start := time.Date(2026, 10, 26, 21, 1, 0, 0, shanghai)
+	occurrence := time.Date(2026, 10, 26, 21, 0, 0, 0, shanghai)
+	schedule := Schedule{ID: 4, DeploymentID: 9, Action: "sleep", SleepLevel: 1, Weekdays: AllWeekdays, Minute: 21 * 60, Location: shanghai, LastFiredAt: start.Add(-time.Hour)}
+
+	w := newFakeWorld()
+	w.schedules = []Schedule{schedule}
+	w.raced = map[uint]time.Time{4: occurrence} // claimed elsewhere after this evaluator read the row
+	e, _ := newEvaluator(w, start)
+	e.Tick()
+	if len(w.orders) != 0 || len(w.events) != 0 {
+		t.Fatalf("an occurrence claimed elsewhere ran again: orders %v events %v", w.orders, w.events)
+	}
+
+	w = newFakeWorld()
+	w.schedules = []Schedule{schedule}
+	w.claimErr = errors.New("database is locked")
+	e, _ = newEvaluator(w, start)
+	e.Tick()
+	if len(w.orders) != 0 || len(w.events) != 0 {
+		t.Fatalf("an unclaimed occurrence ran: orders %v events %v", w.orders, w.events)
+	}
+	w.claimErr = nil
+	e.Tick()
+	if !slices.Equal(w.orders, []string{"sleep 9 L1"}) || !w.fired[4].Equal(occurrence) {
+		t.Fatalf("after the claim succeeds: orders %v fired %v", w.orders, w.fired[4])
+	}
+}
+
 // A scheduled wake that does not fit leaves the rest waiting, and says so.
 func TestAScheduledWakeThatDoesNotFitWaits(t *testing.T) {
 	w := newFakeWorld()
@@ -245,6 +290,23 @@ func TestAScheduledReplicaCountIsApplied(t *testing.T) {
 	e.Tick()
 	if !slices.Equal(w.orders, []string{"replicas 7=4"}) || !slices.Equal(w.events, []string{"7 AUTO_SCALE"}) {
 		t.Fatalf("orders %v events %v", w.orders, w.events)
+	}
+}
+
+// An order cut short because another member's leadership term has begun
+// (ErrOrderCut: the nodes it picked were refused as a stale scheduling
+// generation) is not recorded as failed, and the claimed occurrence is not
+// carried out again (GWKS-785).
+func TestAScheduledOrderCutByANewTermIsNotRecordedAsFailed(t *testing.T) {
+	w := newFakeWorld()
+	start := time.Date(2026, 10, 26, 9, 0, 30, 0, shanghai)
+	w.schedules = []Schedule{{ID: 1, DeploymentID: 7, Action: "replicas", Replicas: 4, Weekdays: AllWeekdays, Minute: 9 * 60, Location: shanghai, LastFiredAt: start.Add(-time.Hour)}}
+	w.scaleErr = fmt.Errorf("%w: scheduling generation changed", ErrOrderCut)
+	e, _ := newEvaluator(w, start)
+	e.Tick()
+	e.Tick()
+	if !slices.Equal(w.orders, []string{"replicas 7=4"}) || len(w.events) != 0 {
+		t.Fatalf("orders %v events %v, want the order once and no event", w.orders, w.events)
 	}
 }
 

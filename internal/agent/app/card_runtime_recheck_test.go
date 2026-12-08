@@ -49,14 +49,14 @@ func evidenceOf(fields []proto.DoctorField) map[string]string {
 func TestACardThatAnswersTheWiderRecheckStaysUsableAndSaysSo(t *testing.T) {
 	n, _, now := checksNode(t)
 	try := &slowThenAnswer{slow: 1}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards:       func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:         try.try,
 		Timeout:     20 * time.Millisecond,
 		WideTimeout: 300 * time.Millisecond,
 		Now:         func() time.Time { return *now },
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 
 	card := reportChecks(n, nil, true)
 	if card.HealthCode != "" {
@@ -80,14 +80,14 @@ func TestACardThatAnswersTheWiderRecheckStaysUsableAndSaysSo(t *testing.T) {
 func TestACardThatTimesOutTwiceCarriesBothBudgets(t *testing.T) {
 	n, _, now := checksNode(t)
 	try := &slowThenAnswer{slow: 2}
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards:       func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try:         try.try,
 		Timeout:     20 * time.Millisecond,
 		WideTimeout: 60 * time.Millisecond,
 		Now:         func() time.Time { return *now },
-	})
-	n.cardSmoke.RunOnce(context.Background())
+	})})
+	n.cardSmoke.Load().runner.RunOnce(context.Background())
 
 	card := reportChecks(n, nil, true)
 	if card.HealthCode != accelerator.HealthRuntimeUnusable {
@@ -114,7 +114,7 @@ func TestTheCardRecheckRPCGivesTheWholeRecheckItsTime(t *testing.T) {
 	reportChecks(n, nil, true)
 	check := composeCardRuntimeCheck("ppu", gpu.HostRuntimeCheck{}, false, newPPUSmoke(&smokeRuntime{name: "docker"}, ppuImage))
 	var left time.Duration
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(ctx context.Context) []cardsmoke.Card {
 			if deadline, ok := ctx.Deadline(); ok {
 				left = time.Until(deadline)
@@ -125,14 +125,14 @@ func TestTheCardRecheckRPCGivesTheWholeRecheckItsTime(t *testing.T) {
 		Timeout:   check.Timeout,
 		ReapGrace: check.ReapGrace,
 		Now:       func() time.Time { return *now },
-	})
+	})})
 	params, _ := json.Marshal(proto.CardRecheckRequest{Ident: cardIdent})
 
 	if _, err := n.OnRPC(context.Background(), proto.RPCNodeCardRecheck, params); err != nil {
 		t.Fatal(err)
 	}
 
-	if want := n.cardSmoke.CheckCardBudget(); want < 75*time.Second+35*time.Second+225*time.Second || left < want+cardRecheckListing-time.Second {
+	if want := n.cardSmoke.Load().runner.CheckCardBudget(); want < 75*time.Second+35*time.Second+225*time.Second || left < want+cardRecheckListing-time.Second {
 		t.Fatalf("the RPC left %s for a check that can take %s and the listing", left, want)
 	}
 	if left > proto.CardRecheckTimeout {
@@ -194,10 +194,10 @@ func TestThePeriodicCheckWaitsOutAContainerChecksCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	n.startCardSmoke(ctx)
-	if n.cardSmoke == nil {
+	if n.cardSmoke.Load() == nil {
 		t.Fatal("no runtime check on a PPU node with a container runtime")
 	}
-	if got, least := n.cardSmoke.CheckCardBudget(), 75*time.Second+containerSmokeCleanupBudget+225*time.Second; got <= least {
+	if got, least := n.cardSmoke.Load().runner.CheckCardBudget(), 75*time.Second+containerSmokeCleanupBudget+225*time.Second; got <= least {
 		t.Fatalf("check budget %s, want the first attempt, a reap grace beyond the container's cleanup and the re-check (more than %s)", got, least)
 	}
 }
@@ -258,7 +258,7 @@ func TestTheCardRecheckRPCDuringTheCardsRecheckSaysItIsInProgress(t *testing.T) 
 	release, expired := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	asked := 0
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{
 		Cards: func(context.Context) []cardsmoke.Card { return []cardsmoke.Card{{Ident: cardIdent, Visible: "GPU-3f"}} },
 		Try: func(ctx context.Context, _ cardsmoke.Card) error {
 			mu.Lock()
@@ -278,11 +278,11 @@ func TestTheCardRecheckRPCDuringTheCardsRecheckSaysItIsInProgress(t *testing.T) 
 		WideTimeout: 300 * time.Millisecond,
 		ReapGrace:   5 * time.Second,
 		Now:         func() time.Time { return *now },
-	})
+	})})
 	round := make(chan struct{})
 	go func() {
 		defer close(round)
-		n.cardSmoke.RunOnce(context.Background())
+		n.cardSmoke.Load().runner.RunOnce(context.Background())
 	}()
 	<-expired
 	// The runner marks the card at the same deadline; give it a moment.
@@ -300,7 +300,7 @@ func TestTheCardRecheckRPCDuringTheCardsRecheckSaysItIsInProgress(t *testing.T) 
 
 	close(release)
 	<-round
-	if o := n.cardSmoke.Outcomes()[cardIdent]; !o.OK || !o.Recheck.Made() {
+	if o := n.cardSmoke.Load().runner.Outcomes()[cardIdent]; !o.OK || !o.Recheck.Made() {
 		t.Fatalf("outcome = %+v, want the periodic re-check's pass", o)
 	}
 }

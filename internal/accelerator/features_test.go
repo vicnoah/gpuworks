@@ -94,3 +94,24 @@ func TestSleepPoolOnHostMemoryIsHygonOnly(t *testing.T) {
 		t.Fatal("vendor spelling is normalized and an unknown vendor backs nothing")
 	}
 }
+
+// CPU weight offload is offered only where it is listed. Ascend leaves it
+// out because vllm-ascend refuses it itself, which keeps Ascend's other
+// features whole and its unreadable commands running; Kunlun's explicit list
+// and Apple's empty one refuse it too.
+func TestCPUWeightOffloadIsOfferedOnlyWhereListed(t *testing.T) {
+	for vendor, want := range map[string]bool{VendorNVIDIA: true, VendorAMD: true, VendorPPU: true, VendorHygon: true, VendorAscend: false, VendorKunlunxin: false, VendorApple: false} {
+		if got := Supports(vendor, FeatureCPUWeightOffload); got != want {
+			t.Errorf("%s supports CPU weight offload = %v, want %v", vendor, got, want)
+		}
+	}
+	if missing := Unsupported(VendorAscend, Features...); !slices.Equal(missing, []Feature{FeatureCPUWeightOffload}) {
+		t.Fatalf("Ascend lacks %v, want CPU weight offload only", missing)
+	}
+	if RequiresKnownLaunchFeatures(VendorAscend) {
+		t.Fatal("leaving out a feature the engine refuses by itself made Ascend refuse commands it cannot read")
+	}
+	if !RequiresKnownLaunchFeatures(VendorKunlunxin) {
+		t.Fatal("Kunlun leaves out engine sleep and PD, so an unreadable command must still be refused")
+	}
+}

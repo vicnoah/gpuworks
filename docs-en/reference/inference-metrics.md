@@ -60,7 +60,7 @@ Units: `requests` for request counts, `tokens` for token counts, `ratio` for a r
 
 ## Gateway Metrics
 
-The gateway measures each request passing through it independently of the engine's `/metrics`, so every deployment has gateway metrics, including engines without `/metrics` (such as Strata).
+The gateway measures each request passing through it independently of the engine's `/metrics`, so every deployment has gateway metrics, including engines without `/metrics`.
 
 Stored names use `gpuworks_proxy_<short-name>`, with the labels `deployment` and `node="server"` (`requests_total` also carries `class`). Histograms are likewise converted into quantile gauges per deployment for storage.
 
@@ -114,7 +114,7 @@ Cache hit counts come from `usage.prompt_tokens_details.cached_tokens`. When the
 
 ### Gateway Cache Hit Rate
 
-When the engine exports no prefix-cache metrics (callable engines such as Strata), the gateway supplies the KV Cache hit rate shown in monitoring: the window's increase in `cached_tokens_total` divided by the window's increase in `cache_reported_prompt_tokens_total`.
+When the engine exports no prefix-cache metrics (as with most callable engines), the gateway supplies the KV Cache hit rate shown in monitoring: the window's increase in `cached_tokens_total` divided by the window's increase in `cache_reported_prompt_tokens_total`.
 
 - **The denominator includes only requests that stated a cache hit count.** A response with no `usage`, or whose `usage` has no cache field (unknown, not 0), adds its input tokens to `prompt_tokens_total` but not to `cache_reported_prompt_tokens_total`, so it is never counted as a 0% hit. A response that explicitly reports 0 adds its input to the denominator with no hits.
 - If no request in the window stated a cache hit count, there is no hit rate: panels show "no data", not 0%. Data written before this series existed has no denominator and likewise yields no value.
@@ -168,7 +168,7 @@ After each scrape, the agent calculates metrics not directly reported by the eng
 
 ### Queued Request Counts and Per-Request Queue Duration
 
-`requests_waiting` (for example, Strata's `/metrics` field `live.queued`) counts queued requests at the sampling instant.
+`requests_waiting` (for example, Strata's `vllm:num_requests_waiting`) counts queued requests at the sampling instant.
 It is not a millisecond duration. Neither this gauge nor a service histogram can populate an individual request's `engine_queue_ms`.
 That field comes only from `queue_seconds` reported in the same response. Missing fields and explicit `null` mean unknown;
 an explicit `0` means measured zero queue time. If queue timing is available without Prefill timing, retain the known queue
@@ -179,18 +179,20 @@ Waiting may also include preprocessing and network time; renaming all waiting to
 The updated built-in Strata catalog carries a source-hash-checked runtime patch that reports initial-generation admission
 waiting as `timings.queue_ms` in the same response. It excludes model loading and later MCP rounds without enabling body
 monitoring. Update the deployment and recreate old instances to emit the field. For pinned source evidence and integration
-constraints, see [Observability Limits of Per-Request Engine Queue Time](../dev/engine-queue-observation.md).
+constraints, see [Observability Limits of Per-Request Engine Queue Time](../dev/engine-queue-observation.md). The patch applies
+only to the legacy 0.1.38 image profile; the built-in Strata 0.2 profiles do not carry it, their replies have no queue time, and
+`requests_waiting` is the only view of the queue.
 
 <!-- translation-source-sha256: 7fadd3cf73941c05c92b3fa3c4864fd25dee5e43bbcc01c75cbc1447ed0d4634 # Inference Metric Vocabulary -->
 <!-- translation-source-sha256: 3031eccf90cc23e08b9fa11031f6f4f6a6145abf8fbf19056409423ca6015c18 ## Types -->
 <!-- translation-source-sha256: 563ce5377c850cf3fdb563585b05b5a2c6a20ad6871ccf8639e47e01c632c824 ## Metrics -->
-<!-- translation-source-sha256: 5e28113490cac7cd8c98a87dcf66ab36fa61539fdb8b275a54d0c59b635715bb ## Gateway Metrics -->
+<!-- translation-source-sha256: 14a06e771f9422ec09eec9c5c890dc4f0435c501ac0560b9c52e0fe267791a4a ## Gateway Metrics -->
 <!-- translation-source-sha256: dbec721fce9f31af554ff970ea4bab151f26f27192f81cef78096c0cbbcbee3a ### Reading and Counting Token Usage -->
 <!-- translation-source-sha256: c153f3db5c80e36ff3b165fe87481b8faa81822e224bf41053e7788a16f92fea ### When a Response Counts as Complete -->
 <!-- translation-source-sha256: 636178d40d678ec316b47f6780b70db3138510799bb23030785d2960568ee53a ### Cache Hit Counts -->
-<!-- translation-source-sha256: daac19e9bb421aa66715733987898b6f53a33e42c656fedc7a36150b5ef746af ### Gateway Cache Hit Rate -->
+<!-- translation-source-sha256: c68d0b35c0da7745ca31c874eb585a2598b7bad05c0826484bb18b3c844c9d2a ### Gateway Cache Hit Rate -->
 <!-- translation-source-sha256: bcb357781edac31e9ae9afebf52be11ded914efbdf8d919fa374c26b1e867c62 ### How Gateway TTFT Is Measured -->
 <!-- translation-source-sha256: fc108ae84f61072563893cd95004a451bc6e9e6cc50c31cb8ce6e19ceba92056 ### Fallback Statistics for Missing Engine Metrics -->
 <!-- translation-source-sha256: b07099a79db4e7e21c6269a0dd08a61f2c7ba7409db5e1e232bf49644e62f8ad ## Per-Request Statistics -->
 <!-- translation-source-sha256: 12aa9261efac05022b5132e126caeea3fd620f8baed5ee72b958a2e9f2561182 ## Derived Metrics -->
-<!-- translation-source-sha256: b489b96b9cb069342edb24a7bee7f8299e5e443dc7d2d7e480ba1340fd8a89b0 ### Queued Request Counts and Per-Request Queue Duration -->
+<!-- translation-source-sha256: 8aa6bd2093481731520c13dc61a1447013272b4099aee4785a87d039993cc2e5 ### Queued Request Counts and Per-Request Queue Duration -->

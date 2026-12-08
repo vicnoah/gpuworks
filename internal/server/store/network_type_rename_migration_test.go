@@ -6,6 +6,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestRenameNetworkTypesMigration(t *testing.T) {
@@ -15,7 +17,7 @@ func TestRenameNetworkTypesMigration(t *testing.T) {
 		plainRecord    = `{"explain":"fits","image":{"ref":"vllm:1"}}`
 	)
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +125,7 @@ func TestRenameNetworkTypesMigration(t *testing.T) {
 
 	// A database without either table (a fresh install before AutoMigrate)
 	// passes through.
-	empty, err := gorm.Open(sqlite.Open("file:rename-network-types-empty?mode=memory&cache=shared"), &gorm.Config{})
+	empty, err := gorm.Open(sqlite.Open(memdb.DSN(t, "rename-network-types-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

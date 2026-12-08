@@ -16,10 +16,17 @@ import (
 // A key that has passed the full check once is therefore remembered by the
 // SHA-256 of what was presented, for a bounded time.
 const (
-	// apiKeyCacheTTL bounds how long a verified key is trusted without
-	// re-reading the database. Deletions through this store invalidate
-	// immediately; the TTL only covers changes made by another process.
+	// apiKeyCacheTTL bounds how long a verified secret is trusted before the
+	// slow check runs again. Deletions through this store invalidate
+	// immediately.
 	apiKeyCacheTTL = 5 * time.Minute
+	// apiKeyRecheckEvery is how long a cached key is used before its row,
+	// owner and scope are read again (no slow check: the hash a secret
+	// verified against does not change). A revoke, scope change or disabled
+	// owner committed by another process (another member of a control plane
+	// cluster, which leads later) drops nothing here, so it is refused this
+	// late at most. The same interval as the members' settings follow.
+	apiKeyRecheckEvery = 5 * time.Second
 	// apiKeyCacheMaxEntries bounds memory. Only keys that verified are
 	// cached, so the set is at most the number of live keys in use; the cap
 	// guards against a pathological key churn rather than normal traffic.
@@ -37,16 +44,21 @@ type verifiedAPIKey struct {
 	identity APIKeyIdentity
 	prefix   string
 	expires  time.Time
+	// recheck is when the key's row is next read again (apiKeyRecheckEvery).
+	recheck time.Time
 }
 
 // verifyCall is one slow check in progress; concurrent requests presenting
 // the same secret wait for it instead of each running their own. Without this
 // a restart in front of a busy client population would run one 64 MiB
 // argon2id per in-flight request at once.
+//
+// Every waiter receives the check's outcome, the error included: a store
+// failure is the store's for all of them, never a refused key.
 type verifyCall struct {
 	done     chan struct{}
 	identity APIKeyIdentity
-	ok       bool
+	err      error
 }
 
 type apiKeyCache struct {
@@ -78,19 +90,41 @@ func (c *apiKeyCache) clock() time.Time {
 	return time.Now().UTC()
 }
 
-// lookup returns the cached key for a presented secret, if still fresh.
-func (c *apiKeyCache) lookup(digest [sha256.Size]byte) (verifiedAPIKey, bool) {
+// lookup returns the cached key for a presented secret, if still fresh, and
+// whether this caller reads its row again (due). The first caller past the
+// recheck time claims the next one; callers meanwhile use the entry.
+func (c *apiKeyCache) lookup(digest [sha256.Size]byte) (entry verifiedAPIKey, ok, due bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.verified[digest]
+	entry, ok = c.verified[digest]
 	if !ok {
-		return verifiedAPIKey{}, false
+		return verifiedAPIKey{}, false, false
 	}
-	if !c.clock().Before(entry.expires) {
+	now := c.clock()
+	if !now.Before(entry.expires) {
 		delete(c.verified, digest)
-		return verifiedAPIKey{}, false
+		return verifiedAPIKey{}, false, false
 	}
-	return entry, true
+	if !now.Before(entry.recheck) {
+		entry.recheck = now.Add(apiKeyRecheckEvery)
+		c.verified[digest] = entry
+		return entry, true, true
+	}
+	return entry, true, false
+}
+
+// refresh replaces a cached key's identity with what its row read again,
+// unless a change through this store came in between.
+func (c *apiKeyCache) refresh(generation uint64, digest [sha256.Size]byte, identity APIKeyIdentity) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
+	if entry, ok := c.verified[digest]; ok {
+		entry.identity = identity
+		c.verified[digest] = entry
+	}
 }
 
 func (c *apiKeyCache) remember(generation uint64, digest [sha256.Size]byte, identity APIKeyIdentity, prefix string) {
@@ -115,7 +149,8 @@ func (c *apiKeyCache) remember(generation uint64, digest [sha256.Size]byte, iden
 			clear(c.verified)
 		}
 	}
-	c.verified[digest] = verifiedAPIKey{identity: identity, prefix: prefix, expires: c.clock().Add(apiKeyCacheTTL)}
+	now := c.clock()
+	c.verified[digest] = verifiedAPIKey{identity: identity, prefix: prefix, expires: now.Add(apiKeyCacheTTL), recheck: now.Add(apiKeyRecheckEvery)}
 }
 
 // join returns the in-progress check for digest, and whether the caller is
@@ -233,5 +268,6 @@ func (c *apiKeyCache) rememberScope(generation uint64, identity APIKeyIdentity, 
 	if c.scopes == nil || len(c.scopes) >= apiKeyCacheMaxEntries {
 		c.scopes = make(map[uint]verifiedAPIKey)
 	}
-	c.scopes[identity.KeyID] = verifiedAPIKey{identity: identity, prefix: prefix, expires: c.clock().Add(apiKeyCacheTTL)}
+	// A scope is a few cheap reads: it is read again as often as a key's row.
+	c.scopes[identity.KeyID] = verifiedAPIKey{identity: identity, prefix: prefix, expires: c.clock().Add(apiKeyRecheckEvery)}
 }

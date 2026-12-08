@@ -55,7 +55,7 @@ func TestCacheLaunchPinsReadyFilesUntilReadersPersist(t *testing.T) {
 				c, dep, nodes := cacheGuardFixture(t, pd)
 				barrier := &cacheLaunchBarrier{recordingInferenceNodeHandler: &recordingInferenceNodeHandler{}, entered: make(chan string, 1), resume: make(chan struct{})}
 				if outcome == "reservation_error" {
-					barrier.failure = errors.New("reservation rejected")
+					barrier.failure = provider.ReservationRefused(errors.New("reservation rejected"))
 				}
 				c.SetInferenceNodeLifecycleHandler(barrier)
 				ctx, cancel := context.WithCancel(t.Context())

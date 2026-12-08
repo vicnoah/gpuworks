@@ -106,8 +106,9 @@ export interface EvaluateResponse {
   // create picks again.
   auto_placed?: boolean;
   // The complete launch configuration after materialization: every dictionary
-  // key the deployment will start with, defaults included.
-  effective_params: Record<string, unknown>;
+  // key the deployment will start with, defaults included. Absent when the
+  // launch states none (a callable template, say).
+  effective_params?: Record<string, unknown>;
   // Dictionary flags the server moved out of extra_args into their fields.
   moved?: MovedLaunchFlag[];
   // The dictionary keys the selected catalog spec contributed, and the tokens

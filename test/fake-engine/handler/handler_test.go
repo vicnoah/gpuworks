@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,124 @@ func TestSharedHandlerStatusOverrideForcesChatCompletionsStatus(t *testing.T) {
 	restored.Body.Close()
 	if restored.StatusCode != http.StatusOK {
 		t.Fatalf("status after clearing the override = %d, want 200", restored.StatusCode)
+	}
+}
+
+// TestSharedHandlerHealthOverrideForcesHealthStatus proves the
+// /debug/health-override runtime toggle: unset, /health answers 200; a POSTed
+// code makes /health answer it until cleared with code=0, while chat keeps
+// answering; a code outside 400-599 and any other method are refused and leave
+// the override as it was.
+func TestSharedHandlerHealthOverrideForcesHealthStatus(t *testing.T) {
+	server := httptest.NewServer(New(Options{Model: "fake-model"}))
+	defer server.Close()
+	health := func() int {
+		t.Helper()
+		response, err := http.Get(server.URL + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	read := func() string {
+		t.Helper()
+		response, err := http.Get(server.URL + "/debug/health-override")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		return string(body)
+	}
+	if got := health(); got != http.StatusOK {
+		t.Fatalf("/health before any override = %d, want 200", got)
+	}
+
+	set := post(t, server.URL+"/debug/health-override?code=503", "", strings.NewReader(""))
+	setBody, _ := io.ReadAll(set.Body)
+	set.Body.Close()
+	if set.StatusCode != http.StatusOK || string(setBody) != "{\"health_override\":503}\n" {
+		t.Fatalf("set override status=%d body=%q", set.StatusCode, setBody)
+	}
+	if got := health(); got != http.StatusServiceUnavailable {
+		t.Fatalf("/health with the override = %d, want 503", got)
+	}
+	chat := post(t, server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"fake-model","messages":[{"role":"user","content":"hi"}]}`))
+	chat.Body.Close()
+	if chat.StatusCode != http.StatusOK {
+		t.Fatalf("chat while /health is overridden = %d, want 200", chat.StatusCode)
+	}
+
+	for _, code := range []string{"200", "399", "600", "x", ""} {
+		refused := post(t, server.URL+"/debug/health-override?code="+code, "", strings.NewReader(""))
+		body, _ := io.ReadAll(refused.Body)
+		refused.Body.Close()
+		if refused.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "invalid_request_error") {
+			t.Fatalf("code=%q: status=%d body=%q, want 400 invalid_request_error", code, refused.StatusCode, body)
+		}
+	}
+	request, err := http.NewRequest(http.MethodDelete, server.URL+"/debug/health-override", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong.Body.Close()
+	if wrong.StatusCode != http.StatusMethodNotAllowed || wrong.Header.Get("Allow") != "GET, POST" {
+		t.Fatalf("DELETE status=%d Allow=%q, want 405 with GET, POST", wrong.StatusCode, wrong.Header.Get("Allow"))
+	}
+	if got := read(); got != "{\"health_override\":503}\n" {
+		t.Fatalf("GET override after refused requests = %q, want the still-set 503", got)
+	}
+
+	for _, code := range []int{400, 599} {
+		edge := post(t, fmt.Sprintf("%s/debug/health-override?code=%d", server.URL, code), "", strings.NewReader(""))
+		edge.Body.Close()
+		if got := health(); edge.StatusCode != http.StatusOK || got != code {
+			t.Fatalf("code=%d: set status=%d, /health=%d, want 200 and %d", code, edge.StatusCode, got, code)
+		}
+	}
+
+	cleared := post(t, server.URL+"/debug/health-override?code=0", "", strings.NewReader(""))
+	cleared.Body.Close()
+	if got := health(); got != http.StatusOK {
+		t.Fatalf("/health after clearing the override = %d, want 200", got)
+	}
+	if got := read(); got != "{\"health_override\":0}\n" {
+		t.Fatalf("GET override after clearing = %q, want 0", got)
+	}
+}
+
+// TestSharedHandlerHealthOverrideClearsBackToTheStartupHealth proves that
+// the override sits on top of FAKE_ENGINE_HEALTH_503: it replaces the startup
+// 503 while set, and clearing it returns /health to the startup 503, not 200.
+func TestSharedHandlerHealthOverrideClearsBackToTheStartupHealth(t *testing.T) {
+	server := httptest.NewServer(New(Options{Model: "fake-model", Health503: true}))
+	defer server.Close()
+	health := func() int {
+		t.Helper()
+		response, err := http.Get(server.URL + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if got := health(); got != http.StatusServiceUnavailable {
+		t.Fatalf("/health at startup with Health503 = %d, want 503", got)
+	}
+	set := post(t, server.URL+"/debug/health-override?code=500", "", strings.NewReader(""))
+	set.Body.Close()
+	if got := health(); got != http.StatusInternalServerError {
+		t.Fatalf("/health with the override over Health503 = %d, want 500", got)
+	}
+	cleared := post(t, server.URL+"/debug/health-override?code=0", "", strings.NewReader(""))
+	cleared.Body.Close()
+	if got := health(); got != http.StatusServiceUnavailable {
+		t.Fatalf("/health after clearing over Health503 = %d, want the startup 503", got)
 	}
 }
 
@@ -457,4 +576,94 @@ func waitingGauge(t *testing.T, base string) string {
 	}
 	t.Fatalf("metrics lack the waiting gauge: %s", body)
 	return ""
+}
+
+func TestEmbeddingInputsAndBatchResponse(t *testing.T) {
+	server := httptest.NewServer(New(Options{Model: "vector"}))
+	defer server.Close()
+	for _, input := range []string{`[]`, `null`, `42`, `""`, `["a",2]`, `[[],[1]]`, `[1,-2]`, `[1.5]`} {
+		res := post(t, server.URL+"/v1/embeddings", "application/json", strings.NewReader(`{"input":`+input+`}`))
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("input %s: status %d", input, res.StatusCode)
+		}
+	}
+	type row struct {
+		Index     int
+		Embedding [4]float64
+	}
+	read := func(url, input string, tokens int) []row {
+		t.Helper()
+		res := post(t, url+"/v1/embeddings", "application/json", strings.NewReader(`{"input":`+input+`}`))
+		defer res.Body.Close()
+		var body struct {
+			Data  []row
+			Usage map[string]int
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != 200 || len(body.Data) == 0 {
+			t.Fatalf("input %s, status %d: %v", input, res.StatusCode, err)
+		}
+		if body.Usage["prompt_tokens"] != tokens || body.Usage["total_tokens"] != tokens {
+			t.Fatalf("input %s: usage %v, want %d tokens", input, body.Usage, tokens)
+		}
+		return body.Data
+	}
+	first, second := read(server.URL, `"你好"`, 6)[0], read(server.URL, `"beta"`, 4)[0]
+	batch := read(server.URL, `["你好","beta","你好"]`, 16)
+	if first.Embedding == second.Embedding || len(batch) != 3 || batch[0] != first || batch[1] != (row{1, second.Embedding}) || batch[2] != (row{2, first.Embedding}) {
+		t.Fatalf("wrong vectors or indices: %v", batch)
+	}
+	tokens := read(server.URL, `[1,2]`, 2)
+	if batch := read(server.URL, `[[3],[1,2]]`, 3); len(tokens) != 1 || len(batch) != 2 || batch[1] != (row{1, tokens[0].Embedding}) {
+		t.Fatalf("token batches: %v / %v", tokens, batch)
+	}
+	reversed := httptest.NewServer(New(Options{Model: "vector", ReverseEmbeddings: true}))
+	defer reversed.Close()
+	out := read(reversed.URL, `["你好","beta","你好"]`, 16)
+	if len(out) != 3 || out[0] != batch[2] || out[1] != batch[1] || out[2] != batch[0] {
+		t.Fatalf("opt-in reversed batch: %v", out)
+	}
+}
+
+func TestRerankDialectsAndTopN(t *testing.T) {
+	const vllm = `{"id":"fake-engine-rerank","model":"rank","usage":{"prompt_tokens":5,"total_tokens":5},"results":%s}`
+	vllmFirst := `{"index":1,"relevance_score":0.8010681315327688,"document":{"text":"bc","multi_modal":null}}`
+	vllmSecond := `{"index":0,"relevance_score":0.13885709925993744,"document":{"text":"a","multi_modal":null}}`
+	sglangFirst := `{"index":1,"score":0.8010681315327688,"document":"bc","meta_info":null}`
+	sglangSecond := `{"index":0,"score":0.13885709925993744,"document":"a","meta_info":null}`
+	for _, tc := range []struct{ name, dialect, fields, want string }{
+		{"vllm default", "vllm", "", fmt.Sprintf(vllm, "["+vllmFirst+","+vllmSecond+"]")},
+		{"vllm top one", "vllm", `,"top_n":1`, fmt.Sprintf(vllm, "["+vllmFirst+"]")},
+		{"vllm zero returns all", "vllm", `,"top_n":0`, fmt.Sprintf(vllm, "["+vllmFirst+","+vllmSecond+"]")},
+		{"vllm negative", "vllm", `,"top_n":-1`, ""},
+		{"sglang default", "sglang", "", "[" + sglangFirst + "," + sglangSecond + "]"},
+		{"sglang top one", "sglang", `,"top_n":1`, "[" + sglangFirst + "]"},
+		{"sglang beyond count", "sglang", `,"top_n":3`, "[" + sglangFirst + "," + sglangSecond + "]"},
+		{"sglang suppress document", "sglang", `,"top_n":1,"return_documents":false`, `[{"index":1,"score":0.8010681315327688,"meta_info":null,"document":null}]`},
+		{"sglang zero", "sglang", `,"top_n":0`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"query":"q","documents":["a","bc"]` + tc.fields + "}"
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			rerankHandler(Options{Model: "rank", Dialect: tc.dialect})(response, request)
+			if tc.want == "" {
+				if response.Code != http.StatusBadRequest {
+					t.Fatalf("unexpected status %d", response.Code)
+				}
+				return
+			}
+			var got, want any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
+				t.Fatalf("HTTP %d: %s", response.Code, response.Body.String())
+			}
+		})
+	}
 }

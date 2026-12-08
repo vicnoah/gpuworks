@@ -84,6 +84,10 @@ func TestWakeRefusedWhileAProcessOutsideHoldsTheCard(t *testing.T) {
 		if first["shortfall_gib"] != "0.0" {
 			t.Fatalf("shortfall_gib = %v, want 0.0 for an unknowable shortfall", first["shortfall_gib"])
 		}
+		// No yield frees a card a process outside the platform holds.
+		if params["can_yield"] != false {
+			t.Fatalf("can_yield = %v, want false", params["can_yield"])
+		}
 		shortfalls, _ := params["shortfalls"].([]any)
 		if len(shortfalls) != 1 || shortfalls[0].(map[string]any)["held_outside"] != true {
 			t.Fatalf("shortfalls = %v", params["shortfalls"])

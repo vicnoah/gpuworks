@@ -39,7 +39,7 @@ func TestCacheReferenceEventsDoNotWakeUnrelatedFleet(t *testing.T) {
 			f := newStorageControllerFixture(t)
 			seedWaitingCacheFleet(t, f)
 			dep := f.deployment(t, f.cached)
-			inst := &store.Instance{UUID: "changed-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}
+			inst := &store.Instance{TenantID: store.DefaultTenantID, UUID: "changed-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}
 			if err := f.st.DB().Create(inst).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestCacheDeploymentEventIncludesPlacementAndExistingReaders(t *testing.T) {
 	if err := f.st.DB().Model(dep).Update("node_ids", fmt.Sprintf("[%d,3]", f.node.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.DB().Create(&store.Instance{UUID: "old-placement-reader", DeploymentID: dep.ID, NodeID: f.other.ID, State: proto.InstRunning}).Error; err != nil {
+	if err := f.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "old-placement-reader", DeploymentID: dep.ID, NodeID: f.other.ID, State: proto.InstRunning}).Error; err != nil {
 		t.Fatal(err)
 	}
 	f.c.cacheEvent(bus.Event{Topic: "deployment", Key: strconv.FormatUint(uint64(dep.ID), 10), Reason: "placement"})
@@ -88,7 +88,7 @@ func TestCacheDeletedReferenceRetriesFromItsNodeReport(t *testing.T) {
 			f := newStorageControllerFixture(t)
 			seedWaitingCacheFleet(t, f)
 			dep := f.deployment(t, f.cached)
-			inst := &store.Instance{UUID: "deleted-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}
+			inst := &store.Instance{TenantID: store.DefaultTenantID, UUID: "deleted-reader", DeploymentID: dep.ID, NodeID: f.node.ID, State: proto.InstStopped}
 			if err := f.st.DB().Create(inst).Error; err != nil {
 				t.Fatal(err)
 			}

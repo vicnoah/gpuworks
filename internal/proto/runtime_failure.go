@@ -60,6 +60,21 @@ type RuntimeFailure struct {
 	// kept running. At most MaxFailureEvidence lines of
 	// MaxFailureEvidenceChars.
 	Evidence []string `json:"evidence,omitempty"`
+	// Peers are the other ranks' last output lines when the failure ended a
+	// multi-node generation during startup, in rank order, at most
+	// MaxFailurePeers (ADR 0057, 2026-12-02 revision). The line that explains
+	// a stuck group is often on a rank other than the one that failed, and
+	// those ranks are removed with the generation, so the server copies
+	// their lines here when it fails it. An agent does not fill it.
+	Peers []PeerOutput `json:"peers,omitempty"`
+}
+
+// PeerOutput is one other rank's last output lines, oldest first, bounded
+// like Evidence.
+type PeerOutput struct {
+	Rank     int      `json:"rank"`
+	Node     string   `json:"node,omitempty"`
+	Evidence []string `json:"evidence,omitempty"`
 }
 
 // FailureCause is one known engine failure a container's output showed. Code
@@ -75,16 +90,20 @@ type FailureCause struct {
 	Device      *int  `json:"device,omitempty"`
 	NeededBytes int64 `json:"needed_bytes,omitempty"`
 	LimitBytes  int64 `json:"limit_bytes,omitempty"`
+
+	// NativeCode accompanies NeededBytes when the engine failed to allocate pinned host memory.
+	NativeCode string `json:"native_code,omitempty"`
 }
 
 // Bounds of a RuntimeFailure's evidence. A report crosses the control stream
 // and is stored on the instance row, so its size must not follow the engine's
 // output: four causes of three lines and three root-cause lines, each at most
-// 300 bytes, keep it under 5 KiB.
+// 300 bytes, keep it under 5 KiB; three peers of three lines add under 3 KiB.
 const (
 	MaxFailureCauses        = 4
 	MaxFailureEvidence      = 3
 	MaxFailureEvidenceChars = 300
+	MaxFailurePeers         = 3
 )
 
 // Instance runtime failure codes (ADR 0067). The agent and the server share
@@ -277,11 +296,31 @@ func (f RuntimeFailure) Bounded() RuntimeFailure {
 		causes := make([]FailureCause, len(f.Causes))
 		for i, c := range f.Causes {
 			c.Evidence = boundEvidence(c.Evidence)
+			c.NativeCode = clipFailureText(c.NativeCode)
 			causes[i] = c
 		}
 		f.Causes = causes
 	}
+	f.Peers = boundPeers(f.Peers)
 	return f
+}
+
+// boundPeers keeps the first MaxFailurePeers ranks that printed anything,
+// each with its newest lines bounded like Evidence.
+func boundPeers(peers []PeerOutput) []PeerOutput {
+	var out []PeerOutput
+	for _, peer := range peers {
+		if len(out) == MaxFailurePeers {
+			break
+		}
+		peer.Evidence = boundEvidence(peer.Evidence)
+		if len(peer.Evidence) == 0 {
+			continue
+		}
+		peer.Node = clipFailureText(peer.Node)
+		out = append(out, peer)
+	}
+	return out
 }
 
 // Normalized returns f with its codes in UPPER_SNAKE, for the server's read

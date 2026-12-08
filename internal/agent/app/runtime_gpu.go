@@ -48,7 +48,12 @@ type runtimeGPUChecker interface {
 // is wedged that call is one of the slow ones.
 func (n *NodeRuntime) RuntimeGPU(ctx context.Context) (plugin, blocked string) {
 	driver := n.runtimeDriver()
-	if driver == nil || n.prober == nil {
+	if driver == nil {
+		// No runtime at all: the code for why the one it was told to use did
+		// not come up, if it was told one (runtime_missing.go, ADR 0097).
+		return "", n.runtimeChoice.missingRuntime().code
+	}
+	if n.prober == nil {
 		return "", ""
 	}
 	info := runtime.DetectPlugin(ctx, n.prober, driver.Name())

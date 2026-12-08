@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 )
 
 const testEnginePortRangeSize = 64
@@ -148,4 +149,22 @@ func chooseTestPortRange() (int, int) {
 		releaseStart(start)
 	}
 	return 0, 0
+}
+
+// ReserveEnginePorts reserves a free engine port range for a test that
+// assembles its own servers instead of using New (a multi-member control
+// plane, say), and hands it back when the test ends. Every member must be
+// given the same range: the controller that allocates may be any of them. A
+// test left on the production default range shares it with whatever else the
+// machine runs there, and a launch then fails with ENGINE_PORT_REFUSED on a
+// port another process holds. It fails the test when no range is free, since
+// the default range is exactly the one that would collide.
+func ReserveEnginePorts(t testing.TB) (int, int) {
+	t.Helper()
+	start, end := chooseTestPortRange()
+	if start == 0 {
+		t.Fatal("no free engine port range for the test")
+	}
+	t.Cleanup(func() { releasePortRange(start) })
+	return start, end
 }

@@ -233,31 +233,26 @@ func (a *apiHandlers) importOne(ctx context.Context, row *store.Storage, node *s
 	if !ok {
 		return result, errors.New("invalid relative path")
 	}
-	reg, err := callNodeParseModelMetadata(ctx, a.d.CallNode, node.UUID, host, row.ID)
+	inspection, err := a.inspectModelDir(ctx, node.UUID, host, row.ID)
+	if err != nil {
+		return result, err
+	}
+	result.RegistrationFindings, err = a.admitInspectedDir(node.UUID, inspection, admissionModeFor(item.Force))
 	if err != nil {
 		return result, err
 	}
 	nestedEntry := false
-	if err := validateModelMetadata(reg.Metadata); err != nil {
-		return result, err
-	}
-	if reg.Metadata != nil {
-		if len(reg.Metadata.Entries) == 0 {
-			return result, errors.New("directory does not identify exactly one model entry")
-		}
+	if entries := inspection.Report.Entries; len(entries) == 1 {
 		// This directory is an entry inside a confirmed repository. It holds
 		// the entry's files directly, whereas a remote subfolder artifact keeps
 		// that subfolder beneath its root. Do not equate those two layouts.
-		nestedEntry = reg.Metadata.Entries[0].Path != "."
+		nestedEntry = entries[0].Path != "."
 		if nestedEntry {
 			item.Source, item.SourceID, item.Revision, item.Subfolder = "local", item.RelPath, "local", ""
 		}
 	}
-	dir, err := a.modelDirFromMetadata(ctx, node.UUID, host, reg.Metadata)
-	if err != nil {
-		return result, err
-	}
-	item.SizeBytes = reg.SizeBytes
+	dir := modelDirFromReport(inspection.Report)
+	item.SizeBytes = inspection.SizeBytes
 	// The model already recorded at this path owns it, whatever its source id
 	// says now: a local model's source id can be renamed after import.
 	holder := a.modelRecordedAt(row.ID, item.RelPath)
@@ -276,7 +271,7 @@ func (a *apiHandlers) importOne(ctx context.Context, row *store.Storage, node *s
 	} else if m := a.bindingModel(item.Source, item.SourceID, item.Revision, item.Subfolder); m != nil {
 		model = m
 	} else {
-		created, err := a.modelFromParsedDir(dir, item)
+		created, err := a.modelFromParsedDir(dir, item, len(result.RegistrationFindings) > 0)
 		if err != nil {
 			return result, err
 		}
@@ -314,7 +309,9 @@ func (a *apiHandlers) modelRecordedAt(storageID uint, relPath string) *store.Mod
 	return model
 }
 
-func (a *apiHandlers) modelFromParsedDir(dir modelDir, item dto.StorageImportItem) (*store.Model, error) {
+// modelFromParsedDir is the model item names, created from dir when there is
+// none. Metadata read past findings never replaces an existing model's.
+func (a *apiHandlers) modelFromParsedDir(dir modelDir, item dto.StorageImportItem, pastFindings bool) (*store.Model, error) {
 	source := strings.ToLower(strings.TrimSpace(item.Source))
 	if source == "" {
 		source = "local"
@@ -333,5 +330,8 @@ func (a *apiHandlers) modelFromParsedDir(dir modelDir, item dto.StorageImportIte
 	}
 	model := dir.model(source, sourceID, revision, name, max(item.SizeBytes, 0))
 	model.ArtifactSubfolder = item.Subfolder
+	if pastFindings {
+		return a.d.Store.FindOrCreateModel(model)
+	}
 	return a.d.Store.UpsertModel(model)
 }

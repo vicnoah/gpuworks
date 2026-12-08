@@ -442,7 +442,7 @@ An order an operator gives through the API is also written to the deployment tim
 | `SLEEP_ORDERED` | Sleep was ordered | `level`, `mode`, `scope`, `role`, `instances`, `actor` |
 | `WAKE_ORDERED` | A wake started waking instances | `instances`, `actor` |
 
-When a failed replica is rebuilt automatically the controller records `REPLICA_REBUILT` (params `replica`, `role`, `attempt`, `reason`, `node`, `node_uuids`); see the [history API](../reference/api.md#调度记录).
+When a failed replica is rebuilt automatically the controller records `REPLICA_REBUILT` (params `replica`, `role`, `attempt`, `reason`, `failure`, `node`, `node_uuids`; `failure` is the previous attempt's structured failure reason, which the timeline and the history word from its code, and `reason` is its English fallback); see the [history API](../reference/api.md#调度记录).
 
 The events the scheduling history lists also carry `node_uuids` when they are written: the list of node UUIDs the event concerns, which the history's "Node" column uses. An event that names instances (`instance`, `instances`, or an event on an instance, such as `AUTO_SLEEP`, `AUTO_WAKE`, `YIELDED_FOR_WAKE`, `WAKE_WAITING`, `WAKE_WAIT_TIMEOUT`, `SLEEP_ORDERED`, `WAKE_ORDERED`, `REPLICA_RESTARTED`, `DEPLOYMENT_RESTARTED`, `UNIT_RETRY_EXHAUSTED`) records the nodes those instances were on; the controller's node events record the nodes they concern: `REPLICA_REBUILT` the node of the new attempt's leader, `NODE_REPLACED` and `NODE_REPLACE_REVERTED` the nodes moved from and to, `NODE_REPLACE_NO_CANDIDATE` the lost nodes, `UNIT_PLACED` and `NODE_DRAIN_MOVED` every node of the placements before and after, `UNIT_RETRIED` and `DEPLOYMENT_ROLLING_STALLED` the nodes of the failed attempts. `DEPLOYMENT_UNSCHEDULABLE` keeps its existing `node` (a node UUID) instead. Orders for the whole deployment (a scheduled sleep, a replica count, a rolling restart) concern no particular node and do not carry it.
 
@@ -472,5 +472,5 @@ For the events of node-loss rescheduling after a node is lost and of drain moves
 <!-- translation-source-sha256: da93a3add0915700a3486b5c49e3aef7de9319b5d77c22edc3c3c8a829854979 ### How a New Deployment Gets onto a Shared Card -->
 <!-- translation-source-sha256: 83c9d1dd209e8ca9d7a2a9ed7f79490f19ad4bd4feaa2068b0165d3d86fe4fc2 ## 调度记录 -->
 <!-- translation-source-sha256: 89794a190b6707e9fd247eb1e3ee454da99606670f835d5f928be8d781915b15 ## First Placement Nodes -->
-<!-- translation-source-sha256: 9d03cb937a12e96000fd307f260d16d0d0c0f1eb4128623945ed567957ad193d ## Timeline Events -->
+<!-- translation-source-sha256: c06ec06cf16774eec26da9a25d3ecb7da2f1aef22eab0325d4816d01ed0c794a ## Timeline Events -->
 <!-- translation-source-sha256: e9bedbade3cb1769c2334b50d2ed49e70fd308e179c74a5715f105fbcda1fef5 ## Limitations -->

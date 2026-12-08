@@ -39,11 +39,12 @@ var (
 
 // registerMemberObservation mounts the routes other members and the
 // cluster's commands ask every member: the quorum facts, the discovery of
-// the members, the upgrade steps and this member's part of a diagnostics
-// collection. Every listener of a member mounts them through here, so a
-// route added here is served by all of them. The quorum routes are required;
-// an upgrade or diagnostics route that cannot be built is left out and the
-// reason logged, and the member still starts.
+// the members, the upgrade steps, the storage stall warning and this
+// member's part of a diagnostics collection. Every listener of a member
+// mounts them through here, so a route added here is served by all of them.
+// The quorum routes are required; an upgrade, storage stall or diagnostics
+// route that cannot be built is left out and the reason logged, and the
+// member still starts.
 func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -62,6 +63,11 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		log.Error("cluster upgrade route is not served: this member cannot be asked its upgrade status", "err", err)
 	} else {
 		router.Post(enrollment.ClusterUpgradePath, upgrade)
+	}
+	if stalls, err := clusterStorageStallsHandler(bundle, requests, local); err != nil {
+		log.Error("storage stall route is not served: this member cannot be asked its storage stall warning", "err", err)
+	} else {
+		router.Post(enrollment.ClusterStorageStallsPath, stalls)
 	}
 	registerClusterDiagnostics(router, bundle, requests, local, log)
 	return nil

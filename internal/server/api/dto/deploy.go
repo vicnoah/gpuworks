@@ -226,6 +226,12 @@ type Deployment struct {
 	// RestartRequestedAt is set while a rolling restart replaces the
 	// deployment's replicas one at a time: when it was asked for.
 	RestartRequestedAt *time.Time `json:"restart_requested_at,omitempty"`
+	// LaunchConfigChangedAt is when an edit last changed what a launch reads
+	// (ADR 0128); OutdatedInstances is how many of the instances were created
+	// before it and still run the earlier configuration, which a restart
+	// replaces. Both are omitted when there is nothing to report.
+	LaunchConfigChangedAt *time.Time `json:"launch_config_changed_at,omitempty"`
+	OutdatedInstances     int        `json:"outdated_instances,omitempty"`
 	// PlacementStatus is set while replicas of an ordinary single-node
 	// deployment have no instance.
 	PlacementStatus *DeploymentPlacementStatus `json:"placement_status,omitempty"`
@@ -246,10 +252,15 @@ type DeploymentPlacementStatus struct {
 // DeploymentRetryExhausted names the replica of an ordinary deployment that
 // spent its retry budget: POST /deployments/{id}/units/retry with
 // {"role":"","index":Index} gives it back.
+//
+// LastFailure is the newest failed attempt's message, the English fallback
+// of LastRuntimeFailure: its coded reason in the shape of
+// Instance.RuntimeFailure, absent for a row without one.
 type DeploymentRetryExhausted struct {
-	Index          int    `json:"index"`
-	FailedAttempts int    `json:"failed_attempts"`
-	LastFailure    string `json:"last_failure,omitempty"`
+	Index              int             `json:"index"`
+	FailedAttempts     int             `json:"failed_attempts"`
+	LastFailure        string          `json:"last_failure,omitempty"`
+	LastRuntimeFailure *ProductMessage `json:"last_runtime_failure,omitempty"`
 }
 
 // InstanceReplica names the replica an instance fills: its PD role (empty
@@ -293,14 +304,18 @@ type DeploymentPDRole struct {
 // DeploymentPDUnit is one desired instance of a role: its leader's node and
 // GPUs, and the follower ranks of a multi-node instance in rank order.
 type DeploymentPDUnit struct {
-	NodeUUID  string             `json:"node_uuid"`
-	NodeName  string             `json:"node_name,omitempty"`
-	GPUs      []int              `json:"gpus,omitempty"`
-	Followers []DeploymentPDRank `json:"followers,omitempty"`
+	NodeUUID      string             `json:"node_uuid"`
+	NodeName      string             `json:"node_name,omitempty"`
+	GPUs          []int              `json:"gpus,omitempty"`
+	Followers     []DeploymentPDRank `json:"followers,omitempty"`
+	PlacementWait *ScheduleReason    `json:"placement_wait,omitempty"`
 	// FailedAttempts is how many launches of the unit failed (its spent
-	// retry budget); LastFailure is the newest one's message.
-	FailedAttempts int    `json:"failed_attempts,omitempty"`
-	LastFailure    string `json:"last_failure,omitempty"`
+	// retry budget); LastFailure is the newest one's message, the English
+	// fallback of LastRuntimeFailure, its coded reason (the shape of
+	// Instance.RuntimeFailure; absent for a row without one).
+	FailedAttempts     int             `json:"failed_attempts,omitempty"`
+	LastFailure        string          `json:"last_failure,omitempty"`
+	LastRuntimeFailure *ProductMessage `json:"last_runtime_failure,omitempty"`
 	// RetryExhausted: the unit has no instance and the controller gave up
 	// rebuilding it; POST /deployments/{id}/units/retry gives the budget back.
 	RetryExhausted bool `json:"retry_exhausted,omitempty"`
@@ -384,6 +399,10 @@ type Instance struct {
 	// PreviousAttempt is a retained failed attempt superseded by a later
 	// failure or a filled replica; absent for the current failure.
 	PreviousAttempt bool `json:"previous_attempt,omitempty"`
+	// LaunchConfigOutdated: the instance was created before its deployment's
+	// launch configuration last changed and still runs the earlier one until
+	// it is replaced (ADR 0128). Omitted when false.
+	LaunchConfigOutdated bool `json:"launch_config_outdated,omitempty"`
 	// CanSleepAlone and CanWakeAlone say whether the instance takes a sleep
 	// or wake order of its own now (POST /instances/{uuid}/sleep|wake).
 	CanSleepAlone bool   `json:"can_sleep_alone"`
@@ -395,17 +414,28 @@ type Instance struct {
 	Headless      bool   `json:"headless,omitempty"`
 	DistAttempt   int    `json:"dist_attempt,omitempty"`
 	// Role is the instance's PD role; empty outside PD deployments.
-	Role        string            `json:"role,omitempty"`
-	Schedule    any               `json:"schedule,omitempty"` // {explain, breakdown} from scheduling
-	Measured    any               `json:"measured,omitempty"` // vllm-log measured breakdown
-	Entrypoint  []string          `json:"entrypoint,omitempty"`
-	Argv        []string          `json:"argv,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
-	DockerArgs  []string          `json:"docker_args,omitempty"`
-	ShmBytes    int64             `json:"shm_bytes,omitempty"`
-	Mounts      []EvaluateMount   `json:"mounts,omitempty"`
-	CommandMode string            `json:"command_mode,omitempty"`
-	ModelMount  string            `json:"model_mount_path,omitempty"`
+	Role       string            `json:"role,omitempty"`
+	Schedule   any               `json:"schedule,omitempty"` // {explain, breakdown} from scheduling
+	Measured   any               `json:"measured,omitempty"` // vllm-log measured breakdown
+	Entrypoint []string          `json:"entrypoint,omitempty"`
+	Argv       []string          `json:"argv,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	DockerArgs []string          `json:"docker_args,omitempty"`
+	ShmBytes   int64             `json:"shm_bytes,omitempty"`
+	// Resources are the container limits the instance runs with, from its
+	// launch snapshot, each with the layer it came from; absent when it runs
+	// with none (ADR 0121).
+	Resources *ContainerResources `json:"resources,omitempty"`
+	// NextResources are the limits its next container would start with,
+	// set on the instance detail only and only when they differ from
+	// Resources: a deployment, template or site default changed since.
+	// Nil next to a Resources means the next container runs unlimited, so
+	// NextUnlimited says so explicitly.
+	NextResources *ContainerResources `json:"next_resources,omitempty"`
+	NextUnlimited bool                `json:"next_unlimited,omitempty"`
+	Mounts        []EvaluateMount     `json:"mounts,omitempty"`
+	CommandMode   string              `json:"command_mode,omitempty"`
+	ModelMount    string              `json:"model_mount_path,omitempty"`
 	// KVOffloadBackend: see KVOffloadBackendRef.
 	KVOffloadBackend *KVOffloadBackendRef `json:"kv_offload_backend,omitempty"`
 	// ModelFiles are the model files the instance reads, as recorded when it
@@ -428,14 +458,19 @@ type InstanceModelFile struct {
 // ID is the pagination cursor: pass the id of the last entry of a page as
 // `before` to read the entries before it. Data carries the raw payload of rows
 // written before events had codes; a coded row describes itself with Params.
+// InstanceUUID names the instance the entry belongs to, so a deployment's
+// timeline, which interleaves every replica's entries, says which one moved;
+// it is empty for an entry recorded for the deployment itself, such as a
+// scheduling outcome before any instance existed.
 type InstanceEvent struct {
-	ID        uint           `json:"id"`
-	Kind      string         `json:"kind"`
-	Code      string         `json:"code,omitempty"`
-	Params    map[string]any `json:"params,omitempty"`
-	Message   string         `json:"message,omitempty"`
-	Data      string         `json:"data,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
+	ID           uint           `json:"id"`
+	InstanceUUID string         `json:"instance_uuid,omitempty"`
+	Kind         string         `json:"kind"`
+	Code         string         `json:"code,omitempty"`
+	Params       map[string]any `json:"params,omitempty"`
+	Message      string         `json:"message,omitempty"`
+	Data         string         `json:"data,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
 }
 
 // DeployRequest is the create-deployment body.
@@ -485,6 +520,10 @@ type DeployRequest struct {
 	// none: each launch resolves an automatic budget, with the cluster default
 	// as its floor and the managed engine deadline taken into account.
 	StartTimeoutSec int `json:"start_timeout_sec,omitempty"`
+	// ContainerResources is the deployment's own layer of its containers'
+	// CPU and memory limits (ADR 0121). Absent on create inherits both; absent
+	// on an edit keeps what the deployment states.
+	ContainerResources *ContainerResourcesRequest `json:"container_resources,omitempty"`
 	// HealthCheck turns the server's health check of the deployment on or
 	// off; absent, it is on when the model serves chat or embeddings.
 	HealthCheck *bool `json:"health_check,omitempty"`
@@ -529,44 +568,6 @@ type EvaluateRequest struct {
 	// memory its own instances hold now is left out of the plan, since the
 	// edit replaces them. Zero previews a new deployment.
 	DeploymentID uint `json:"deployment_id,omitempty"`
-}
-
-// DeploymentCandidates is GET /deployments/{id}/candidates: every node of
-// the cluster as the deployment's next replica sees it, read live. Counts
-// cover the whole cluster and add up to Nodes; Items is one page of it, in the
-// order replicas try nodes (candidates by rank, then unmet, then offline),
-// filtered by ?status=.
-type DeploymentCandidates struct {
-	Nodes int `json:"nodes"`
-	// Counts are by status: room, busy, unmet, offline.
-	Counts map[string]int `json:"counts"`
-	// UnmetByKey counts unmet nodes by the requirement they fail first.
-	UnmetByKey map[string]int        `json:"unmet_by_key"`
-	Strategy   string                `json:"placement_strategy"`
-	Total      int                   `json:"total"`
-	Offset     int                   `json:"offset"`
-	Limit      int                   `json:"limit"`
-	Items      []DeploymentCandidate `json:"items"`
-}
-
-// DeploymentCandidate is one node in DeploymentCandidates.
-type DeploymentCandidate struct {
-	UUID   string `json:"uuid"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	// Rank is the order replicas try candidates in (1 is first); omitted for
-	// a node that is not a candidate.
-	Rank int `json:"rank,omitempty"`
-	// Detail says which requirement an unmet node fails.
-	Detail string `json:"detail,omitempty"`
-	// Reason is the structured refusal of an unmet node whose accelerators
-	// cannot run the deployment, rendered by the client from its code.
-	Reason   *ScheduleReason `json:"reason,omitempty"`
-	Replicas int             `json:"replicas"`
-	FreeGPUs int             `json:"free_gpus"`
-	GPUs     int             `json:"gpus"`
-	// Model is present, fetching or absent.
-	Model string `json:"model"`
 }
 
 // RequirementLabel is one value of a deployment's node requirements as a

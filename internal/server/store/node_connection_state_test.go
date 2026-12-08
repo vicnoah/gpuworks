@@ -9,6 +9,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // A node's state says whether its agent is on the other end, and nothing
@@ -48,7 +49,7 @@ func TestAcceleratorTroubleNeverChangesTheConnectionState(t *testing.T) {
 }
 
 func TestNodeConnectionStateMigrationRewritesPendingAndDegraded(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:node-connection-states-migration?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "node-connection-states-migration")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

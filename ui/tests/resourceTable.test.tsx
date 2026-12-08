@@ -192,6 +192,41 @@ test("saved preferences keep the viewer's choices across column changes and fall
   assert.deepEqual(arrangeColumns(cols, prefs).map((column) => column.key), ["name", "state", "actions"]);
 });
 
+test("opt-in skeletons follow visible columns without announcing fake records or a zero total", () => {
+  renderTable({ data: [], loading: true, loadingRows: 6, rowSelection: {}, expandable: {}, onRefresh: () => {} });
+  assert.equal(screen.getByRole("table").getAttribute("aria-busy"), "true");
+  const skeletons = document.querySelectorAll("[data-loading-row]");
+  assert.equal(skeletons.length, 6);
+  for (const row of skeletons) {
+    assert.equal(row.getAttribute("aria-hidden"), "true");
+    assert.equal(row.children.length, screen.getAllByRole("columnheader").length);
+  }
+  assert.equal(screen.getAllByRole("row").length, 1, "assistive technology only encounters the header while data is unknown");
+  assert.ok(!document.querySelector(".resource-table-footer"));
+  assert.equal((screen.getByRole("button", { name: commonLocale.dataTable.refresh }) as HTMLButtonElement).disabled, true);
+});
+
+test("skeleton loading never replaces known rows or a previously loaded empty page", () => {
+  for (const data of [rows.slice(0, 2), []]) {
+    renderTable({ data, loading: true, loadingRows: 6, updatedAt: new Date(), emptyDescription: "Nothing here" });
+    assert.equal(document.querySelectorAll("[data-loading-row]").length, 0);
+    assert.ok(document.querySelector(".resource-table-footer"), "a known total remains available during refresh");
+    if (data.length) assert.ok(screen.getByText("node-01"));
+    cleanup();
+  }
+});
+
+test("an inline load error keeps column controls and offers keyboard recovery without an empty state", async () => {
+  let retried = false;
+  renderTable({ data: [], error: new Error("offline"), errorContent: <div role="alert"><button onClick={() => { retried = true; }}>Reload tasks</button></div> });
+  assert.deepEqual(headerTexts(), ["Name", "GPUs", "State", "Actions"]);
+  assert.equal(screen.getByRole("alert").closest("td")?.colSpan, 4);
+  assert.ok(!document.querySelector(".resource-table-footer"));
+  screen.getByRole("button", { name: "Reload tasks" }).focus();
+  await userEvent.setup().keyboard("{Enter}");
+  assert.equal(retried, true);
+});
+
 test("sort values put missing values first ascending and compare names naturally", () => {
   // Wrapped: Array.prototype.sort moves bare undefined to the end without asking the comparator.
   const sorted = (values: Array<string | number | null | undefined>) => values.map((v) => ({ v })).sort((a, b) => compareSortValues(a.v, b.v)).map(({ v }) => v);

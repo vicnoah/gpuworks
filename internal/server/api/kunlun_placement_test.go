@@ -12,12 +12,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // An incompatible host may be first in node order or outnumber the trial
 // budget. Neither may stop the default draft from finding a Docker host.
 func TestKunlunDefaultPlacementSkipsIncompatibleRuntime(t *testing.T) {
-	st, err := store.Open("file:kunlun_default_placement?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "kunlun_default_placement"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestKunlunDefaultPlacementSkipsIncompatibleRuntime(t *testing.T) {
 	request["node_uuid"] = result.SelectedNode.UUID
 	raw, _ := json.Marshal(request)
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw))))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw)))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create after default evaluation=%d %s", created.Code, created.Body.String())
 	}

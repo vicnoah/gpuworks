@@ -11,7 +11,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -42,7 +41,7 @@ func newAutoRig(t *testing.T, nodes int) *autoRig {
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	return &autoRig{tokenRig: rig, modelID: model.ID}
 }
 
@@ -88,7 +87,7 @@ func (r *autoRig) occupy(t *testing.T, node string, cards ...int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := r.st.CreateDeployment(&store.Deployment{Name: "hold-" + node, ServedName: "hold-" + node, State: store.DeployActive, NodeID: n.ID, Replicas: 1})
+	dep, err := createDeployment(r.st, &store.Deployment{Name: "hold-" + node, ServedName: "hold-" + node, State: store.DeployActive, NodeID: n.ID, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

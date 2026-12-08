@@ -46,7 +46,7 @@ specs:
     PYTHONPATH: /opt/gpuworks/runtime
   assets:
   - file: assets/gpuworks-transformers-runtime.tar.gz
-    sha256: ce9529d979b8d84f73d5de139f507ce1500fa2c97b9e76bbf7741985d8eb4a4e
+    sha256: d8d52bbc80615861f142a1c07766dc678a603be1752e6a234c2a779e7de846c1
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3
@@ -178,7 +178,7 @@ specs:
     PYTHONPATH: /opt/gpuworks/runtime
   assets:
   - file: assets/gpuworks-transformers-runtime.tar.gz
-    sha256: ce9529d979b8d84f73d5de139f507ce1500fa2c97b9e76bbf7741985d8eb4a4e
+    sha256: d8d52bbc80615861f142a1c07766dc678a603be1752e6a234c2a779e7de846c1
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3

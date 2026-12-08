@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSyncingImageNodesListsOnlyTransfersInFlight(t *testing.T) {
-	st, err := Open("file:syncing_image_nodes_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "syncing_image_nodes_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

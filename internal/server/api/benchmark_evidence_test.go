@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/bench/dataset"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 	"gpuworks.ai/gpuworks/pkg/bench/metrics"
@@ -47,7 +49,7 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\ndata: [DONE]\n\n")
 	}))
 	defer endpoint.Close()
-	st, err := store.Open("file:benchmark_evidence_execution?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "benchmark_evidence_execution"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +63,12 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 	}
 	samples[3].Messages[0].Content = "fail"
 	dc, _ := json.Marshal(dataset.Config{Kind: "imported", Seed: 42, Samples: samples})
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "Evidence execution", TargetKind: "external", BaseURL: endpoint.URL, Model: "m", LoadOrigin: "server", Mode: "grid", Dataset: string(dc), Search: `{"concurrency":[1],"isl":[8],"osl":[220],"sessions_per_point":{"1":4},"warmup_requests":0}`, KeepDetail: true, DetailCapMB: 1})
+	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "Evidence execution", TargetKind: "external", BaseURL: endpoint.URL, Model: "m", LoadOrigin: "server", Mode: "grid", Dataset: string(dc), Search: `{"concurrency":[1],"isl":[8],"osl":[220],"sessions_per_point":{"1":4},"warmup_requests":0}`, KeepDetail: true, DetailCapMB: 1}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	handlers := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, Bus: bus.New(), BenchmarkArtifactDir: dir}}
+	handlers := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, Bus: bus.New(), Benchmarks: BenchmarkHooks{ArtifactDir: dir}}}
 	handlers.runServerBenchmark(context.Background(), run)
 	points, err := st.ListBenchmarkPoints(run.ID)
 	if err != nil || len(points) != 1 {
@@ -78,7 +80,7 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 	}
 	signer, _ := auth.NewTokenSigner("benchmark-evidence", time.Hour)
 	token, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
-	router := Router(Deps{Store: st, Bus: bus.New(), AuthSigner: signer, BenchmarkArtifactDir: dir})
+	router := Router(Deps{Store: st, Bus: bus.New(), AuthSigner: signer, Benchmarks: BenchmarkHooks{ArtifactDir: dir}})
 	base := "/api/v1/benchmarks/" + strconv.FormatUint(uint64(run.ID), 10)
 	get := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -184,7 +186,7 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 func TestBenchmarkReportDetailReaderMarksMissingTruncatedAndForeignFiles(t *testing.T) {
 	root := t.TempDir()
 	run := &store.BenchmarkRun{ID: 9, KeepDetail: true, DetailCapMB: 1}
-	h := &apiHandlers{d: Deps{BenchmarkArtifactDir: root}}
+	h := &apiHandlers{d: Deps{Benchmarks: BenchmarkHooks{ArtifactDir: root}}}
 	row := loadgen.DetailRecord{Version: 1, RunID: 9, PointSeq: 1, SessionID: "session-1", Turn: 1, PlannedTurns: 1, Attempt: 1}
 	write := func(path string, lines ...any) {
 		t.Helper()
@@ -240,23 +242,24 @@ func TestBenchmarkReportDetailReaderMarksMissingTruncatedAndForeignFiles(t *test
 func TestBenchmarkReportDetailBudgetIsSharedAcrossPoints(t *testing.T) {
 	root := t.TempDir()
 	run := &store.BenchmarkRun{ID: 12, KeepDetail: true, DetailCapMB: 1}
-	handlers := &apiHandlers{d: Deps{BenchmarkArtifactDir: root}}
+	handlers := &apiHandlers{d: Deps{Benchmarks: BenchmarkHooks{ArtifactDir: root}}}
+	published := map[int]string{}
 	for seq := 1; seq <= 2; seq++ {
-		detail, err := newBenchmarkDetail(root, run.ID, seq, true, 1)
+		detail, err := benchexec.NewDetailWriter(root, run.ID, seq, true, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		detail.Add(loadgen.Result{Metrics: metrics.Request{SessionID: "session-1", Turn: 1, PlannedTurns: 1}})
-		if _, err := detail.Close(); err != nil {
+		if published[seq], err = detail.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	budget := &benchmarkReportDetailBudget{bytes: 1 << 20, records: 1}
-	first := store.BenchmarkPoint{Seq: 1, DetailPath: filepath.Join(root, "run-12-point-1.jsonl.gz")}
+	first := store.BenchmarkPoint{Seq: 1, DetailPath: published[1]}
 	if rows, status, _ := handlers.readBenchmarkReportDetailsWithin(context.Background(), run, first, budget); len(rows) != 1 || status != "complete" {
 		t.Fatalf("rows=%d status=%s", len(rows), status)
 	}
-	second := store.BenchmarkPoint{Seq: 2, DetailPath: filepath.Join(root, "run-12-point-2.jsonl.gz")}
+	second := store.BenchmarkPoint{Seq: 2, DetailPath: published[2]}
 	if rows, status, note := handlers.readBenchmarkReportDetailsWithin(context.Background(), run, second, budget); len(rows) != 0 || status != "truncated" || !strings.Contains(note, "shared") {
 		t.Fatalf("rows=%d status=%s note=%s", len(rows), status, note)
 	}

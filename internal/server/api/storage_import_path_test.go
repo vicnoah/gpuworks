@@ -59,23 +59,19 @@ func TestImportStorageModelsReportsPathConflict(t *testing.T) {
 				}
 			}
 			r.h.d.CallNode = func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
-				if uuid != r.node.UUID || method != proto.RPCRegisterPath {
+				if uuid != r.node.UUID || method != proto.RPCModelInspectDir {
 					t.Fatalf("unexpected RPC: %s %s", uuid, method)
 				}
 				p := params.(map[string]any)
 				dir := p["path"].(string)
-				if !strings.HasPrefix(dir, root+string(filepath.Separator)) || p["storage_id"] != r.nfs.ID || p["inspect_metadata"] != true {
+				if !strings.HasPrefix(dir, root+string(filepath.Separator)) || p["storage_id"] != r.nfs.ID || len(p) != 2 {
 					t.Fatalf("unexpected params: %v", p)
 				}
-				report, err := modelscan.ParseMetadataWithin(ctx, root, dir)
+				in, err := modelscan.InspectDir(ctx, root, dir)
 				if err != nil {
 					return nil, err
 				}
-				size, err := modelscan.ValidateModelDir(dir)
-				if err != nil {
-					return nil, err
-				}
-				return json.Marshal(registerPathResponse{Path: dir, SizeBytes: size, Metadata: &report})
+				return json.Marshal(in)
 			}
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(fmt.Sprintf(`{"items":[{"rel_path":"%s","model_id":%d},{"rel_path":"org/other","model_id":%d},{"rel_path":"../outside","model_id":%d}]}`, rel, r.model.ID, good.ID, good.ID)))
 			route := chi.NewRouteContext()
@@ -166,16 +162,15 @@ func TestImportStorageModelsBindsTheRenamedHolder(t *testing.T) {
 	}
 	r.h.d.CallNode = func(ctx context.Context, uuid, method string, params any) (json.RawMessage, error) {
 		p := params.(map[string]any)
+		if uuid != r.node.UUID || method != proto.RPCModelInspectDir || len(p) != 2 || p["storage_id"] != r.nfs.ID || p["path"] != dir {
+			t.Fatalf("unexpected inspection: %s %s %v", uuid, method, p)
+		}
 		path := p["path"].(string)
-		report, err := modelscan.ParseMetadataWithin(ctx, root, path)
+		in, err := modelscan.InspectDir(ctx, root, path)
 		if err != nil {
 			return nil, err
 		}
-		size, err := modelscan.ValidateModelDir(path)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(registerPathResponse{Path: path, SizeBytes: size, Metadata: &report})
+		return json.Marshal(in)
 	}
 
 	// The scan names the holder, not whatever the directory name would bind.

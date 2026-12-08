@@ -36,7 +36,7 @@ func TestQuotaRoomKeepsTheForeignMemoryOutOfAHeldCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "sliced", ModelID: model.ID, NodeID: node.ID, Engine: "vllm",
+	dep, err := createDeployment(st, &store.Deployment{Name: "sliced", ModelID: model.ID, NodeID: node.ID, Engine: "vllm",
 		VRAMLimitBytes: 50 << 30, PartitionBackend: accelerator.BackendNVIDIALogical})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func quotaRoomHeldCard(t *testing.T, st *store.Store, holder proto.CardProcess) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "sliced", ModelID: model.ID, NodeID: node.ID, Engine: "vllm",
+	dep, err := createDeployment(st, &store.Deployment{Name: "sliced", ModelID: model.ID, NodeID: node.ID, Engine: "vllm",
 		VRAMLimitBytes: 50 << 30, PartitionBackend: accelerator.BackendNVIDIALogical})
 	if err != nil {
 		t.Fatal(err)

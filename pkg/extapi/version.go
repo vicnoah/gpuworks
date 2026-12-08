@@ -42,16 +42,6 @@ const (
 	// capabilities permissions name, in permission.go.
 )
 
-// tableSchemas lists, per kind, every schema version this package defines.
-// A version is never removed from this list.
-var tableSchemas = map[string][]int{
-	KindAvailability:  {1},
-	KindFleetCapacity: {1},
-	KindNodeHolds:     {1},
-	KindBanners:       {1},
-	KindAttestations:  {1},
-}
-
 // TableCapability is the capability name of a table kind, for example
 // "table.availability".
 func TableCapability(kind string) string { return "table." + kind }

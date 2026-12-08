@@ -155,7 +155,6 @@
   "unrecognized": "Unrecognized",
   "presenceMessage": {
     "downloadCanceled": "Download canceled",
-
     "downloadStarted": "Internet download started",
     "syncStarted": "Node sync started",
     "syncCanceled": "Node sync canceled"
@@ -163,7 +162,6 @@
   "presenceAction": {
     "cancelDownload": "Cancel download",
     "cancelDownloadConfirm": "Cancel this download? Downloaded data is kept for a retry.",
-
     "cancelConfirm": "Cancel the current node sync?",
     "cancelSync": "Cancel sync",
     "continueSync": "Continue sync",
@@ -207,25 +205,26 @@
     }
   },
   "register": {
-    "directoryError": {
-      "validate": "validate local model",
-      "noEntry": "directory must identify exactly one model entry (found 0)",
-      "component": "directory is a model component",
-      "incomplete": "model entry has missing or unresolved files",
-      "missingFile": "missing or unresolved file",
-      "noReason": "the recognizer returned no detailed failure reason",
-      "missingWeights": "Transformers configuration was read, but no supported checkpoint weights or index were found in this directory",
-      "missingIdentity": "Transformers identity is absent: neither model_type nor architectures is declared",
-      "missingConfig": "checkpoint files are present, but the Transformers model configuration is absent",
-      "componentConfig": "configuration describes a Diffusers component, not an independent Transformers model",
-      "modelscopeWeights": "ModelScope configuration was read, but no supported checkpoint weights or index were found in this directory",
-      "modelscopeIdentity": "ModelScope identity requires both a task and a non-empty model definition",
-      "jsonTruncated": "unexpected end of JSON input",
-      "permissionDenied": "permission denied",
-      "emptyFile": "file is empty",
-      "notFile": "expected a file, found a directory",
-      "readLimit": "metadata read limit exceeded"
+    "forceDirectory": "Force registration (findings become warnings)",
+    "forceHelp": "Registers a directory that GPUWorks' recognition rejects, for when the recognition is wrong. The findings are listed as warnings after registration.",
+    "findingBlocking": "refuses registration",
+    "finding": {
+      "model_component": "The directory is a component of a model, not a model",
+      "no_model_entry": "No model was recognized in the directory",
+      "multiple_model_entries": "More than one model was recognized; select one model's directory",
+      "declared_file_missing": "A file the model's own files list is missing",
+      "contract_file_missing": "A file GPUWorks' rules expect was not found",
+      "incomplete_entry": "The model's files are incomplete",
+      "unfinished_download": "The directory holds an unfinished download; if it is a leftover, delete the .part file and retry",
+      "empty_model_directory": "The directory holds no model files",
+      "hf_hub_cache_layout": "This is a Hugging Face cache, not a model directory",
+      "unrecognized_model": "No supported model format matched"
     },
+    "forceConfirm": "Force register",
+    "inspectionWarning": "Model check found problems",
+    "failedTitle": "Registration failed",
+    "manualDirectory": "Register directory manually",
+    "relativePath": "Model directory (relative to storage root)",
     "chooseSource": "Select a repository",
     "sourceRequired": "Select the repository to download from",
     "parsePreview": "Parse preview",
@@ -260,7 +259,8 @@
     "failed": "Registration failed: {{detail}}",
     "fetchingMetadata": "Reading model metadata from {{source}}; this can take several seconds.",
     "force": "Register anyway",
-    "openExisting": "Open the existing model"
+    "openExisting": "Open the existing model",
+    "useSuggestedID": "Use {{id}}"
   },
   "download": {
     "title": "Download to… · {{name}}",
@@ -292,8 +292,7 @@
     "directory": "Directory",
     "file": "File",
     "listFailed": "Failed to list directory: {{detail}}",
-    "registered": "Model path registered",
-    "registerFailed": "Registration failed: {{detail}}"
+    "registered": "Model path registered"
   },
   "source": {
     "huggingface": "Hugging Face",
@@ -324,7 +323,6 @@
   },
   "presence": {
     "canceled": "Canceled",
-
     "deleting": "Deletion awaiting confirmation",
     "pending": "Pending",
     "downloading": "Internet download",
@@ -376,7 +374,8 @@
     "deleteOnNodeConfirm": "Delete the model files on {{node}}?",
     "deleteOnNodeDescription": "Deployments that use these files must be stopped first.",
     "deleteCacheDescription": "Only the cache on this node is removed; the files in the storage stay.",
-    "nodeDeleted": "Model files deleted"
+    "nodeDeleted": "Model files deleted",
+    "filesKept": "Unregistered. The files were kept: the directory is not one model GPUWorks can confirm."
   },
   "storageDelete": {
     "readOnly": "{{storage}} is read-only: its files are never deleted from here.",
@@ -430,5 +429,23 @@
       "stopped": "stopped",
       "deleting": "deleting"
     }
+  },
+  "batch": {
+    "aria": "Batch delete",
+    "selectModel": "Select {{name}}",
+    "selected": "{{count}} selected",
+    "allFiltered": "All {{count}} filter results selected",
+    "selectAllFiltered": "Select all {{count}} filter results",
+    "overLimit": "More than {{limit}} filter results; narrow the filter to select them all",
+    "clear": "Clear selection",
+    "delete": "Delete {{count}} models",
+    "confirmSelected": "Delete the {{count}} selected models?",
+    "confirmFiltered": "Delete all {{count}} models in the current filter results?",
+    "confirmBody": "Their node copy records are cleaned up too; a model a deployment uses is kept, and the results say why.",
+    "confirmAction": "Delete {{count}} models",
+    "summary": "{{deleted}} deleted, {{notFound}} already gone, {{failed}} not deleted",
+    "resultTitle": "Batch delete results",
+    "failedList": "Models not deleted",
+    "deleteWithStopped": "Delete these {{count}} models with their stopped deployments"
   }
 }

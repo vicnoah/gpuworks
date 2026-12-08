@@ -10,10 +10,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestInferenceTemplateDeleteWholeTemplate(t *testing.T) {
-	st, err := store.Open("file:flat_api_delete_template?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_delete_template"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestInferenceTemplateDeleteWholeTemplate(t *testing.T) {
 	checkBothSpecs(builtin)
 
 	model := checkBothSpecs(custom)
-	pin, err := st.CreateDeployment(&store.Deployment{Name: "active-pin", TemplateID: model.ID, TemplateSpecSource: "user", TemplateSpecName: "second", State: store.DeployActive})
+	pin, err := createDeployment(st, &store.Deployment{Name: "active-pin", TemplateID: model.ID, TemplateSpecSource: "user", TemplateSpecName: "second", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestInferenceTemplateDeleteWholeTemplate(t *testing.T) {
 }
 
 func TestInferenceTemplateDeleteUserSpecScenarios(t *testing.T) {
-	st, err := store.Open("file:flat_api_delete_spec?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_delete_spec"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestInferenceTemplateDeleteUserSpecScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := st.CreateDeployment(&store.Deployment{Name: "legacy-pin", TemplateID: parent.ID, State: store.DeployActive})
+	legacy, err := createDeployment(st, &store.Deployment{Name: "legacy-pin", TemplateID: parent.ID, State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestInferenceTemplateDeleteUserSpecScenarios(t *testing.T) {
 }
 
 func TestInferenceTemplateDeleteUserSpecRefusesWhileReferenced(t *testing.T) {
-	st, err := store.Open("file:flat_api_delete_ref?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "flat_api_delete_ref"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestInferenceTemplateDeleteUserSpecRefusesWhileReferenced(t *testing.T) {
 	}
 	h := &apiHandlers{d: Deps{Store: st}}
 	// a deployment pinning the spec blocks deletion with 409
-	pinner, err := st.CreateDeployment(&store.Deployment{Name: "pinned", TemplateID: base.ID, TemplateSpecSource: "user", TemplateSpecName: "tuned", State: store.DeployActive})
+	pinner, err := createDeployment(st, &store.Deployment{Name: "pinned", TemplateID: base.ID, TemplateSpecSource: "user", TemplateSpecName: "tuned", State: store.DeployActive})
 	if err != nil {
 		t.Fatal(err)
 	}

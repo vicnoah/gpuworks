@@ -29,7 +29,11 @@ func runPDVerifier(ctx context.Context, st *store.Store, px *proxy.Proxy, metric
 	verifier := &pdverify.Verifier{Source: adapter, Prober: adapter, Counters: adapter, Recorder: adapter, Settle: 25 * time.Second, Wake: wake}
 	if st.Bus != nil {
 		sub := st.Bus.Subscribe(64, "instance")
+		forwarded := make(chan struct{})
+		// The term ends only once the forwarding has stopped too.
+		defer func() { <-forwarded }()
 		go func() {
+			defer close(forwarded)
 			defer sub.Close()
 			for {
 				select {

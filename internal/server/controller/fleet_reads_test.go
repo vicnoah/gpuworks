@@ -42,7 +42,7 @@ func TestReconcilesShareTheFleetSnapshot(t *testing.T) {
 	st, hub, nodes, model := poolFixture(t, "ctrl_fleet_reads", 4, 2)
 	st.EnableFleetNodeSnapshot(nil)
 	c := New(st, hub, nil)
-	c.SetRetryPolicy(0, 3)
+	c.Retries().Set(0, 3)
 	var deps []*store.Deployment
 	for i := range 6 {
 		dep, err := createTestDeploymentWithRequirements(t, st, &store.Deployment{

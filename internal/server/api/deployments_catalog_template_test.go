@@ -17,6 +17,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // fakeCatalogTemplates answers like the app's exporter: a fixed export, or
@@ -34,7 +35,7 @@ func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []s
 
 func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handler, string, string) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

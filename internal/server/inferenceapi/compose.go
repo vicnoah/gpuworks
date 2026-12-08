@@ -1,6 +1,7 @@
 package inferenceapi
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,8 @@ import (
 // ComposeRequest applies the four request layers in their documented order:
 // primary input, catalog defaults, declared user inputs, then expert JSON.
 // The returned value is a JSON object with model forcibly restored to the
-// routed deployment after the expert layer.
+// routed deployment after the expert layer. Encoding disables HTML escaping
+// and preserves nested json.RawMessage key ordering verbatim.
 func ComposeRequest(operation Operation, model string, primaryInput map[string]any, userInputs map[string]any, rawOverride json.RawMessage) (json.RawMessage, error) {
 	contract, err := NormalizeContract(Contract{Operations: []Operation{operation}})
 	if err != nil {
@@ -42,7 +44,7 @@ func ComposeRequest(operation Operation, model string, primaryInput map[string]a
 		body[key] = value
 	}
 	if len(rawOverride) > 0 && string(rawOverride) != "null" {
-		var raw map[string]any
+		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(rawOverride, &raw); err != nil {
 			return nil, fmt.Errorf("expert request must be a JSON object: %w", err)
 		}
@@ -51,11 +53,13 @@ func ComposeRequest(operation Operation, model string, primaryInput map[string]a
 		}
 	}
 	body["model"] = model
-	encoded, err := json.Marshal(body)
-	if err != nil {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(body); err != nil {
 		return nil, fmt.Errorf("compose %s request: %w", op.Type, err)
 	}
-	return encoded, nil
+	return json.RawMessage(bytes.TrimRight(out.Bytes(), "\n")), nil
 }
 
 // EncodeMediaInput converts a browser/file byte sequence to the data URL form

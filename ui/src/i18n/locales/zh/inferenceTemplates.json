@@ -6,6 +6,7 @@
   "chips": {"edit": "编辑芯片", "remove": "移除 {{name}}", "saveSelection": "保存选择", "detected": "环境已接入", "search": "搜索品牌或型号",  "mine": "芯片型号", "noOnlineNode": "暂无芯片型号" },
   "filters": { "clear": "清空筛选", "title": "筛选", "modelType": "模型类型", "all": "全部", "operationAria": "按任务类型筛选" },
   "columns": { "model": "模型", "inputModalities": "输入模态", "weightVariants": "权重制品", "vendor": "GPU 厂商", "engine": "引擎" },
+  "masterState": { "present": "模型文件已就位", "absent": "模型已登记，文件未就位" },
   "vendor": { "nvidia": "英伟达", "amd": "AMD", "ascend": "昇腾", "hygon": "海光", "ppu": "平头哥", "kunlunxin": "昆仑芯", "apple": "Apple", "hygonAlt": "海光" },
   "scenario": { "general": "通用" },
   "weightSources": { "title": "权重来源", "huggingface": "Hugging Face", "modelscope": "ModelScope", "local": "已注册的本地权重" },

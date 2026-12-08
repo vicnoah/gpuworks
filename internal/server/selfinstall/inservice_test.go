@@ -58,7 +58,7 @@ func TestSelectedArchiveMustReportItsPinnedVersionBeforeSnapshot(t *testing.T) {
 	h.writeExistingInstall("v1.0.0")
 	h.prepareInServiceDatabase()
 	archive := openArchive(t, h.writeArchive("v2.0.0", []byte("new binary")))
-	_, err := h.installer.StageSelectedInService(context.Background(), "v1.0.0", archive, func(string) error { t.Fatal("snapshot taken for the wrong binary"); return nil }, "admin", "v3.0.0", "attempt")
+	_, err := h.installer.StageSelectedInService(context.Background(), "v1.0.0", archive, InServiceDatabase{Snapshot: func(string) error { t.Fatal("snapshot taken for the wrong binary"); return nil }}, "admin", "v3.0.0", "attempt")
 	if err == nil || readFile(t, h.layout.Binary()) != "old binary" {
 		t.Fatalf("mismatched archive: %v", err)
 	}
@@ -155,8 +155,8 @@ func TestStageInServiceRefusesAndChangesNothing(t *testing.T) {
 				return []byte(readFile(h.t, path))
 			},
 			check: func(t *testing.T, err error) {
-				var archiveErr *ArchiveError
-				if !errors.As(err, &archiveErr) || !strings.Contains(err.Error(), "predates console upgrades") ||
+				var protocolErr *ConsoleProtocolError
+				if !errors.As(err, &protocolErr) || protocolErr.Required != consoleProtocolSQLite || !strings.Contains(err.Error(), "predates console upgrades") ||
 					!strings.Contains(err.Error(), "gpuworks upgrade --archive") {
 					t.Fatalf("err = %v", err)
 				}
@@ -171,8 +171,8 @@ func TestStageInServiceRefusesAndChangesNothing(t *testing.T) {
 				return []byte(readFile(h.t, path))
 			},
 			check: func(t *testing.T, err error) {
-				var archiveErr *ArchiveError
-				if !errors.As(err, &archiveErr) || !strings.Contains(err.Error(), "predates console upgrades") {
+				var protocolErr *ConsoleProtocolError
+				if !errors.As(err, &protocolErr) || !strings.Contains(err.Error(), "predates console upgrades") {
 					t.Fatalf("err = %v", err)
 				}
 			},

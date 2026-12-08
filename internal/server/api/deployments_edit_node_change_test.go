@@ -11,8 +11,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // twoNodesFixture adds a second node to twoCardFixture's cluster: one card
@@ -20,7 +20,7 @@ import (
 // the first node reports.
 func twoNodesFixture(t *testing.T) (*apiHandlers, *store.Store, uint) {
 	t.Helper()
-	st, err := store.Open("file:"+strings.ReplaceAll(t.Name(), "_", "-")+"-nodes?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, strings.ReplaceAll(t.Name(), "_", "-")+"-nodes"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func twoNodesFixture(t *testing.T) (*apiHandlers, *store.Store, uint) {
 			t.Fatal(err)
 		}
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/two-nodes", Revision: "main", Name: "two-nodes", WeightBytes: 4 << 30})
 	if err != nil {
 		t.Fatal(err)

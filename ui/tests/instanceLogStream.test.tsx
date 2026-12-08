@@ -7,6 +7,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import type { InstanceEvent } from "../src/api";
 import type { EventTimelineState } from "../src/pages/useInstanceEvents";
+import type { SSEAnswer } from "./helpers/sseServer.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 for (const name of ["window", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot"] as const) {
@@ -17,24 +18,13 @@ Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () 
 class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 
-// A faithful EventSource stub: the product only uses onmessage/onerror (not
-// addEventListener), so both must be independently exercisable to actually
-// cover the two paths the log stream wires up.
-const openEventSources: EventSourceStub[] = [];
-class EventSourceStub {
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: (() => void) | null = null;
-  closed = false;
-  url: string;
-  constructor(url: string) { this.url = url; openEventSources.push(this); }
-  close() { this.closed = true; }
-}
-Object.defineProperty(globalThis, "EventSource", { value: EventSourceStub, configurable: true });
-
-function latestEventSource(): EventSourceStub {
-  const source = openEventSources[openEventSources.length - 1];
-  if (!source) throw new Error("no EventSource was opened");
-  return source;
+// The live tail is read with fetch, like the server answers it (helpers/sseServer.ts).
+const { sseServer, agentAwayRefusal } = await import("./helpers/sseServer.ts");
+const LIVE = "/api/v1/instances/inst-1/logs";
+function serveLive(...script: SSEAnswer[]) {
+  const server = sseServer(LIVE, script);
+  globalThis.fetch = server.fetch;
+  return server;
 }
 
 const i18n = createInstance();
@@ -46,7 +36,8 @@ await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-const { cleanup, render, waitFor } = await import("@testing-library/react");
+const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const userEvent = (await import("@testing-library/user-event")).default;
 const { LogStream } = await import("../src/pages/InstanceLogStream.tsx");
 
 const originalFetch = globalThis.fetch;
@@ -54,7 +45,6 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
-  openEventSources.length = 0;
 });
 
 function stubPersistedLogs(entries: Array<{ time_ms: number; line: string }>) {
@@ -165,20 +155,25 @@ test("hasMore renders a muted 'earlier events not shown' line", async () => {
 
 // --- Live mode: one clock (the receive clock); SSE onmessage/onerror paths ---
 
-test("live: onmessage appends a receive-clock-stamped line, and onerror is a harmless no-op", async () => {
+test("live: a line from the stream appends, and a dropped stream keeps what is shown while it reconnects", async () => {
+  const server = serveLive();
   const { container } = render(
     <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
   );
-  const source = latestEventSource();
-  assert.ok(source.url.includes("/api/v1/instances/inst-1/logs"));
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  assert.deepEqual(server.requests.map(({ url, accept, credentials }) => ({ url, accept, credentials })),
+    [{ url: LIVE, accept: "text/event-stream", credentials: "include" }]);
 
-  source.onmessage?.({ data: "hello live" } as MessageEvent);
+  server.latest().send("hello live");
   await waitFor(() => assert.equal(linesOf(container).join("\n"), "hello live"));
 
-  // onerror must not throw and must not clear what is already shown; the
-  // product relies on EventSource's own auto-reconnect.
-  assert.doesNotThrow(() => source.onerror?.());
-  assert.equal(linesOf(container).join("\n"), "hello live");
+  server.latest().reset();
+  const retrying = await screen.findByText(i18n.t("instance.log.streamRetrying"));
+  assert.ok(retrying);
+  assert.ok(linesOf(container).includes("hello live"), "a dropped stream must not clear what is already shown");
+  assert.equal(screen.queryByRole("button", { name: i18n.t("instance.log.retry") }), null, "a stream that reconnects by itself offers no Retry");
+  await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
+  await waitFor(() => assert.equal(screen.queryByText(i18n.t("instance.log.streamRetrying")), null));
 });
 
 test("live: a backlog of lines plus pre-stream milestones render as one history block, then the backlog", async () => {
@@ -188,13 +183,14 @@ test("live: a backlog of lines plus pre-stream milestones render as one history 
     stateChangedEvent(1, before - 5000, "pulling"),
   ];
   const timeline = timelineOf(history);
+  const server = serveLive();
   const { container } = render(
     <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} timeline={timeline} /></I18nextProvider>,
   );
-  const source = latestEventSource();
+  await waitFor(() => assert.equal(server.connections.length, 1));
   // The docker --tail backlog: several lines delivered right after connect.
-  source.onmessage?.({ data: "backlog 1" } as MessageEvent);
-  source.onmessage?.({ data: "backlog 2" } as MessageEvent);
+  server.latest().send("backlog 1");
+  server.latest().send("backlog 2");
 
   await waitFor(() => assert.equal(linesOf(container).length, 4));
   const lines = linesOf(container);
@@ -209,13 +205,14 @@ test("live: a milestone arriving mid-stream lands after the newest live line des
   // stream's "first merge decides history" identity check is unambiguous:
   // the milestone introduced later is definitely new, definitely live.
   const baseline = stateChangedEvent(1, Date.now() - 60_000, "pulling");
+  const server = serveLive();
   const { container, rerender } = render(
     <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} timeline={timelineOf([baseline])} /></I18nextProvider>,
   );
-  const source = latestEventSource();
-  source.onmessage?.({ data: "line 1" } as MessageEvent);
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  server.latest().send("line 1");
   await waitFor(() => assert.ok(linesOf(container).some((line) => line === "line 1")));
-  source.onmessage?.({ data: "line 2" } as MessageEvent);
+  server.latest().send("line 2");
   await waitFor(() => assert.ok(linesOf(container).some((line) => line === "line 2")));
 
   // The milestone is observed live (its own created_at is far in the future -
@@ -238,11 +235,12 @@ test("live: a milestone arriving mid-stream lands after the newest live line des
 
 test("live: a milestone arriving mid-stream lands after the newest live line despite a lagging server clock", async () => {
   const baseline = stateChangedEvent(1, Date.now() - 60_000, "pulling");
+  const server = serveLive();
   const { container, rerender } = render(
     <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} timeline={timelineOf([baseline])} /></I18nextProvider>,
   );
-  const source = latestEventSource();
-  source.onmessage?.({ data: "line 1" } as MessageEvent);
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  server.latest().send("line 1");
   await waitFor(() => assert.ok(linesOf(container).some((line) => line === "line 1")));
 
   // The server's clock lags by 30s: created_at claims a time before the
@@ -289,4 +287,105 @@ test("the truncated banner clears once a historical range is cleared back to a l
     </I18nextProvider>,
   );
   await waitFor(() => assert.equal(view.container.textContent?.includes("More than"), false));
+});
+
+// --- Live mode: refusals and reconnects (GWKS-769) ---
+
+test("live: while the agent is away the stream waits the server's Retry-After and comes back by itself", async () => {
+  const server = serveLive(agentAwayRefusal());
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  assert.ok(await screen.findByText(i18n.t("instance.log.streamRetrying")));
+  assert.equal(screen.queryByText(i18n.t("instance.log.streamFailed")), null, "a refusal that passes by itself is not a failure");
+  assert.equal(server.requests.length, 1);
+  await waitFor(() => assert.equal(server.connections.length, 1), { timeout: 4000 });
+  const waited = server.requests[1].at - server.requests[0].at;
+  assert.ok(waited >= 2000, `asked again after ${waited} ms, before the server's Retry-After of 2 s`);
+  server.latest().send("back again");
+  await waitFor(() => assert.equal(linesOf(container).join("\n"), "back again"));
+  assert.equal(screen.queryByText(i18n.t("instance.log.streamRetrying")), null);
+});
+
+test("live: a refusal without Retry-After ends the stream, and Retry by keyboard opens it again", async () => {
+  const server = serveLive({ kind: "refuse", status: 404, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: "record not found", code: "NOT_FOUND" }) });
+  render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+  assert.ok(await screen.findByText(i18n.t("instance.log.streamFailed"), { exact: false }));
+  const retry = screen.getByRole("button", { name: i18n.t("instance.log.retry") });
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  assert.equal(server.requests.length, 1, "a failed stream is not asked again by itself");
+  retry.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  await waitFor(() => assert.equal(screen.queryByText(i18n.t("instance.log.streamFailed"), { exact: false }), null));
+});
+
+test("live: after a reconnect the replayed tail is not shown twice, and new lines still are", async () => {
+  const server = serveLive();
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  for (const line of ["a", "b", "c"]) server.latest().send(line);
+  await waitFor(() => assert.deepEqual(linesOf(container), ["a", "b", "c"]));
+  server.latest().end();
+  await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
+  // The agent's tail on the new stream: what was shown, then what came while away.
+  for (const line of ["a", "b", "c", "d"]) server.latest().send(line);
+  await waitFor(() => assert.deepEqual(linesOf(container), ["a", "b", "c", "d"]));
+  server.latest().send("e");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["a", "b", "c", "d", "e"]));
+});
+
+test("live: a replay that does not repeat what is shown (a new container) is shown at once", async () => {
+  const server = serveLive();
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  for (const line of ["x", "y"]) server.latest().send(line);
+  await waitFor(() => assert.deepEqual(linesOf(container), ["x", "y"]));
+  server.latest().reset();
+  await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
+  server.latest().send("started again");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["x", "y", "started again"]));
+});
+
+test("live: a replay that may still be the overlap is held only until the burst goes quiet", async () => {
+  const server = serveLive();
+  const { container } = render(
+    <I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>,
+  );
+  await waitFor(() => assert.equal(server.connections.length, 1));
+  for (const line of ["x", "y", "x"]) server.latest().send(line);
+  await waitFor(() => assert.deepEqual(linesOf(container), ["x", "y", "x"]));
+  server.latest().reset();
+  await waitFor(() => assert.equal(server.connections.length, 2), { timeout: 4000 });
+  // "x", "y" could still become "x", "y", "x" (the whole of what is shown):
+  // held while that is possible. When the burst goes quiet instead, only "x"
+  // repeated the end of what is shown, and "y" is new.
+  server.latest().send("x");
+  server.latest().send("y");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(linesOf(container), ["x", "y", "x"], "held while it may still be the replay");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["x", "y", "x", "y"]));
+  server.latest().send("z");
+  await waitFor(() => assert.deepEqual(linesOf(container), ["x", "y", "x", "y", "z"]));
+});
+
+test("live: a lost login on reconnect signs the console out instead of retrying", async () => {
+  const { subscribeSessionChanges } = await import("../src/session.ts");
+  const changes: string[] = [];
+  const unsubscribe = subscribeSessionChanges((change) => changes.push(change));
+  try {
+    const server = serveLive({ kind: "refuse", status: 401, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: "authentication required", code: "AUTHENTICATION_REQUIRED" }) });
+    render(<I18nextProvider i18n={i18n}><LogStream uuid="inst-1" live={true} follow={true} /></I18nextProvider>);
+    assert.ok(await screen.findByText(i18n.t("instance.log.streamFailed"), { exact: false }));
+    await waitFor(() => assert.ok(changes.includes("expired"), `session changes ${changes}`));
+    assert.equal(server.requests.length, 1);
+  } finally {
+    unsubscribe();
+    const { notifySessionAuthenticated } = await import("../src/session.ts");
+    notifySessionAuthenticated();
+  }
 });

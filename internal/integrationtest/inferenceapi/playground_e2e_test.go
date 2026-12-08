@@ -131,16 +131,26 @@ func TestPlaygroundOperationsThroughRealControlPlane(t *testing.T) {
 	t.Run("embeddings JSON", func(t *testing.T) {
 		response := doJSON(t, api, http.MethodPost, "/api/v1/playground/v1/embeddings", `{"model":"all-operations","input":"hello"}`)
 		body := readBody(t, response)
-		if response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"embedding":[0.125,-0.25,0.5]`)) {
+		if response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"embedding":[-0.65234375,0.89453125,-0.39453125,0.45703125]`)) {
 			t.Fatalf("status=%d body=%s", response.StatusCode, body)
 		}
 	})
 
 	t.Run("rerank JSON", func(t *testing.T) {
-		response := doJSON(t, api, http.MethodPost, "/api/v1/playground/v1/rerank", `{"model":"all-operations","query":"hello","documents":["one","two"]}`)
+		response := doJSON(t, api, http.MethodPost, "/api/v1/playground/v1/rerank", `{"model":"all-operations","query":"hello","documents":["two","one"],"top_n":1}`)
 		body := readBody(t, response)
-		if response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"relevance_score":1`)) {
+		var payload struct {
+			Results []struct {
+				Index    int
+				Document struct{ Text string }
+				Score    float64 `json:"relevance_score"`
+			}
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || response.StatusCode != http.StatusOK || len(payload.Results) != 1 {
 			t.Fatalf("status=%d body=%s", response.StatusCode, body)
+		}
+		if best := payload.Results[0]; best.Index != 1 || best.Document.Text != "one" || best.Score <= 0 {
+			t.Fatalf("top result did not match the second input: %+v", best)
 		}
 	})
 

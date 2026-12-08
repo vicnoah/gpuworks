@@ -44,4 +44,18 @@ const (
 	// nodes the degrees must use every pinned card, and on one node one
 	// replica must fit in the pinned cards. {field} is placement.tp.
 	ErrorPlacementParallelCardsMismatch = "PLACEMENT_PARALLEL_CARDS_MISMATCH"
+	// ErrorPlacementGPUDuplicate: the request's placement pins card {gpu}
+	// twice at {field} (the second statement); a card is pinned once.
+	ErrorPlacementGPUDuplicate = "PLACEMENT_GPU_DUPLICATE"
+	// ErrorPlacementGPUCountRejected: the template's placement rule does not
+	// take the {requested} cards per node the request states at {field}
+	// (placement.tp or placement.gpus); on cards like those of node {node},
+	// which has {node_gpus} of them (the template's cards of the same memory), it takes
+	// {accepted} (a list of counts, none above {node_gpus}). {detail} is the
+	// rule's own reason.
+	ErrorPlacementGPUCountRejected = "PLACEMENT_GPU_COUNT_REJECTED"
+	// ErrorPlacementGPUCountExceedsNode: as ErrorPlacementGPUCountRejected,
+	// but every count in {accepted} is more than the {node_gpus} cards node
+	// {node} has: the launch needs a node with more cards, or another spec.
+	ErrorPlacementGPUCountExceedsNode = "PLACEMENT_GPU_COUNT_EXCEEDS_NODE"
 )

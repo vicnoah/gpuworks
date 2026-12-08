@@ -40,9 +40,43 @@ const (
 	// marker, confirming itself and rolling back. A release from before
 	// console upgrades does not know it and exits non-zero.
 	ConsoleUpgradeProtocolCommand = "console-upgrade-protocol"
-	// ConsoleUpgradeProtocol is the protocol this build speaks.
-	ConsoleUpgradeProtocol = 1
+	// ConsoleUpgradeProtocol is the protocol this build speaks. Protocol 2
+	// adds copying the replicated database into the snapshot at the first
+	// start (docs/adr/0108 decision 5).
+	ConsoleUpgradeProtocol = 2
+	// consoleProtocolSQLite and consoleProtocolReplica are what a release must
+	// speak to be installed from the console over each kind of database.
+	consoleProtocolSQLite  = 1
+	consoleProtocolReplica = 2
 )
+
+// ConsoleProtocolError is a release that cannot be installed from the
+// console over this database: it predates console upgrades, or it does not
+// complete the snapshot of a replicated database at its first start. Nothing
+// was changed; `gpuworks upgrade --archive` on the host installs it.
+type ConsoleProtocolError struct {
+	Release  string
+	Required int
+}
+
+func (e *ConsoleProtocolError) Error() string {
+	if e.Required <= consoleProtocolSQLite {
+		return fmt.Sprintf("release %s cannot be installed from the console: it predates console upgrades and could not "+
+			"confirm or roll back its own start; run `gpuworks upgrade --archive <file>` on the server host", e.Release)
+	}
+	return fmt.Sprintf("release %s cannot be installed from the console: it speaks console upgrade protocol below %d and could not "+
+		"snapshot the replicated database before its first start; run `gpuworks upgrade --archive <file>` on the server host", e.Release, e.Required)
+}
+
+// InServiceDatabase is the running server's database as staging sees it.
+type InServiceDatabase struct {
+	// Snapshot writes a consistent copy of a SQLite database to dest.
+	Snapshot func(dest string) error
+	// Replicated is a single member on the replicated database. It cannot be
+	// copied while it runs: the new release's first start copies it before
+	// opening it, and Snapshot is not called.
+	Replicated bool
+}
 
 // ErrAlreadyAtRelease is an archive holding the release that is running.
 var ErrAlreadyAtRelease = errors.New("the archive holds the release this server already runs")
@@ -65,6 +99,10 @@ type PendingUpgrade struct {
 	StartedAt string `json:"started_at"`
 	// Starts counts the starts of the new binary so far.
 	Starts int `json:"starts"`
+	// ReplicaPending means the snapshot does not hold the replicated database
+	// yet: the new release's first start copies it before opening it. It is
+	// not derivable without decompressing the snapshot at every start.
+	ReplicaPending bool `json:"replica_pending,omitempty"`
 }
 
 // ConfirmedRollback recognizes today's explicit result and the exact success
@@ -92,10 +130,12 @@ type InServiceUpgrade struct {
 // given), leaves the marker and swaps the binary. The caller restarts the
 // process afterwards. Nothing is changed when an error is returned.
 func (i *Installer) StageInService(ctx context.Context, from string, archive io.Reader, snapshotDB func(dest string) error, by string) (InServiceUpgrade, error) {
-	return i.StageSelectedInService(ctx, from, archive, snapshotDB, by, "", "")
+	return i.StageSelectedInService(ctx, from, archive, InServiceDatabase{Snapshot: snapshotDB}, by, "", "")
 }
 
-func (i *Installer) StageSelectedInService(ctx context.Context, from string, archive io.Reader, snapshotDB func(dest string) error, by, expected, attempt string) (InServiceUpgrade, error) {
+// StageSelectedInService is StageInService for the release the console
+// selected (expected), over the database db describes.
+func (i *Installer) StageSelectedInService(ctx context.Context, from string, archive io.Reader, db InServiceDatabase, by, expected, attempt string) (InServiceUpgrade, error) {
 	unlock, err := i.lockUpgrade(ctx)
 	if err != nil {
 		return InServiceUpgrade{}, err
@@ -124,7 +164,11 @@ func (i *Installer) StageSelectedInService(ctx context.Context, from string, arc
 	if build.ReleaseID == from {
 		return InServiceUpgrade{}, ErrAlreadyAtRelease
 	}
-	if err := i.checkConsoleProtocol(ctx, staged, build.ReleaseID); err != nil {
+	required := consoleProtocolSQLite
+	if db.Replicated {
+		required = consoleProtocolReplica
+	}
+	if err := i.checkConsoleProtocol(ctx, staged, build.ReleaseID, required); err != nil {
 		return InServiceUpgrade{}, err
 	}
 	if err := i.checkEdition(ctx, staged, build.ReleaseID, false, true); err != nil {
@@ -132,26 +176,33 @@ func (i *Installer) StageSelectedInService(ctx context.Context, from string, arc
 	}
 
 	at := i.deps.now()
-	snapshot := filepath.Join(i.layout.TmpDir(), "gpuworks.db.snapshot")
-	_ = os.Remove(snapshot)
-	defer func() { _ = os.Remove(snapshot) }()
-	if err := snapshotDB(snapshot); err != nil {
-		return InServiceUpgrade{}, fmt.Errorf("snapshot the database: %w", err)
+	entries := []backupEntry{
+		{path: filepath.Join(i.layout.DataDir, "master.key"), name: backupDataPrefix + "master.key"},
+		{path: i.layout.ConfigPath(), name: archiveName(i.layout, i.layout.ConfigPath())},
+		{path: i.layout.helperPath(), name: helperArchivePath()},
+		{path: i.layout.Binary(), name: binaryPath()},
+	}
+	if !db.Replicated {
+		if db.Snapshot == nil {
+			return InServiceUpgrade{}, errors.New("no database to snapshot")
+		}
+		snapshot := filepath.Join(i.layout.TmpDir(), "gpuworks.db.snapshot")
+		_ = os.Remove(snapshot)
+		defer func() { _ = os.Remove(snapshot) }()
+		if err := db.Snapshot(snapshot); err != nil {
+			return InServiceUpgrade{}, fmt.Errorf("snapshot the database: %w", err)
+		}
+		entries = append([]backupEntry{{path: snapshot, name: backupDataPrefix + "gpuworks.db"}}, entries...)
 	}
 	if err := mkdirAll(i.layout.BackupsDir, dirMode); err != nil {
 		return InServiceUpgrade{}, err
 	}
 	backup := i.layout.BackupPath(from, at)
-	if err := i.writeBackupEntries(backup, at, []backupEntry{
-		{path: snapshot, name: backupDataPrefix + "gpuworks.db"},
-		{path: filepath.Join(i.layout.DataDir, "master.key"), name: backupDataPrefix + "master.key"},
-		{path: i.layout.ConfigPath(), name: archiveName(i.layout, i.layout.ConfigPath())},
-		{path: i.layout.Binary(), name: binaryPath()},
-	}); err != nil {
+	if err := i.writeBackupEntries(backup, at, entries); err != nil {
 		return InServiceUpgrade{}, fmt.Errorf("create the pre-upgrade backup: %w", err)
 	}
 
-	pending := PendingUpgrade{Attempt: attempt, From: from, To: build.ReleaseID, Backup: backup, By: by, StartedAt: stampNow(at)}
+	pending := PendingUpgrade{Attempt: attempt, From: from, To: build.ReleaseID, Backup: backup, By: by, StartedAt: stampNow(at), ReplicaPending: db.Replicated}
 	if err := writePending(i.layout, pending); err != nil {
 		return InServiceUpgrade{}, err
 	}
@@ -187,15 +238,14 @@ func (i *Installer) checkArchive(ctx context.Context, archivePath, staged string
 // never confirm itself or roll back, and the marker it leaves behind would be
 // read by whatever release starts next. `gpuworks upgrade` installs it
 // instead: the CLI watches the new release itself.
-func (i *Installer) checkConsoleProtocol(ctx context.Context, staged, releaseID string) error {
+func (i *Installer) checkConsoleProtocol(ctx context.Context, staged, releaseID string, required int) error {
 	out, err := i.deps.Run.Output(ctx, Command{Path: staged, Args: []string{ConsoleUpgradeProtocolCommand}})
 	if err == nil {
-		if n, convErr := strconv.Atoi(strings.TrimSpace(out)); convErr == nil && n >= ConsoleUpgradeProtocol {
+		if n, convErr := strconv.Atoi(strings.TrimSpace(out)); convErr == nil && n >= required {
 			return nil
 		}
 	}
-	return &ArchiveError{Err: fmt.Errorf("release %s cannot be installed from the console: it predates console upgrades and could not "+
-		"confirm or roll back its own start; run `gpuworks upgrade --archive <file>` on the server host", releaseID)}
+	return &ConsoleProtocolError{Release: releaseID, Required: required}
 }
 
 // saveArchive writes an uploaded archive to dir, bounded in size.
@@ -228,23 +278,61 @@ type StartGuard struct {
 	// Discarded is a marker left for another release, removed without
 	// counting this start.
 	Discarded *PendingUpgrade
+	// Finished is the snapshot of an interrupted restore this start finished.
+	Finished string
+	// Hold means the database must not be opened after the error GuardStart
+	// returned with it: the snapshot does not hold the replicated database
+	// yet, or a restore of it is half done (docs/adr/0108 decision 5).
+	Hold bool
 }
 
 // GuardStart runs at every start of the server, before it opens the
 // database; running is the release starting and mode the service mode
-// (systemd or nohup) the install history records. Without a marker it does
+// (systemd or nohup) the install history records.
+//
+// It first finishes a restore of the replicated database that was
+// interrupted (docs/adr/0108 decision 7). Without a marker it then does
 // nothing. A marker for another release is stale (the binary was replaced
 // some other way, by `gpuworks upgrade` or by hand) and is removed: counting
 // against it would roll back a release that never failed. Otherwise it counts
-// this start; when the new binary has used up its starts it restores the
-// snapshot (the database, the master key, server.yaml and the previous
+// this start before anything else; while the snapshot still lacks the
+// replicated database it copies it in, and when that fails, or when the new
+// binary has used up its starts, it restores the snapshot (the database when
+// the snapshot holds it, the master key, server.yaml and the previous
 // binary), records the failed upgrade and removes the marker.
 func GuardStart(layout Layout, running, mode string, now time.Time) (StartGuard, error) {
-	return guardStart(layout, running, mode, now, osuser.LookupGroup)
+	return GuardStartFor(layout, running, mode, now, StartPolicy{})
+}
+
+// GuardStartFor is GuardStart for a build with the policy it starts under.
+// The zero policy is GuardStart's, the community build's.
+func GuardStartFor(layout Layout, running, mode string, now time.Time, policy StartPolicy) (StartGuard, error) {
+	return guardStartPolicy(layout, running, mode, now, Deps{LookupGroup: osuser.LookupGroup}, policy)
 }
 
 func guardStart(layout Layout, running, mode string, now time.Time, lookupGroup func(string) (*osuser.Group, error)) (StartGuard, error) {
+	return guardStartWith(layout, running, mode, now, Deps{LookupGroup: lookupGroup})
+}
+
+func guardStartWith(layout Layout, running, mode string, now time.Time, deps Deps) (StartGuard, error) {
+	return guardStartPolicy(layout, running, mode, now, deps, StartPolicy{})
+}
+
+func guardStartPolicy(layout Layout, running, mode string, now time.Time, deps Deps, policy StartPolicy) (StartGuard, error) {
+	installer := &Installer{layout: layout, deps: deps, errorCodes: policy.ErrorCodes}
+	journal, err := readRestoreJournal(layout.DataDir)
+	var foreign *ForeignRestoreError
+	if errors.As(err, &foreign) {
+		// Another restore is half done; the store refuses to open, naming it.
+		return StartGuard{}, nil
+	}
+	if err != nil {
+		return StartGuard{Hold: true}, err
+	}
 	pending, err := readPending(layout)
+	if journal != nil {
+		return installer.finishJournaledRestore(journal.Archive, pending, mode, now)
+	}
 	if err != nil || pending == nil {
 		return StartGuard{}, err
 	}
@@ -252,32 +340,90 @@ func guardStart(layout Layout, running, mode string, now time.Time, lookupGroup 
 		if err := os.Remove(layout.PendingUpgradePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return StartGuard{}, err
 		}
+		if pending.ReplicaPending {
+			// It never got its database; it is not a way back.
+			_ = os.Remove(pending.Backup)
+		}
 		return StartGuard{Discarded: pending}, nil
 	}
+	hold := pending.ReplicaPending
 	pending.Starts++
-	if pending.Starts <= maxUpgradeStarts {
+	if err := writePending(layout, *pending); err != nil {
+		return StartGuard{Hold: hold}, err
+	}
+	if refusal, err := installer.refusesDatabase(policy); err != nil || refusal != nil {
+		if err != nil {
+			return StartGuard{Pending: pending, Hold: true}, err
+		}
+		return installer.rollBackRefusedStart(pending, mode, now, refusal)
+	}
+	cause := ""
+	switch {
+	case pending.Starts > maxUpgradeStarts:
+		cause = fmt.Sprintf("%s did not come up after %d starts", pending.To, maxUpgradeStarts)
+		if pending.ReplicaPending {
+			cause += "; the snapshot of the replicated database never completed"
+		}
+	case pending.ReplicaPending:
+		if err := installer.completeReplicaSnapshot(pending.Backup); err != nil {
+			cause = fmt.Sprintf("%s did not start: the snapshot of the replicated database did not complete: %v", pending.To, err)
+			break
+		}
+		pending.ReplicaPending = false
 		if err := writePending(layout, *pending); err != nil {
-			return StartGuard{}, err
+			return StartGuard{Pending: pending, Hold: true}, err
 		}
 		return StartGuard{Pending: pending}, nil
+	default:
+		return StartGuard{Pending: pending}, nil
 	}
-	installer := &Installer{layout: layout, deps: Deps{LookupGroup: lookupGroup}}
-	restoreErr := installer.restoreBackup(pending.Backup)
-	cause := fmt.Sprintf("%s did not come up after %d starts", pending.To, maxUpgradeStarts)
+	return installer.rollBackStart(pending, mode, now, cause, hold)
+}
+
+// rollBackStart restores the pending upgrade's snapshot and records the
+// failure. hold carries whether the database is unsafe to open should the
+// restore fail.
+func (i *Installer) rollBackStart(pending *PendingUpgrade, mode string, now time.Time, cause string, hold bool) (StartGuard, error) {
+	restoreErr := i.restoreBackup(pending.Backup)
 	if restoreErr != nil {
 		cause += "; restoring " + pending.Backup + " failed: " + restoreErr.Error()
 	}
-	_ = AppendHistory(layout.HistoryPath(), HistoryEntry{
+	_ = AppendHistory(i.layout.HistoryPath(), HistoryEntry{
 		Attempt: pending.Attempt, RolledBack: restoreErr == nil, Action: ActionUpgrade, Result: "failed", ReleaseID: pending.To, PreviousReleaseID: pending.From,
 		Backup: pending.Backup, Mode: mode, By: pending.By, At: stampNow(now), Error: cause,
 	}, 0o600)
 	if restoreErr != nil {
 		// Leave the marker counting: the operator restores by hand, and the
-		// record above says from which archive.
-		return StartGuard{Pending: pending}, fmt.Errorf("roll back the upgrade to %s: %w", pending.To, restoreErr)
+		// record above says from which archive. A restore journal left behind
+		// means the database is mid-restore.
+		if journal, _ := readRestoreJournal(i.layout.DataDir); journal != nil {
+			hold = true
+		}
+		return StartGuard{Pending: pending, Hold: hold}, fmt.Errorf("roll back the upgrade to %s: %w", pending.To, restoreErr)
 	}
-	_ = os.Remove(layout.PendingUpgradePath())
+	_ = os.Remove(i.layout.PendingUpgradePath())
 	return StartGuard{Pending: pending, RolledBack: true}, nil
+}
+
+// finishJournaledRestore completes the restore the journal records. When it
+// was a console rollback, the failed upgrade is recorded and its marker
+// removed. Either way the binary on disk may not be the one running, so the
+// caller exits and the service manager starts whatever is installed now.
+func (i *Installer) finishJournaledRestore(archive string, pending *PendingUpgrade, mode string, now time.Time) (StartGuard, error) {
+	if err := i.restoreBackup(archive); err != nil {
+		return StartGuard{Hold: true}, fmt.Errorf("finish the interrupted restore of %s: %w", archive, err)
+	}
+	guard := StartGuard{RolledBack: true, Finished: archive}
+	if pending != nil && filepath.Clean(pending.Backup) == filepath.Clean(archive) {
+		guard.Pending = pending
+		_ = AppendHistory(i.layout.HistoryPath(), HistoryEntry{
+			Attempt: pending.Attempt, RolledBack: true, Action: ActionUpgrade, Result: "failed", ReleaseID: pending.To, PreviousReleaseID: pending.From,
+			Backup: pending.Backup, Mode: mode, By: pending.By, At: stampNow(now),
+			Error: fmt.Sprintf("%s did not come up after %d starts", pending.To, maxUpgradeStarts),
+		}, 0o600)
+		_ = os.Remove(i.layout.PendingUpgradePath())
+	}
+	return guard, nil
 }
 
 // ErrHistoryNotRecorded is returned, wrapped, by a confirmation that

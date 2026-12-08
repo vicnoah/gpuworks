@@ -29,8 +29,9 @@ type instanceNoteRule func(inst *store.Instance, held map[int]store.GPU) []messa
 var instanceNoteRules = []instanceNoteRule{foreignCardNote}
 
 // InstanceNotes is the notes of each live instance of insts, by UUID. It
-// reads the held cards of the nodes the live instances run on once, however
-// many instances there are (Rows.HeldCards).
+// reads the held cards of the nodes the live instances run on, and which of
+// those nodes have no runtime, once each, however many instances there are
+// (Rows.HeldCards, Rows.NodesWithoutRuntime).
 func InstanceNotes(rows Rows, insts []store.Instance) map[string][]messages.Warning {
 	out := map[string][]messages.Warning{}
 	var nodeIDs []uint
@@ -49,22 +50,40 @@ func InstanceNotes(rows Rows, insts []store.Instance) map[string][]messages.Warn
 			held[nodeID][card.Index] = card
 		}
 	}
+	withoutRuntime := rows.NodesWithoutRuntime(nodeIDs)
 	for i := range insts {
 		inst := &insts[i]
-		if !instanceLive(inst) || len(held[inst.NodeID]) == 0 {
+		if !instanceLive(inst) {
 			continue
 		}
 		var notes []messages.Warning
-		for _, rule := range instanceNoteRules {
-			found := rule(inst, held[inst.NodeID])
-			sort.SliceStable(found, func(a, b int) bool { return found[a].Code < found[b].Code })
-			notes = append(notes, found...)
+		if node, ok := withoutRuntime[inst.NodeID]; ok {
+			notes = append(notes, nodeRuntimeNote(node))
+		}
+		if len(held[inst.NodeID]) > 0 {
+			for _, rule := range instanceNoteRules {
+				found := rule(inst, held[inst.NodeID])
+				sort.SliceStable(found, func(a, b int) bool { return found[a].Code < found[b].Code })
+				notes = append(notes, found...)
+			}
 		}
 		if len(notes) > 0 {
 			out[inst.UUID] = notes
 		}
 	}
 	return out
+}
+
+// nodeRuntimeNote says the instance's node has no runtime (ADR 0097): it
+// can be neither started, checked nor removed there until the runtime comes
+// up. A replica placed just before the platform cordoned the node waits in
+// pending with this as its reason; one that runs may still run, unseen.
+func nodeRuntimeNote(node store.Node) messages.Warning {
+	code := messages.InstanceNodeRuntimeSetupFailed
+	if node.RuntimeGPUBlocked == proto.RuntimeUnavailableUnreachable {
+		code = messages.InstanceNodeRuntimeUnreachable
+	}
+	return messages.NewWarning(code, map[string]any{"node": node.DisplayName()})
 }
 
 // instanceLive is an instance whose row still means it is, or is about to

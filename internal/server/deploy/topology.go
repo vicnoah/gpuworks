@@ -222,3 +222,37 @@ func PlacementDataParallel(engine string, quickDP int, templateArgs, userArgs []
 	}
 	return dp, nil
 }
+
+// ExpertParallelAcrossReplicas reports whether the launch spreads a MoE
+// model's routed experts over every data-parallel replica: vLLM with
+// --enable-expert-parallel (or its -ep alias) sizes the expert-parallel group
+// as TP × DP, so each replica holds only its share of the experts while the
+// rest of the model stays whole in every replica. Placement sizes the memory a
+// card needs from it (estimate.ExpertParallelReplicaWeightBytes). Other engines
+// and an unreadable or symbolic switch report false: the conservative
+// direction, where every replica is charged the whole model.
+func ExpertParallelAcrossReplicas(engine string, templateArgs, userArgs []string) bool {
+	if engine != EngineVLLM {
+		return false
+	}
+	args := append(append([]string(nil), templateArgs...), userArgs...)
+	on, symbolic, err := topologySwitch(args, "--enable-expert-parallel")
+	if err != nil || symbolic {
+		return false
+	}
+	if on {
+		return true
+	}
+	// The short alias carries no value; a later --no-enable-expert-parallel
+	// already turned the long form off above, so only an alias after it counts.
+	last := -1
+	for index, argument := range args {
+		switch argument {
+		case "-ep":
+			last = index
+		case "--no-enable-expert-parallel", "--enable-expert-parallel=false":
+			last = -1
+		}
+	}
+	return last >= 0
+}

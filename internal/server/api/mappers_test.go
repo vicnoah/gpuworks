@@ -6,10 +6,11 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelDTODoesNotExposeEngineSupportClaims(t *testing.T) {
-	st, err := store.Open("file:model_mapper_engine_fields_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "model_mapper_engine_fields_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestRedactAcquisitionSecrets(t *testing.T) {
 }
 
 func TestModelDTOProjectsEditableInferenceConfig(t *testing.T) {
-	st, err := store.Open("file:model_mapper_inference_config_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "model_mapper_inference_config_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestModelDTOProjectsEditableInferenceConfig(t *testing.T) {
 }
 
 func TestModelDTOHonorsExplicitlyClearedOperationsForCatalogModel(t *testing.T) {
-	st, err := store.Open("file:model_mapper_cleared_operations_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "model_mapper_cleared_operations_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,7 +29,7 @@ func TestHealthOnTheWire(t *testing.T) {
 		return healthcheck.Health{Status: healthcheck.StatusOff}
 	}})
 	wire := func(id uint, enabled bool) string {
-		raw, err := json.Marshal(s.Health(id, enabled, 60))
+		raw, err := json.Marshal(s.Health(id, enabled, 60, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,97 @@ func TestHealthOnTheWire(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
 		}
 	}
-	if got := New(Deps{}).Health(1, true, 30); got.Status != "pending" || got.ThresholdSec != 30 {
+	if got := New(Deps{}).Health(1, true, 30, nil); got.Status != "pending" || got.ThresholdSec != 30 {
 		t.Errorf("no checker wired: %+v", got)
+	}
+}
+
+// The checker's latest result can be up to a round old. With no replica
+// ready now, an ok from before the last one went away reads no_replica,
+// keeping the checks as history; failed, timeout and pending stand, and
+// so does everything when readiness is not known (GWKS-611).
+func TestHealthOkNeedsAReadyReplica(t *testing.T) {
+	ok := healthcheck.Probe{AtMS: 9, Status: healthcheck.StatusOK, LatencyMS: 80, HTTPStatus: 200, InstanceUUID: "i-1"}
+	failed := healthcheck.Probe{AtMS: 9, Status: healthcheck.StatusFailed, LatencyMS: 5, HTTPStatus: 503, Message: "MODEL_NODE_OFFLINE"}
+	found := map[uint]healthcheck.Health{
+		1: {Status: healthcheck.StatusOK, Recent: []healthcheck.Probe{ok}},
+		2: {Status: healthcheck.StatusFailed, Recent: []healthcheck.Probe{failed}},
+		3: {Status: healthcheck.StatusTimeout, Recent: []healthcheck.Probe{{AtMS: 9, Status: healthcheck.StatusTimeout, LatencyMS: 60000}}},
+	}
+	s := New(Deps{Health: func(id uint) healthcheck.Health {
+		if h, ok := found[id]; ok {
+			return h
+		}
+		return healthcheck.Health{Status: healthcheck.StatusOff}
+	}})
+	zero, one := 0, 1
+	for _, tc := range []struct {
+		name  string
+		id    uint
+		ready *int
+		want  string
+	}{
+		{"ok with a ready replica", 1, &one, "ok"},
+		{"ok with none ready", 1, &zero, "no_replica"},
+		{"ok, readiness unknown", 1, nil, "ok"},
+		{"failed with none ready", 2, &zero, "failed"},
+		{"timeout with none ready", 3, &zero, "timeout"},
+		{"pending with none ready", 4, &zero, "pending"},
+	} {
+		got := s.Health(tc.id, true, 60, tc.ready)
+		if got.Status != tc.want {
+			t.Errorf("%s: status %q, want %q", tc.name, got.Status, tc.want)
+		}
+		if tc.id <= 3 && (got.Last == nil || got.Last.AtMS != 9) {
+			t.Errorf("%s: the last check is history and stays: %+v", tc.name, got.Last)
+		}
+	}
+	if got := s.Health(1, false, 60, &zero); got.Status != "off" {
+		t.Errorf("check off: %q", got.Status)
+	}
+}
+
+// A no_replica or failed result the checker took with no replica ready is
+// contradicted once one is: it reads pending until the checker's check
+// again, which comes as soon as the checker sees the replica (GWKS-628).
+// A failure taken with a replica ready, a timeout, and anything while none
+// is ready read as they are.
+func TestHealthContradictedByAReadyReplicaReadsPending(t *testing.T) {
+	failed := healthcheck.Probe{AtMS: 9, Status: healthcheck.StatusFailed, LatencyMS: 5, HTTPStatus: 503, Message: "MODEL_NODE_OFFLINE"}
+	timeout := healthcheck.Probe{AtMS: 9, Status: healthcheck.StatusTimeout, LatencyMS: 60000}
+	found := map[uint]healthcheck.Health{
+		1: {Status: healthcheck.StatusFailed, AwaitingReplica: true, Recent: []healthcheck.Probe{failed}},
+		2: {Status: healthcheck.StatusNoReplica, AwaitingReplica: true},
+		3: {Status: healthcheck.StatusFailed, Recent: []healthcheck.Probe{failed}},
+		4: {Status: healthcheck.StatusTimeout, AwaitingReplica: true, Recent: []healthcheck.Probe{timeout}},
+		5: {Status: healthcheck.StatusNoReplica},
+	}
+	s := New(Deps{Health: func(id uint) healthcheck.Health { return found[id] }})
+	zero, one := 0, 1
+	for _, tc := range []struct {
+		name  string
+		id    uint
+		ready *int
+		want  string
+	}{
+		{"failed with none ready, one ready now", 1, &one, "pending"},
+		{"failed with none ready, still none", 1, &zero, "failed"},
+		{"failed with none ready, readiness unknown", 1, nil, "failed"},
+		{"no replica, one ready now", 2, &one, "pending"},
+		{"no replica, still none", 2, &zero, "no_replica"},
+		// The gateway found none while a replica was ready (draining):
+		// not waited on, so it reads as it is.
+		{"no replica with one ready, not waited on", 5, &one, "no_replica"},
+		{"failed with a replica ready", 3, &one, "failed"},
+		{"timeout with none ready, one ready now", 4, &one, "timeout"},
+	} {
+		got := s.Health(tc.id, true, 60, tc.ready)
+		if got.Status != tc.want {
+			t.Errorf("%s: status %q, want %q", tc.name, got.Status, tc.want)
+		}
+	}
+	// The result is history either way.
+	if got := s.Health(1, true, 60, &one); got.Last == nil || got.Last.Status != "failed" || len(got.Recent) != 1 {
+		t.Errorf("the contradicted check is not kept: %+v", got)
 	}
 }

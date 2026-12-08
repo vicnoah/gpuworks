@@ -88,6 +88,11 @@ func TestNativeWriterAdmissionWaitsForActualCompletion(t *testing.T) {
 	requireDatabaseHelper(t)
 	for _, mode := range []string{"commit", "rollback", "automatic-rollback", "unknown-commit"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "unknown-commit" {
+				// The unmodified client reports the timed-out COMMIT as
+				// driver.ErrBadConn.
+				requirePatchedDqliteClient(t)
+			}
 			db := contentionDatabase(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()

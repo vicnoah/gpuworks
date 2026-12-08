@@ -285,14 +285,19 @@
         "group": "model",
         "enum": [
           "apertus2509",
+          "auto",
+          "beam",
           "cohere_command4",
           "deepseek-r1",
           "deepseek-v3",
           "deepseek-v4",
           "deepseek-v41",
           "dots",
+          "ernie55",
+          "flint",
           "gemma4",
           "gigachat35",
+          "gigachat4",
           "glm45",
           "gpt-oss",
           "granite_thinking_parser",
@@ -316,8 +321,11 @@
           "poolside_v1",
           "qwen3",
           "qwen3-thinking",
+          "qwen4",
+          "response_template",
           "step3",
-          "step3p5"
+          "step3p5",
+          "xing4_0"
         ],
         "options": [
           {
@@ -325,6 +333,20 @@
             "label": {
               "en": "apertus2509",
               "zh": "apertus2509"
+            }
+          },
+          {
+            "value": "auto",
+            "label": {
+              "en": "auto",
+              "zh": "auto"
+            }
+          },
+          {
+            "value": "beam",
+            "label": {
+              "en": "beam",
+              "zh": "beam"
             }
           },
           {
@@ -370,6 +392,20 @@
             }
           },
           {
+            "value": "ernie55",
+            "label": {
+              "en": "ernie55",
+              "zh": "ernie55"
+            }
+          },
+          {
+            "value": "flint",
+            "label": {
+              "en": "flint",
+              "zh": "flint"
+            }
+          },
+          {
             "value": "gemma4",
             "label": {
               "en": "gemma4",
@@ -381,6 +417,13 @@
             "label": {
               "en": "gigachat35",
               "zh": "gigachat35"
+            }
+          },
+          {
+            "value": "gigachat4",
+            "label": {
+              "en": "gigachat4",
+              "zh": "gigachat4"
             }
           },
           {
@@ -545,6 +588,20 @@
             }
           },
           {
+            "value": "qwen4",
+            "label": {
+              "en": "qwen4",
+              "zh": "qwen4"
+            }
+          },
+          {
+            "value": "response_template",
+            "label": {
+              "en": "response_template",
+              "zh": "response_template"
+            }
+          },
+          {
             "value": "step3",
             "label": {
               "en": "step3",
@@ -556,6 +613,13 @@
             "label": {
               "en": "step3p5",
               "zh": "step3p5"
+            }
+          },
+          {
+            "value": "xing4_0",
+            "label": {
+              "en": "xing4_0",
+              "zh": "xing4_0"
             }
           }
         ],
@@ -577,6 +641,8 @@
         "group": "model",
         "enum": [
           "apertus2509",
+          "auto",
+          "beam",
           "cohere_command4",
           "deepseekv3",
           "deepseekv31",
@@ -584,16 +650,21 @@
           "deepseekv4",
           "deepseekv41",
           "dots",
+          "ernie55",
+          "flint",
           "gemma4",
           "gigachat3",
           "gigachat35",
+          "gigachat4",
           "glm",
           "glm45",
           "glm47",
           "gpt-oss",
+          "granite_toolcall_parser",
           "hermes",
           "hunyuan",
           "inkling",
+          "inkling2",
           "interns1",
           "iquest_q1",
           "k2_horizon",
@@ -614,10 +685,13 @@
           "qwen",
           "qwen25",
           "qwen3_coder",
+          "qwen4",
+          "response_template",
           "spark25",
           "step3",
           "step3p5",
-          "trinity"
+          "trinity",
+          "xing4_0"
         ],
         "options": [
           {
@@ -625,6 +699,20 @@
             "label": {
               "en": "apertus2509",
               "zh": "apertus2509"
+            }
+          },
+          {
+            "value": "auto",
+            "label": {
+              "en": "auto",
+              "zh": "auto"
+            }
+          },
+          {
+            "value": "beam",
+            "label": {
+              "en": "beam",
+              "zh": "beam"
             }
           },
           {
@@ -677,6 +765,20 @@
             }
           },
           {
+            "value": "ernie55",
+            "label": {
+              "en": "ernie55",
+              "zh": "ernie55"
+            }
+          },
+          {
+            "value": "flint",
+            "label": {
+              "en": "flint",
+              "zh": "flint"
+            }
+          },
+          {
             "value": "gemma4",
             "label": {
               "en": "gemma4",
@@ -695,6 +797,13 @@
             "label": {
               "en": "gigachat35",
               "zh": "gigachat35"
+            }
+          },
+          {
+            "value": "gigachat4",
+            "label": {
+              "en": "gigachat4",
+              "zh": "gigachat4"
             }
           },
           {
@@ -726,6 +835,13 @@
             }
           },
           {
+            "value": "granite_toolcall_parser",
+            "label": {
+              "en": "granite_toolcall_parser",
+              "zh": "granite_toolcall_parser"
+            }
+          },
+          {
             "value": "hermes",
             "label": {
               "en": "hermes",
@@ -744,6 +860,13 @@
             "label": {
               "en": "inkling",
               "zh": "inkling"
+            }
+          },
+          {
+            "value": "inkling2",
+            "label": {
+              "en": "inkling2",
+              "zh": "inkling2"
             }
           },
           {
@@ -887,6 +1010,20 @@
             }
           },
           {
+            "value": "qwen4",
+            "label": {
+              "en": "qwen4",
+              "zh": "qwen4"
+            }
+          },
+          {
+            "value": "response_template",
+            "label": {
+              "en": "response_template",
+              "zh": "response_template"
+            }
+          },
+          {
             "value": "spark25",
             "label": {
               "en": "spark25",
@@ -913,6 +1050,13 @@
               "en": "trinity",
               "zh": "trinity"
             }
+          },
+          {
+            "value": "xing4_0",
+            "label": {
+              "en": "xing4_0",
+              "zh": "xing4_0"
+            }
           }
         ],
         "engines": [
@@ -938,7 +1082,9 @@
         },
         "engines": [
           "sglang"
-        ]
+        ],
+        "layout": "quick",
+        "order": 32
       },
       {
         "key": "gpu_memory_utilization",
@@ -1163,14 +1309,17 @@
           "en": "Speculative Decoding Algorithm",
           "zh": "投机解码算法"
         },
-        "type": "enum",
-        "control": "select",
+        "type": "string",
+        "control": "combobox",
         "group": "speculative",
         "enum": [
           "EAGLE",
           "EAGLE3",
           "NEXTN",
+          "DFLASH",
           "DSPARK",
+          "UNO",
+          "FROZEN_KV_MTP",
           "NGRAM",
           "STANDALONE"
         ],
@@ -1197,10 +1346,31 @@
             }
           },
           {
+            "value": "DFLASH",
+            "label": {
+              "en": "DFlash",
+              "zh": "DFlash"
+            }
+          },
+          {
             "value": "DSPARK",
             "label": {
               "en": "DSpark",
               "zh": "DSpark"
+            }
+          },
+          {
+            "value": "UNO",
+            "label": {
+              "en": "UNO",
+              "zh": "UNO"
+            }
+          },
+          {
+            "value": "FROZEN_KV_MTP",
+            "label": {
+              "en": "Frozen KV MTP",
+              "zh": "Frozen KV MTP"
             }
           },
           {
@@ -1223,8 +1393,8 @@
           "zh": "选择算法"
         },
         "help": {
-          "en": "For vLLM the list is only suggestions: type any method name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang, choose from the list. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
-          "zh": "vLLM 的列表只是建议，可直接输入引擎支持的任意方法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 只能从列表中选择。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
+          "en": "The list is only suggestions: type any algorithm name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang a known name in another case takes SGLang's spelling, and vLLM's mtp and draft_model become NEXTN and STANDALONE. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
+          "zh": "列表只是建议，可直接输入引擎支持的任意算法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 下大小写不同的已知名字会换成 SGLang 的写法，vLLM 的 mtp、draft_model 会换成 NEXTN、STANDALONE。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
         },
         "engines": [
           "sglang"
@@ -1694,6 +1864,7 @@
           "openai_gptoss",
           "poolside_v1",
           "qwen3",
+          "qwen4",
           "seed_oss",
           "step3",
           "step3p5"
@@ -1924,6 +2095,13 @@
             }
           },
           {
+            "value": "qwen4",
+            "label": {
+              "en": "Qwen4",
+              "zh": "Qwen4"
+            }
+          },
+          {
             "value": "seed_oss",
             "label": {
               "en": "seed_oss",
@@ -2009,6 +2187,7 @@
           "pythonic",
           "qwen3_coder",
           "qwen3_xml",
+          "qwen4",
           "seed_oss",
           "step3",
           "step3p5",
@@ -2345,6 +2524,13 @@
             }
           },
           {
+            "value": "qwen4",
+            "label": {
+              "en": "Qwen4",
+              "zh": "Qwen4"
+            }
+          },
+          {
             "value": "seed_oss",
             "label": {
               "en": "seed_oss",
@@ -2396,7 +2582,9 @@
         },
         "engines": [
           "vllm"
-        ]
+        ],
+        "layout": "quick",
+        "order": 32
       },
       {
         "key": "limit_mm_per_prompt",
@@ -3133,8 +3321,8 @@
           "zh": "选择算法"
         },
         "help": {
-          "en": "For vLLM the list is only suggestions: type any method name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang, choose from the list. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
-          "zh": "vLLM 的列表只是建议，可直接输入引擎支持的任意方法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 只能从列表中选择。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
+          "en": "The list is only suggestions: type any algorithm name the engine supports and it is passed as written; whether the chosen image supports it is yours to check. For SGLang a known name in another case takes SGLang's spelling, and vLLM's mtp and draft_model become NEXTN and STANDALONE. For an algorithm that needs a draft, such as DFlash, mount a registered model under Extra Mounts and enter its container path as the draft model.",
+          "zh": "列表只是建议，可直接输入引擎支持的任意算法名，原样传给引擎，所选镜像是否支持由部署者自行确认；SGLang 下大小写不同的已知名字会换成 SGLang 的写法，vLLM 的 mtp、draft_model 会换成 NEXTN、STANDALONE。DFlash 等需要 draft 的算法，可在“额外挂载”中挂载一个已注册模型，再把它的容器路径填到 Draft 模型。"
         },
         "engines": [
           "vllm"

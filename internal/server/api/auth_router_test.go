@@ -11,11 +11,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func routerAuthStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open("file:router_auth_test?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "router_auth_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

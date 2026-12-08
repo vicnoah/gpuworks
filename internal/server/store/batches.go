@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -251,8 +252,8 @@ type BatchProgress struct {
 // SaveBatchProgress writes a checkpoint. It is one update per checkpoint,
 // never one per request, and announces nothing: the console reads progress by
 // polling.
-func (s *Store) SaveBatchProgress(id string, p BatchProgress) error {
-	return s.db.Model(&Batch{}).
+func (s *Store) SaveBatchProgress(ctx context.Context, id string, p BatchProgress) error {
+	return s.db.WithContext(ctx).Model(&Batch{}).
 		Where("id = ? AND status IN ?", id, []string{BatchInProgress, BatchFinalizing, BatchCancelling}).
 		Updates(map[string]any{"completed": p.Completed, "failed": p.Failed, "checkpoint_offset": p.Offset}).Error
 }
@@ -300,6 +301,22 @@ func (s *Store) BeginBatchFinalize(id string, at time.Time) error {
 		s.Bus.PublishChange("batch", id, BatchFinalizing)
 	}
 	return res.Error
+}
+
+// HoldBatch sets why an unfinished batch is not being executed (its error
+// code and message), or clears it with empty ones. A finished batch keeps
+// the error it finished with; HoldBatch leaves it as it is.
+func (s *Store) HoldBatch(id, code, message string) error {
+	res := s.db.Model(&Batch{}).
+		Where("id = ? AND status NOT IN ?", id, []string{BatchFailed, BatchCompleted, BatchExpired, BatchCancelled}).
+		Updates(map[string]any{"error_code": code, "error_message": message})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		s.Bus.PublishChange("batch", id, "held")
+	}
+	return nil
 }
 
 // BatchFinish is how a batch ends: its terminal status, the final counts and

@@ -1,6 +1,7 @@
 import type { BenchmarkMeta, BenchmarkModeDefaults, BenchmarkPoint, BenchmarkPointSummary, BenchmarkRun } from "../../api.ts";
 import type { TFunction } from "i18next";
 import type { ProductMessage } from "../../apiError.ts";
+import { formatTime } from "../../i18n/datetime.ts";
 
 export type BenchmarkMode = BenchmarkRun["mode"];
 
@@ -210,7 +211,31 @@ function tr(t: TFunction | undefined, key: string, fallback: string, params: Rec
 	return fallback.replace(/{{(\w+)}}/g, (_match, name: string) => String(params[name] ?? ""));
 }
 
-export const benchmarkErrorCodes = ["BENCHMARK_SERVER_RESTARTED", "BENCHMARK_DATASET_LOAD_FAILED"] as const;
+/**
+ * A duration in at most two units ("1 h 5 min"), for queue waits and the
+ * longest a run may wait. Milliseconds are kept below a second so an observed
+ * wait of a few milliseconds does not read as none.
+ */
+export function durationText(t: TFunction | undefined, ms: number): string {
+	const unit = (key: string, fallback: string, value: number) => tr(t, `queue.duration.${key}`, fallback, { value });
+	if (ms < 1000) return unit("ms", "{{value}} ms", Math.max(0, Math.round(ms)));
+	const seconds = ms / 1000;
+	if (seconds < 60) return unit("seconds", "{{value}} s", Math.round(seconds * 10) / 10);
+	const whole = Math.floor(seconds);
+	const parts: Array<[string, string, number]> = whole < 3600
+		? [["minutes", "{{value}} min", Math.floor(whole / 60)], ["seconds", "{{value}} s", whole % 60]]
+		: whole < 86400
+		? [["hours", "{{value}} h", Math.floor(whole / 3600)], ["minutes", "{{value}} min", Math.floor(whole % 3600 / 60)]]
+		: [["days", "{{value}} d", Math.floor(whole / 86400)], ["hours", "{{value}} h", Math.floor(whole % 86400 / 3600)]];
+	return parts.filter(([, , value], index) => index === 0 || value > 0).map(([key, fallback, value]) => unit(key, fallback, value)).join(" ");
+}
+
+/** The runs a queued run waits for, by name, as the server listed them. */
+export function queueBlockersText(run: BenchmarkRun, t?: TFunction): string {
+	return (run.queue?.blockers ?? []).map((blocker) => blocker.run_name.trim() || `#${blocker.run_id}`).join(tr(t, "queue.separator", ", "));
+}
+
+export const benchmarkErrorCodes = ["BENCHMARK_SERVER_RESTARTED", "BENCHMARK_DATASET_LOAD_FAILED", "BENCHMARK_QUEUE_EXPIRED", "BENCHMARK_TARGET_GONE", "BENCHMARK_CREDENTIAL_EXPIRED"] as const;
 
 const knownBenchmarkErrorCodes = new Set<string>(benchmarkErrorCodes);
 
@@ -219,7 +244,13 @@ export function benchmarkErrorText(t: TFunction | undefined, value: string | und
 	if (failure && knownBenchmarkErrorCodes.has(failure.code)) {
 		const fallback = failure.message || value?.trim() || "";
 		if (!t) return fallback;
-		return String(t(`benchmarkError.${failure.code}`, { ...failure.params, defaultValue: fallback }));
+		const params: Record<string, unknown> = { ...failure.params };
+		// The kind of target a code names (deployment, instance, node) is a word of its own.
+		if (typeof params.what === "string") params.what = String(t(`benchmarkTarget.${params.what}`, { defaultValue: params.what }));
+		const text = String(t(`benchmarkError.${failure.code}`, { ...params, defaultValue: fallback }));
+		// A code that carries a reason has a sentence of its own per reason.
+		if (typeof params.reason === "string") return String(t(`benchmarkErrorReason.${failure.code}.${params.reason}`, { ...params, defaultValue: text }));
+		return text;
 	}
 	const text = value?.trim() ?? "";
 	if (!knownBenchmarkErrorCodes.has(text)) return text;
@@ -227,8 +258,7 @@ export function benchmarkErrorText(t: TFunction | undefined, value: string | und
 }
 
 export function metricCardState(run: BenchmarkRun, t?: TFunction): MetricCardState {
-	const terminal = run.state === "done" || run.state === "failed" || run.state === "canceled";
-	if (terminal) {
+	if (run.ended) {
 		const point = bestPoint(run) as BenchmarkPoint | undefined;
 		if (!point) return { kind: "waiting", label: tr(t, "utility.metric.waitingPoint", "Waiting for the first point to complete") };
 		const total = point.success + point.errors;
@@ -270,6 +300,10 @@ const metricNames: Record<string, string> = {
 export function verdictPresentation(run: BenchmarkRun, t?: TFunction): VerdictPresentation {
 	const verdict = run.verdict;
 	const point = bestPoint(run);
+	if (run.state === "queued") {
+		const queue = run.queue;
+		return { tone: "info", title: (queue ? tr(t, "utility.verdict.queuedTitle", "Queued · Position {{position}}", { position: queue.position }) : tr(t, "utility.verdict.queuedTitleUnplaced", "Queued")), description: tr(t, "utility.verdict.queuedDescription", "Starts by itself once {{blockers}} ends. If it has not started by {{expires}}, it is canceled.", { blockers: queueBlockersText(run, t) || "—", expires: queue ? formatTime(queue.expires_at) : "—" }) };
+	}
 	if (run.state === "pending") return { tone: "info", title: tr(t, "utility.verdict.pendingTitle", "Waiting to Start"), description: tr(t, "utility.verdict.pendingDescription", "The load task is queued and waiting for an executor.") };
 	if (run.state === "running") {
 		const progress = run.progress;
@@ -278,7 +312,8 @@ export function verdictPresentation(run: BenchmarkRun, t?: TFunction): VerdictPr
 		}
 		return { tone: "info", title: tr(t, "utility.verdict.runningTitle", "Exploring the Concurrency Boundary"), description: tr(t, "utility.verdict.runningDescription", "Completed {{done}} points · exploring point {{current}} · {{requests}} requests sent", { done: Math.max(0, (progress?.point_index ?? 1) - 1), current: progress?.point_index ?? 1, requests: progress?.completed ?? 0 }) };
 	}
-	if (run.state === "canceled") return { tone: "warning", title: tr(t, "utility.verdict.canceledTitle", "Evaluation Canceled"), description: tr(t, "utility.verdict.canceledDescription", "No new requests will be sent; completed points remain available.") };
+	// A run canceled by the server (its queue wait ran out) says why.
+	if (run.state === "canceled") return { tone: "warning", title: tr(t, "utility.verdict.canceledTitle", "Evaluation Canceled"), description: (run.failure && benchmarkErrorText(t, run.error, run.failure)) || tr(t, "utility.verdict.canceledDescription", "No new requests will be sent; completed points remain available.") };
 	if (run.state === "failed" || verdict?.kind === "failed") {
 		return { tone: "error", title: run.points?.length ? tr(t, "utility.verdict.partialTitle", "Evaluation Partially Complete") : tr(t, "utility.verdict.failedTitle", "Evaluation Failed"), description: benchmarkErrorText(t, run.error, run.failure) || tr(t, "utility.verdict.failedDescription", "An error occurred during execution; completed points were retained.") };
 	}

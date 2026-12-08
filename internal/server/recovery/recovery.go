@@ -285,8 +285,16 @@ func (r *Recoverer) recoverNode(ctx context.Context, node *store.Node, force boo
 		RuntimeDriver:    restartRuntimeDriver(node),
 		SSHAuth:          sshAuth,
 	}
-	if err := r.store.SetNodeRecoveryPhase(node.UUID, store.RecoveryPhaseProbing, node.RecoveryAttempts, &now, store.RecoveryError{}); err != nil {
+	// The round is claimed before anything reaches the host: of members
+	// racing for this node across a leader change, one probes it, and the
+	// others see their read is stale.
+	claimed, err := r.store.ClaimNodeRecoveryRound(node.UUID, node.RecoveryAttempts, node.LastProbeAt, now)
+	if err != nil {
 		return out, err
+	}
+	if !claimed {
+		out.skip(messages.RecoverySkippedInProgress, "another recovery round claimed the node")
+		return out, nil
 	}
 	out.Action, out.Phase = "probe", store.RecoveryPhaseProbing
 	out.Probe = r.provisioner.Probe(ctx, probeReq)

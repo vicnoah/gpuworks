@@ -12,10 +12,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/slurmsweep"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
 	if _, err := st.ReplaceSlurmGPUNodes(c.ID, []store.SlurmGPUNode{{Name: "peer", State: "idle", GPUs: 1}, {Name: "rebooting", State: "down", GPUs: 1}, {Name: "nogres", ListedOnly: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB().Create(&store.Instance{NodeID: busy.ID, UUID: "inst-1", State: proto.InstRunning}).Error; err != nil {
+	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, NodeID: busy.ID, UUID: "inst-1", State: proto.InstRunning}).Error; err != nil {
 		t.Fatal(err)
 	}
 	var kicked []string
@@ -109,7 +110,7 @@ func (c cloudNodes) NodeNames(context.Context, uint) ([]string, error) { return 
 // it, so the sweep removes it, and with it its name on the list. An entry of
 // its own (no cloud) is not asked, and keeps its node.
 func TestSweepRemovesTheLastNodeOfACloudEntryTheCloudNoLongerHas(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestSweepRemovesTheLastNodeOfACloudEntryTheCloudNoLongerHas(t *testing.T) {
 // The sweep's store keeps a node deployments name with the sweep's own
 // refusal, naming them; any other node goes as before.
 func TestSlurmSweepStoreKeepsANodeADeploymentNames(t *testing.T) {
-	st, err := store.Open("file:"+t.Name()+"?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +178,7 @@ func TestSlurmSweepStoreKeepsANodeADeploymentNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: named.ID, State: store.DeployStopped})
+	dep, err := createDeployment(st, &store.Deployment{Name: "pinned", ServedName: "pinned", NodeID: named.ID, State: store.DeployStopped})
 	if err != nil {
 		t.Fatal(err)
 	}

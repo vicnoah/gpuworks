@@ -37,7 +37,7 @@ func TestDeploymentPreparationFollowsSharedStorageDownload(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: "shared-download", ModelID: model.ID, NodeID: node.ID, SaveToStorageID: storage.ID})
+			dep, err := createDeployment(st, &store.Deployment{Name: "shared-download", ModelID: model.ID, NodeID: node.ID, SaveToStorageID: storage.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,11 +155,11 @@ func TestSharedModelStatesPreserveSchedulingAndFailurePriority(t *testing.T) {
 			if err != nil || persisted.State != state {
 				t.Fatalf("fixture state=%+v err=%v", persisted, err)
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: "inactive-shared", ModelID: model.ID, NodeID: node.ID, SaveToStorageID: storage.ID})
+			dep, err := createDeployment(st, &store.Deployment{Name: "inactive-shared", ModelID: model.ID, NodeID: node.ID, SaveToStorageID: storage.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
-			st.AddDeploymentEventCode(dep.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "missing_model"})
+			st.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule, "DEPLOYMENT_UNSCHEDULABLE", map[string]any{"reason": "missing_model"})
 			if err := st.DB().Model(&store.InstanceEvent{}).Where("deployment_id = ?", dep.ID).Update("created_at", time.Now().Add(-48*time.Hour)).Error; err != nil {
 				t.Fatal(err)
 			}

@@ -48,7 +48,7 @@ func TestDeploymentPreparationUsesActualNodeComponentsAndChosenStorage(t *testin
 	if err := st.UpdateModelFileStatus(actual.ID, report); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "dependency", ModelID: primary.ID, NodeID: legacy.ID, CatalogSelectionSnapshot: fmt.Sprintf(`{"components":[{"name":"encoder","store_model_id":%d}]}`, component.ID)})
+	dep, err := createDeployment(st, &store.Deployment{Name: "dependency", ModelID: primary.ID, NodeID: legacy.ID, CatalogSelectionSnapshot: fmt.Sprintf(`{"components":[{"name":"encoder","store_model_id":%d}]}`, component.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestDeploymentPreparationUsesActualNodeComponentsAndChosenStorage(t *testin
 func TestDeploymentProgressWithoutRowsLeavesRuntimeStateToScheduling(t *testing.T) {
 	st := modelEvictionStore(t, "preparation-no-rows")
 	model, node := modelEvictionFixture(t, st)
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "unrecorded", ModelID: model.ID, NodeID: node.ID})
+	dep, err := createDeployment(st, &store.Deployment{Name: "unrecorded", ModelID: model.ID, NodeID: node.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

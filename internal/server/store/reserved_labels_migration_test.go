@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -30,7 +31,7 @@ func TestFreeReservedLabelNamespaceMigration(t *testing.T) {
 		reservedSelector = `{"mode":"manual","node_uuid":"n-1","node_labels":{"gpuworks.ai/pool":"a","team":"infra"},"tp":2}`
 	)
 	open := func(name string) *gorm.DB {
-		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(memdb.DSN(t, name)), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +204,7 @@ func TestFreeReservedLabelNamespaceMigration(t *testing.T) {
 // A database without the tables the migration reads is left alone rather
 // than failing the upgrade.
 func TestFreeReservedLabelNamespaceWithoutTheTables(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:free-reserved-labels-empty?mode=memory&cache=shared"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(memdb.DSN(t, "free-reserved-labels-empty")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

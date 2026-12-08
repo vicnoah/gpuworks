@@ -18,8 +18,10 @@ func TestListsConnectionChangesRebuildStatesButUnchangedPollingReusesThem(t *tes
 	f.lists = NewListsWithConnections(f.st, nil, func() time.Time { return f.now }, func(string) bool { return live })
 	first, _ := f.rows(t)
 	firstStates := first.States()
-	if firstStates[f.dep.ID] != "offline" {
-		t.Fatalf("unreconnected deployment=%s", firstStates[f.dep.ID])
+	// The node awaits reconnection: shown connecting, and its running
+	// instance keeps the deployment running (ADR 0074, 2026-12-04 amendment).
+	if firstStates[f.dep.ID] != "running" || first.Node(f.node.ID).State != store.NodeStateConnecting {
+		t.Fatalf("unreconnected deployment=%s node=%s", firstStates[f.dep.ID], first.Node(f.node.ID).State)
 	}
 	for range 3 {
 		unchanged, rebuilt := f.rows(t)
@@ -30,16 +32,28 @@ func TestListsConnectionChangesRebuildStatesButUnchangedPollingReusesThem(t *tes
 	// No store event is needed for authentication to invalidate the snapshot.
 	live = true
 	connected, rebuilt := f.rows(t)
-	if !rebuilt || connected.States()[f.dep.ID] != "running" {
-		t.Fatalf("connected deployment=%s rebuilt=%v", connected.States()[f.dep.ID], rebuilt)
+	if !rebuilt || connected.States()[f.dep.ID] != "running" || connected.Node(f.node.ID).State != store.NodeStateOnline {
+		t.Fatalf("connected deployment=%s node=%s rebuilt=%v", connected.States()[f.dep.ID], connected.Node(f.node.ID).State, rebuilt)
 	}
-	if first.States()[f.dep.ID] != "offline" {
+	if first.Node(f.node.ID).State != store.NodeStateConnecting {
 		t.Fatal("connection change mutated a snapshot already held by another request")
 	}
 	live = false
 	disconnected, rebuilt := f.rows(t)
-	if !rebuilt || disconnected.States()[f.dep.ID] != "offline" {
-		t.Fatalf("disconnected deployment=%s rebuilt=%v", disconnected.States()[f.dep.ID], rebuilt)
+	if !rebuilt || disconnected.States()[f.dep.ID] != "running" || disconnected.Node(f.node.ID).State != store.NodeStateConnecting {
+		t.Fatalf("disconnected deployment=%s node=%s rebuilt=%v", disconnected.States()[f.dep.ID], disconnected.Node(f.node.ID).State, rebuilt)
+	}
+	// Once the disconnect is written, the node has gone and so has the
+	// deployment.
+	if err := f.st.SetNodeState(f.node.UUID, store.NodeStateOffline); err != nil {
+		t.Fatal(err)
+	}
+	gone, rebuilt := f.rows(t)
+	if !rebuilt || gone.States()[f.dep.ID] != "offline" {
+		t.Fatalf("offline deployment=%s rebuilt=%v", gone.States()[f.dep.ID], rebuilt)
+	}
+	if err := f.st.SetNodeState(f.node.UUID, store.NodeStateOnline); err != nil {
+		t.Fatal(err)
 	}
 	stored, err := f.st.NodeByUUID(f.node.UUID)
 	if err != nil || stored.State != store.NodeStateOnline {

@@ -77,7 +77,7 @@ func stopController(t *testing.T, cancel context.CancelFunc, done <-chan struct{
 }
 
 // TestRestoredAppKeepsSchedulingClosedUntilTheOldMemberIsIsolated drives New
-// and runController, the startup path a restored process actually uses.
+// and runLeaderTerm, the startup path a restored process actually uses.
 func TestRestoredAppKeepsSchedulingClosedUntilTheOldMemberIsIsolated(t *testing.T) {
 	dir := t.TempDir()
 	if err := restorehold.MarkSchedulingIsolationRequired(dir); err != nil {
@@ -99,7 +99,7 @@ func TestRestoredAppKeepsSchedulingClosedUntilTheOldMemberIsIsolated(t *testing.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.runController(ctx)
+		a.runLeaderTerm(ctx, leaderWorkers(t, a))
 	}()
 	// The shipped supervisor observes immediately and then once a second.
 	// A cluster-id change that opened scheduling would log on the next tick.
@@ -145,7 +145,7 @@ func TestRestoredAppKeepsSchedulingClosedUntilTheOldMemberIsIsolated(t *testing.
 	ordinaryDone := make(chan struct{})
 	go func() {
 		defer close(ordinaryDone)
-		ordinary.runController(ordinaryCtx)
+		ordinary.runLeaderTerm(ordinaryCtx, leaderWorkers(t, ordinary))
 	}()
 	waitControllerStart(t, ordinaryLogs)
 	stopController(t, ordinaryCancel, ordinaryDone)

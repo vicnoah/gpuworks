@@ -20,6 +20,8 @@ import (
 // the cluster" rather than "has no GRES, or sits in a hidden partition". A
 // report replaces the cluster's rows as a whole when its membership changed,
 // and otherwise only the rows whose state or reason did.
+//
+// Ownership: platform.
 type SlurmGPUNode struct {
 	ID        uint   `gorm:"primaryKey"`
 	ClusterID uint   `gorm:"uniqueIndex:idx_slurm_gpu_node,priority:1"`

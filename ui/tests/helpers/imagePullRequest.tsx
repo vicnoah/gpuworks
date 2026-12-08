@@ -27,7 +27,7 @@ import { I18nextProvider } from "react-i18next";
 export const { MemoryRouter } = await import("react-router-dom");
 export const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 export const { default: userEvent } = await import("@testing-library/user-event");
-export const { message } = await import("antd");
+export const { toast, Toaster } = await import("../../src/components/ui/toast.tsx");
 export const { default: ImagesPage } = await import("../../src/pages/ImagesPage.tsx");
 
 // Archive fixtures model the same signed-in administrator and policy/check
@@ -90,7 +90,7 @@ export const makeRenderPage = (setRestore: (restore: () => void) => void) =>
     return catalogRoutes(call);
   });
   setRestore(stub.restore);
-  render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/images"]}><ImagesPage /></MemoryRouter></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/images"]}><ImagesPage /><Toaster duration={0} /></MemoryRouter></I18nextProvider>);
   return { calls: stub.calls, user: userEvent.setup({ document: dom.window.document }) };
   };
 
@@ -98,7 +98,7 @@ export async function openNightly(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("tab", { name: "社区镜像" }));
   const row = await waitFor(() => {
     const button = screen.getByRole("button", { name: communitySeries.name });
-    assert.ok(!button.closest(".ant-spin-blur"), "the series list is still loading");
+    assert.ok(!button.closest('[aria-busy="true"]'), "the series list is still loading");
     return button;
   });
   await user.click(row);

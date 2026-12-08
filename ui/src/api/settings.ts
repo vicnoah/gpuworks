@@ -35,10 +35,24 @@ export interface SecuritySettings {
    * A request that does present a key is still verified either way.
    */
   inference_open_access: boolean;
+  /**
+   * Lets a deployment's own docker args and mounts take host access (ADR
+   * 0129); off by default. The server judges which options that covers.
+   */
+  container_host_access: boolean;
 }
 
 export interface ServerListenUpdate {
   console: string[];
   agent: string[];
   gateway: string[];
+}
+
+// unreadableSetting reports a GET /settings entry the server could not read:
+// in place of the value it lists {"error": {"code": "SETTING_JSON_INVALID", ...}}.
+// A form starts from its defaults instead, and saving replaces the value.
+export function unreadableSetting(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const error = (value as { error?: { code?: unknown } }).error;
+  return typeof error === "object" && error !== null && error.code === "SETTING_JSON_INVALID";
 }

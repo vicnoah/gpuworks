@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect
 
 from dialog_checks import assert_drawer_shell
-from image_catalog import button, cleanup, observe, open_custom, read_detail, strings
+from image_catalog_helpers import button, cleanup, imported_series, observe, open_custom, read_detail, strings
 from image_catalog_runner import run
 from platform_token_read_revoke import check, collection
 
@@ -29,7 +29,7 @@ def test_image_enable_cycle(page, server, artifacts, report, locale):
     text = strings(locale)
     name = "e2e-" + report["run_id"]
     refs = [f"registry.example/{name}/runner:{tag}" for tag in ["a", "b"]]
-    seeded = collection(page.request.post(server.base + "/api/v1/images/import", data={
+    seeded = imported_series(page.request.post(server.base + "/api/v1/images/import", data={
         "series": [{"name": name, "engine": "vllm", "framework": "cuda", "source": "custom",
             "versions": [{"image_ref": ref, "framework_version": "12.8", "engine_version": "1.0",
                           "arch": "multi", "source": "custom"} for ref in refs]}]}))
@@ -161,6 +161,6 @@ def test_image_enable_cycle(page, server, artifacts, report, locale):
 
 if __name__ == "__main__":
     raise SystemExit(run({"enabled-cycle": test_image_enable_cycle}, entry_path=Path(__file__), product_sources=[
-        "test/e2e/image_catalog.py", "ui/src/pages/ImagesPage.tsx", "ui/src/pages/images/ImageSeriesTable.tsx",
+        "ui/src/pages/ImagesPage.tsx", "ui/src/pages/images/ImageSeriesTable.tsx",
         "ui/src/pages/images/ImageVersionColumns.tsx", "ui/src/pages/images/ImageDetailDrawer.tsx",
         "internal/server/api/images.go", "internal/server/api/images_catalog_import.go"]))

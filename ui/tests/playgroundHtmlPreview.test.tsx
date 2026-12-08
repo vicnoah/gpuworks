@@ -208,9 +208,34 @@ test("a reply that is a bare HTML document can be previewed whole", async () => 
   stream.push(page);
   stream.end();
   await waitFor(() => assert.equal(previewButtons().length, 1));
+  // It reads like a fenced html block: its preview button sits in the block's header.
+  const header = document.querySelector(".markdown-code-header") as HTMLElement;
+  assert.equal(header.querySelector(".markdown-code-language")?.textContent, "html");
+  assert.ok(within(header).getByRole("button", { name: p.open }));
   await user.click(previewButtons()[0]);
   await waitFor(() => assert.ok(frame()));
   assert.match(frame()!.getAttribute("srcdoc") ?? "", /<h1>Counter<\/h1>/);
+});
+
+test("a reply that is an SVG image shows as an svg block and previews in an SVG drawer", async () => {
+  const stream = controllableSSE();
+  serveStreams([stream]);
+  const user = await renderChat();
+  await sendPrompt(user, "<image> SVG:");
+  const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">\n  <text>```</text>\n  <rect width=\"8\" height=\"8\"/>\n</svg>";
+  stream.push(svg.slice(0, 40));
+  await waitFor(() => assert.equal(previewButtons().length, 1));
+  await user.click(previewButtons()[0]);
+  const svgDrawer = () => screen.getByRole("dialog", { name: p.titleSvg });
+  assert.ok(within(svgDrawer()).getByText(p.generating), "half an image is not rendered");
+  stream.push(svg.slice(40));
+  stream.end();
+  await waitFor(() => assert.ok(svgDrawer().querySelector("iframe")));
+  assert.match(svgDrawer().querySelector("iframe")!.getAttribute("srcdoc") ?? "", /<rect width="8" height="8"><\/rect>\n<\/svg>/);
+  const blocks = document.querySelectorAll(".markdown-code-block");
+  assert.equal(blocks.length, 1, "a backtick run inside the image does not split the block");
+  assert.equal(blocks[0].querySelector(".markdown-code-language")?.textContent, "svg");
+  assert.equal(blocks[0].querySelector("pre")?.textContent?.replace(/\n$/, ""), svg);
 });
 
 test("clearing the conversation closes the preview", async () => {

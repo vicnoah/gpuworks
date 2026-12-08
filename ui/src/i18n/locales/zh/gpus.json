@@ -38,7 +38,9 @@
     "fan": "风扇",
     "fanSpeed": "风扇转速",
     "smReferenceAvg": "SM 利用率（参考，1 分钟均值）",
-    "sliceVRAM": "实际显存（上限 {{limit}}）"
+    "sliceVRAM": "实际显存（上限 {{limit}}）",
+    "smClock": "SM 时钟",
+    "smClockHelp": "当前 SM 时钟 / 最大时钟。出现「温度降频」「硬件降速」说明卡在降级运行，请检查散热和供电；「功耗封顶」是满载时的正常现象。"
   },
   "filter": {
     "searchAria": "搜索 GPU",
@@ -171,5 +173,12 @@
     "done": "完成",
     "pendingTag": "重启后 {{limit}}",
     "pendingTooltip": "部署的显存上限已改，这个实例要重启后才按新上限运行"
+  },
+  "clockLimit": {
+    "POWER_CAP": "功耗封顶",
+    "SW_THERMAL": "温度降频",
+    "HW_THERMAL": "过热降频",
+    "HW_SLOWDOWN": "硬件降速",
+    "HW_POWER_BRAKE": "电源制动"
   }
 }

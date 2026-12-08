@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestModelEngineSupportColumnsAreRemoved(t *testing.T) {
-	st, err := Open("file:model_engine_support_migration_test?mode=memory&cache=shared", bus.New())
+	st, err := Open(memdb.DSN(t, "model_engine_support_migration_test"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

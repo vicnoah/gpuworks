@@ -42,7 +42,7 @@ specs:
     PYTHONPATH: /opt/gpuworks/runtime
   assets:
   - file: assets/gpuworks-diffusers-runtime.tar.gz
-    sha256: a07fafc4e8273d278d2322a68ecd1fc6eec3aa18b9fd4e6540ffc877948a8ffa
+    sha256: 9bd8207538c67f4a3c402e55b0ff06cc009d291103063b9b2e9b217edb1d6bfb
     unpack_to: /opt/gpuworks/runtime
   entrypoint:
   - python3

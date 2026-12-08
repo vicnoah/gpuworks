@@ -123,9 +123,20 @@ PRoot 兼容脚本。MiniMax-M3 的 Docker 结果同样不外推到 runveil。
 按宿主实际存在与否下发；调度选中的 `/dev/davinciN` 必须交给容器。多机档不在模板里
 写死网卡名，agent 按节点广播 IP 反查网卡并填充集合通信变量，显式设置仍优先。
 
+昇腾不提供 vLLM 的 CPU 权重卸载（`cpu_offload_gb` / `--cpu-offload-gb` 大于 0）：vllm-ascend 在加载权重时报
+`get_accelerator_view_from_cpu_tensor is currently not supported in: npu` 退出。评估与创建按最终生效的命令判断，
+无论来自快捷参数、模板参数、额外参数还是手写的 JSON argv，都返回 `ACCELERATOR_FEATURE_UNSUPPORTED`
+（`feature` 为 `cpu_weight_offload`），调度对昇腾卡给出同一拒绝，agent 收到带该功能的启动同样拒绝。
+平台读不懂的手写命令仍照常放行，其中的权重卸载由引擎自己报错；昆仑芯与 Apple 同样不提供这项功能。
+
 有宿主 CANN 的节点按 die 做 ACL context 与 4 KiB 分配检查；只有明确归因于该 die 的
 失败才标记 `RUNTIME_UNUSABLE`。driver-only 节点缺少 `libascendcl.so` 时跳过，不把缺工具
 当成硬件故障。失败分级、退避和排查见[运行时不可用](../how-to/troubleshooting.md#某张卡运行时不可用或驱动初始化失败)。
+
+昇腾不提供 LMCache KV 卸载后端：它的 connector 要从推理镜像里的 lmcache 包导入，昇腾 runner 镜像都不带这个包，
+选了它的实例启动即报 `ModuleNotFoundError`。部署表单在昇腾卡上不列 LMCache，评估、创建与启动返回
+`KV_OFFLOAD_BACKEND_UNSUPPORTED_ON_TARGET`（`backend` 为 `lmcache`）。vLLM 原生的内存层与磁盘层同样不在昇腾上提供，
+所以昇腾目前没有可选的 KV 卸载（[ADR 0069](../adr/0069-kv-offload-backends.md)「修订（2026-12-07）」）。
 
 ## 覆盖层级
 

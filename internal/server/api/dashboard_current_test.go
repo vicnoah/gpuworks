@@ -193,7 +193,7 @@ func TestDashboardSummaryRetainsInventoryWhenMetricsFail(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := n.store.CreateDeployment(&store.Deployment{Name: "serving", ModelID: model.ID, Replicas: 1, Sleepable: true}); err != nil {
+			if _, err := createDeployment(n.store, &store.Deployment{Name: "serving", ModelID: model.ID, Replicas: 1, Sleepable: true}); err != nil {
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer

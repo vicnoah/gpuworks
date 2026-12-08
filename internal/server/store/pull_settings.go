@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -61,18 +62,28 @@ type SourceCredentialView struct {
 	HasSecret bool
 }
 
+// pullSettingsMaxAge is how long the cache below is trusted. A write this
+// process makes drops it at once; a write another member of a control plane
+// cluster makes drops nothing here, so this member sees it this late at most.
+const pullSettingsMaxAge = 5 * time.Second
+
 // pullSettingsCache holds the rules and groups between writes: they are read
 // for every launch, every desired-state replay and every automatic copy, and
-// change only when an operator edits them.
+// change only when an operator edits them. Each part is kept for
+// pullSettingsMaxAge from when it was read.
 type pullSettingsCache struct {
-	mu     sync.RWMutex
-	rules  []PullSourceRuleSpec
-	groups []SyncGroupSpec
-	loaded bool
+	mu       sync.RWMutex
+	rules    []PullSourceRuleSpec
+	groups   []SyncGroupSpec
+	loaded   bool
+	loadedAt time.Time
 	// proxies are read for every replay and every network sync too, with
 	// their passwords decrypted once per write rather than once per node.
 	proxies       []PullProxySpec
 	proxiesLoaded bool
+	proxiesAt     time.Time
+	// maxAge replaces pullSettingsMaxAge when set (tests shorten it).
+	maxAge time.Duration
 }
 
 func (c *pullSettingsCache) invalidate() {
@@ -82,14 +93,26 @@ func (c *pullSettingsCache) invalidate() {
 	c.mu.Unlock()
 }
 
+// fresh reports whether a part read at readAt may still be used; the caller
+// holds mu.
+func (c *pullSettingsCache) fresh(readAt time.Time) bool {
+	limit := c.maxAge
+	if limit <= 0 {
+		limit = pullSettingsMaxAge
+	}
+	age := elapsedClock().Sub(readAt)
+	return age >= 0 && age < limit
+}
+
 func (s *Store) loadPullSettings() ([]PullSourceRuleSpec, []SyncGroupSpec, error) {
 	s.pullCache.mu.RLock()
-	if s.pullCache.loaded {
+	if s.pullCache.loaded && s.pullCache.fresh(s.pullCache.loadedAt) {
 		rules, groups := s.pullCache.rules, s.pullCache.groups
 		s.pullCache.mu.RUnlock()
 		return rules, groups, nil
 	}
 	s.pullCache.mu.RUnlock()
+	readAt := elapsedClock()
 	rules, err := readPullSourceRules(s.db)
 	if err != nil {
 		return nil, nil, err
@@ -99,7 +122,7 @@ func (s *Store) loadPullSettings() ([]PullSourceRuleSpec, []SyncGroupSpec, error
 		return nil, nil, err
 	}
 	s.pullCache.mu.Lock()
-	s.pullCache.rules, s.pullCache.groups, s.pullCache.loaded = rules, groups, true
+	s.pullCache.rules, s.pullCache.groups, s.pullCache.loaded, s.pullCache.loadedAt = rules, groups, true, readAt
 	s.pullCache.mu.Unlock()
 	return rules, groups, nil
 }

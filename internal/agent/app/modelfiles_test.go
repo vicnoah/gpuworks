@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,10 +21,11 @@ import (
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/pkg/model/modelmetadata"
 	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
-func TestRPCRegisterPathValidatesModelDirectory(t *testing.T) {
+func TestRPCModelInspectDirRecognizesModelDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"model_type":"qwen3"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -34,28 +36,21 @@ func TestRPCRegisterPathValidatesModelDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("weights"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{}
-	got, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := inspectModelDirRPC(t, dir)
 	b, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out struct {
-		Path      string `json:"path"`
-		SizeBytes int64  `json:"size_bytes"`
-	}
+	var out modelmetadata.DirInspection
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Path != dir || out.SizeBytes <= 0 {
-		t.Fatalf("register path result = %+v", out)
+	if !out.Report.Recognized() || out.Path != dir || out.SizeBytes <= 0 {
+		t.Fatalf("model directory inspection = %+v", out)
 	}
 }
 
-func TestRPCRegisterPathValidatesSymlinkedModelDirectory(t *testing.T) {
+func TestRPCModelInspectDirRecognizesSymlinkedModelDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"model_type":"qwen3"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -70,13 +65,9 @@ func TestRPCRegisterPathValidatesSymlinkedModelDirectory(t *testing.T) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{}
-	result, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": link}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := result.(registerPathResult); got.Path != link || got.SizeBytes <= 0 {
-		t.Fatalf("symlinked model registration=%+v", got)
+	got := inspectModelDirRPC(t, link)
+	if !got.Report.Recognized() || got.Path != link || got.SizeBytes <= 0 {
+		t.Fatalf("symlinked model inspection=%+v", got)
 	}
 }
 
@@ -125,25 +116,25 @@ func TestModelDiskFullRecognizesPreflightAndWriteENOSPC(t *testing.T) {
 	}
 }
 
-func TestRPCRegisterPathRejectsInvalidDirectory(t *testing.T) {
+func TestRPCModelInspectDirReportsEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{}
-	if _, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir})); err == nil {
-		t.Fatal("expected invalid model directory error")
+	got := inspectModelDirRPC(t, dir)
+	if got.Report.Recognized() || got.SizeBytes != 0 || !slices.Contains(got.Findings, modelmetadata.Finding{Check: modelmetadata.CheckEmptyModelDir}) {
+		t.Fatalf("empty directory inspection=%+v", got)
 	}
 }
 
-func TestRPCRegisterPathAcceptsAGGUFOnlyDirectory(t *testing.T) {
+func TestRPCModelInspectDirRecognizesAGGUFOnlyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "model.gguf"), registrationGGUF(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n := &NodeRuntime{}
-	if _, err := n.OnRPC(context.Background(), proto.RPCRegisterPath, mustRaw(t, map[string]string{"path": dir})); err != nil {
-		t.Fatalf("GGUF-only directory rejected: %v", err)
+	got := inspectModelDirRPC(t, dir)
+	if !got.Report.Recognized() || got.Report.Entries[0].Format != "gguf" {
+		t.Fatalf("GGUF-only directory inspection=%+v", got)
 	}
 }
 

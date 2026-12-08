@@ -4,9 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
@@ -127,8 +132,7 @@ type HeldCards struct {
 	Indexes []int
 	// Partitions and PartitionIndexes repeat, for each memory-limited
 	// partition among them, its cards (by identity, or by index as above).
-	// A card listed as often here as above holds only partitions, whose
-	// engines keep one process each on it.
+	// A card listed as often here as above holds only partitions.
 	Partitions       []string
 	PartitionIndexes []int
 }
@@ -143,17 +147,12 @@ func (e *Engine) HeldCards() HeldCards {
 	defer e.mu.Unlock()
 	var held HeldCards
 	add := func(s proto.InstanceDesiredState) {
-		partition := s.VRAMLimitBytes > 0
-		if len(s.GPUIdents) > 0 && len(s.GPUIdents) == len(s.GPUIndexes) {
-			held.Idents = append(held.Idents, s.GPUIdents...)
-			if partition {
-				held.Partitions = append(held.Partitions, s.GPUIdents...)
-			}
-			return
-		}
-		held.Indexes = append(held.Indexes, s.GPUIndexes...)
-		if partition {
-			held.PartitionIndexes = append(held.PartitionIndexes, s.GPUIndexes...)
+		idents, indexes := heldCardBindings(s)
+		held.Idents = append(held.Idents, idents...)
+		held.Indexes = append(held.Indexes, indexes...)
+		if s.VRAMLimitBytes > 0 {
+			held.Partitions = append(held.Partitions, idents...)
+			held.PartitionIndexes = append(held.PartitionIndexes, indexes...)
 		}
 	}
 	for _, s := range e.desired {
@@ -167,6 +166,86 @@ func (e *Engine) HeldCards() HeldCards {
 		add(s)
 	}
 	return held
+}
+
+func heldCardBindings(spec proto.InstanceDesiredState) ([]string, []int) {
+	if len(spec.GPUIdents) > 0 && len(spec.GPUIdents) == len(spec.GPUIndexes) {
+		return spec.GPUIdents, nil
+	}
+	return nil, spec.GPUIndexes
+}
+
+// PartitionProcessPIDs identifies the listed host PIDs that descend from this
+// card's partition containers. An incomplete or changing view is no evidence.
+func (e *Engine) PartitionProcessPIDs(ctx context.Context, card proto.GPUInfo, slots int, pids []int) map[int]bool {
+	rooter, ok := e.Driver().(runtime.ProcessRooter)
+	if !ok {
+		return nil
+	}
+	partitions := e.partitionEpochsOnCard(card)
+	if len(partitions) == 0 || len(partitions) != slots {
+		return nil
+	}
+	roots := make(map[int]bool, slots)
+	for uuid := range partitions {
+		root, err := rooter.RootPID(ctx, containerName(uuid))
+		if err != nil || root <= 1 || roots[root] {
+			return nil
+		}
+		roots[root] = true
+	}
+	own := partitionDescendants(procFS{}.orHost(), roots, pids)
+	if ctx.Err() != nil || !maps.Equal(partitions, e.partitionEpochsOnCard(card)) {
+		return nil
+	}
+	return own
+}
+
+func (e *Engine) partitionEpochsOnCard(card proto.GPUInfo) map[string]uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	partitions := map[string]uint64{}
+	ident := accelerator.CardIdent(card.UUID, card.PCIeBDF)
+	for uuid, spec := range e.desired {
+		if _, replacing := e.cleanupRequired[uuid]; replacing || spec.DesiredState != "running" || spec.VRAMLimitBytes <= 0 {
+			continue
+		}
+		idents, indexes := heldCardBindings(spec)
+		if slices.Contains(idents, ident) || slices.Contains(indexes, card.Index) {
+			partitions[uuid] = e.runtimeEpoch[uuid]
+		}
+	}
+	return partitions
+}
+
+func partitionDescendants(fs procFS, roots map[int]bool, pids []int) map[int]bool {
+	own := map[int]bool{}
+	matchedRoots := map[int]bool{}
+	for _, pid := range pids {
+		if pid <= 0 {
+			return nil
+		}
+		seen := map[int]bool{}
+		for parent := pid; parent > 1; {
+			data, err := fs.readFile(filepath.Join(fs.root, strconv.Itoa(parent), "stat"))
+			stat, ok := parseProcStat(data)
+			if err != nil || !ok || stat.ppid <= 0 || seen[parent] {
+				return nil
+			}
+			if roots[parent] {
+				own[pid], matchedRoots[parent] = true, true
+				break
+			}
+			seen[parent] = true
+			parent = stat.ppid
+		}
+	}
+	// A starting or reparented worker might not be traceable to its root.
+	// Only replace the slot heuristic when every slot has a proven owner.
+	if len(matchedRoots) != len(roots) {
+		return nil
+	}
+	return own
 }
 
 // CardIdentsOf is the hardware identity of the cards one instance was given,

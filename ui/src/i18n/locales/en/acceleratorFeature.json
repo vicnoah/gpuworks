@@ -1,0 +1,13 @@
+{
+  "unsupported": "{{vendor}} does not support {{feature}}. Choose a supported feature or select another accelerator.",
+  "names": {
+    "engine_sleep": "engine sleep",
+    "multi_node": "multi-node inference",
+    "pipeline_parallelism": "pipeline parallelism",
+    "data_parallelism": "data parallelism",
+    "prefill_decode_disaggregation": "PD disaggregation",
+    "kv_disk_tier": "KV disk tier",
+    "cpu_weight_offload": "CPU weight offload",
+    "external_kv_cache": "external KV cache"
+  }
+}

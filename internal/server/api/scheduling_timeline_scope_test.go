@@ -27,7 +27,7 @@ func TestNodeTimelineCountsOnlyThatNodesReplicas(t *testing.T) {
 	if err := r.st.DB().Create(&store.GPU{NodeID: nodeB.ID, Ident: "b0", Index: 0, Name: "RTX 8000", MemoryTotal: 48 << 30}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.st.DB().Create(&store.Instance{UUID: "inst-shared-b", DeploymentID: r.shared.ID, NodeID: nodeB.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: r.t0.Add(time.Hour)}).Error; err != nil {
+	if err := r.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "inst-shared-b", DeploymentID: r.shared.ID, NodeID: nodeB.ID, State: proto.InstRunning, GPUIndexes: "[0]", CreatedAt: r.t0.Add(time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	sleepAt := func(uuid string, at time.Duration) {

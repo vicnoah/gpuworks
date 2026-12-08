@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/planning"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -71,8 +72,8 @@ func TestReconcileDeploymentReadsGPUFactsByHardwareIndex(t *testing.T) {
 		node   string
 		pinned int
 	}{
-		{name: "index_beyond_the_reported_card_count", dsn: "file:controller_sparse_gpu_index_4?mode=memory&cache=shared", node: "sparse-gpu-node-4", pinned: 4},
-		{name: "index_whose_slice_position_holds_another_card", dsn: "file:controller_sparse_gpu_index_3?mode=memory&cache=shared", node: "sparse-gpu-node-3", pinned: 3},
+		{name: "index_beyond_the_reported_card_count", dsn: memdb.DSN(t, "controller_sparse_gpu_index_4"), node: "sparse-gpu-node-4", pinned: 4},
+		{name: "index_whose_slice_position_holds_another_card", dsn: memdb.DSN(t, "controller_sparse_gpu_index_3"), node: "sparse-gpu-node-3", pinned: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,7 +138,7 @@ func TestReconcileDeploymentReadsGPUFactsByHardwareIndex(t *testing.T) {
 // case above: the assertion there only means something because an Ampere card
 // on the very same node does not get `--dtype float16`.
 func TestReconcileDeploymentAmpereCardKeepsDefaultDtype(t *testing.T) {
-	st, err := store.Open("file:controller_sparse_gpu_index_6?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_sparse_gpu_index_6"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

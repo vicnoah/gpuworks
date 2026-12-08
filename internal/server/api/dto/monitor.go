@@ -186,6 +186,11 @@ type MonitorDeploymentSummary struct {
 	Engine    string              `json:"engine"`
 	Placement MonitorPlacement    `json:"placement"`
 	Replicas  MonitorReplicaCount `json:"replicas"`
+	// NoReadyReplica is true when the deployment should be serving - it
+	// desires replicas and its state is neither asleep nor stopped - and no
+	// replica is ready to take a request. The service page shows its "no
+	// ready replica" warning from this field alone.
+	NoReadyReplica bool `json:"no_ready_replica"`
 }
 
 // MonitorAlignment is the service-layer proxy/engine request-count

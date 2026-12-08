@@ -14,6 +14,8 @@ import (
 
 // Only scheduling is controlled. Full-byte reads use actual pinned HTTPS,
 // and native tests separately retain every real authorization increment.
+// A group yields before its batch read and before its grant (ADR 0115); both
+// yields share the group's one allowance, and the next group has its own.
 func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 4)
@@ -55,9 +57,9 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 		switch capture.Swap(0) {
 		case 1:
 			close(firstWait)
-		case 3:
+		case 2:
 			close(secondWait)
-		case 5:
+		case 3:
 			close(nextWait)
 		}
 		return time.Now()
@@ -78,14 +80,6 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 				}
 				switch checks.Add(1) {
 				case 1:
-					proofs.Add(1)
-					go func() { defer proofs.Done(); _, err := e.Reprove(ctx); secondDone <- err }()
-					select {
-					case secondProof = <-entered:
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				case 2:
 					close(secondCheck)
 				case 4:
 					close(nextCheck)
@@ -93,12 +87,25 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 				return nil
 			}, func(materialBatchItem) error { return errors.New("warm bytes entered repair") }, func(child context.Context) error {
 				n := hooks.Add(1)
-				if n == 4 {
-					exhausted.Store(child.Err() == context.DeadlineExceeded)
-				} else {
+				if n == 2 {
+					// A second genuine renewal begins after the batch read,
+					// before the group's grant.
+					proofs.Add(1)
+					go func() { defer proofs.Done(); _, err := e.Reprove(ctx); secondDone <- err }()
+					select {
+					case secondProof = <-entered:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				if n <= 3 {
 					capture.Store(n)
 				}
-				return e.waitForActiveProof(child, 5*time.Second)
+				err := e.waitForActiveProof(child, 5*time.Second)
+				if n == 2 {
+					exhausted.Store(child.Err() == context.DeadlineExceeded)
+				}
+				return err
 			})
 			if err != nil {
 				done <- err
@@ -112,8 +119,8 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("first valid proof was not captured")
 	}
-	// Two genuine renewals make independent per-file waits exceed the old
-	// group allowance. The second proof must survive the scheduling cutoff.
+	// Two genuine renewals make independent waits exceed the group allowance.
+	// The second proof must survive the scheduling cutoff.
 	time.Sleep(1100 * time.Millisecond)
 	close(firstRelease)
 	if err := <-firstDone; err != nil {
@@ -149,7 +156,7 @@ func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	if err := <-secondDone; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil || checks.Load() != 4 || hooks.Load() != 6 || !exhausted.Load() {
+	if err := <-done; err != nil || checks.Load() != 4 || hooks.Load() != 4 || !exhausted.Load() {
 		t.Fatalf("checks=%d hooks=%d exhausted=%v err=%v", checks.Load(), hooks.Load(), exhausted.Load(), err)
 	}
 	expected := map[string]int{}

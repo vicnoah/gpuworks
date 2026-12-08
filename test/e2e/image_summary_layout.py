@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
-from image_catalog import cleanup, observe, open_custom, read_detail, strings
+from image_catalog_helpers import cleanup, observe, open_custom, read_detail, strings
 from image_catalog_runner import run
 from platform_token_read_revoke import check, collection
 

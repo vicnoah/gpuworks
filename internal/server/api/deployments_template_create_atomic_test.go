@@ -18,7 +18,7 @@ func postTemplateDeployment(t *testing.T, h *apiHandlers, body map[string]any) *
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw))))
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(string(raw)))))
 	return rec
 }
 
@@ -94,7 +94,7 @@ func TestTemplateCreateHealthRefusalLeavesModelContractUntouched(t *testing.T) {
 
 func TestTemplateCreateServedNameConflictLeavesModelContractUntouched(t *testing.T) {
 	st, h, templateID := templateOperationsFixture(t, "template_ops_served_atomic")
-	holder, err := st.CreateDeploymentWithRequirements(&store.Deployment{Name: "holder", ServedName: "held"}, nil)
+	holder, err := createDeploymentWithRequirements(st, &store.Deployment{Name: "holder", ServedName: "held"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

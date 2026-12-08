@@ -100,7 +100,10 @@ func Builtin() Registry {
 		},
 		Backend{
 			ID: LMCache, Engine: engines.VLLM, Label: "LMCache", External: true,
-			Vendors: []string{accelerator.VendorNVIDIA, accelerator.VendorAscend},
+			// The engine imports the connector from the lmcache package in
+			// the image. The CUDA vLLM runners ship it with their upstream
+			// base; no Ascend runner does (ADR 0069 amendment 2026-12-07).
+			Vendors: []string{accelerator.VendorNVIDIA},
 			Replaces: []string{
 				"kv_offloading_size", "kv_disk_offload", "shared_kv_dir",
 				"kv_disk_limit_gib", "kv_offload_read_threads", "kv_offload_write_threads",

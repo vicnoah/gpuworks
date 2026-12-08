@@ -36,7 +36,7 @@ func networkWireSession(t *testing.T, h *Hub, modern bool) (*Session, <-chan pro
 			frames <- frame
 		}
 	}()
-	t.Cleanup(func() { s.Close(); _ = right.Close() })
+	t.Cleanup(func() { s.End(endRevoked); _ = right.Close() })
 	return s, frames
 }
 
@@ -130,7 +130,7 @@ func TestNetworkSyncSessionCloseStopsReadFailureRetry(t *testing.T) {
 			t.Fatal("failed read was not retried")
 		}
 	}
-	target.Close()
+	target.End(endRevoked)
 	select {
 	case <-failed:
 		t.Fatal("closed session retried policy lookup")
@@ -152,7 +152,7 @@ func TestNetworkSyncWaitsForSnapshotCapacityAndCancelsWhenClosed(t *testing.T) {
 			case <-time.After(100 * time.Millisecond):
 			}
 			if closeSession {
-				target.Close()
+				target.End(endRevoked)
 			}
 			<-h.pushLimiter
 			if closeSession {

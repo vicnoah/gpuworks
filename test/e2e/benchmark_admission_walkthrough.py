@@ -4,8 +4,10 @@
 Self-contained: it starts the built server and a real agent on loopback, serves
 a deliberately slow OpenAI-compatible endpoint so a server-origin run stays
 active, then drives the real UI in Chrome — create a run, create a second one to
-hit the admission gate, confirm the dialog, and check that the run's detail page
-carries the override warning.
+hit the admission gate, start it anyway and check that the run's detail page
+carries the override warning, then create a third one and queue it behind the
+first two (ADR 0124): the list and detail show its place and what it waits for,
+and once the runs holding it back end it is admitted with an observed wait.
 
 It is the browser half of the checks in
 `artifacts/archive/2026-08-23-benchmark/plan-admission-tokenizer.md`; the managed-target
@@ -33,9 +35,13 @@ import threading
 import time
 import urllib.request
 
+from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from local_browser_fixture import write_server_config
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHOTS = sys.argv[1]
 os.makedirs(SHOTS, exist_ok=True)
 ADDR = "127.0.0.1:8833"
@@ -48,6 +54,7 @@ PASSWORD = "walkthrough-password"
 DATA = tempfile.mkdtemp(prefix="gpuworks-walkthrough-data-")
 STATE = tempfile.mkdtemp(prefix="gpuworks-walkthrough-state-")
 LOG = tempfile.mkdtemp(prefix="gpuworks-walkthrough-log-")
+CONFIG = tempfile.mkdtemp(prefix="gpuworks-walkthrough-config-")
 procs = []
 
 # antd separates two Han characters inside a button, so "登录" renders as "登 录".
@@ -191,7 +198,12 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, "initial-credentials"), "w") as f:
         json.dump({"user": "admin", "password": PASSWORD}, f)
-    start([os.path.join(REPO, "bin/gpuworks"), "serve", "--addr", ADDR, "--data", DATA, "--public-url", BASE,
+    # The server refuses outbound HTTP to loopback unless server.yaml allows
+    # it; the shared fixture's config allows exactly 127.0.0.1, where the fake
+    # endpoint listens. The server has no public-URL flag any more: links in
+    # the UI follow the request origin.
+    config = write_server_config(Path(CONFIG), Path(CONFIG) / "storage", ADDR)
+    start([os.path.join(REPO, "bin/gpuworks"), "serve", "--config", str(config), "--data", DATA,
            "--log-level", "info"], "server", {})
     token = None
     deadline = time.time() + 30
@@ -238,9 +250,9 @@ def main():
         page.wait_for_selector("input[type=password]", state="detached", timeout=30000)
 
         def open_wizard():
-            page.goto(BASE + "/evaluations", wait_until="networkidle")
-            # The SPA renders its shell after hydration, so wait for the button
-            # itself rather than for the network to go quiet.
+            # A signed-in console keeps its event stream open, so the network
+            # never goes quiet; wait for the button itself instead.
+            page.goto(BASE + "/evaluations", wait_until="domcontentloaded")
             page.wait_for_selector("button:has-text('新建评测')", timeout=30000)
             new_run = page.get_by_role("button", name="新建评测").first
             new_run.wait_for(state="visible", timeout=20000)
@@ -284,11 +296,14 @@ def main():
         page.wait_for_timeout(800)
         text = dialog.inner_text()
         print("  dialog:\n" + "\n".join("    " + line for line in text.splitlines()), flush=True)
-        shot("admission-conflict-dialog.png", "第二次创建命中准入：弹窗给出冲突类型与正在运行的 Run")
-        assert "正在运行" in text, text
+        shot("admission-conflict-dialog.png", "第二次创建命中准入：弹窗给出冲突类型与冲突的评测")
+        assert f"冲突的评测 #{first}" in text, text
+        assert "正在运行" not in text, text
         assert "服务端" in text or "发压" in text, text
 
-        dialog.get_by_role("button", name="仍然开始").click()
+        # Queueing is the primary action; this run is started anyway, the
+        # override the second create was always able to ask for.
+        dialog.get_by_role("button", name="仍然立即开始").click()
         dialog.wait_for(state="detached", timeout=20000)
         page.wait_for_url(re.compile(r".*/evaluations/\d+$"), timeout=30000)
         second = page.url.rsplit("/", 1)[-1]
@@ -302,6 +317,54 @@ def main():
         print(f"  second run #{second} state={run_field(token, second, 'state')} warnings={warnings}", flush=True)
         assert warnings == ["BENCHMARK_CONFLICT_OVERRIDDEN"], warnings
         assert run_field(token, second, "load_origin") == "server"
+
+        # A third create from the same origin conflicts with both running
+        # runs. Queueing it, the dialog's primary action, sends the queue
+        # policy; the run waits first in line behind them.
+        open_wizard()
+        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/api/v1/benchmarks")) as refused:
+            drawer.get_by_role("button", name=START).click()
+        assert "conflict_policy" not in (refused.value.post_data_json or {}), refused.value.post_data
+        dialog = page.locator(".ant-modal-confirm")
+        dialog.wait_for(state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+        text = dialog.inner_text()
+        assert f"冲突的评测 #{first}" in text, text
+        # How long a queued run may wait is on the queue button itself.
+        shot("queue-conflict-dialog.png", "第三次创建命中准入：主操作是「排队（第 1 位 · 最多等 1 天）」，次操作「仍然立即开始」，另有取消")
+        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/api/v1/benchmarks")) as queued_request:
+            dialog.get_by_role("button", name="排队（第 1 位 · 最多等 1 天）").click()
+        assert queued_request.value.post_data_json.get("conflict_policy") == "queue", queued_request.value.post_data
+        dialog.wait_for(state="detached", timeout=20000)
+        page.wait_for_url(re.compile(r".*/evaluations/\d+$"), timeout=30000)
+        third = page.url.rsplit("/", 1)[-1]
+        assert run_field(token, third, "state") == "queued", run_field(token, third, "state")
+        queue = run_field(token, third, "queue")
+        assert queue["position"] == 1 and queue["blockers"][0]["run_id"] == int(first), queue
+        page.get_by_text("排队中 · 第 1 位").wait_for(timeout=15000)
+        shot("queue-detail.png", "排队中的 Run：判定卡给出位置与等待的 Run，运行经过只有创建")
+
+        page.goto(BASE + "/evaluations", wait_until="domcontentloaded")
+        blocker = run_field(token, first, "name")
+        page.get_by_text(f"第 1 位 · 等待 {blocker}").first.wait_for(timeout=15000)
+        shot("queue-list.png", f"列表：排队中 · 第 1 位 · 等待 {blocker}")
+
+        # End the runs holding it back; the queued run is admitted with the
+        # wait the server observed.
+        for run_id in (first, second):
+            api(f"/api/v1/benchmarks/{run_id}/cancel", {}, token)
+        wait_for(lambda: run_field(token, third, "state") in ("pending", "running"), "the queued run to be admitted", timeout=90)
+        wait_ms = run_field(token, third, "queue_wait_ms")
+        assert isinstance(wait_ms, int) and wait_ms > 0, wait_ms
+        page.goto(BASE + f"/evaluations/{third}", wait_until="domcontentloaded")
+        lifecycle = page.locator(".ant-card", has_text="运行经过")
+        observed = lifecycle.get_by_text(re.compile(r"^排队 \S.*$")).first
+        observed.wait_for(timeout=15000)
+        assert "观测" not in observed.inner_text(), observed.inner_text()
+        observed.get_by_role("button").hover()
+        page.get_by_role("tooltip").get_by_text(re.compile("^观测值：")).wait_for(timeout=10000)
+        shot("queue-admitted-lifecycle.png", f"准入后：运行经过记下观测到的排队等待（queue_wait_ms={wait_ms}）")
+        api(f"/api/v1/benchmarks/{third}/cancel", {}, token)
         browser.close()
 
     server.shutdown()
@@ -310,7 +373,8 @@ def main():
         handle.write("`bin/gpuworks serve` + 真实 agent（本机接入上线）+ 慢速假 OpenAI 端点，")
         handle.write("Chrome（Playwright 驱动系统 Chrome）实机点击操作。\n\n")
         handle.write("步骤：登录 → 新建评测（外部端点，发压点 server）→ 探测模型 → 开始；")
-        handle.write("随后再建一个同发压点的评测，命中准入闸门并确认放行。\n\n")
+        handle.write("随后再建一个同发压点的评测，命中准入闸门并确认放行；")
+        handle.write("再建第三个，选择排队，结束前两个后它被准入。\n\n")
         for name, note in shots:
             handle.write(f"- `{name}`：{note}\n")
         handle.write(f"\n放行后第二个 Run 的 `warnings`：`{warnings}`（即 `BENCHMARK_CONFLICT_OVERRIDDEN`）。\n")
@@ -325,4 +389,5 @@ if __name__ == "__main__":
         stop_all()
         shutil.rmtree(DATA, ignore_errors=True)
         shutil.rmtree(STATE, ignore_errors=True)
+        shutil.rmtree(CONFIG, ignore_errors=True)
         print(f"logs kept in {LOG}", flush=True)

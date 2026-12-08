@@ -14,7 +14,8 @@ import (
 // without it goes through. The deploy form's own names for the PD shape
 // (pd_mode, pd_roles: GWKS-543) are such keys: a PD deployment is asked for
 // as placement.pd, and a create that carried them was deployed as an
-// ordinary one.
+// ordinary one. The old top-level placement and PD fields are refused
+// individually as well (GWKS-571).
 func TestDeploymentWritesRefuseKeysTheyDoNotTake(t *testing.T) {
 	h, st := automaticPlacementFixture(t)
 	modelID := automaticPlacementModel(t, st)
@@ -23,13 +24,16 @@ func TestDeploymentWritesRefuseKeysTheyDoNotTake(t *testing.T) {
 		name, extra, code, field string
 	}{
 		{"PD as the form names it", `,"pd_mode":"vllm-ppu-mooncake","pd_roles":{"prefill":{"tp":1,"units":[]},"decode":{"tp":1,"units":[]}}`, ErrorRequestFieldUnknown, "pd_mode"},
+		{"legacy node selection mode", `,"node_selection_mode":"pd"`, ErrorRequestFieldUnknown, "node_selection_mode"},
+		{"legacy PD fallback", `,"pd_fallback":"fail"`, ErrorRequestFieldUnknown, "pd_fallback"},
+		{"legacy PD roles on their own", `,"pd_roles":{"prefill":{"tp":1,"units":[]},"decode":{"tp":1,"units":[]}}`, ErrorRequestFieldUnknown, "pd_roles"},
 		{"a read-model field", `,"sleep_wakes_on_request":true`, ErrorRequestFieldUnknown, "sleep_wakes_on_request"},
 		{"a retired model source key", `,"model_source":{"kind":"public"}`, ErrorRequestFieldUnknown, "model_source.kind"},
 		{"a wrong type", `,"replicas":"2"`, ErrorRequestFieldType, "replicas"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := valid + tc.extra + "}"
-			for route, handler := range map[string]http.HandlerFunc{"/api/v1/deployments": h.createDeployment, "/api/v1/evaluate": h.evaluate} {
+			for route, handler := range map[string]http.HandlerFunc{"/api/v1/deployments": withDeploymentCaller(h.createDeployment), "/api/v1/evaluate": h.evaluate} {
 				rec := httptest.NewRecorder()
 				handler(rec, httptest.NewRequest(http.MethodPost, route, strings.NewReader(body)))
 				var refusal struct {
@@ -54,7 +58,7 @@ func TestDeploymentWritesRefuseKeysTheyDoNotTake(t *testing.T) {
 		t.Fatalf("evaluate of the valid request = %d %s", evaluated.Code, evaluated.Body)
 	}
 	created := httptest.NewRecorder()
-	h.createDeployment(created, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(valid+"}")))
+	h.createDeployment(created, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(valid+"}"))))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create of the valid request = %d %s", created.Code, created.Body)
 	}
@@ -67,7 +71,7 @@ func TestDeploymentWritesRefuseKeysTheyDoNotTake(t *testing.T) {
 
 	clone := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.cloneDeployment(rec, withID(httptest.NewRequest(http.MethodPost, "/api/v1/deployments/x/clone", strings.NewReader(body)), dep.ID))
+		h.cloneDeployment(rec, asDeploymentCaller(withID(httptest.NewRequest(http.MethodPost, "/api/v1/deployments/x/clone", strings.NewReader(body)), dep.ID)))
 		return rec
 	}
 	if rec := clone(`{"name":"copy","replicas":3}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"REQUEST_FIELD_UNKNOWN"`) || !strings.Contains(rec.Body.String(), `"field":"replicas"`) {

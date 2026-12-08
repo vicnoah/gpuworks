@@ -379,3 +379,35 @@ func TestAgentRelayPathCheckIsNotRepeatedAndCloseEndsEverything(t *testing.T) {
 		t.Fatalf("closed relay answered %d", resp.StatusCode)
 	}
 }
+
+// DropAll ends the connections the relay holds and leaves it accepting: the
+// agents dial again and are relayed as before.
+func TestAgentRelayDropAllEndsCurrentConnectionsAndKeepsAccepting(t *testing.T) {
+	f := newRelayFixture(t)
+	f.leader.Store(1)
+	agent := f.dial(relayHello)
+	agent.expectType(proto.TRegistered)
+	agent.expectType(proto.THello)
+	if n := f.relay.DropAll(); n != 1 {
+		t.Fatalf("DropAll ended %d connections, want 1", n)
+	}
+	if _, err := agent.read(); err == nil {
+		t.Fatal("a dropped agent stayed connected")
+	}
+	// A dropped connection leaves the relay once its serving goroutine has
+	// unwound; DropAll does not wait for that.
+	for deadline := time.Now().Add(10 * time.Second); f.relay.Count() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay still holds %d connections after DropAll", f.relay.Count())
+		}
+	}
+	if n := f.relay.DropAll(); n != 0 {
+		t.Fatalf("a second DropAll ended %d connections, want none", n)
+	}
+	again := f.dial(relayHello)
+	again.expectType(proto.TRegistered)
+	again.expectType(proto.THello)
+	if n := f.relay.Count(); n != 1 {
+		t.Fatalf("the relay holds %d connections after the agent dialed again, want 1", n)
+	}
+}

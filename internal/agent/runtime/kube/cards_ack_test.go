@@ -42,7 +42,7 @@ func TestACKBorrowReadsWhichCardTheSchedulerGaveAndReturnsTheRest(t *testing.T) 
 	}
 	for _, h := range holds {
 		res := h.Spec.Containers[0].Resources
-		if h.Spec.NodeName != "" || h.Spec.SchedulerName != "" || !maps.Equal(h.Spec.NodeSelector, map[string]string{"kubernetes.io/hostname": testNode}) ||
+		if h.Spec.NodeName != "" || h.Spec.SchedulerName != kubeapi.DefaultSchedulerName || !maps.Equal(h.Spec.NodeSelector, map[string]string{"kubernetes.io/hostname": testNode}) ||
 			!maps.Equal(res.Limits, map[string]string{"aliyun.com/gpu-mem": "44"}) {
 			t.Fatalf("hold pod = nodeName %q scheduler %q selector %v limits %v", h.Spec.NodeName, h.Spec.SchedulerName, h.Spec.NodeSelector, res.Limits)
 		}

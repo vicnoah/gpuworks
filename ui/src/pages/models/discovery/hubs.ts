@@ -138,17 +138,6 @@ export async function readPage(
   };
 }
 
-// Chrome 121 supports timeout signals but not AbortSignal.any.
-export function catalogSignal(parent: AbortSignal, milliseconds: number) {
-  const controller = new AbortController();
-  const timeout = AbortSignal.timeout(milliseconds);
-  const cancel = () => controller.abort(parent.reason);
-  if (parent.aborted) cancel();
-  else parent.addEventListener("abort", cancel, {once:true, signal:controller.signal});
-  timeout.addEventListener("abort", () => controller.abort(timeout.reason), {once:true, signal:controller.signal});
-  return controller.signal;
-}
-
 export async function readHub(source: Provider, address: string, signal: AbortSignal) {
   const url = new URL(address);
   const params = new URLSearchParams(url.search);

@@ -57,14 +57,20 @@ type runtimeSelection struct {
 	driver     runtime.Driver
 	fallback   runtimeFallback
 	unanswered bool
+	missing    runtimeMissing
 }
 
-// runtimeChoice is whether the agent picks the runtime itself, and what its
-// last pick passed over.
+// runtimeChoice is whether the agent picks the runtime itself, what its
+// last pick passed over, and the runtime it was told to use and could not
+// bring up (runtime_missing.go).
 type runtimeChoice struct {
 	mu       sync.Mutex
 	auto     bool
 	fallback runtimeFallback
+	missing  runtimeMissing
+	// specsLogged is set once desired instances that could not be applied
+	// for want of a runtime were logged.
+	specsLogged bool
 }
 
 func (c *runtimeChoice) reset(auto bool, fallback runtimeFallback) {
@@ -155,7 +161,7 @@ func detectDriverWaiting(log *slog.Logger, baseDir, force string, prober gpu.Pro
 	force = strings.ToLower(strings.TrimSpace(force))
 	if reason := driverUnavailableOn(goruntime.GOOS, force); reason != "" {
 		log.Error("runtime driver not available on this OS", "driver", force, "os", goruntime.GOOS, "reason", reason)
-		return runtimeSelection{}
+		return runtimeSelection{missing: runtimeMissing{driver: force, code: proto.RuntimeUnavailableSetupFailed, detail: reason}}
 	}
 	builders := driverBuilders(baseDir)
 	switch force {
@@ -163,23 +169,14 @@ func detectDriverWaiting(log *slog.Logger, baseDir, force string, prober gpu.Pro
 		log.Info("runtime driver disabled", "driver", "none")
 		return runtimeSelection{}
 	case kube.DriverName:
-		d, err := kube.FromEnvironment(baseDir, cardUUIDs(prober), cardBDFs(prober), cardDevices(prober, log), log)
-		if err == nil {
-			_, err = d.Detect(ctx)
-		}
-		if err != nil {
-			log.Error("kube runtime unavailable", "err", err)
-			return runtimeSelection{}
-		}
-		log.Info("runtime driver forced", "driver", kube.DriverName)
-		return runtimeSelection{driver: d}
+		return detectKube(ctx, log, baseDir, prober)
 	case "":
 		// auto-detect below
 	default:
 		build, ok := builders[force]
 		if !ok {
 			log.Error("invalid runtime driver", "driver", force, "allowed", allowedDrivers())
-			return runtimeSelection{}
+			return runtimeSelection{missing: runtimeMissing{driver: force, code: proto.RuntimeUnavailableSetupFailed, detail: "unknown runtime driver; allowed: " + allowedDrivers()}}
 		}
 		log.Info("runtime driver forced", "driver", force)
 		return runtimeSelection{driver: build()}

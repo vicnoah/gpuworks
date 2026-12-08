@@ -1,0 +1,13 @@
+{
+  "unsupported": "{{vendor}} 不支持{{feature}}。请关闭此能力或选择其他加速卡。",
+  "names": {
+    "engine_sleep": "引擎休眠",
+    "multi_node": "多机推理",
+    "pipeline_parallelism": "流水线并行",
+    "data_parallelism": "数据并行",
+    "prefill_decode_disaggregation": "PD 解耦",
+    "kv_disk_tier": "KV 磁盘层",
+    "cpu_weight_offload": "CPU 权重卸载",
+    "external_kv_cache": "外部 KV 缓存"
+  }
+}

@@ -1,0 +1,108 @@
+# ADR 0103: 计量事实：按归属记下卡时与 token，周期关闭后不再改；定价不在核心
+
+日期：2026-12-02 · 状态：提议中（依赖 [ADR 0099](0099-resource-ownership-classified.md) 的资源归属；修订 [ADR 0055](0055-long-term-statistics.md) 决策 5 中卡时只存在 `stats.db` 的安排；修订 [ADR 0094](0094-tenant-as-ownership-scope.md) 决策 9.4：扩展的读以调用的请求为界，没有调用请求的跨租户读要特权授予，本组 ADR 共用这条规则（决策 4）；补充 [ADR 0071](0071-installable-extensions.md) 决策 5：开放给插件包时，发布者证书要有新的格式版本来授予特权读；为 [ADR 0102](0102-count-limits-and-resource-scope.md) 与 [ADR 0105](0105-held-actions.md) 的扩展提供依据）。补充（2026-12-04，[ADR 0120](0120-member-local-data-in-a-cluster.md)）提议中，待本 ADR 负责人确认
+
+## 背景
+
+多个租户共用一台 server 之后（ADR 0094），要能回答「某个租户在某段时间里用了多少卡时、多少 token」，而且答案要能交给扩展去定价、对账或限额。今天两种事实的状况不同：
+
+- **token**：主库的 `UsageHourly`、`UsageDaily`（`store/usage_stats.go`），一行是「小时 × key × 用户 × 部署 × 来源」。网关每个结束的请求都交给 `rollup.Requests`，按请求的结束时间归到小时；`app/opsstats.go` 的 `flushUsage` 每分钟取出增量，经 `Store.AddUsage` 在一个事务里加到行上，写失败的增量还回累加器。进程死在两次写出之间，丢的是上次写出之后的那一段（ADR 0055 决策 4）。行上没有租户，ADR 0099 给它加上。
+- **卡时**：只在 `stats.db` 的 `gpu_time_hourly`（小时、部署、卡型、`gpu_seconds`、`whole_gpu_seconds`、`instance_seconds`、`max_instances`，`statsdb/statsdb.go`）。`opsStats.sampleGPUTime` 每分钟读一次 `Store.GPUTimeSnapshot`（持卡实例与在线节点的卡），交给 `rollup.GPUTimes.Sample`，每 5 分钟写到 `stats.db`。它不能当计量依据：
+  1. 可以关掉：数据保留设置的 `GPUTime` 为假时不再累加（`store/data_retention.go`），已有的随保留期老化；
+  2. 不在主库里：升级备份与快照不含 `stats.db`，旧版不兼容时按回滚文档整个移开重建（[升级与兼容](../how-to/upgrade-and-compatibility.md)）；ADR 0055 决策 5 本来就把它定为「可以整体丢弃重建」的监控数据；
+  3. 按部署记，没有租户；部署删除后 `DeletedDeployment` 只留下名字（`store/deploy.go` 的 `deleteDeploymentTx`）。
+- 从实例或事件事后推出卡时也不行：实例行在删除时硬删（`deleteInstanceRecords`，`store/deploy.go`），实例事件按大小与年龄修剪（`store/event_retention.go`），过去的持卡区间留不下来。`ux.db` 的逐请求记录在负载高时抽样、按天整删，也不是计量来源。
+
+另外，「一段时间」今天没有终点。一行小时用量写下之后，还会被下一次写出加上（结束在这一小时、还没写出的请求），升级时从 `ux.db` 的一次性回填（`Store.AddUsageBackfill`）也会往早先的小时里加。读的一方分不清一个小时是写完了还是还在写，扩展就没法增量拷走而不重复、不遗漏。
+
+定价、套餐、账单、余额与预付费停机因站点和发布者而异，对没有扩展的 server 也没有用处，不该由核心定义。
+
+## 决策
+
+1. **两种计量事实，都在主库，按使用时的归属记。**
+   - token 记在请求的租户下，连同 key 与账号（`UsageHourly.APIKeyID`、`UserID`：网关请求是 key 的账号，试验场是登录的账号）。请求的租户由 `rollup.UsageKey` 带着（ADR 0099 决策 4）：网关请求是 key 的租户，试验场是登录账号的租户，管理员开放的不要 key 的网关是默认租户。key 只能用本租户的部署，试验场只能用本账号租户的部署（ADR 0099 决策 4），每个部署都属于一个租户、没有平台部署（ADR 0099），所以请求的租户与被调用部署的租户总是同一个，一行 token 只有一个归属。沿用 `UsageHourly`、`UsageDaily`，按 ADR 0099 决策 3 把 `tenant_id` 加进主键（`hour_ms`、`tenant_id`、`api_key_id`、`user_id`、`deployment_id`、`source`），不另建表；每个请求都计的现状不变。
+   - 卡时记在持卡的部署下：采样时部署所在的租户、部署的所有者账号与部署 id。所有者账号是 ADR 0099 存在部署上的 `owner_account_id`（决策 1、3：创建部署的账号，创建时写下，克隆时是发起克隆的账号，只能由管理员在租户内显式转移，与部署同一租户）；它只用于限额与计量的归属，不改变谁看得到这个部署。迁移之前就有的部署 `owner_account_id` 为 0（没有记下所有者），它们的卡时只归租户，按账号筛选时不属于任何账号。实例没有自己的账号列，从部署取。新表 `card_time_hourly`（`hour_ms`、`tenant_id`、`owner_account_id`、`deployment_id`、`gpu_model`、`card_ms`、`whole_card_seconds`、`instance_seconds`），按天的 `card_time_daily` 列相同、以 `day` 代替 `hour_ms`。它由 `opsstats` 已有的那次每分钟持卡采样累加进一个单独的累加器，每分钟写出；卡时经 `Store.WithSchedulingTx` 写（决策 2），token 增量在普通事务里写，两者不在同一个事务里；`GPUTimeSnapshot` 本来就读持卡部署的显存上限，同一个查询多读 `tenant_id` 与 `owner_account_id`，不加查询。`stats.db` 的卡时照旧，供用量分析；两份出自同一次采样。
+   - 写下的归属是事实的一部分。之后部署或 key 换了归属、被删除，已经写下的行都不改写；名字仍从 `Deployment` 或 `DeletedDeployment` 读。
+   - 卡时的口径是契约，与今天 `sampleGPUTime` 相同：采样那一刻状态为 running 或 starting、没有休眠（`sleep_level = 0`）的实例，在在线节点上对得上的每张卡，记一个采样间隔；`whole_card_seconds` 每张卡整卡记；`card_ms` 按部署的显存上限占这张卡显存的比例折算（最多为 1，整卡为 1）；`instance_seconds` 每个实例只在它第一张卡的卡型下记一次。口径的任何改动都是对读面（决策 4）的契约改动。
+   - **精度是一分钟**，这是事实本身的精度，写进文档：采样把那一刻持有的卡算作整个上一分钟都持有，所以实例的启动和停止各有不到一分钟的误差；读快照失败的那一分钟不计；server 不运行时不采样，节点上的实例照常运行，但这段卡时不记。每小时实际做了几次采样记在周期上（决策 2），读的一方能分出「没有持卡」与「没有观测」。
+   - 列是整数：`card_ms` 每次采样、每张卡按份额 × 60000 四舍五入，`whole_card_seconds` 与 `instance_seconds` 是采样间隔的整数倍。整数求和与顺序无关，扩展拷走的、按天汇总的与重读的同一段总数逐位相同；`stats.db` 的 REAL 求和换个顺序末位会变，对分析无所谓，对计量不行。
+   - 主键（`hour_ms`、`tenant_id`、`owner_account_id`、`deployment_id`、`gpu_model`）服务写出的 upsert 与保留期的删除。`tenant_id` 与 `owner_account_id` 本可以从部署推出，仍存在行上：行比部署活得长（部署删除后只剩 `DeletedDeployment` 的名字），`tenant_id` 还是按租户读的索引的第一列；所有者账号在主键里，管理员在一小时内转移了部署，这一小时分成两行，而不是改写已记下的那一行；读面另用以 `tenant_id` 打头、后接分页顺序列的索引（ADR 0094 决策 5），`usage_hourly`、`usage_daily` 随 ADR 0099 加同样的索引。新查询先看 `EXPLAIN QUERY PLAN`，按租户分页不出现全表排序。
+   - 新实体写 `// Ownership: tenant.`，加进 ADR 0094 决策 9 的租户数据清单。
+
+2. **周期：一个小时开着，每个写出者都写过它之后关上，关上之后不再改。**
+   - 新表 `metering_periods`：一行是一个小时（`hour_ms` 主键）、这一小时的卡时采样次数 `card_samples`、关闭时刻 `closed_at_ms`（开着时为空）。一个小时是整台安装的周期，写 `// Ownership: platform.`。写出卡时的事务顺带给当前小时的 `card_samples` 加上这次写出包含的采样次数。
+   - **写出者不止一个。** 集群的每个成员都有自己的网关，也就有自己的 token 累加器（各进程各数各的，与 ADR 0083 决策 8 的在途数相同）；`opsStats.run` 在每一套业务循环里运行（`app/business_workers.go`）。新表 `metering_writers`：一行是一个写出 token 的进程，主键是进程启动时生成的随机 id，另有所在成员、水位 `flushed_through_ms` 与最后一次写出的时刻 `last_flush_ms`，写 `// Ownership: platform.`。进程在网关接第一个请求之前就写下自己的行，水位是启动时刻减一分钟所在小时的起点，所以还没写出过的新进程也拦着关闭。正常退出的进程在最后一次写出（`finalFlush`）的事务里删掉自己的行；停写超过一天的行由保留期清掉。
+   - **每分钟都写出，增量为空也写。** 今天 `flushUsage` 遇到空增量直接返回、不开事务；改为每分钟都提交一个事务，至少更新本进程的水位与 `last_flush_ms`，没有请求的小时才能关闭。代价是每个进程每分钟一个小事务。
+   - **进程的水位。** 一次写出在时刻 T 取出增量并提交成功后，本进程的 `flushed_through_ms` 是 T 减一分钟所在小时的起点：结束不晚于它的小时，本进程不会再往里加。一分钟的余量盖住网关算出结束时间与交给累加器之间的空隙。写出失败时增量照旧还回累加器，水位不动，所以写出失败既不丢数，也不让小时提前关闭。
+   - **关闭。** 小时 H 在每个活着的写出者的水位都不早于 H 的结束时关闭。活着指 `last_flush_ms` 在 5 分钟（五个写出间隔）之内；停写更久的写出者不再拦着关闭：它已经崩溃、被停止或与主库断开，没写出的增量按已知上界算丢失。哪些进程活着由它们自己每分钟写的行得知，不另外维护成员列表。只有调度主节点的写出判断关闭：它在同一个事务里读全部写出者的行、写下 H 的 `closed_at_ms`，事务提交后在本进程的总线上发主题（决策 4）。ADR 0071 决策 18 让插件只在主节点运行，事件因此出现在扩展所在的那个进程里；没有主节点的一段时间里小时只是关得晚，不会关错。
+   - **卡时只由调度主节点采样。** 本地调度主节点由 `Store.LocalSchedulingLeader`（`store/scheduling_role.go`）观察，`app/controller_leadership.go` 的 `runLeaderController` 监督，与控制器在同一次运行里（`app/ha_runtime.go` 的 `runController`）；单进程安装就是它自己。观察到的主节点只是提示、不是租约，切换时两个成员可能都以为自己是主节点，所以卡时与采样次数在 `Store.WithSchedulingTx` 里写出：它在提交前后核对调度代（`store/scheduling_generation.go`），过时的主节点的卡时写出被拒绝并丢弃，不还回，`card_samples` 也不加，它的 token 增量另在普通事务里写出。同一分钟的卡时不会被两个成员各记一次，缺的那一分钟在采样次数上看得见。
+   - **关闭的小时永不改。** 写出事务遇到属于已关闭小时的增量（墙钟回拨，或停写超过 5 分钟又回来的写出者），把它计入第一个开着的小时，并在用量分析的状态里计数（迟到的行数）；不改原来的小时，也不丢弃。
+   - 关闭是单调的：启动时读出最大的已关闭小时，墙钟回拨、重启、调度主节点切换都不会重新打开它。关闭要持久化，正是因为这个承诺要比做出它的进程活得长，而且不能从用量行推出：有行的小时也可能还在写。
+   - **不回填。** 迟到或丢失的采样不补；升级时的一次性回填只写 `LiveSinceMS`（`UsageRollupState`）之前的小时，那些小时没有 `metering_periods` 行，不是计量周期。计量周期从加这些表的迁移之后的第一个整点开始；迁移所在的那一小时卡时不完整，不算周期。
+   - **已知上界**：一个进程死在两次写出之间，丢的是它上次成功写出之后的 token，正常不超过一分钟，与今天相同；写出连续失败时是失败期间累积的全部，用量分析的状态已经报告最后一次写出的时间与错误（`opsPasses`）。卡时同理只看调度主节点；主节点切换时丢掉过时主节点没写出的采样，加上新主节点开始采样之前的那段时间。
+   - **写经租户句柄，不经跨租户句柄**（ADR 0099：跨租户句柄从不插入）。一次写出把 token 行与卡时行按租户分组，在同一个事务里每组经那个租户的句柄写；句柄只是语句上的一个标记，一个事务里写几个租户不多花什么。`metering_periods` 与 `metering_writers` 是平台数据，不经句柄。
+   - 按天：一天的每个小时都关闭之后，在同一个事务里由按小时的行汇总出 `usage_daily` 与 `card_time_daily`，同样按租户逐个经它的句柄写（`INSERT … SELECT` 带那个租户的谓词），并在 `usage_rolled_days` 这一天的行上记下当天的采样次数（新列 `card_samples`），按小时的周期过了保留期之后，天的覆盖仍查得到。天按统计时区划分，时区改动只作用于之后汇总的天（现状，ADR 0055 决策 6）；需要别的日历的扩展用小时求和。
+
+3. **保留期与 token 用量相同。** `card_time_hourly`、`metering_periods` 跟 `usage_hourly_days`，`card_time_daily` 跟 `usage_daily_days`（默认 31 天与 400 天，在数据保留设置里改，取值范围不变）；不新增设置项，也不受 `GPUTime` 开关影响。`Store.RetainUsage` 一并删除它们，每批 5000 行不变；按年龄删除各租户的行是按过期时间的清扫，属于 ADR 0094 决策 5 的第 3 种，经跨租户句柄；按小时的保留期最短 7 天，所以被删的总是关闭的周期。要保留更久的扩展把关闭的周期拷进自己的表。`stats.db` 的卡时仍按 `stats_hourly_days`、`stats_daily_days` 与 `GPUTime` 开关。
+
+4. **读面：一个租户、一段时间、分页，只给关闭的周期；关闭之后发主题。**
+   - Store：租户句柄上两个方法（ADR 0094 决策 9.3），`Store.InTenant(t).MeteringTokens` 与 `MeteringCardTime`。参数是粒度（小时或天）、对齐的范围 [from, to)、可选的账号（token 按 `user_id`，卡时按 `owner_account_id`）、游标与页大小（默认 500，最多 1000）。只返回关闭的周期，页上带 `closed_through`（最后一个关闭小时的结束时刻）与下一页的游标。另有平台数据上的 `Store.MeteringPeriods(from, to)`，返回范围内每个小时的采样次数与关闭时刻。
+   - 范围不对齐或为空返回 `METERING_RANGE_INVALID`（参数 `from`、`to`），游标读不出返回 `METERING_CURSOR_INVALID`；超出保留期的部分不报错，页上带最早还保留的周期。分页不改变范围。
+   - **扩展的读以调用的请求为界**（修订 ADR 0094 决策 9.4；ADR 0102、0105 与本组其余 ADR 引用这一条）。Host 读带着它为之服务的那个请求：编译模块传入扩展路由交给它的请求上下文，只在那个请求进行中有效（以后开放给插件包时，传入核心签名的主体 `Gwx-Principal` 里的请求 id，`pkg/extapi/principal.go`）。核心从那个请求的会话或令牌取租户与账号，读只在这个租户内；调用方可以收窄到一个账号，不能放宽。没有调用请求、也没有跨租户授予的读返回 `HOST_READ_CALLER_REQUIRED`（参数 `read`）。
+   - **跨租户读要特权授予。** 给每个租户计量的扩展在后台运行，没有调用请求，读的是全部租户。编译模块没有证书，编进构建就是授予，用名字以 `AcrossTenants` 结尾的 Host 方法；模块列表标出持有跨租户读的模块。跨租户读同样只给关闭的周期、按时间范围与页大小分页（主键顺序：小时、租户），从不一次返回整张表。
+   - 写出与按天汇总经各租户的句柄写（决策 2）。关闭或汇总时读全部租户的行（这一小时或这一天有哪些租户、各写到了哪里）是整台安装的平台流程，属于 ADR 0094 决策 5 的第 3 种，经跨租户句柄、只读；保留期的按年龄删除同属这一种（决策 3）。这些调用点列进 `scripts/arch-constraints.md` 的清单。
+   - Host：编译模块用 `Host.MeteringTokens`、`Host.MeteringCardTime`、`Host.MeteringPeriods`，以及跨租户的 `Host.MeteringTokensAcrossTenants`、`Host.MeteringCardTimeAcrossTenants`，走读池；Store 上对应的跨租户方法同样以 `AcrossTenants` 结尾（ADR 0094 决策 9.3）。
+   - **先只给编译模块；插件包的一半推后**（与 ADR 0102、0104、0105 相同）。本 ADR 不改 `pkg/extapi` 的线上格式。以后把这些读开放给插件包，会改两份冻结的线上格式，那一步两样都要做：
+     1. 新的清单 schema（2），带 `read:<x>_across_tenants` 权限（这里是 `read:usage_across_tenants`，能力 `host.usage`，风险 `high`）与 `host.usage` 读的内容；schema 1 的词汇里 `read:usage` 已有名字（`pkg/extapi/permission.go`），但还没有定义读什么。
+     2. 新的发布者证书格式（2），给 `grants` 加 `reads`（特权读，排序的集合），作用与 `grants.tables` 对特权表种类相同（ADR 0071 决策 5）。证书在 `format` 版本之后严格解码（`pkg/extapi/trust.go` 的 `decodeVersioned`），旧的核心遇到更新的格式以 `PLUGIN_SCHEMA_TOO_NEW` 拒绝；所以发布者要继续给旧核心发包，就为跨租户读的包另签一张证书，其余的包仍用格式 1 的证书。
+   - 主题 `metering_period`（与 `node_fleet`、`deployment` 一样是一个 snake_case 词；`bus.Event` 只有 `Topic`、`Key` 与 `Reason`）：关闭小时 H 的事务提交之后，对 H 里有 token 或卡时行的每个租户各发一个事件，原因为 `closed`，键里是租户 id 与 H 的 `hour_ms`。只有带类型的读函数 `store.MeteringPeriodChangeOf` 解析这个键（与 `store.NodeFleetChangeOf` 一样），订阅方不解析。H 有哪些租户在关闭时按主键范围查一次，每小时一次，不是每个事件一次。总线会合并事件、重启会丢（`bus/bus.go`），所以主题只是提示：扩展记自己的游标（拷到的最后一个小时），启动时与收到事件时都从游标读到 `closed_through`。schema 1 的插件只能订阅 `node_fleet`，这个主题对插件包的开放随上面推后的一步。
+   - 控制台的用量分析照旧：卡时图读 `stats.db`，token 读主库。租户内谁能读用量由 ADR 0101 的 `usage.read` 决定，不在本 ADR。
+
+5. **定价、套餐、账单、余额与预付费停机不在核心。** 核心记事实，不给事实标价：没有价格、币种、余额或扣减，没有按金额判断的地方。需要停住工作的预算是一个扩展：它从关闭的周期（加上它自己对开着的小时的估计）算出余量，到了就推一个更低的计数上限（ADR 0102），或者让相关的写入停下等待批准（ADR 0105）。两者都只拒绝新的工作，不中断运行中的实例（ADR 0071 决策 13）。所以从用完到拒绝，至少要一次写出加一次推送（分钟级），余量由扩展自己留。schema 1 里为特权表保留的种类名 `prices`，本 ADR 不给它核心的判断点。
+
+6. **独立存储仍是分析，不是计量。** `ux.db` 抽样、按天整删；`stats.db` 可以关、可以整体重建；两者都不在快照里（ADR 0055 决策 5 对它们的定位不变）。它们的行不进计量读面，归属按 ADR 0099 从部署或 key 推出，只用于按租户显示分析。
+
+7. **旧版本不在计量数据上运行。** 建 `card_time_*`、`metering_periods` 与 `metering_writers` 的迁移在同一个事务里写核心标记 `metering`（版本 1），本构建认识它（`compat.CoreMarkers`，`internal/server/extpkg/compat/compat.go`）。从 v26.12.0 起不认识它的发布以 `PLUGIN_STATE_TOO_NEW`（标记 `metering`）拒绝启动，机制与 ADR 0094 决策 7.4 的 `tenancy` 相同。旧版本不知道关闭的周期：它按结束时间往小时里加 token，会改已关闭的小时，也不采样卡时、不推进写出者的水位。早于 v26.12.0 的发布不检查标记；降级只走恢复快照（[升级与兼容](../how-to/upgrade-and-compatibility.md#回滚)）。
+
+## 扩展等级
+
+- 现在：计量事实的口径是 L1，token 只在 `rollup.Requests`，卡时只在 `rollup.GPUTimes.Sample` 与 `opsStats.sampleGPUTime`；扩展读不到它们，`host.usage` 只有名字。
+- 目标：口径留在 L1，不开放（扩展不能加新的计量事实，也不能改口径）；开放给扩展的是只读的读面与主题，属于扩展契约，而不是由扩展提供答案。基于事实的定价与预算在扩展里，经 ADR 0102、0105 的表回到核心的判断点。本 ADR 不新增表种类。
+- 准则逐条：
+  1. 已是 L1：两种事实各有一处定义；本 ADR 不新增第二处，计量累加器与分析累加器吃同一次采样。
+  2. 价格与预算的变化来自外部，所以在扩展里；口径不来自外部：两个发布者对「一卡时」各有口径，同一台 server 上的两个扩展就对不上账，所以口径在核心。
+  3. 记录在热路径上（网关逐请求，ADR 0055 测得每请求约 200 ns、不分配内存；每分钟一次采样），扩展不在其中；读面与主题都不在热路径上。
+  4. 不在 GPU 容器或宿主上执行代码，不授予设备。
+  5. 不需要真机验证；采样与写出的开销由 fleet 规模用例检查（实施状态第 2 步）。
+  6. 没有扩展时也有用：卡时按租户与账号在主库里，随备份与复制，账号与租户的用量能对上。行为有变化，即使没有安装任何扩展：每个进程每分钟多一个写事务（空增量也写出，决策 2）；卡时即使 `DataRetention.GPUTime` 关着也写进主库与它的备份，这个开关从此只管 `stats.db` 里供分析的那一份；`metering` 标记让 `upgrade --force` 换到不认识它的发布时被拒绝（决策 7）。网关、调度与用量分析页面不变。升级说明见实施状态第 6 步。
+  7. 愿意承担：现在只是编译模块的 Host 方法，带 `internal/testenv/extmodule` 的契约测试；插件包需要时，清单 schema 2 与证书格式 2 只增不改，带黄金文件；第二个使用方是核心自己按租户的用量视图（ADR 0101）。
+
+## 取舍
+
+- **主库新表 vs 让 `stats.db` 不可关、进快照**：后者会把全部监控统计（GPU 利用率每 5 分钟写约 1000 行节点汇总与全部卡的行）带进主库的保障；卡时计量行在规模目标下约为每小时「部署 × 卡型」行（500 个部署约 500 行），每分钟只 upsert 当前小时的这些行，一个调度事务。
+- **每分钟采样 vs 记录持卡区间**：区间（实例开始和停止的时刻）精确到秒，但要另外持久化每个实例的持卡历史（实例硬删、事件修剪），还要处理 server 停机期间的状态变化；采样复用已有的读，精度一分钟，缺口由采样次数看得见。
+- **迟到的增量计入开着的小时 vs 丢弃 vs 改已关闭的小时**：改已关闭的小时会打破扩展的增量拷贝；丢弃让总数少了；计入开着的小时总数不变，代价是极少数迟到的请求归到比结束时间晚的小时，并有计数可查。
+- **接受崩溃丢失 vs 每次写入落盘**：每个请求一个事务会让主库唯一的写连接每秒多上千个事务；丢失上界一分钟，与今天的 token 相同。
+- **每个进程一条水位 vs 把 token 汇到一个进程再写**：汇总要在成员之间传增量，多一条会丢数的路径和一个要选出来的汇总者；水位只多一张每进程一行的表和每分钟一个小事务，停写的进程最多让关闭晚 5 分钟。
+- **调度主节点采样卡时 vs 每个成员采样自己节点上的卡**：节点与实例的视图在主库里，哪个成员读都一样，每个成员都采样会把同一分钟记多遍；主节点已经由控制器选出，写出经调度代核对，切换时宁可少记一分钟也不重记。
+- **请求为界的读加特权跨租户读 vs 按参数指定租户**：按参数指定，任何持有 `read:usage` 的扩展都能逐个读遍所有租户；绑定调用请求让读的范围就是调用者自己的范围，真要跨租户的扩展显式持有授予（编译模块编进构建，插件包以后由发布者证书授予），在模块与插件列表上看得到。
+- **每个租户一个事件 vs 每小时一个事件带全部租户**：`bus.Event` 没有负载，租户只能放在键里；按租户分键，订阅方按租户过滤（ADR 0094 决策 9.4），也不会被合并成一条。
+- **核心不定价 vs 核心带价格表**：价格表要定币种、精度、生效时间、折扣与改价历史，各站点的答案都不同，对没有扩展的 server 也没有用（ADR 0084 准则 6）；核心给准确、关闭、带归属的事实，扩展怎样标价都能对上。
+
+## 实施状态
+
+未实施。本 ADR 的读与主题不依赖 ADR 0084 的实施步骤；借它停住工作的扩展经 ADR 0102、0105，那两份依赖 ADR 0084 实施步骤 1–2（注册表与编译模块的进程内推送）。顺序：
+
+1. 表与迁移，在 ADR 0099 给部署与 key 加上 `tenant_id` 之后：`card_time_hourly`、`card_time_daily`、`metering_periods`、`metering_writers`，`usage_rolled_days.card_samples`，同一事务写核心标记 `metering` 并加进 `compat.CoreMarkers`；实体带归属注释，加进 ADR 0094 决策 9 的清单（预算 `store_entities_without_ownership` 保持 0）。迁移测试：结果 schema、版本 marker 与 `metering` 标记、重复打开幂等、注入中途失败时 schema 与 marker 同一事务回滚，以及从上一版本升级后的表定义与新库完全相同。读页的 `EXPLAIN QUERY PLAN` 测试（没有全表排序）。
+2. 采样与写出：`rollup` 里的计量累加器，`GPUTimeSnapshot` 多读 `tenant_id` 与 `owner_account_id`；每分钟写出（空增量也写）、启动时先登记写出者、卡时只由调度主节点采样并经 `WithSchedulingTx` 写出、关闭只由主节点判断；`GPUTime` 关掉时计量照记。测试：两个写出者时以较慢的水位关闭、停写超过 5 分钟的写出者不再拦着、刚启动尚未写出的进程拦着关闭、过时主节点的卡时写出被拒绝且不重记、空闲的小时照样关闭、写出失败还回之后的关闭时刻、重启与墙钟回拨（假时钟）后不重开、迟到的增量计入开着的小时并计数、读快照失败的那一分钟计 0、迁移那一小时不是周期。用量分析状态加迟到行数（DTO 与 [API 参考](../reference/api.md)）。按仓库的规模规则用 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例，对比 server 的 CPU 时间。
+3. 按天与保留期：天在全部小时关闭后汇总；`Store.RetainUsage` 删除新表；测试覆盖小时部分超出保留期的天不重算（现状规则）。
+4. 读面（这一步引入以调用请求为界的读，同一个改动里更新 `CLAUDE.md`「为租户留门」第（4）条：扩展的读以调用的请求为界，跨租户读要特权授予）：`Store.InTenant(t).MeteringTokens`、`MeteringCardTime`，`Store.MeteringPeriods`，`Host` 上以调用请求为界的三个读与跨租户的 `AcrossTenants` 方法，`internal/testenv/extmodule` 的契约测试；不改 `pkg/extapi`；码 `METERING_RANGE_INVALID`、`METERING_CURSOR_INVALID`、`HOST_READ_CALLER_REQUIRED` 带 en/zh 文案；跨租户句柄的调用点进 `scripts/arch-constraints.md` 的清单。
+5. 主题 `metering_period` 与 `store.MeteringPeriodChangeOf`；契约测试：事件在提交之后才发，订阅方重启后按游标补读，不重复、不遗漏。
+6. 文档：[查看用量分析](../how-to/analyze-operations.md)写明两份卡时的区别与一分钟精度，[扩展点](../dev/extensions.md)写读面、调用请求为界的规则、跨租户方法与主题，`CONTEXT.md` 加术语。升级说明：[升级与兼容](../how-to/upgrade-and-compatibility.md)写明三项没有扩展也会有的变化：每个进程每分钟多一个写事务；卡时即使 `GPUTime` 关着也进主库与备份；`metering` 标记让 `gpuworks upgrade --force` 换到不认识它的发布时被拒绝、探活失败后自动回滚。[API 参考](../reference/api.md)的数据保留设置（`/api/v1/data-retention`）写明 `gpu_time` 只管 `stats.db` 的卡时，`usage_hourly_days`、`usage_daily_days` 同时管计量行。
+7. 插件包需要时：清单 schema 2（`read:usage_across_tenants` 与 `host.usage` 读）、证书格式 2（`grants.reads`，没有授予时安装以 `PLUGIN_GRANT_MISSING` 拒绝，与特权表种类相同，`internal/server/extpkg/grants.go`）、`metering_period` 事件进插件的事件词汇；`pkg/extapi` 黄金文件冻结新格式，[插件协议](../reference/plugin-protocol.md)写明；旧核心遇到格式 2 的证书以 `PLUGIN_SCHEMA_TOO_NEW` 拒绝的测试。
+
+## 补充（2026-12-04，ADR 0120）：写出结果未知时，按写出者行判断是否已提交
+
+决策 2 写的是「写出失败时增量照旧还回累加器，水位不动」。在单机 SQLite 上提交结果总是已知的，这条规则不会重复计数；在控制面集群的复制库上，选举期间一次 COMMIT 可能报错而实际已经提交（结果未知），还回去的增量会在下一次写出时再加一遍，token 与卡时都多算一段。
+
+补充：写出者行的 `last_flush_ms` 每次写出都在同一个事务里更新（决策 2：每分钟都写出，增量为空也写），改为要求它严格递增：每次写进 max(现在, 本进程上一次提交的值 + 1)，墙钟回拨也成立。写出失败、要重试时，先读本进程的行：`last_flush_ms` 等于这次要写的值，说明上次其实已经提交，丢掉这段增量、不还回累加器；否则照决策 2 还回、下次再写。不加新列；`last_flush_ms` 因此不再是严格的墙钟时刻，判断写出者是否活着（5 分钟内写过）时误差最多是墙钟回拨的幅度。[ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 4.4 让复制库里的统计汇总（服务质量、GPU 利用）与 token 用量共用这一条判断。这一条改变决策 2 的失败处理，需要本 ADR 的负责人确认。

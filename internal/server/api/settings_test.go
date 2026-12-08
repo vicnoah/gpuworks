@@ -14,10 +14,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestGetSettingsReturnsJSONValues(t *testing.T) {
-	st, err := store.Open("file:api_settings_get_legacy?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_get_legacy"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestGetSettingsReturnsJSONValues(t *testing.T) {
 // source rules; writing them is refused with a pointer to the new route and
 // stores nothing.
 func TestPutSettingRefusesTheRemovedRegistrySettings(t *testing.T) {
-	st, err := store.Open("file:api_settings_removed_registry?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_removed_registry"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestTheNetworkSettingsAreGone(t *testing.T) {
 }
 
 func TestPutSettingOrphanCleanupValidatesBoolAndResyncsOnlineNodes(t *testing.T) {
-	st, err := store.Open("file:api_settings_orphan_cleanup?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_settings_orphan_cleanup"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,215 @@
+//go:build linux && dqlite
+
+package app
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/hub"
+	"gpuworks.ai/gpuworks/internal/server/store"
+)
+
+// A member's readyz answers from memory (ADR 0109 decision 14): with its
+// business read hung and its node's state whatever the last record left, it
+// answers at once, in the order the decision gives, and never reaches the
+// handler that would read for itself.
+func TestMemberReadyzAnswersFromMemory(t *testing.T) {
+	const bound = 50 * time.Millisecond
+	base := time.Now()
+	var at atomic.Int64
+	now := func() time.Time { return base.Add(time.Duration(at.Load())) }
+	var node atomic.Pointer[cluster.NodeLeader]
+	node.Store(&cluster.NodeLeader{Known: true})
+	var fail, hang atomic.Bool
+	release := make(chan struct{})
+	var calls atomic.Int32
+	reads := newBusinessReadsProbe(func(ctx context.Context) error {
+		calls.Add(1)
+		if hang.Load() {
+			// A read that waits on a majority, and does not return with
+			// its context.
+			<-release
+		}
+		if fail.Load() {
+			return context.Canceled
+		}
+		return nil
+	}, bound)
+	reads.now = now
+	f := &memberForward{refusals: newBusinessRefusals(), readiness: &memberReadiness{
+		node:  func() cluster.NodeLeader { return *node.Load() },
+		hold:  2 * time.Second,
+		reads: reads,
+		now:   now,
+	}}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("readyz of a member whose reads run reached the handler that reads for itself")
+	})
+	readyz := func() (int, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		started := time.Now()
+		f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
+		if took := time.Since(started); took > 100*time.Millisecond {
+			t.Errorf("readyz took %s", took)
+		}
+		return rec.Code, rec.Header().Get(businessRefusalHeader)
+	}
+	if !f.readiness.begin() {
+		t.Fatal("no business reads")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.readiness.run(ctx) }()
+	t.Cleanup(func() { cancel(); close(release); <-done })
+
+	waitReadsVerdict(t, reads, businessReadsReady)
+	if code, refusal := readyz(); code != http.StatusOK || refusal != "" {
+		t.Fatalf("ready member: %d %q", code, refusal)
+	}
+
+	// The node lost the majority: no_known_leader first, whatever the read.
+	node.Store(&cluster.NodeLeader{Since: now(), NoMajority: true})
+	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+		t.Fatalf("node that lost the majority: %d %q", code, refusal)
+	}
+	// Without a leader within the hold it is not lost; past it, it is.
+	node.Store(&cluster.NodeLeader{Since: now()})
+	if code, _ := readyz(); code != http.StatusOK {
+		t.Fatalf("node within the hold: %d", code)
+	}
+	at.Add(int64(2*time.Second + time.Millisecond))
+	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+		t.Fatalf("node past the hold: %d %q", code, refusal)
+	}
+	// A node that is no voter never decides: the read does.
+	node.Store(&cluster.NodeLeader{Since: base, NonVoter: true})
+	if code, refusal := readyz(); code != http.StatusOK || refusal != "" {
+		t.Fatalf("non-voter: %d %q", code, refusal)
+	}
+
+	// A read hung on a majority: readyz answers at once, request_deadline
+	// once the read in progress is past its bound on readyz's clock.
+	node.Store(&cluster.NodeLeader{Known: true})
+	hang.Store(true)
+	for start := calls.Load(); calls.Load() == start; time.Sleep(time.Millisecond) {
+	}
+	at.Add(int64(bound + time.Millisecond))
+	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalRequestDeadline {
+		t.Fatalf("hung read past its bound: %d %q", code, refusal)
+	}
+	// The lost node still comes first.
+	node.Store(&cluster.NodeLeader{Since: now(), NoMajority: true})
+	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != refusalNoKnownLeader {
+		t.Fatalf("lost node with a hung read: %d %q", code, refusal)
+	}
+	node.Store(&cluster.NodeLeader{Known: true})
+
+	// A failed read answers the API's own 503, without a code.
+	fail.Store(true)
+	hang.Store(false)
+	release <- struct{}{}
+	// Past the release, the next read that ends has failed.
+	for reads.state() != businessReadsFailed || !reads.finishedOnce() {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(businessReadsGap + 100*time.Millisecond)
+	if code, refusal := readyz(); code != http.StatusServiceUnavailable || refusal != "" {
+		t.Fatalf("failed read: %d %q", code, refusal)
+	}
+}
+
+// A member whose reader has not started answers 503 without a code, and
+// never reads for itself: the handler behind is not reached.
+func TestMemberReadyzBeforeItsReadsRunIsNotReady(t *testing.T) {
+	f := &memberForward{refusals: newBusinessRefusals(), readiness: &memberReadiness{
+		node:  func() cluster.NodeLeader { return cluster.NodeLeader{Known: true} },
+		hold:  2 * time.Second,
+		reads: newBusinessReadsProbe(func(context.Context) error { return nil }, time.Second),
+		now:   time.Now,
+	}}
+	var reached atomic.Bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		w.WriteHeader(http.StatusTeapot)
+	})
+	rec := httptest.NewRecorder()
+	f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
+	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != "" {
+		t.Fatalf("readyz before the reads run: %d %q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), reached.Load())
+	}
+	if f.readsReady() {
+		t.Fatal("healthz says the reads are ready before they run")
+	}
+	// A reader that has stopped keeps its last verdict, which is not ready
+	// now: the stopped member answers as one whose reads have not run.
+	f.readiness.reads.mu.Lock()
+	f.readiness.reads.finished, f.readiness.reads.verdict = true, businessReadsReady
+	f.readiness.reads.mu.Unlock()
+	rec = httptest.NewRecorder()
+	f.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
+	if reached.Load() || rec.Code != http.StatusServiceUnavailable || rec.Header().Get(businessRefusalHeader) != "" {
+		t.Fatalf("readyz of a stopped reader: %d %q, reached %t", rec.Code, rec.Header().Get(businessRefusalHeader), reached.Load())
+	}
+}
+
+// A server with no noted route identity, or no enrollment bundle, never starts
+// the member route, so it has no background reader: its readyz goes to the
+// handler behind, as a server that is no member does, and never answers 503
+// with no code. A member with its bundle and a noted route has the reader.
+func TestUnroutedServerReadyzAnswersAsAServerDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bundled bool
+		noted   bool
+		reader  bool
+	}{
+		{"never enrolled: no bundle, no noted route", false, false, false},
+		{"no bundle, a noted route", false, true, false},
+		{"bundle, no noted route", true, false, false},
+		{"enrolled and routed", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "routed.db"), bus.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			if tc.noted {
+				st.NoteClusterSessionRoute(store.ClusterSessionRoute{ID: 1, Secure: true, Listen: "127.0.0.1:0"})
+			}
+			runtime := &memberRuntime{refusals: newBusinessRefusals(), route: &memberRoute{}}
+			if tc.bundled {
+				runtime.bundle = &enrollmentBundle{}
+			}
+			a := &App{ha: runtime, store: st, hub: hub.New(st, slog.Default()), log: slog.Default()}
+			runtime.business = a
+			_ = a.memberHandler(http.NotFoundHandler())
+			if runtime.forward == nil {
+				t.Fatal("no member forward")
+			}
+			if got := runtime.forward.readiness != nil; got != tc.reader {
+				t.Fatalf("reader present %t, want %t", got, tc.reader)
+			}
+			var reached atomic.Bool
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached.Store(true)
+				w.WriteHeader(http.StatusTeapot)
+			})
+			rec := httptest.NewRecorder()
+			runtime.forward.serveReadiness(rec, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil), next)
+			if !tc.reader && (!reached.Load() || rec.Code != http.StatusTeapot) {
+				t.Fatalf("unrouted readyz: %d, reached %t; want the handler behind", rec.Code, reached.Load())
+			}
+		})
+	}
+}

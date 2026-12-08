@@ -7,7 +7,8 @@ import (
 )
 
 // ModelTransfers are the model file transfers an operator asks for: a peer
-// sync to a node, its probe and its cancel, and a copy between storages. They
+// sync to a node, its probe and its cancel, a copy between storages, and the
+// retry of a failed cache copy. They
 // run on the controller's transfer machinery, the one the controller's own
 // peer syncs use, so an operator's transfer and an automatic one share the
 // run table and cannot both own a model file.
@@ -39,4 +40,9 @@ func (t ModelTransfers) Cancel(ctx context.Context, modelID uint, nodeUUID strin
 // Copy copies the model's files from one location to another (copyModelFile).
 func (t ModelTransfers) Copy(ctx context.Context, modelID uint, src, dst store.FileRef, rateLimitKiB int) (*store.ModelFile, error) {
 	return t.c.copyModelFile(ctx, modelID, src, dst, rateLimitKiB)
+}
+
+// RetryCacheCopy restarts a failed same-node cache copy (Controller.RetryCacheCopy).
+func (t ModelTransfers) RetryCacheCopy(ctx context.Context, ref store.FileRef) error {
+	return t.c.RetryCacheCopy(ctx, ref)
 }

@@ -41,7 +41,8 @@ func (i *Installer) restoreSharedConfigAbsent(ctx context.Context, raw []byte, m
 		return fmt.Errorf("native private configuration recovery is not writable; run the whole uninstall with sudo: %w", err)
 	}
 	return i.withPrivilegedStage(ctx, path, func(stage, target, rename string) error {
-		return i.deps.Run.Run(ctx, Command{Path: "sh", Args: []string{"-c", privilegedStageContentScript + `ln -T -- content "$2"
+		return i.runConfirmed(ctx, Command{Path: "sh", Args: []string{"-c", privilegedStageContentScript + `ln -T -- content "$2"
+echo ` + privilegedScriptDone + `
 `, "gpuworks-config-restore", stage, target, fmt.Sprintf("%04o", mode.Perm()), strconv.Itoa(len(raw)), rename}, Sudo: true, Stdin: bytes.NewReader(raw)})
 	})
 }

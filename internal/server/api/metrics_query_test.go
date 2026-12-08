@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // newMetricsQueryHandler builds a handler whose MetricsQuery dependency only
@@ -318,7 +319,7 @@ func TestSimilarMetricsPrefersTheTightestMatch(t *testing.T) {
 // A deleted node is named by the name it left, marked so; a node the store
 // does not know keeps its labels as they were.
 func TestMetricsQueryNamesTheNodes(t *testing.T) {
-	st, err := store.Open("file:metrics_query_node_names?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "metrics_query_node_names"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

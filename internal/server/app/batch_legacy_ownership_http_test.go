@@ -112,7 +112,7 @@ func checkHistoricalBatchKeyIsolation(t *testing.T, env *testenv.Env, admin *tes
 	if code, raw := ownershipGet(t, client, "/v1/batches/"+b.ID); code != 401 {
 		t.Errorf("revoked historical key authenticates=%d %s", code, raw)
 	}
-	if _, ok := env.Store().ResolveAPIKey(replacement); !ok {
+	if _, resolveErr := env.Store().ResolveAPIKey(replacement); resolveErr != nil {
 		t.Error("revoking historical key invalidated personal replacement")
 	}
 }

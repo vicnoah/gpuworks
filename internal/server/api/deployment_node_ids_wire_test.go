@@ -104,7 +104,7 @@ func TestDeploymentDTONodeIDsWire(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			dep, err := st.CreateDeployment(&store.Deployment{Name: "dep", ModelID: model.ID, NodeID: a.ID, NodeIDs: tc.nodeIDs, NNodes: tc.nnodes, StartTimeoutSec: tc.startTimeout})
+			dep, err := createDeployment(st, &store.Deployment{Name: "dep", ModelID: model.ID, NodeID: a.ID, NodeIDs: tc.nodeIDs, NNodes: tc.nnodes, StartTimeoutSec: tc.startTimeout})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ func TestDeploymentModelProgressNamesThePeerItCopiesFrom(t *testing.T) {
 		Acquisition: proto.ModelAcquirePeer, TransferSourceNodeID: holder.ID}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "dep", ModelID: model.ID, NodeID: target.ID})
+	dep, err := createDeployment(st, &store.Deployment{Name: "dep", ModelID: model.ID, NodeID: target.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

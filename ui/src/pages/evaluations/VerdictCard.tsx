@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { bestPoint, format, pointMeetsSLA, pointParameterLabel, pointTokenRate, verdictPresentation } from "./evaluationUtils";
 import { localizedText } from "../../i18n/localizedText";
 import MetricLabel from "./MetricLabel";
+import BenchmarkLifecycle from "./BenchmarkLifecycle";
 
 export default function VerdictCard({ run, meta, onRerun }: { run: BenchmarkRun; meta?: BenchmarkMeta; onRerun?: (maxConcurrency?: number) => void }) {
 	const { t, i18n } = useTranslation("evaluations");
@@ -12,7 +13,8 @@ export default function VerdictCard({ run, meta, onRerun }: { run: BenchmarkRun;
 	const point = (run.points?.length ? bestPoint(run) : undefined) as BenchmarkPoint | undefined;
 	const status = meta?.statuses.find((item) => item.value === run.state);
 	const successRate = point ? point.success / Math.max(1, point.success + point.errors) * 100 : undefined;
-	const terminal = run.state === "done" || run.state === "failed" || run.state === "canceled";
+	// An ended run has a verdict; an open one only a best point so far.
+	const terminal = run.ended;
 	const nearest = !terminal && run.mode === "sla" && point && !pointMeetsSLA(run, point);
 	const cardTitle = terminal ? t("verdictCard.verdict") : nearest ? t("verdictCard.nearest") : t("verdictCard.best");
 	return (
@@ -34,6 +36,7 @@ export default function VerdictCard({ run, meta, onRerun }: { run: BenchmarkRun;
 				<Col xs={24} sm={6}><Statistic title={<MetricLabel label={t("verdictCard.request")} help="request" />} value={format(point?.request_tput)} suffix="req/s" /></Col>
 				<Col xs={24} sm={6}><Statistic title={<MetricLabel label={t("verdictCard.success")} help="success" />} value={format(successRate)} suffix="%" /></Col>
 			</Row>
+			<BenchmarkLifecycle run={run} />
 		</Card>
 	);
 }

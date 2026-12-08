@@ -244,7 +244,7 @@ func (a *apiHandlers) evictNode(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			out.Evicted = append(out.Evicted, leader)
-			a.operatorEvent(r, dep.ID, store.EventReplicaRestarted, map[string]any{"instance": leader, "drain": true, "evicted_from": node.UUID})
+			a.operatorEvent(r, dep, store.EventReplicaRestarted, map[string]any{"instance": leader, "drain": true, "evicted_from": node.UUID})
 		}
 	}
 	sort.Strings(out.Evicted)

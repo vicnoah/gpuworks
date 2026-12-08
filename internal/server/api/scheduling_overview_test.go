@@ -87,7 +87,7 @@ func newOverviewRig(t *testing.T) *overviewRig {
 	c := node("gpu-c", "", held, store.GPU{Index: 1, Name: "H100", MemoryTotal: 80 * gib}, store.GPU{Index: 2, Name: "H100", MemoryTotal: 80 * gib})
 
 	mk := func(name, level string) *store.Deployment {
-		dep, err := base.st.CreateDeployment(presetDeployment(&store.Deployment{ModelID: 1, NodeID: a.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, level))
+		dep, err := createDeployment(base.st, presetDeployment(&store.Deployment{ModelID: 1, NodeID: a.ID, Name: name, ServedName: name, Engine: "vllm", Sleepable: true, State: store.DeployActive}, level))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func newOverviewRig(t *testing.T) *overviewRig {
 		{UUID: "night-c", DeploymentID: rig.night.ID, NodeID: c.ID, State: proto.InstRunning, GPUIndexes: "[1]", SleepLevel: 2, SleepResidueBytes: 4 * gib, DesiredStateJSON: spec(2, 0)},
 	} {
 		in := in
-		in.CreatedAt = time.Now().UTC().Add(-2 * time.Hour)
+		in.CreatedAt, in.TenantID = time.Now().UTC().Add(-2*time.Hour), store.DefaultTenantID
 		if err := base.st.DB().Create(&in).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -469,7 +469,7 @@ func TestSchedulingBoardQueuesOnly(t *testing.T) {
 	if err := rig.st.MarkWakeWaiting(rig.night.ID, []string{"night-a"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	rig.st.AddDeploymentEventCode(rig.batch.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "pool_empty"}})
+	rig.st.AddDeploymentEventCode(rig.batch.TenantID, rig.batch.ID, store.EventKindSchedule, store.EventDeploymentUnschedulable, map[string]any{"scheduler": map[string]any{"code": "pool_empty"}})
 	// A refusal is pending only while a replica is unplaced: ask for one
 	// more replica than the instances fill.
 	if err := rig.st.DB().Model(&store.Deployment{}).Where("id = ?", rig.batch.ID).Update("replicas", 9).Error; err != nil {

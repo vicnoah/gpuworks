@@ -21,6 +21,11 @@
       "title": "容器 glibc 版本过低",
       "fix": "使用 glibc 2.33 及以上的镜像，或不设 dGPU 限额部署。"
     },
+    "PINNED_HOST_ALLOCATION_FAILED": {
+      "title": "锁页主机内存申请失败",
+      "title_allocation": "申请 {{size}} 锁页主机内存失败（{{native_code}}）",
+      "fix": "检查节点可用的主机内存和运行时记录的分配错误。"
+    },
     "DGPU_MEMORY_LIMIT_EXCEEDED": {
       "title": "达到 dGPU 显存上限",
       "fix": "提高 dGPU 显存上限，或降低显存利用率或 --max-model-len。"
@@ -28,6 +33,18 @@
     "KV_CACHE_INSUFFICIENT": {
       "title": "KV cache 放不下",
       "fix": "降低 --max-model-len、调高显存利用率，或增大张量并行。"
+    },
+    "KV_OFFLOAD_UNSUPPORTED": {
+      "title": "镜像的引擎不支持 KV 卸载",
+      "fix": "关闭 KV 卸载，或换用其他镜像。"
+    },
+    "KV_DISK_TIER_UNSUPPORTED": {
+      "title": "镜像的引擎不支持 KV 磁盘层",
+      "fix": "关闭 KV 磁盘层，或换用其他镜像。"
+    },
+    "KV_OFFLOAD_HMA_CONFLICT": {
+      "title": "该镜像开 KV 卸载需关闭 HMA",
+      "fix": "加 --disable-hybrid-kv-cache-manager；模板要求开启 HMA 时，改为关闭 KV 卸载。"
     },
     "CUDA_OOM": {
       "title": "显存不足",

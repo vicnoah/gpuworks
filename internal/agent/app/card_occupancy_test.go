@@ -388,10 +388,10 @@ func TestTheRuntimeChecksOwnProcessIsNotForeign(t *testing.T) {
 		{PID: 9001, Name: "python3", PCIeBDF: "0000:3f:00.0", MemoryBytes: 300 << 20},
 		{PID: 4242, Name: "python3", PCIeBDF: "0000:40:00.0", MemoryBytes: 8 << 30},
 	}, nil)
-	n.cardSmoke = cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})
+	n.cardSmoke.Store(&cardSmokeRun{runner: cardsmoke.New(cardsmoke.Config{Now: func() time.Time { return now }})})
 	checked := accelerator.CardIdent("GPU-3f", "0000:3f:00.0")
 
-	end := n.cardSmoke.Begin(checked)
+	end := n.cardSmoke.Load().runner.Begin(checked)
 	cards := twoOwnedCards()
 	n.CardHealthFindings(context.Background(), cards, true)
 	if len(cards[0].ForeignProcesses) != 0 {

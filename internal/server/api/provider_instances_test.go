@@ -18,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 	"gpuworks.ai/gpuworks/pkg/localization"
 )
 
@@ -111,7 +112,7 @@ func TestProviderInstanceReleaseAndSyncDropReleasedRows(t *testing.T) {
 		"uhost-b": inventoryInstance("uhost-b", "gpu-b", "203.0.113.10"),
 	}}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_instance_release?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_instance_release"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestProviderClusterNodeIsNotListedAndItsOperationsAreRefused(t *testing.T) 
 		"i-node": node, "i-plain": inventoryInstance("i-plain", "plain", "203.0.113.21"),
 	}}}
 	provider.Register(drv)
-	st, err := store.Open("file:api_provider_cluster_node?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "api_provider_cluster_node"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

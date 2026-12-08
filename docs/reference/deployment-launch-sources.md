@@ -113,6 +113,7 @@ dtype 兼容矩阵只用于准入与告警，不改写 argv。
 | `api` | API 契约与健康检查路径 |
 | `shm_bytes` | 容器 `/dev/shm` 的下限，见「`/dev/shm` 大小」；随档位快照保存，之后改模板不影响已有部署 |
 | `memlock_unlimited` | 为 `true` 时容器带 `--ulimit memlock=-1:-1`，见「锁定内存」；随档位快照保存 |
+| `cpu_limit_millis` / `memory_limit_bytes` | 容器 CPU 与内存上限的模板层，见「容器 CPU 与内存上限」；随档位快照保存，之后改模板不影响已有部署 |
 | `start_timeout_sec` | 启动等待上限的模板一步（来源 `template`），见「启动等待上限」；随档位快照保存，之后改模板不影响已有部署 |
 | `docker_args` | 追加到 `docker run` 的最前面，排在部署自己的 `docker_args` 与平台追加的参数之前，见「docker run 参数的三层顺序」；随档位快照保存，之后改模板不影响已有部署 |
 | `image` | 部署使用的镜像；无需先在镜像目录登记 |
@@ -212,7 +213,7 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 
 | 字段 | 作用 | 限制 |
 |---|---|---|
-| `env` / `env_unset` | 新增、覆盖环境变量；删除引擎或模板设置的变量 | 设备与 dGPU 的 env 由 agent 在节点上注入，不受影响 |
+| `env` / `env_unset` | 设置或删除部署启动环境中的变量 | 同一变量同时设置和删除时返回 `CONTAINER_ENV_SET_AND_UNSET`；设备与 dGPU 的 env 由 agent 在节点上注入，不受影响 |
 | `extra_mounts` | 主机目录、命名卷或已注册模型（`model_id`）→ 容器路径，可只读；模型行总是只读，部署像依赖模板组件一样依赖该模型：节点上没有时按模型所在存储获取，启动时挂载节点上的实际目录，例如把投机解码的 draft 挂到 `/draft` | 每行只有一个来源；路径须绝对、非根；不得与平台挂载重叠或嵌套；`model_id` 须是已注册模型（`MOUNT_MODEL_NOT_FOUND`）；卷名以字母或数字开头、只含字母数字与 `_.-`（`MOUNT_VOLUME_INVALID`）；命名卷由容器运行时创建并保留，只有 docker 与 nerdctl 节点能挂，udocker、Kubernetes 与宿主机进程节点拒绝启动（`MOUNT_VOLUME_UNSUPPORTED`） |
 | `model_mount_path` | 模型挂载路径（默认 `/model`），同时改写命令里的模型路径 | 有模型组件时不得改主组件路径 |
 | `shm_bytes` | 容器 `/dev/shm` tmpfs 的大小上限，不是内存预留；不填为引擎基线 16 GiB 加上 CPU 内存层的大小（没开内存层就是 16 GiB），模板档位声明了 `shm_bytes` 且更大时取模板的值；docker 参数含 `--ipc=host` 时启动配置不带大小（也不下发 `--shm-size`），容器共用宿主机 `/dev/shm` | 与 `--ipc=host` 同时设置被拒（`SHM_SIZE_WITH_HOST_IPC`）；小于 CPU 内存层被拒（`SHM_BELOW_KV_CPU_TIER`） |
@@ -256,6 +257,15 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 - 取消上限需要容器有权限：docker 在默认配置下允许 `--ulimit memlock=-1`；udocker 只解析 `--device`，不应用 ulimit。
 - 档位的值随部署的档位快照保存，之后改模板不影响已有部署。
 
+### 容器 CPU 与内存上限
+
+容器的 CPU 上限（CFS 配额，单位毫核，不是绑核）与内存硬上限各自取第一个给出值的层：部署 > 模板档位快照 > 站点默认 > 不限（[ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)）。每层 `0` 表示沿用下一层，`-1` 表示明确不限，小于 `-1` 报 `CONTAINER_LIMIT_INVALID`（`params.resource` 为 `cpu` 或 `memory`；模板档位在导入时就报 `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID`）。部署层是创建与编辑请求的 `container_resources`（编辑时不写就保持，见 [API 参考](api.md)），模板层是档位的 `cpu_limit_millis`、`memory_limit_bytes`，站点默认是设置项 `container_resources` 的每卡值乘以实例的卡数，没有卡的实例按 1 张算。评估响应的 `resources` 给出解析结果。
+
+- 解析结果在启动配置的 `resources` 里，每项带来源（`deployment`、`template`、`site_default`）；两项都不限时不带 `resources`。
+- 内存上限不能低于引擎整块写入主机内存的量（CPU 内存层加 `cpu_offload_gb`），否则报 `CONTAINER_MEMORY_LIMIT_BELOW_LAUNCH_NEED`。容器不另给 swap：`--memory-swap` 等于 `--memory`。
+- 带上限的启动只放到 agent 宣告了 `launch.resource_limits` 能力的节点，否则该节点被拒（`agent_capability_missing`）。agent 能说明自己为什么不能执行时，原因随 `params.unavailable_code` 与 `params.runtime` 给出：`RESOURCE_LIMITS_RUNTIME_UNSUPPORTED`（运行时本身没有容器上限，如 runveil）或 `RESOURCE_LIMITS_CGROUP_UNAVAILABLE`（缺少 cgroup 控制器，或探测没有应答）；没有原因说明 agent 版本早于这项能力。
+- 上限只写在这些字段里，docker 参数里的上限选项被拒绝（`DOCKER_ARG_USE_RESOURCE_FIELD`，见「docker 参数里不允许的项」）。升级时，部署、部署的档位快照与模板档位的 docker 参数里写着的上限，按 docker 的读法搬进同一层的字段（该字段已有值时保留字段的值）；没有字段对应的（swap、软预留、单独的 `--cpu-period`、读不懂的值）丢弃并写一条日志。
+
 ### docker run 参数的三层顺序
 
 模板档位自己的 `docker_args`（推理目录字段，见 [推理目录语法](inference-catalog-spec.md)）是部署
@@ -289,12 +299,37 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 | `-e`、`--env`、`--env-file` | `DOCKER_ARG_USE_ENV_FIELD` | 环境变量行 |
 | `-v`、`--volume`、`--mount` | `DOCKER_ARG_USE_MOUNT_FIELD` | 挂载行 |
 | `--entrypoint` | `DOCKER_ARG_USE_ENTRYPOINT_FIELD` | entrypoint 覆盖 |
+| `--cpus`、`--cpu-quota`、`--cpu-period`、`-m`/`--memory`、`--memory-swap`、`--memory-reservation` | `DOCKER_ARG_USE_RESOURCE_FIELD` | CPU 与内存上限字段（绑核 `--cpuset-cpus` 不受限） |
 | `--ipc=host` 且同一层自己的 `shm_bytes` 非零 | `SHM_SIZE_WITH_HOST_IPC` | 清空该层 `shm_bytes`，或去掉 `--ipc=host` |
 
 评估接口一次给出全部不合规的项，挂在部署表单的 docker 参数或共享内存控件旁；创建接口返回 400。udocker 运行时只解析其中的 `--device`。
 模板档位的 `docker_args` 不合规会在导入时被拒绝，不会留到部署阶段才发现。
 
-`--privileged` 与 `--pid`（如 `--pid=host`）把主机交给容器：前者拿到全部设备，后者能看到并结束主机或其他容器的进程。它们不被拒绝，评估结果对模板层与部署自己写的每一处分别给出警告 `DOCKER_ARG_PRIVILEGED`、`DOCKER_ARG_SHARED_PID`。
+### 取得宿主访问的项
+
+部署自己写的 `docker_args` 与额外挂载里，下面这些项让容器取得节点本身的访问权限或绕过隔离（[ADR 0129](../adr/0129-container-host-access-refused-by-default.md)）。
+安全设置 `container_host_access`（默认关闭，只有平台管理员能改，见 [安全](security.md)）关闭时它们被拒绝；打开后照常接受，评估对每一项给出警告。
+
+| 项 | 什么时候算 |
+|---|---|
+| `--privileged` | 除了 `--privileged=false` |
+| `--pid` | 任何值 |
+| `--ipc` | `host`、`container:<名字>` |
+| `--uts`、`--userns`、`--cgroupns` | `host` |
+| `--cap-add` | docker 默认能力之外的任何能力，以及 `ALL`（大小写、`CAP_` 前缀不影响） |
+| `--security-opt` | 除了 `no-new-privileges` |
+| `--device`、`--device-cgroup-rule`、`--volumes-from`、`--cgroup-parent`、`--cidfile`、`--label-file` | 任何值 |
+| nerdctl 的 `--pidfile`、`--init-binary` | 任何值 |
+| nerdctl 的 `--rootfs` | 除了 `--rootfs=false` |
+| nerdctl 的 `--log-driver`、`--log-opt` | `binary://` 开头的日志驱动；`log-path=` |
+| `--sysctl` | Pod Security Baseline 安全集合之外的键 |
+| 挂载行的 `host_path` | 按字面清理后等于、在里面或者是这些目录的上级：`/etc`、`/root`、`/boot`、`/proc`、`/sys`、`/dev`、`/run`、`/var/run`、`/var/lib`、`/usr`、`/bin`、`/sbin`、`/lib`、`/lib32`、`/lib64`、`/libx32`、`/opt/gpuworks`（`/opt/gpuworks/models` 及其下面不算） |
+
+- 拒绝时评估把 `DOCKER_ARG_HOST_ACCESS_REFUSED`（`arg`、`option`）报在 docker 参数控件旁、`MOUNT_HOST_PATH_HOST_ACCESS_REFUSED`（`host_path`、`protected`）报在挂载行旁，一次列出全部；创建、编辑、克隆返回 400，码与参数相同。
+- 接受时的警告是 `DOCKER_ARG_HOST_ACCESS` 与 `MOUNT_HOST_PATH_HOST_ACCESS`。
+- 模板档位自己的 `docker_args` 写了这些项不拒绝，只警告：模板只有平台管理员能写。平台自己加的参数（RDMA、memlock）不算。
+- 已经带着这些项的部署照常运行，重启、唤醒等不再判断；编辑可以保留部署已有的项（换一种写法也算同一项），新加的按开关判断；克隆按新部署判断。
+- 挂载只按路径字面判断，节点上的符号链接不解析。
 
 ## 启动等待上限
 
@@ -315,8 +350,9 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 2. `template`：档位 env。
 3. `user`：容器覆盖 env。
 
-`env_unset` 在 `user` 之前生效：从合并结果里删除 `system`、`template` 设置的键（例如去掉引擎注入的
-`HF_HUB_OFFLINE=1` 让自定义镜像联网下载），`env_layers` 仍保留各层原值以便追溯来源；同名键再写进 `env` 则以部署的值为准。
+`env_unset` 可以删除引擎或模板设置的变量，例如删除 `HF_HUB_OFFLINE=1` 让自定义镜像联网下载。`env_layers` 保留各层的来源。
+预检、新建和编辑部署时，如果同一变量同时出现在 `env` 和 `env_unset` 中，系统会提示修正容器环境变量。预检会列出所有同名冲突。
+已有部署按保存的配置启动，旧配置中的同名冲突以 `env` 的值为准。克隆会原样复制已保存的容器覆盖。重新提交含同名冲突的配置前需要修正。
 
 之后还有两类补充：SGLang 日志配置与 agent 的多机网卡填充都是补缺；agent 的设备与 dGPU env 覆盖以上所有层。
 

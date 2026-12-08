@@ -73,14 +73,16 @@ export function loadConsoleManifest(): Promise<boolean> {
   );
 }
 
+const knownPlatformAccess: ReadonlySet<string> = new Set<ConsolePlatform["access"]>(["growth_refused", "read_only", "locked"]);
+
 /**
  * knownPlatform is the server's limit as this console understands it. A limit
- * with an access this console does not know is shown as locked, the stricter
- * of the two notices.
+ * with an access this console does not know is shown as locked, the strictest
+ * of the notices.
  */
 function knownPlatform(platform: ConsolePlatform | undefined): ConsolePlatform | undefined {
   if (!platform) return undefined;
-  return platform.access === "read_only" ? platform : { ...platform, access: "locked" };
+  return knownPlatformAccess.has(platform.access) ? platform : { ...platform, access: "locked" };
 }
 
 /**

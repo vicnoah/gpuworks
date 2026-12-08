@@ -161,6 +161,13 @@
       "forbidden": {}
     },
     {
+      "term_en": "Card Spec",
+      "translations": {
+        "zh": "卡型规格"
+      },
+      "forbidden": {}
+    },
+    {
       "term_en": "GPU Architecture Identity",
       "translations": {
         "zh": "架构身份"
@@ -1392,9 +1399,39 @@
       }
     },
     {
+      "term_en": "Reducing Write",
+      "translations": {
+        "zh": "缩减写入"
+      }
+    },
+    {
+      "term_en": "Upkeep Write",
+      "translations": {
+        "zh": "维护写入"
+      }
+    },
+    {
+      "term_en": "Growth Write",
+      "translations": {
+        "zh": "增长写入"
+      }
+    },
+    {
       "term_en": "Extension-Held Card",
       "translations": {
         "zh": "扩展保持的卡"
+      }
+    },
+    {
+      "term_en": "Node Active Instances",
+      "translations": {
+        "zh": "节点的活动实例"
+      }
+    },
+    {
+      "term_en": "Node Recoverable Instances",
+      "translations": {
+        "zh": "节点的可恢复实例"
       }
     },
     {
@@ -1461,6 +1498,192 @@
       "term_en": "External Identity",
       "translations": {
         "zh": "外部身份"
+      }
+    },
+    {
+      "term_en": "Tenant",
+      "translations": {
+        "zh": "租户"
+      }
+    },
+    {
+      "term_en": "Default Tenant",
+      "translations": {
+        "zh": "默认租户"
+      }
+    },
+    {
+      "term_en": "Tenant-Owned Data",
+      "translations": {
+        "zh": "租户数据"
+      }
+    },
+    {
+      "term_en": "Platform-Owned Data",
+      "translations": {
+        "zh": "平台数据"
+      }
+    },
+    {
+      "term_en": "Cross-Tenant Handle",
+      "translations": {
+        "zh": "跨租户句柄"
+      }
+    },
+    {
+      "term_en": "Tenant Child Table",
+      "translations": {
+        "zh": "租户子表"
+      }
+    },
+    {
+      "term_en": "Account State",
+      "translations": {
+        "zh": "账号状态"
+      }
+    },
+    {
+      "term_en": "Locked Account",
+      "translations": {
+        "zh": "锁定账号"
+      }
+    },
+    {
+      "term_en": "Login Throttle",
+      "translations": {
+        "zh": "登录限流"
+      }
+    },
+    {
+      "term_en": "Disabled Tenant",
+      "translations": {
+        "zh": "停用租户"
+      }
+    },
+    {
+      "term_en": "State Reason",
+      "translations": {
+        "zh": "状态原因"
+      }
+    },
+    {
+      "term_en": "Action",
+      "translations": {
+        "zh": "动作"
+      }
+    },
+    {
+      "term_en": "Role Ceiling",
+      "translations": {
+        "zh": "角色上限"
+      }
+    },
+    {
+      "term_en": "Platform Administrator",
+      "translations": {
+        "zh": "平台管理员"
+      }
+    },
+    {
+      "term_en": "Tenant Administrator",
+      "translations": {
+        "zh": "租户管理员"
+      }
+    },
+    {
+      "term_en": "Action Restriction",
+      "translations": {
+        "zh": "动作收紧"
+      }
+    },
+    {
+      "term_en": "Count Limit",
+      "translations": {
+        "zh": "计数上限"
+      }
+    },
+    {
+      "term_en": "Resource Scope",
+      "translations": {
+        "zh": "资源范围"
+      }
+    },
+    {
+      "term_en": "Owning Party",
+      "translations": {
+        "zh": "归属方"
+      }
+    },
+    {
+      "term_en": "Metering Fact",
+      "translations": {
+        "zh": "计量事实"
+      }
+    },
+    {
+      "term_en": "Metering Period",
+      "translations": {
+        "zh": "计量周期"
+      }
+    },
+    {
+      "term_en": "Metering Writer",
+      "translations": {
+        "zh": "计量写出者"
+      }
+    },
+    {
+      "term_en": "Cross-Tenant Read Grant",
+      "translations": {
+        "zh": "跨租户读授予"
+      }
+    },
+    {
+      "term_en": "Card Time",
+      "translations": {
+        "zh": "卡时"
+      }
+    },
+    {
+      "term_en": "Audit Event",
+      "translations": {
+        "zh": "审计事件"
+      }
+    },
+    {
+      "term_en": "Actor",
+      "translations": {
+        "zh": "操作者"
+      }
+    },
+    {
+      "term_en": "On Behalf Of",
+      "translations": {
+        "zh": "代为发起方"
+      }
+    },
+    {
+      "term_en": "Holdable Action",
+      "translations": {
+        "zh": "受控动作"
+      }
+    },
+    {
+      "term_en": "Held Action",
+      "translations": {
+        "zh": "待批操作"
+      }
+    },
+    {
+      "term_en": "Approval Rule",
+      "translations": {
+        "zh": "批准规则"
+      }
+    },
+    {
+      "term_en": "Approval Decision",
+      "translations": {
+        "zh": "裁决"
       }
     },
     {
@@ -2071,6 +2294,12 @@
       }
     },
     {
+      "term_en": "Patched go-dqlite Client",
+      "translations": {
+        "zh": "补丁版 go-dqlite 客户端"
+      }
+    },
+    {
       "term_en": "Transport Policy",
       "translations": {
         "zh": "传输策略"
@@ -2086,6 +2315,18 @@
       "term_en": "Material Proof",
       "translations": {
         "zh": "材料证明"
+      }
+    },
+    {
+      "term_en": "Member Clock Offset",
+      "translations": {
+        "zh": "成员时钟偏差"
+      }
+    },
+    {
+      "term_en": "Storage Stall Warning",
+      "translations": {
+        "zh": "存储停顿告警"
       }
     },
     {

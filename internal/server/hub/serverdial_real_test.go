@@ -58,7 +58,7 @@ func TestRealServerDialReconnect(t *testing.T) {
 	if firstSession == nil {
 		t.Fatal("initial session missing")
 	}
-	firstSession.Close()
+	firstSession.End(endRevoked)
 	waitFor(t, 5*time.Second, func() bool { return !h1.Online(node.UUID) }, "initial session close")
 
 	h2 := New(st, slog.Default())

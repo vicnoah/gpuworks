@@ -8,10 +8,11 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 func TestManualGPUPoolWithTP1AllocatesOnlyTheFreeCard(t *testing.T) {
-	st, err := store.Open("file:controller_manual_gpu_placement?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "controller_manual_gpu_placement"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestManualGPUPoolWithTP1AllocatesOnlyTheFreeCard(t *testing.T) {
 	if _, err := st.UpsertModelFile(&store.ModelFile{ModelID: model.ID, NodeID: node.ID, State: proto.MFPresent, Path: "/models/manual-gpu"}); err != nil {
 		t.Fatal(err)
 	}
-	holder, err := st.CreateDeployment(&store.Deployment{Name: "holder-a", ServedName: "holder-a", ModelID: model.ID, NodeID: node.ID, State: store.DeployActive, Replicas: 1})
+	holder, err := createDeployment(st, &store.Deployment{Name: "holder-a", ServedName: "holder-a", ModelID: model.ID, NodeID: node.ID, State: store.DeployActive, Replicas: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

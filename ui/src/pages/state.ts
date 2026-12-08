@@ -16,6 +16,7 @@ const table: Record<string, { status: BadgeStatus; key: string }> = {
   deleting: { status: "processing", key: "states.deleting" },
   offline: { status: "warning", key: "states.offline" },
   running: { status: "success", key: "states.running" },
+  partial: { status: "warning", key: "deployments:detail.pd.state.partial" },
   // A deployment whose sleep order the engines have not carried out yet. It
   // is not serving — the gateway already refuses every request — so it must
   // not read as green.
@@ -34,7 +35,7 @@ export function stateLabel(s: string, t: Translate): { status: BadgeStatus; text
 }
 
 // effectiveDeploymentState picks the one state to show for a deployment. The
-// server already derives it (asleep, sleeping, deleting aside, its
+// server already derives it (asleep, sleeping, partial, deleting aside, its
 // runtime_state), but only a state this module can label is taken from it: a
 // string it does not know would otherwise be shown raw, in English, next to
 // translated ones. Anything else falls back to runtime_state.

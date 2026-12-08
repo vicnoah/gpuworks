@@ -432,3 +432,72 @@ func TestControllerLeadershipLossFencesTheOldPlacement(t *testing.T) {
 		t.Fatalf("old placement committed after leadership loss: %v", err)
 	}
 }
+
+// The supervisor is the one owner of whether the controller runs, on one
+// condition: the member leads and no proof-expiry grace window holds it
+// (ADR 0109 decision 9). The window opening stops the controller at once, a
+// role observed while it is open does not start it, and its end starts it
+// again; each edge reaches the supervisor through the window's wake, not
+// its interval (an hour here).
+func TestTheGraceWindowHoldsTheControllerStopped(t *testing.T) {
+	m := newGraceMember(t)
+	observed := make(chan bool, 16)
+	starts, stops := make(chan struct{}, 4), make(chan struct{}, 4)
+	roles := make(chan bool, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		leads := m.app.proofGrace.leadsUnlessHeld(func(context.Context) (bool, error) { return true, nil })
+		superviseControllerFrom(ctx, false, func(ctx context.Context) (bool, error) {
+			local, err := leads(ctx)
+			observed <- local
+			return local, err
+		}, func(ctx context.Context) { starts <- struct{}{}; <-ctx.Done(); stops <- struct{}{} },
+			slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, time.Second,
+			func(leader bool) error { roles <- leader; return nil }, nil, m.app.proofGrace.Wake())
+	}()
+	defer func() { cancel(); <-done }()
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-t.Context().Done():
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	observation := func(want bool) {
+		t.Helper()
+		select {
+		case got := <-observed:
+			if got != want {
+				t.Fatalf("the supervisor observed leads=%t, want %t", got, want)
+			}
+		case <-t.Context().Done():
+			t.Fatal("timed out waiting for an observation")
+		}
+	}
+	observation(true)
+	wait("the controller to start", starts)
+
+	m.expire(t)
+	observation(false)
+	wait("the window to stop the controller", stops)
+	// The supervisor observes once more after the drain; the window still
+	// holds, so nothing starts.
+	observation(false)
+	select {
+	case <-starts:
+		t.Fatal("the controller started inside the grace window")
+	default:
+	}
+
+	m.renew(t, proofAnswer{ready: true})
+	observation(true)
+	wait("the end of the window to start the controller", starts)
+	for _, want := range []bool{true, false, true} {
+		if got := <-roles; got != want {
+			t.Fatalf("role records out of order: got %t, want true, false (the window), true", got)
+		}
+	}
+}

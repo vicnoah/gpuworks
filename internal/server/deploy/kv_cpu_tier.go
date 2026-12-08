@@ -20,6 +20,9 @@ import (
 // paramKVOffloadingSize is the dictionary key of the CPU tier's size, in GiB.
 const paramKVOffloadingSize = "kv_offloading_size"
 
+// paramCPUOffloadGB is the parameter key of the engine's CPU weight offload.
+const paramCPUOffloadGB = "cpu_offload_gb"
+
 // KVCPUTierBytes is the size in bytes of the CPU KV tier a launch
 // configuration asks for, or zero when it asks for none. It is the only
 // reading of kv_offloading_size: the vLLM connector's cpu_bytes_to_use and the
@@ -42,13 +45,43 @@ func KVCPUTierBytes(q LaunchConfig) int64 {
 // command override (a manual script, or an argv the deployment states in full)
 // replaces them, so a tier left in the quick parameters is not in effect there.
 func launchKVCPUTierBytes(engine Engine, q LaunchConfig, command EffectiveCommand, overrides ContainerOverrides) int64 {
-	if !command.InterpretEngineDialect || overrides.CmdDisplay != "" {
+	return kvCPUTierInEffect(engine.Name(), q, command.InterpretEngineDialect, overrides.CmdDisplay)
+}
+
+// StoredKVCPUTierBytes is the CPU tier a stored deployment's launch runs
+// with, under launchKVCPUTierBytes' rule, read from what the deployment
+// stores: its engine, launch configuration and container overrides. A
+// command mode of manual is the one that does not interpret the engine's
+// dialect (ResolveEffectiveCommand).
+func StoredKVCPUTierBytes(engineName string, q LaunchConfig, overrides ContainerOverrides) int64 {
+	return kvCPUTierInEffect(engineName, q, CommandMode(overrides.CommandMode) != CommandManual, overrides.CmdDisplay)
+}
+
+func kvCPUTierInEffect(engineName string, q LaunchConfig, interpretsDialect bool, cmdDisplay string) int64 {
+	if !interpretsDialect || cmdDisplay != "" {
 		return 0
 	}
-	if _, expressible := engineParams(engine.Name())[paramKVOffloadingSize]; !expressible {
+	if _, expressible := engineParams(engineName)[paramKVOffloadingSize]; !expressible {
 		return 0
 	}
 	return KVCPUTierBytes(q)
+}
+
+// launchCPUOffloadBytes is the CPU weight offload (cpu_offload_gb) the
+// resolved launch will run with, under the same rule as launchKVCPUTierBytes:
+// only an engine command the platform builds, for an engine that takes it.
+func launchCPUOffloadBytes(engine Engine, q LaunchConfig, command EffectiveCommand, overrides ContainerOverrides) int64 {
+	if !command.InterpretEngineDialect || overrides.CmdDisplay != "" || q.CPUOffloadGB <= 0 {
+		return 0
+	}
+	if _, expressible := engineParams(engine.Name())[paramCPUOffloadGB]; !expressible {
+		return 0
+	}
+	bytes := q.CPUOffloadGB * float64(uint64(1)<<30)
+	if bytes >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(bytes)
 }
 
 // launchShmBytes derives the container's /dev/shm size, where zero means the

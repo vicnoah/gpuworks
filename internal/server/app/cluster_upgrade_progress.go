@@ -28,6 +28,7 @@ const (
 	clusterUpgradeWaiting    = "waiting"    // this executable is ahead of the schema and waits for the window
 	clusterUpgradeWindow     = "window"     // the cluster is closed for the upgrade
 	clusterUpgradeMigrating  = "migrating"  // the leader is applying migrations
+	clusterUpgradeRolling    = "rolling"    // the schema stays, and the members run different builds
 	clusterUpgradeUnobserved = "unobserved" // this member could not read the upgrade facts now
 )
 
@@ -42,9 +43,10 @@ type clusterUpgradeProgressDocument struct {
 		Applied int `json:"applied"`
 		Known   int `json:"known"`
 	} `json:"schema"`
-	// Members counts admitted members, those whose last report equals the
-	// answering executable's migration lists, and those that repeated their
-	// report recently.
+	// Members counts admitted members, those on the answering executable's
+	// target, and those that repeated their report recently. The target is
+	// the answering executable's migration lists while the schema changes,
+	// and its build in a rolling upgrade.
 	Members struct {
 		Total    int `json:"total"`
 		OnTarget int `json:"on_target"`
@@ -63,6 +65,13 @@ type clusterUpgradeProgressSource interface {
 type clusterUpgradeProgress struct {
 	source clusterUpgradeProgressSource
 	now    func() time.Time
+	// builds counts the members that run this executable's build (itself
+	// included) and those that run another, as far as they answer; ok is
+	// false when the members cannot be asked. nil asks nobody.
+	builds func(context.Context) (same, other int, ok bool)
+	// hold says this member's proof is blocked by the upgrade; it waits for
+	// the window then, whatever its own migrations say. nil never is.
+	hold *clusterUpgradeHold
 
 	mu   sync.Mutex
 	at   time.Time
@@ -82,6 +91,11 @@ func (p *clusterUpgradeProgress) document(ctx context.Context, businessOpen bool
 	}
 	doc := p.last
 	doc.BusinessOpen = businessOpen
+	if p.hold.isBlocked() && (doc.State == clusterUpgradeIdle || doc.State == clusterUpgradeRolling) {
+		// This member's own migrations are done, but its proof waits for
+		// members that wait for the window (ADR 0109 decision 13 rule 2).
+		doc.State = clusterUpgradeWaiting
+	}
 	return doc
 }
 
@@ -119,6 +133,22 @@ func (p *clusterUpgradeProgress) observe(ctx context.Context) clusterUpgradeProg
 		// The reports are removed when an upgrade finishes; with nothing
 		// pending every member that serves is on this schema.
 		doc.Members.OnTarget = doc.Members.Total
+		if p.builds == nil {
+			break
+		}
+		// Members on two builds with one schema: a rolling upgrade, or one
+		// that stopped part way. A member that does not answer is not
+		// counted, in either state: while it is the only one replaced the
+		// members that do answer agree and the document says idle, with
+		// that member missing from on_target rather than counted as there.
+		same, other, ok := p.builds(attempt)
+		if !ok {
+			break
+		}
+		doc.Members.OnTarget = same
+		if other > 0 {
+			doc.State = clusterUpgradeRolling
+		}
 	}
 	return doc
 }

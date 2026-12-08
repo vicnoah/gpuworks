@@ -141,6 +141,13 @@ func TestUpgradeServerFromAnUpload(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), ErrorServerUpgradeArchiveInvalid) || !strings.Contains(rec.Body.String(), "gzip: invalid header") {
 		t.Fatalf("invalid archive = %d %s", rec.Code, rec.Body.String())
 	}
+	server.err = &ServerSettingsError{Code: messages.ErrorServerUpgradeConsoleProtocolTooOld, Fallback: "release v2.0.0 cannot be installed from the console",
+		Params: map[string]any{"release": "v2.0.0", "required": 2}}
+	rec = run.do(http.MethodPost, "/api/v1/updates/server/upload", "application/gzip", "protocol 1 over the replica")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"SERVER_UPGRADE_CONSOLE_PROTOCOL_TOO_OLD"`) ||
+		!strings.Contains(rec.Body.String(), `"params":{"release":"v2.0.0","required":2}`) {
+		t.Fatalf("console protocol too old = %d %s", rec.Code, rec.Body.String())
+	}
 	server.err = &ServerSettingsError{Code: messages.ErrorServerEditionMismatch, Fallback: "release v2.0.0 is the acme edition",
 		Params: map[string]any{"release": "v2.0.0", "release_edition": "acme", "edition": "community"}}
 	rec = run.do(http.MethodPost, "/api/v1/updates/server/upload", "application/gzip", "other edition")

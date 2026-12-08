@@ -158,13 +158,28 @@ func TestEmbeddedCatalogMatchesReportedHygonNames(t *testing.T) {
 			continue
 		}
 		hygonModels++
-		for _, name := range []string{"K100", "K100AI", "K100_AI", "BW", "BW100", "BW150", "BW1000", "BW1100", "BW3000"} {
+		supported := []string{"K100", "K100AI", "K100_AI"}
+		unsupported := []string{"K500", "BWX"}
+		bwNames := []string{"BW", "BW100", "BW150", "BW1000", "BW1100", "BW3000"}
+		switch model.ModelID {
+		case "deepseek-ai/deepseek-v4-flash":
+			// Its Hygon recipe is K100-only.
+			unsupported = append(unsupported, bwNames...)
+		case "qwen/qwen4-35b-a3b":
+			// Measured on BW only: the recipe wants two 64 GB cards and
+			// carries a gfx936-gated QSA fallback. K100_AI is untested.
+			unsupported = append(unsupported, supported...)
+			supported = bwNames
+		default:
+			supported = append(supported, bwNames...)
+		}
+		for _, name := range supported {
 			selection := chipmatch.Select(chipmatch.GPU{Vendor: "hygon", Name: name}, specs, nil)
 			if !selection.Matched || selection.SpecIndex < 0 {
 				t.Errorf("%s: Hygon %s matched no spec: %+v", model.ModelID, name, selection)
 			}
 		}
-		for _, name := range []string{"K500", "BWX"} {
+		for _, name := range unsupported {
 			if chipmatch.Select(chipmatch.GPU{Vendor: "hygon", Name: name}, specs, nil).Matched {
 				t.Errorf("%s: unqualified Hygon model %s matched", model.ModelID, name)
 			}

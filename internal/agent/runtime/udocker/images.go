@@ -16,6 +16,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/agent/runtime/udocker/native"
+	"gpuworks.ai/gpuworks/internal/commandlog"
 )
 
 // ImageExists checks the udocker local image list.
@@ -185,9 +186,12 @@ func (d *Driver) RemoveImage(ctx context.Context, image string) error {
 	return nil
 }
 
-// InspectImage exposes best-effort image metadata. udocker's image inspect
-// output differs by release, so ID is populated when available and callers
-// must treat every field as optional.
+// InspectImage exposes best-effort image metadata; callers must treat every
+// field as optional. A natively stored image answers from the layout, with its
+// manifest digest as ID. An image the udocker CLI registered answers from
+// `udocker inspect <repo:tag>`, which prints the image config; udocker keeps
+// no registry digest for it (its stored manifest is re-serialized), so ID is
+// left empty rather than guessed.
 func (d *Driver) InspectImage(ctx context.Context, image string) (runtime.ImageInspection, error) {
 	if err := d.ensureProvisioned(ctx); err != nil {
 		return runtime.ImageInspection{}, err
@@ -205,19 +209,34 @@ func (d *Driver) InspectImage(ctx context.Context, image string) (runtime.ImageI
 	if inspection, ok := d.nativeInspect(image); ok {
 		return inspection, nil
 	}
-	nativeID := d.nativeImageID(image)
-	out, err := d.udo(ctx, "images", "--list", cliImage)
+	inspection := runtime.ImageInspection{ID: d.nativeImageID(image)}
+	out, err := d.udo(ctx, "inspect", cliImage)
 	if err != nil {
-		if nativeID != "" {
-			return runtime.ImageInspection{ID: nativeID}, nil
+		if inspection.ID != "" {
+			return inspection, nil
 		}
 		return runtime.ImageInspection{}, err
 	}
-	id := strings.TrimSpace(out)
-	if nativeID != "" {
-		id = nativeID
+	config, err := native.DecodeImageConfig(inspectJSON(out))
+	if err != nil {
+		return runtime.ImageInspection{}, fmt.Errorf("udocker inspect %s: %w", cliImage, err)
 	}
-	return runtime.ImageInspection{ID: id}, nil
+	withImageConfig(&inspection, config)
+	return inspection, nil
+}
+
+// inspectJSON is the JSON document in `udocker inspect` output. udo returns
+// stdout and stderr together, and udocker writes its notices ("Info: ...")
+// as lines of their own, so the document starts at the first line that opens
+// an object and runs to the end of the output.
+func inspectJSON(out string) []byte {
+	if strings.HasPrefix(out, "{") {
+		return []byte(out)
+	}
+	if i := strings.Index(out, "\n{"); i >= 0 {
+		return []byte(out[i+1:])
+	}
+	return []byte(out)
 }
 
 // PullImage pulls with the native registry client. A native failure is the
@@ -243,8 +262,17 @@ func (d *Driver) PullImage(ctx context.Context, image string, onLine func(string
 	return d.cliPull(ctx, image, onLine)
 }
 
-// cliPull is `udocker pull`, used only with the native pipeline disabled.
+// cliPull is `udocker pull`, used only with the native pipeline disabled. It
+// runs the CLI directly rather than through udo, so it provisions the CLI the
+// same way first: under runveil nothing has needed it yet, and without it the
+// pull would start `python3 -m udocker` and fail with "No module named udocker".
 func (d *Driver) cliPull(ctx context.Context, image string, onLine func(string)) error {
+	if err := d.ensureCLI(ctx); err != nil {
+		return err
+	}
+	if !d.cliConfigured() {
+		return fmt.Errorf("udocker entry point is not configured")
+	}
 	if onLine != nil && d.offline {
 		onLine("udocker offline bundle detected; installation skipped")
 	}
@@ -258,12 +286,12 @@ func (d *Driver) cliPull(ctx context.Context, image string, onLine func(string))
 	var expected []manifestLayer
 	if pinned {
 		var err error
-		expected, err = resolvePinnedDescriptors(ctx, image)
+		expected, err = d.resolvePinnedDescriptors(ctx, image)
 		if err != nil {
 			return fmt.Errorf("resolve pinned udocker image %q: %w", image, err)
 		}
 	}
-	slog.Info("runtime command", "runtime", "udocker", "args", []string{"pull", cliImage})
+	slog.Info("runtime command", "runtime", "udocker", "args", commandlog.Argv([]string{"pull", cliImage}))
 	cmd := d.cliPullCommand(ctx, cliImage)
 	baselineBytes := directoryFileBytes(filepath.Join(d.udockerDir, "layers"))
 	stdout, err := cmd.StdoutPipe()
@@ -335,9 +363,13 @@ type manifestLayer struct {
 }
 
 // resolvePinnedDescriptors resolves the manifest a digest reference names for
-// this platform: the descriptors the tag udocker pulls must match.
-func resolvePinnedDescriptors(ctx context.Context, image string) ([]manifestLayer, error) {
-	resolved, err := native.NewClient().Resolve(ctx, native.ParseRef(image))
+// this platform: the descriptors the image udocker pulls must match.
+func (d *Driver) resolvePinnedDescriptors(ctx context.Context, image string) ([]manifestLayer, error) {
+	client := d.pinResolver
+	if client == nil {
+		client = native.NewClient()
+	}
+	resolved, err := client.Resolve(ctx, native.ParseRef(image))
 	if err != nil {
 		return nil, err
 	}
@@ -366,22 +398,33 @@ type pinnedImageVerification struct {
 	Descriptors []manifestLayer `json:"descriptors"`
 }
 
-// udockerCLIImage bridges an udocker CLI limitation without weakening the
-// catalog contract. udocker 1.3 rejects repo:tag@sha256:... references, so the
-// CLI receives repo:tag while GPUWorks verifies the resulting local manifest
-// against the pinned digest before create/launch is allowed.
+// udockerCLIImage is the reference the udocker CLI is given for image, and
+// whether image pins a digest. udocker 1.3 splits a reference at its first "@"
+// and then accepts it only as a name without a "/", so neither
+// repo@sha256:... nor repo:tag@sha256:... reaches it intact. The digest goes
+// in the tag position instead, repo:sha256:<hex>, which udocker fetches as
+// /v2/<repo>/manifests/sha256:<hex> and stores under repos/<repo>/sha256:<hex>,
+// the directory the native pipeline uses for a digest reference too. A tag
+// written in front of the digest is dropped: only the digest decides what is
+// pulled, and pulling the tag (or completing a bare digest reference to
+// repo:latest) would fetch whatever that tag points at today. GPUWorks still
+// verifies the local manifest against the pinned digest, for this platform,
+// before create/launch is allowed.
 func udockerCLIImage(image string) (string, bool) {
 	image = strings.TrimSpace(image)
 	at := strings.LastIndexByte(image, '@')
 	if at < 0 {
 		return image, false
 	}
-	base := strings.TrimSpace(image[:at])
+	repository := strings.TrimSpace(image[:at])
 	digest := strings.TrimSpace(image[at+1:])
-	if base == "" || !strings.HasPrefix(digest, "sha256:") {
+	if repository == "" || !strings.HasPrefix(digest, "sha256:") {
 		return image, false
 	}
-	return normalizeImage(base), true
+	if colon, slash := strings.LastIndexByte(repository, ':'), strings.LastIndexByte(repository, '/'); colon > slash {
+		repository = repository[:colon]
+	}
+	return normalizeImage(repository + ":" + digest), true
 }
 
 func (d *Driver) recordPinnedImageVerification(image, cliImage string, expected []manifestLayer) error {
@@ -518,11 +561,16 @@ func pullManifest(root, image string) (udockerManifest, bool) {
 // repos/<repository>/<tag>, where repository is the reference as given to
 // `udocker pull`, registry host included (udocker localrepo.setup_imagerepo
 // uses it verbatim; "quay.io/a/b:t" lives in repos/quay.io/a/b/t, "a/b:t" in
-// repos/a/b/t).
+// repos/a/b/t). A digest in the tag position, as udockerCLIImage writes it,
+// is the tag directory whole: "a/b:sha256:<hex>" lives in
+// repos/a/b/sha256:<hex>.
 func splitImageRef(image string) (repository, tag string) {
 	image = strings.TrimSpace(image)
 	if image == "" || strings.Contains(image, "@") {
 		return "", ""
+	}
+	if i := strings.Index(image, ":sha256:"); i > 0 {
+		return image[:i], image[i+1:]
 	}
 	lastSlash := strings.LastIndex(image, "/")
 	lastColon := strings.LastIndex(image, ":")

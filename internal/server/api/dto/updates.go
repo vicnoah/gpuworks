@@ -10,6 +10,11 @@ type UpdateStatus struct {
 	// switch it (the server keeps it in server.yaml).
 	Channel         string `json:"channel"`
 	ChannelEditable bool   `json:"channel_editable"`
+	// HasChannel is false when this server's edition publishes no online
+	// channel: nothing is checked or offered from one, the channel cannot be
+	// switched, and the server and catalogs are updated from files
+	// (UnavailableReason no_channel).
+	HasChannel bool `json:"has_channel"`
 	// AutoCheck is whether the server checks the channel by itself and
 	// describes the fleet (node count, GPU models, agent versions) to it
 	// while doing so; false means it asks only when an administrator does,
@@ -20,7 +25,8 @@ type UpdateStatus struct {
 	// UnavailableReason says why no source served the channel's index when
 	// Available is false: "unpublished" (a source answered that the channel
 	// has no index — it is reachable and empty), "invalid" (a source served an
-	// index that did not verify) or "unreachable" (none answered at all).
+	// index that did not verify), "unreachable" (none answered at all) or
+	// "no_channel" (the edition publishes no online channel; none was asked).
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
 	// Source is the base URL whose index the latest values come from.
 	Source          string               `json:"source,omitempty"`

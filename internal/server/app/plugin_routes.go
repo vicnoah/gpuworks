@@ -94,7 +94,7 @@ func (p *pluginRoutes) forward(ctx context.Context, route *api.DynamicRoute, req
 		req.URL.RawPath = extapi.PathRoutePrefix + req.URL.RawPath
 	}
 	return p.b.Forward(ctx, r, req, pluginbridge.Caller{Kind: principalKind(c.Kind), UserID: uint64(c.UserID), Username: c.Username,
-		Role: c.Role, LocalAdmin: c.LocalAdmin, APIKeyID: uint64(c.APIKeyID), RequestID: c.RequestID, Access: c.Access})
+		Role: c.Role, PlatformAdmin: c.PlatformAdmin, LocalAdmin: c.LocalAdmin, APIKeyID: uint64(c.APIKeyID), RequestID: c.RequestID, Access: c.Access})
 }
 
 func principalKind(kind string) string {

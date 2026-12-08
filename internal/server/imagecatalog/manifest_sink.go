@@ -47,7 +47,11 @@ func (s manifestSink) UpsertImage(in manifest.ImageInput) error {
 		return err
 	}
 	sources, _ := json.Marshal(in.RegistrySources)
-	_, err = s.store.UpsertImage(&store.Image{SeriesID: series.ID, Name: in.Name, Purpose: in.Purpose, Engine: in.Engine, EngineVersion: in.EngineVersion, Framework: in.Framework, FrameworkVersion: in.FrameworkVersion, Arch: in.Arch, ImageRef: in.ImageRef, Source: "official", RegistrySources: string(sources), OfflineBlobSHA256: in.BlobSHA256, AutoSelect: in.AutoSelect, RollingTag: in.RollingTag, SizeBytes: in.SizeBytes, Deprecated: in.Deprecated, DeprecatedSince: in.DeprecatedSince, Notes: in.Notes, Enabled: true})
+	row := &store.Image{SeriesID: series.ID, Name: in.Name, Purpose: in.Purpose, Engine: in.Engine, EngineVersion: in.EngineVersion, Framework: in.Framework, FrameworkVersion: in.FrameworkVersion, Arch: in.Arch, ImageRef: in.ImageRef, Source: "official", RegistrySources: string(sources), OfflineBlobSHA256: in.BlobSHA256, AutoSelect: in.AutoSelect, RollingTag: in.RollingTag, SizeBytes: in.SizeBytes, Deprecated: in.Deprecated, DeprecatedSince: in.DeprecatedSince, Notes: in.Notes, Enabled: true}
+	if kv := in.KVOffload; kv != nil {
+		row.KVMemoryTier, row.KVDiskTier, row.KVNeedsHMAOff, row.KVDiskMinKernel = kv.MemoryTier, kv.DiskTier, kv.NeedsHMAOff, kv.DiskMinKernel
+	}
+	_, err = s.store.UpsertImage(row)
 	return err
 }
 

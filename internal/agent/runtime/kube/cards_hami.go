@@ -24,13 +24,11 @@ import (
 // named, nothing is borrowed and returned again: the platform takes the
 // cards it wants, one hold pod each.
 //
-// The NVIDIA shape was checked against HAMi 2.11 on a cluster. The Ascend
-// shape follows HAMi's documented annotations and registration and has not
-// been run on hardware.
+// The NVIDIA shape was checked against HAMi 2.11 on a cluster. The other
+// vendors' shapes (cards_hami_vendors.go) follow HAMi's and their device
+// plugins' source and have not been run on hardware.
 
 const (
-	hamiRegisterPrefix  = "hami.io/node-"
-	hamiRegisterSuffix  = "-register"
 	hamiAllocatedPrefix = "hami.io/"
 	hamiAllocatedSuffix = "-devices-allocated"
 	hamiBindPhase       = "hami.io/bind-phase"
@@ -40,111 +38,108 @@ const (
 	// GPUWORKS_KUBE_HAMI_SCHEDULER.
 	DefaultHAMiScheduler = "hami-scheduler"
 
-	resNVIDIAGPU       = "nvidia.com/gpu"
-	resNVIDIACores     = "nvidia.com/gpucores"
-	resNVIDIAMem       = "nvidia.com/gpumem"
-	resNVIDIAMemPct    = "nvidia.com/gpumem-percentage"
-	annNVIDIAUseUUID   = "nvidia.com/use-gpuuuid"
-	hamiAscendUsePart1 = "hami.io/use-"
-	hamiAscendUsePart2 = "-uuid"
+	resNVIDIAGPU     = "nvidia.com/gpu"
+	resNVIDIACores   = "nvidia.com/gpucores"
+	resNVIDIAMem     = "nvidia.com/gpumem"
+	resNVIDIAMemPct  = "nvidia.com/gpumem-percentage"
+	annNVIDIAUseUUID = "nvidia.com/use-gpuuuid"
 )
 
-// hamiCard is a card as HAMi registered it on the node (the entries of the
-// hami.io/node-<vendor>-register annotation).
+// hamiCard is one of the node's cards as HAMi registered it.
 type hamiCard struct {
-	devmem  int // MiB
-	devcore int // percent
-	count   int // shares
+	id      string // HAMi's name for it
+	index   int    // the node's card number
+	exact   bool   // id is the card's UUID or PCI address
+	devmem  int    // MiB
+	devcore int    // percent; compute units for AMD
+	count   int    // shares
 }
 
 // hamiNode is what the node's HAMi registration says.
 type hamiNode struct {
-	vendor    string
+	vendor    *hamiVendor
+	word      string // the registration's word: nvidia, dcu, Ascend910B3...
 	scheduler string
 	cards     map[string]hamiCard // by card UUID, healthy ones
+	byID      map[string]string   // HAMi's card name -> card UUID, sick cards too
 }
-
-// hamiRegisterKeys are the node's HAMi registration annotations, sorted.
-func hamiRegisterKeys(node kubeapi.Node) []string {
-	var keys []string
-	for k := range node.Metadata.Annotations {
-		if strings.HasPrefix(k, hamiRegisterPrefix) && strings.HasSuffix(k, hamiRegisterSuffix) && len(k) > len(hamiRegisterPrefix)+len(hamiRegisterSuffix) {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-func hasHAMiRegistration(node kubeapi.Node) bool { return len(hamiRegisterKeys(node)) > 0 }
 
 // classifyHAMi reads the node as one HAMi serves; whatever keeps the platform
 // from borrowing through it becomes the reason cards are reported as used
 // outside the platform.
-func (p *cardPool) classifyHAMi(_ context.Context, node kubeapi.Node, capacity map[string]string, v cardView) (cardView, error) {
+func (p *cardPool) classifyHAMi(ctx context.Context, node kubeapi.Node, capacity map[string]string, v cardView) (cardView, error) {
 	refuse := func(format string, args ...any) (cardView, error) {
 		v.mode, v.shared = modeFractional, fmt.Sprintf(format, args...)+"; the platform borrows whole cards only"
 		return v, nil
 	}
-	keys := hamiRegisterKeys(node)
-	if len(keys) > 1 {
+	regs := hamiRegistrations(node)
+	if len(regs) > 1 {
+		keys := make([]string, len(regs))
+		for i, r := range regs {
+			keys[i] = r.key
+		}
 		return refuse("HAMi registers cards of several kinds on this node (%s)", strings.Join(keys, ", "))
 	}
-	key := keys[0]
-	entries, err := parseHAMiRegistration(node.Metadata.Annotations[key])
+	reg := regs[0]
+	hv := hamiVendorOf(reg.word, capacity)
+	if hv == nil {
+		return refuse("HAMi manages cards on this node (%s) that the platform cannot borrow through it", reg.key)
+	}
+	entries, err := parseHAMiRegistration(node.Metadata.Annotations[reg.key])
 	if err != nil {
-		return refuse("HAMi's card registration %s on this node cannot be read (%v)", key, err)
+		return refuse("HAMi's card registration %s on this node cannot be read (%v)", reg.key, err)
 	}
-	vendor := ""
-	switch lower := strings.ToLower(key); {
-	case strings.Contains(lower, "nvidia"):
-		vendor = accelerator.VendorNVIDIA
-	case strings.Contains(lower, "ascend"):
-		vendor = accelerator.VendorAscend
-	default:
-		return refuse("HAMi manages cards on this node (%s) that the platform cannot borrow through it", key)
-	}
-	resource := resNVIDIAGPU
-	if vendor == accelerator.VendorAscend {
-		resource = ""
-		var found []string
-		for name, qty := range capacity {
-			if k, vd := accelerator.ClassifyKubeResource(name); qty != "0" && k == accelerator.KubeResourceCard && vd == accelerator.VendorAscend {
-				found = append(found, name)
-			}
+	// A node refused from here on still names its cards by the
+	// registration, for the hold pods borrowed before: such a hold pod is
+	// kept while an instance uses its card, which is known only by the
+	// card's UUID (scan, sweep). A node that names its cards no longer
+	// falls back on the names last seen (cardPool.hamiNamesSeen).
+	refuseNamed := func(format string, args ...any) (cardView, error) {
+		byIndex, err := p.cards(ctx)
+		if err != nil {
+			return cardView{}, err
 		}
-		sort.Strings(found)
-		if len(found) > 0 {
-			resource = found[0]
+		if _, byID, why := p.mapHAMiCards(ctx, hv, entries, byIndex); why == "" {
+			v.hamiNames = byID
 		}
+		return refuse(format, args...)
 	}
-	h := &hamiNode{vendor: vendor, scheduler: p.hamiScheduler, cards: map[string]hamiCard{}}
-	shares := 0
+	if why := hv.refuse(reg.word, node, entries); why != "" {
+		return refuseNamed("%s", why)
+	}
+	resource := hv.resource(reg.word)
+	shares, healthy := 0, 0
 	for _, e := range entries {
-		if e.Health && vendor == accelerator.VendorNVIDIA && e.Mode != "" && e.Mode != "hami-core" {
-			return refuse("HAMi registered card %s in %s mode, which the platform cannot borrow as a whole card", e.ID, e.Mode)
-		}
-		if e.Health && e.ID != "" {
-			h.cards[e.ID] = hamiCard{devmem: e.Devmem, devcore: e.Devcore, count: e.Count}
+		if e.Health {
 			shares += e.Count
+			healthy++
 		}
 	}
-	if resource == "" || capacity[resource] == "" || capacity[resource] == "0" {
-		return refuse("HAMi registered %d cards on this node but the node advertises no card resource (HAMi's device plugin is not running here)", len(h.cards))
+	if capacity[resource] == "" || capacity[resource] == "0" {
+		return refuseNamed("HAMi registered %d cards on this node but the node advertises no %s (HAMi's device plugin is not running here)", healthy, resource)
 	}
 	if n, _ := strconv.Atoi(capacity[resource]); n != shares {
-		return refuse("HAMi registered %d shares of %d cards on this node but the node advertises %s %d (a stale HAMi registration, or another plugin serves the node)", shares, len(h.cards), resource, n)
+		return refuseNamed("HAMi registered %d shares of %d cards on this node but the node advertises %s %d (a stale HAMi registration, a device plugin that registers fewer shares than it serves, or another plugin serves the node)", shares, healthy, resource, n)
 	}
 	var others []string
 	for name, qty := range capacity {
-		if k, _ := accelerator.ClassifyKubeResource(name); qty != "0" && k == accelerator.KubeResourceShared && !isHAMiResource(name) {
+		if k, _ := accelerator.ClassifyKubeResource(name); qty != "0" && k == accelerator.KubeResourceShared && !hamiOwnResource(resource, reg.word, name) {
 			others = append(others, name)
 		}
 	}
 	if len(others) > 0 {
 		sort.Strings(others)
-		return refuse("%s", strings.TrimSuffix(fractionalReason(others), "; the platform borrows whole cards only"))
+		return refuseNamed("%s", strings.TrimSuffix(fractionalReason(others), "; the platform borrows whole cards only"))
 	}
+	byIndex, err := p.cards(ctx)
+	if err != nil {
+		return cardView{}, err
+	}
+	cards, byID, why := p.mapHAMiCards(ctx, hv, entries, byIndex)
+	if why != "" {
+		return refuse("%s", why)
+	}
+	h := &hamiNode{vendor: hv, word: reg.word, scheduler: p.hamiScheduler, cards: cards, byID: byID}
 	v.mode, v.resource, v.hami = modeHAMi, resource, h
 	return v, nil
 }
@@ -154,6 +149,20 @@ func (p *cardPool) classifyHAMi(_ context.Context, node kubeapi.Node, capacity m
 func isHAMiResource(name string) bool {
 	_, n, _ := strings.Cut(name, "/")
 	return strings.HasPrefix(n, "gpumem") || strings.HasPrefix(n, "gpucores")
+}
+
+// hamiOwnResource is one of the resources HAMi's device plugin for the
+// registration advertises beside the card resource: the count itself, the
+// memory and compute ones named after it (huawei.com/Ascend910B3-memory,
+// kunlunxin.com/vxpu-memory, hygon.com/dcumem) or after gpumem and gpucores.
+// Another plugin's partitions of the same cards (huawei.com/Ascend310P-2c)
+// are not.
+func hamiOwnResource(resource, word, name string) bool {
+	switch {
+	case name == resource, name == resource+"-memory", name == resource+"-core", isHAMiResource(name):
+		return true
+	}
+	return name == "hygon.com/"+word+"mem" || name == "hygon.com/"+word+"cores"
 }
 
 // hamiDevice is one card in a pod's allocation annotation.
@@ -215,58 +224,52 @@ func hamiAllocations(pod kubeapi.Pod) ([]hamiDevice, error) {
 }
 
 // verifyWhole checks that HAMi gave a hold pod exactly the card asked for, all
-// of it: owning part of a card is not owning the card.
+// of it: owning part of a card is not owning the card. card is the card's
+// UUID; HAMi's allocation names it by HAMi's own name for it.
 func (h *hamiNode) verifyWhole(pod kubeapi.Pod, card string) error {
 	devs, err := hamiAllocations(pod)
 	if err != nil {
 		return fmt.Errorf("the allocation HAMi wrote on the hold pod cannot be read: %w", err)
 	}
-	switch {
-	case len(devs) == 0:
-		return fmt.Errorf("HAMi wrote no allocation on the hold pod")
-	case len(devs) != 1 || devs[0].uuid != card:
-		got := make([]string, len(devs))
-		for i, d := range devs {
-			got[i] = d.uuid
-		}
-		return fmt.Errorf("HAMi gave the hold pod %s instead of card %s", strings.Join(got, ", "), card)
-	}
 	reg, ok := h.cards[card]
 	if !ok {
 		return fmt.Errorf("HAMi does not list card %s as a healthy card of this node", card)
 	}
-	d := devs[0]
-	if d.memMiB != reg.devmem {
-		return fmt.Errorf("HAMi gave only %d of card %s's %d MiB of memory", d.memMiB, card, reg.devmem)
+	switch {
+	case len(devs) == 0:
+		return fmt.Errorf("HAMi wrote no allocation on the hold pod")
+	case len(devs) != 1 || devs[0].uuid != reg.id:
+		got := make([]string, len(devs))
+		for i, d := range devs {
+			got[i] = d.uuid
+		}
+		return fmt.Errorf("HAMi gave the hold pod %s instead of card %s", strings.Join(got, ", "), reg.id)
 	}
-	if h.vendor == accelerator.VendorNVIDIA && d.cores != 100 {
-		return fmt.Errorf("HAMi gave only %d%% of card %s's compute", d.cores, card)
-	}
-	return nil
+	return h.vendor.whole(devs[0], reg)
 }
 
 // hamiHoldPod is the hold pod for one card. Its limits ask for the whole
-// card; the pod goes through HAMi's scheduler and names the card. An NVIDIA
-// card's memory is asked for as all of it by percentage, or with memAmount as
-// the amount HAMi registered for the card (createHAMiHold).
+// card; the pod goes through HAMi's scheduler and names the card by HAMi's
+// name for it. An NVIDIA card's memory is asked for as all of it by
+// percentage, or with memAmount as the amount HAMi registered for the card
+// (createHAMiHold).
 func (p *cardPool) hamiHoldPod(v cardView, name, card string, memAmount bool) kubeapi.Pod {
+	h := v.hami
+	reg := h.cards[card]
 	pod := p.baseHoldPod(name)
-	pod.Spec.SchedulerName = v.hami.scheduler
+	pod.Spec.SchedulerName = h.scheduler
 	pod.Spec.NodeSelector = map[string]string{labelHostname: v.hostname}
 	pod.Metadata.Annotations = map[string]string{}
+	for _, pin := range h.vendor.pins(h.word) {
+		pod.Metadata.Annotations[pin] = reg.id
+	}
 	limits := map[string]string{v.resource: "1"}
-	if v.hami.vendor == accelerator.VendorAscend {
-		// No memory in the request is a whole card to HAMi's Ascend plugin.
-		model := strings.TrimPrefix(v.resource, "huawei.com/")
-		pod.Metadata.Annotations[hamiAscendUsePart1+model+hamiAscendUsePart2] = card
-	} else {
-		limits[resNVIDIACores] = "100"
-		if memAmount {
-			limits[resNVIDIAMem] = strconv.Itoa(v.hami.cards[card].devmem)
-		} else {
-			limits[resNVIDIAMemPct] = "100"
-		}
-		pod.Metadata.Annotations[annNVIDIAUseUUID] = card
+	for k, qty := range h.vendor.limits(h.word) {
+		limits[k] = qty
+	}
+	if memAmount && h.vendor == hamiNVIDIA {
+		delete(limits, resNVIDIAMemPct)
+		limits[resNVIDIAMem] = strconv.Itoa(reg.devmem)
 	}
 	c := &pod.Spec.Containers[0]
 	c.Resources.Limits = limits
@@ -280,7 +283,7 @@ func (p *cardPool) hamiHoldPod(v cardView, name, card string, memAmount bool) ku
 // amount, for an NVIDIA card.
 func (p *cardPool) createHAMiHold(ctx context.Context, v cardView, name, card string) error {
 	err := p.api.Create(ctx, kubeapi.PodsPath(p.ns), p.hamiHoldPod(v, name, card, false), nil)
-	if kubeapi.IsForbidden(err) && v.hami.vendor != accelerator.VendorAscend {
+	if kubeapi.IsForbidden(err) && v.hami.vendor == hamiNVIDIA {
 		if again := p.api.Create(ctx, kubeapi.PodsPath(p.ns), p.hamiHoldPod(v, name, card, true), nil); again != nil {
 			return fmt.Errorf("%w; stating the card's memory as an amount: %w", err, again)
 		}
@@ -343,8 +346,22 @@ func (p *cardPool) borrowHAMi(ctx context.Context, v cardView, want []string) er
 		if err := v.hami.verifyWhole(pod, card); err != nil {
 			why[card], final = err.Error(), true
 			drop = append(drop, name)
+			continue
+		}
+		if reg := v.hami.cards[card]; !reg.exact {
+			if err := p.checkHoldCard(ctx, pod, reg); err != nil {
+				why[card], final = err.Error(), true
+				drop = append(drop, name)
+			}
 		}
 	}
+	// Returning: a hold pod that outlives its deletion holds nothing, even
+	// one scan would keep (holdsTheNumberedCard).
+	p.mu.Lock()
+	for _, name := range drop {
+		p.returning[name] = true
+	}
+	p.mu.Unlock()
 	p.deletePods(ctx, drop)
 	if err := p.syncHeld(ctx, v); err != nil {
 		return err
@@ -386,7 +403,7 @@ func (p *cardPool) notGiven(ctx context.Context, v cardView, still []string, why
 // hamiHolders are the pods other than the platform's hold pods that HAMi gave
 // a card of this node to, from the annotations HAMi wrote on them, keyed by
 // card and then by pod.
-func (p *cardPool) hamiHolders(pods []kubeapi.Pod, into map[string]map[string]proto.CardProcess) {
+func (p *cardPool) hamiHolders(h *hamiNode, pods []kubeapi.Pod, into map[string]map[string]proto.CardProcess) {
 	for _, pod := range pods {
 		if p.isHoldPod(pod) {
 			continue
@@ -397,12 +414,14 @@ func (p *cardPool) hamiHolders(pods []kubeapi.Pod, into map[string]map[string]pr
 			continue
 		}
 		for _, d := range devs {
-			detail := fmt.Sprintf("%d MiB", d.memMiB)
-			if d.cores > 0 {
-				detail += fmt.Sprintf(", %d%% of the compute", d.cores)
+			// A name the registration does not match stays as it is: it is
+			// the card's own UUID or no card of this node.
+			card := h.cardOfHAMi(d.uuid)
+			if card == "" {
+				card = d.uuid
 			}
-			put(into, d.uuid, pod, proto.CardProcess{
-				Name: "Pod " + pod.Metadata.Namespace + "/" + pod.Metadata.Name + " (" + detail + ")", MemoryBytes: int64(d.memMiB) << 20,
+			put(into, card, pod, proto.CardProcess{
+				Name: "Pod " + pod.Metadata.Namespace + "/" + pod.Metadata.Name + " (" + h.vendor.describe(d) + ")", MemoryBytes: int64(d.memMiB) << 20,
 			})
 		}
 	}

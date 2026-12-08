@@ -10,8 +10,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // The field report: a tiered engine (Strata) with 63 GiB of weights on one
@@ -21,7 +21,7 @@ import (
 // created. A copy that lost the contract (the old template editor dropped the
 // field that carried it) was refused in manual mode too.
 func TestManualCreateSizesATieredEngineByItsTemplateContract(t *testing.T) {
-	st, err := store.Open("file:template_contract_fit?mode=memory&cache=shared", bus.New())
+	st, err := store.Open(memdb.DSN(t, "template_contract_fit"), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestManualCreateSizesATieredEngineByItsTemplateContract(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.SetDefaultImage("vllm", "example/vllm:test")
+	useDefaultImage(t, "vllm", "example/vllm:test")
 	const weightBytes = 68026093024
 	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", ArtifactSubfolder: "IQ2_XS", Name: "strata", WeightBytes: weightBytes})
 	if err != nil {
@@ -73,7 +73,7 @@ func TestManualCreateSizesATieredEngineByItsTemplateContract(t *testing.T) {
 		body := fmt.Sprintf(`{"name":%q,"model_id":%d,"template_id":%d,"template_spec_source":"upstream","template_spec_name":%q,"engine":"vllm","image":"example/vllm:test","node_uuid":"a40","placement_mode":"manual","quick_params":{}}`,
 			specName, model.ID, template.ID, specName)
 		rec := httptest.NewRecorder()
-		h.createDeployment(rec, httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body)))
+		h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
 		return rec.Code, rec.Body.String()
 	}
 	if status, body := create("no-contract"); status != http.StatusBadRequest || !strings.Contains(body, ErrorDeploymentNeverFits) {

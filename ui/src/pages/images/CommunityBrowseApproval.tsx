@@ -25,12 +25,12 @@ export default function CommunityBrowseApproval({ repo, address, onBrowse, onClo
     } finally { setBusy(false); }
   };
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-    <DialogContent closeButtonLabel={common("actions.close")} closeButtonDisabled={busy}>
+    <DialogContent className="image-typography" closeButtonLabel={common("actions.close")} closeButtonDisabled={busy}>
       <DialogHeader>
         <DialogTitle>{t("import.community.title")}</DialogTitle>
         <DialogDescription>{repo}</DialogDescription>
       </DialogHeader>
-      {address ? <OutboundHostAccess access={access} /> : <p className="text-sm text-fg-muted">
+      {address ? <OutboundHostAccess access={access} /> : <p className="text-body text-fg-muted">
         {t("import.community.accessUnknown")}{" "}
         <a className="underline" href="/settings#outbound-policy">{common("outboundAccess.settings")}</a>
       </p>}

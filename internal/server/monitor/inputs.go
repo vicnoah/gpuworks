@@ -20,8 +20,9 @@ type DeploymentRef struct {
 	Engine          string
 	ReplicasDesired int
 	// ReplicasReady is the domain-derived count when readiness needs facts
-	// absent from InstanceRef (PD distributed-group completeness).
-	// Nil keeps ordinary deployments counted from their running leaders.
+	// absent from InstanceRef (node online, sleep, PD distributed-group
+	// completeness); the server always sets it. Nil, left only by
+	// inventories built without it (tests), counts running leaders.
 	ReplicasReady *int
 	NodeNames     []string
 	// TensorParallel is the tensor-parallel degree the deployment's launch

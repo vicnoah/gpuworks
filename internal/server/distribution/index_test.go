@@ -305,3 +305,39 @@ func TestServerReleaseOrdersVersionTagsByVersion(t *testing.T) {
 		t.Fatal("v26.11.0 is not an update for v26.11.1")
 	}
 }
+
+// A server reads the newest image catalog the channel publishes: schema 5
+// when there is one (ADR 0098), else schema 4, else the schema 3 catalog.
+// The keys are the wire contract installed servers read.
+func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
+	file := func(name string) *CatalogFile {
+		return &CatalogFile{Version: name, File: File{Path: "catalog/images/" + name + ".json", Size: 1, SHA256: goodSHA}}
+	}
+	raw := `{"schema":1,"channel":"nightly","published_at":"2026-12-02T02:00:00Z",
+	  "server":{"release_id":"abc1234","commit":"abc1234def","built_at":"2026-12-02T01:00:00Z",
+	    "files":[{"os":"linux","arch":"amd64","path":"releases/abc1234/x.tar.gz","size":10,"sha256":"` + goodSHA + `"}]},
+	  "image_catalog_v5":{"version":"v5","path":"catalog/images/v5.json","size":1,"sha256":"` + goodSHA + `"},
+	  "image_catalog_v4":{"version":"v4","path":"catalog/images/v4.json","size":1,"sha256":"` + goodSHA + `"},
+	  "image_catalog":{"version":"v3","path":"catalog/images/v3.json","size":1,"sha256":"` + goodSHA + `"}}`
+	index, err := ParseIndex([]byte(raw), "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := index.CurrentImageCatalog(); got.Version != "v5" {
+		t.Fatalf("current = %+v", got)
+	}
+	index.ImageCatalogV5 = nil
+	if got := index.CurrentImageCatalog(); got.Version != "v4" {
+		t.Fatalf("without v5 = %+v", got)
+	}
+	index.ImageCatalogV4 = nil
+	if got := index.CurrentImageCatalog(); got.Version != "v3" {
+		t.Fatalf("without v4 = %+v", got)
+	}
+	bad := validIndex()
+	bad.ImageCatalogV5 = file("v5")
+	bad.ImageCatalogV5.Path = "../escape.json"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("an unsafe image_catalog_v5 path was accepted")
+	}
+}

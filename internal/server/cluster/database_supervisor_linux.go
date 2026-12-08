@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,14 +20,14 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"gpuworks.ai/gpuworks/internal/logging"
 )
 
 const (
 	// helperBinaryName is installed beside the server executable.
 	helperBinaryName = "gpuworks-dqlite"
-	// helperBinaryEnv overrides the location, for tests and unusual layouts.
-	helperBinaryEnv = "GPUWORKS_DQLITE_BIN"
 	// helperStartAttempts covers a restart right after the previous server
 	// died: its child still holds the directory lock and the port until the
 	// kernel delivers the parent-death signal.
@@ -54,10 +55,23 @@ const (
 // The pools cannot be repaired in place, so the server exits and its service
 // manager restarts both processes. Tests replace it.
 var helperDied = func(err error) {
+	if record := helperExitRecord(err); record != nil {
+		slog.Error("dqlite helper stopped", append(record, "err", err.Error())...)
+	}
 	// The records that lead up to this are still queued for the log file.
 	logging.Flush()
 	fmt.Fprintf(os.Stderr, "dqlite helper exited unexpectedly: %v\n", err)
 	os.Exit(1)
+}
+
+// helperFilesystemUsage reads the size and free room of a filesystem with
+// statfs, which writes nothing and so still answers on a full disk.
+func helperFilesystemUsage(path string) (total, avail int64, err error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, 0, err
+	}
+	return int64(st.Blocks) * int64(st.Bsize), int64(st.Bavail) * int64(st.Bsize), nil
 }
 
 // helperIdentity is the single JSON line the child prints once it listens.
@@ -69,13 +83,18 @@ type helperIdentity struct {
 }
 
 type helperProcess struct {
-	cmd      *exec.Cmd
+	cmd *exec.Cmd
+	// dir is the raft directory the child serves, "" for a command without
+	// one.
+	dir      string
 	reap     chan struct{}
 	reapOnce sync.Once
 	exited   chan struct{}
 	waitErr  error
 	guarded  atomic.Bool
 	stopping atomic.Bool
+	// leadership is what the node's role records say about its leader.
+	leadership *nodeLeadership
 }
 
 // spawnHelper starts the child from a goroutine that stays locked to its OS
@@ -86,7 +105,7 @@ type helperProcess struct {
 // healthy server. The caller must call release once it has finished reading
 // the child's pipes.
 func spawnHelper(cmd *exec.Cmd) (*helperProcess, error) {
-	p := &helperProcess{cmd: cmd, reap: make(chan struct{}), exited: make(chan struct{})}
+	p := &helperProcess{cmd: cmd, dir: argumentAfter(cmd.Args, "--dir"), reap: make(chan struct{}), exited: make(chan struct{})}
 	started := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -100,13 +119,19 @@ func spawnHelper(cmd *exec.Cmd) (*helperProcess, error) {
 		p.waitErr = cmd.Wait()
 		close(p.exited)
 		if p.guarded.Load() && !p.stopping.Load() {
-			helperDied(p.waitErr)
+			helperDied(p.exitError())
 		}
 	}()
 	if err := <-started; err != nil {
 		return nil, fmt.Errorf("start dqlite helper: %w", err)
 	}
 	return p, nil
+}
+
+// exitError is how the child ended, with the code of an exit the server
+// recognises.
+func (p *helperProcess) exitError() error {
+	return explainHelperExit(p.waitErr, p.dir, helperFilesystemUsage)
 }
 
 // release lets the owning thread collect the child. Wait closes the child's
@@ -122,7 +147,7 @@ func (p *helperProcess) discard() {
 }
 
 func helperBinary() (string, error) {
-	if path := os.Getenv(helperBinaryEnv); path != "" {
+	if path := os.Getenv(HelperBinaryEnv); path != "" {
 		return path, nil
 	}
 	exe, err := os.Executable()
@@ -138,6 +163,14 @@ func helperBinary() (string, error) {
 }
 
 func helperCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	return helperCommandAs(ctx, nil, args...)
+}
+
+// helperCommandAs is helperCommand for a database process run as as. Such a
+// process gets helperAccountEnvironment instead of this one's: an account
+// can read its own processes' environments, and root's must not reach the
+// service account that way. nil is helperCommand.
+func helperCommandAs(ctx context.Context, as *HelperAccount, args ...string) (*exec.Cmd, error) {
 	bin, err := helperBinary()
 	if err != nil {
 		return nil, err
@@ -150,15 +183,35 @@ func helperCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	}
 	// The child must not outlive a server that was killed outright.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if as != nil {
+		// The kernel applies the parent-death signal after the credentials
+		// change, so the child still dies with this process.
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: as.UID, Gid: as.GID, Groups: []uint32{}}
+		cmd.Env = helperAccountEnvironment()
+	}
 	return cmd, nil
 }
 
+// helperAccountEnvironment is the whole environment of a database process
+// run as another account: a search path, a neutral home and locale, and the
+// one variable the server process sets for it (startHelperAs).
+func helperAccountEnvironment() []string {
+	return []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/", "LANG=C", roleRecordsEnv + "=1"}
+}
+
 func startHelperUntilReady(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
+	return startHelperUntilReadyAs(ctx, args, nil, nil)
+}
+
+// startHelperUntilReadyAs starts the database process as the account as
+// (nil for this process's) and files its health records into stalls (nil for
+// the window of this server process).
+func startHelperUntilReadyAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, helperIdentity{}, err
 		}
-		process, info, err := startHelper(ctx, args)
+		process, info, err := startHelperAs(ctx, args, as, stalls)
 		if err == nil {
 			return process, info, nil
 		}
@@ -196,8 +249,12 @@ func checkHelperProtocol(reported int) error {
 // startHelper starts the child and waits for its identity line. The child is
 // not bound to ctx after that: only stop ends it.
 func startHelper(ctx context.Context, args []string) (*helperProcess, helperIdentity, error) {
+	return startHelperAs(ctx, args, nil, nil)
+}
+
+func startHelperAs(ctx context.Context, args []string, as *HelperAccount, stalls *storageStalls) (*helperProcess, helperIdentity, error) {
 	var info helperIdentity
-	cmd, err := helperCommand(nil, args...)
+	cmd, err := helperCommandAs(nil, as, args...)
 	if err != nil {
 		return nil, info, err
 	}
@@ -205,16 +262,23 @@ func startHelper(ctx context.Context, args []string) (*helperProcess, helperIden
 	if err != nil {
 		return nil, info, err
 	}
-	notes := &cappedStderr{}
+	// Taken before the start, so that no record of it comes before the mark.
+	leadership := newNodeLeadership(time.Now())
+	notes := &cappedStderr{stalls: stalls, started: stallsWindow(stalls).startedAt(), leadership: leadership}
 	cmd.Stderr = notes
 	// Tells the database process that this server files its role records.
 	// One that is not told keeps them to itself, so a server without this
-	// code still finds a start error at the head of standard error.
-	cmd.Env = append(os.Environ(), roleRecordsEnv+"=1")
+	// code still finds a start error at the head of standard error. A
+	// process run as another account already has it in its fixed
+	// environment.
+	if as == nil {
+		cmd.Env = append(os.Environ(), roleRecordsEnv+"=1")
+	}
 	process, err := spawnHelper(cmd)
 	if err != nil {
 		return nil, info, err
 	}
+	process.leadership = leadership
 	line := make(chan error, 1)
 	go func() {
 		raw, err := bufio.NewReader(stdout).ReadBytes('\n')
@@ -262,7 +326,7 @@ func (p *helperProcess) guard() {
 	select {
 	case <-p.exited:
 		if !p.stopping.Load() {
-			helperDied(p.waitErr)
+			helperDied(p.exitError())
 		}
 	default:
 	}
@@ -294,17 +358,28 @@ func (p *helperProcess) stop(wait time.Duration) error {
 
 // cappedStderr keeps the start of the child's diagnostics for a startup error
 // and passes everything through to the server's own stderr, except the
-// child's role records, which go to the server's log.
+// child's role records, which go to the server's log and, for health
+// records, into the storage stall window stalls (nil for the window of this
+// server process).
 type cappedStderr struct {
-	mu    sync.Mutex
-	b     bytes.Buffer
-	once  sync.Once
-	lines *roleLineWriter
+	stalls *storageStalls
+	// started is when the database process writing here started.
+	started time.Time
+	mu      sync.Mutex
+	b       bytes.Buffer
+	once    sync.Once
+	lines   *roleLineWriter
+	// leadership receives the node's losses and findings of a leader; nil
+	// keeps none.
+	leadership *nodeLeadership
 }
 
 func (c *cappedStderr) Write(p []byte) (int, error) {
 	c.once.Do(func() {
-		c.lines = &roleLineWriter{tracker: newRoleTracker(nil), rest: stderrNotes{c}}
+		tracker := newRoleTracker(nil)
+		tracker.stalls, tracker.started = stallsWindow(c.stalls), c.started
+		tracker.leadership = c.leadership
+		c.lines = &roleLineWriter{tracker: tracker, rest: stderrNotes{c}}
 	})
 	return c.lines.Write(p)
 }

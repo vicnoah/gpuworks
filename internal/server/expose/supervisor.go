@@ -82,7 +82,8 @@ type Supervisor struct {
 
 	// runCtx is the supervisor's own lifetime, used for work that must outlive
 	// one attempt (the public probe of a connector that is already up).
-	runCtx context.Context
+	runCtx  context.Context
+	workers sync.WaitGroup
 
 	mu     sync.Mutex
 	child  *Child
@@ -240,11 +241,22 @@ func (s *Supervisor) Run(ctx context.Context) {
 		return
 	}
 	defer release()
+	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
 	s.runCtx = ctx
 	s.mu.Unlock()
 
 	defer s.closeLogWriter()
+	// Workers can still publish status or own a child. Join them before the
+	// final status, log close and release of the hosting lock.
+	defer func() {
+		stopping := ctx.Err() != nil
+		cancel()
+		s.workers.Wait()
+		if stopping {
+			s.shutdown()
+		}
+	}()
 
 	// A previous server's ready snapshot says nothing about this one: the
 	// connector it described went away with that server. Keep the failure
@@ -265,7 +277,6 @@ func (s *Supervisor) Run(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
-			s.shutdown()
 			return
 		case <-ticker.C:
 		}
@@ -493,29 +504,6 @@ func (s *Supervisor) giveUp() {
 	failures := s.failures
 	s.mu.Unlock()
 	s.log.Warn("giving up on the public entry point for now", "failures", failures)
-}
-
-// shutdown stops the connector and records that nothing is published. The
-// configuration stays enabled: the next server start resumes it, and a named
-// tunnel keeps its hostname while a quick one gets a new address.
-
-func (s *Supervisor) shutdown() {
-	if s.currentChild() != nil {
-		s.stopCurrent("the server is shutting down")
-	}
-	s.mu.Lock()
-	// A server that never had a configuration has nothing to report, and
-	// writing an observation for it would touch the data directory on the way
-	// out for no reason at all.
-	hadEntryPoint := s.revision != "" || s.state != StateDisabled || s.url != ""
-	s.state = StateDisabled
-	s.url = ""
-	s.message = "the connector service stopped; the entry point is closed with it"
-	s.gaveUp = false
-	if hadEntryPoint {
-		s.writeStatusLocked()
-	}
-	s.mu.Unlock()
 }
 
 // recordFailure handles a failed attempt or a connector that died: backoff,

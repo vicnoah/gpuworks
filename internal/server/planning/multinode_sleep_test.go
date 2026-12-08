@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/sleep"
 	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 // multiNodeSleepFixtures numbers the fixtures so each opens its own database.
@@ -22,7 +23,7 @@ var multiNodeSleepFixtures int
 func multiNodeSleepFixture(t *testing.T, leaderLevel int) (*store.Store, *store.Node, *store.Node, map[string]store.Instance) {
 	t.Helper()
 	multiNodeSleepFixtures++
-	st, err := store.Open(fmt.Sprintf("file:planning_mnsleep_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), multiNodeSleepFixtures), bus.New())
+	st, err := store.Open(memdb.DSN(t, fmt.Sprintf("planning_mnsleep_%s_%d", strings.ReplaceAll(t.Name(), "/", "_"), multiNodeSleepFixtures)), bus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func multiNodeSleepFixture(t *testing.T, leaderLevel int) (*store.Store, *store.
 		}
 		nodes = append(nodes, node)
 	}
-	dep, err := st.CreateDeployment(&store.Deployment{Name: "multi", ModelID: 1, NodeID: nodes[0].ID, ServedName: "multi", Engine: "vllm", Sleepable: true, State: "active", NNodes: 2, Replicas: 2, DesiredSleep: 1})
+	dep, err := createDeployment(st, &store.Deployment{Name: "multi", ModelID: 1, NodeID: nodes[0].ID, ServedName: "multi", Engine: "vllm", Sleepable: true, State: "active", NNodes: 2, Replicas: 2, DesiredSleep: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestAFollowerGivesItsCardUpWithItsLeader(t *testing.T) {
 // wake is refused.
 func TestAPartialWakeAdmitsAMultiNodeReplicaWhole(t *testing.T) {
 	st, _, nodeB, rows := multiNodeSleepFixture(t, 1)
-	tenant, err := st.CreateDeployment(&store.Deployment{Name: "tenant", ModelID: 2, NodeID: nodeB.ID, ServedName: "tenant", Engine: "vllm", State: "active"})
+	tenant, err := createDeployment(st, &store.Deployment{Name: "tenant", ModelID: 2, NodeID: nodeB.ID, ServedName: "tenant", Engine: "vllm", State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
