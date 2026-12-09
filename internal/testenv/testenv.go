@@ -55,6 +55,7 @@ type nodeOptions struct {
 	dataLaneDisabled        bool
 	probeGate               <-chan struct{}
 	hostSystemUUID          string
+	ownEnginePorts          bool
 }
 type NodeOption func(*nodeOptions)
 
@@ -569,6 +570,9 @@ type Node struct {
 	// hostSystemUUID is the firmware UUID the node's agent reports; empty
 	// reports none.
 	hostSystemUUID string
+	// enginePorts is the node's own engine port range (WithOwnEnginePorts);
+	// nil leaves the server's. RestartNode preserves it.
+	enginePorts *proto.PortRange
 }
 
 // networkInventory is the simulated inventory the node's agent reports: one
@@ -662,12 +666,16 @@ func (e *Env) AddNode(name string, options ...NodeOption) *Node {
 		address = "127.0.0.1"
 	}
 	n := &Node{Name: name, UUID: pending.UUID, Token: token, stateDir: state, Driver: fake, Runtime: d, Prober: p, cancel: cancel, serverURL: serverURL, dataLane: dataLane, address: address, hostSystemUUID: o.hostSystemUUID}
+	if o.ownEnginePorts {
+		n.enginePorts = e.ownEnginePorts()
+	}
 	ag := agentapp.New(agentapp.Config{
 		ServerURL: serverURL, Token: token, StateDir: state, Driver: d,
 		ForceDriver: o.driverName, Prober: p, DataLane: dataLane,
 		NetworkInterfaceResolver: fakeNetworkInterfaceResolver,
 		NetworkInventory:         n.networkInventory,
 		HostSystemUUID:           n.reportedHostSystemUUID,
+		EnginePorts:              n.enginePorts,
 	}, harnessLogger(e.t))
 	n.Agent = ag
 	go func() { _ = ag.Run(ctx) }()
@@ -851,6 +859,7 @@ func (e *Env) StartNode(t testing.TB, name string) {
 		NetworkInterfaceResolver: fakeNetworkInterfaceResolver,
 		NetworkInventory:         n.networkInventory,
 		HostSystemUUID:           n.reportedHostSystemUUID,
+		EnginePorts:              n.enginePorts,
 	}, harnessLogger(t))
 	n.cancel = cancel
 	n.Agent = ag

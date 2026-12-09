@@ -306,9 +306,7 @@ func TestServerReleaseOrdersVersionTagsByVersion(t *testing.T) {
 	}
 }
 
-// A server reads the newest image catalog the channel publishes: schema 5
-// when there is one (ADR 0098), else schema 4, else the schema 3 catalog.
-// The keys are the wire contract installed servers read.
+// A server reads the newest supported schema, including channels that only publish older catalogs.
 func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	file := func(name string) *CatalogFile {
 		return &CatalogFile{Version: name, File: File{Path: "catalog/images/" + name + ".json", Size: 1, SHA256: goodSHA}}
@@ -316,6 +314,7 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	raw := `{"schema":1,"channel":"nightly","published_at":"2026-12-02T02:00:00Z",
 	  "server":{"release_id":"abc1234","commit":"abc1234def","built_at":"2026-12-02T01:00:00Z",
 	    "files":[{"os":"linux","arch":"amd64","path":"releases/abc1234/x.tar.gz","size":10,"sha256":"` + goodSHA + `"}]},
+	  "image_catalog_v6":{"version":"v6","path":"catalog/images/v6.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v5":{"version":"v5","path":"catalog/images/v5.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v4":{"version":"v4","path":"catalog/images/v4.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog":{"version":"v3","path":"catalog/images/v3.json","size":1,"sha256":"` + goodSHA + `"}}`
@@ -323,6 +322,10 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := index.CurrentImageCatalog(); got.Version != "v6" {
+		t.Fatalf("current = %+v", got)
+	}
+	index.ImageCatalogV6 = nil
 	if got := index.CurrentImageCatalog(); got.Version != "v5" {
 		t.Fatalf("current = %+v", got)
 	}
@@ -335,9 +338,36 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 		t.Fatalf("without v4 = %+v", got)
 	}
 	bad := validIndex()
+	bad.ImageCatalogV6 = file("v6")
+	bad.ImageCatalogV6.Path = "../escape.json"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("an unsafe image_catalog_v6 path was accepted")
+	}
+	bad.ImageCatalogV6 = nil
 	bad.ImageCatalogV5 = file("v5")
 	bad.ImageCatalogV5.Path = "../escape.json"
 	if err := bad.Validate(); err == nil {
 		t.Fatal("an unsafe image_catalog_v5 path was accepted")
+	}
+}
+
+func TestServerReleaseDowngradesSchema(t *testing.T) {
+	cases := map[string]struct {
+		release ServerRelease
+		applied []int
+		want    bool
+	}{
+		"has every applied migration": {ServerRelease{DatabaseMigration: 5, DatabaseMigrations: []int{1, 2, 3, 4, 5}}, []int{1, 2, 3, 5}, false},
+		"lacks one below its highest": {ServerRelease{DatabaseMigration: 5, DatabaseMigrations: []int{1, 2, 3, 5}}, []int{1, 2, 3, 4, 5}, true},
+		"lacks a higher one":          {ServerRelease{DatabaseMigration: 4, DatabaseMigrations: []int{1, 2, 3, 4}}, []int{1, 2, 3, 4, 5}, true},
+		"no list, lower highest":      {ServerRelease{DatabaseMigration: 4}, []int{1, 2, 3, 4, 5}, true},
+		"no list, same highest":       {ServerRelease{DatabaseMigration: 5}, []int{1, 2, 3, 5}, false},
+		"says nothing":                {ServerRelease{}, []int{1, 2, 3}, false},
+		"nothing applied":             {ServerRelease{DatabaseMigration: 1, DatabaseMigrations: []int{1}}, nil, false},
+	}
+	for name, c := range cases {
+		if got := c.release.DowngradesSchema(c.applied); got != c.want {
+			t.Errorf("%s: DowngradesSchema = %v, want %v", name, got, c.want)
+		}
 	}
 }

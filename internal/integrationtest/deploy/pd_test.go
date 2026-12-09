@@ -97,7 +97,7 @@ func TestPDDeploymentServesThroughTheGatewayTwoStage(t *testing.T) {
 		t.Fatal("no prefill workload ran")
 	}
 
-	key, err := env.Store().CreateAPIKey("pd-fake", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("pd-fake", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestPDScalesPrefillWhileServing(t *testing.T) {
 		t.Fatalf("create = %d", resp.StatusCode)
 	}
 	waitPDRunning(t, api, created.ID)
-	key, _ := env.Store().CreateAPIKey("pd-scale", 0)
+	key, _ := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("pd-scale", 0)
 
 	stop := make(chan struct{})
 	failures := make(chan string, 64)
@@ -386,7 +386,7 @@ func TestSGLangPDDeploymentPairsByBootstrapRoom(t *testing.T) {
 	if verified.Code != "PD_HANDOFF_VERIFIED" || !strings.Contains(verified.Data, `"transport":"unmeasured"`) {
 		t.Fatalf("handoff = %+v", verified)
 	}
-	key, _ := env.Store().CreateAPIKey("pd-sglang", 0)
+	key, _ := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("pd-sglang", 0)
 	req, _ := http.NewRequest(http.MethodPost, env.URL()+"/v1/chat/completions", bytes.NewReader([]byte(`{"model":"pd-sglang","messages":[{"role":"user","content":"hi"}]}`)))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")

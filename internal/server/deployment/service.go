@@ -61,6 +61,9 @@ type Deps struct {
 	// HostMemory is a node's host memory as its agent recently reported it
 	// (planning.RecentHostMemory); nil knows nothing and refuses nothing.
 	HostMemory planning.HostMemory
+	// CountLimits judges the writes that ask for more against their
+	// tenant's count limits; nil limits nothing.
+	CountLimits CountLimits
 }
 
 // Service runs the deployment use cases over Deps. It keeps no state of its

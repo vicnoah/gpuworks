@@ -67,7 +67,7 @@ var keyPredicateSQL = regexp.MustCompile(`^(?:([a-z0-9_]+)\.)?([a-z0-9_]+) (=|in
 // keyPredicate reads one top-level condition as a predicate on a key of c:
 // ok is false when it is none, reason is set when it is one that the check
 // refuses (a key compared with something that is not ids or a subquery).
-func (c tenantChildTable) keyPredicate(e clause.Expression) (key tenantParentKey, ids []uint64, sub *gorm.DB, ok bool, reason string) {
+func (c tenantChildTable) keyPredicate(e clause.Expression) (key tenantParentKey, ids []any, sub *gorm.DB, ok bool, reason string) {
 	column, values := "", []any(nil)
 	op := ""
 	switch e := e.(type) {
@@ -95,7 +95,7 @@ func (c tenantChildTable) keyPredicate(e clause.Expression) (key tenantParentKey
 			}
 			return key, nil, s, true, ""
 		}
-		got, isID := idValues(v)
+		got, isID := key.ids(v)
 		if !isID {
 			return key, nil, nil, true, fmt.Sprintf("%s.%s compared with %T, not with parent ids", c.table, column, v)
 		}
@@ -151,6 +151,62 @@ func idValues(v any) (ids []uint64, ok bool) {
 		return ids, true
 	}
 	return nil, false
+}
+
+// ids reads an id or a list of ids of the key's parents: integers, or text
+// for a key whose parents' ids are text. Each id is a uint64 or a string.
+func (k tenantParentKey) ids(v any) ([]any, bool) {
+	if k.text {
+		texts, ok := textValues(v)
+		if !ok {
+			return nil, false
+		}
+		out := make([]any, len(texts))
+		for i, t := range texts {
+			out[i] = t
+		}
+		return out, true
+	}
+	nums, ok := idValues(v)
+	if !ok {
+		return nil, false
+	}
+	out := make([]any, len(nums))
+	for i, n := range nums {
+		out[i] = n
+	}
+	return out, true
+}
+
+// textValues reads a text id or a list of them; ok is false for anything
+// else.
+func textValues(v any) (ids []string, ok bool) {
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.String:
+		return []string{rv.String()}, true
+	case reflect.Slice, reflect.Array:
+		if rv.Kind() == reflect.Slice && rv.Type().Elem().Kind() == reflect.Uint8 {
+			return nil, false
+		}
+		for i := 0; i < rv.Len(); i++ {
+			got, ok := textValues(rv.Index(i).Interface())
+			if !ok {
+				return nil, false
+			}
+			ids = append(ids, got...)
+		}
+		return ids, true
+	}
+	return nil, false
+}
+
+// noParent reports whether id names no row: 0, or empty text.
+func noParent(id any) bool {
+	return id == uint64(0) || id == ""
 }
 
 var parentJoinSQL = regexp.MustCompile(`^(?:inner |left )?join ([a-z0-9_]+) on ([a-z0-9_]+)\.([a-z0-9_]+) = ([a-z0-9_]+)\.([a-z0-9_]+)$`)
@@ -303,7 +359,7 @@ func childWhere(tx *gorm.DB, child tenantChildTable, want TenantID) string {
 	if !ok {
 		return "a statement on " + child.table + " whose WHERE has an OR beside its parent predicate"
 	}
-	ids := map[string][]uint64{}
+	ids := map[string][]any{}
 	named := false
 	var rest []clause.Expression
 	for _, e := range splitAnds(exprs) {
@@ -418,35 +474,70 @@ func parentSubquery(sub *gorm.DB, key tenantParentKey, want TenantID) string {
 // check's own, and refuses one that is missing or of another tenant. An id
 // is found in any of the key's parent tables (an event's deployment, or its
 // deleted_deployments row); a zero id names no row.
-func verifyParents(tx *gorm.DB, child tenantChildTable, key tenantParentKey, ids []uint64, want TenantID) string {
+func verifyParents(tx *gorm.DB, child tenantChildTable, key tenantParentKey, ids []any, want TenantID) string {
 	if len(ids) == 0 {
 		return ""
 	}
-	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
-	found := map[uint64]bool{}
-	for _, parent := range key.parents {
-		var rows []struct {
-			ID       uint64
-			TenantID uint64
+	seen := map[any]bool{}
+	var unique []any
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
 		}
-		err := uncheckedDB(tx.Session(&gorm.Session{NewDB: true})).
-			Raw("SELECT id, tenant_id FROM "+parent+" WHERE id IN ?", ids).Scan(&rows).Error
+	}
+	found := map[any]bool{}
+	for _, parent := range key.parents {
+		rows, err := readParents(uncheckedDB(tx.Session(&gorm.Session{NewDB: true})), parent, unique, key.text)
 		if err != nil {
 			return fmt.Sprintf("%s.%s: reading its parents in %s: %v", child.table, key.column, parent, err)
 		}
 		for _, r := range rows {
 			if r.TenantID != uint64(want) {
-				return fmt.Sprintf("%s.%s = %d names a row of %s in tenant %d, from the handle of tenant %d", child.table, key.column, r.ID, parent, r.TenantID, want)
+				return fmt.Sprintf("%s.%s = %v names a row of %s in tenant %d, from the handle of tenant %d", child.table, key.column, r.ID, parent, r.TenantID, want)
 			}
 			found[r.ID] = true
 		}
 	}
-	for _, id := range ids {
+	for _, id := range unique {
 		if !found[id] {
-			return fmt.Sprintf("%s.%s = %d names no row of %s", child.table, key.column, id, strings.Join(key.parents, " or "))
+			return fmt.Sprintf("%s.%s = %v names no row of %s", child.table, key.column, id, strings.Join(key.parents, " or "))
 		}
 	}
 	return ""
+}
+
+// parentRow is a parent's id (a uint64, or a string for text ids) and
+// tenant.
+type parentRow struct {
+	ID       any
+	TenantID uint64
+}
+
+// readParents reads the id and tenant of the rows of parent that ids name.
+func readParents(db *gorm.DB, parent string, ids []any, text bool) ([]parentRow, error) {
+	q := db.Raw("SELECT id, tenant_id FROM "+parent+" WHERE id IN ?", ids)
+	var out []parentRow
+	if text {
+		var rows []struct {
+			ID       string
+			TenantID uint64
+		}
+		err := q.Scan(&rows).Error
+		for _, r := range rows {
+			out = append(out, parentRow{r.ID, r.TenantID})
+		}
+		return out, err
+	}
+	var rows []struct {
+		ID       uint64
+		TenantID uint64
+	}
+	err := q.Scan(&rows).Error
+	for _, r := range rows {
+		out = append(out, parentRow{r.ID, r.TenantID})
+	}
+	return out, err
 }
 
 // childMove checks the keys an update sets: each new parent is read like a
@@ -456,7 +547,7 @@ func childMove(tx *gorm.DB, child tenantChildTable, want TenantID) string {
 	st := tx.Statement
 	for _, key := range child.keys {
 		for _, v := range updatedValues(st, key.column) {
-			ids, ok := idValues(v)
+			ids, ok := key.ids(v)
 			if !ok || len(ids) != 1 {
 				return fmt.Sprintf("an update that sets %s.%s to %T, not to a parent id", child.table, key.column, v)
 			}
@@ -472,7 +563,7 @@ func childMove(tx *gorm.DB, child tenantChildTable, want TenantID) string {
 // handle: every row names every key's parent, of the handle's tenant.
 func checkChildCreate(tx *gorm.DB, child tenantChildTable, want TenantID) {
 	st := tx.Statement
-	ids := map[string][]uint64{}
+	ids := map[string][]any{}
 	for _, row := range createdRows(st) {
 		for _, key := range child.keys {
 			field := key.column
@@ -482,8 +573,8 @@ func checkChildCreate(tx *gorm.DB, child tenantChildTable, want TenantID) {
 				}
 			}
 			v, ok := rowValue(st, row, field, key.column)
-			got, isID := idValues(v)
-			if !ok || !isID || len(got) != 1 || got[0] == 0 {
+			got, isID := key.ids(v)
+			if !ok || !isID || len(got) != 1 || noParent(got[0]) {
 				refuseStatement(tx, fmt.Sprintf("an insert into %s of a row that names no parent in %s", child.table, key.column))
 				return
 			}

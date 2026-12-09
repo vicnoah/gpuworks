@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -40,6 +39,7 @@ type Driver struct {
 	removeErr     error
 	inspection    runtime.ImageInspection
 	loadFileHook  func(path string)
+	savedBytes    int
 
 	// name is the runtime the driver stands in for.
 	name string
@@ -47,14 +47,14 @@ type Driver struct {
 	// engineBin, when set, is a fake engine started for every serving
 	// container on the API port its command names (engine.go).
 	engineBin string
-	engines   map[string]*exec.Cmd
+	engines   map[string]*engineProc
 }
 
 // New returns a driver that records to path under docker's name: a node is
 // admitted for a vendor's cards only on a runtime that vendor lists, and no
 // vendor lists a made-up name.
 func New(path string) *Driver {
-	return &Driver{path: path, name: runtime.DriverDocker, running: map[string]bool{}, engines: map[string]*exec.Cmd{}}
+	return &Driver{path: path, name: runtime.DriverDocker, running: map[string]bool{}, engines: map[string]*engineProc{}}
 }
 
 // As makes the driver stand in for another runtime by reporting its name.
@@ -125,7 +125,7 @@ func (d *Driver) Remove(_ context.Context, id string) error {
 	d.mu.Lock()
 	id = containerID(id)
 	delete(d.running, id)
-	d.stopEngineLocked(id)
+	d.forgetEngineLocked(id)
 	d.mu.Unlock()
 	return nil
 }
@@ -153,7 +153,7 @@ func (d *Driver) RunningContainers(context.Context) ([]string, error) {
 	defer d.mu.Unlock()
 	var names []string
 	for id, running := range d.running {
-		if running {
+		if _, ended := d.engineEndedLocked(id); running && !ended {
 			names = append(names, id)
 		}
 	}
@@ -162,18 +162,51 @@ func (d *Driver) RunningContainers(context.Context) ([]string, error) {
 }
 func (d *Driver) Status(_ context.Context, id string) (runtime.Status, error) {
 	d.mu.Lock()
-	running, exists := d.running[containerID(id)]
-	d.mu.Unlock()
+	defer d.mu.Unlock()
+	id = containerID(id)
+	running, exists := d.running[id]
+	if code, ended := d.engineEndedLocked(id); running && ended {
+		return runtime.Status{Exists: true, ExitCode: code}, nil
+	}
 	return runtime.Status{Exists: exists, Running: running, Health: "healthy"}, nil
 }
-func (d *Driver) Logs(context.Context, string, bool, int) (io.ReadCloser, error) {
+
+// Logs is what the container's fake engine printed (its last tail lines when
+// tail is positive), or nothing for a container without one. Following, it
+// streams what the engine prints next until the engine ends, as a runtime's
+// logs --follow does.
+func (d *Driver) Logs(ctx context.Context, id string, follow bool, tail int) (io.ReadCloser, error) {
+	if log, err := d.engineLog(ctx, id, follow, tail); log != nil || err != nil {
+		return log, err
+	}
 	return io.NopCloser(&emptyReader{}), nil
 }
 func (d *Driver) Exec(context.Context, string, []string) ([]byte, error) { return nil, nil }
 
-func (d *Driver) SaveImage(_ context.Context, _ string, w io.Writer) error {
-	_, err := w.Write([]byte("recording-image"))
-	return err
+// SaveImage streams a short marker, or savedBytes bytes when a test injected
+// a size, in many small writes as docker save's output reaches the writer
+// (in 4 KiB writes here, 32 KiB there), so a rate limit on the writer paces
+// it.
+func (d *Driver) SaveImage(ctx context.Context, _ string, w io.Writer) error {
+	d.mu.Lock()
+	n := d.savedBytes
+	d.mu.Unlock()
+	if n <= 0 {
+		_, err := w.Write([]byte("recording-image"))
+		return err
+	}
+	chunk := make([]byte, 4<<10)
+	for n > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		size := min(n, len(chunk))
+		if _, err := w.Write(chunk[:size]); err != nil {
+			return err
+		}
+		n -= size
+	}
+	return nil
 }
 
 func (d *Driver) LoadImage(ctx context.Context, image string, r io.Reader) error {
@@ -321,6 +354,15 @@ func (d *Driver) InjectMissingImage(image string) {
 		d.missingImages = map[string]bool{}
 	}
 	d.missingImages[image] = true
+	d.mu.Unlock()
+}
+
+// InjectSavedImageSize makes SaveImage stream n bytes, so a copy between
+// nodes takes as long as a real archive of that size would at the copy's
+// rate limit.
+func (d *Driver) InjectSavedImageSize(n int) {
+	d.mu.Lock()
+	d.savedBytes = n
 	d.mu.Unlock()
 }
 

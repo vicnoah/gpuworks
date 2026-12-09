@@ -23,9 +23,13 @@ import (
 
 // installLayout is the installation this process runs from, or the reason a
 // console upgrade is not possible: no_service_manager, not_installed,
-// not_installed_binary, cluster_member or not_writable. A cluster member is
-// refused because swapping one member's server leaves its database process
-// and the other members on another release.
+// not_installed_binary, cluster_member, shared_root or not_writable. A
+// cluster member is refused because swapping one member's server leaves its
+// database process and the other members on another release. An install in
+// the agent's shared root is refused before the write probe: that root is
+// root's (selfinstall.Layout.InSharedRoot), whether or not an older installer
+// left it writable, so the page offers the sudo command there instead of
+// reporting a permission to grant.
 func (s *serverSettings) installLayout() (selfinstall.Layout, string) {
 	if s.restart == nil {
 		return selfinstall.Layout{}, "no_service_manager"
@@ -36,6 +40,9 @@ func (s *serverSettings) installLayout() (selfinstall.Layout, string) {
 	}
 	if member, err := selfinstall.ClusterMember(layout.DataDir); err != nil || member {
 		return selfinstall.Layout{}, "cluster_member"
+	}
+	if s.inSharedRoot(layout) {
+		return selfinstall.Layout{}, "shared_root"
 	}
 	probe, err := os.CreateTemp(layout.Dir, ".write-probe-*")
 	if err != nil {

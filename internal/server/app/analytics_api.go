@@ -63,8 +63,8 @@ func (a *analyticsAPI) GPUTime(ctx context.Context, q api.AnalyticsQuery) (dto.G
 	return a.queries.GPUTime(ctx, analyticsQuery(q), q.DeploymentID)
 }
 
-func (a *analyticsAPI) KeyUsage(ctx context.Context) (dto.KeyUsageList, error) {
-	return a.queries.KeyUsage(ctx)
+func (a *analyticsAPI) KeyUsage(ctx context.Context, tenant store.TenantID) (dto.KeyUsageList, error) {
+	return a.queries.KeyUsage(ctx, tenant)
 }
 
 func retentionDTO(r store.DataRetention) dto.DataRetention {

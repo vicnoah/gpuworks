@@ -13,6 +13,8 @@ import (
 
 	"github.com/canonical/go-dqlite/v3/client"
 	"gopkg.in/yaml.v3"
+
+	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 )
 
 // dialMember opens one connection to a member's database address. With TLS
@@ -33,6 +35,10 @@ func dialMember(ctx context.Context, config *tls.Config, address string) (net.Co
 		return raw, nil
 	}
 	config = config.Clone()
+	// Every connection this process dials carries SQL: the database process
+	// gives it the SQL liveness limit, not the stretched one of a Raft
+	// connection (identity.SQLConnectionProtocol).
+	config.NextProtos = []string{identity.SQLConnectionProtocol}
 	if config.ServerName == "" {
 		host, err := memberDialServerName(address)
 		if err != nil {

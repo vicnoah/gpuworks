@@ -133,7 +133,7 @@ func TestAMDRuntimeUsesSelectedRenderWithoutGuessingUserspaceOrdinals(t *testing
 		t.Fatalf("AMD device path cleanup = %v, want %v", inj.Grant.Replaces.Devices, wantPaths)
 	}
 	joined := strings.Join(inj.Grant.DockerDeviceArgs(), " ")
-	if joined != "--device /dev/kfd:/dev/kfd:rwm --device /dev/dri/renderD135:/dev/dri/renderD135:rwm" {
+	if joined != "--runtime runc --device /dev/kfd:/dev/kfd:rwm --device /dev/dri/renderD135:/dev/dri/renderD135:rwm" {
 		t.Fatal(joined)
 	}
 	if len(inj.Env) != 0 {

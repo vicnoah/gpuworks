@@ -110,7 +110,7 @@ func newTestGateway(t *testing.T, h *Hub, nodeUUID, name string, port int) *test
 	if _, err := st.CreateInstance(&store.Instance{UUID: name + "-instance", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: port}); err != nil {
 		t.Fatal(err)
 	}
-	key, err := st.CreateAPIKey(name, 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey(name, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -107,7 +107,7 @@ func TestDistributedDeploymentRunsThroughSchedulerAndTwoFakeAgents(t *testing.T)
 	assertPeersFileMounted(t, leaderSpec, 0, leaderAddress, masterPort, peers)
 	assertPeersFileMounted(t, followerSpec, 1, leaderAddress, masterPort, peers)
 
-	key, err := env.Store().CreateAPIKey("distributed-fake", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("distributed-fake", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,10 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 )
@@ -165,10 +168,65 @@ func TestPlatformWritesUnderADeploymentLandInItsTenant(t *testing.T) {
 	if err := st.CreateLifecycleSchedule(sc); err != nil {
 		t.Fatalf("a schedule for tenant 2's deployment: %v", err)
 	}
-	if got, err := st.LifecycleSchedules(theirs.ID); err != nil || len(got) != 1 {
+	if got, err := second.LifecycleSchedules(theirs.ID); err != nil || len(got) != 1 {
 		t.Fatalf("tenant 2's schedules = %+v (%v)", got, err)
 	}
 	if err := st.CreateLifecycleSchedule(&LifecycleSchedule{DeploymentID: 999, Action: "sleep", Weekdays: 1}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a schedule for no deployment = %v, want ErrNotFound", err)
+	}
+}
+
+// A tenant handle reads the node requirements and the schedule of its own
+// deployments only: another tenant's deployment has none of either, and one
+// order of its schedule reads as missing. Each read searches the child
+// table's index by the deployment, with no sort.
+func TestTenantHandleReadsRequirementsAndSchedulesOnlyOfItsDeployments(t *testing.T) {
+	st, first, second, mine, theirs := twoTenantDeployments(t)
+	if err := st.SetDeploymentRequirements(theirs.ID, nodelabel.Requirements{"zone": {"b", "c"}}, PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	sc := &LifecycleSchedule{DeploymentID: theirs.ID, Action: "sleep", Weekdays: 1, Minute: 60, Enabled: true}
+	if err := st.CreateLifecycleSchedule(sc); err != nil {
+		t.Fatal(err)
+	}
+	if reqs, err := second.DeploymentRequirements(theirs.ID); err != nil || len(reqs) != 1 || len(reqs["zone"]) != 2 || reqs["zone"][0] != "b" || reqs["zone"][1] != "c" {
+		t.Fatalf("tenant 2's requirements = %v (%v), want zone b and c", reqs, err)
+	}
+	if reqs, err := first.DeploymentRequirements(mine.ID); err != nil || len(reqs) != 1 || reqs["zone"][0] != "a" {
+		t.Fatalf("the default tenant's requirements = %v (%v), want zone a", reqs, err)
+	}
+	if reqs, err := first.DeploymentRequirements(theirs.ID); err != nil || reqs != nil {
+		t.Fatalf("the default tenant reads tenant 2's requirements: %v (%v)", reqs, err)
+	}
+	if got, err := second.LifecycleSchedules(theirs.ID); err != nil || len(got) != 1 || got[0].ID != sc.ID {
+		t.Fatalf("tenant 2's schedule = %+v (%v), want order %d", got, err, sc.ID)
+	}
+	if got, err := second.LifecycleSchedule(theirs.ID, sc.ID); err != nil || got.ID != sc.ID {
+		t.Fatalf("tenant 2's order = %+v (%v)", got, err)
+	}
+	if got, err := first.LifecycleSchedules(theirs.ID); err != nil || len(got) != 0 {
+		t.Fatalf("the default tenant reads tenant 2's schedule: %+v (%v)", got, err)
+	}
+	if got, err := first.LifecycleSchedule(theirs.ID, sc.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the default tenant reads tenant 2's order: %+v (%v), want ErrNotFound", got, err)
+	}
+	if got, err := second.LifecycleSchedule(theirs.ID, sc.ID+1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an order that does not exist = %+v (%v), want ErrNotFound", got, err)
+	}
+
+	// The plans are read on the cross-tenant handle: the dynamic check reads
+	// the parent rows, which a dry run cannot.
+	for name, q := range map[string]struct {
+		db   *gorm.DB
+		dest any
+	}{
+		"requirements": {requirementsOf(acrossTenants(st.DB()).db, mine.ID).Order("key, value"), &[]DeploymentNodeRequirement{}},
+		"schedule":     {schedulesOf(acrossTenants(st.DB()).db, mine.ID).Order("id"), &[]LifecycleSchedule{}},
+	} {
+		stmt := q.db.Session(&gorm.Session{DryRun: true}).Find(q.dest).Statement
+		plan := queryPlan(t, st.DB(), stmt.SQL.String(), stmt.Vars)
+		if strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, "SCAN ") {
+			t.Errorf("the %s read scans or sorts: %s", name, plan)
+		}
 	}
 }

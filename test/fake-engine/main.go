@@ -73,15 +73,20 @@ func main() {
 		fmt.Fprintf(os.Stderr, "fake-engine: KV offload tier unusable: %v\n", err)
 		os.Exit(2)
 	}
-	port := valueArg(args, "--port")
-	if port == "" {
-		port = "8000"
-	}
 	// Engine-style startup banner: the product ships container stdout to the
 	// log store, so the fixture must produce the same shape of lines a real
 	// engine logs while booting.
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(os.Stdout, "INFO %s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+	}
+	// A multi-node rank joins its group before it serves anything; a rank
+	// other than 0 then serves only what that engine's worker serves.
+	if launch := joinGroup(dialect, args, logf); launch != nil && !launch.Leader() {
+		serveWorker(launch, args, logf)
+	}
+	port := valueArg(args, "--port")
+	if port == "" {
+		port = "8000"
 	}
 	logf("Starting fake-engine API server (dialect=%s) on 0.0.0.0:%s", dialect, port)
 	logf("Loaded model weights from %s", model)

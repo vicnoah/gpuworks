@@ -3,7 +3,7 @@ import WarningCommandFixes from "./WarningCommandFixes";
 import { useTranslation } from "react-i18next";
 import type { EvaluateResponse } from "../../api";
 import VRAMBreakdown from "../../components/VRAMBreakdown";
-import { warningKey, warningText } from "./deployWarnings";
+import { templateImageToRestore, warningKey, warningText } from "./deployWarnings";
 import { diskRegistrationModelID, scheduleText } from "./deploySchedule";
 import ModelDiskRegistrationLink from "./ModelDiskRegistrationLink";
 import EvictionSuggestionAlert from "./EvictionSuggestion";
@@ -11,6 +11,7 @@ import { APIError } from "../../apiError";
 import DeployDiagnostics from "./DeployDiagnostics";
 import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
+import { Button } from "../../components/ui/button";
 
 export default function DeployStepSummary({
   result,
@@ -76,6 +77,8 @@ export default function DeployStepSummary({
       showIcon
       message={<span className="inline-flex items-center gap-1">{t("catalog.replicaEstimate", { count: replicas })}<HelpTip content={t("catalog.replicaEstimateHelp")} /></span>}
     />
+  ) : warnings.some((warning) => warning.severity === "error") ? (
+    null
   ) : warnings.length > 0 ? (
     <Typography.Text type="warning">{t("summary.risk")}</Typography.Text>
   ) : (
@@ -89,15 +92,23 @@ export default function DeployStepSummary({
         <Typography.Text strong>{t("summary.title")}</Typography.Text>
         {conclusion}
         {!loading && <DeployDiagnostics report={failure instanceof APIError ? failure.diagnostics : result?.diagnostics} requestId={failure instanceof APIError ? failure.requestId : result?.request_id} />}
-        {warnings.map((warning) => (
-          <Alert
-            key={warningKey(warning)}
-            type="warning"
-            showIcon
-            message={warningText(t, warning)}
-            description={<WarningCommandFixes warning={warning} />}
-          />
-        ))}
+        {warnings.map((warning) => {
+          const templateImage = templateImageToRestore(warning);
+          return (
+            <Alert
+              key={warningKey(warning)}
+              type={warning.severity ?? "warning"}
+              showIcon
+              message={warningText(t, warning)}
+              description={<WarningCommandFixes warning={warning} />}
+              action={templateImage ? (
+                <Button variant="link" size="sm" onClick={() => form.setFieldValue("image", templateImage)}>
+                  {t("catalog.restoreTemplateImage")}
+                </Button>
+              ) : undefined}
+            />
+          );
+        })}
         {result?.eviction?.map((suggestion) => (
           <EvictionSuggestionAlert
             key={suggestion.instance_uuid}

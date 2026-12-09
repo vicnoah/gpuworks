@@ -30,6 +30,10 @@ func (p *HygonProber) RuntimeInjectionForDriver(indexes []int, target runtime.Ta
 			"HYGON_VISIBLE_DEVICES": visible,
 			"HIP_VISIBLE_DEVICES":   visible,
 		}
+		// The plain runtime, so that a node whose default runtime injects
+		// devices (another vendor's, or every card a selection variable of
+		// the workload names) cannot add them (ADR 0129 decision 8).
+		inj.Grant.RuntimeClass = runtime.PlainRuntimeClass
 	}
 	return inj
 }

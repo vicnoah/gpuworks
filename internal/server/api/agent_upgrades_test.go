@@ -241,6 +241,8 @@ func TestSingleAgentUpgradeUsesSharedBatchSlot(t *testing.T) {
 	}
 }
 
+// A read token reads and previews an upgrade (ADR 0133: a preview changes
+// nothing) but cannot start one.
 func TestAgentUpgradeReadTokenCannotWrite(t *testing.T) {
 	r, _ := newAgentUpgradeAPIRig(t)
 	made := r.do(http.MethodPost, "/api/v1/platform-tokens", "application/json", `{"name":"upgrade-read-only","scope":"read"}`)
@@ -257,8 +259,12 @@ func TestAgentUpgradeReadTokenCannotWrite(t *testing.T) {
 	if rec := r.do(http.MethodGet, "/api/v1/agent-upgrades", "", ""); rec.Code != 200 {
 		t.Fatalf("read token GET=%d %s", rec.Code, rec.Body)
 	}
-	if rec := r.do(http.MethodPost, "/api/v1/agent-upgrades/preview", "application/json", `{"scope":"all"}`); rec.Code != 403 {
-		t.Fatalf("read token POST=%d %s", rec.Code, rec.Body)
+	rec := r.do(http.MethodPost, "/api/v1/agent-upgrades/preview", "application/json", `{"scope":"all"}`)
+	if rec.Code != 200 {
+		t.Fatalf("read token preview=%d %s", rec.Code, rec.Body)
+	}
+	if rec := r.do(http.MethodPost, "/api/v1/agent-upgrades", "application/json", rec.Body.String()); rec.Code != 403 || !strings.Contains(rec.Body.String(), "PLATFORM_TOKEN_READ_ONLY") {
+		t.Fatalf("read token create=%d %s", rec.Code, rec.Body)
 	}
 }
 

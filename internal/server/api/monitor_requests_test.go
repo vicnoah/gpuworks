@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // The base fake answers the request views with nothing; the tests below
@@ -22,7 +23,7 @@ func (f *fakeMonitorService) Requests(context.Context, uint, dto.MonitorRequests
 	return dto.MonitorRequests{}, nil
 }
 
-func (f *fakeMonitorService) LookupRequests(context.Context, dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
+func (f *fakeMonitorService) LookupRequests(context.Context, uint, dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
 	return dto.MonitorRequestLookup{}, nil
 }
 
@@ -73,10 +74,13 @@ type requestsMonitor struct {
 	lookup     dto.MonitorRequestLookup
 	lookupErr  error
 	lookupArgs []dto.MonitorRequestLookupQuery
+	// lookupTenants are the tenants the lookups were given.
+	lookupTenants []uint
 }
 
-func (f *requestsMonitor) LookupRequests(_ context.Context, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
+func (f *requestsMonitor) LookupRequests(_ context.Context, tenant uint, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
 	f.lookupArgs = append(f.lookupArgs, q)
+	f.lookupTenants = append(f.lookupTenants, tenant)
 	return f.lookup, f.lookupErr
 }
 
@@ -421,4 +425,16 @@ func monitorPost(t *testing.T, deps Deps, token, path string) *httptest.Response
 	rec := httptest.NewRecorder()
 	Router(deps).ServeHTTP(rec, req)
 	return rec
+}
+
+// The lookup searches the requests of the caller's tenant (ADR 0099
+// decision 5): the service is given the request's tenant, the default one
+// until sessions carry a tenant.
+func TestMonitorRequestLookupSearchesTheCallersTenant(t *testing.T) {
+	st, signer, token := monitorTestToken(t)
+	fake := &requestsMonitor{}
+	rec := monitorGet(t, Deps{Store: st, AuthSigner: signer, Monitor: fake}, token, "/api/v1/monitor/requests/lookup?request_id=gw-1")
+	if rec.Code != http.StatusOK || len(fake.lookupTenants) != 1 || fake.lookupTenants[0] != uint(store.DefaultTenantID) {
+		t.Fatalf("status %d, tenants %v, want the default tenant", rec.Code, fake.lookupTenants)
+	}
 }

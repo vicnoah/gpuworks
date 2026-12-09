@@ -32,7 +32,7 @@ func TestDoSendsARequestAsTheCallersAndAccountsIt(t *testing.T) {
 
 	// A batch's requests carry its key's ID, which must name a real key: its
 	// scope is read at send time.
-	if _, err := storeOf(p.store).CreateAPIKey("batch-owner", 9); err != nil {
+	if _, err := storeOf(p.store).InTenant(store.DefaultTenantID).CreateAPIKey("batch-owner", 9); err != nil {
 		t.Fatal(err)
 	}
 	var key store.APIKey

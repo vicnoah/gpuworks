@@ -29,6 +29,10 @@ const (
 	CodeModelArchUnsupported    = "MODEL_ARCH_UNSUPPORTED"
 	CodeModelFilesMissing       = "MODEL_FILES_MISSING"
 	CodeHFDownloadFailed        = "HF_DOWNLOAD_FAILED"
+	// CodeEngineArgsUnrecognized: the engine's command line refused an
+	// argument it does not know, which an image whose engine is another
+	// release than the one the arguments were written for produces.
+	CodeEngineArgsUnrecognized = "ENGINE_ARGS_UNRECOGNIZED"
 	// CodeNoOutput: the engine exited without printing anything, which a
 	// full disk also produces. Classify reports it; Match, reading lines
 	// someone else kept, cannot tell nothing from not kept.
@@ -127,6 +131,12 @@ type signature struct {
 }
 
 func re(pattern string) *regexp.Regexp { return regexp.MustCompile(`(?i)` + pattern) }
+
+// ArgsUnrecognized is an engine's command line refusing an argument it does
+// not know: argparse's "error: unrecognized arguments: --x", getopt's
+// "unrecognized option" and "unknown argument:". The template probe
+// classifies launch output by the same lines (internal/templateprobe).
+var ArgsUnrecognized = re(`error: unrecognized arguments?:|unrecognized option|unknown argument:`)
 
 // signatures is the known-failure table, the only one. Order is the order
 // causes are reported in, most specific first; a line may match several (an
@@ -250,6 +260,11 @@ var signatures = []signature{
 		code:       CodeModelFilesMissing,
 		match:      re(`does not appear to have a file named|Can't load (the )?(config|tokenizer)|No such file or directory: .*(config\.json|tokenizer|safetensors|\.bin)|Incorrect path_or_model_id|Invalid repository ID or local directory specified|Could not detect config format|is not a local folder and is not a valid model identifier|Unrecognized model in`),
 		hypothesis: "The model directory the engine was pointed at is missing files (config.json, tokenizer or weights) or the path is wrong. Check the model path in the launch command and whether the download completed.",
+	},
+	{
+		code:       CodeEngineArgsUnrecognized,
+		match:      ArgsUnrecognized,
+		hypothesis: "The engine refused a command-line argument it does not know: the launch arguments were written for another engine release than the image runs (a template's arguments on an image other than the template's, or a flag added or renamed between releases). Check the rejected flag against the image's engine version; fixes are the image the arguments were written for, or removing the flag.",
 	},
 	{
 		code:       CodeHFDownloadFailed,

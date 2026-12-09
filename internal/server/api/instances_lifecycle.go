@@ -17,6 +17,7 @@ import (
 // it is retired once idle) while the controller starts the replacement;
 // ?drain=false removes it at once. Either way it costs the replica no retry.
 func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
+	tenant := a.inTenant(r)
 	uuid := chi.URLParam(r, "uuid")
 	drain := true
 	if raw := r.URL.Query().Get("drain"); raw != "" {
@@ -27,12 +28,12 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 		}
 		drain = parsed
 	}
-	inst, err := a.d.Store.InstanceByUUID(uuid)
+	inst, err := tenant.InstanceByUUID(uuid)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	dep, err := a.d.Store.GetDeployment(inst.DeploymentID)
+	dep, err := tenant.Deployment(inst.DeploymentID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -41,11 +42,11 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorDeploymentNotActive, "only an active deployment's instances can be restarted", map[string]any{"state": string(dep.State)})
 		return
 	}
-	if err := a.checkRestartStorage(dep); err != nil {
+	if err := a.checkRestartStorage(tenant, dep); err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -76,7 +77,7 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrStateChanged) {
 		// The state that refused the write, not the one read before it.
 		state := inst.State
-		if current, readErr := a.d.Store.InstanceByUUID(inst.UUID); readErr == nil {
+		if current, readErr := tenant.InstanceByUUID(inst.UUID); readErr == nil {
 			state = current.State
 		}
 		writeProductError(w, http.StatusConflict, ErrorInstanceNotServing, "the instance fills no replica: it failed, is draining or is being removed", map[string]any{"state": state})
@@ -87,7 +88,7 @@ func (a *apiHandlers) restartInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.operatorEvent(r, dep, store.EventReplicaRestarted, map[string]any{"instance": leader.UUID, "drain": drain})
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

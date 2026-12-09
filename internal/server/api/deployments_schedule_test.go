@@ -98,7 +98,7 @@ func TestScheduleCRUDWire(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != uint(id) || list.Items[0].NextAt == nil {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body)
 	}
-	if stored, err := rig.st.LifecycleSchedule(rig.sleepable.ID, uint(id)); err != nil || stored.Weekdays != 0b0111110 || stored.Minute != 21*60 || stored.SleepLevel != 2 || !stored.Enabled {
+	if stored, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.sleepable.ID, uint(id)); err != nil || stored.Weekdays != 0b0111110 || stored.Minute != 21*60 || stored.SleepLevel != 2 || !stored.Enabled {
 		t.Fatalf("stored = %+v %v (weekdays are a bitmask: Mon..Fri = 0b0111110)", stored, err)
 	}
 
@@ -112,7 +112,7 @@ func TestScheduleCRUDWire(t *testing.T) {
 	if want := fmt.Sprintf(`{"id":%d,"action":"wake","weekdays":[0,6],"time":"07:05","timezone":"UTC","enabled":false}`, uint(id)); strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("update body\n got %s\nwant %s", rec.Body, want)
 	}
-	if stored, err := rig.st.LifecycleSchedule(rig.sleepable.ID, uint(id)); err != nil || stored.Action != "wake" || stored.SleepLevel != 0 || stored.Enabled {
+	if stored, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.sleepable.ID, uint(id)); err != nil || stored.Action != "wake" || stored.SleepLevel != 0 || stored.Enabled {
 		t.Fatalf("stored after update = %+v %v", stored, err)
 	}
 
@@ -282,7 +282,7 @@ func TestScheduleValidation(t *testing.T) {
 	}
 	// None of the refusals stored an order.
 	for _, dep := range []*store.Deployment{rig.sleepable, rig.plain, rig.multi, rig.pd, rig.pdManual} {
-		rows, err := rig.st.LifecycleSchedules(dep.ID)
+		rows, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedules(dep.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +332,7 @@ func TestScheduleReplicasOfAPDRole(t *testing.T) {
 	if want := fmt.Sprintf(`{"id":%d,"action":"replicas","weekdays":[1],"time":"21:00","timezone":"UTC","replicas":3,"role":"decode","enabled":false}`, created.ID); strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("create body\n got %s\nwant %s", rec.Body, want)
 	}
-	if stored, err := rig.st.LifecycleSchedule(rig.pd.ID, created.ID); err != nil || stored.Role != "decode" || stored.Replicas != 3 {
+	if stored, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.pd.ID, created.ID); err != nil || stored.Role != "decode" || stored.Replicas != 3 {
 		t.Fatalf("stored = %+v %v", stored, err)
 	}
 
@@ -361,14 +361,14 @@ func TestScheduleReplicasOfAPDRole(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"replicas":2,"role":"prefill"`) {
 		t.Fatalf("update = %d %s", rec.Code, rec.Body)
 	}
-	if stored, _ := rig.st.LifecycleSchedule(rig.pd.ID, created.ID); stored.Role != "prefill" || stored.Replicas != 2 {
+	if stored, _ := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.pd.ID, created.ID); stored.Role != "prefill" || stored.Replicas != 2 {
 		t.Fatalf("stored after update = %+v", stored)
 	}
 	rec = rig.do(rig.session, http.MethodPut, schedPath(rig.pd, sid), `{"action":"wake","weekdays":[1],"time":"21:00"}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "role") || strings.Contains(rec.Body.String(), "replicas") {
 		t.Fatalf("turned into a wake = %d %s", rec.Code, rec.Body)
 	}
-	if stored, _ := rig.st.LifecycleSchedule(rig.pd.ID, created.ID); stored.Role != "" || stored.Replicas != 0 {
+	if stored, _ := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.pd.ID, created.ID); stored.Role != "" || stored.Replicas != 0 {
 		t.Fatalf("stored after becoming a wake = %+v: the role and count go with the replicas order", stored)
 	}
 

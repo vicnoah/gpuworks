@@ -34,6 +34,7 @@ func (w *world) rows() []row {
 		w.rowDeployments(),
 		w.rowScale(),
 		w.rowSleepWake(),
+		w.rowResidency(),
 		w.rowPD(),
 		w.rowDistributed(),
 		w.rowHeal(),
@@ -59,8 +60,14 @@ func (w *world) rows() []row {
 		w.rowAssistant(),
 		w.rowMCP(),
 		w.rowReadiness(),
+		w.rowNodeAccess(),
 		w.rowSSHKey(),
 		w.rowPlugins(),
+		// The rotated node's own streams and the console's event stream,
+		// opened last so they are open when the rotation starts.
+		w.rowTerminal(),
+		w.rowLogtail(),
+		w.rowEventStream(),
 		// Last, so that its run is in flight when the rotation starts.
 		w.rowBenchmark(),
 	}

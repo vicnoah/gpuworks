@@ -92,6 +92,7 @@ func (s *Service) Create(ctx context.Context, caller Caller, req dto.DeployReque
 	if err := caller.check(); err != nil {
 		return nil, err
 	}
+	defaultPlacementMode(&req)
 	if !leavesNodeToServer(&req) {
 		return s.createOnce(ctx, caller, req)
 	}
@@ -266,14 +267,26 @@ func (c *createState) persist() error {
 	// The deployment is the caller's tenant's, owned by the caller's
 	// account (ADR 0099 decision 3).
 	dep.OwnerAccountID = c.caller.Account
-	tenant := c.s.d.Store.InTenant(c.caller.Tenant)
+	// The last check before the row: the tenant's count limits, on the
+	// least the deployment and its replicas would hold (ADR 0102 decision
+	// 3.1).
+	if c.s.limited(c.caller.Tenant) {
+		ask, err := c.s.intentAsk(dep, c.node, c.reqs, max(dep.Replicas, 1), true)
+		if err != nil {
+			return err
+		}
+		if err := c.s.refuseCounts(c.caller.Tenant, ask); err != nil {
+			return err
+		}
+	}
+	tenant, rowError := c.s.deploymentInserts(c.caller.Tenant)
 	if c.selection.Model == nil {
 		c.created, err = tenant.CreateDeploymentWithRequirements(dep, c.reqs)
 	} else {
 		c.created, err = tenant.CreateDeploymentFromTemplate(dep, c.reqs, c.templateConfig.modelID, c.templateConfig.operations, c.templateConfig.inputModalities)
 	}
 	if err != nil {
-		return CreateRowError(err)
+		return rowError(err)
 	}
 	return nil
 }

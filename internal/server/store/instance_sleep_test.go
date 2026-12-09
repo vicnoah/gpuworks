@@ -96,6 +96,10 @@ func TestSleepFailureRollsBackOnlyTheMatchingIntent(t *testing.T) {
 	for _, event := range events {
 		if event.Code == "INSTANCE_SLEEP_RESULT" && strings.Contains(event.Data, `"failed_rollback"`) {
 			foundRollback = true
+			// The rollback entry names the node the instance is on (GWKS-733).
+			if event.NodeUUID != node.UUID {
+				t.Fatalf("rollback entry node = %q, want %q", event.NodeUUID, node.UUID)
+			}
 		}
 	}
 	if !foundRollback {

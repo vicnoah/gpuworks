@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
@@ -51,11 +52,14 @@ type fakeNotices struct {
 	reads     map[uint][]string
 	err       error
 	refreshes int
+	// tenants are the tenants List and MarkRead were asked in.
+	tenants []store.TenantID
 }
 
 func (f *fakeNotices) Refresh() { f.refreshes++ }
 
-func (f *fakeNotices) List(userID uint) (dto.NoticeList, error) {
+func (f *fakeNotices) List(tenant store.TenantID, userID uint) (dto.NoticeList, error) {
+	f.tenants = append(f.tenants, tenant)
 	out := f.list
 	out.Notices = nil
 	out.Unread = 0
@@ -73,7 +77,8 @@ func (f *fakeNotices) List(userID uint) (dto.NoticeList, error) {
 	return out, f.err
 }
 
-func (f *fakeNotices) MarkRead(userID uint, ids []string) error {
+func (f *fakeNotices) MarkRead(tenant store.TenantID, userID uint, ids []string) error {
+	f.tenants = append(f.tenants, tenant)
 	if f.err != nil {
 		return f.err
 	}
@@ -198,6 +203,16 @@ func TestNoticeRoutes(t *testing.T) {
 		if user == 0 {
 			t.Fatal("read marks were kept without the caller's user")
 		}
+	}
+	// The marks are the caller's account's, in the request's tenant: the
+	// default tenant for every caller until sessions carry a tenant.
+	for _, tenant := range notices.tenants {
+		if tenant != store.DefaultTenantID {
+			t.Fatalf("notices asked in tenants %v, want only the default tenant", notices.tenants)
+		}
+	}
+	if len(notices.tenants) != 3 {
+		t.Fatalf("notices asked %d times, want 3", len(notices.tenants))
 	}
 	for _, body := range []string{`{}`, `{"ids":[]}`, `{"ids":[""]}`, `{"ids":["` + strings.Repeat("x", 65) + `"]}`, `[`,
 		`{"ids":[` + strings.TrimSuffix(strings.Repeat(`"a",`, maxNoticesRead+1), ",") + `]}`} {

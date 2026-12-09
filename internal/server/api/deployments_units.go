@@ -57,7 +57,8 @@ func (a *apiHandlers) deploymentUnitMatch(dep *store.Deployment, insts []store.I
 // controller rebuilds the unit on its next pass. It is the operator saying
 // the cause is fixed; other units are not touched.
 func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -70,7 +71,7 @@ func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorUnitRetryNotActive, "only an active deployment's units are retried", map[string]any{"state": string(dep.State)})
 		return
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -108,7 +109,7 @@ func (a *apiHandlers) retryUnit(w http.ResponseWriter, r *http.Request) {
 		params[store.EventParamNodeUUIDs] = nodes
 	}
 	a.operatorEvent(r, dep, store.EventUnitRetried, params)
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -135,7 +136,7 @@ func spentAttempts(rows deployment.Rows, slot planning.UnitSlot, attempts []stor
 		return replicaAttempts{}
 	}
 	newest := planning.NewestAttempt(attempts)
-	return replicaAttempts{count: len(attempts), lastFailure: newest.Message, lastRuntimeFailure: instanceRuntimeFailure(&newest),
+	return replicaAttempts{count: len(attempts), lastFailure: newest.Message, lastRuntimeFailure: instanceRuntimeFailure(&newest, func() *store.Deployment { return rows.Deployment(newest.DeploymentID) }),
 		exhausted: slot.Inst == nil && rows.RetryExhausted(newest.UUID)}
 }
 

@@ -63,20 +63,20 @@ func TestClaimNodeRecoveryRoundGoesToOneReader(t *testing.T) {
 func TestHoldBatchSetsAndClearsOnlyAnUnfinishedBatch(t *testing.T) {
 	st := newTestStore(t)
 	created := time.Now().UTC()
-	if err := st.CreateBatch(newBatchRow("batch_held", 1, created), nil); err != nil {
+	if err := st.InTenant(DefaultTenantID).CreateBatch(newBatchRow("batch_held", 1, created), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.HoldBatch("batch_held", "input_file_not_on_member", "elsewhere"); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := st.GetBatch("batch_held")
+	got, _ := st.InTenant(DefaultTenantID).GetBatch("batch_held")
 	if got.Status != BatchValidating || got.ErrorCode != "input_file_not_on_member" || got.ErrorMessage != "elsewhere" {
 		t.Fatalf("held = %+v", got)
 	}
 	if err := st.HoldBatch("batch_held", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = st.GetBatch("batch_held"); got.ErrorCode != "" || got.ErrorMessage != "" {
+	if got, _ = st.InTenant(DefaultTenantID).GetBatch("batch_held"); got.ErrorCode != "" || got.ErrorMessage != "" {
 		t.Fatalf("cleared = %+v", got)
 	}
 	if err := st.FinishBatch("batch_held", BatchFinish{Status: BatchFailed, At: created, ErrorCode: "input_file_unreadable", ErrorMessage: "gone"}); err != nil {
@@ -85,7 +85,7 @@ func TestHoldBatchSetsAndClearsOnlyAnUnfinishedBatch(t *testing.T) {
 	if err := st.HoldBatch("batch_held", "input_file_not_on_member", "elsewhere"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = st.GetBatch("batch_held"); got.ErrorCode != "input_file_unreadable" {
+	if got, _ = st.InTenant(DefaultTenantID).GetBatch("batch_held"); got.ErrorCode != "input_file_unreadable" {
 		t.Fatalf("a finished batch's error was replaced: %+v", got)
 	}
 }

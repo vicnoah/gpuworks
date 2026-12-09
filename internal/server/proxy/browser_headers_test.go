@@ -50,7 +50,7 @@ func TestEngineRequestsCarryNoBrowserContext(t *testing.T) {
 	if _, err := st.CreateInstance(&store.Instance{UUID: "omni-instance", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, Ports: "[30000]", DesiredStateJSON: string(desired)}); err != nil {
 		t.Fatal(err)
 	}
-	apiKey, err := st.CreateAPIKey("browser-headers", 0)
+	apiKey, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("browser-headers", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

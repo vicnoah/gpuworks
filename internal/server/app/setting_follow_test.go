@@ -47,7 +47,7 @@ func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability) 
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

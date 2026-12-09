@@ -63,7 +63,7 @@ func TestCachedRouteRejectsKnownNonRunningInstance(t *testing.T) {
 			} else if status != http.StatusServiceUnavailable || tgt.instanceUUID != "" {
 				t.Fatalf("known %s routed to %+v: status=%d message=%q", state, tgt, status, message)
 			}
-			rows, _ := p.routes.snapshot("model")
+			rows, _ := p.routes.snapshot(store.DefaultTenantID, "model")
 			attempt := &routeAttempt{candidates: rows[0].candidates, tried: map[string]bool{}, modelName: "model"}
 			retry := &retryTransport{balancer: p.balancer, hub: p.hub, awake: p.awake}
 			if next := retry.pickNext(attempt, false); next != nil {

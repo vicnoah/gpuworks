@@ -197,7 +197,7 @@ func TestDeepSleepWakesWithReloadedWeights(t *testing.T) {
 	}
 	env.Eventually(t, 30*time.Second, level(0))
 
-	key, err := env.Store().CreateAPIKey("deep", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("deep", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

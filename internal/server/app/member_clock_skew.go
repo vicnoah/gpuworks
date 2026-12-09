@@ -4,6 +4,7 @@ package app
 
 import (
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api"
@@ -17,6 +18,27 @@ import (
 // that does not lead samples its offset on each probe, and while the verdict
 // is closed readiness and business answer 503 CLUSTER_CLOCK_SKEW. The leader
 // is the reference and never judges itself.
+
+// memberClockVerdict holds a member's clock verdict (memberClock; nil while
+// there is none). It lives for the member process, not for one business
+// generation: a generation rebuilt in the process, when new member material
+// is installed, borrows the member's holder, and its probes continue the
+// same window. Decision 12 forgets a verdict only by its two thresholds or a
+// new reference, and a rebuilt business stack is neither (GWKS-958). Only
+// one generation probes at a time: the next is activated after the previous
+// one has withdrawn its member route.
+type memberClockVerdict struct {
+	atomic.Pointer[memberClock]
+}
+
+// current is the verdict now; nil on a nil holder, which a forwarder built
+// without newMemberForward has.
+func (v *memberClockVerdict) current() *memberClock {
+	if v == nil {
+		return nil
+	}
+	return v.Load()
+}
 
 // wallNow is this member's wall clock: the clock its expiry comparisons use.
 func (f *memberForward) wallNow() time.Time {
@@ -128,7 +150,7 @@ func (f *memberForward) closedClock() *memberClock {
 	if leader, known := f.observedLeader(); known && leader == f.memberID() {
 		return nil
 	}
-	if clock := f.clock.Load(); clock.closed() {
+	if clock := f.clock.current(); clock.closed() {
 		return clock
 	}
 	return nil
@@ -143,7 +165,7 @@ func (f *memberForward) clockAnswer() *dto.MemberClockOffset {
 	if leader, known := f.observedLeader(); known && leader == f.memberID() {
 		return nil
 	}
-	clock := f.clock.Load()
+	clock := f.clock.current()
 	if clock == nil || clock.level == "" {
 		return nil
 	}

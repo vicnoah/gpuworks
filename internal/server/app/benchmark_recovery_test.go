@@ -29,19 +29,19 @@ func TestNewLeavesBenchmarkRunsToTheLeaderTerm(t *testing.T) {
 	// three lines down) rather than leak it ticking against a closed db for
 	// the rest of the test binary.
 	defer first.proxy.Close()
-	serverRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
+	serverRun, err := first.Store().InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pendingRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "pending"}, store.BenchmarkConflictStart)
+	pendingRun, err := first.Store().InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "pending"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentRun, err := first.Store().CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "node-1", State: "running"}, store.BenchmarkConflictStart)
+	agentRun, err := first.Store().InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "node-1", State: "running"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Store().UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: serverRun.ID, Seq: 1, OutputTput: 42}); err != nil {
+	if err := first.Store().InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: serverRun.ID, Seq: 1, OutputTput: 42}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Store().Close(); err != nil {
@@ -62,7 +62,7 @@ func TestNewLeavesBenchmarkRunsToTheLeaderTerm(t *testing.T) {
 			t.Fatalf("run %d (%s) after New: %q error %q ended %v, want it untouched", want.ID, want.LoadOrigin, got.State, got.Error, got.EndedAt)
 		}
 	}
-	if points, _ := second.Store().ListBenchmarkPoints(serverRun.ID); len(points) != 1 {
+	if points, _ := second.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(serverRun.ID); len(points) != 1 {
 		t.Fatalf("points %+v", points)
 	}
 }

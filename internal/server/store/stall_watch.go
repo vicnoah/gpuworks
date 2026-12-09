@@ -52,6 +52,12 @@ func watchedConnection(db *gorm.DB, fn func(*gorm.DB) error) error {
 	end := stallwatch.Begin(StallSiteConnection)
 	got := func() { once.Do(end) }
 	defer got()
+	if pool, ok := db.Statement.ConnPool.(*termPool); ok {
+		// A term view's held connection is taken, and used, on the term.
+		call := pool.call(db.Statement.Context)
+		defer call.release()
+		db = db.WithContext(call.ctx)
+	}
 	return db.Connection(func(tx *gorm.DB) error {
 		got()
 		tx.Statement.ConnPool = &watchedPool{ConnPool: tx.Statement.ConnPool}
@@ -62,6 +68,9 @@ func watchedConnection(db *gorm.DB, fn func(*gorm.DB) error) error {
 // isDatabasePool says whether pool is the database's own connection pool
 // rather than a transaction or a held connection.
 func isDatabasePool(pool gorm.ConnPool) bool {
+	if term, ok := pool.(*termPool); ok {
+		pool = term.ConnPool
+	}
 	if watched, ok := pool.(*watchedPool); ok {
 		pool = watched.ConnPool
 	}

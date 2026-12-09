@@ -228,6 +228,9 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	}
 	if runtime, ok := a.ha.(*memberRuntime); ok && !a.legacyClosed {
 		runtime.startCertificateRenewal(ctx, a, &control)
+		// A leader that stalls past the election timeout hands over
+		// (ADR 0125 decision 9); the stop waits for an attempt under way.
+		defer runtime.startStallHandover(ctx, a)()
 	}
 	if !a.legacyClosed {
 		// Each complete material iteration belongs to enrollment's tracker.

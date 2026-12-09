@@ -68,7 +68,7 @@ func (s *Service) Quality(ctx context.Context, q Query, deploymentID uint) (dto.
 	byClass := map[string]*rollup.Quality{}
 	var total rollup.Quality
 	for i, part := range parts {
-		rows, err := s.Stats.Quality(ctx, part, deploymentID)
+		rows, err := s.Stats.QualityAcrossTenants(ctx, part, deploymentID)
 		if err != nil {
 			return dto.QualityAnalytics{}, err
 		}

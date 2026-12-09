@@ -32,7 +32,8 @@ type benchmarkCurveSampleDTO struct {
 
 func (a *apiHandlers) getBenchmarkCurve(w http.ResponseWriter, r *http.Request) {
 	runID := parseUint(chi.URLParam(r, "id"))
-	if _, err := a.d.Store.GetBenchmarkRun(runID); err != nil {
+	tenant := a.inTenant(r)
+	if _, err := tenant.GetBenchmarkRun(runID); err != nil {
 		if err == store.ErrNotFound {
 			writeErr(w, http.StatusNotFound, err)
 		} else {
@@ -40,7 +41,7 @@ func (a *apiHandlers) getBenchmarkCurve(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	points, err := a.d.Store.ListBenchmarkPoints(runID)
+	points, err := tenant.ListBenchmarkPoints(runID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

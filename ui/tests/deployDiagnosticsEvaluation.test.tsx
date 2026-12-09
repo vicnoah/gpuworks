@@ -39,3 +39,31 @@ for (const transport of ["business-refusal", "http-error"] as const) {
     assert.equal(screen.queryByText(locale.common.checkStatus.pass), null);
   });
 }
+
+test("Omni incompatibility is a visible error and clears when the image changes", () => {
+  const image = "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4";
+  const renderSummary = (warnings: { code: string; severity?: "warning" | "error"; params: { image: string } }[], replicas = 1) => (
+    <I18nextProvider i18n={i18n}><Form initialValues={{ replicas }} key={replicas}>
+      <Summary result={{ ok: true, warnings } as Awaited<ReturnType<typeof api.evaluate>>}
+        error={null} loading={false} />
+    </Form></I18nextProvider>
+  );
+  const view = render(renderSummary([{ code: "VLLM_OMNI_MISSING", severity: "error", params: { image } }]));
+  const missing = i18n.t("warning.VLLM_OMNI_MISSING", { ns: "deploy", image });
+  assert.equal(Boolean(screen.getByText(missing).closest(".ant-alert-error")), true, "expected a red error");
+  assert.equal(screen.queryAllByText(locale.deploy.summary.passed).length, 0);
+
+  view.rerender(renderSummary([{ code: "VLLM_OMNI_UNVERIFIED", params: { image } }]));
+  const unknown = i18n.t("warning.VLLM_OMNI_UNVERIFIED", { ns: "deploy", image });
+  assert.equal(Boolean(screen.getByText(unknown).closest(".ant-alert-warning")), true);
+
+  // The server owns the tone, including for a code the UI usually sees as a warning.
+  view.rerender(renderSummary([{ code: "VLLM_OMNI_UNVERIFIED", severity: "error", params: { image } }], 2));
+  assert.equal(Boolean(screen.getByText(unknown).closest(".ant-alert-error")), true);
+  assert.equal(screen.queryAllByText(i18n.t("catalog.replicaEstimate", { ns: "deploy", count: 2 })).length, 1);
+
+  view.rerender(renderSummary([]));
+  assert.equal(screen.queryAllByText(missing).length, 0);
+  assert.equal(screen.queryAllByText(unknown).length, 0);
+  assert.equal(screen.queryAllByText(locale.deploy.summary.passed).length, 1);
+});

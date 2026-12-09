@@ -72,7 +72,7 @@ func TestAModuleLocksOnlyOrdinaryAccountsOfItsSource(t *testing.T) {
 	if got := store.AccountStateOf(erin, time.Now().UTC()); got.State != store.AccountEnabled {
 		t.Fatalf("erin after the refused locks = %+v", got)
 	}
-	key, err := e.Store().CreateAPIKey("erin-key", erin.ID)
+	key, err := e.Store().InTenant(store.DefaultTenantID).CreateAPIKey("erin-key", erin.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

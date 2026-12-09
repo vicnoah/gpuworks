@@ -370,7 +370,7 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 	hosts := []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"}
 	f, databasePort, enrollmentPort := newAliasBootstrapMaterialFixture(t, ctx, hosts)
 	for i, bundle := range f.bundles {
-		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[i], bundle, "", true, func() {}, enrollmentNativeLog()); err != nil {
+		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[i], bundle, "", true, enrollmentNativeLog()); err != nil {
 			t.Fatalf("actual source%d publication and consumer installation: %v", i, err)
 		}
 	}
@@ -403,7 +403,7 @@ func TestNativeClusterMaterialBootstrapActualInstalledPeersAndClosedSnapshots(t 
 			t.Fatalf("missing pointer accepted or issued HTTP: err=%v requests=%d", err, f.requests.Load()-requests)
 		}
 		bundle := f.bundles[0]
-		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[0], bundle, "", true, func() {}, enrollmentNativeLog()); err != nil {
+		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[0], bundle, "", true, enrollmentNativeLog()); err != nil {
 			t.Fatalf("restore actual publication through production replication: %v", err)
 		}
 	})

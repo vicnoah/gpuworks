@@ -31,6 +31,11 @@ type statusProofPort struct {
 	stop   func()
 	answer func() []byte
 	served atomic.Int32
+	// progress answers the Raft progress question (CLUSTER format 3); nil
+	// answers as a database process that predates it. asked counts those
+	// questions; served counts only the proof's.
+	progress func() []byte
+	asked    atomic.Int32
 }
 
 type statusProofFixture struct {
@@ -66,6 +71,26 @@ func statusProofRefusal() []byte {
 	body = append(body, []byte("not leader\x00\x00\x00\x00\x00\x00")...)
 	header := binary.LittleEndian.AppendUint32(nil, uint32(len(body)/8))
 	return append(append(header, 0, 0, 0, 0), body...)
+}
+
+// statusFormatRefusal is what a database process that does not know a
+// cluster format answers with: DQLITE_PARSE (1005) and the gateway's text.
+func statusFormatRefusal() []byte {
+	body := binary.LittleEndian.AppendUint64(nil, 1005)
+	body = append(body, []byte("unrecognized cluster format\x00\x00\x00\x00\x00")...)
+	header := binary.LittleEndian.AppendUint32(nil, uint32(len(body)/8))
+	return append(append(header, 0, 0, 0, 0), body...)
+}
+
+// statusProgressBody is one node's answer to the Raft progress question.
+func statusProgressBody(p cluster.RaftProgress) []byte {
+	state := map[string]uint64{"unavailable": 0, "follower": 1, "candidate": 2, "leader": 3}[p.State]
+	var body []byte
+	for _, value := range []uint64{1, p.ID, state, p.Term, p.Leader, p.Commit, p.Stored, p.Applied} {
+		body = binary.LittleEndian.AppendUint64(body, value)
+	}
+	header := binary.LittleEndian.AppendUint32(nil, uint32(len(body)/8))
+	return append(append(header, 3, 3, 0, 0), body...)
 }
 
 func newStatusProofFixture(t *testing.T) *statusProofFixture {
@@ -133,10 +158,20 @@ func newStatusProofFixture(t *testing.T) *statusProofFixture {
 					if _, err := io.ReadFull(conn, request); err != nil {
 						return
 					}
-					port.served.Add(1)
-					answer := statusProofRefusal()
-					if port.answer != nil {
-						answer = port.answer()
+					var answer []byte
+					switch request[16] {
+					case 3:
+						port.asked.Add(1)
+						answer = statusFormatRefusal()
+						if port.progress != nil {
+							answer = port.progress()
+						}
+					default:
+						port.served.Add(1)
+						answer = statusProofRefusal()
+						if port.answer != nil {
+							answer = port.answer()
+						}
 					}
 					_, _ = conn.Write(answer)
 				}()
@@ -205,7 +240,7 @@ func TestStatusReadsTheLeaderFromTheDatabasePortsWhenNoRouteAnswers(t *testing.T
 	}
 	for _, line := range []string{
 		"Role: voter (live raft)", "Voters: 3", "Fault tolerant: true", "Sync: observed",
-		"Leader: 3 " + f.leader.address + "\n", "Term: 5", "Commit index: 77", "Configuration index: 12",
+		"Leader: 3 " + f.leader.address + "\n", "Term: 5", "Leader commit index: 77", "Configuration index: 12",
 		"  2 " + f.follower.address + " voter (live raft)",
 		// The proof names no enrollment origin.
 		"  3 " + f.leader.address + " database: open enrollment: not observed material route: not observed",
@@ -250,7 +285,7 @@ func TestStatusDatabaseProofRefusesWhatIsNotTheLeadersOwnAnswer(t *testing.T) {
 	}
 	unobserved := func(t *testing.T, text string) {
 		t.Helper()
-		for _, line := range []string{"Leader: not observed", "Term: not observed", "Commit index: not observed", "Role: voter (cluster.yaml cache)"} {
+		for _, line := range []string{"Leader: not observed", "Term: not observed", "Leader commit index: not observed", "Role: voter (cluster.yaml cache)"} {
 			if !strings.Contains(text, line) {
 				t.Fatalf("missing %q\n%s", line, text)
 			}

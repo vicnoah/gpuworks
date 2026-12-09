@@ -90,7 +90,7 @@ func TestUsageFactsReadsTheFleetAndTheDay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.db.Create(&BenchmarkRun{Name: "b", Mode: "grid", State: "done", Dataset: `{"kind":"multiturn"}`, CreatedAt: day.Add(time.Hour)}).Error; err != nil {
+	if err := s.db.Create(&BenchmarkRun{TenantID: DefaultTenantID, Name: "b", Mode: "grid", State: "done", Dataset: `{"kind":"multiturn"}`, CreatedAt: day.Add(time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Create(&SourceCredential{Host: "huggingface.co"}).Error; err != nil {

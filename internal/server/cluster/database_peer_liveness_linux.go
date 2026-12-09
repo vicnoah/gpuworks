@@ -16,8 +16,20 @@ import (
 // the database process applies the same policy to the ones it accepts.
 const databasePeerLivenessTimeout = 3 * time.Second
 
-// configureDatabasePeerSocket gives a database member connection the full
-// bound: keepalive, and the same limit on data left unacknowledged
+// SQLConnectionLivenessLimit is the liveness limit of a connection a server
+// dials to a member's database port: every one of them carries SQL, never
+// Raft. It does not grow with the storage tier. A follower that goes dark
+// inside a write transaction on the leader holds the leader's write lock
+// until the leader's end of its connection is closed, and every write of
+// every member waits behind it, the membership grants and proofs included,
+// whose five-second limit does not grow with the tier either (GWKS-907).
+// The database process gives an accepted connection that offered
+// identity.SQLConnectionProtocol the same limit, and only a Raft
+// connection the stretched one (PeerLivenessLimit).
+func SQLConnectionLivenessLimit() time.Duration { return databasePeerLivenessTimeout }
+
+// configureDatabasePeerSocket gives an SQL connection to a member's database
+// the full bound: keepalive, and the same limit on data left unacknowledged
 // (TCP_USER_TIMEOUT). The database process reads its peers promptly, so a
 // window that stays shut for the limit is a dead peer there.
 func configureDatabasePeerSocket(conn net.Conn) error {
@@ -25,7 +37,7 @@ func configureDatabasePeerSocket(conn net.Conn) error {
 	if err != nil {
 		return err
 	}
-	limit := PeerLivenessLimit()
+	limit := SQLConnectionLivenessLimit()
 	if err := setPeerKeepAlive(tcp, limit); err != nil {
 		return err
 	}
@@ -40,11 +52,13 @@ func configureDatabasePeerSocket(conn net.Conn) error {
 	return errors.Join(controlErr, socketErr)
 }
 
-// PeerLivenessLimit is how long a connection between members may go without
+// PeerLivenessLimit is how long a Raft connection between database
+// processes, or a member route (ConfigureMemberRouteSocket), may go without
 // answering keepalive probes before the kernel closes it. At a tier whose
 // election timeout reaches the limit, a connection would be closed at the
 // very moment the leader steps down for want of answers; the limit grows
-// with the tier so that the election decides first.
+// with the tier so that the election decides first. SQL connections keep
+// the fixed limit (SQLConnectionLivenessLimit).
 func PeerLivenessLimit() time.Duration {
 	return ProcessStorageTier().Stretch(databasePeerLivenessTimeout)
 }

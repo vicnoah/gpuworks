@@ -15,10 +15,12 @@ import (
 // instance, failed attempts included, so each replica starts with its whole
 // retry budget. Starting an active deployment changes nothing. A stopped
 // sleepable deployment is judged for the host memory behind its sleep pool
-// as a create is (deployment.Service.CheckStartSleepHostBacking).
+// as a create is (deployment.Service.CheckStartSleepHostBacking), and its
+// replicas against the tenant's count limits.
 func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
+	tenant := a.inTenant(r)
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	dep, err := tenant.Deployment(id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -28,6 +30,12 @@ func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.deployments().CheckStartSleepHostBacking(dep); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
+	// Its replicas are judged against the tenant's count limits as a
+	// create's are (ADR 0102 decision 3.1).
+	if err := a.deployments().CheckStartCounts(dep); err != nil {
 		writeUseCaseErr(w, err)
 		return
 	}
@@ -44,7 +52,7 @@ func (a *apiHandlers) startDeployment(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorDeploymentDeleting, "the deployment is being deleted", nil)
 		return
 	}
-	updated, err := a.d.Store.GetDeployment(id)
+	updated, err := tenant.Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -69,7 +77,8 @@ const (
 // current network and image resolution; every replica gets a fresh retry
 // budget, so failed attempts are retired either way.
 func (a *apiHandlers) restartDeployment(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -90,29 +99,29 @@ func (a *apiHandlers) restartDeployment(w http.ResponseWriter, r *http.Request) 
 		writeProductError(w, http.StatusConflict, ErrorDeploymentNotActive, "only an active deployment can be restarted", map[string]any{"state": string(dep.State)})
 		return
 	}
-	if err := a.checkRestartStorage(dep); err != nil {
+	if err := a.checkRestartStorage(tenant, dep); err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
 	if strategy == restartRolling {
-		replicas, err := a.rollingRestartReplicas(dep)
+		replicas, err := a.rollingRestartReplicas(tenant, dep)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		err = a.d.Store.RequestRollingRestart(dep.ID, time.Now().UTC())
-		if a.restartRefused(w, dep, err) {
+		if a.restartRefused(tenant, w, dep, err) {
 			return
 		}
 		a.operatorEvent(r, dep, store.EventDeploymentRollingRestarted, map[string]any{"replicas": replicas})
 	} else {
 		restarted, err := a.d.Store.RestartDeploymentNow(dep.ID)
-		if a.restartRefused(w, dep, err) {
+		if a.restartRefused(tenant, w, dep, err) {
 			return
 		}
 		a.operatorEvent(r, dep, store.EventDeploymentRestarted, map[string]any{"instances": restarted})
 	}
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -123,13 +132,13 @@ func (a *apiHandlers) restartDeployment(w http.ResponseWriter, r *http.Request) 
 // restartRefused writes the response for a restart the store refused and
 // reports whether it did: the deployment stopped being active since it was
 // read, or the write failed.
-func (a *apiHandlers) restartRefused(w http.ResponseWriter, dep *store.Deployment, err error) bool {
+func (a *apiHandlers) restartRefused(tenant *store.TenantStore, w http.ResponseWriter, dep *store.Deployment, err error) bool {
 	switch {
 	case err == nil:
 		return false
 	case errors.Is(err, store.ErrStateChanged):
 		current := dep.State
-		if fresh, getErr := a.d.Store.GetDeployment(dep.ID); getErr == nil {
+		if fresh, getErr := tenant.Deployment(dep.ID); getErr == nil {
 			current = fresh.State
 		}
 		writeProductError(w, http.StatusConflict, ErrorDeploymentNotActive, "only an active deployment can be restarted", map[string]any{"state": string(current)})
@@ -145,11 +154,11 @@ func (a *apiHandlers) restartRefused(w http.ResponseWriter, dep *store.Deploymen
 // could not load them, and a single-GPU restart removes the old instance
 // before the new one starts. Whether a replacement could is the rule its
 // launch follows (store.ModelSourceOn): refused there means refused here.
-func (a *apiHandlers) checkRestartStorage(dep *store.Deployment) error {
+func (a *apiHandlers) checkRestartStorage(tenant *store.TenantStore, dep *store.Deployment) error {
 	if dep.ModelID == 0 {
 		return nil
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		return err
 	}
@@ -187,9 +196,10 @@ func (a *apiHandlers) checkRestartStorage(dep *store.Deployment) error {
 }
 
 // rollingRestartReplicas is how many replicas a rolling restart of dep
-// replaces one at a time, the count its event records.
-func (a *apiHandlers) rollingRestartReplicas(dep *store.Deployment) (int, error) {
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+// replaces one at a time, the count its event records; dep is a deployment
+// of tenant.
+func (a *apiHandlers) rollingRestartReplicas(tenant *store.TenantStore, dep *store.Deployment) (int, error) {
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		return 0, err
 	}

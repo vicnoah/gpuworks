@@ -19,9 +19,7 @@ var sharedApplicationRoot = "/opt/gpuworks"
 
 // installedInSharedRoot reports whether the install directory is the shared
 // application root, by path or by what it resolves to.
-func (i *Installer) installedInSharedRoot() bool {
-	return sameDirectory(i.layout.Dir, sharedApplicationRoot)
-}
+func (i *Installer) installedInSharedRoot() bool { return i.layout.InSharedRoot() }
 
 func sameDirectory(a, b string) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {

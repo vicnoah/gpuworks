@@ -13,19 +13,33 @@ import (
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
-// The MCP endpoint serves the assistant's read-only tools to an outside
-// agent (Claude Code, Cursor, ...): the mcp package speaks the protocol, and
-// the tools read the platform API as the caller - a platform token's user -
-// redacted and shaped as the assistant's reads are. An administrator turns
-// it on; it is off by default.
+// The MCP endpoint serves the assistant's tools to an outside agent (Claude
+// Code, Cursor, ...): the mcp package speaks the protocol, and the tools use
+// the platform API as the caller - a platform token's user - redacted and
+// shaped as the assistant's reads are. A token whose scope reaches changes
+// (recoverable or write) also gets change_api; its scope, checked on each
+// request it makes, is what bounds the changes, and the client confirms them
+// as it confirms any tool (ADR 0133). An administrator turns MCP on; it is
+// off by default.
 
 // mcpCallsPerUser is how many tool calls one user may have in flight: each
 // is an API read, and an agent can fire many at once.
 const mcpCallsPerUser = 4
 
 // mcpInstructions is what an MCP client is told about this server.
-const mcpInstructions = "gpuworks GPU cluster platform, read-only. Start with cluster_overview; find an endpoint with search_api, read it with call_api " +
-	"(use jq to keep only what you need); find time-series metric names with search_metrics."
+const mcpInstructions = "gpuworks GPU cluster platform. Start with cluster_overview; find an endpoint with search_api, read it with call_api " +
+	"(use jq to keep only what you need; previews such as POST /api/v1/evaluate run with call_api too); find time-series metric names with search_metrics. " +
+	"When change_api is listed, your token's scope lets it change the platform: preview first and change only what the task needs."
+
+// mcpTools are the tools a caller with token t gets: the read tools, and
+// change_api when its scope reaches a change.
+func mcpTools(t *store.PlatformToken) []aihelper.Tool {
+	tools := aihelper.BuiltinTools()
+	if tokenAllows(t, aihelper.EffectRecoverable) {
+		tools = append(tools, aihelper.ChangeTool())
+	}
+	return tools
+}
 
 func (a *apiHandlers) mcpEnabled() bool {
 	return a.d.Store != nil && a.d.Store.GetSetting(store.SettingMCPEnabled) == "true"
@@ -53,20 +67,29 @@ func (a *apiHandlers) mcp(w http.ResponseWriter, r *http.Request) {
 // mcpServer is the protocol server for one request: the built-in tools,
 // run as the request's caller.
 func (a *apiHandlers) mcpServer(r *http.Request) mcp.Server {
-	builtin := aihelper.BuiltinTools()
-	tools := make([]mcp.Tool, 0, len(builtin))
-	for _, t := range builtin {
-		tools = append(tools, mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema})
+	token := requestToken(r)
+	offered := mcpTools(token)
+	tools := make([]mcp.Tool, 0, len(offered))
+	byName := map[string]aihelper.Tool{}
+	for _, t := range offered {
+		tools = append(tools, mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema, Changes: t.Name == aihelper.ChangeToolName})
+		byName[t.Name] = t
 	}
 	claims, _ := a.claimsFromRequest(r)
 	prefix := ""
-	if t := requestToken(r); t != nil {
-		prefix = t.Prefix
+	if token != nil {
+		prefix = token.Prefix
 	}
 	return mcp.Server{
 		Name: "gpuworks", Version: version.Version, Instructions: mcpInstructions, Tools: tools,
 		Call: func(ctx context.Context, name string, args json.RawMessage) (string, bool) {
-			tool, _ := aihelper.LookupTool(name)
+			tool, ok := byName[name]
+			if !ok {
+				return "unknown tool " + name + " for this token", true
+			}
+			// The token's scope bounds every request change_api makes, so
+			// the gate itself runs what reaches it.
+			ctx = aihelper.WithChangeGate(ctx, aihelper.NewChangeGate(aihelper.ModeAutoAll))
 			if a.d.AI == nil {
 				return "the assistant's tools are not available on this server", true
 			}
@@ -86,7 +109,7 @@ func (a *apiHandlers) mcpServer(r *http.Request) mcp.Server {
 
 // mcpStatus says whether MCP serves and how to reach it.
 func (a *apiHandlers) mcpStatus(w http.ResponseWriter, r *http.Request) {
-	tools := aihelper.BuiltinTools()
+	tools := mcpTools(requestToken(r))
 	names := make([]string, 0, len(tools))
 	for _, t := range tools {
 		names = append(names, t.Name)

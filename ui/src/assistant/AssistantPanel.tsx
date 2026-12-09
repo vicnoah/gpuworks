@@ -7,8 +7,11 @@ import { AnswerSummary, FindingCards, FitTable, ReasoningTail, StepList } from "
 import { Button as ZButton } from "@/components/ui/button";
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { onBrandSelectionStyle } from "../theme/terminalTheme";
-import { sameSubject, useAssistant, type AssistantSubject, type AssistantTask, type PageSubject, type Turn } from "./AssistantContext";
+import { emptyLive, sameSubject, useAssistant, type AssistantSubject, type AssistantTask, type PageSubject, type Turn } from "./AssistantContext";
 import { IMAGE_TYPES, ImagePrepError, prepareImage } from "./images";
+import HeldChanges from "./HeldChanges";
+import PermissionModeSelect from "./PermissionModeSelect";
+import { useFollowLatest } from "./useFollowLatest";
 import type { Thread } from "./threads";
 
 const { Text } = Typography;
@@ -37,11 +40,13 @@ export default function AssistantPanel() {
   const [imageNote, setImageNote] = useState("");
   const [showThreads, setShowThreads] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<AssistantSubject | null | undefined>(undefined);
   const streaming = turns.some((turn) => turn.answer.status === "streaming");
   // The subject a free question is about: the user's pick, else the page's first.
   const about = picked === undefined ? pageSubjects[0]?.subject : picked ?? undefined;
   const thread = turns[0];
+  const { behind, jumpToLatest, onScroll } = useFollowLatest(messages, showThreads ? null : turns, showThreads ? 0 : turns.length);
 
   // Other right-side drawers (a deployment's or node's detail) step aside
   // while the panel is open, so the answer and what it is about show side by
@@ -127,7 +132,8 @@ export default function AssistantPanel() {
         </Space>
       }
     >
-      <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+      <div style={{ flex: 1, minHeight: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+      <div ref={messages} onScroll={onScroll} data-testid="assistant-messages" style={{ flex: 1, overflowY: "auto", padding: 16 }}>
         {showThreads ? (
           <ThreadList
             threads={assistant.threads}
@@ -145,6 +151,14 @@ export default function AssistantPanel() {
         ) : (
           <PageTasks subjects={pageSubjects} />
         )}
+      </div>
+      {behind && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-end pr-4">
+          <ZButton variant="secondary" size="sm" leadingIcon={ConsoleIcon.chevronDown} className="pointer-events-auto shadow-md" onClick={jumpToLatest}>
+            {t("panel.jumpToLatest")}
+          </ZButton>
+        </div>
+      )}
       </div>
       <div style={{ borderTop: "1px solid rgba(0,0,0,0.06)", padding: 12 }} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         {!thread && pageSubjects.length > 0 && (
@@ -176,6 +190,7 @@ export default function AssistantPanel() {
           </div>
         )}
         {imageNote && <p role="status" className="mb-2 mt-0 text-xs text-fg-muted">{imageNote}</p>}
+        <PermissionModeSelect />
         <Space.Compact style={{ width: "100%" }}>
           {imageLimit && (
             <>
@@ -271,10 +286,11 @@ function TurnView({ turn, first, last, onFollowUp }: { turn: Turn; first: boolea
   const { t } = useTranslation("ai");
   const { retry } = useAssistant();
   const answer = turn.answer;
-  const live = "live" in answer ? answer.live : { text: "", reasoning: "", steps: [] };
+  const live = "live" in answer ? answer.live : emptyLive;
   const streaming = answer.status === "streaming";
+  const confirmed = turn.confirmActions ? t("panel.confirmedTurn", { count: turn.confirmActions.length }) : "";
   return (
-    <section aria-label={turn.question || t(`task.${turn.task}.title`)}>
+    <section aria-label={turn.question || (turn.confirmActions ? confirmed : t(`task.${turn.task}.title`))}>
       <Space direction="vertical" size={8} style={{ width: "100%" }}>
         {turn.images?.length ? (
           <div className="ml-auto flex flex-wrap justify-end gap-2" aria-label={t("panel.attached")}>
@@ -287,6 +303,8 @@ function TurnView({ turn, first, last, onFollowUp }: { turn: Turn; first: boolea
           <div style={{ ...onBrandSelectionStyle, alignSelf: "flex-end", marginLeft: "auto", maxWidth: "85%", background: "#1f5fd6", color: "#fff", padding: "6px 10px", borderRadius: "10px 10px 2px 10px", whiteSpace: "pre-wrap" }}>
             {turn.question}
           </div>
+        ) : turn.confirmActions ? (
+          <span className="ml-auto text-label text-fg-muted">{confirmed}</span>
         ) : (
           first && !turn.images?.length && (
             <Text strong>
@@ -322,6 +340,7 @@ function TurnView({ turn, first, last, onFollowUp }: { turn: Turn; first: boolea
         {answer.status === "done" && <AnswerSummary done={answer.done} tools={live.steps.length} />}
         {answer.status === "stopped" && <Alert type="warning" showIcon message={t("stopped")} action={<Button size="small" onClick={() => retry(turn.id)}>{t("retry")}</Button>} />}
         {answer.status === "error" && <Alert type="error" showIcon message={t("requestFailed")} description={answer.message} action={<Button size="small" onClick={() => retry(turn.id)}>{t("retry")}</Button>} />}
+        <HeldChanges turn={turn} last={last} />
         {last && answer.status === "done" && followUps[turn.task].length > 0 && (
           <Space size={[6, 6]} wrap aria-label={t("panel.followUps")}>
             {followUps[turn.task].map((key) => (

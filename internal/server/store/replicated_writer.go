@@ -233,7 +233,7 @@ func (p *replicatedWriterPool) GetDBConn() (*sql.DB, error) { return p.DB, nil }
 // because the member is no longer admitted. The member closes its admission
 // there instead of waiting for its next renewal to learn the same.
 func (s *Store) OnWriterRefused(fn func()) {
-	if s == nil || s.writerGuard == nil || fn == nil {
+	if s == nil || s.storeState == nil || s.writerGuard == nil || fn == nil {
 		return
 	}
 	s.writerGuard.refused.Store(&fn)

@@ -115,7 +115,34 @@ export interface AIAskRequest {
   /** data: URLs sent with the question, within AIAvailability.images. */
   images?: string[];
   history?: AIHistoryMessage[];
+  /**
+   * What the assistant may do on its own, one of AIAvailability.permission_modes.
+   * Left out, the server answers read_only; the console sends the user's choice
+   * on every ask.
+   */
+  permission_mode?: string;
+  /**
+   * Changes the user confirmed from the thread's last answer (at most 5), sent
+   * as a follow-up with the usual history; question may then be empty. The
+   * server refuses them under read_only.
+   */
+  confirm_actions?: AIAction[];
   locale: string;
+}
+/** How much a change can be undone: read, recoverable (a later request undoes it) or irreversible. */
+export type AIActionEffect = "read" | "recoverable" | "irreversible";
+/** One change to the platform the assistant proposes, as the management API takes it. */
+export interface AIAction {
+  method: "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  body?: unknown;
+  effect?: AIActionEffect;
+  reason?: string;
+}
+/** A change held for the user's confirmation; it has not run. id counts from 1 within the answer. */
+export interface AIHeldAction extends AIAction {
+  id: number;
+  effect: AIActionEffect;
 }
 export interface AIStep {
   tool: string;
@@ -128,6 +155,8 @@ export interface AIAnswer {
   steps: AIStep[];
   calls: number;
   usage: { prompt_tokens: number; completion_tokens: number };
+  /** Changes held for the user's confirmation; none ran. */
+  pending?: AIAction[];
 }
 /** A known failure the instance's logs match; the client renders code. */
 export interface AIFinding {
@@ -174,11 +203,15 @@ export interface AIAvailability {
   available: boolean;
   image_input: boolean;
   images?: AIImageLimit;
+  /** The permission modes an ask may use, safest first; absent on a server that has none. */
+  permission_modes?: string[];
+  default_permission_mode?: string;
 }
 /** One event of a streamed /ai/ask answer (Accept: text/event-stream). */
 export type AIStreamEvent =
   | { type: "step"; id: number; tool: string; args: string; status: "running" | "done" | "error"; ms: number; error?: string }
   | { type: "text" | "reasoning"; delta: string }
+  | ({ type: "action" } & AIHeldAction)
   | { type: "done"; calls: number; usage: { prompt_tokens: number; completion_tokens: number }; first_text_ms: number; total_ms: number }
   | { type: "error"; error: string; code?: string };
 export interface AIModelFit {

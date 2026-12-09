@@ -1,6 +1,6 @@
 # ADR 0041: 平台 API 令牌与 MCP 服务共用一种凭证
 
-日期：2026-10-11 · 状态：已接受
+日期：2026-10-11 · 状态：已接受；令牌范围（决策 3）与 MCP 只读（决策 6）由 [ADR 0133](0133-assistant-and-token-changes-by-effect.md) 修订：范围增加 `recoverable`，`read` 令牌可调预演，MCP 按令牌范围提供 `change_api`
 
 ## 背景
 

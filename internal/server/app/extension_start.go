@@ -109,7 +109,7 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 			a.proxy.Close()
 		}
 	}()
-	set := &extensionSet{holds: holdpass.NewScoped(applySchedulingHolds(a.store), a.log.With("component", "scheduling_holds"), holdPassFloor),
+	set := &extensionSet{holds: holdpass.NewScoped(applySchedulingHolds(a.termStore), a.log.With("component", "scheduling_holds"), holdPassFloor),
 		accounts: accounts.NewRegistry(accountStore{a.store}, cfg.AuthExternalProvision, a.log.With("component", "accounts"))}
 	set.recovery = store.NewRecoveryCounts(store.RecoveryRule{Count: planning.RecoverableByNode, Attempts: a.ctrl.Retries().MaxAttempts, Returned: a.ctrl.Retries().ReturnedRanks}, store.NodeWorkMaxAge)
 	set.work = store.NewNodeWorkWatch(a.store, a.log.With("component", "node_work"), store.NodeWorkFloor, store.NodeWorkMaxAge, set.recovery)
@@ -169,6 +169,9 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 	if deps.Extensions, err = set.apiDeps(); err != nil {
 		return err
 	}
+	if set.state.Load() != nil {
+		deps.Extensions.CountLimits = countLimitsView{a.countLimits()}
+	}
 	deps.Extensions.Dynamic = set.routes
 	// An entry is offered only for a declared source.
 	if set.accounts.Declared() {
@@ -184,6 +187,9 @@ func startExtensions(cfg Config, a *App, master string, deps *api.Deps) (err err
 		deps.Extensions.Finish = &set.finish
 	}
 	a.ext = set
+	// The counter reads the limits through a.ext: it counts only once the
+	// set is the app's.
+	set.startCountLimits(a)
 	return nil
 }
 

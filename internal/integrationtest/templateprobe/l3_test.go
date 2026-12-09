@@ -52,7 +52,7 @@ func TestL3HarnessUsesRealDeploymentControllerAndGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	management := env.API(t)
-	apiKey, err := env.Store().CreateAPIKey("l3-harness", 0)
+	apiKey, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("l3-harness", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

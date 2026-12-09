@@ -117,8 +117,42 @@ func ResolveInjection(ctx context.Context, p Prober, req InjectionRequest) Runti
 	// The grant's vendor is the backend's, written here for every backend.
 	if len(req.Indexes) > 0 && inj.UnsupportedReason == "" && inj.Failure == nil {
 		inj.Grant.Vendor = accelerator.NormalizeVendor(p.Vendor())
+		// The off values travel in the grant, which the driver renders
+		// (runtime.WorkloadSpec.GrantedEnv), not in the workload's env.
+		inj.Grant.OffEnv = offRuntimeEnv(inj.Grant.Vendor)
 	}
 	return inj
+}
+
+// UngrantedLaunch is what a launch granted no cards carries where the
+// vendor's cards reach this target through the NVIDIA Container Toolkit
+// (accelerator.RuntimeGPUPlugin): a grant that says so, so that the
+// toolkit's selection is void (runtime.WorkloadSpec.DockerRunEnv) and the
+// vendor's off values are written (GrantedEnv) (GWKS-903).
+// ok is false for any other vendor or target; a pod is not given one, as
+// its cards are named in the selection itself.
+func UngrantedLaunch(p Prober, target runtime.Target) (inj RuntimeInjection, ok bool) {
+	vendor := accelerator.NormalizeVendor(p.Vendor())
+	if accelerator.RuntimeGPUPlugin(vendor, target.Name) != accelerator.PluginNVIDIAContainerToolkit {
+		return RuntimeInjection{}, false
+	}
+	return RuntimeInjection{Grant: runtime.DeviceGrant{ToolkitNode: true, OffEnv: offRuntimeEnv(vendor)}}, true
+}
+
+// offRuntimeEnv is the value written for each of the vendor's device
+// switches and platform-owned keys a workload does not state.
+func offRuntimeEnv(vendor string) map[string]string {
+	var env map[string]string
+	for _, key := range accelerator.VendorRuntimeEnv(vendor) {
+		if key.Prefix || (key.Class != accelerator.RuntimeEnvDeviceSwitch && key.Class != accelerator.RuntimeEnvPlatformOwned) {
+			continue
+		}
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[key.Key] = key.Off
+	}
+	return env
 }
 
 // AcceleratorPortProber is an optional Prober extension for accelerators

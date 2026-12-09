@@ -26,7 +26,7 @@ func (r *evaluateState) prepareDistributed() bool {
 		}
 	}
 	if r.req.NNodes > 1 {
-		recommend := r.excludeDeployment == 0 && needsDistributedRecommendation(r.req, r.resp.AutoPlaced)
+		recommend := !r.editing && needsDistributedRecommendation(r.req, r.resp.AutoPlaced)
 		normalized := cloneRequest(*r.req)
 		dp, err := deploy.PlacementDataParallel(r.eng.Name(), r.quick.DP, r.launch.TemplateResidual, r.launch.UserResidual)
 		if r.errs.add("data_parallel_size", err) {

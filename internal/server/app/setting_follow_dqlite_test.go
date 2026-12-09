@@ -151,7 +151,7 @@ func TestSettingsSavedThroughOneMemberAreFollowedByTheOthers(t *testing.T) {
 
 	// An API key every member served stops working on all of them within
 	// seconds of its revoke through one member.
-	key, err := f.stores[target].CreateAPIKey("follow", 0)
+	key, err := f.stores[target].InTenant(store.DefaultTenantID).CreateAPIKey("follow", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestSettingsSavedThroughOneMemberAreFollowedByTheOthers(t *testing.T) {
 			t.Fatalf("member %d does not take the new key: %v", i, err)
 		}
 	}
-	if err := f.stores[target].RevokeAPIKey(auth.PrefixOf(key)); err != nil {
+	if err := f.stores[target].InTenant(store.DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key)); err != nil {
 		t.Fatal(err)
 	}
 	revoked := time.Now()

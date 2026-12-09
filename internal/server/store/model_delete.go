@@ -67,14 +67,16 @@ type ModelDeletion struct {
 
 // DeleteModel removes an unused model and its derived node/profile rows. A
 // deployment keeps the model definition authoritative, even after it stops:
-// a model any deployment names is refused with a *ModelReferenceError
-// listing them. With withIdleDeployments the deployments go too, in the same
-// transaction, when every one of them is stopped and has no instance row left;
-// any other still refuses the whole deletion (GWKS-530). It returns the
-// deployments it deleted. It is DeleteModels with one model, and answers
-// that model's refusal as its error.
-func (s *Store) DeleteModel(id uint, withIdleDeployments bool) ([]DeploymentReference, error) {
-	out, err := s.DeleteModels([]uint{id}, withIdleDeployments)
+// a model any deployment of any tenant names is refused with a
+// *ModelReferenceError listing them. With withIdleDeployments the
+// deployments go too, in the same transaction, when by may delete them with
+// it (Deleter.MayDeleteWith: every one stopped with no instance row left,
+// and in by's tenant unless by is a platform administrator); any other
+// still refuses the whole deletion (GWKS-530, ADR 0099 decision 7). It
+// returns the deployments it deleted. It is DeleteModels with one model, and
+// answers that model's refusal as its error.
+func (s *Store) DeleteModel(id uint, withIdleDeployments bool, by Deleter) ([]DeploymentReference, error) {
+	out, err := s.DeleteModels([]uint{id}, withIdleDeployments, by)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +93,11 @@ func (s *Store) DeleteModel(id uint, withIdleDeployments bool) ([]DeploymentRefe
 // deployments, a cache deletion not yet confirmed. The error is the
 // transaction's own failure, after which nothing was deleted. Changes are
 // published after the commit, one per deleted object.
-func (s *Store) DeleteModels(ids []uint, withIdleDeployments bool) ([]ModelDeletion, error) {
+//
+// The rule on who may delete the deployments with a model is decided here,
+// in the transaction that deletes them, so a deployment another tenant
+// makes after a caller's read ahead is never deleted by it.
+func (s *Store) DeleteModels(ids []uint, withIdleDeployments bool, by Deleter) ([]ModelDeletion, error) {
 	ids = sortedUnique(ids)
 	var out []ModelDeletion
 	var gone map[uint]deletedDeployment
@@ -129,7 +135,7 @@ func (s *Store) DeleteModels(ids []uint, withIdleDeployments bool) ([]ModelDelet
 			switch {
 			case out[i].Name == "":
 				out[i].Err = ErrNotFound
-			case len(refs[id]) > 0 && (!withIdleDeployments || !allIdle(refs[id])):
+			case len(refs[id]) > 0 && (!withIdleDeployments || !by.MayDeleteWith(refs[id])):
 				out[i].Err = &ModelReferenceError{Deployments: refs[id]}
 			case pending[id]:
 				out[i].Err = ErrCacheDeletionPending

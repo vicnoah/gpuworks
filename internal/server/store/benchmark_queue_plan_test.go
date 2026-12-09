@@ -40,7 +40,7 @@ func TestBenchmarkAdmissionReadsOnlyOpenRuns(t *testing.T) {
 
 	finished := make([]BenchmarkRun, 2000)
 	for i := range finished {
-		finished[i] = BenchmarkRun{Name: "history", LoadOrigin: "server", State: []string{"done", "failed", "canceled"}[i%3]}
+		finished[i] = BenchmarkRun{TenantID: DefaultTenantID, Name: "history", LoadOrigin: "server", State: []string{"done", "failed", "canceled"}[i%3]}
 	}
 	if err := db.CreateInBatches(finished, 500).Error; err != nil {
 		t.Fatal(err)

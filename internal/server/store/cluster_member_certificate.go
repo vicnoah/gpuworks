@@ -12,7 +12,7 @@ import (
 // (docs/adr/0119); this observation tells which. It errs on a store without
 // a replicated database.
 func (s *Store) PresentedDatabaseCertificate(ctx context.Context) (*x509.Certificate, error) {
-	if s == nil || s.presentedDatabaseCertificate == nil {
+	if s == nil || s.storeState == nil || s.presentedDatabaseCertificate == nil {
 		return nil, errors.New("no replicated database process to observe")
 	}
 	return s.presentedDatabaseCertificate(ctx)

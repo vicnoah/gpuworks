@@ -1,4 +1,5 @@
 import { acceleratorMessageParams, hostRequirement } from "./acceleratorMessages";
+import { countLimitDimensionText } from "./countLimitText";
 import { formatBytes } from "./format";
 import { notifySessionExpired } from "./session";
 import { CLUSTER_UPGRADE_CODE, notifyClusterUpgrade } from "./clusterUpgrade";
@@ -131,6 +132,15 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
     // The tiers to roll through, in order (ADR 0125).
     params.steps = params.steps.map(String).join(" → ");
   }
+  if (error.code === "AI_CONFIRM_ACTIONS_INVALID") {
+    // The reason is a stable word; too_many carries the limit.
+    const reason = String(params.reason ?? "");
+    params.reason = t(`ai:confirmReason.${reason}`, { ...params, defaultValue: reason });
+  }
+  if (error.code === "PLATFORM_TOKEN_RECOVERABLE_ONLY") {
+    const scope = String(params.scope ?? "");
+    params.scope = t(`apikeys:platform.scopes.${scope}`, { defaultValue: scope });
+  }
   if (error.code === "SLURM_APPLY_NOT_APPLICABLE") {
     const reason = String(params.reason ?? "");
     params.reason = t(`slurmApplyNotApplicable.${reason}`, { defaultValue: reason });
@@ -144,6 +154,9 @@ export function apiErrorText(t: APIErrorTranslator, error: unknown): string {
   // The server names the resource by its code (cpu, memory); the reader gets
   // its word.
   if (error.code === "CONTAINER_LIMIT_INVALID") params.resource = t(`deploy:containerLimitName.${String(params.resource)}`, { defaultValue: String(params.resource) });
+  // The server names what a count limit counts by its code; the reader
+  // gets its word.
+  if (error.code === "LIMIT_EXCEEDED") params.dimension = countLimitDimensionText(t, params);
   if (error.code === "DISTRIBUTED_PARALLELISM_UNAVAILABLE") params.reason = distributedRefusal(t, params);
   if (error.code === "BENCHMARK_DATASET_TOO_LARGE") {
     // Sizes for a reader: the same formatter every byte count on the page uses.

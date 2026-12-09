@@ -28,7 +28,7 @@ func TestNativeReadyzAnswersWhileRealRenewalRuns(t *testing.T) {
 	defer cancel()
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	for i, bundle := range f.bundles {
-		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[i], bundle, "", true, func() {}, enrollmentNativeLog()); err != nil {
+		if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[i], bundle, "", true, enrollmentNativeLog()); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
 // A probe is the server's own request to a deployment (the health check,
@@ -75,16 +77,29 @@ func (p *Proxy) ProbeForInstance(ctx context.Context, deploymentID uint, instanc
 	if err != nil {
 		return ProbeReply{NoReplica: true}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, nil)
+	req, err := probeRequest(ctx, uint(dep.TenantID), path, instanceUUID)
 	if err != nil {
 		return ProbeReply{Message: err.Error()}
 	}
-	req.Header.Set(instanceHeader, instanceUUID)
 	selected, tgt, pinned, rejection, _ := p.pinnedTarget(req, dep.ServedName)
 	if !pinned || rejection != nil || selected == nil || selected.ID != deploymentID {
 		return ProbeReply{NoReplica: true, HTTPStatus: rejection.status(), Message: rejection.message()}
 	}
 	return p.probeSelected(ctx, deploymentID, path, payload, dep.ServedName, tgt)
+}
+
+// probeRequest is the request pinnedTarget judges an instance probe by: it
+// pins instanceUUID and acts in tenant, the deployment's, since the probe is
+// the platform's own, for a deployment it already read (pinnedTarget finds
+// an instance only in the request's tenant, ADR 0099 decision 4).
+func probeRequest(ctx context.Context, tenant uint, path, instanceUUID string) (*http.Request, error) {
+	ctx = uxrecord.WithCaller(ctx, uxrecord.Caller{TenantID: tenant})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(instanceHeader, instanceUUID)
+	return req, nil
 }
 
 func (p *Proxy) probeSelected(ctx context.Context, deploymentID uint, path string, payload map[string]any, servedName string, tgt target) (out ProbeReply) {

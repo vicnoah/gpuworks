@@ -87,7 +87,7 @@ func TestRouteInventoryPrintsCoreActions(t *testing.T) {
 // in the change that adds its route, or the test fails.
 var (
 	handlerActions = []auth.Action{auth.ActionBatchesReadAll, auth.ActionAPIKeysManageAll}
-	awaitingRoutes = []auth.Action{auth.ActionAuditRead, auth.ActionTenantsManage, auth.ActionLimitsRead,
+	awaitingRoutes = []auth.Action{auth.ActionAuditRead, auth.ActionTenantsManage,
 		auth.ActionHeldActionsRead, auth.ActionHeldActionsCancel, auth.ActionHeldActionsCollect, auth.ActionHeldActionsDecide, auth.ActionAuditVerify}
 )
 

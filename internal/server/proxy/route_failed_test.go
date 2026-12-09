@@ -78,7 +78,7 @@ func TestSelectInstanceSaysDeploymentFailedWhenRetriesStopped(t *testing.T) {
 				t.Fatalf("message=%q, want a pointer at the deployment list", msg)
 			}
 			w := httptest.NewRecorder()
-			key, err := st.CreateAPIKey("refusal-check", 0)
+			key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("refusal-check", 0)
 			if err != nil {
 				t.Fatal(err)
 			}

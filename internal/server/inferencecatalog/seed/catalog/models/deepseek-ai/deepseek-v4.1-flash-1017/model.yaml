@@ -665,8 +665,6 @@ specs:
   scenario: balanced
   engine: vllm
   image: gpuworks/gpuworks-runner:cann9.2-a3-vllm0.30.0rc2-r1
-  image_sources:
-  - quay.nju.edu.cn/ascend/vllm-ascend:v0.30.0rc2-a3
   weights:
     quantization: int8
     sources:
@@ -752,7 +750,9 @@ specs:
   display_name_en: 910B (A2) · W4A8 · 8 cards · Engram offload · 1M context
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1
+  image: quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
   weights:
     quantization: w4a8
     sources:

@@ -31,6 +31,7 @@ func TestMatchRecognisesEachSignature(t *testing.T) {
 		{CodeTrustRemoteCodeRequired, "ValueError: Loading /models/x requires you to execute the configuration file in that repo on your local machine.", "INFO: Loading model weights"},
 		{CodeModelArchUnsupported, "ValueError: Model architectures ['FooForCausalLM'] are not supported for now.", "INFO: Resolved architecture: Qwen3ForCausalLM"},
 		{CodeModelFilesMissing, "OSError: /models/qwen does not appear to have a file named config.json.", "INFO: Loading config.json"},
+		{CodeEngineArgsUnrecognized, "vllm: error: unrecognized arguments: --long-prefill-token-threshold-adaptive", "INFO: non-default args: {'long_prefill_token_threshold': 0}"},
 		{CodeHFDownloadFailed, "huggingface_hub.errors.RepositoryNotFoundError: 401 Client Error. Repository Not Found for url: https://huggingface.co/api/models/x", "INFO: Downloading from https://huggingface.co"},
 	}
 	// No output and a correlated sleep failure are tested at their own entry points.

@@ -121,6 +121,10 @@ func (a *apiHandlers) downloadModel(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, ErrorModelPathRequired, "choose the nodes to download onto", nil)
 		return
 	}
+	// downloading counts the nodes left downloading; a node that already
+	// holds the model is left as it is, as a shared storage that holds it is
+	// (downloadIntoShared).
+	downloading := 0
 	for _, uuid := range uuids {
 		node, err := a.d.Store.NodeByUUID(uuid)
 		if err != nil {
@@ -147,6 +151,10 @@ func (a *apiHandlers) downloadModel(w http.ResponseWriter, r *http.Request) {
 		}
 		// Every preparation names a new transfer, which would restart a
 		// download already under way; asking again leaves that one running.
+		if err == nil && current.Ready() {
+			continue
+		}
+		downloading++
 		if err == nil && current.Acquisition == proto.ModelAcquireDownload && store.TransferUnderWay(current) {
 			if err := a.d.Store.SetDownloadDeployment(current.ID, current.TransferID, 0); err != nil {
 				writeStoreErr(w, err)
@@ -169,6 +177,10 @@ func (a *apiHandlers) downloadModel(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if downloading == 0 {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "present"})
+		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "downloading"})
 }
@@ -303,7 +315,7 @@ func (a *apiHandlers) evictModelNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.d.Store.CheckModelFileEviction(ref); err != nil {
 		if errors.Is(err, store.ErrReferenced) {
-			writeModelFileReferenced(w, err)
+			writeModelFileReferenced(w, r, err)
 		} else if errors.Is(err, store.ErrCacheDeletionPending) {
 			writeStoreErr(w, err)
 		} else {
@@ -333,7 +345,7 @@ func (a *apiHandlers) evictModelNode(w http.ResponseWriter, r *http.Request) {
 	result, err := a.d.Store.EvictModelFile(ref)
 	if err != nil {
 		if errors.Is(err, store.ErrReferenced) {
-			writeModelFileReferenced(w, err)
+			writeModelFileReferenced(w, r, err)
 		} else if errors.Is(err, store.ErrCacheDeletionPending) {
 			writeStoreErr(w, err)
 		} else {
@@ -372,7 +384,7 @@ func (a *apiHandlers) deleteModelInStorage(w http.ResponseWriter, r *http.Reques
 	// instance reads the cache, not the authoritative row.
 	if err := a.d.Store.CheckModelFilesInStorage(modelID, storage.ID); err != nil {
 		if errors.Is(err, store.ErrReferenced) {
-			writeModelFileReferenced(w, err)
+			writeModelFileReferenced(w, r, err)
 		} else if errors.Is(err, store.ErrCacheDeletionPending) {
 			writeStoreErr(w, err)
 		} else {

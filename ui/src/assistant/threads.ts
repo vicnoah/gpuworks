@@ -1,5 +1,5 @@
 import type { LiveStep } from "../components/AIAssistantParts";
-import type { AIStreamEvent, AIFinding, AIModelFit } from "../api";
+import type { AIAction, AIHeldAction, AIStreamEvent, AIFinding, AIModelFit } from "../api";
 
 /** MAX_THREADS is how many threads a browser keeps per account; the oldest goes first. */
 export const MAX_THREADS = 30;
@@ -24,6 +24,11 @@ export interface StoredTurn {
   text: string;
   reasoning: string;
   steps: LiveStep[];
+  /** Changes the answer held for confirmation, and what the user did with them. */
+  held?: AIHeldAction[];
+  heldState?: "confirmed" | "dismissed";
+  /** The changes a confirming turn sent instead of a question. */
+  confirmActions?: AIAction[];
   done?: DoneInfo;
   message?: string;
 }

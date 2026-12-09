@@ -28,7 +28,8 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
-	if sameMembers && installedDigest != "" && !forceInstall {
+	selfChecked := sameMembers && installedDigest != "" && !forceInstall
+	if selfChecked {
 		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
@@ -56,11 +57,22 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
-	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, func() { a.invalidateCandidateMaterialEligibility(closeMaterialInstalled) }, a.log, a.yieldWarmMaterialBatch,
+	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
 		func(inventory MaterialInventory) {
 			now := time.Now()
 			a.materialReferencesPendingObserved(now, inventory.Pending)
 			a.unmanagedTokenizerRunsObserved(now, inventory.UnmanagedTokenizerRuns)
+			// The periodic check judges this member's own material against
+			// its publication; a pass it skipped judges the scan instead, so
+			// such a difference is a verdict on every pass, enforced when
+			// the pass publishes (ADR 0095 decision 3). New material alone
+			// is not one.
+			if !selfChecked && veto.err == nil {
+				if err := checkOwnPublishedMaterial(ctx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory); err != nil && materialReplicationFailureInvalidates(err) {
+					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+					veto = veto.with(err, closeMaterialCheck)
+				}
+			}
 		},
 		func() { a.enforceAtPublication(&veto) })
 	return veto.result(err)

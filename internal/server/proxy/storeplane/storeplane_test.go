@@ -173,7 +173,7 @@ func TestLookupsOfMissingRowsAreNotFound(t *testing.T) {
 	if _, resolveErr := src.ResolveAPIKey("gw-no-such-key"); resolveErr == nil {
 		t.Error("ResolveAPIKey resolved a key nobody issued")
 	}
-	if deps, err := src.DeploymentsByServedName("no-such-name"); err != nil || len(deps) != 0 {
+	if deps, err := src.DeploymentsByServedName(store.DefaultTenantID, "no-such-name"); err != nil || len(deps) != 0 {
 		t.Errorf("DeploymentsByServedName of an unknown name: %v, %v", deps, err)
 	}
 	if insts, err := src.InstancesForDeployment(404); err != nil || len(insts) != 0 {

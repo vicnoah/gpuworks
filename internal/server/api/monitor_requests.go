@@ -153,7 +153,7 @@ func (a *apiHandlers) monitorRequestLookup(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusNotFound, ErrMonitorDeploymentNotFound)
 		return
 	}
-	out, err := a.d.Monitor.LookupRequests(r.Context(), query)
+	out, err := a.d.Monitor.LookupRequests(r.Context(), uint(requestTenant(r)), query)
 	switch {
 	case errors.Is(err, ErrMonitorRequestsQueryInvalid):
 		// The service says what it refused (no id, a malformed trace id, a

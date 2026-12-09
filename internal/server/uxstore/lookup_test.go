@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/tenantscope"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
@@ -20,6 +21,13 @@ func traceOf(t *testing.T, hex string) tracecontext.TraceID {
 		t.Fatalf("bad trace id %q", hex)
 	}
 	return id
+}
+
+// lookupAll is LookupInTenant over a tenant that has deployments 1 to 9,
+// keys 1 to 9 and the keyless requests: every request these tests write.
+func lookupAll(s *Store, q LookupQuery) ([]uxrecord.Request, error) {
+	ids := []uint{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	return s.LookupInTenant(context.Background(), q, tenantscope.NewDeployments(ids), tenantscope.NewKeys(ids, true))
 }
 
 func tracedReq(id string, dep uint, ts int64, trace tracecontext.TraceID) uxrecord.Request {
@@ -48,7 +56,7 @@ func TestLookupFindsATraceAcrossDeploymentsAndDays(t *testing.T) {
 	mustSync(t, s, false)
 
 	from, to := ms(midnight.Add(-time.Hour)), ms(midnight.Add(time.Hour))
-	got, err := s.Lookup(context.Background(), LookupQuery{TraceID: agent, FromMS: from, ToMS: to})
+	got, err := lookupAll(s, LookupQuery{TraceID: agent, FromMS: from, ToMS: to})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,16 +68,16 @@ func TestLookupFindsATraceAcrossDeploymentsAndDays(t *testing.T) {
 			t.Fatalf("record = %+v", r)
 		}
 	}
-	got, err = s.Lookup(context.Background(), LookupQuery{TraceID: agent, FromMS: from, ToMS: to, Limit: 2})
+	got, err = lookupAll(s, LookupQuery{TraceID: agent, FromMS: from, ToMS: to, Limit: 2})
 	if err != nil || requestIDs(got) != "a3,a2" {
 		t.Fatalf("limited lookup = %s, %v", requestIDs(got), err)
 	}
-	got, err = s.Lookup(context.Background(), LookupQuery{RequestID: " b1 ", FromMS: from, ToMS: to})
+	got, err = lookupAll(s, LookupQuery{RequestID: " b1 ", FromMS: from, ToMS: to})
 	if err != nil || requestIDs(got) != "b1" || got[0].Trace.Trace != other {
 		t.Fatalf("request id lookup = %+v, %v", got, err)
 	}
 	// The window bounds the search.
-	got, err = s.Lookup(context.Background(), LookupQuery{TraceID: agent, FromMS: ms(midnight), ToMS: to})
+	got, err = lookupAll(s, LookupQuery{TraceID: agent, FromMS: ms(midnight), ToMS: to})
 	if err != nil || requestIDs(got) != "a3" {
 		t.Fatalf("narrow lookup = %s, %v", requestIDs(got), err)
 	}
@@ -104,11 +112,11 @@ func TestLookupRefusesAQueryWithoutOneIDOrAWindow(t *testing.T) {
 		"reversed":        {TraceID: trace, FromMS: from, ToMS: from - 1},
 		"window too wide": {TraceID: trace, FromMS: from, ToMS: from + uxrecord.MaxLookupWindow.Milliseconds() + 1},
 	} {
-		if _, err := s.Lookup(context.Background(), q); !errors.Is(err, ErrBadQuery) {
+		if _, err := lookupAll(s, q); !errors.Is(err, ErrBadQuery) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	if got, err := s.Lookup(context.Background(), LookupQuery{TraceID: trace, FromMS: from, ToMS: from + uxrecord.MaxLookupWindow.Milliseconds()}); err != nil || len(got) != 0 {
+	if got, err := lookupAll(s, LookupQuery{TraceID: trace, FromMS: from, ToMS: from + uxrecord.MaxLookupWindow.Milliseconds()}); err != nil || len(got) != 0 {
 		t.Fatalf("a full window on an empty store = %v, %v", got, err)
 	}
 }
@@ -124,7 +132,7 @@ func TestLookupMissesARequestTheLogSampledAway(t *testing.T) {
 	s.Observe(okReq("kept", 1, ms(day0)))
 	s.Observe(tracedReq("sampled-away", 1, ms(day0), trace))
 	mustSync(t, s, false)
-	got, err := s.Lookup(context.Background(), LookupQuery{TraceID: trace, FromMS: ms(day0) - 1000, ToMS: ms(day0) + 1000})
+	got, err := lookupAll(s, LookupQuery{TraceID: trace, FromMS: ms(day0) - 1000, ToMS: ms(day0) + 1000})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("lookup = %+v, %v", got, err)
 	}
@@ -145,7 +153,7 @@ func TestLookupUsesTheDeploymentIndex(t *testing.T) {
 	mustSync(t, s, false)
 	day := dayOf(ms(day0))
 	for _, match := range []string{"r.trace_id = ?", "r.id = ?"} {
-		rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+lookupSQL(day, match), 0, 1, 0, 1, "x", 10)
+		rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+lookupSQL(day, match), 0, 1, "[1]", 0, 1, "x", "[]", true, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,5 +318,52 @@ func TestAPDStageIsStoredAndSummed(t *testing.T) {
 	sums, err := s.Latency(context.Background(), 1, ms(day0)-1000, ms(day0)+1000)
 	if err != nil || sums.SegmentMS[uxrecord.SegmentPDPrefill] != 795+1 || sums.SegmentMS[uxrecord.SegmentGateway] != 21+0+1 {
 		t.Fatalf("sums = %+v, %v", sums.SegmentMS, err)
+	}
+}
+
+// A tenant's lookup finds only its requests (ADR 0099 decision 5): those of
+// its deployments, and those of no deployment sent with its keys or, for
+// the tenant that takes them, without a key. The same trace in another
+// tenant's deployment, or refused with another tenant's key, is not found.
+func TestLookupInTenantFindsOnlyTheTenantsRequests(t *testing.T) {
+	c := newClock(day0)
+	s, _ := openTest(t, testOpts(c))
+	trace := traceOf(t, "4bf92f3577b34da6a3ce929d0e0e4736")
+	at := ms(day0) - 60_000
+	keyed := func(id string, dep, key uint, ts int64) uxrecord.Request {
+		r := tracedReq(id, dep, ts, trace)
+		r.APIKeyID = key
+		return r
+	}
+	for _, r := range []uxrecord.Request{
+		keyed("mine-dep", 1, 10, at),
+		keyed("theirs-dep", 2, 20, at+1),
+		keyed("mine-refused", 0, 10, at+2),
+		keyed("theirs-refused", 0, 20, at+3),
+		keyed("keyless-refused", 0, 0, at+4),
+	} {
+		s.Observe(r)
+	}
+	mustSync(t, s, false)
+	q := LookupQuery{TraceID: trace, FromMS: at - 1000, ToMS: at + 1000}
+	ids := func(rs []uxrecord.Request) string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		slices.Sort(out)
+		return strings.Join(out, ",")
+	}
+	mine, err := s.LookupInTenant(context.Background(), q, tenantscope.NewDeployments([]uint{1}), tenantscope.NewKeys([]uint{10}, true))
+	if err != nil || ids(mine) != "keyless-refused,mine-dep,mine-refused" {
+		t.Fatalf("the default tenant's lookup = %s (%v)", ids(mine), err)
+	}
+	theirs, err := s.LookupInTenant(context.Background(), q, tenantscope.NewDeployments([]uint{2}), tenantscope.NewKeys([]uint{20}, false))
+	if err != nil || ids(theirs) != "theirs-dep,theirs-refused" {
+		t.Fatalf("tenant 2's lookup = %s (%v)", ids(theirs), err)
+	}
+	none, err := s.LookupInTenant(context.Background(), q, tenantscope.Deployments{}, tenantscope.Keys{})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("the empty scope's lookup = %s (%v)", ids(none), err)
 	}
 }

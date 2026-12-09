@@ -11,7 +11,7 @@ func (p *Proxy) selectStatus(modelName string) (*store.Deployment, target, int, 
 }
 
 func (p *Proxy) selectScopedStatus(scope *store.APIKeyIdentity, modelName, affinity string) (*store.Deployment, target, int, string, bool) {
-	dep, tgt, rejection, asleep := p.selectScopedDeploymentInstance(scope, modelName, affinity, admission{})
+	dep, tgt, rejection, asleep := p.selectScopedDeploymentInstance(store.DefaultTenantID, scope, modelName, affinity, admission{})
 	return dep, tgt, rejection.status(), rejection.message(), asleep
 }
 

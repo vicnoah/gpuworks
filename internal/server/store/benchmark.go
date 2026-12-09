@@ -41,63 +41,47 @@ var ErrBenchmarkActive = errors.New("benchmark is active; cancel it before delet
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
+// GetBenchmarkRun reads run id of any tenant, for the flows that drive
+// every tenant's runs: the admission loop and the server executor, agent
+// reports and the detail sink (ADR 0099 decision 6). The evaluation API
+// reads through the tenant handle (TenantStore.GetBenchmarkRun).
 func (s *Store) GetBenchmarkRun(id uint) (*BenchmarkRun, error) {
 	var r BenchmarkRun
-	err := s.db.First(&r, id).Error
+	err := acrossTenants(s.db).db.Model(&BenchmarkRun{}).Where("id = ?", id).First(&r).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
 	return &r, err
 }
 
-func (s *Store) ListBenchmarkRuns() ([]BenchmarkRun, error) {
-	var out []BenchmarkRun
-	return out, s.db.Order("id desc").Find(&out).Error
-}
-
-// CountActiveBenchmarkRuns counts the runs admitted and not yet finished;
-// queued runs are counted apart (CountQueuedBenchmarkRuns).
-func (s *Store) CountActiveBenchmarkRuns() (int64, error) {
-	var n int64
-	return n, s.db.Model(&BenchmarkRun{}).Where("state IN ?", activeBenchmarkStates).Count(&n).Error
-}
-
-func (s *Store) ListBenchmarkPoints(runID uint) ([]BenchmarkPoint, error) {
-	var out []BenchmarkPoint
-	return out, s.db.Where("run_id = ?", runID).Order("seq asc").Find(&out).Error
-}
-
+// GetBenchmarkPoint reads point seq of run runID of any tenant, for the
+// detail sink, which an agent's report names the run to.
 func (s *Store) GetBenchmarkPoint(runID uint, seq int) (*BenchmarkPoint, error) {
 	var point BenchmarkPoint
-	err := s.db.Where("run_id = ? AND seq = ?", runID, seq).First(&point).Error
+	err := acrossTenants(s.db).db.Model(&BenchmarkPoint{}).Where("run_id = ? AND seq = ?", runID, seq).First(&point).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
 	return &point, err
 }
 
-func (s *Store) UpsertBenchmarkPoint(p *BenchmarkPoint) error {
-	var existing BenchmarkPoint
-	err := s.db.Where("run_id = ? AND seq = ?", p.RunID, p.Seq).First(&existing).Error
-	if err == gorm.ErrRecordNotFound {
-		return s.db.Create(p).Error
+// benchmarkRunTenant is the tenant of run id, which a platform flow reads
+// before it writes the run's points through that tenant (ADR 0099 decision
+// 6); false when there is no such run.
+func benchmarkRunTenant(db *gorm.DB, id uint) (TenantID, bool, error) {
+	var tenants []TenantID
+	if err := acrossTenants(db).db.Model(&BenchmarkRun{}).Where("id = ?", id).Pluck("tenant_id", &tenants).Error; err != nil || len(tenants) == 0 {
+		return 0, false, err
 	}
-	if err != nil {
-		return err
-	}
-	if p.Curve == "" {
-		p.Curve = existing.Curve
-	}
-	p.ID = existing.ID
-	p.CreatedAt = existing.CreatedAt
-	return s.db.Save(p).Error
+	return tenants[0], true, nil
 }
 
 // SetBenchmarkPointDetail references a published detail file from point seq
 // and, once committed, publishes a change of the run so an open console
-// reads it. A point that does not exist is ErrNotFound.
+// reads it. A point that does not exist is ErrNotFound. The detail sink
+// writes it for a run of any tenant.
 func (s *Store) SetBenchmarkPointDetail(runID uint, seq int, path string) error {
-	result := s.db.Model(&BenchmarkPoint{}).Where("run_id = ? AND seq = ?", runID, seq).Update("detail_path", path)
+	result := acrossTenants(s.db).db.Model(&BenchmarkPoint{}).Where("run_id = ? AND seq = ?", runID, seq).Update("detail_path", path)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -110,53 +94,10 @@ func (s *Store) SetBenchmarkPointDetail(runID uint, seq int, path string) error 
 	return nil
 }
 
-func (s *Store) SetBenchmarkSpec(id uint, spec string) error {
-	return s.db.Model(&BenchmarkRun{}).Where("id = ?", id).Update("search", spec).Error
-}
-
-func (s *Store) CancelBenchmarkRun(id uint, reason string) error {
-	run, err := s.GetBenchmarkRun(id)
-	if err != nil {
-		return err
-	}
-	if terminalBenchmarkState(run.State) {
-		return nil
-	}
-	now := time.Now().UTC()
-	updates := map[string]any{"state": "canceled", "error": reason, "ended_at": now, "updated_at": now}
-	result := s.db.Model(&BenchmarkRun{}).
-		Where("id = ? AND state IN ?", id, []string{"", "queued", "pending", "running"}).Updates(updates)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected > 0 && s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(id), "canceled")
-	}
-	return nil
-}
-
-func (s *Store) DeleteBenchmarkRun(id uint) error {
-	run, err := s.GetBenchmarkRun(id)
-	if err != nil {
-		return err
-	}
-	if BenchmarkRunOpen(run.State) {
-		return ErrBenchmarkActive
-	}
-	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("run_id = ?", id).Delete(&BenchmarkPoint{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&BenchmarkRun{}, id).Error
-	}); err != nil {
-		return err
-	}
-	if s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(id), "deleted")
-	}
-	return nil
-}
-
+// ApplyBenchmarkStatus records an executor's status report of a run of any
+// tenant: an agent's, or the server executor's (ADR 0099 decision 6). The
+// run is found by id across tenants and its points are written through its
+// tenant.
 func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) error {
 	run, err := s.GetBenchmarkRun(st.ID)
 	if err != nil {
@@ -180,7 +121,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 			var retained proto.BenchmarkStatus
 			if json.Unmarshal([]byte(run.Progress), &retained) == nil {
 				retained.Warmup = retainBenchmarkWarmup(retained.Warmup, st.Warmup)
-				if err := s.db.Model(&BenchmarkRun{}).Where("id = ? AND state = ? AND progress = ?", run.ID, "canceled", run.Progress).Update("progress", string(mustJSON(retained))).Error; err != nil {
+				if err := acrossTenants(s.db).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ? AND progress = ?", run.ID, "canceled", run.Progress).Update("progress", string(mustJSON(retained))).Error; err != nil {
 					return err
 				}
 			}
@@ -189,7 +130,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 		// its final canceled point evidence without reopening the run or
 		// overwriting an already retained point.
 		if run.State == "canceled" && (st.State == "running" || st.State == "canceled") && len(st.Point) > 0 {
-			return s.preserveCanceledBenchmarkPoint(run.ID, st.Point)
+			return s.preserveCanceledBenchmarkPoint(run.TenantID, run.ID, st.Point)
 		}
 		return nil
 	}
@@ -227,33 +168,32 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 	}
 	applied := false
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&BenchmarkRun{}).
+		result := acrossTenants(tx).db.Model(&BenchmarkRun{}).
 			Where("id = ? AND state IN ?", st.ID, allowed).Updates(updates)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
 		applied = true
-		scoped := &Store{db: tx}
 		// Warnings merge with what the run holds in this transaction, so one
 		// another writer added meanwhile (the detail sink) is kept.
-		if err := scoped.mergeBenchmarkWarnings(st.ID, st.Warnings); err != nil {
+		if err := mergeBenchmarkWarnings(tx, st.ID, st.Warnings); err != nil {
 			return err
 		}
 		if len(st.Point) > 0 {
 			if p, ok := decodeBenchmarkPoint(st.Point); ok {
 				p.RunID = st.ID
-				if err := scoped.UpsertBenchmarkPoint(&p); err != nil {
+				if err := upsertBenchmarkPoint(markTenant(tx, run.TenantID), &p); err != nil {
 					return err
 				}
 			}
 		}
 		if st.State == "done" || st.State == "failed" {
-			points, err := scoped.ListBenchmarkPoints(st.ID)
-			if err != nil {
+			var points []BenchmarkPoint
+			if err := pointsOf(markTenant(tx, run.TenantID), st.ID).Order("seq asc").Find(&points).Error; err != nil {
 				return err
 			}
 			if verdict, ok := computeBenchmarkVerdict(run, points, st); ok {
-				return tx.Model(&BenchmarkRun{}).Where("id = ?", st.ID).
+				return acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", st.ID).
 					Update("verdict", string(mustJSON(verdict))).Error
 			}
 		}
@@ -269,7 +209,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 			return err
 		}
 		if current.State == "canceled" && (st.State == "running" || st.State == "canceled") && len(st.Point) > 0 {
-			return s.preserveCanceledBenchmarkPoint(st.ID, st.Point)
+			return s.preserveCanceledBenchmarkPoint(current.TenantID, st.ID, st.Point)
 		}
 		return nil
 	}

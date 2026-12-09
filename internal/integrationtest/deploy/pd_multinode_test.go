@@ -116,7 +116,7 @@ func runPDMultiNodeDecodeRebuild(t *testing.T, firstLaunchFails bool) {
 		t.Fatalf("follower side channel host = %q", followerSpec.Env["VLLM_NIXL_SIDE_CHANNEL_HOST"])
 	}
 
-	key, err := env.Store().CreateAPIKey("pd-group", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("pd-group", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

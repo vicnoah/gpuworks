@@ -283,6 +283,9 @@ export interface InstanceEvent {
   id: number;
   /** The instance the entry belongs to; absent on an entry for the deployment itself. */
   instance_uuid?: string;
+  /** The node that instance ran on, and its display name; absent when not known. */
+  node_uuid?: string;
+  node_name?: string;
   kind: string;
   code?: string;
   params?: Record<string, unknown>;

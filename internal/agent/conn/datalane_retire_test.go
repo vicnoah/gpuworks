@@ -266,12 +266,14 @@ func TestDataLaneRetire_TelemetryMovesToTheNewLane(t *testing.T) {
 
 // A redial the cluster refuses while it settles on its leader (503, or
 // stale_session from the new leader's wait) is retried every 200-400ms for
-// about three seconds, then with the usual backoff.
+// about three seconds. Past that window a 503 is retried with the usual
+// backoff, and a stale_session ends the ctrl connection: the leader still
+// holds no session under its id (ADR 0110 decision 10.9).
 func TestDataLaneRetire_RefusedRedialRetriesQuicklyThenBacksOff(t *testing.T) {
 	for _, refusal := range []string{"503", proto.RejectStaleSession} {
 		t.Run(refusal, func(t *testing.T) {
 			s := &laneTestServer{sessionID: "sess-1"}
-			c, _, _ := runRetiring(t, s)
+			c, _, stop := runRetiring(t, s)
 			waitDataLane(t, c, true)
 			old := waitServerLane(t, s, nil)
 			s.mu.Lock()
@@ -296,6 +298,18 @@ func TestDataLaneRetire_RefusedRedialRetriesQuicklyThenBacksOff(t *testing.T) {
 				if gap := times[i].Sub(times[i-1]); gap < 150*time.Millisecond {
 					t.Fatalf("retry %d came %v after the previous, want at least about 200ms", i, gap)
 				}
+			}
+			if refusal == proto.RejectStaleSession {
+				// Past the window the ctrl connection ends by itself.
+				waitFor(t, "the ctrl connection to end", c.ysess.IsClosed)
+				if err := stop(); !errors.Is(err, errServerEndedSession) {
+					t.Fatalf("Run ended with %v, want the server-ended session", err)
+				}
+				times = s.helloTimestamps()
+				if last := times[len(times)-1].Sub(times[0]); last < retireFastRetryWindow-500*time.Millisecond {
+					t.Fatalf("the ctrl connection ended %v into the quick window, want past its %v", last, retireFastRetryWindow)
+				}
+				return
 			}
 			// Past the window the usual backoff takes over.
 			time.Sleep(4 * time.Second)

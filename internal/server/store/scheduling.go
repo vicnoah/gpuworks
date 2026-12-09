@@ -40,7 +40,7 @@ func (s *Store) WithSchedulingTx(ctx context.Context, fn func(*SchedulingTx) err
 	}
 	var decision *SchedulingTx
 	err = s.schedulingWriteTransaction(ctx, func(tx *gorm.DB) error {
-		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, secretbox: s.secretbox}}
+		decision = &SchedulingTx{store: &Store{db: tx, readDB: tx, storeState: &storeState{secretbox: s.secretbox}}}
 		if err := s.rejectStaleSchedulingEpoch(tx, epoch); err != nil {
 			return err
 		}
@@ -188,7 +188,8 @@ func (t *SchedulingTx) CreateInstance(i *Instance) error {
 		t.err = e
 		return e
 	}
-	e = addEventTo(t.store.db, tenant, &InstanceEvent{InstanceID: i.ID, InstanceUUID: i.UUID, DeploymentID: i.DeploymentID}, "state", instanceEventCreated, map[string]any{"state": i.State})
+	ev := instanceEventOf(t.store.db, i)
+	e = addEventTo(t.store.db, tenant, &ev, "state", instanceEventCreated, map[string]any{"state": i.State})
 	if e != nil {
 		t.err = e
 		return e

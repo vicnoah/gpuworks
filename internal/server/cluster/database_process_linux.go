@@ -136,6 +136,15 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	queryCtx, stopQuery := context.WithCancel(context.Background())
 	queried := make(chan struct{})
 	db := &Database{SQL: normal, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
+		// A leader hands over before its process stops: the process
+		// itself only steps down when interrupted (GWKS-765).
+		handOverLeadership(info.ID, handoverBound(tier), func(ctx context.Context) (leadershipNode, error) {
+			c, err := client.New(ctx, info.Address, client.WithDialFunc(dial))
+			if err != nil {
+				return nil, err
+			}
+			return localLeadershipNode{c: c, self: info.ID}, nil
+		}, nil)
 		stopQuery()
 		<-queried
 		return stopDatabaseNode(process, helperStopWait)
@@ -243,6 +252,44 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	process.guard()
 	return db, nil
 }
+
+// localLeadershipNode is a member's own database node, as a stop's handover
+// asks it.
+type localLeadershipNode struct {
+	c    *client.Client
+	self uint64
+}
+
+func (n localLeadershipNode) Leader(ctx context.Context) (uint64, error) {
+	leader, err := n.c.Leader(ctx)
+	if err != nil || leader == nil {
+		return 0, err
+	}
+	return leader.ID, nil
+}
+
+func (n localLeadershipNode) OtherVoters(ctx context.Context) (int, error) {
+	members, err := n.c.Cluster(ctx)
+	if err != nil {
+		return 0, err
+	}
+	voters := 0
+	for _, m := range members {
+		if m.ID != n.self && m.Role == client.Voter {
+			voters++
+		}
+	}
+	return voters, nil
+}
+
+// TransferToAnyVoter asks for a transfer to voter 0: the node picks one
+// whose log is up to date, if any, and answers once it no longer leads,
+// or with an error once its own election timeout passes with it leading.
+func (n localLeadershipNode) TransferToAnyVoter(ctx context.Context) error {
+	return n.c.Transfer(ctx, 0)
+}
+
+func (n localLeadershipNode) Close() error { return n.c.Close() }
 
 // stopDatabaseNode stops the node's process, the last step of a server's
 // close, and records it: the counterpart of "database node started", with how

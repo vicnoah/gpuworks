@@ -147,13 +147,17 @@ for remote in $remotes; do
 done
 
 database_migration=0
+database_migrations=
 if [ "$adopted_release" = false ]; then
   database_migration=$(go run ./cmd/gpuworks database-migration)
+  # Every migration, not only the highest: a console checks that a release
+  # has each migration its database records.
+  database_migrations=$(go run ./cmd/gpuworks database-migrations)
 fi
 
 tree="$work/tree"
 "$work/gpuworks-dist" assemble -channel "$channel" -dist "$dist" -out "$tree" -release-id "$release_id" \
-  -commit "$commit" -built-at "$built_at" -database-migration "$database_migration" -adopted="$adopted_release" -keep "$keep" -previous-index "$previous_index"
+  -commit "$commit" -built-at "$built_at" -database-migration "$database_migration" -database-migrations "$database_migrations" -adopted="$adopted_release" -keep "$keep" -previous-index "$previous_index"
 
 # Refuse a stale seed or a registry tag that no longer serves its matrix pin
 # before uploading the immutable tree or changing any channel pointer.

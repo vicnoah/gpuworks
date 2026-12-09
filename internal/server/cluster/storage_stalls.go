@@ -84,7 +84,27 @@ type storageStalls struct {
 	// the warning. The start of a database process is its tracker's
 	// (roleTracker.started), not the window's.
 	awaitedUpgrade time.Time
+	// pastElection is when the window last counted a record whose stall
+	// was longer than the election timeout; zero before it has. The other
+	// members ask it before they are handed the leadership (ADR 0125
+	// decision 9). leaderStalls receives each such record that arrives
+	// while this member leads, outside the lock; nil receives none.
+	pastElection time.Time
+	leaderStalls *func(StallPastElection)
 }
+
+// StallPastElection is one record the window counted whose stall, the
+// longer of its log write and its main loop's lateness, was longer than the
+// election timeout it was measured against: for that long this member's
+// database neither wrote nor answered, and a leader that does so keeps its
+// followers waiting rather than letting them elect another (ADR 0125
+// decision 9).
+type StallPastElection struct {
+	LogWrite, LoopLate, ElectionTimeout time.Duration
+}
+
+// Stall is the longer of the two measures.
+func (s StallPastElection) Stall() time.Duration { return max(s.LogWrite, s.LoopLate) }
 
 func newStorageStalls(now func() time.Time, log func() *slog.Logger) *storageStalls {
 	if log == nil {
@@ -144,6 +164,13 @@ func (s *storageStalls) minuteAt(at time.Time) int64 {
 // were measured against count; a measure that is missing or unreadable is no
 // evidence, and neither is a record of a start or an upgrade.
 func (s *storageStalls) observe(fields []roleField, started time.Time) {
+	s.observeAs(fields, started, false)
+}
+
+// observeAs is observe for a member that leads, or not, as the record
+// arrives: a counted record past the election timeout of a member that
+// leads goes to leaderStalls too.
+func (s *storageStalls) observeAs(fields []roleField, started time.Time, leads bool) {
 	if roleValue(fields, "event") != "health" {
 		return
 	}
@@ -175,9 +202,58 @@ func (s *storageStalls) observe(fields []roleField, started time.Time) {
 		slot.logWrite, slot.loopLate = max(slot.logWrite, logWrite), max(slot.loopLate, loopLate)
 		s.electionTimeout = timeout
 	}
+	var stalled func(StallPastElection)
+	past := StallPastElection{LogWrite: logWrite, LoopLate: loopLate, ElectionTimeout: timeout}
+	if past.Stall() > timeout {
+		s.pastElection = now
+		if leads && s.leaderStalls != nil {
+			stalled = *s.leaderStalls
+		}
+	}
 	r, change := s.evaluateLocked(now)
 	s.mu.Unlock()
 	s.logChange(change, r)
+	if stalled != nil {
+		stalled(past)
+	}
+}
+
+// sincePastElection is how long ago the window last counted a record past
+// the election timeout; false when it has not since it began.
+func (s *storageStalls) sincePastElection() (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pastElection.IsZero() {
+		return 0, false
+	}
+	return max(s.now().Sub(s.pastElection), 0), true
+}
+
+// watchLeaderStalls has stalled receive the window's records past the
+// election timeout that arrive while this member leads, until the returned
+// function is called. One receiver at a time: a later one replaces it, and
+// the stop of a replaced one leaves the later one in place.
+func (s *storageStalls) watchLeaderStalls(stalled func(StallPastElection)) (stop func()) {
+	receiver := &stalled
+	s.mu.Lock()
+	s.leaderStalls = receiver
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		if s.leaderStalls == receiver {
+			s.leaderStalls = nil
+		}
+		s.mu.Unlock()
+	}
+}
+
+// SinceStallPastElection is how long ago this server process's window
+// counted a record of its database stalling for longer than the election
+// timeout; false when it has not since the process started. Records of a
+// start or of a cluster upgrade are not counted (stallsStartGrace,
+// stallsUpgradeGrace).
+func SinceStallPastElection() (time.Duration, bool) {
+	return processStorageStalls.sincePastElection()
 }
 
 // within reports that now is less than grace after at (never for a zero at).

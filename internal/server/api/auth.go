@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -445,23 +448,57 @@ func sessionOnly(next http.Handler) http.Handler {
 	})
 }
 
-func tokenAllowsWrite(t *store.PlatformToken) bool {
-	return t == nil || t.Scope == store.PlatformTokenWrite
+// tokenAllows reports whether t may make a request of effect: a read token
+// reads and previews, a recoverable token also makes recoverable changes, a
+// write token - and a request with no token - anything its user may.
+func tokenAllows(t *store.PlatformToken, effect aihelper.Effect) bool {
+	if t == nil {
+		return true
+	}
+	switch t.Scope {
+	case store.PlatformTokenWrite:
+		return true
+	case store.PlatformTokenRecoverable:
+		return effect != aihelper.EffectIrreversible
+	default:
+		return effect == aihelper.EffectRead
+	}
 }
 
-// readTokensRead lets a read token only read: GET, HEAD and OPTIONS.
-func readTokensRead(next http.Handler) http.Handler {
+// tokenMayTake reports whether t may take act, judged by the most a route
+// of act does (actionEffect): the projection DTO action fields need.
+func tokenMayTake(t *store.PlatformToken, act auth.Action) bool {
+	return tokenAllows(t, actionEffect(act))
+}
+
+// tokensWithinScope lets a platform token make only requests its scope
+// reaches, judged by the effect of the route matched (route_effects.go).
+func tokensWithinScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if t := requestToken(r); !tokenAllowsWrite(t) {
-			switch r.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
-			default:
-				writeProductError(w, http.StatusForbidden, ErrorPlatformTokenReadOnly, "a read token can only read", map[string]any{"scope": t.Scope})
+		if t := requestToken(r); t != nil && t.Scope != store.PlatformTokenWrite {
+			effect := routeEffect(r.Method, matchedPattern(r), r.URL.Query())
+			if !tokenAllows(t, effect) {
+				if t.Scope == store.PlatformTokenRecoverable {
+					writeProductError(w, http.StatusForbidden, ErrorPlatformTokenRecoverableOnly, "a recoverable token cannot make irreversible changes", map[string]any{"scope": t.Scope, "effect": effect})
+				} else {
+					writeProductError(w, http.StatusForbidden, ErrorPlatformTokenReadOnly, "a read token can only read", map[string]any{"scope": t.Scope})
+				}
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// matchedPattern is the route pattern the request matched, or its path when
+// routing has not named one.
+func matchedPattern(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil {
+		if p := rc.RoutePattern(); p != "" {
+			return p
+		}
+	}
+	return r.URL.Path
 }
 
 // withClaims hands the signed-in user's claims to next through the request

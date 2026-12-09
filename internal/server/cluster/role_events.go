@@ -227,7 +227,7 @@ func (t *roleTracker) record(record string) {
 		attrs = append(attrs, f.key, f.value)
 	}
 	if t.stalls != nil {
-		t.stalls.observe(fields, t.started)
+		t.stalls.observeAs(fields, t.started, t.leads())
 	}
 	log := t.log()
 	file, leftOut, decisiveLeftOut := t.admit(fields)
@@ -253,6 +253,14 @@ func (t *roleTracker) record(record string) {
 			log.Info("cluster database leader kept after a campaign", summary...)
 		}
 	}
+}
+
+// leads reports whether this member leads as far as its records say: it is
+// the leader it last found and has not lost it since.
+func (t *roleTracker) leads() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.self != "" && t.leader == t.self && t.lostAt.IsZero()
 }
 
 // follow returns the summary to write when this record names the leader this

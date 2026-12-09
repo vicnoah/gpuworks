@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/deploy"
@@ -159,5 +160,112 @@ func TestOnlyAnEvaluationThatAsksNamesTheHolders(t *testing.T) {
 	}
 	if got := preview.Refusal(c.node, yieldpolicy.Policy{Yield: yieldpolicy.Never}); got.Code != scheduler.ReasonDoesNotWaitForYield {
 		t.Fatalf("evaluation refusal = %+v", got)
+	}
+}
+
+// Cards are shared by every tenant, but a held refusal names only the
+// holders of the launch's tenant: another tenant's are counted in
+// other_tenants, never named (ADR 0099 decision 7). With every holder in the
+// launch's tenant the params carry no other_tenants, as before tenants.
+func TestAHeldRefusalNamesOnlyTheLaunchTenantsHolders(t *testing.T) {
+	c := newYieldCards(t, 2)
+	// The default tenant's deployment first: the fixture owns it by account
+	// 1, which must not be the second tenant's account.
+	mine := c.deployment(t, "mine-batch", yieldpolicy.Never)
+	c.instance(t, mine, "mine-1", "[0]", 0)
+	if err := c.st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := c.st.InTenant(2).CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := &store.Deployment{TenantID: 2, OwnerAccountID: carol.ID, Name: "their-secret-batch", ModelID: 1, NodeID: c.node.ID, ServedName: "their-secret-batch", Engine: "vllm", State: "active", Replicas: 1}
+	theirs.SetPolicy(yieldpolicy.Policy{Yield: yieldpolicy.Never})
+	theirs, err = createDeployment(c.st, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.instance(t, theirs, "theirs-1", "[1]", 0)
+
+	held := c.held(t, yieldpolicy.Idle, 2)
+	if held == nil {
+		t.Fatal("a two-card launch over two never holders is not held")
+	}
+	p, _ := yieldpolicy.Parse(yieldpolicy.Idle, yieldpolicy.Overrides{})
+	for _, launch := range []store.TenantID{0, store.DefaultTenantID} {
+		held.Tenant = launch
+		got := jsonText(t, HeldRefusal(c.node, p, held).Params)
+		if got != `{"blockers":[{"deployment":"mine-batch","policy":"never"}],"gpus":[0,1],"holders":[],"node":"cards-node","other_tenants":1}` {
+			t.Fatalf("the default tenant's refusal = %s", got)
+		}
+	}
+	held.Tenant = 2
+	got := jsonText(t, HeldRefusal(c.node, p, held).Params)
+	if got != `{"blockers":[{"deployment":"their-secret-batch","policy":"never"}],"gpus":[0,1],"holders":[],"node":"cards-node","other_tenants":1}` {
+		t.Fatalf("tenant 2's refusal = %s", got)
+	}
+	// The planner carries the launch's tenant into the refusal.
+	input := Input{
+		Model: &store.Model{ID: 1, Name: "m", WeightBytes: 8 << 30}, Node: c.node, Engine: "vllm",
+		Quick: deploy.LaunchConfig{GPUMemUtil: 0.6}, YieldPolicy: yieldpolicy.Idle, ExplainHolders: true, Tenant: 2,
+		GPUIndexes: []int{0, 1},
+	}
+	preview := input.Evaluate(c.st)
+	if preview.Held == nil || preview.Held.Tenant != 2 {
+		t.Fatalf("the evaluation's held launch = %+v, want tenant 2's", preview.Held)
+	}
+	if text := jsonText(t, preview.Refusal(c.node, p).Params); strings.Contains(text, "mine-batch") || !strings.Contains(text, `"other_tenants":1`) {
+		t.Fatalf("tenant 2's evaluation refusal = %s", text)
+	}
+}
+
+// The controller's refusals follow the same rule (ADR 0099 decision 7): a
+// launch waiting for holders to yield, or kept off sleepers' cards, names
+// only the deployments and instances of its own tenant, and counts another
+// tenant's deployments in other_tenants. With every holder in the launch's
+// tenant the params carry no other_tenants, as before tenants.
+func TestYieldAndReservedRefusalsNameOnlyTheLaunchTenantsDeployments(t *testing.T) {
+	node := &store.Node{Name: "cards-node"}
+	p, _ := yieldpolicy.Parse(yieldpolicy.Idle, yieldpolicy.Overrides{})
+	anytime, _ := yieldpolicy.Parse(yieldpolicy.Anytime, yieldpolicy.Overrides{})
+	yield := &LaunchYield{GPUIndexes: []int{0, 1}, Holders: []YieldHolder{
+		{DeploymentID: 1, Deployment: "mine", Policy: anytime, Instance: "mine-1", Tenant: store.DefaultTenantID},
+		{DeploymentID: 2, Deployment: "their-secret", Policy: anytime, Instance: "theirs-1", Tenant: 2},
+		{DeploymentID: 2, Deployment: "their-secret", Policy: anytime, Instance: "theirs-2", Tenant: 2},
+	}}
+	for _, launch := range []store.TenantID{0, store.DefaultTenantID} {
+		yield.Tenant = launch
+		if got := jsonText(t, YieldRefusal(node, p, yield).Params); got != `{"holders":[{"at_once":true,"deployment":"mine"}],"instances":["mine-1"],"node":"cards-node","other_tenants":1}` {
+			t.Fatalf("the default tenant's waiting_for_yield = %s", got)
+		}
+	}
+	yield.Tenant = 2
+	if got := jsonText(t, YieldRefusal(node, p, yield).Params); got != `{"holders":[{"at_once":true,"deployment":"their-secret"}],"instances":["theirs-1","theirs-2"],"node":"cards-node","other_tenants":1}` {
+		t.Fatalf("tenant 2's waiting_for_yield = %s", got)
+	}
+	yield.Holders = yield.Holders[:1]
+	yield.Tenant = store.DefaultTenantID
+	if got := jsonText(t, YieldRefusal(node, p, yield).Params); strings.Contains(got, "other_tenants") {
+		t.Fatalf("one tenant's waiting_for_yield = %s, want no other_tenants", got)
+	}
+
+	reserved := &LaunchReserved{GPUIndexes: []int{0}, Tenant: 2, Sleepers: []ReservedSleeper{
+		{DeploymentID: 1, Deployment: "mine", Policy: p, Tenant: store.DefaultTenantID},
+		{DeploymentID: 2, Deployment: "their-secret", Policy: p, Tenant: 2},
+	}}
+	if got := jsonText(t, ReservedRefusal(node, reserved).Params); got != `{"gpus":[0],"node":"cards-node","other_tenants":1,"sleepers":[{"deployment":"their-secret","policy":"idle"}]}` {
+		t.Fatalf("tenant 2's reserved_for_sleepers = %s", got)
+	}
+	reserved.Tenant = 0
+	reserved.Sleepers = reserved.Sleepers[:1]
+	if got := jsonText(t, ReservedRefusal(node, reserved).Params); got != `{"gpus":[0],"node":"cards-node","sleepers":[{"deployment":"mine","policy":"idle"}]}` {
+		t.Fatalf("one tenant's reserved_for_sleepers = %s", got)
+	}
+
+	// The controller plans a deployment's launch in the deployment's tenant.
+	req, _, _, err := DeploymentLaunch(&store.Deployment{ID: 9, TenantID: 2, Engine: "vllm"}, nil, node, &store.Model{}, nil)
+	if err != nil || req.Tenant != 2 {
+		t.Fatalf("the controller's launch = tenant %d (%v), want the deployment's tenant 2", req.Tenant, err)
 	}
 }

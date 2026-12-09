@@ -76,7 +76,7 @@ func TestRestartedAppRetainsRequestHistoryAndQuality(t *testing.T) {
 		}
 		return false
 	})
-	key, err := env.Store().CreateAPIKey("restart-key", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("restart-key", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,8 @@ import (
 const launchFactsUnknown = "unknown"
 
 func (a *apiHandlers) getInstanceLaunchFacts(w http.ResponseWriter, r *http.Request) {
-	instance, err := a.d.Store.InstanceByUUID(chi.URLParam(r, "uuid"))
+	tenant := a.inTenant(r)
+	instance, err := tenant.InstanceByUUID(chi.URLParam(r, "uuid"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -28,7 +29,7 @@ func (a *apiHandlers) getInstanceLaunchFacts(w http.ResponseWriter, r *http.Requ
 		RuntimeObservation:           runtimeObservation,
 		RuntimeObservationReceivedAt: instance.RuntimeObservationReceivedAt,
 	}
-	if deployment, err := a.d.Store.GetDeployment(instance.DeploymentID); err == nil {
+	if deployment, err := tenant.Deployment(instance.DeploymentID); err == nil {
 		env := map[string]string{}
 		if strings.TrimSpace(deployment.Env) != "" {
 			_ = json.Unmarshal([]byte(deployment.Env), &env)

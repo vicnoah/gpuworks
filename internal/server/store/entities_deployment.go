@@ -32,7 +32,7 @@ type Deployment struct {
 	TemplateSpecName         string `gorm:"size:160;index"`
 	TemplateScenario         string `gorm:"size:32"`
 	TemplateDeviated         bool
-	CatalogSelectionSnapshot string `gorm:"column:template_snapshot;type:text"`                                 // JSON deploy.CatalogSelection; carries the template layer of the container limits (cpu_limit_millis, memory_limit_bytes; ADR 0121)
+	CatalogSelectionSnapshot string `gorm:"column:template_snapshot;type:text"`                                 // JSON deploy.CatalogSelection; carries the template layer of the container limits (cpu_limit_millis, memory_limit_bytes; ADR 0121) and, for a deployment created on another image, the template's own (template_image)
 	NodeID                   uint   `gorm:"index"`                                                              // user-selected node (system selects GPUs)
 	NodeIDs                  string `gorm:"type:text"`                                                          // JSON []uint for distributed deployments; read through StoredNodeIDs
 	ServedName               string `gorm:"size:128;index;index:idx_deployments_tenant_served_name,priority:2"` // model name for /v1 routing
@@ -259,6 +259,14 @@ type Instance struct {
 	// (pdmode.Role*); empty for every other deployment. It is independent of
 	// DistRole, which ranks a multi-node group.
 	Role string `gorm:"size:32;index"`
+	// ReplacesInstance is the UUID of the instance on a draining node this
+	// one was started to take over from (a drain starts the new replica
+	// before it stops the old), written with the row; empty for every
+	// other instance. A pool deployment's replicas are interchangeable, so
+	// this is the only record of which one replaces which: the count limits
+	// credit one replacement per replica and release the replica once it
+	// runs (ADR 0102, 实施状态 item 8).
+	ReplacesInstance string `gorm:"size:64;not null;default:''"`
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -276,7 +284,13 @@ type Instance struct {
 // Because the instance row may be gone by the time an event is read, the row
 // carries its own identity: InstanceUUID is what the API addresses instances by,
 // and DeploymentID is what groups an instance's history plus any scheduling
-// entries that were recorded before an instance existed at all.
+// entries that were recorded before an instance existed at all. NodeUUID is
+// the node the instance ran on when the entry was written, for the same
+// reason: once the instance row is deleted, nothing else says where it was.
+// An instance is placed on one node for its whole life (a multi-node group is
+// one instance row per member, each on its own node), so one column per row
+// is the whole fact. It is empty on a deployment's own entries, on entries
+// written before the column existed, and when the instance was not placed.
 //
 // Ownership: tenant, from Deployment or DeletedDeployment.
 type InstanceEvent struct {
@@ -284,6 +298,7 @@ type InstanceEvent struct {
 	InstanceID   uint      `gorm:"index"` // 0 when the event predates any instance (e.g. scheduling)
 	InstanceUUID string    `gorm:"size:64;index"`
 	DeploymentID uint      `gorm:"index"`
+	NodeUUID     string    `gorm:"size:64"`
 	Kind         string    `gorm:"size:32"` // state | schedule | error | injected
 	Code         string    `gorm:"size:64"`
 	Message      string    `gorm:"size:1024"`

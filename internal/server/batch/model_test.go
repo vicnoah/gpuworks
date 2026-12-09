@@ -22,6 +22,9 @@ import (
 // unknown, one in failing is a store failure. A name serves every batch
 // endpoint unless endpoints lists the ones it serves.
 type fakeModels struct {
+	// tenant, when set, is the one tenant whose deployments serve the
+	// names: another tenant knows none of them.
+	tenant    uint
 	states    map[string]ModelState
 	endpoints map[string][]string
 	failing   map[string]bool
@@ -41,11 +44,14 @@ func (f fakeModels) entry(name string) ModelEntry {
 
 // List is every name of the table but the unknown ones, the best first and
 // then by name, as Models.List says.
-func (f fakeModels) List() ([]ModelEntry, error) {
+func (f fakeModels) List(tenant uint) ([]ModelEntry, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	out := []ModelEntry{}
+	if f.tenant != 0 && tenant != f.tenant {
+		return out, nil
+	}
 	for name, state := range f.states {
 		if state != ModelUnknown {
 			out = append(out, f.entry(name))
@@ -60,9 +66,12 @@ func (f fakeModels) List() ([]ModelEntry, error) {
 	return out, nil
 }
 
-func (f fakeModels) Lookup(name string) (ModelEntry, error) {
+func (f fakeModels) Lookup(tenant uint, name string) (ModelEntry, error) {
 	if f.failing[name] {
 		return ModelEntry{Name: name}, errors.New("store is down")
+	}
+	if f.tenant != 0 && tenant != f.tenant {
+		return ModelEntry{Name: name}, nil
 	}
 	return f.entry(name), nil
 }
@@ -233,7 +242,7 @@ func TestCreateBatchChecksTheModel(t *testing.T) {
 	if err != nil || b.Model != "real" || len(b.Warnings) != 0 {
 		t.Fatalf("available: %+v err=%v", b, err)
 	}
-	stored, _ := r.repo.GetBatch(b.ID)
+	stored, _ := r.repo.GetBatch(0, b.ID)
 	if stored.Model != "real" || len(stored.Warnings) != 0 {
 		t.Fatalf("stored = %+v", stored)
 	}
@@ -242,7 +251,7 @@ func TestCreateBatchChecksTheModel(t *testing.T) {
 	if err != nil || b.Model != "held" || len(b.Warnings) != 1 || b.Warnings[0].Code != WarningModelSleepHeld {
 		t.Fatalf("held: %+v err=%v", b, err)
 	}
-	if stored, _ := r.repo.GetBatch(b.ID); len(stored.Warnings) != 0 {
+	if stored, _ := r.repo.GetBatch(0, b.ID); len(stored.Warnings) != 0 {
 		t.Fatalf("a warning was stored: %+v", stored.Warnings)
 	}
 

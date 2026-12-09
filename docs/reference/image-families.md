@@ -104,7 +104,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
   `UPDATE_SOURCES_UNAVAILABLE`，索引可用但没有源提供与索引一致的目录文件时返回 502 `UPDATE_DOWNLOAD_FAILED`
   （`detail` 都列出每个源的原因），渠道没有发布镜像目录时返回 404 `UPDATE_NOT_PUBLISHED`，库都不动。
 - **上传 manifest**：`POST /api/v1/images/import`，请求体就是 manifest JSON 本身。服务器不能访问公网时用它：
-  在能联网的机器上下载签名渠道索引中 `image_catalog_v5.path` 对应的文件；读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
+  在能联网的机器上下载签名渠道索引中 `image_catalog_v6.path` 对应的文件；读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
   正式发布的兼容目录版本形如 `2026-12-02.0123abcd-schema4`、`2026-12-02.0123abcd-schema3`。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
 
 两条路径都把本次的 `catalog_version` 记为当前目录版本，设置页「版本与更新」据此显示是否有更新。
@@ -132,14 +132,16 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
 {"catalog_version":"2026-10-09.f085e40b","created":0,"updated":25,"deleted":0,"deprecated":0,"skipped":[],"series":[...]}
 ```
 
+系统镜像目录的 Omni 声明随镜像行写入控制面数据库。导入或同步后，部署评估会读取新声明，主节点切换和数据库恢复后也使用这份声明。从目录撤回但仍被保留的旧镜像会清除 Omni 声明，标签和镜像源仍可用于已有部署。未收录的镜像（例如 MiniMax H3 FastH3 模板的社区镜像）或没有声明的镜像，在最终命令带有 `--omni` 时提示能力未知。
+
 ### manifest 格式
 
-内嵌种子使用 schema 5，服务端兼容导入 schema 2、3、4。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 4、schema 3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
+内嵌种子使用 schema 6，兼容导入 schema 2 至 5。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
 `IMAGE_MANIFEST_INVALID`。`catalog_version` 必填，形如 `<日期>.<内容 hash 前 8 位>`，日期为 `YYYY-MM-DD`（生成器拒绝其他格式），用于展示、日志与更新时的等值比较；可选的 `sha256` 是正文完整性哈希（按 `sha256` 字段置空后的规范 JSON 计算），存在时不匹配即拒绝。
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "catalog_version": "2026-10-09.f085e40b",
   "sha256": "<正文 sha256，可选>",
   "series": [

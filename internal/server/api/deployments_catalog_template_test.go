@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,16 @@ func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handle
 	t.Cleanup(func() { _ = st.Close() })
 	signer, member := roleTestToken(t, st, "member")
 	_, admin := roleTestToken(t, st, "admin")
+	// The handler reads the deployment in the caller's tenant before the
+	// exporter does (ADR 0099 decision 6), so deployment 7 is a row. A test
+	// that builds the router twice opens the same database again.
+	if _, err := st.InTenant(store.DefaultTenantID).Deployment(7); errors.Is(err, store.ErrNotFound) {
+		if _, err := createDeployment(st, &store.Deployment{ID: 7, Name: "exported", ServedName: "exported"}); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
 	return Router(Deps{Store: st, AuthSigner: signer, CatalogTemplates: exporter}), member, admin
 }
 

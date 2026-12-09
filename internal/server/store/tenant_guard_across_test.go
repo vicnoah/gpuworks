@@ -2,7 +2,13 @@
 
 package store
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
 
 // Run with the tag that compiles the check in, as make test does:
 //
@@ -148,4 +154,150 @@ func TestTenantGuardChecksDeploymentOwnersAndInstanceTenants(t *testing.T) {
 	refused(t, "a read of another tenant's events", h.Where("deployment_id = ?", owned.ID).Find(&[]InstanceEvent{}).Error)
 	refused(t, "a read of deployments without the tenant", h.Where("id = ?", owned.ID).Find(&[]Deployment{}).Error)
 	refused(t, "a read of another tenant's deployments", second.deployments(h).Find(&[]Deployment{}).Error)
+}
+
+// An API key is inserted in its owner's tenant, a key without an owner only
+// in the default tenant, and a grant names a key and a deployment of the
+// handle's tenant (ADR 0099 decisions 1 and 2).
+func TestTenantGuardChecksAPIKeyOwnersAndGrants(t *testing.T) {
+	st := newTestStore(t)
+	first, second := probe(t, st)
+	dora, _, err := first.CreateExternalUser("dora", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, other := probeTenantGuard(first.db()), probeTenantGuard(second.db())
+	refused(t, "a key owned by another tenant's account", h.Create(&APIKey{TenantID: DefaultTenantID, Prefix: "gw_a", UserID: carol.ID}).Error)
+	refused(t, "a key without an owner outside the default tenant", other.Create(&APIKey{TenantID: 2, Prefix: "gw_b"}).Error)
+	mine := &APIKey{TenantID: DefaultTenantID, Prefix: "gw_c", UserID: dora.ID}
+	passed(t, "a key owned by an account of its tenant", h.Create(mine).Error)
+	passed(t, "the default key", h.Create(&APIKey{TenantID: DefaultTenantID, Prefix: "gw_d"}).Error)
+	theirs := &APIKey{TenantID: 2, Prefix: "gw_e", UserID: carol.ID}
+	passed(t, "a key of tenant 2", other.Create(theirs).Error)
+
+	dep := &Deployment{TenantID: 2, OwnerAccountID: carol.ID, Name: "d"}
+	passed(t, "tenant 2's deployment", other.Create(dep).Error)
+	refused(t, "a grant of another tenant's deployment", h.Create(&APIKeyDeployment{APIKeyID: mine.ID, DeploymentID: dep.ID}).Error)
+	refused(t, "a grant on another tenant's key", h.Create(&APIKeyDeployment{APIKeyID: theirs.ID, DeploymentID: dep.ID}).Error)
+	passed(t, "a grant of tenant 2's key on its deployment", other.Create(&APIKeyDeployment{APIKeyID: theirs.ID, DeploymentID: dep.ID}).Error)
+	refused(t, "a read of another tenant's grants", h.Where("api_key_id = ?", theirs.ID).Find(&[]APIKeyDeployment{}).Error)
+	refused(t, "a read of keys without the tenant", h.Where("prefix = ?", "gw_e").Find(&[]APIKey{}).Error)
+}
+
+// A benchmark run is inserted in its creator's tenant, a run no account
+// created in any tenant, and a point names a run of the handle's tenant
+// (ADR 0099 decisions 1 and 2).
+func TestTenantGuardChecksBenchmarkCreatorsAndPoints(t *testing.T) {
+	st := newTestStore(t)
+	first, second := probe(t, st)
+	dora, _, err := first.CreateExternalUser("dora", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, other := probeTenantGuard(first.db()), probeTenantGuard(second.db())
+	refused(t, "a run created by another tenant's account", h.Create(&BenchmarkRun{TenantID: DefaultTenantID, Name: "a", CreatedBy: carol.ID}).Error)
+	mine := &BenchmarkRun{TenantID: DefaultTenantID, Name: "b", CreatedBy: dora.ID}
+	passed(t, "a run created by an account of its tenant", h.Create(mine).Error)
+	passed(t, "a run no account created", other.Create(&BenchmarkRun{TenantID: 2, Name: "c"}).Error)
+	theirs := &BenchmarkRun{TenantID: 2, Name: "d", CreatedBy: carol.ID}
+	passed(t, "a run of tenant 2", other.Create(theirs).Error)
+
+	refused(t, "a point of another tenant's run", h.Create(&BenchmarkPoint{RunID: theirs.ID, Seq: 1}).Error)
+	passed(t, "a point of the tenant's run", h.Create(&BenchmarkPoint{RunID: mine.ID, Seq: 1}).Error)
+	refused(t, "a read of another tenant's points", h.Where("run_id = ?", theirs.ID).Find(&[]BenchmarkPoint{}).Error)
+	refused(t, "a read of runs without the tenant", h.Where("name = ?", "d").Find(&[]BenchmarkRun{}).Error)
+}
+
+// A batch and a batch file are in the tenant of their account and of their
+// key, each 0 when there is none (ADR 0099 decisions 1 and 3).
+func TestTenantGuardChecksBatchAccountsAndKeys(t *testing.T) {
+	st := newTestStore(t)
+	first, second := probe(t, st)
+	dora, _, err := first.CreateExternalUser("dora", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.CreateAPIKey("carol-key", carol.ID); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := second.ListAPIKeys()
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("tenant 2 keys = %+v (%v)", keys, err)
+	}
+	theirKey := keys[0].ID
+	at := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	batch := func(id string, user, key uint) *Batch {
+		b := newBatchRow(id, user, at)
+		b.TenantID, b.APIKeyID = DefaultTenantID, key
+		return b
+	}
+	file := func(id string, user, key uint) *BatchFile {
+		return &BatchFile{ID: id, TenantID: DefaultTenantID, UserID: user, APIKeyID: key, Purpose: BatchFilePurposeInput, Filename: "in.jsonl", CreatedAt: at}
+	}
+	h := probeTenantGuard(first.db())
+	refused(t, "a batch of another tenant's account", h.Create(batch("batch_a", carol.ID, 0)).Error)
+	refused(t, "a batch sent with another tenant's key", h.Create(batch("batch_b", 0, theirKey)).Error)
+	refused(t, "a file of another tenant's account", h.Create(file("file-a", carol.ID, 0)).Error)
+	refused(t, "a file sent with another tenant's key", h.Create(file("file-b", 0, theirKey)).Error)
+	passed(t, "a batch of an account of the tenant", h.Create(batch("batch_c", dora.ID, 0)).Error)
+	passed(t, "a file of an account of the tenant", h.Create(file("file-c", dora.ID, 0)).Error)
+	passed(t, "a batch with no account or key", h.Create(batch("batch_d", 0, 0)).Error)
+}
+
+// A usage row is written in its handle's tenant, and an upsert adds to a row
+// only when its conflict target holds the tenant: without it the row it
+// updates could be another tenant's (ADR 0099 decision 3).
+func TestTenantGuardChecksUsageUpserts(t *testing.T) {
+	st := newTestStore(t)
+	first, _ := probe(t, st)
+	h := probeTenantGuard(first.db())
+	refused(t, "an hour row of another tenant", h.Create(&UsageHourly{HourMS: 1, TenantID: 2, APIKeyID: 3}).Error)
+	withoutTenant := clause.OnConflict{
+		Columns:   []clause.Column{{Name: "hour_ms"}, {Name: "api_key_id"}, {Name: "user_id"}, {Name: "deployment_id"}, {Name: "source"}},
+		DoUpdates: clause.Assignments(map[string]any{"requests": gorm.Expr("requests + excluded.requests")}),
+	}
+	refused(t, "an upsert whose conflict target lacks tenant_id", h.Clauses(withoutTenant).Create(&UsageHourly{HourMS: 1, TenantID: 1, APIKeyID: 3}).Error)
+	rows := []UsageHourly{{HourMS: 1, TenantID: 1, APIKeyID: 3, UsageCounts: UsageCounts{Requests: 1}}}
+	passed(t, "the usage upsert", h.Clauses(usageHourUpsert).Create(&rows).Error)
+	rows[0].Requests = 2
+	passed(t, "the usage upsert again", probeTenantGuard(first.db()).Clauses(usageHourUpsert).Create(&rows).Error)
+	var got []UsageHourly
+	if err := first.reader().Where("tenant_id = ?", first.Tenant()).Find(&got).Error; err != nil || len(got) != 1 || got[0].Requests != 3 {
+		t.Fatalf("rows = %+v (%v), want one row of 3 requests", got, err)
+	}
+}
+
+// A notice read mark names an account of the handle's tenant, read or
+// written (ADR 0099 decision 2).
+func TestTenantGuardChecksNoticeReadAccounts(t *testing.T) {
+	st := newTestStore(t)
+	first, second := probe(t, st)
+	dora, _, err := first.CreateExternalUser("dora", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, other := probeTenantGuard(first.db()), probeTenantGuard(second.db())
+	at := time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC)
+	refused(t, "a mark for another tenant's account", h.Create(&NoticeRead{UserID: carol.ID, NoticeID: "a", ReadAt: at}).Error)
+	passed(t, "a mark for an account of the tenant", h.Create(&NoticeRead{UserID: dora.ID, NoticeID: "a", ReadAt: at}).Error)
+	passed(t, "a mark in tenant 2", other.Create(&NoticeRead{UserID: carol.ID, NoticeID: "a", ReadAt: at}).Error)
+	refused(t, "a read of another tenant's account's marks", h.Where("user_id = ?", carol.ID).Find(&[]NoticeRead{}).Error)
+	refused(t, "a read of marks without the account", h.Where("notice_id = ?", "a").Find(&[]NoticeRead{}).Error)
+	passed(t, "a read of the account's marks", h.Where("user_id = ?", dora.ID).Find(&[]NoticeRead{}).Error)
 }

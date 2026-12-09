@@ -66,8 +66,11 @@ func TestPublishScriptRequiresDocsOnlyForUnpublishedReleases(t *testing.T) {
 	cp "$(DIST_TEST_WRAPPER)" "$(DIST_TOOL)"
 `)
 			writeExecutable(t, filepath.Join(bin, "go"), `#!/bin/sh
-[ "$*" = "run ./cmd/gpuworks database-migration" ] || exit 97
-echo 230
+case "$*" in
+  "run ./cmd/gpuworks database-migration") echo 230 ;;
+  "run ./cmd/gpuworks database-migrations") echo '{"core":{"versions":[1,2,230],"digest":"00"}}' ;;
+  *) exit 97 ;;
+esac
 `)
 			wrapper := filepath.Join(bin, "dist-helper")
 			writeExecutable(t, wrapper, `#!/bin/sh

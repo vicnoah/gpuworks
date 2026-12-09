@@ -45,7 +45,7 @@ func (a *apiHandlers) deleteSlurmCluster(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, lookup)
 		return
 	}
-	if withNodes && !a.deleteSlurmNodes(w, *gone) {
+	if withNodes && !a.deleteSlurmNodes(w, r, *gone) {
 		return
 	}
 	switch err := a.d.Store.DeleteSlurmCluster(uuid); {
@@ -65,7 +65,7 @@ func (a *apiHandlers) deleteSlurmCluster(w http.ResponseWriter, r *http.Request)
 // itself and returning false when some cannot go: an agent is online, a node
 // has instances, or a deployment names a node. Nothing is revoked or deleted
 // then. Otherwise the entry is revoked first, then the nodes are deleted.
-func (a *apiHandlers) deleteSlurmNodes(w http.ResponseWriter, c store.SlurmCluster) bool {
+func (a *apiHandlers) deleteSlurmNodes(w http.ResponseWriter, r *http.Request, c store.SlurmCluster) bool {
 	blockers, err := a.d.Store.SlurmClusterDeleteBlockers(c.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -91,7 +91,9 @@ func (a *apiHandlers) deleteSlurmNodes(w http.ResponseWriter, c store.SlurmClust
 		ids[i] = n.ID
 	}
 	// A node a deployment names is not deleted (GWKS-558): say which
-	// deployments before the entry is revoked or any node goes.
+	// deployments before the entry is revoked or any node goes, naming only
+	// the caller's tenant's (ADR 0099 decision 7).
+	by := requestDeleter(r)
 	refs, err := a.d.Store.NodeDeploymentReferences(ids...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -99,7 +101,7 @@ func (a *apiHandlers) deleteSlurmNodes(w http.ResponseWriter, c store.SlurmClust
 	}
 	if len(refs) > 0 {
 		writeProductError(w, http.StatusConflict, messages.ErrorSlurmClusterNodesInUse,
-			"deployments name nodes of the cluster: delete them first", deploymentReferenceList(refs))
+			"deployments name nodes of the cluster: delete them first", deploymentReferenceList(refs, by.Tenant))
 		return false
 	}
 	// Revoke before anything is deleted: a node deleted while the token still
@@ -119,7 +121,7 @@ func (a *apiHandlers) deleteSlurmNodes(w http.ResponseWriter, c store.SlurmClust
 			// A deployment that named the node since the check above.
 			var refused *store.NodeReferenceError
 			if errors.As(err, &refused) {
-				writeNodeInUse(w, refused, false)
+				writeNodeInUse(w, refused, by, false)
 				return false
 			}
 			a.writeNodeDeleteError(w, err)

@@ -183,9 +183,9 @@ func (a *apiHandlers) mountDynamic(r chi.Router) {
 	// An administrator's plugin route is an administrator's action of
 	// platform scope, as a compiled one is (extensionChain).
 	admin := ceilingGuard(auth.ScopePlatform, auth.LevelAdmin, dynamicActionNotAllowed, serve)
-	e.chains[DynamicAdmin] = a.managementAuth(readTokensRead(admin))
+	e.chains[DynamicAdmin] = a.managementAuth(tokensWithinScope(admin))
 	e.chains[DynamicAdminSession] = a.managementAuth(sessionOnly(admin))
-	e.chains[DynamicMember] = a.managementAuth(readTokensRead(serve))
+	e.chains[DynamicMember] = a.managementAuth(tokensWithinScope(serve))
 	e.chains[DynamicPublic] = http.HandlerFunc(e.servePublic)
 	r.Handle(extensionRoot+"/*", e)
 	a.dynamic = e

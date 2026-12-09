@@ -28,7 +28,7 @@ func TestBenchmarkQueueDTOWire(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	run := func(name, state string, policy store.BenchmarkConflictPolicy) *store.BenchmarkRun {
 		t.Helper()
-		created, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: name, TargetKind: "external", BaseURL: "http://endpoint", Model: "m", LoadOrigin: "server", State: state}, policy)
+		created, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: name, TargetKind: "external", BaseURL: "http://endpoint", Model: "m", LoadOrigin: "server", State: state}, policy)
 		if err != nil {
 			t.Fatal(err)
 		}

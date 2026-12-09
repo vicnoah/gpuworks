@@ -154,8 +154,8 @@ func TestAIAskForwardsReferenceAndReturnsAnswerWire(t *testing.T) {
 		t.Fatalf("read as the asker = %d %s %v", status, body, err)
 	}
 	ai.req.API = nil
-	wantReq := aihelper.AskRequest{Task: "instance.diagnose", Target: aihelper.Target{InstanceUUID: "i1"}, Question: "why?", Locale: "zh",
-		History: []aihelper.Message{{Role: "user", Content: "diagnose"}, {Role: "assistant", Content: "OOM"}}}
+	wantReq := aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: "instance.diagnose", Target: aihelper.Target{InstanceUUID: "i1"}, Question: "why?", Locale: "zh",
+		History: []aihelper.Message{{Role: "user", Content: "diagnose"}, {Role: "assistant", Content: "OOM"}}, Mode: aihelper.ModeReadOnly}
 	if !reflect.DeepEqual(ai.req, wantReq) {
 		t.Fatalf("forwarded %+v", ai.req)
 	}
@@ -385,7 +385,7 @@ func TestAIReadsRouteOnTheirOwnFromInsideTheAsk(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ask = %d %s", rec.Code, rec.Body)
 	}
-	if ai.readErr != nil || ai.readStatus != http.StatusOK || strings.TrimSpace(ai.readBody) != `{"available":true,"image_input":false}` {
+	if ai.readErr != nil || ai.readStatus != http.StatusOK || strings.TrimSpace(ai.readBody) != `{"available":true,"image_input":false,"permission_modes":["read_only","confirm","auto_recoverable","auto_all"],"default_permission_mode":"confirm"}` {
 		t.Fatalf("read inside the ask = %d %q %v", ai.readStatus, ai.readBody, ai.readErr)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/countlimit"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/fleetcap"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -17,7 +18,7 @@ import (
 // nodes placed for capacity, 2000 explicit holds, 200 feature rows, and a
 // compiled module's table of holds beside the plugins'.
 func hotState(t testing.TB) *harness {
-	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z"), withModules(holdMod, gatekeeper)).load()
+	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z"), withModules(holdMod, gatekeeper, quota)).load()
 	nodes := make([]fleetcap.Node, 1000)
 	for i := range nodes {
 		nodes[i] = fleetcap.Node{ID: uint(i + 1), Cards: 8}
@@ -42,6 +43,7 @@ func hotState(t testing.TB) *harness {
 	h.push2(pusherOf(acmeOps, "push:node_holds"), extapi.KindNodeHolds, 1, holds.String())
 	h.push2(holdMod.Pusher(), extapi.KindNodeHolds, 1, `{"nodes":{"4001":{"code":"HOLDMOD_HELD","params":{"ticket":"M"}},"4002":{"code":"HOLDMOD_HELD"}}}`)
 	h.push2(gatekeeper.Pusher(), extapi.KindActionRestrictions, 1, manyRestrictions(3000))
+	h.push2(quota.Pusher(), extapi.KindCountLimits, 1, manyCountLimits(3000))
 	h.selectNow()
 	return h
 }
@@ -57,6 +59,7 @@ func hookCases(s *State) map[string]func() {
 		banners []Banner
 		refusal *messages.ProductError
 		allowed bool
+		limits  *countlimit.Limits
 	)
 	return map[string]func(){
 		"Availability, full":             func() { av = s.Availability("acme.backup") },
@@ -78,8 +81,12 @@ func hookCases(s *State) map[string]func() {
 		"ActionRestrictions, unrestricted account": func() {
 			allowed = s.ActionRestrictions().AllowsExtension(1, 900000, "acme_reports", "acme_reports.read")
 		},
+		// The launch path's and the write checks' read: the snapshot, then
+		// a tenant's lookup.
+		"CountLimits, limited tenant":   func() { limits = s.CountLimits(); _, allowed = limits.DeploymentsCap(1500) },
+		"CountLimits, unlimited tenant": func() { limits = s.CountLimits(); _, allowed = limits.DeploymentsCap(900000) },
 		// Keeps the sinks used without measuring anything.
-		"": func() { _, _, _, _, _ = av, hold, banners, refusal, allowed },
+		"": func() { _, _, _, _, _, _ = av, hold, banners, refusal, allowed, limits },
 	}
 }
 
@@ -93,6 +100,9 @@ func TestHooksDoNotAllocate(t *testing.T) {
 		if n := testing.AllocsPerRun(1000, fn); n != 0 {
 			t.Errorf("%s: %v allocations per call", name, n)
 		}
+	}
+	if _, ok := s.CountLimits().DeploymentsCap(1500); !ok {
+		t.Fatal("the hot state's count limits are not what the test measures")
 	}
 	if r := s.ActionRestrictions(); !r.Allows(1, 1500, auth.ActionDeploymentsRead) || r.Allows(1, 1500, auth.ActionDeploymentsCreate) {
 		t.Fatal("the hot state's restrictions are not what the test measures")

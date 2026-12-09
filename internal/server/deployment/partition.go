@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/partitioncap"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -54,4 +55,15 @@ func distributedPartitionRefusal(node *store.Node, backend string, refusal error
 		params["reason_code"] = product.Code()
 	}
 	return wrapProductError(messages.ErrorDistributedPartitionBackendUnavailable, fmt.Sprintf("node %s: %s", node.UUID, refusal), params, refusal)
+}
+
+// requestsNVIDIASlice reports whether the request asks for a GPU slice that
+// may be NVIDIA's: a memory limit with NVIDIA's backend, or with none named
+// (the node's own is taken).
+func requestsNVIDIASlice(req *dto.DeployRequest) bool {
+	if req.VRAMLimitGiB <= 0 {
+		return false
+	}
+	backend := strings.TrimSpace(req.PartitionBackend)
+	return backend == "" || backend == accelerator.BackendNVIDIALogical
 }

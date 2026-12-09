@@ -106,8 +106,10 @@ type Controller struct {
 	nodeStatusDirty atomic.Bool
 	// routes holds what other events said changed until the next
 	// flushEventRoutes tick (event_routes.go).
-	routes               eventRoutes
-	inferenceNodeHandler provider.InferenceNodeLifecycleHandler
+	routes eventRoutes
+	// gates are what a launch must pass besides the placement
+	// (SetLaunchGates).
+	gates LaunchGates
 	// observation coalesces catalog changes into in-place refreshes of the
 	// instances' observation (observation.go).
 	observation *observationRefresh
@@ -121,9 +123,21 @@ type Controller struct {
 	failover nodeFailover
 }
 
-func (c *Controller) SetInferenceNodeLifecycleHandler(handler provider.InferenceNodeLifecycleHandler) {
-	c.inferenceNodeHandler = handler
+// LaunchGates are what a generation must pass after it is planned and
+// before its instances are written (persistGeneration): the count limits
+// of its tenant, then the external resources behind its cards. A nil gate
+// lets every launch through.
+type LaunchGates struct {
+	// InferenceNode reserves a cloud platform's resources behind the cards
+	// (provider.InferenceNodeLifecycleHandler).
+	InferenceNode provider.InferenceNodeLifecycleHandler
+	// Counts answers the launch against its tenant's count limits (ADR
+	// 0102 decision 3.2).
+	Counts CountLimiter
 }
+
+// SetLaunchGates sets the launch gates; called before Run.
+func (c *Controller) SetLaunchGates(g LaunchGates) { c.gates = g }
 
 // defaultEnginePorts is the production engine host-port range.
 var defaultEnginePorts = proto.PortRange{Start: 30000, End: 32767}

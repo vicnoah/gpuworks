@@ -60,6 +60,7 @@ The docker arguments and mounts written by anyone who can create a deployment (a
 - Such arguments a template brings still apply and are only warned about in evaluation: only a platform administrator can write templates.
 - Deployments that already carry these items are not affected by the switch and keep running; members may keep them when editing but cannot add new ones, and a clone is refused.
 - Mounts are judged by the path as written; a symlink on the node pointing at a protected directory is not caught.
+- Among a deployment's environment keys, the switches a vendor's runtime reads to hand over host devices (such as `NVIDIA_MOFED=enabled`) share the same setting as these items; the Ascend options that change host state (`ASCEND_VNPU_SPECS`, `ASCEND_RUNTIME_OPTIONS`) are refused whatever the setting says; card selection keys are only warned about, and the agent makes them unread. See [Environment Variables Vendor Runtimes Read](deployment-launch-sources.md#厂商运行时读取的环境变量).
 
 ## Directory Permissions for udocker/runveil
 
@@ -98,6 +99,6 @@ For security model tradeoffs (reliance on reverse proxy TLS, token visibility in
 <!-- translation-source-sha256: bb990b7fda19035c050662b07f523381206c5e0c76b29c7cb2e23a7b4d71adb1 ## Credential Encryption and Installation Files -->
 <!-- translation-source-sha256: 582510246b3bea0f808e8375b784ba9f6999a3cc1002313cdafa4cf3102eddc4 ### Agent Installation -->
 <!-- translation-source-sha256: c23bee76d4b2a5e61d30b0d9679be219be185065ea8282b6f65d85fd17c15bc3 ### Control Plane Installation and Upgrades -->
-<!-- translation-source-sha256: 3126b581c03f345bf03729cb9e17071f9550570bf5a1ff0ccf408bf54469c29d ## Host Access from Inference Containers -->
+<!-- translation-source-sha256: 1f975bcab6fcf09a56e72f4ff68bfc2e7a2c16c7504bc9f64de7ecb2492c249e ## Host Access from Inference Containers -->
 <!-- translation-source-sha256: fd0c5424e439da2be0e3d92acedded1073cc6c0326c12004f973de495eab8d24 ## Directory Permissions for udocker/runveil -->
 <!-- translation-source-sha256: 09a437d60caa4714d647529929a7e618b2c6d5b4fe4936c1f6f047a76c6b6a21 ## Network Connections and Terminal Access -->

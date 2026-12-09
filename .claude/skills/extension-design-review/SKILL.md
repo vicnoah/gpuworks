@@ -60,7 +60,7 @@ When a file disagrees with this skill, the file wins. Report the disagreement to
 
 8. **Check the paperwork.**
    - The ADR has an "扩展等级" section.
-   - The row is in `docs/adr/README.md`.
+   - The ADR has its own `## ADR NNNN` section in both `docs/adr/README.md` and `docs-en/adr/README.md`.
    - Terms are in `CONTEXT.md`.
    - `docs/dev/extensions.md` or `docs/reference/plugin-protocol.md` describe what is implemented, and only that.
    - Contract tests are planned in `internal/testenv/extmodule` (compiled modules) or against a fake plugin process.

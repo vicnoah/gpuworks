@@ -52,12 +52,16 @@ class Events {
   static emit(type: string) { for (const listener of Events.listeners.get(type) ?? []) listener(new dom.window.Event(type)); }
 }
 Object.defineProperty(globalThis, "EventSource", { value: Events, configurable: true });
-const { containerTerminalURL, default: DeploymentsPage, deploymentCurl, deploymentTerminalInstances } = await import("../src/pages/DeploymentsPage.tsx");
+const { containerTerminalURL, default: DeploymentsPage, deploymentTerminalInstances } = await import("../src/pages/DeploymentsPage.tsx");
+const { APIError } = await import("../src/apiError.ts");
+const feedback = await import("../src/ui-kit/feedback/index.tsx");
+const originalToasts = { success: feedback.message.success, error: feedback.message.error };
 const originalDeployments = api.deploymentsPage;
 const originalDeployment = api.deployment;
 const originalRoutingPolicies = api.routingPolicies;
 const originalDeleteDeployment = api.deleteDeployment;
-afterEach(() => { cleanup(); Events.listeners.clear(); api.deploymentsPage = originalDeployments; api.deployment = originalDeployment; api.routingPolicies = originalRoutingPolicies; api.deleteDeployment = originalDeleteDeployment; });
+const originalDeploymentExample = api.deploymentExample;
+afterEach(() => { cleanup(); Events.listeners.clear(); api.deploymentsPage = originalDeployments; api.deployment = originalDeployment; api.routingPolicies = originalRoutingPolicies; api.deleteDeployment = originalDeleteDeployment; api.deploymentExample = originalDeploymentExample; feedback.message.success = originalToasts.success; feedback.message.error = originalToasts.error; });
 after(() => { closeChannels(); dom.window.close(); });
 function Destination() { const location = useLocation(); return <output>{location.pathname}{location.search}</output>; }
 
@@ -220,12 +224,83 @@ test("deployment detail renders server-owned routing policies and muted help", a
   assert.ok(await screen.findByText("Failover"));
 });
 
-test("copied curl carries the API key header the gateway requires", () => {
-  assert.equal(
-    deploymentCurl("http://gw:8800", { served_name: "", model_name: "Qwen/Qwen3-8B" }),
-    `curl 'http://gw:8800/v1/chat/completions' -H 'Content-Type: application/json' -H "Authorization: Bearer <key>" -d '{"model":"Qwen/Qwen3-8B","messages":[{"role":"user","content":"hello"}]}'`,
-  );
-  assert.match(deploymentCurl("http://gw", { served_name: "api", model_name: "m" }), /"model":"api"/);
+function curlRow(id: number, operations: Array<{ type: string; renderer: string; endpoint: string }>) {
+  return { id, name: `deployment-${id}`, model_name: "model", model_id: 1, served_name: `served-${id}`, engine: "vllm", node_uuid: "node", desired_state: "active", runtime_state: "running", sleepable: false, health: { status: "off", threshold_sec: 60, last: null, recent_mean_ms: null, recent_ok: 0, recent: [] }, replicas: 1, template_deviated: false, created_at: "2026-09-05T00:00:00Z", operations } as const;
+}
+
+// The toasts a copy raises, read from the ui-kit bridge the page calls.
+function captureToasts(): Array<[string, string]> {
+  const shown: Array<[string, string]> = [];
+  feedback.message.success = (content) => { shown.push(["success", String(content)]); return () => {}; };
+  feedback.message.error = (content) => { shown.push(["error", String(content)]); return () => {}; };
+  return shown;
+}
+
+function stubClipboard(): string[] {
+  const copied: string[] = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
+  return copied;
+}
+
+// The copied command is the server's example for the operation the model
+// declares first, addressed at this console's origin: a chat model copies a
+// chat request, a realtime model a WebSocket one, never a hard-coded chat
+// call. While the server builds it the button shows it is busy; a refusal
+// says why and copies nothing.
+for (const [kind, operation, curl] of [
+  ["chat", { type: "openai.chat", renderer: "chat", endpoint: "/v1/chat/completions" }, `curl -X POST "http://localhost/v1/chat/completions" \\\n  -H "Authorization: Bearer $GPUWORKS_API_KEY"`],
+  ["realtime", { type: "openai.realtime", renderer: "realtime", endpoint: "/v1/realtime" }, `websocat ws://localhost/v1/realtime?model=served-2 -H="Authorization: Bearer $GPUWORKS_API_KEY"`],
+] as const) {
+  test(`copy curl on a ${kind} deployment copies the server's example and shows it is fetching`, async () => {
+    const id = kind === "chat" ? 1 : 2;
+    api.deploymentsPage = async () => listPage([curlRow(id, [operation])]);
+    // user-event installs a clipboard of its own on setup; the stub goes after it.
+    const user = userEvent.setup();
+    const copied = stubClipboard();
+    const toasts = captureToasts();
+    const asked: Array<[number, string]> = [];
+    let answer: (value: { request: { method: string; endpoint: string }; curl: string; python: string }) => void = () => {};
+    api.deploymentExample = (deploymentID: number, baseURL: string) => {
+      asked.push([deploymentID, baseURL]);
+      return new Promise((resolve) => { answer = resolve; });
+    };
+    render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/deployments"]}><Routes><Route path="/deployments" element={<DeploymentsPage />} /></Routes></MemoryRouter></I18nextProvider>);
+    const button = await screen.findByRole("button", { name: "Copy curl" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => assert.ok(button.classList.contains("ant-btn-loading"), "the button shows the fetch"));
+    assert.deepEqual(asked, [[id, "http://localhost"]]);
+    assert.deepEqual(copied, [], "nothing is copied before the server answers");
+    await act(async () => answer({ request: { method: operation.type === "openai.realtime" ? "GET" : "POST", endpoint: operation.endpoint }, curl, python: "" }));
+    await waitFor(() => assert.deepEqual(copied, [curl]));
+    assert.deepEqual(toasts, [["success", "curl copied"]]);
+    await waitFor(() => assert.ok(!button.classList.contains("ant-btn-loading")));
+  });
+
+  test(`copy curl on a ${kind} deployment says why when the server refuses`, async () => {
+    const id = kind === "chat" ? 3 : 4;
+    api.deploymentsPage = async () => listPage([curlRow(id, [operation])]);
+    const user = userEvent.setup();
+    const copied = stubClipboard();
+    const toasts = captureToasts();
+    api.deploymentExample = async () => { throw new APIError("DEPLOYMENT_OPERATIONS_UNDECLARED", { model: "model" }, "the deployment's model declares no inference operation", 409); };
+    render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/deployments"]}><Routes><Route path="/deployments" element={<DeploymentsPage />} /></Routes></MemoryRouter></I18nextProvider>);
+    await user.click(await screen.findByRole("button", { name: "Copy curl" }));
+    await waitFor(() => assert.equal(toasts.length, 1));
+    assert.equal(toasts[0][0], "error");
+    assert.match(toasts[0][1], /^Could not copy curl: Model model declares no inference operation/);
+    assert.deepEqual(copied, []);
+  });
+}
+
+test("copy curl is unavailable for a model that declares no operation", async () => {
+  api.deploymentsPage = async () => listPage([curlRow(5, [])]);
+  let asked = false;
+  api.deploymentExample = async () => { asked = true; throw new Error("not asked"); };
+  render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={["/deployments"]}><Routes><Route path="/deployments" element={<DeploymentsPage />} /></Routes></MemoryRouter></I18nextProvider>);
+  const button = await screen.findByRole("button", { name: "Copy curl" });
+  assert.equal((button as HTMLButtonElement).disabled, true);
+  assert.equal(asked, false);
 });
 
 test("deployment list exposes the copyable served name and deletes from the more menu", async () => {
@@ -257,9 +332,6 @@ test("deployment list exposes the copyable served name and deletes from the more
   } finally {
     document.execCommand = originalExecCommand;
   }
-  await user.click(screen.getByRole("button", { name: "Copy curl" }));
-  assert.match(await navigator.clipboard.readText(), /-H "Authorization: Bearer <key>"/);
-
   await user.click(screen.getByRole("button", { name: "More Actions" }));
   await user.click(await screen.findByRole("menuitem", { name: /Delete/ }));
   const dialog = await screen.findByRole("dialog", { name: "Delete deployment “templated”" });

@@ -3,6 +3,8 @@ package templateprobe
 import (
 	"regexp"
 	"strings"
+
+	"gpuworks.ai/gpuworks/pkg/enginelog"
 )
 
 // FailureFamily is the code of a classified launch failure (ADR 0067:
@@ -51,7 +53,7 @@ var deterministicSignatureRules = []signatureRule{
 	{FailureMissingOperator, "runtime.operator.missing", "required runtime operator is absent", regexp.MustCompile(`(?i)(_OpNamespace[^\n]*(has no attribute|object has no attribute)|torch\.ops\.[A-Za-z0-9_.]+[^\n]*(has no attribute|not found))`), false},
 	{FailureQuantKernel, "quantization.kernel.unavailable", "no kernel can implement the quantized layer", regexp.MustCompile(`(?i)(failed to find a kernel that can implement|no available kernel.*quant|quantization kernel.*(unavailable|not available|not implemented)|cannot find.*quantization.*kernel)`), false},
 	{FailureQuantKernel, "quantization.postprocess.invalid_shape", "quantized weight postprocess produced an invalid tensor shape", regexp.MustCompile(`(?i)(trying to create tensor with negative dimension|negative dimension -?[0-9]+)`), false},
-	{FailureArgv, "engine.argv.unrecognized", "engine rejected a command-line argument", regexp.MustCompile(`(?i)(error: unrecognized arguments?:|unrecognized option|unknown argument:)`), false},
+	{FailureArgv, "engine.argv.unrecognized", "engine rejected a command-line argument", enginelog.ArgsUnrecognized, false},
 	{FailureConfig, "model.config.quantization_mismatch", "model quantization metadata conflicts with the requested method", regexp.MustCompile(`(?i)(quantization method specified in model config.*does not match quantization argument|quantization.*config.*mismatch)`), false},
 	{FailureConfig, "model.config.required_attribute_missing", "engine config parser requires an absent model config attribute", regexp.MustCompile(`(?i)([A-Za-z0-9_]*Config['\"]? object has no attribute|object has no attribute ['\"][A-Za-z0-9_]+_config)`), false},
 	{FailureConfig, "model.config.validation", "model config validation failed", regexp.MustCompile(`(?i)(validationerror:.*(config|quantization)|invalid task type:)`), false},

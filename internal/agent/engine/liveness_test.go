@@ -316,7 +316,7 @@ func TestStartupFailureCarriesTheEnginesLastErrorLine(t *testing.T) {
 	for name, tc := range map[string]struct{ logs, want, cause string }{
 		"vllm root cause above": {logs: string(vllmFailure), want: "container exited (code 2): ValueError: max_num_seqs (1024) exceeds available Mamba cache blocks (839). Each decode sequence requires one Mamba cache block, so CUDA graph capture cannot proceed. Please lower max_num_seqs to at most 839 or increase gpu_memory_utilization."},
 		"argument error": {logs: "usage: vllm [-h] [-v]\nvllm: error: unrecognized arguments: --definitely-not-a-flag\n",
-			want: "container exited (code 2): vllm: error: unrecognized arguments: --definitely-not-a-flag"},
+			want: "container exited (code 2): vllm: error: unrecognized arguments: --definitely-not-a-flag", cause: enginelog.CodeEngineArgsUnrecognized},
 		"no device": {logs: "Traceback (most recent call last):\n  File \"/usr/local/bin/vllm\", line 10\n\x1b[31mRuntimeError: Failed to infer device type\x1b[0m\n",
 			want: "container exited (code 2): RuntimeError: Failed to infer device type"},
 		"no output": {logs: "", want: "container exited (code 2) with no output", cause: enginelog.CodeNoOutput},

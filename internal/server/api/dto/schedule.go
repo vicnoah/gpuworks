@@ -43,11 +43,15 @@ type LifecycleScheduleRequest struct {
 // at once, those now waiting, and the occupants put to sleep. YieldedHeld are
 // the yielded occupants whose sleep is held, because their yield policy is
 // never: a request does not wake them. The others a request wakes
-// (planning.OperatorSleepWakesOnRequest).
+// (planning.OperatorSleepWakesOnRequest). Yielded and YieldedHeld name only
+// the deployments of the waking deployment's tenant; occupants of other
+// tenants put to sleep are counted in YieldedOtherTenants, sent only when
+// there are any (ADR 0099 decision 7).
 type WakeWaitResult struct {
-	Status      string   `json:"status"`
-	Woken       []string `json:"woken"`
-	Waiting     []string `json:"waiting"`
-	Yielded     []string `json:"yielded"`
-	YieldedHeld []string `json:"yielded_held"`
+	Status              string   `json:"status"`
+	Woken               []string `json:"woken"`
+	Waiting             []string `json:"waiting"`
+	Yielded             []string `json:"yielded"`
+	YieldedHeld         []string `json:"yielded_held"`
+	YieldedOtherTenants int      `json:"yielded_other_tenants,omitempty"`
 }

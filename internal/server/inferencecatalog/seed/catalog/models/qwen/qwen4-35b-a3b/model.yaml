@@ -3378,6 +3378,123 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+# Two Hygon BW (gfx936, 64 GB/card) with W8A8 INT8 target weights plus
+# RadixArk's DFlash2 block-diffusion draft (block size 8) on the pre-patched
+# gpuworks-runner:dtk26.04-sglang0.5.23-r1 image. All Qwen4 compatibility,
+# DFlash2 auxiliary hidden-state capture, QSA index-ring sizing, BW1000 W8A8
+# MoE configs, single-CTA MoE alignment, fused hc_mix, 1D/2D M-RoPE, wide-vector
+# lm_head, LightOp silu_mul_quant, GDN fp32 a/b, and reasoning/tool-call parser
+# fixes are baked into the image, so pre_start_script only sources /opt/hyhal/env.sh.
+# Native HSW CustomAllreduce (--custom-all-reduce-backend native) replaces RCCL
+# on BW1000's 448 GB/s interconnect. Measured on 2 x BW1000: single-stream
+# 214.5 tok/s chat / 332.6 tok/s code / 290.8 tok/s math (realtext-mix p50
+# 298.2 tok/s), 61-way sustained math_long 3,834.4 tok/s, GSM8K 98% (thinking
+# on, first 100), NIAH 4K-30K 100% exact recall.
+- name: w8a8-sglang-hygon-bw-tp2-dflash2
+  display_name_zh_cn: 海光 BW · W8A8 · 2 卡 · 32K · DFlash2 极速
+  display_name_en: Hygon BW · W8A8 · 2 cards · 32K · DFlash2
+  scenario: latency
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r1
+  weights:
+    quantization: w8a8
+    sources:
+    - modelscope:
+        repo_id: Apsara-Stack/Qwen4-35B-A3B-INT8
+        revision: 79deecd3cf5e5dac4c8b2927de7deb41bf074d1d
+  weight_bytes: 79345886834
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --page-size
+  - '64'
+  - --custom-all-reduce-backend
+  - native
+  - --context-length
+  - '32768'
+  - --mamba-ssm-dtype
+  - bfloat16
+  - --mamba-full-memory-ratio
+  - '3.2'
+  - --mem-fraction-static
+  - '0.89'
+  - --max-running-requests
+  - '80'
+  - --cuda-graph-max-bs-decode
+  - '80'
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - DFLASH
+  - --speculative-draft-model-path
+  - /models/draft
+  - --speculative-dflash-block-size
+  - '8'
+  - --speculative-draft-kv-cache-dtype
+  - bf16
+  - --speculative-use-block-verification
+  env:
+    GPUWORKS_QSA_BOLTOPS_DECODE: '1'
+    SGLANG_USE_AITER_LINEAR_ATTN: '1'
+    SGLANG_ROCM_USE_AITER_MOE: '1'
+    SGLANG_USE_LIGHTOP_GEMMA_RMSNORM: '1'
+    SGLANG_USE_FUSED_SILU_MUL_QUANT: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: w8a8
+      sources:
+      - modelscope:
+          repo_id: Apsara-Stack/Qwen4-35B-A3B-INT8
+          revision: 79deecd3cf5e5dac4c8b2927de7deb41bf074d1d
+    weight_bytes: 79345886834
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 2 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 2 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs two cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=55296, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 # The vendor's own W4A8 recipe for two Hygon BW cards, on their vLLM 0.28.1
 # DTK 26.10 build, reproduced argument for argument from Hygon's deployment
 # note. Hygon measured it; we could not, because every prebuilt aiter kernel in
@@ -3804,3 +3921,99 @@ specs:
     request_stats:
       timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
       timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+- name: fp8-vllm-h20-3e-tp1-1m-dflash2
+  display_name_zh_cn: H20-3e · 单卡 · 1M · FP8 KV · vLLM DFlash2
+  display_name_en: H20-3e · Single GPU · 1M · FP8 KV · vLLM DFlash2
+  scenario: latency
+  engine: vllm
+  image: vllm/vllm-openai@sha256:5db74326d369be645e368454e81e0fd46e5bc0b383996254838bd776ebcd88ae
+  weights:
+    quantization: fp8
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    name: '(^|[^A-Za-z0-9])H20[- ]3e([^A-Za-z0-9]|$)'
+  args:
+  - --max-model-len
+  - '1048576'
+  # The 12-token QSA indexer ring must divide the attention block size.
+  - --block-size
+  - '2304'
+  - --max-num-seqs
+  - '8'
+  - --gpu-memory-utilization
+  - '0.88'
+  - --max-num-batched-tokens
+  - '8192'
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - fp8
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --trust-remote-code
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-auto-tool-choice
+  - --speculative-config
+  - '{"method":"dflash","model":"/models/draft","num_speculative_tokens":7}'
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: fp8
+      sources:
+      - modelscope:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+      - huggingface:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    weight_bytes: 60183664954
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  assets:
+  - file: assets/qwen4-vllm-dflash2.tar.gz
+    sha256: f023d6323610bd969fd84d191904622f001999a23b6d13a44857345480f35169
+    size_bytes: 3193
+    unpack_to: /opt/gpuworks/qwen4-vllm-dflash2
+  pre_start_script: python3 /opt/gpuworks/qwen4-vllm-dflash2/apply.py
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on one H20-3e on one node")
+          # A 140 GiB card at 0.88 has just over 123 GiB in the planner.
+          return accept(gpu_memory_mib_per_device=125952, variables={"TP_SIZE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream

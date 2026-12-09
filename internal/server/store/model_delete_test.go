@@ -27,7 +27,7 @@ func TestAModelGoesWithTheStoppedDeploymentsThatNameIt(t *testing.T) {
 		stopped = append(stopped, dep)
 	}
 
-	_, err = s.DeleteModel(model.ID, false)
+	_, err = s.DeleteModel(model.ID, false, PlatformProcess)
 	var refused *ModelReferenceError
 	if !errors.As(err, &refused) || !errors.Is(err, ErrReferenced) {
 		t.Fatalf("err = %v, want a ModelReferenceError", err)
@@ -40,7 +40,7 @@ func TestAModelGoesWithTheStoppedDeploymentsThatNameIt(t *testing.T) {
 		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "left-" + leftover, DeploymentID: stopped[0].ID, State: leftover}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DeleteModel(model.ID, true); !errors.As(err, &refused) || refused.AllIdle() || refused.Deployments[0].Instances != 1 {
+		if _, err := s.DeleteModel(model.ID, true, PlatformProcess); !errors.As(err, &refused) || refused.AllIdle() || refused.Deployments[0].Instances != 1 {
 			t.Fatalf("a stopped deployment with a %s row left did not refuse: %v", leftover, err)
 		}
 		if _, err := s.GetModel(model.ID); err != nil {
@@ -54,7 +54,7 @@ func TestAModelGoesWithTheStoppedDeploymentsThatNameIt(t *testing.T) {
 		}
 	}
 
-	deleted, err := s.DeleteModel(model.ID, true)
+	deleted, err := s.DeleteModel(model.ID, true, PlatformProcess)
 	if err != nil {
 		t.Fatal(err)
 	}

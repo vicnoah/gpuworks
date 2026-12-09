@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestAPIKeyCreationRejectsMissingNameWithoutCreatingKey(t *testing.T) {
@@ -177,7 +179,7 @@ func TestAPIKeyRevokeRejectsUnknownTargetsWithoutRevokingLiveKeys(t *testing.T) 
 func TestAPIKeyRevokeReportsWriteFailureWithoutRevokingKey(t *testing.T) {
 	rig := newTokenRig(t)
 	t.Cleanup(func() { _ = rig.st.Close() })
-	key, err := rig.st.CreateAPIKey("client", 0)
+	key, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("client", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

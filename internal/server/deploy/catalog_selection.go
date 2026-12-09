@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -99,6 +100,11 @@ type CatalogSelection struct {
 	DeviatedFields     []string     `json:"deviated_fields,omitempty"`
 	MatchedBy          string       `json:"matched_by"`
 	ImageDigestWarning bool         `json:"image_digest_warning,omitempty"`
+	// TemplateImage is the template's own image when the deployment was
+	// created on another one (Image): the image the template's arguments
+	// were validated on. Empty when Image is the template's own, and in a
+	// snapshot written before it was recorded (ValidatedImage reads both).
+	TemplateImage string `json:"template_image,omitempty"`
 	// Extra holds the document's fields this type does not name, verbatim. A
 	// field added by a newer server survives a decode/encode cycle here instead
 	// of being dropped on the next write.
@@ -304,6 +310,20 @@ func (s CatalogSelection) ImageSourcesFor(image string) []string {
 		return nil
 	}
 	return s.ImageSources
+}
+
+// ValidatedImage is the image the template's arguments were validated on:
+// the template's own image. Empty when the snapshot does not say - no
+// template, or a deployment created on another image before TemplateImage
+// was recorded (its deviated fields name the image).
+func (s CatalogSelection) ValidatedImage() string {
+	if s.TemplateImage != "" {
+		return s.TemplateImage
+	}
+	if s.TemplateID == 0 || slices.Contains(s.DeviatedFields, "image") {
+		return ""
+	}
+	return s.Image
 }
 
 // PlacementResolver returns the placement resolver language the selection

@@ -44,6 +44,14 @@ const (
 	// and the installer give the whole server 30 seconds and an upgrade of an
 	// install without a unit kills it after 20, so this wait leaves the steps
 	// before it (requests draining, the member withdrawing) 15 and 5 seconds.
+	// A member that leads the database hands its leadership over just before
+	// this wait (handoverBound, the tier's longest election timer). A handover
+	// that succeeds takes milliseconds; only one that fails while the steps
+	// before it also used their whole 15 seconds and the child then needs its
+	// whole wait can take the stop past the unit's 30 seconds, and then
+	// systemd kills what is left, which the next start recovers like any kill.
+	// An install without a unit is a single member, which has nobody to hand
+	// over to and skips the step at once.
 	helperStopWait    = 15 * time.Second
 	helperStderrLimit = 2048
 	// roleRecordsEnv is set in the database process' environment by a server

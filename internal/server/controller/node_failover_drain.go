@@ -89,6 +89,10 @@ func (c *Controller) drainNamedUnits(ctx context.Context, deployment *unitDeploy
 			deployment.nodeUUIDs[node.ID] = node.UUID
 		}
 		unit := planning.Unit{Role: surge.Role, Index: len(current[surge.Role]) + len(deployment.surgeUnits[surge.Role])}
+		if deployment.surgeFrom == nil {
+			deployment.surgeFrom = map[unitRef]unitRef{}
+		}
+		deployment.surgeFrom[unitRefOf(unit)] = unitRef{role: surge.Role, index: surge.Index}
 		for _, rank := range surge.To.Ranks() {
 			unit.Ranks = append(unit.Ranks, planning.UnitRank{Nodes: []string{rank.NodeUUID}, GPUs: rank.GPUIndexes})
 		}

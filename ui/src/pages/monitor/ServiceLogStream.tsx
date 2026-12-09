@@ -11,7 +11,6 @@ import { formatTimeShort } from "../../i18n/datetime";
 import { instanceEventText, phaseSummaryText } from "../instanceEvents";
 import { colors } from "../../theme/tokens";
 import { mergeSystemLines, type TimelineLine, type TimelineLogInput } from "../instanceTimeline";
-import { INSTANCE_EVENT_PAGE } from "../useInstanceEvents";
 
 // Same multi-series palette TimeSeriesChart uses, so a replica's tint here
 // reads consistently with the charts above this stream.
@@ -39,13 +38,6 @@ function shortId(uuid: string): string {
   return uuid.slice(0, 8);
 }
 
-// A replica-tagged instance event: InstanceEvent.id is only unique within one
-// instance's own stream, so once mergeSystemLines interleaves several
-// replicas' histories, id alone can no longer say which replica a system
-// line came from. mergeSystemLines keeps the event object by reference (see
-// instanceTimeline.ts), so this extra field survives the merge untouched.
-type ReplicaEvent = InstanceEvent & { replicaUuid: string };
-
 // mergeSystemLines rebuilds each log line from only {timeMS, text, level}
 // (instanceTimeline.ts), dropping any extra field - so which replica a line
 // came from has to survive as literal text; this prefix bakes in and parses
@@ -63,23 +55,33 @@ function deepLinkHref(uuid: string, w: FetchWindow): string {
   return `/logs?instance=${encodeURIComponent(uuid)}&from=${w.from}&to=${w.to}`;
 }
 
+// instanceHref opens an instance on the deployments page, the same target
+// the replica table's own instance links use.
+function instanceHref(deploymentId: number, uuid: string): string {
+  return `/deployments?deployment=${deploymentId}&instance=${encodeURIComponent(uuid)}`;
+}
+
 /**
  * ServiceLogStream is the service page's merged log view (plan §3.2,
  * "日志流"): every current replica's persisted log tail, interleaved with
- * each replica's own instance events as system lines, newest first (plan
- * §3.2's own ordering for this stream - unlike the instance panel's
- * chronological, follow-to-bottom tail). There is no live SSE tail here
- * (the instance panel keeps that): this view always reads the persisted log
- * store, following the service page's shared time range control, and
- * refetches only when the replica set or the range changes.
+ * the deployment's timeline as system lines, newest first (plan §3.2's own
+ * ordering for this stream - unlike the instance panel's chronological,
+ * follow-to-bottom tail). The timeline is read once for the whole
+ * deployment: an instance's entry names its instance and the node it ran on
+ * (both from the server), and the deployment's own entries - scheduling
+ * outcomes, rebuilds - carry neither and stand unlabelled. There is no live
+ * SSE tail here (the instance panel keeps that): this view always reads the
+ * persisted log store, following the service page's shared time range
+ * control, and refetches only when the deployment, the replica set or the
+ * range changes.
  */
-export default function ServiceLogStream({ logInstances, range }: { logInstances: string[]; range: MonitorRange }) {
+export default function ServiceLogStream({ deploymentId, logInstances, range }: { deploymentId: number; logInstances: string[]; range: MonitorRange }) {
   const { t } = useTranslation("monitoring");
   const { t: tDeploy } = useTranslation("deployments");
   const { t: tCommon } = useTranslation("common");
 
   const [entries, setEntries] = useState<FetchedLine[]>([]);
-  const [eventsByReplica, setEventsByReplica] = useState<Record<string, InstanceEvent[]>>({});
+  const [timeline, setTimeline] = useState<InstanceEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -131,24 +133,21 @@ export default function ServiceLogStream({ logInstances, range }: { logInstances
     return () => { alive = false; };
   }, [key, range, reloadKey]);
 
+  // The timeline is secondary to the logs: a failed read leaves the stream
+  // with log lines only, as a failed per-replica read used to.
   useEffect(() => {
     if (!key) {
-      setEventsByReplica({});
+      setTimeline([]);
       return;
     }
     let alive = true;
-    Promise.allSettled(
-      logInstances.map((uuid) => api.instanceEvents(uuid, { limit: INSTANCE_EVENT_PAGE }).then((page) => [uuid, page.items] as const)),
-    ).then((results) => {
-      if (!alive) return;
-      const next: Record<string, InstanceEvent[]> = {};
-      for (const result of results) {
-        if (result.status === "fulfilled") next[result.value[0]] = result.value[1];
-      }
-      setEventsByReplica(next);
-    });
+    // One page at the server's own default size: the page size is the
+    // server's rule, not this view's.
+    api.deploymentEvents(deploymentId)
+      .then((page) => { if (alive) setTimeline(page.items); })
+      .catch(() => { if (alive) setTimeline([]); });
     return () => { alive = false; };
-  }, [key, reloadKey]);
+  }, [deploymentId, key, reloadKey]);
 
   const replicaByShort = useMemo(() => {
     const map = new Map<string, ReplicaInfo>();
@@ -163,14 +162,12 @@ export default function ServiceLogStream({ logInstances, range }: { logInstances
     [entries, excluded],
   );
 
-  const events = useMemo<ReplicaEvent[]>(() => {
-    const all: ReplicaEvent[] = [];
-    for (const uuid of logInstances) {
-      if (excluded.has(uuid)) continue;
-      for (const event of eventsByReplica[uuid] ?? []) all.push({ ...event, replicaUuid: uuid });
-    }
-    return all;
-  }, [key, eventsByReplica, excluded]);
+  // A replica's filter chip hides its entries too; the deployment's own
+  // entries belong to no replica and always show.
+  const events = useMemo<InstanceEvent[]>(
+    () => timeline.filter((event) => !event.instance_uuid || !excluded.has(event.instance_uuid)),
+    [timeline, excluded],
+  );
 
   // mergeSystemLines only ever produces chronological (oldest-first) order;
   // reversing its output - rather than re-implementing the merge - is what
@@ -256,7 +253,8 @@ export default function ServiceLogStream({ logInstances, range }: { logInstances
                 <LogLine text={entry.text} level={entry.level} replicaByShort={replicaByShort} fetchWindow={fetchWindow} linkLabel={lineLinkLabel} />
               ) : (
                 <SystemLine
-                  event={entry.event as ReplicaEvent}
+                  event={entry.event}
+                  deploymentId={deploymentId}
                   replicaByShort={replicaByShort}
                   timeMS={entry.timeMS}
                   t={tDeploy}
@@ -274,10 +272,11 @@ export default function ServiceLogStream({ logInstances, range }: { logInstances
   );
 }
 
+// A deployment timeline entry's id is unique across the whole timeline, so it
+// keys its line on its own.
 function lineKey(entry: TimelineLine, index: number): string {
   if (entry.kind !== "system") return `log-${index}`;
-  const replica = (entry.event as ReplicaEvent).replicaUuid;
-  return `system-${replica}-${entry.event.id}`;
+  return `system-${entry.event.id}`;
 }
 
 function levelStyle(level: string | undefined): React.CSSProperties | undefined {
@@ -358,9 +357,10 @@ function LogLine({
 }
 
 function SystemLine({
-  event, replicaByShort, timeMS, t, tCommon, fetchWindow, linkLabel,
+  event, deploymentId, replicaByShort, timeMS, t, tCommon, fetchWindow, linkLabel,
 }: {
-  event: ReplicaEvent;
+  event: InstanceEvent;
+  deploymentId: number;
   replicaByShort: Map<string, ReplicaInfo>;
   timeMS: number;
   t: TFunction<"deployments">;
@@ -368,18 +368,46 @@ function SystemLine({
   fetchWindow: FetchWindow | null;
   linkLabel: (replica: string) => string;
 }) {
-  const id = shortId(event.replicaUuid);
-  const color = replicaByShort.get(id)?.logColor;
   const text = instanceEventText(t, tCommon, event);
   const summary = phaseSummaryText(event, t);
+  const body = summary ? `${text} · ${summary}` : text;
+  const instance = event.instance_uuid;
   return (
     <LineRow
       textStyle={logEventStyle}
-      uuid={event.replicaUuid}
+      uuid={instance}
       fetchWindow={fetchWindow}
       linkLabel={linkLabel}
     >
-      [{formatTimeShort(timeMS)}] <span style={{ color }}>[{id}]</span> {summary ? `${text} · ${summary}` : text}
+      [{formatTimeShort(timeMS)}]{" "}
+      {instance && <InstanceLabel uuid={instance} node={event.node_name} deploymentId={deploymentId} replicaByShort={replicaByShort} />}
+      {body}
     </LineRow>
+  );
+}
+
+// InstanceLabel names the instance an entry belongs to, by its short id and
+// the node it ran on when the server knows it. A current replica - one the
+// server lists for this stream - keeps its own tint and opens its instance.
+// A replica since replaced has no instance to open (the deployments page
+// would quietly select a current one instead), so its label is plain text in
+// the line's own color; the line's own link still opens its logs.
+function InstanceLabel({
+  uuid, node, deploymentId, replicaByShort,
+}: {
+  uuid: string;
+  node: string | undefined;
+  deploymentId: number;
+  replicaByShort: Map<string, ReplicaInfo>;
+}) {
+  const id = shortId(uuid);
+  const label = `[${node ? `${id} · ${node}` : id}]`;
+  const replica = replicaByShort.get(id);
+  return (
+    <>
+      {replica?.uuid === uuid
+        ? <Link to={instanceHref(deploymentId, uuid)} style={{ color: replica.logColor }}>{label}</Link>
+        : <span>{label}</span>}{" "}
+    </>
   );
 }

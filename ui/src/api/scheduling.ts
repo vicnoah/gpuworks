@@ -35,6 +35,7 @@ export interface ScheduleExplain {
   filters?: ScheduleReason[];
 }
 export interface ProductWarning {
+  severity?: "warning" | "error";
   code: string;
   params?: Record<string, unknown>;
 }

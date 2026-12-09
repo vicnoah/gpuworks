@@ -252,7 +252,7 @@ func TestNativeReplicationPassBesideARevokedMemberDoesNotCloseTheMember(t *testi
 	defer cancel()
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	pass := func(i int) error {
-		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, func() {}, enrollmentNativeLog())
+		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, enrollmentNativeLog())
 	}
 	for i := range f.bundles {
 		if err := pass(i); err != nil {

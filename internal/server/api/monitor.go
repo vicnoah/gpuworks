@@ -31,9 +31,10 @@ type MonitorService interface {
 	// Requests serves GET /monitor/deployments/{id}/requests and
 	// Distributions GET /monitor/distributions (monitorapi/requests.go).
 	Requests(ctx context.Context, id uint, q dto.MonitorRequestsQuery) (dto.MonitorRequests, error)
-	// LookupRequests serves GET /monitor/requests/lookup: requests by
-	// trace id or request id across deployments (monitorapi/lookup.go).
-	LookupRequests(ctx context.Context, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error)
+	// LookupRequests serves GET /monitor/requests/lookup: requests of the
+	// caller's tenant by trace id or request id across its deployments
+	// (monitorapi/lookup.go).
+	LookupRequests(ctx context.Context, tenant uint, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error)
 	Distributions(ctx context.Context, deploymentID uint, rng time.Duration) (dto.MonitorDistributions, error)
 	// Latency serves GET /monitor/deployments/{id}/latency
 	// (monitorapi/latency.go).

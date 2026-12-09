@@ -46,14 +46,18 @@ func (a *apiHandlers) deleteNode(w http.ResponseWriter, r *http.Request) {
 	// The deployments that use the node are named before anything is
 	// uninstalled: one that names it would be left pointing at a node that
 	// no longer exists (GWKS-558). Stopped, empty ones may go with it when
-	// asked; anything else keeps the node.
+	// asked; anything else keeps the node. Another tenant's idle
+	// deployment goes with it only when a platform administrator asks (ADR
+	// 0099 decision 7), which the deletion checks again in its own
+	// transaction.
+	by := requestDeleter(r)
 	refs, err := a.d.Store.NodeDeploymentReferences(node.ID)
 	if err != nil {
 		a.writeNodeDeleteError(w, err)
 		return
 	}
-	if refused := (&store.NodeReferenceError{Deployments: refs}); len(refs) > 0 && (!withIdle || !refused.AllIdle()) {
-		writeNodeInUse(w, refused, false)
+	if len(refs) > 0 && (!withIdle || !by.MayDeleteWith(refs)) {
+		writeNodeInUse(w, &store.NodeReferenceError{Deployments: refs}, by, false)
 		return
 	}
 	instances, err := a.d.Store.InstancesForNode(node.ID)
@@ -112,14 +116,14 @@ func (a *apiHandlers) deleteNode(w http.ResponseWriter, r *http.Request) {
 		}
 		uninstalled = true
 	}
-	deleted, err := a.d.Store.DeleteNodeAndDeployments(uuid, withIdle)
+	deleted, err := a.d.Store.DeleteNodeAndDeployments(uuid, withIdle, by)
 	if err != nil {
 		var refused *store.NodeReferenceError
 		if errors.As(err, &refused) {
 			// A deployment named the node while its agent was being
 			// uninstalled: the node stays, and the answer says the agent is
 			// gone so the operator retries with force.
-			writeNodeInUse(w, refused, uninstalled)
+			writeNodeInUse(w, refused, by, uninstalled)
 			return
 		}
 		if !force {
@@ -147,10 +151,11 @@ func (a *apiHandlers) deleteNode(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeNodeInUse refuses a node deletion the deployments using the node keep,
-// naming them and whether they can all go with it. A refusal that comes after
-// the agent was uninstalled carries agent_uninstalled: true.
-func writeNodeInUse(w http.ResponseWriter, refused *store.NodeReferenceError, agentUninstalled bool) {
-	params := deploymentReferenceParams(refused.Deployments, refused.AllIdle())
+// naming those of by's tenant, counting other tenants', and saying whether by
+// may delete them all with it (deploymentReferenceParams). A refusal that
+// comes after the agent was uninstalled carries agent_uninstalled: true.
+func writeNodeInUse(w http.ResponseWriter, refused *store.NodeReferenceError, by store.Deleter, agentUninstalled bool) {
+	params := deploymentReferenceParams(refused.Deployments, by)
 	if agentUninstalled {
 		params["agent_uninstalled"] = true
 	}

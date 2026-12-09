@@ -22,7 +22,7 @@ func requireBusinessServingMaintenancePhase(ctx context.Context, tx *gorm.DB) er
 // that already acquired the writer. A second zero-row update is not another
 // admission.
 func readBusinessServingMaintenancePhase(ctx context.Context, tx *gorm.DB) error {
-	if err := (&Store{db: tx}).RequireServingMaintenancePhase(ctx); err != nil {
+	if err := (&Store{db: tx, storeState: &storeState{}}).RequireServingMaintenancePhase(ctx); err != nil {
 		return errors.Join(ErrBusinessWritesClosed, err)
 	}
 	return nil

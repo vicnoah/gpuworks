@@ -82,6 +82,9 @@ func (n *NodeRuntime) rpcModelSyncListen(ctx context.Context, params json.RawMes
 		return nil, err
 	}
 	defer leave()
+	if !n.storageWork().backedFor(proto.ModelFileTask{StorageID: p.StorageID}) {
+		return nil, errors.New("the target storage is not mounted on this node any more")
+	}
 	if p.ExpectedFileBytes > 0 {
 		if err := n.checkDownloadSpace(p.StorageID, absTarget, p.ExpectedFileBytes); err != nil {
 			return nil, err

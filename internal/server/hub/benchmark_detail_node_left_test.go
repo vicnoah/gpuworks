@@ -174,7 +174,7 @@ func agentCtrl(t *testing.T, srv *httptest.Server, token string) *json.Encoder {
 func TestBenchmarkDetailSinkCallsFollowTheSessionsReports(t *testing.T) {
 	h := newTestHub(t)
 	uuid, token := newTestNode(t, h.store)
-	run, err := h.store.CreateBenchmarkRun(&store.BenchmarkRun{Name: "order", LoadOrigin: uuid, KeepDetail: true}, store.BenchmarkConflictStart)
+	run, err := h.store.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "order", LoadOrigin: uuid, KeepDetail: true}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

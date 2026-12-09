@@ -46,7 +46,7 @@ func sleepingDeployment(t *testing.T, a *App) (depID uint, key string) {
 		Updates(map[string]any{"spec": `{"uuid":"omni-instance","desired_sleep":1}`, "sleep_held": false}).Error; err != nil {
 		t.Fatal(err)
 	}
-	key, err = st.CreateAPIKey("term-wake", 0)
+	key, err = st.InTenant(store.DefaultTenantID).CreateAPIKey("term-wake", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

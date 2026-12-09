@@ -65,9 +65,10 @@ func TestAMDRuntimeInjectionOnKubernetes(t *testing.T) {
 	if inj.UnsupportedReason != "" {
 		t.Fatal(inj.UnsupportedReason)
 	}
-	if got := strings.Join(inj.Grant.DockerDeviceArgs(), " "); got != "--device /dev/kfd:/dev/kfd:rwm --device /dev/dri/renderD135:/dev/dri/renderD135:rwm" {
+	if got := strings.Join(inj.Grant.DockerDeviceArgs(), " "); got != "--runtime runc --device /dev/kfd:/dev/kfd:rwm --device /dev/dri/renderD135:/dev/dri/renderD135:rwm" {
 		t.Fatal(got)
 	}
+	// (The pod spec drops the plain runtime class; see the kube driver.)
 	if len(inj.Env) != 0 {
 		t.Fatalf("a pod sees only its render node; no visible-device env is set: %v", inj.Env)
 	}

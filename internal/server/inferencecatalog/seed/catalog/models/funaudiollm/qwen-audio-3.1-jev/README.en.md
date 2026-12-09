@@ -53,3 +53,21 @@ Beyond the System One protocol, `/v1/systemone` uses these fields for audio and 
 - Model code ships with the weights (`configuration_jev.py`, `audio_jev.py`, `modeling_jev.py`); the runtime verifies each file against the SHA-256 pinned in the template before executing it.
 - License: CC BY-NC-SA 4.0 (non-commercial).
 - Upstream repository: <https://github.com/QwenAudio/Qwen-Audio-Jev>
+
+## GPUWorks benchmark results
+
+### NVIDIA Ampere and newer · 80 GiB+ · BF16 (`bf16-callable-nvidia`) · H20-3e × 1 (140.4 GiB per device)
+
+Measurement recorded on 2026-12-07 (UTC+8). Engine `callable` (framework version unlabelled by the image), image `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`, runtime image ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`. Deployment parallelism was `TP=1`.
+
+Weights came from `FunAudioLLM/Qwen-Audio-3.1-Jev` on ModelScope. The recorded weight revision was `ce1b82a1d3a3`. Requests went through the GPUWorks gateway. One warm-up request preceded measurement.
+
+Decisions (one yes/no question per request)
+Audio duration (s) `9.267`.
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.303 s | 3.275 req/s | 0.301 s | 0.307 s | 1.527 s |
+| 4 | 8 | 0.954 s | 3.853 req/s | 0.859 s | 1.090 s | 2.076 s |
+
+In the measurement, concurrency 1 submitted 5 and kept 5, concurrency 4 submitted 8 and kept 8. No requests failed or were excluded at these points. Warm-up ran separately. C1 ran first; C4 reused the runtime state left by C1 and had no separate warm-up. P50 summarizes the small samples shown in the table.

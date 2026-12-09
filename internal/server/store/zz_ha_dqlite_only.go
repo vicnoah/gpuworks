@@ -37,7 +37,7 @@ func readClosedClusterFactsDB(ctx context.Context, db *gorm.DB, expected Cluster
 	legacy := class == joinedSchemaLegacy
 	var phase MaintenancePhaseState
 	if !legacy {
-		phase, err = (&Store{db: db}).ReadMaintenancePhase(ctx)
+		phase, err = (&Store{db: db, storeState: &storeState{}}).ReadMaintenancePhase(ctx)
 		if err != nil {
 			return fail(err)
 		}
@@ -310,7 +310,7 @@ func (s *Store) checkLegacyExpandedCompatibility(ctx context.Context, expected C
 		if err := checkLegacyExpandedSchema(tx); err != nil {
 			return err
 		}
-		actual, err := (&Store{db: tx}).ClusterIdentity(ctx)
+		actual, err := (&Store{db: tx, storeState: &storeState{}}).ClusterIdentity(ctx)
 		if err != nil {
 			return err
 		}

@@ -24,6 +24,10 @@ var schedulingEpochs sync.Map
 
 func (s *Store) schedulingEpochState() *schedulingEpochState {
 	db := s.schedulingWriter()
+	if s.schedulingKey != nil {
+		// A term view keeps the epoch of the store it was made from.
+		db = s.schedulingKey
+	}
 	if db == nil {
 		return &schedulingEpochState{}
 	}

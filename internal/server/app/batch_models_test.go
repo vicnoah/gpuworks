@@ -106,7 +106,7 @@ func TestBatchModelsLookup(t *testing.T) {
 		"serving": batch.ModelRunning, "held-only": batch.ModelSleepHeld, "rolling": batch.ModelRunning,
 		"stopped-one": batch.ModelStopped, "ghost": batch.ModelUnknown,
 	} {
-		if got, err := m.Lookup(name); err != nil || got.State != want {
+		if got, err := m.Lookup(1, name); err != nil || got.State != want {
 			t.Errorf("%s = %v err=%v, want %v", name, got, err, want)
 		}
 	}
@@ -144,7 +144,7 @@ func TestBatchConsoleModelThroughTheStore(t *testing.T) {
 	if err != nil || created.Model != "serving" || len(created.Warnings) != 0 {
 		t.Fatalf("created = %+v err=%v", created, err)
 	}
-	row, err := st.GetBatch(created.ID)
+	row, err := st.InTenant(store.DefaultTenantID).GetBatch(created.ID)
 	if err != nil || row.ModelOverride != "serving" {
 		t.Fatalf("row = %+v err=%v", row, err)
 	}
@@ -186,7 +186,7 @@ func TestBatchConsoleModelThroughTheStore(t *testing.T) {
 	if err != nil || timed.CompletionWindow != "6h" || timed.ExpiresAt.Sub(timed.CreatedAt) != 6*time.Hour {
 		t.Fatalf("a 6h window = %+v err=%v", timed, err)
 	}
-	if row, _ := st.GetBatch(timed.ID); row == nil || row.CompletionWindow != "6h" || row.ExpiresAt.Sub(row.CreatedAt) != 6*time.Hour {
+	if row, _ := st.InTenant(store.DefaultTenantID).GetBatch(timed.ID); row == nil || row.CompletionWindow != "6h" || row.ExpiresAt.Sub(row.CreatedAt) != 6*time.Hour {
 		t.Fatalf("stored 6h batch = %+v", row)
 	}
 	_, err = console.CreateFromUpload(caller, form(map[string]string{"file": twoLines, "endpoint": "/v1/chat/completions", "completion_window": "73h"}))
@@ -375,7 +375,7 @@ func TestBatchModelsListAgreesWithLookup(t *testing.T) {
 	addDeployment(t, st, "stopped-one", store.DeployStopped, false)
 
 	m := batchModels{st: st}
-	list, err := m.List()
+	list, err := m.List(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,15 +404,15 @@ func TestBatchModelsListAgreesWithLookup(t *testing.T) {
 		t.Fatalf("list = %v\nwant %v", got, want)
 	}
 	for _, entry := range list {
-		if got, err := m.Lookup(entry.Name); err != nil || fmt.Sprint(got) != fmt.Sprint(entry) {
+		if got, err := m.Lookup(1, entry.Name); err != nil || fmt.Sprint(got) != fmt.Sprint(entry) {
 			t.Errorf("Lookup(%s) = %v %v, the list says %v", entry.Name, got, err, entry)
 		}
 	}
-	if got, _ := m.Lookup("ghost"); got.State != batch.ModelUnknown || got.Endpoints != nil {
+	if got, _ := m.Lookup(1, "ghost"); got.State != batch.ModelUnknown || got.Endpoints != nil {
 		t.Errorf("an unknown name = %+v", got)
 	}
 
-	d, err := console.Dictionary()
+	d, err := console.Dictionary(api.BatchCaller{})
 	if err != nil {
 		t.Fatal(err)
 	}

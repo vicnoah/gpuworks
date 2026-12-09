@@ -110,7 +110,7 @@ func TestAScheduleOccurrenceFiresOnceAcrossThreeMembers(t *testing.T) {
 		if n := orders.Load(); n != 1 {
 			t.Fatalf("round %d: the occurrence was ordered %d times across three members", round, n)
 		}
-		got, err := stores[1].LifecycleSchedule(dep.ID, sc.ID)
+		got, err := stores[1].InTenant(store.DefaultTenantID).LifecycleSchedule(dep.ID, sc.ID)
 		if err != nil || got.LastFiredAt == nil || !got.LastFiredAt.Equal(occurrence) {
 			t.Fatalf("round %d: claim mark = %+v, %v; want %v", round, got, err, occurrence)
 		}

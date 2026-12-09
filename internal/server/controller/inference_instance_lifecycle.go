@@ -10,32 +10,32 @@ import (
 )
 
 func (c *Controller) inferenceNodeHandlerBeforeCreate(ctx context.Context, node *store.Node, gpus []int, instanceUUID string) error {
-	if c.inferenceNodeHandler == nil {
+	if c.gates.InferenceNode == nil {
 		return nil
 	}
-	return c.inferenceNodeHandler.BeforeCreate(ctx, provider.InferenceNodeCreateRequest{
+	return c.gates.InferenceNode.BeforeCreate(ctx, provider.InferenceNodeCreateRequest{
 		NodeUUID: node.UUID, InstanceUUID: instanceUUID, GPUIndexes: gpus,
 	})
 }
 
 func (c *Controller) inferenceNodeHandlerCreateFailed(ctx context.Context, node *store.Node, gpus []int, instanceUUID string) error {
-	if c.inferenceNodeHandler == nil {
+	if c.gates.InferenceNode == nil {
 		return nil
 	}
-	return c.inferenceNodeHandler.OnCreateFailed(ctx, provider.InferenceNodeCreateRequest{
+	return c.gates.InferenceNode.OnCreateFailed(ctx, provider.InferenceNodeCreateRequest{
 		NodeUUID: node.UUID, InstanceUUID: instanceUUID, GPUIndexes: gpus,
 	})
 }
 
 func (c *Controller) requiresStopConfirmation(ctx context.Context, inst store.Instance) (bool, error) {
-	if c.inferenceNodeHandler == nil {
+	if c.gates.InferenceNode == nil {
 		return false, nil
 	}
 	node, err := c.store.NodeByID(inst.NodeID)
 	if err != nil {
 		return false, err
 	}
-	return c.inferenceNodeHandler.RequiresStopConfirmation(ctx, node.UUID)
+	return c.gates.InferenceNode.RequiresStopConfirmation(ctx, node.UUID)
 }
 
 func (c *Controller) finalizeFailedAttempts(ctx context.Context, dep *store.Deployment, attempts []store.Instance) (bool, error) {
@@ -55,7 +55,7 @@ func (c *Controller) finalizeFailedAttempts(ctx context.Context, dep *store.Depl
 // path.
 func (c *Controller) finalizeInstanceRemoval(ctx context.Context, inst store.Instance, deleteRow bool) (bool, error) {
 	terminal := inst.State == proto.InstStopped || inst.State == proto.InstFailed
-	if c.inferenceNodeHandler != nil {
+	if c.gates.InferenceNode != nil {
 		wait, err := c.requiresStopConfirmation(ctx, inst)
 		if err != nil {
 			return false, err
@@ -68,7 +68,7 @@ func (c *Controller) finalizeInstanceRemoval(ctx context.Context, inst store.Ins
 			if err != nil {
 				return false, err
 			}
-			if err := c.inferenceNodeHandler.AfterInstanceTerminal(ctx, provider.InferenceNodeStopRequest{
+			if err := c.gates.InferenceNode.AfterInstanceTerminal(ctx, provider.InferenceNodeStopRequest{
 				NodeUUID: node.UUID, InstanceUUID: inst.UUID, State: inst.State, Message: inst.Message,
 			}); err != nil {
 				return false, err

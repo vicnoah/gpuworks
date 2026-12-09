@@ -56,15 +56,15 @@ func openAPIKeyOwnerStore(t *testing.T) *Store {
 func TestResolveAPIKeyRefusedCredentialsAreErrInvalidAPIKey(t *testing.T) {
 	st := openAPIKeyOwnerStore(t)
 	owner := insertUser(t, st, "dora", "user", false)
-	key, err := st.CreateAPIKey("dora-key", owner.ID)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("dora-key", owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	revoked, err := st.CreateAPIKey("revoked", 0)
+	revoked, err := st.InTenant(DefaultTenantID).CreateAPIKey("revoked", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
 		t.Fatal(err)
 	}
 	for name, presented := range map[string]string{
@@ -97,7 +97,7 @@ func TestResolveAPIKeyStoreFailureIsNotARefusedKey(t *testing.T) {
 			st := openAPIKeyOwnerStore(t)
 			owner := insertUser(t, st, "erin", "user", false)
 			dep := scopeTestDeployment(t, st, "a")
-			key, err := st.CreateScopedAPIKey("erin-key", owner.ID, APIKeyScope{Restricted: true, DeploymentIDs: []uint{dep}})
+			key, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("erin-key", owner.ID, APIKeyScope{Restricted: true, DeploymentIDs: []uint{dep}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +137,7 @@ func TestResolveAPIKeyStoreFailureIsNotARefusedKey(t *testing.T) {
 // waiter gets the store's error, none is told its key is invalid.
 func TestResolveAPIKeyWaitersShareTheStoreFailure(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestResolveAPIKeyWaitersShareTheStoreFailure(t *testing.T) {
 // the empty identity the check left behind for an accepted key.
 func TestResolveAPIKeyWaitersOfAPanickedCheckAreNotAccepted(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

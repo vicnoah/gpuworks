@@ -1,0 +1,49 @@
+# ADR 0133: AI 助手、MCP 与平台令牌按路由的影响等级放开写操作；助手有四种权限模式，需要确认的改动无状态地交给用户确认
+
+日期：2026-12-07 · 状态：已接受
+
+## 背景
+
+AI 助手一直只读：模型经提问者身份读平台 API（`call_api`），需要改什么只能写成建议，由用户自己去控制台操作。这样拉起一个模型、调一组参数，要在助手和控制台之间来回很多次，而助手已经算清楚了该改什么。
+
+平台令牌（[ADR 0041](0041-platform-api-tokens-and-mcp.md)）只有 `read`（GET 与 MCP）和 `write`（与登录相同）两级，MCP 的工具全部只读。想让外部代理调部署参数，只能发一个能删节点、改凭据的 `write` 令牌；而 `read` 令牌连 `/evaluate` 这种什么都不改的预演都调不了。
+
+助手一旦能写，读到的日志、事件和模型输出都可能带着诱导它执行操作的文本（提示注入）；只读时最坏是答错，可写时最坏是删掉别人的服务。
+
+## 决策
+
+1. **每条写路由有一个影响等级**，在 `internal/server/api/route_effects.go` 逐条登记，`TestEveryWriteRouteHasAnEffect` 保证路由清单里的每条非 GET 路由都已登记、表里没有不存在的路由：
+   - `read`：不改任何状态。GET/HEAD/OPTIONS，以及预演、探测、测试与估算类 POST（`/evaluate`、`preflight`、`preview`、`probe`、`test`、`estimate`、`doctor`、连接诊断）。由 query 决定是否预演的路由单列（`PUT /deployments/{id}?dry_run=1`）。
+   - `recoverable`：改了状态，但之后的请求能原样改回，且不丢数据、不产生费用、不削弱安全。如部署的启停、重启、休眠、唤醒、副本数、编辑与创建，模型下载与同步，评测，节点标签与调度状态。
+   - `irreversible`：其余全部。删除、卸载、升级、云主机的租用、退租、开关机与变配，凭据、账号与安全配置（含签发节点或集群接入凭据），决定流量与镜像从哪里走的拉取代理和镜像源规则，会把数据发到平台之外的配置。
+   拿不准的一律记为 `irreversible`；表里没有的非 GET 路由（扩展路由）按 `irreversible` 处理。
+2. **平台令牌三种范围**：`read`（读操作，含 `read` 等级的预演）、`recoverable`（再加可恢复操作）、`write`（所有操作，原有含义不变）。中间件 `tokensWithinScope` 按请求匹配到的路由及其 query 判定，越界时 `read` 令牌回 `PLATFORM_TOKEN_READ_ONLY`，`recoverable` 令牌回 `PLATFORM_TOKEN_RECOVERABLE_ONLY`（参数 `scope`、`effect`）。DTO 上的可操作字段按动作所含路由中最高的等级投影。只能用登录会话的路由（`sessionOnly`）照旧拒绝所有令牌。
+3. **两个工具分开读写**：`call_api` 只做 `read` 等级的请求（GET 与预演 POST/PUT），永远不改东西；`change_api` 做其余写操作。`search_api` 同时列出写路由，并标出 `[read]`、`[recoverable]` 或 `[irreversible]`。助手另有一张写操作保留表 `assistantKeptWrites`，不论模式与令牌都不经工具调用：凭据与账号（含签发节点、Kubernetes 与 Slurm 集群接入凭据的 `POST /nodes`、`POST /kube/clusters`、`POST /slurm/clusters`）、插件、平台安全与对外发送数据的配置、拉取代理与镜像源规则、server 的监听、升级与重启、SSH 与节点连接、助手与 MCP 自身、playground 代理，以及只能用登录会话的路由（`TestSessionOnlyWritesAreKeptFromTheAssistant` 守护）。这些只在控制台里做，或用范围够的令牌直接调 REST API。
+4. **助手四种权限模式**，随每次提问传入（`permission_mode`），控制台记住用户的选择、缺省 `confirm`；API 调用不带时为 `read_only`，保持原有行为。改动都以提问者身份执行，受其角色约束：
+   | 模式 | 代码 | read | recoverable | irreversible |
+   |---|---|---|---|---|
+   | 禁止执行修改操作 | `read_only` | 执行 | 不提供 `change_api` | 不提供 `change_api` |
+   | 所有修改需确认 | `confirm` | 执行 | 待确认 | 待确认 |
+   | 允许自动执行可恢复命令 | `auto_recoverable` | 执行 | 执行 | 待确认 |
+   | 允许所有命令 | `auto_all` | 执行 | 执行 | 执行 |
+5. **确认是无状态的**。待确认的 `change_api` 调用不执行，记入本次回答的待确认列表（SSE `action` 事件，非流式回答的 `pending`）。一轮里有改动待确认时，本轮工具调用结束后模型不再拿到工具，只写一段说明，回答随之结束。用户确认后，控制台在同一线程里发一次追问，带上 `confirm_actions`。server 逐条重新判定、执行，失败即停，后面的记为未执行；结果作为模型自己的 `change_api` 调用与工具结果放进对话，模型接着做。server 不保存待确认状态，控制面多成员时也不需要会话粘连。
+6. **让模型少申请**：系统提示写明当前模式。确认模式下要求先读、先预演，把任务需要的全部改动按执行顺序在同一轮提出，一张卡片一次确认，不在正文里求许可，也不一条一条地提。一轮最多待确认 5 条，`confirm_actions` 最多 5 条。同一轮的多个 `change_api` 按模型给出的顺序逐个执行或挂起，不并发（读工具仍并发）。
+7. **MCP**：令牌范围达到 `recoverable` 时才列出 `change_api`，标注 `readOnlyHint: false, destructiveHint: true`，由 MCP 客户端按自己的规则确认。server 不再另设确认，令牌范围在每个请求的中间件处把关。用户愿意时，用 `write` 令牌经 MCP 删除也可以。
+8. **审计**：每次非预演的写请求记 slog `ai api write`（用户、方法、路由、影响等级、状态）；`ai answer` 记录模式、确认执行与待确认的条数。不新增表。
+
+9. **提示只在需要时给，不常驻上下文**。复杂的写接口靠三层：API 参考里少数接口那一行的开头写两三句**要点**（模型从 `search_api` 读到，结果只显示前 600 字），由测试核对要点里的字段与最小请求（`TestDeployKeyPointsHoldForTheRoute`）。为让最小请求 `{"model_id": N}` 预演与创建一致，单机的创建与评估请求不写 `placement_mode` 且不指定节点时按自动放置（此前这样的请求评估能预览、创建却要求 `node_uuid`）；多机仍须写明；请求体有未知键时，`REQUEST_FIELD_UNKNOWN` 带上 `params.accepted` 与 `params.did_you_mean`（修订 [ADR 0114](0114-management-request-body-contract.md) 的报文，所有调用方受益）；助手的请求被 400 拒绝时，工具结果附上该接口请求体的键与 JSON 类型，由处理函数实际解码的类型反射得到、不另维护，同一回答里每个接口只附一次。系统提示只多一句部署的做法。
+
+## 取舍
+
+- **按路由登记，而不是按动作（[ADR 0101](0101-action-authorization.md)）**：同一个动作下常常同时有可恢复和不可恢复的路由（`deployments.update` 里有删除调度项，`clusters.manage` 里有移除集群），按动作分级会把它们拉平。代价是一张 255 行的表，新路由要多登记一处，由完备性测试提醒。
+- **待确认的改动由客户端带回**：不在 server 上保存「待确认」，确认请求里的改动由客户端原样送回，server 重新判定、以提问者身份执行。客户端本来就能以同一身份直接调这些路由，带回改动不会扩大权限；省掉的是一张待确认表、它的过期清理，以及多成员间的路由。代价是客户端可以改写待确认内容再确认，但效果与它直接调 API 相同。
+- **保留表不随模式放开**：`auto_all` 也不能经工具签发凭据、改安全设置或升级 server。这些操作即使用户愿意，也不应由一段被日志诱导的模型输出触发。代价是这类操作仍要用户自己去控制台。
+- **预演对 `read` 令牌放开**：这改变了 ADR 0041 中「`read` 令牌只能 GET」的边界。预演与探测不改状态，只读的自动化正需要它们；有的探测会连到节点或外部服务（连接诊断、凭据测试），属于检查，不是修改。
+- **不设平台级的模式上限**：模式只决定改动是否要用户确认，权限仍是提问者的角色，`auto_all` 也越不过角色。需要时再加管理员可设的上限，作为新的设置项单独决定。
+
+## 验证
+
+- `internal/server/api/route_effects_test.go`：路由清单完备、query 预演、失败即按 `irreversible` 处理、三种令牌范围的放行矩阵与拒绝报文、助手写入口的判定与以提问者身份执行、MCP 按令牌范围列出 `change_api` 并由范围把关。
+- `internal/server/api/testdata/route_answers.golden` 增加 `recoverable_token` 一列。
+- `internal/server/aihelper/changes_test.go`：四种模式的判定、`change_api` 的执行、挂起与拒绝、一轮的挂起上限、`call_api` 只做预演、挂起后回答收尾、确认后的改动先执行并在失败处停下、流式的 `action` 事件。
+- `internal/server/app/aiservice_changes_test.go`：模式进入系统提示与工具列表，挂起的改动以事件流出，确认后执行并把结果交还模型。

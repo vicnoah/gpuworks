@@ -49,3 +49,11 @@ func (m *Manager) checkBacking(ctx context.Context, sp Spec, key string) (reason
 	return ReasonNotMounted, fmt.Sprintf("%s is neither a mount point nor on a network filesystem; "+
 		"the share is not mounted there, and using the directory would write to the local disk", sp.Path), nil
 }
+
+// Backed is checkBacking for a write about to start under a shared storage (shared_dir, nfs or
+// nfs_cache) that the last check found ready: a mount that dropped since leaves its mount point a
+// bare directory on the local disk. For nfs it reads only mountinfo, so a hung share does not hold
+// it up; a shared_dir's statfs runs under the storage's guard.
+func (m *Manager) Backed(ctx context.Context, sp Spec) (reason, msg string, err error) {
+	return m.checkBacking(ctx, sp, storageKey(sp.ID))
+}

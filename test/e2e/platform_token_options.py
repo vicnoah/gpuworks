@@ -50,6 +50,14 @@ CASES = {
     "write-90": ("write", 90),
     # Mainline: UI选write+365天→POST数值365、刷新GET为服务端T0+365天→Bearer真实创建/回读/删除推理Key→UI吊销后401。
     "write-365": ("write", 365),
+    # Mainline: UI选recoverable+无期限→POST省略expiry、刷新GET为null→Bearer真实建删可恢复资源/不可恢复写403→UI吊销后401。
+    "recoverable-0": ("recoverable", 0),
+    # Mainline: UI选recoverable+30天→POST数值30、刷新GET为服务端T0+30天→Bearer可恢复写成功/不可恢复写403→UI吊销后401。
+    "recoverable-30": ("recoverable", 30),
+    # Mainline: UI选recoverable+90天→POST数值90、刷新GET为服务端T0+90天→Bearer可恢复写成功/不可恢复写403→UI吊销后401。
+    "recoverable-90": ("recoverable", 90),
+    # Mainline: UI选recoverable+365天→POST数值365、刷新GET为服务端T0+365天→Bearer可恢复写成功/不可恢复写403→UI吊销后401。
+    "recoverable-365": ("recoverable", 365),
 }
 
 
@@ -230,9 +238,11 @@ def exercise_token_field_inventory(page, dialog, k, platform, mutations):
     expect(required).to_have_text(name_label)
     expect(dialog.locator(".ant-input-suffix, .ant-input-number")).to_have_count(0)
     read = dialog.get_by_role("radio", name=platform["scopes"]["read"], exact=True)
+    recoverable = dialog.get_by_role("radio", name=platform["scopes"]["recoverable"], exact=True)
     write = dialog.get_by_role("radio", name=platform["scopes"]["write"], exact=True)
-    expect(dialog.get_by_role("radio")).to_have_count(2)
+    expect(dialog.get_by_role("radio")).to_have_count(3)
     expect(read).to_be_checked()
+    expect(recoverable).not_to_be_checked()
     expect(write).not_to_be_checked()
     expect(read).not_to_have_attribute("aria-required", "true")
     expect(dialog.get_by_text(scope_label, exact=True)).to_be_visible()
@@ -259,7 +269,7 @@ def exercise_token_field_inventory(page, dialog, k, platform, mutations):
         "fields": [
             {"label": name_label, "type": "textbox", "required": True, "value": "", "unit": None, "range": None},
             {"label": scope_label, "type": "radio", "required": False, "value": "read", "unit": None,
-             "options": ["read", "write"]},
+             "options": ["read", "recoverable", "write"]},
             {"label": expiry_label, "type": "select", "required": False, "value": "no-expiry", "unit": None,
              "options": option_labels},
         ],
@@ -845,7 +855,7 @@ def test_platform_token_option(page, context, server, artifacts, report, locale,
         exercise_server_constraints(page, server, k, platform, report)
     dialog = exercise_minimal_token(page, context, server, artifacts, dialog, k, platform, report)
     submit = button(dialog, k["actions"]["create"])
-    expect(dialog.get_by_role("radio")).to_have_count(2)
+    expect(dialog.get_by_role("radio")).to_have_count(3)
     expect(dialog.get_by_role("radio", name=platform["scopes"]["read"], exact=True)).to_be_checked()
     dialog.get_by_label(k["table"]["name"], exact=True).fill(name)
     recorded = list(mutations)
@@ -937,7 +947,30 @@ def test_platform_token_option(page, context, server, artifacts, report, locale,
     check(code == 200 and nodes == {"items": [], "total": 0}, "valid token cannot read nodes")
     key_name = name + "-write-proof"
     code, result = http(server.base, "POST", keys_path, copied, {"name": key_name})
-    if scope == "read":
+    if scope == "recoverable":
+        # Minting an inference key is irreversible (ADR 0133): refused precisely, nothing written.
+        check(code == 403 and result == {"code": "PLATFORM_TOKEN_RECOVERABLE_ONLY",
+            "error": "a recoverable token cannot make irreversible changes",
+            "params": {"effect": "irreversible", "scope": "recoverable"}}, "recoverable scope did not reject an irreversible write precisely")
+        check(collection(page.request.get(server.base + keys_path)) == initial_keys, "denied irreversible write had side effects")
+        # A recoverable change really runs with the bearer alone, and is independently persisted;
+        # deleting it again is irreversible and refused, so the session cleans it up.
+        classes_path = "/api/v1/priority-classes"
+        class_name = f"e2e-rec-{days}"
+        code, made = http(server.base, "POST", classes_path, copied, {"name": class_name, "display_name": class_name, "description": "", "value": 33})
+        check(code == 201 and made["name"] == class_name and made["value"] == 33, f"recoverable scope failed a recoverable change (HTTP {code}: {made})")
+        stored = [c for c in collection(page.request.get(server.base + classes_path)) if c["name"] == class_name]
+        check(len(stored) == 1 and stored[0]["value"] == 33, "recoverable change not independently persisted")
+        code, refused = http(server.base, "DELETE", classes_path + "/" + class_name, copied)
+        check(code == 403 and refused.get("code") == "PLATFORM_TOKEN_RECOVERABLE_ONLY", f"recoverable scope deleted (HTTP {code}: {refused})")
+        check(len([c for c in collection(page.request.get(server.base + classes_path)) if c["name"] == class_name]) == 1,
+              "refused delete had side effects")
+        cleanup = page.request.delete(server.base + classes_path + "/" + class_name)
+        check(cleanup.status == 204, f"session cleanup of the recoverable change failed: {cleanup.status}")
+        check(not [c for c in collection(page.request.get(server.base + classes_path)) if c["name"] == class_name], "cleanup left the class")
+        permission = {"irreversible_status": 403, "irreversible_body": result, "recoverable_status": 201,
+                      "recoverable_persisted": stored, "recoverable_delete_status": 403, "cleanup": "session DELETE 204, GET without the class"}
+    elif scope == "read":
         check(code == 403 and result == {"code": "PLATFORM_TOKEN_READ_ONLY", "error": "a read token can only read",
             "params": {"scope": "read"}}, "read scope did not reject mutation precisely")
         check(collection(page.request.get(server.base + keys_path)) == initial_keys, "denied write had side effects")

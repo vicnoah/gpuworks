@@ -9,6 +9,10 @@ import (
 // The native runtime reports the database's own leader. A nil source leaves the
 // previous source in place. A single-process store starts consulting the source
 // instead of always answering local.
+//
+// Call it before WithTermContext: a term view keeps the scheduling handle s
+// had when the view was made, and a view made before this call goes on
+// answering local.
 func (s *Store) SetLocalSchedulingLeader(leader func(context.Context) (bool, error)) {
 	if leader == nil {
 		return

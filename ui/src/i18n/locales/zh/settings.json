@@ -120,13 +120,16 @@
     "superviseHost": "在主机上执行下面的命令，改由守护进程运行后就能在这里升级：",
     "superviseContainer": "在容器里，把容器的启动命令改为：",
     "openClusterUpgrade": "打开「{{tab}}」",
+    "sharedRootUpgrade": "旧版安装在共享目录 {{dir}}，出于安全不能在网页升级，请在主机上执行：",
+    "sharedRootUpgradeHelp": "共享目录归 root 所有，服务账户不能替换其中的二进制。新安装默认放在 /opt/gpuworks/server，没有这个限制，可以在网页升级。",
     "blocker": {
       "no_service_manager": "这个进程退出后没有服务管理器把它拉起来（systemd 或 gpuworks serve --supervise），所以不能在控制台升级。",
       "not_installed": "服务端不是用 gpuworks install 安装的，不能在控制台升级。",
       "not_installed_binary": "服务端运行的不是安装目录里的二进制，不能在控制台升级。",
       "cluster_member": "集群成员请用 gpuworks cluster upgrade 升级。",
       "cluster_member_tab": "本机是集群成员，请在「{{tab}}」页签上传升级包，包会发到每个成员。",
-      "not_writable": "服务账户没有安装目录的写权限，不能在控制台升级。"
+      "not_writable": "服务账户没有安装目录的写权限，不能在控制台升级。",
+      "shared_root": "这是装在共享目录 {{dir}} 的旧版安装，出于安全考虑不能在网页上升级。"
     },
     "channel": "更新渠道",
     "channelRelease": "正式发布版（release）",

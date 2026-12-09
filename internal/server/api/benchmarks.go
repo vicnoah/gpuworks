@@ -37,7 +37,7 @@ func (a *apiHandlers) getBenchmarkMeta(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *apiHandlers) listBenchmarks(w http.ResponseWriter, r *http.Request) {
-	runs, err := a.d.Store.ListBenchmarkRuns()
+	runs, err := a.inTenant(r).ListBenchmarkRuns()
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -50,7 +50,7 @@ func (a *apiHandlers) listBenchmarks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.NewList(out))
 }
 func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
-	run, err := a.d.Store.GetBenchmarkRun(parseUint(chi.URLParam(r, "id")))
+	run, err := a.inTenant(r).GetBenchmarkRun(parseUint(chi.URLParam(r, "id")))
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, err)
 		return
@@ -70,7 +70,7 @@ func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 func (a *apiHandlers) downloadBenchmarkDetail(w http.ResponseWriter, r *http.Request) {
 	runID := parseUint(chi.URLParam(r, "id"))
 	seq := parseUint(chi.URLParam(r, "seq"))
-	points, err := a.d.Store.ListBenchmarkPoints(runID)
+	points, err := a.inTenant(r).ListBenchmarkPoints(runID)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -295,8 +295,11 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The store decides, in the transaction that inserts it, whether the run
-	// starts, queues or is refused (ADR 0124 decision 4).
-	run, err := a.d.Store.CreateBenchmarkRun(&store.BenchmarkRun{Name: req.Name, TargetKind: req.TargetKind, DeploymentID: req.DeploymentID, InstanceUUID: instanceUUID, BaseURL: req.BaseURL, APIKey: encryptedKey, Model: req.Model, LoadOrigin: req.LoadOrigin, PriorityClass: req.PriorityClass, NumGPUs: req.NumGPUs, Dataset: string(req.Dataset), Mode: req.Mode, Search: string(req.Search), TokenizerRef: req.TokenizerRef, TargetSnapshot: targetSnapshot, KeepDetail: req.KeepDetail, DetailCapMB: req.DetailCapMB}, policy)
+	// starts, queues or is refused (ADR 0124 decision 4). The run is the
+	// caller's tenant's and records the caller as its creator (ADR 0099
+	// decision 1).
+	claims, _ := a.claimsFromRequest(r)
+	run, err := a.inTenant(r).CreateBenchmarkRun(&store.BenchmarkRun{CreatedBy: claims.UserID, Name: req.Name, TargetKind: req.TargetKind, DeploymentID: req.DeploymentID, InstanceUUID: instanceUUID, BaseURL: req.BaseURL, APIKey: encryptedKey, Model: req.Model, LoadOrigin: req.LoadOrigin, PriorityClass: req.PriorityClass, NumGPUs: req.NumGPUs, Dataset: string(req.Dataset), Mode: req.Mode, Search: string(req.Search), TokenizerRef: req.TokenizerRef, TargetSnapshot: targetSnapshot, KeepDetail: req.KeepDetail, DetailCapMB: req.DetailCapMB}, policy)
 	var conflict *store.BenchmarkConflictError
 	if errors.As(err, &conflict) {
 		writeBenchmarkConflict(w, req.LoadOrigin, conflict)
@@ -363,7 +366,8 @@ func (a *apiHandlers) probeExternalBenchmark(ctx context.Context, origin, baseUR
 }
 func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	run, err := a.d.Store.GetBenchmarkRun(id)
+	tenant := a.inTenant(r)
+	run, err := tenant.GetBenchmarkRun(id)
 	if err != nil {
 		writeErr(w, 404, err)
 		return
@@ -377,7 +381,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, out)
 		return
 	}
-	if err := a.d.Store.CancelBenchmarkRun(id, "canceled by user"); err != nil {
+	if err := tenant.CancelBenchmarkRun(id, "canceled by user"); err != nil {
 		writeErr(w, 500, err)
 		return
 	}
@@ -399,7 +403,7 @@ func (a *apiHandlers) cancelBenchmark(w http.ResponseWriter, r *http.Request) {
 			_ = a.d.NodeSync.SyncNode(run.LoadOrigin)
 		}
 	}
-	updated, getErr := a.d.Store.GetBenchmarkRun(id)
+	updated, getErr := tenant.GetBenchmarkRun(id)
 	if getErr != nil {
 		writeErr(w, 500, getErr)
 		return

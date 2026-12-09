@@ -58,7 +58,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 		}
 	}
 	if !sp.daily {
-		buckets, err := s.Store.UsageHourBuckets(ctx, sp.fromMS, sp.toMS, f)
+		buckets, err := s.Store.UsageHourBucketsAcrossTenants(ctx, sp.fromMS, sp.toMS, f)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +67,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 				out.buckets[i] = b.UsageCounts
 			}
 		}
-		groups, err := s.Store.UsageHourGroups(ctx, sp.fromMS, sp.toMS, f)
+		groups, err := s.Store.UsageHourGroupsAcrossTenants(ctx, sp.fromMS, sp.toMS, f)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +79,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 		return start
 	}
 	from, to := int32(sp.days[0]), int32(sp.lastDay())
-	buckets, err := s.Store.UsageDayBuckets(ctx, from, to, f)
+	buckets, err := s.Store.UsageDayBucketsAcrossTenants(ctx, from, to, f)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 			out.buckets[i] = b.UsageCounts
 		}
 	}
-	groups, err := s.Store.UsageDayGroups(ctx, from, to, f)
+	groups, err := s.Store.UsageDayGroupsAcrossTenants(ctx, from, to, f)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 	}
 	for _, d := range sp.unrolled(rolled, s.now()) {
 		hFrom, hTo := sp.hoursOf(d)
-		hours, err := s.Store.UsageHourBuckets(ctx, hFrom, hTo, f)
+		hours, err := s.Store.UsageHourBucketsAcrossTenants(ctx, hFrom, hTo, f)
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +111,7 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 		for _, h := range hours {
 			addCounts(&out.buckets[i], h.UsageCounts)
 		}
-		groups, err := s.Store.UsageHourGroups(ctx, hFrom, hTo, f)
+		groups, err := s.Store.UsageHourGroupsAcrossTenants(ctx, hFrom, hTo, f)
 		if err != nil {
 			return nil, err
 		}
@@ -125,10 +125,10 @@ func (s *Service) usageData(ctx context.Context, sp *span, f UsageFilter) (*usag
 // reads it: the rolled-up days, and the hours of the days not rolled up.
 func (s *Service) usageByDeployment(ctx context.Context, sp *span, f UsageFilter) (map[uint]store.UsageCounts, error) {
 	if !sp.daily {
-		return s.Store.UsageByDeployment(ctx, sp.fromMS, sp.toMS, f)
+		return s.Store.UsageByDeploymentAcrossTenants(ctx, sp.fromMS, sp.toMS, f)
 	}
 	from, to := int32(sp.days[0]), int32(sp.lastDay())
-	out, err := s.Store.UsageDayByDeployment(ctx, from, to, f)
+	out, err := s.Store.UsageDayByDeploymentAcrossTenants(ctx, from, to, f)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (s *Service) usageByDeployment(ctx context.Context, sp *span, f UsageFilter
 	}
 	for _, d := range sp.unrolled(rolled, s.now()) {
 		hFrom, hTo := sp.hoursOf(d)
-		hours, err := s.Store.UsageByDeployment(ctx, hFrom, hTo, f)
+		hours, err := s.Store.UsageByDeploymentAcrossTenants(ctx, hFrom, hTo, f)
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +172,7 @@ func (s *Service) Usage(ctx context.Context, q Query, f UsageFilter) (dto.UsageA
 		addCounts(&total, b)
 	}
 	out.Totals = countsDTO(total)
-	keys, err := s.Store.ListAPIKeys()
+	keys, err := s.Store.ListAPIKeysAcrossTenants()
 	if err != nil {
 		return out, err
 	}
@@ -218,7 +218,7 @@ func (s *Service) Usage(ctx context.Context, q Query, f UsageFilter) (dto.UsageA
 		}
 		return out.Rows[i].APIKeyID < out.Rows[j].APIKeyID || (out.Rows[i].APIKeyID == out.Rows[j].APIKeyID && out.Rows[i].DeploymentID < out.Rows[j].DeploymentID)
 	})
-	earliestHour, earliestDay, err := s.Store.UsageEarliest(ctx)
+	earliestHour, earliestDay, err := s.Store.UsageEarliestAcrossTenants(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -237,8 +237,11 @@ func sourceName(source uint8) string {
 	return uxrecord.Source(source).String()
 }
 
-// KeyUsage is every key's tokens today and over the last 7 days.
-func (s *Service) KeyUsage(ctx context.Context) (dto.KeyUsageList, error) {
+// KeyUsage is every key of tenant with its tokens today and over the last 7
+// days, read in the tenant (ADR 0099 decision 6): another tenant's keys and
+// usage are never read.
+func (s *Service) KeyUsage(ctx context.Context, tenant store.TenantID) (dto.KeyUsageList, error) {
+	in := s.Store.InTenant(tenant)
 	loc, err := s.Retention().Location()
 	if err != nil {
 		loc = time.UTC
@@ -247,11 +250,11 @@ func (s *Service) KeyUsage(ctx context.Context) (dto.KeyUsageList, error) {
 	today := rollup.DayOf(now, loc)
 	weekStart := rollup.DayOf(now.AddDate(0, 0, -6), loc)
 	todayFrom, todayTo := today.HoursOf(loc)
-	todayCounts, err := s.Store.UsageByKey(ctx, 0, 0, todayFrom, todayTo)
+	todayCounts, err := in.UsageByKey(ctx, 0, 0, todayFrom, todayTo)
 	if err != nil {
 		return dto.KeyUsageList{}, err
 	}
-	week, err := s.Store.UsageByKey(ctx, int32(weekStart), int32(today), 0, 0)
+	week, err := in.UsageByKey(ctx, int32(weekStart), int32(today), 0, 0)
 	if err != nil {
 		return dto.KeyUsageList{}, err
 	}
@@ -266,7 +269,7 @@ func (s *Service) KeyUsage(ctx context.Context) (dto.KeyUsageList, error) {
 			continue
 		}
 		from, to := d.HoursOf(loc)
-		hours, err := s.Store.UsageByKey(ctx, 0, 0, from, to)
+		hours, err := in.UsageByKey(ctx, 0, 0, from, to)
 		if err != nil {
 			return dto.KeyUsageList{}, err
 		}
@@ -281,7 +284,7 @@ func (s *Service) KeyUsage(ctx context.Context) (dto.KeyUsageList, error) {
 		addCounts(&cur, c)
 		week[id] = cur
 	}
-	keys, err := s.Store.ListAPIKeys()
+	keys, err := in.ListAPIKeys()
 	if err != nil {
 		return dto.KeyUsageList{}, err
 	}

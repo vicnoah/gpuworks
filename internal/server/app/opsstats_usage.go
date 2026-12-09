@@ -64,13 +64,13 @@ func (o *opsStats) rollupUsageDays(ctx context.Context, through *rollup.Day) {
 func (o *opsStats) rollupUsageDay(ctx context.Context, day rollup.Day, loc *time.Location, force bool) error {
 	first, _ := day.HoursOf(loc)
 	usageKept := first >= o.now().Add(-time.Duration(o.Retention().UsageHourlyDays)*24*time.Hour).UnixMilli()
-	if rolled, err := o.store.UsageDayRolled(ctx, day); err != nil {
+	if rolled, err := o.term.UsageDayRolled(ctx, day); err != nil {
 		return err
 	} else if usageKept && (force || !rolled) {
 		if err := o.flushUsage(ctx); err != nil {
 			return err
 		}
-		return o.store.RollupUsageDay(ctx, day, loc)
+		return o.term.RollupUsageDay(ctx, day, loc)
 	}
 	return nil
 }
@@ -80,7 +80,7 @@ func (o *opsStats) rollupUsageDay(ctx context.Context, day rollup.Day, loc *time
 func (o *opsStats) retainUsage(ctx context.Context) {
 	r := o.Retention()
 	now := o.now()
-	_, err := o.store.RetainUsage(ctx, now.Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli(),
+	_, err := o.term.RetainUsage(ctx, now.Add(-time.Duration(r.UsageHourlyDays)*24*time.Hour).UnixMilli(),
 		rollup.DayOf(now.AddDate(0, 0, -r.UsageDailyDays), o.location()))
 	if ctx.Err() != nil {
 		return

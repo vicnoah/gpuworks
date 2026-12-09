@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 	"golang.org/x/sys/unix"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 )
 
@@ -200,9 +202,16 @@ func TestNativeDatabasePeerLivenessDoesNotExpireHealthyConnections(t *testing.T)
 	t.Logf("same healthy native connection: idle6s busy%s cycles=%d", time.Since(started), cycles)
 }
 
-// At a tier that elects later than slow-storage the limit grows with it, so
-// that a connection is not closed at the moment the election timeout runs out.
-func TestPeerLivenessGrowsWithTheStorageTier(t *testing.T) {
+// At a tier that elects later than slow-storage the limit of a member route
+// grows with it, so that a connection is not closed at the moment the
+// election timeout runs out. An SQL connection to a member's database keeps
+// the fixed limit at every tier: on the leader, a follower gone dark inside
+// a write transaction holds the write lock until its connection is closed,
+// and at slow-storage@200ms the grown limit of 12 s held every member's
+// writes, the five-second grants and proofs included, for about 16 s
+// (GWKS-907). The dial also offers the SQL protocol name, by which the
+// database process gives its end of the connection the same fixed limit.
+func TestOnlyMemberRoutesGrowTheirLivenessWithTheStorageTier(t *testing.T) {
 	at200, err := storagetier.SlowStorage.WithLatency(200 * time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -210,28 +219,87 @@ func TestPeerLivenessGrowsWithTheStorageTier(t *testing.T) {
 	previous := processStorageTier.Load()
 	t.Cleanup(func() { processStorageTier.Store(previous) })
 	UseStorageTier(at200)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if got := PeerLivenessLimit(); got != 12*time.Second {
+		t.Fatalf("member route limit at %s = %s, want 12s", at200, got)
+	}
+	if got := SQLConnectionLivenessLimit(); got != 3*time.Second {
+		t.Fatalf("SQL connection limit at %s = %s, want 3s", at200, got)
+	}
+	member := newTestTransport(t).admit(t, "127.0.0.1")
+	offered := make(chan []string, 1)
+	listen := member.listen.Clone()
+	previousConfig := listen.GetConfigForClient
+	listen.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered <- slices.Clone(hello.SupportedProtos)
+		if previousConfig != nil {
+			return previousConfig(hello)
+		}
+		return nil, nil
+	}
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", listen)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	conn, err := net.Dial("tcp", listener.Addr().String())
+	go func() {
+		accepted, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer accepted.Close()
+		if err := accepted.(*tls.Conn).Handshake(); err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, accepted)
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := dialMember(ctx, member.dial, listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := configureDatabasePeerSocket(conn); err != nil {
-		t.Fatal(err)
+	secured := conn.(*tls.Conn)
+	if protos := <-offered; !slices.Equal(protos, []string{identity.SQLConnectionProtocol}) {
+		t.Fatalf("SQL dial offered %q, want [%s]", protos, identity.SQLConnectionProtocol)
 	}
-	raw, err := conn.(*net.TCPConn).SyscallConn()
+	if got := secured.ConnectionState().NegotiatedProtocol; got != "" {
+		t.Fatalf("a database process that does not name the protocol negotiated %q", got)
+	}
+	read := func(conn net.Conn, option int) int {
+		t.Helper()
+		raw, err := conn.(*net.TCPConn).SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value int
+		var socketErr error
+		if err := raw.Control(func(fd uintptr) { value, socketErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, option) }); err != nil || socketErr != nil {
+			t.Fatalf("read option %d: %v %v", option, err, socketErr)
+		}
+		return value
+	}
+	if got := read(secured.NetConn(), unix.TCP_USER_TIMEOUT); got != 3000 {
+		t.Errorf("SQL dial user_timeout_ms = %d, want 3000", got)
+	}
+	if got := read(secured.NetConn(), unix.TCP_KEEPCNT); got != 3 {
+		t.Errorf("SQL dial keepalive_count = %d, want 3", got)
+	}
+
+	routeListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, check := range map[string][2]int{"user_timeout_ms": {unix.TCP_USER_TIMEOUT, 12000}, "keepalive_count": {unix.TCP_KEEPCNT, 12}} {
-		var value int
-		var socketErr error
-		if err := raw.Control(func(fd uintptr) { value, socketErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, check[0]) }); err != nil || socketErr != nil || value != check[1] {
-			t.Errorf("%s = %d (%v, %v), want %d", name, value, err, socketErr, check[1])
-		}
+	defer routeListener.Close()
+	route, err := net.Dial("tcp", routeListener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer route.Close()
+	if err := ConfigureMemberRouteSocket(route); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(route, unix.TCP_KEEPCNT); got != 12 {
+		t.Errorf("member route keepalive_count = %d, want 12", got)
 	}
 }

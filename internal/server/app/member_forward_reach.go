@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httputil"
+	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
@@ -71,9 +72,48 @@ type memberReach struct {
 	dropped      bool
 }
 
+// memberReachVerdict holds a member's route verdict (memberReach; nil while
+// there is none). It lives for the member process, not for one business
+// generation: a generation rebuilt in the process, when new member material
+// is installed, borrows the member's holder, so a route judged down stays
+// down, with its run of failures, until a probe reaches the leader or
+// another leader is observed (ADR 0106 decisions 3 and 6; GWKS-959). Only
+// one generation probes at a time: the next is activated after the previous
+// one has withdrawn its member route.
+type memberReachVerdict struct {
+	atomic.Pointer[memberReach]
+}
+
+// forNewRelay clears dropped, which says the relayed sessions of the
+// generation that judged the outage were ended: a new generation relays
+// through a relay of its own, whose sessions are ended on the verdict as
+// before. Called before the new generation's probe loop starts.
+func (v *memberReachVerdict) forNewRelay() {
+	for {
+		reach := v.Load()
+		if reach == nil || !reach.dropped {
+			return
+		}
+		next := *reach
+		next.dropped = false
+		if v.CompareAndSwap(reach, &next) {
+			return
+		}
+	}
+}
+
+// current is the verdict now; nil on a nil holder, which a forwarder built
+// without newMemberForward has.
+func (v *memberReachVerdict) current() *memberReach {
+	if v == nil {
+		return nil
+	}
+	return v.Load()
+}
+
 // leaderUnreachable reports that the route to leader is judged down.
 func (f *memberForward) leaderUnreachable(leader uint64) bool {
-	reach := f.reach.Load()
+	reach := f.reach.current()
 	return reach != nil && reach.leader == leader && reach.down
 }
 
@@ -197,8 +237,14 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 			// Its clock is not measured meanwhile (ADR 0109 decision 12).
 			leader = f.lastObservedLeader()
 		}
-		if leader == 0 || leader == f.memberID() {
-			// Nothing to forward to, or this member serves business itself.
+		if leader == 0 {
+			// Nothing observed yet: a generation just built, before its first
+			// observation. The verdict it borrowed is the member's and
+			// stands; the first leader observed is probed at once.
+			continue
+		}
+		if leader == f.memberID() {
+			// This member serves business itself.
 			f.reach.Store(nil)
 			probed = 0
 			if known {
@@ -227,7 +273,7 @@ func (f *memberForward) probeLeaderRoute(ctx context.Context) {
 // starts a new verdict, which cancels the drop: the relay moves the sessions
 // itself.
 func (f *memberForward) dropRelayedSessionsAfterOutage(leader uint64) {
-	reach := f.reach.Load()
+	reach := f.reach.current()
 	if f.agents == nil || reach == nil || reach.leader != leader || !reach.down || reach.dropped ||
 		time.Since(reach.failingSince) < memberReachDropAfter() {
 		return
@@ -309,6 +355,7 @@ func (f *memberForward) probeLeader(ctx context.Context, leader uint64, measureC
 		}
 	}
 	f.reach.Store(next)
+	f.counted.Store(leader)
 	if reached {
 		f.hold.reconsider("route_up")
 	}
@@ -341,7 +388,7 @@ func (r *memberReach) judgeable() bool {
 // leader observed, its down verdict once the floor has passed, between
 // probes: the floor rarely falls on a probe.
 func (f *memberForward) judgeRefusedRunAtFloor(leader uint64) {
-	reach := f.reach.Load()
+	reach := f.reach.current()
 	if reach == nil || reach.leader != leader || reach.down || !reach.judgeable() {
 		return
 	}

@@ -22,20 +22,23 @@ func (p *Proxy) selectDeploymentInstance(modelName string) (*store.Deployment, t
 }
 
 func (p *Proxy) selectDeploymentInstanceWithKey(modelName, affinity string) (*store.Deployment, target, *refusal, bool) {
-	return p.selectScopedDeploymentInstance(nil, modelName, affinity, admission{})
+	return p.selectScopedDeploymentInstance(store.DefaultTenantID, nil, modelName, affinity, admission{})
 }
 
 // selectScopedDeploymentInstance is selectDeploymentInstanceWithKey over the
-// deployments the caller's API key may call (nil: all). A name served only by
-// deployments outside the scope is 403; deployments outside it are never
-// touched, so a scoped caller cannot wake or load them. The replica is leased
+// deployments of tenant that the caller's API key may call (nil: all of the
+// tenant's). A served name of another tenant does not exist here
+// (MODEL_NOT_FOUND); a name the tenant serves only by deployments outside
+// the scope is 403 (MODEL_ACCESS_DENIED); deployments outside it are never
+// touched, so a scoped caller cannot wake or load them (ADR 0099 decision
+// 4). The replica is leased
 // for adm. A request that asked to be refused when busy is, with
 // MODEL_BUSY, when a deployment that would have served it has no free run
 // slot for it and no other deployment of the name takes it.
-func (p *Proxy) selectScopedDeploymentInstance(scope *store.APIKeyIdentity, modelName, affinity string, adm admission) (*store.Deployment, target, *refusal, bool) {
+func (p *Proxy) selectScopedDeploymentInstance(tenant store.TenantID, scope *store.APIKeyIdentity, modelName, affinity string, adm admission) (*store.Deployment, target, *refusal, bool) {
 	allowed := func(id uint) bool { return scope == nil || scope.Allows(id) }
 	if p.routes != nil {
-		deployments, ok := p.routes.snapshot(modelName)
+		deployments, ok := p.routes.snapshot(tenant, modelName)
 		if ok {
 			var full *store.Deployment
 			for _, rd := range deployments {
@@ -62,7 +65,7 @@ func (p *Proxy) selectScopedDeploymentInstance(scope *store.APIKeyIdentity, mode
 		}
 		p.routes.requestRebuild()
 	}
-	served, err := p.store.DeploymentsByServedName(modelName)
+	served, err := p.store.DeploymentsByServedName(tenant, modelName)
 	if err != nil || len(served) == 0 {
 		return nil, target{}, refuse(ErrorModelNotFound, map[string]any{"model": modelName}), false
 	}

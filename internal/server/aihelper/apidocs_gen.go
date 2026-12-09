@@ -19,7 +19,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/agent/upgrade-errors": "最近 agent 升级失败记录",
 
-	"/api/v1/ai/available": "AI 助手是否可用（是否已配置 LLM）：`{available, image_input, images?}`。当前使用的 AI 服务开了「支持图片输入」时 `image_input` 为 `true`，并带 `images:{per_message, per_request, max_bytes, max_side}`（每条消息、每次请求的图片数上限，单张字节上限，控制台缩图的最长边）",
+	"/api/v1/ai/available": "AI 助手是否可用（是否已配置 LLM）：`{available, image_input, images?, permission_modes, default_permission_mode}`。当前使用的 AI 服务开了「支持图片输入」时 `image_input` 为 `true`，并带 `images:{per_message, per_request, max_bytes, max_side}`（每条消息、每次请求的图片数上限，单张字节上限，控制台缩图的最长边）。`permission_modes` 是提问可用的权限模式（按控制台的顺序：`read_only`、`confirm`、`auto_recoverable`、`auto_all`），`default_permission_mode` 是控制台的初始模式（`confirm`）",
 
 	"/api/v1/ai/configs": "AI 助手 LLM 接入配置列表。每行含 `proxy_mode`（`management` 管理节点出站代理 / `direct` 直连 / `custom` 自定义代理）、`proxy_url`（仅 `custom`，登录信息打码）与 `image_input`（模型是否接受图片），不含密钥",
 
@@ -92,6 +92,8 @@ var routeDocs = map[string]string{
 	"/api/v1/deployments/{}/draft": "把部署读回成创建它的请求（`deployment`），附 `revision` 与不可编辑字段 `locked`；部署页的编辑与「克隆并修改」由此回填。见[编辑部署](#编辑部署)",
 
 	"/api/v1/deployments/{}/events": "部署事件时间线（最新优先、游标分页、读取时折叠）",
+
+	"/api/v1/deployments/{}/example": "调用该部署的请求示例：取模型声明的第一个操作，按对外模型名生成，返回 `request`（方法、端点与请求体）、`curl` 与 `python`，与 Playground 的示例同一来源。`?base_url=` 给出示例发往的地址（`http`/`https` 协议加主机，可带端口，不能带用户、路径、查询或片段，最长 512 个字符，否则 400 `DEPLOYMENT_EXAMPLE_BASE_URL_INVALID`）；不填时示例读 `GPUWORKS_URL`、`GPUWORKS_WS_URL` 环境变量。API key 始终是 `$GPUWORKS_API_KEY` 占位。模型没有声明操作时 409 `DEPLOYMENT_OPERATIONS_UNDECLARED`。部署列表的「复制 curl」用它",
 
 	"/api/v1/deployments/{}/schedule": "部署的定时计划，`{\"items\":[计划],\"total\":n}`；见[定时计划](#定时计划)",
 
@@ -171,13 +173,15 @@ var routeDocs = map[string]string{
 
 	"/api/v1/kube/defaults": "集群表单要用的字典：`{namespace, state_dir, engine_ports, idle_return_seconds, idle_return_keep(-1，即 idle_return_seconds 里表示不归还的值), agent_image, stalled_after_seconds, agent_image_source, agent_image_sources:[{id, image}], priority, priority_max, allow_preemption, check_codes:{precheck:[], verify:[]}}`；`check_codes` 是两个检查脚本（预检查、apply 之后的检查）会输出的状态码，按客户端解释它们的顺序排列：`OK`、`IMAGE_PULL_FAILED`、`SERVER_UNREACHABLE`（只有预检查）、`PULL_SECRET_MISSING`（只有预检查）、`NO_NODE_SELECTED`、`NOT_SCHEDULED`、`POD_CREATE_FAILED`、`CONTAINER_FAILED`、`STILL_STARTING`、`DAEMONSET_MISSING`（只有 apply 之后的检查）、`APPLY_FAILED`（只有预检查）、`KUBECTL_MISSING`、`KUBECTL_FAILED`；`priority` 是创建请求省略时的优先级（10000），取值 0 到 `priority_max`，`allow_preemption` 默认 false；`agent_image` 是默认仓库（`agent_image_source`，华为云 SWR）在当前运行环境版本的镜像，`agent_image_sources` 列出发布 agent 镜像的全部仓库（默认的在前）及各自的镜像；`namespace`、`state_dir`、`engine_ports`、`idle_return_seconds`、`agent_image` 是创建请求省略对应字段时 server 采用的值，客户端只当提示展示，留空即可；字典里没有厂商（条目没有厂商，RuntimeClass 只影响 NVIDIA 的实例 Pod，其他厂商的设备经 agent 自带的 device plugin 交给实例，不受它影响）",
 
+	"/api/v1/limits": "调用方租户的每个上限：`limits[]`（`dimension`：`cards`、`gpu_memory_mib` 或 `deployments`；`gpu_model`（只在按卡型的 `cards` 上）；`level`（今天总是 `tenant`）；`limit`；`used`（已用，含已放行、还没读到的启动）；`available`（还能要多少，超出时为 0）；`over_by`（调低上限后已用超出多少，否则为 0）；`notice`（推送方的通知码 `code` 与 `params`，没有时省略）），按维度、卡型排序；没有上限时 `{\"limits\":[]}`。上限刚生效、用量还没数过（或数用量一直失败）时 503 `COUNT_LIMITS_NOT_READ`，带 `Retry-After: 1`；server 启动时已有的上限在接请求之前就数过。控制面集群里 follower 把这个读转给 leader，回答的是判断写入与启动的同一份计数。成员、租户管理员与平台令牌看到的相同",
+
 	"/api/v1/logs/context": "单条命中的上下文窗口（`instance`、`ts`、`id`、`before`/`after` 取值 0–1000），等价 grep -C。返回 `{\"items\": [日志行], \"match_index\"}`；`match_index` 是锚点行在 `items` 中的下标，锚点行不在该分区时（已被保留策略清理，或 `ts` 与 `id` 不同天）为 `-1`，此时 `items` 仍是该位置附近真实存在的行，接口仍返回 200。调用方必须判 `match_index >= 0` 再取值，或只用它做比较",
 
 	"/api/v1/logs/histogram": "时间桶 × 级别计数（同 search 过滤参数，含 `instances`，+ `bucket` 毫秒，1s–24h）。返回 `{\"items\": [{\"start_ms\", \"counts\": {\"error\": N, …}}], \"total\"}`；桶按 UTC 对齐",
 
 	"/api/v1/logs/search": "日志检索/tail（`q`、`instance` 前缀、`instances`（逗号分隔 uuid 精确匹配集合，最多 64 个，与 `instance` 互斥）、`node`、`level`、`source`、`from`/`to`、`cursor_ts`/`cursor_id`、`limit`、`with_total`；按到达序倒序分页；未指定时间边界表示该方向不限制，均未指定时查询所有尚未清理的日志；列表与总数使用同一范围，页面默认显式传最近 24h）。返回 `{\"items\": [{\"id\", \"instance\", \"node\", \"level\", \"source\", \"time_ms\", \"line\"}], \"total\", \"total_capped\", \"truncated\"}`（后三项按需出现）",
 
-	"/api/v1/mcp/status": "MCP 服务状态：`{enabled, path, protocol_version, tools}`",
+	"/api/v1/mcp/status": "MCP 服务状态：`{enabled, path, protocol_version, tools}`，`tools` 是调用者能拿到的工具",
 
 	"/api/v1/metrics/plugins": "已安装插件的 `gpuworks_plugin_*` 指标，Prometheus 文本格式（`text/plain; version=0.0.4`），供外部 Prometheus 抓取，不写入内置时序库或历史指标目录；指标见[扩展点](../dev/extensions.md#健康横幅诊断检查与指标)",
 
@@ -349,7 +353,7 @@ var routeDocs = map[string]string{
 
 	"/api/v1/updates/server/result": "传入本次升级的 `attempt` 或已接受响应的 `backup`，核对下载、等待重启、失败或已确认回滚。无匹配证据时返回 `unknown`。",
 
-	"/api/v1/updates/server/versions": "传入当前保存的 `channel`，返回已验证的服务端版本、当前主机平台、各版本的 Git 提交号（如有）、包摘要与不可安装原因。清单按发布顺序排列，同渠道与跨渠道都只保留当前版本和更新的构建，当前构建不是该渠道发布的版本（`server.unpublished_build`）时列出渠道的全部版本；`latest` 标识渠道索引的最新构建。所选版本的数据库结构比本机数据库旧（索引里的数据库迁移编号更小）时带 `downgrades_schema: true`，见[服务端升级限制](#服务端升级限制)。",
+	"/api/v1/updates/server/versions": "传入当前保存的 `channel`，返回已验证的服务端版本、当前主机平台、各版本的 Git 提交号（如有）、包摘要与不可安装原因。清单按发布顺序排列，同渠道与跨渠道都只保留当前版本和更新的构建，当前构建不是该渠道发布的版本（`server.unpublished_build`）时列出渠道的全部版本；`latest` 标识渠道索引的最新构建。所选版本缺少本机数据库已执行的迁移时带 `downgrades_schema: true`（索引带完整迁移列表时逐个比对；只带最大迁移编号的旧索引按编号更小判断），见[服务端升级限制](#服务端升级限制)。",
 
 	"/api/v1/usage-report": "用户体验改进计划状态 `{enabled, editable, last_day?, last_attempt?: {at, day, ok, error?}, next_due_at?}`：是否加入（`server.yaml` 的 `usage_report`）、能否在控制台修改、最近一份送达的报告覆盖的 UTC 日、本进程最近一次投递、下一份报告的预计时间（[用户体验改进计划](usage-report.md)）",
 

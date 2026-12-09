@@ -224,11 +224,11 @@ func TestStatsQueriesReadRanges(t *testing.T) {
 		map[rollup.CapacityKey]rollup.Capacity{{HourMS: hourMS(22, 1), GPUModel: "RTX 6000D"}: {TotalGPUSeconds: 7200}})
 	r := Range{From: hourMS(22, 0), To: hourMS(23, 0)}
 
-	quality, err := s.Quality(ctx, r, 0)
+	quality, err := s.QualityAcrossTenants(ctx, r, 0)
 	if err != nil || len(quality) != 2 || quality[0].TTFT.Count() != 1 {
 		t.Fatalf("quality = %+v %v", quality, err)
 	}
-	if one, _ := s.Quality(ctx, r, 18); len(one) != 1 || one[0].DeploymentID != 18 {
+	if one, _ := s.QualityAcrossTenants(ctx, r, 18); len(one) != 1 || one[0].DeploymentID != 18 {
 		t.Fatalf("deployment 18 = %+v", one)
 	}
 	cards, err := s.GPUCards(ctx, r, GPUFilter{})
@@ -294,11 +294,11 @@ func TestStatsQueriesReadRanges(t *testing.T) {
 			t.Fatalf("%+v by %s = %s, want %s", c.f, c.by, got, c.want)
 		}
 	}
-	times, err := s.GPUTime(ctx, r, 0)
+	times, err := s.GPUTimeAcrossTenants(ctx, r, 0)
 	if err != nil || len(times) != 1 || times[0].GPUSeconds != 3600 {
 		t.Fatalf("gpu time = %+v %v", times, err)
 	}
-	if none, _ := s.GPUTime(ctx, r, 99); len(none) != 0 {
+	if none, _ := s.GPUTimeAcrossTenants(ctx, r, 99); len(none) != 0 {
 		t.Fatal("deployment filter")
 	}
 	capacity, err := s.Capacity(ctx, r)
@@ -314,7 +314,7 @@ func TestStatsQueriesReadRanges(t *testing.T) {
 		t.Fatalf("rolled = %v %v", days, err)
 	}
 	daily := Range{Daily: true, From: 20261022, To: 20261023}
-	if dq, _ := s.Quality(ctx, daily, 0); len(dq) != 2 || dq[0].Bucket != 20261022 {
+	if dq, _ := s.QualityAcrossTenants(ctx, daily, 0); len(dq) != 2 || dq[0].Bucket != 20261022 {
 		t.Fatalf("daily quality = %+v", dq)
 	}
 	if dc, _ := s.GPUCards(ctx, daily, GPUFilter{}); len(dc) != 2 {

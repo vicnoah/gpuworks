@@ -47,7 +47,7 @@ func TestCreateDeploymentRefusesAServedNameInUse(t *testing.T) {
 	}
 	newestServing := func(name string) *store.Deployment {
 		t.Helper()
-		serving, err := st.DeploymentsByServedName(name)
+		serving, err := st.DeploymentsByServedName(store.DefaultTenantID, name)
 		if err != nil || len(serving) == 0 {
 			t.Fatalf("deployments serving %q = %v, %v", name, serving, err)
 		}

@@ -65,6 +65,8 @@ func (w BenchmarkExecutionWrites) AppendCurveSample(runID uint, seq int, at time
 // AppendBenchmarkCurveSample incrementally persists the same progress samples
 // used for live reporting. A point row may be created before its aggregate is
 // complete; UpsertBenchmarkPoint preserves the curve when final results arrive.
+// The run is any tenant's (an agent's report, or the server executor's) and
+// its point is written through the run's tenant (ADR 0099 decision 6).
 func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sample metrics.ProcessSample) error {
 	if runID == 0 || seq <= 0 {
 		return nil
@@ -73,13 +75,17 @@ func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sa
 		// Samples can follow a terminal status, but cannot outlive their run.
 		// The no-op parent write serializes this transaction with deletion
 		// without changing terminal state, timestamps, or final point facts.
-		parent := tx.Model(&BenchmarkRun{}).Where("id = ?", runID).
+		parent := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", runID).
 			UpdateColumn("state", gorm.Expr("state"))
 		if parent.Error != nil || parent.RowsAffected == 0 {
 			return parent.Error
 		}
+		tenant, found, err := benchmarkRunTenant(tx, runID)
+		if err != nil || !found {
+			return err
+		}
 		var point BenchmarkPoint
-		err := tx.Where("run_id = ? AND seq = ?", runID, seq).First(&point).Error
+		err = pointsOf(markTenant(tx, tenant), runID).Where("seq = ?", seq).First(&point).Error
 		if err == gorm.ErrRecordNotFound {
 			point = BenchmarkPoint{RunID: runID, Seq: seq, State: "running"}
 		} else if err != nil {
@@ -98,12 +104,15 @@ func (s *Store) AppendBenchmarkCurveSample(runID uint, seq int, at time.Time, sa
 		}
 		point.Curve = string(raw)
 		if point.ID == 0 {
-			return tx.Create(&point).Error
+			return markTenant(tx, tenant).Create(&point).Error
 		}
-		return tx.Model(&BenchmarkPoint{}).Where("id = ?", point.ID).Update("curve", point.Curve).Error
+		return pointsOf(markTenant(tx, tenant), runID).Where("id = ?", point.ID).Update("curve", point.Curve).Error
 	})
 }
 
+// AddBenchmarkWarning records warning on run id of any tenant: the server
+// executor's, the detail sink's, or one the API adds to a run it has just
+// created in the caller's tenant.
 func (s *Store) AddBenchmarkWarning(id uint, warning string) error {
 	if warning == "" {
 		return nil
@@ -112,7 +121,7 @@ func (s *Store) AddBenchmarkWarning(id uint, warning string) error {
 		return err
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		return (&Store{db: tx}).mergeBenchmarkWarnings(id, []string{warning})
+		return mergeBenchmarkWarnings(tx, id, []string{warning})
 	}); err != nil {
 		return err
 	}
@@ -122,15 +131,16 @@ func (s *Store) AddBenchmarkWarning(id uint, warning string) error {
 	return nil
 }
 
-// mergeBenchmarkWarnings appends the warnings run id does not hold yet. Call
-// it in a transaction: it reads and writes the column there, so concurrent
-// merges keep each other's codes.
-func (s *Store) mergeBenchmarkWarnings(id uint, add []string) error {
+// mergeBenchmarkWarnings appends the warnings run id does not hold yet, in
+// transaction tx: it reads and writes the column there, so concurrent merges
+// keep each other's codes. The run is any tenant's; its writers find it by
+// id (ADR 0099 decision 6).
+func mergeBenchmarkWarnings(tx *gorm.DB, id uint, add []string) error {
 	if len(add) == 0 {
 		return nil
 	}
 	var current struct{ Warnings string }
-	if err := s.db.Model(&BenchmarkRun{}).Select("warnings").Where("id = ?", id).Take(&current).Error; err != nil {
+	if err := acrossTenants(tx).db.Model(&BenchmarkRun{}).Select("warnings").Where("id = ?", id).Take(&current).Error; err != nil {
 		return err
 	}
 	var warnings []string
@@ -152,5 +162,5 @@ func (s *Store) mergeBenchmarkWarnings(id uint, add []string) error {
 	if !changed {
 		return nil
 	}
-	return s.db.Model(&BenchmarkRun{}).Where("id = ?", id).Update("warnings", string(mustJSON(warnings))).Error
+	return acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", id).Update("warnings", string(mustJSON(warnings))).Error
 }

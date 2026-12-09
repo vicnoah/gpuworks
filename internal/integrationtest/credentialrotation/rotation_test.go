@@ -21,7 +21,10 @@ import (
 type rotation struct {
 	// at and done bound the rotation: the first credential changes after
 	// at, the last before done.
-	at, done       time.Time
+	at, done time.Time
+	// revoked is when the node token's regeneration answered: the server
+	// ended the node's session before answering.
+	revoked        time.Time
 	oldNodeToken   string
 	newNodeToken   string
 	oldFingerprint string
@@ -51,6 +54,7 @@ func (w *world) rotate(t *testing.T) rotation {
 		t.Fatalf("regenerated token %q, old %q", regenerated.Token, r.oldNodeToken)
 	}
 	r.newNodeToken = regenerated.Token
+	r.revoked = time.Now()
 	// The node's session ends at once (revoked), and its agent, still
 	// holding the old token, is not let back in.
 	if !w.env.EventuallyNoFail(10*time.Second, func() bool { return !w.env.Hub().Online(rotated.UUID) }) {

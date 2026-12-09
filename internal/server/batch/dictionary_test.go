@@ -15,7 +15,7 @@ import (
 // the statuses are every status once, and the models are the lookup's list.
 func TestDictionaryIsWhatTheCreateChecks(t *testing.T) {
 	r := newRig(t, Config{Models: platformModels, OutputRetention: 7 * 24 * time.Hour}, nil)
-	d, err := r.svc.Dictionary()
+	d, err := r.svc.Dictionary(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestDictionaryIsWhatTheCreateChecks(t *testing.T) {
 			t.Fatalf("a moving status follows a terminal one: %v", d.Statuses)
 		}
 	}
-	want, _ := platformModels.List()
+	want, _ := platformModels.List(0)
 	if !reflect.DeepEqual(d.Models, want) {
 		t.Fatalf("models = %+v, want the lookup's %+v", d.Models, want)
 	}
@@ -59,12 +59,12 @@ func itoaHours(n int) string { return strconv.Itoa(n) + "h" }
 // fails the dictionary rather than listing nothing.
 func TestDictionaryModelsWithoutOrFailingALookup(t *testing.T) {
 	r := newRig(t, Config{}, nil)
-	d, err := r.svc.Dictionary()
+	d, err := r.svc.Dictionary(0)
 	if err != nil || d.Models == nil || len(d.Models) != 0 {
 		t.Fatalf("without a lookup = %+v err=%v", d.Models, err)
 	}
 	r = newRig(t, Config{Models: fakeModels{listErr: errors.New("store is down")}}, nil)
-	if _, err := r.svc.Dictionary(); err == nil {
+	if _, err := r.svc.Dictionary(0); err == nil {
 		t.Fatal("a failing list gave a dictionary")
 	}
 }
@@ -96,7 +96,7 @@ func TestModelStatesKnownWaitAndRank(t *testing.T) {
 	}
 	r := newRig(t, Config{Models: fakeModels{states: map[string]ModelState{"napping": ModelAsleep, "booting": ModelStarting}}}, nil)
 	for _, name := range []string{"napping", "booting"} {
-		if warnings, err := r.svc.checkModel(name, EndpointChat); err != nil || len(warnings) != 0 {
+		if warnings, err := r.svc.checkModel(0, name, EndpointChat); err != nil || len(warnings) != 0 {
 			t.Fatalf("%s = %v %v", name, warnings, err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestCheckModelWaitsAndEndpoint(t *testing.T) {
 		endpoints: map[string][]string{"embed": {EndpointEmbedding}},
 	}}, nil)
 	for name, state := range map[string]ModelState{"gone": ModelOffline, "broken": ModelFailed, "parked": ModelStopped} {
-		warnings, err := r.svc.checkModel(name, EndpointChat)
+		warnings, err := r.svc.checkModel(0, name, EndpointChat)
 		if err != nil || len(warnings) != 1 {
 			t.Fatalf("%s = %+v %v", name, warnings, err)
 		}
@@ -120,12 +120,12 @@ func TestCheckModelWaitsAndEndpoint(t *testing.T) {
 			t.Fatalf("%s warning = %+v", name, w)
 		}
 	}
-	_, err := r.svc.checkModel("embed", EndpointChat)
+	_, err := r.svc.checkModel(0, "embed", EndpointChat)
 	var be *Error
 	if !errors.As(err, &be) || be.Status != 400 || be.Code != CodeModelEndpoint || be.Param != ParamModel || be.Model != "embed" || be.Endpoint != EndpointChat {
 		t.Fatalf("an embedding model for chat = %#v", err)
 	}
-	if warnings, err := r.svc.checkModel("embed", EndpointEmbedding); err != nil || len(warnings) != 0 {
+	if warnings, err := r.svc.checkModel(0, "embed", EndpointEmbedding); err != nil || len(warnings) != 0 {
 		t.Fatalf("an embedding model for embeddings = %v %v", warnings, err)
 	}
 }

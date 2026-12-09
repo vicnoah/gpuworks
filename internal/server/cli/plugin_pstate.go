@@ -86,6 +86,8 @@ func heldRows(own ownedState, kind string) string {
 		return fmt.Sprintf("%d capacity steps", len(own.Rows.CapacitySteps))
 	case extapi.KindActionRestrictions:
 		return fmt.Sprintf("%d action restrictions", len(own.Rows.ActionRestrictions))
+	case extapi.KindCountLimits:
+		return fmt.Sprintf("%d count limits", len(own.Rows.CountLimits))
 	}
 	return "its rows"
 }

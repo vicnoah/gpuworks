@@ -249,6 +249,16 @@ func (e *relayEnd) close() {
 	})
 }
 
+// gone reports whether the agent's connection has ended (close ran).
+func (a *relayedAgent) gone() bool {
+	select {
+	case <-a.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *relayedAgent) close() {
 	a.closing.Do(func() {
 		close(a.done)
@@ -299,6 +309,12 @@ func (a *relayedAgent) run() {
 		if a.once {
 			return
 		}
+		if a.gone() {
+			// close ended this session, and cancels ctx only after it.
+			// Attaching again would register a session for an agent that is
+			// gone, replacing the one it had.
+			return
+		}
 	}
 }
 
@@ -320,6 +336,12 @@ func (a *relayedAgent) attachOnce(ctx context.Context) (*relayEnd, relayVerdict)
 	conn, target, ok, err := a.relay.attach(dial, a.lane, a.sessionID, a.remote)
 	if err != nil || !ok {
 		return nil, relayRetry
+	}
+	if a.gone() {
+		// The agent went while the session was being opened: repeating its
+		// hello would register a session for an agent that is gone.
+		_ = conn.Close()
+		return nil, relayRefused
 	}
 	profile := proto.LaneData
 	if a.lane == proto.LaneCtrl {
@@ -364,6 +386,12 @@ func (a *relayedAgent) attachOnce(ctx context.Context) (*relayEnd, relayVerdict)
 	}
 	a.attached = true
 	a.mu.Lock()
+	if a.gone() {
+		// close ran meanwhile and saw no session to end: end this one.
+		a.mu.Unlock()
+		end.close()
+		return nil, relayRefused
+	}
 	a.current = end
 	changed := a.changed
 	a.changed = make(chan struct{})

@@ -17,6 +17,23 @@ actual behaviour, and expected behaviour. Discuss substantial features or archit
 with maintainers before implementation. Keep each PR focused on one problem; avoid unrelated
 formatting, dependency upgrades, or fixes.
 
+Before fixing, judge whether the reported expected behaviour should be built at all, not only why
+the problem happens. If any of the following holds, write no code yet and hand the issue to the
+maintainers for a decision:
+
+- the expected behaviour conflicts with an accepted ADR or an existing product rule, such as the
+  frontend making no business decisions or failures being reported as codes with parameters;
+- it adds security restrictions out of proportion to the real risk, making normal use harder;
+- it changes an interaction in a way that is arguably worse, or that needs a product call;
+- the reported behaviour is by design;
+- the evidence is too thin to reproduce it.
+
+To hand it over, add the `needs-decision` label to the issue or ticket, assign it to whoever
+decides, and comment with the symptom, the evidence, why it is not fixed directly, two or three
+options and a recommendation; then move on to other work. Without permission to label or assign,
+say so in the comment and ask a maintainer to do it. Reviewers apply the same test to PRs:
+a change whose behaviour falls into one of these cases goes back even when the code is correct.
+
 Report vulnerabilities privately through the channels in [SECURITY.md](../../SECURITY.md).
 Do not publish exploit details in a public PR.
 
@@ -159,7 +176,7 @@ is ready and merges it under repository policy. Include required user documentat
 instructions, and rollback limitations with the change.
 
 <!-- translation-source-sha256: 06b75769bf605e965096a3604e198653061e32ffce48a8a81df51184be82c00a # GPUWorks PR / MR workflow -->
-<!-- translation-source-sha256: bbfbd7e7711be7703457b1af20509c45b5565cd72d4075b984e12b64aebf6472 ## 1. Define the problem and scope -->
+<!-- translation-source-sha256: 329fc659084fee05224ae525cd086f7de0f7974c1742b3566d6986b1c9db2cb3 ## 1. Define the problem and scope -->
 <!-- translation-source-sha256: 49a9ed95d64f4d4f57f7db6deb57e8cff0e64bac37ce35b92a6135a034912966 ## 2. Create a working branch -->
 <!-- translation-source-sha256: 8e3e2fdc36f90e23ba1efa427da6e25a2af6d8af6398fc21892bb6f14732c801 ## 3. Implement and validate -->
 <!-- translation-source-sha256: 144e886c7f3a55b4479c71b34a156ee28eec7edd0744c04eed735cbbf502d331 ## 4. Review the diff and commit -->

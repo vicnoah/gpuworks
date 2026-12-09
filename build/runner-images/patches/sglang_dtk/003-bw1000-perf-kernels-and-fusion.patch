@@ -1,0 +1,1066 @@
+--- a/sglang/kernels/ops/attention/triton_gdn_fused_proj.py
++++ b/sglang/kernels/ops/attention/triton_gdn_fused_proj.py
+@@ -129,7 +129,7 @@
+     )
+     b = torch.empty(
+         [batch * seq_len, num_heads_v],
+-        dtype=mixed_ba.dtype,
++        dtype=ba_dtype or mixed_ba.dtype,
+         device=mixed_ba.device,
+     )
+     a = torch.empty_like(b)
+@@ -255,18 +255,18 @@
+                 tl.load(z_ld_base + i * HEAD_V + offs_head),
+             )
+ 
+-    # ── b and a from contiguous [all_b | all_a] ──
++    # (GPUWORKS_HCU_GDN_F32_AB) cast b and a to destination dtype in registers
+     for i in tl.static_range(V_PER_GROUP):
+         blk_b_ptr = mixed_ba + i_bs * ba_row_stride + i_qk * V_PER_GROUP + i
+         blk_b_st_ptr = b + i_bs * NUM_HEADS_V + i_qk * V_PER_GROUP + i
+-        tl.store(blk_b_st_ptr, tl.load(blk_b_ptr))
++        tl.store(blk_b_st_ptr, tl.load(blk_b_ptr).to(b.dtype.element_ty))
+ 
+     for i in tl.static_range(V_PER_GROUP):
+         blk_a_ptr = (
+             mixed_ba + i_bs * ba_row_stride + NUM_HEADS_V + i_qk * V_PER_GROUP + i
+         )
+         blk_a_st_ptr = a + i_bs * NUM_HEADS_V + i_qk * V_PER_GROUP + i
+-        tl.store(blk_a_st_ptr, tl.load(blk_a_ptr))
++        tl.store(blk_a_st_ptr, tl.load(blk_a_ptr).to(a.dtype.element_ty))
+ 
+ 
+ def fused_qkvzba_split_reshape_cat_contiguous(
+@@ -276,6 +276,7 @@
+     num_heads_v,
+     head_qk,
+     head_v,
++    ba_dtype=None,
+ ):
+     """Fused split/reshape/cat for CONTIGUOUS input format (Qwen3.5).
+ 
+--- a/sglang/kernels/ops/gemm/hc_mix.py
++++ b/sglang/kernels/ops/gemm/hc_mix.py
+@@ -179,6 +179,42 @@
+     )
+ 
+ 
++@triton.jit
++def _hc_scale_silu_kernel(x_ptr, inv_hc, n, BLOCK: tl.constexpr):
++    offs = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    m = offs < n
++    v = tl.load(x_ptr + offs, mask=m, other=0.0).to(tl.float32) * inv_hc
++    v = v * tl.sigmoid(v)
++    tl.store(x_ptr + offs, v.to(x_ptr.dtype.element_ty), mask=m)
++
++
++@triton.jit
++def _hc_gate_mix_tail_kernel(
++    up_ptr,
++    x_ptr,
++    out_ptr,
++    inv_hc,
++    HC: tl.constexpr,
++    HS: tl.constexpr,
++    BLOCK_J: tl.constexpr,
++):
++    jb = tl.program_id(0)
++    r = tl.program_id(1)
++    offs_j = jb * BLOCK_J + tl.arange(0, BLOCK_J)
++    mask_j = offs_j < HS
++    acc = tl.zeros((BLOCK_J,), dtype=tl.float32)
++    base = r * (HC * HS) + offs_j
++    for g in tl.static_range(HC):
++        u = tl.load(up_ptr + base + g * HS, mask=mask_j, other=0.0).to(tl.float32)
++        x = tl.load(x_ptr + base + g * HS, mask=mask_j, other=0.0).to(tl.float32)
++        acc += tl.sigmoid(u) * x
++    tl.store(
++        out_ptr + r * HS + offs_j,
++        (acc * inv_hc).to(out_ptr.dtype.element_ty),
++        mask=mask_j,
++    )
++
++
+ def fused_hc_mix(
+     hyper_input_normed: torch.Tensor,
+     w_down: torch.Tensor,
+@@ -187,6 +223,20 @@
+     hs: int,
+ ) -> torch.Tensor:
+     rows, k = hyper_input_normed.shape
++    # (GPUWORKS_HCU_FAST_HC_MIX) Avoid device-scope grid-barrier atomic spin on HIP/HCU
++    if getattr(torch.version, "hip", None) is not None:
++        if rows == 0:
++            return torch.empty((0, hs), dtype=hyper_input_normed.dtype, device=hyper_input_normed.device)
++        # (GPUWORKS_HCU_HC_SCALE_SILU) Fuse scale + silu
++        t = torch.nn.functional.linear(hyper_input_normed, w_down)
++        _hc_scale_silu_kernel[(triton.cdiv(t.numel(), 256),)](t, 1.0 / hc, t.numel(), BLOCK=256, num_warps=4)
++        up = torch.nn.functional.linear(t, w_up)
++        out = torch.empty((rows, hs), dtype=hyper_input_normed.dtype, device=hyper_input_normed.device)
++        BLOCK_J = 128
++        _hc_gate_mix_tail_kernel[(triton.cdiv(hs, BLOCK_J), rows)](
++            up, hyper_input_normed, out, 1.0 / hc, HC=hc, HS=hs, BLOCK_J=BLOCK_J, num_warps=4
++        )
++        return out
+     lowrank = w_down.shape[0]
+     rows_pad = 16
+     device = hyper_input_normed.device
+--- /dev/null
++++ b/sglang/kernels/ops/gemm/hcu_lmhead.py
+@@ -0,0 +1,43 @@
++import torch, triton, triton.language as tl
++
++@triton.jit
++def _bf16_lmhead_gemv_kernel(
++    x_ptr, w_ptr, out_ptr,
++    M, N, K: tl.constexpr,
++    BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
++):
++    pid_n = tl.program_id(0)
++    offs_m = tl.arange(0, BM)
++    offs_n = pid_n * BN + tl.arange(0, BN)
++    mask_m = offs_m < M
++    mask_n = offs_n < N
++    acc = tl.zeros((BM, BN), dtype=tl.float32)
++    for k0 in range(0, K, BK):
++        offs_k = k0 + tl.arange(0, BK)
++        x = tl.load(x_ptr + offs_m[:, None] * K + offs_k[None, :], mask=mask_m[:, None], other=0.0)
++        w = tl.load(w_ptr + offs_n[:, None] * K + offs_k[None, :], mask=mask_n[:, None], other=0.0)
++        acc = tl.dot(x, tl.trans(w), acc)
++    tl.store(out_ptr + offs_m[:, None] * N + offs_n[None, :], acc.to(out_ptr.dtype.element_ty), mask=mask_m[:, None] & mask_n[None, :])
++
++def hcu_fast_lmhead_matmul(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
++    # x: [M, K], w: [N, K] contiguous bf16
++    if (
++        getattr(torch.version, "hip", None) is not None
++        and x.is_cuda and w.is_cuda
++        and x.dtype == torch.bfloat16 and w.dtype == torch.bfloat16
++        and x.ndim == 2 and w.ndim == 2
++        and 0 < x.shape[0] <= 16
++        and w.shape[0] >= 32768
++        and x.shape[1] == w.shape[1]
++        and x.shape[1] % 128 == 0
++        and x.is_contiguous() and w.is_contiguous()
++    ):
++        M, K = x.shape
++        N = w.shape[0]
++        out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
++        BN, BK = 128, 128
++        _bf16_lmhead_gemv_kernel[(triton.cdiv(N, BN),)](
++            x, w, out, M, N, K, BM=16, BN=BN, BK=BK, num_warps=4, num_stages=2
++        )
++        return out
++    return torch.matmul(x, w.T)
+--- a/sglang/kernels/ops/moe/fused_moe_triton_kernels.py
++++ b/sglang/kernels/ops/moe/fused_moe_triton_kernels.py
+@@ -1051,7 +1051,9 @@
+             assert per_channel_quant, (
+                 "int8 quantization only supports channel-wise quantization except for block-wise quantization"
+             )
+-            A, A_scale = per_token_quant_int8(A)
++            # (GPUWORKS_HCU_FUSED_SILU_QUANT_INT8) accept pre-quantized int8 activation
++            if not (A.dtype == torch.int8 and A_scale is not None):
++                A, A_scale = per_token_quant_int8(A)
+         else:
+             # activation block-wise int8 quantization
+             assert len(block_shape) == 2
+--- /dev/null
++++ b/sglang/kernels/ops/rotary/hcu_fast_rope.py
+@@ -0,0 +1,364 @@
++# (GPUWORKS_HCU_FAST_ROPE)
++import torch
++import triton
++import triton.language as tl
++
++
++@triton.jit
++def _hcu_apply_rotary_emb_kernel(
++    x_ptr,
++    cos_ptr,
++    sin_ptr,
++    out_ptr,
++    stride_xm, stride_xh, stride_xd,
++    stride_cm, stride_cd,
++    stride_sm, stride_sd,
++    stride_om, stride_oh, stride_od,
++    M, H,
++    HALF: tl.constexpr,
++    HALF_PAD: tl.constexpr,
++    IS_NEOX: tl.constexpr,
++):
++    pid_m = tl.program_id(0)
++    pid_h = tl.program_id(1)
++    offs = tl.arange(0, HALF_PAD)
++    mask = offs < HALF
++
++    c = tl.load(cos_ptr + pid_m * stride_cm + offs * stride_cd, mask=mask, other=0.0)
++    s = tl.load(sin_ptr + pid_m * stride_sm + offs * stride_sd, mask=mask, other=0.0)
++    x_base = x_ptr + pid_m * stride_xm + pid_h * stride_xh
++    o_base = out_ptr + pid_m * stride_om + pid_h * stride_oh
++
++    if IS_NEOX:
++        x1 = tl.load(x_base + offs * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (offs + HALF) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + offs * stride_od, o1, mask=mask)
++        tl.store(o_base + (offs + HALF) * stride_od, o2, mask=mask)
++    else:
++        x1 = tl.load(x_base + (2 * offs) * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (2 * offs + 1) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + (2 * offs) * stride_od, o1, mask=mask)
++        tl.store(o_base + (2 * offs + 1) * stride_od, o2, mask=mask)
++
++
++@triton.jit
++def _hcu_partial_rope_1d_kernel(
++    x_ptr,
++    pos_ptr,
++    cache_ptr,
++    out_ptr,
++    stride_xm, stride_xh, stride_xd,
++    stride_cp,
++    stride_om, stride_oh, stride_od,
++    M, H,
++    HEAD_DIM: tl.constexpr,
++    HALF: tl.constexpr,
++    HALF_PAD: tl.constexpr,
++    PASS_DIM: tl.constexpr,
++    PASS_PAD: tl.constexpr,
++    IS_NEOX: tl.constexpr,
++):
++    pid_m = tl.program_id(0)
++    pid_h = tl.program_id(1)
++    pos = tl.load(pos_ptr + pid_m).to(tl.int64)
++    offs = tl.arange(0, HALF_PAD)
++    mask = offs < HALF
++
++    c = tl.load(cache_ptr + pos * stride_cp + offs, mask=mask, other=0.0)
++    s = tl.load(cache_ptr + pos * stride_cp + HALF + offs, mask=mask, other=0.0)
++    x_base = x_ptr + pid_m * stride_xm + pid_h * stride_xh
++    o_base = out_ptr + pid_m * stride_om + pid_h * stride_oh
++
++    if IS_NEOX:
++        x1 = tl.load(x_base + offs * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (offs + HALF) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + offs * stride_od, o1, mask=mask)
++        tl.store(o_base + (offs + HALF) * stride_od, o2, mask=mask)
++    else:
++        x1 = tl.load(x_base + (2 * offs) * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (2 * offs + 1) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + (2 * offs) * stride_od, o1, mask=mask)
++        tl.store(o_base + (2 * offs + 1) * stride_od, o2, mask=mask)
++
++    if PASS_DIM > 0:
++        p_offs = tl.arange(0, PASS_PAD)
++        p_mask = p_offs < PASS_DIM
++        rot_dim = 2 * HALF
++        v = tl.load(x_base + (rot_dim + p_offs) * stride_xd, mask=p_mask, other=0.0)
++        tl.store(o_base + (rot_dim + p_offs) * stride_od, v, mask=p_mask)
++
++
++@triton.jit
++def _hcu_mrope_qk_1d_kernel(
++    q_ptr, k_ptr,
++    pos_ptr, cache_ptr,
++    oq_ptr, ok_ptr,
++    stride_qm, stride_qh, stride_qd,
++    stride_km, stride_kh, stride_kd,
++    stride_cp,
++    stride_oqm, stride_oqh, stride_oqd,
++    stride_okm, stride_okh, stride_okd,
++    M, HQ, HK,
++    HEAD_DIM: tl.constexpr,
++    HALF: tl.constexpr,
++    HALF_PAD: tl.constexpr,
++    PASS_DIM: tl.constexpr,
++    PASS_PAD: tl.constexpr,
++    IS_NEOX: tl.constexpr,
++):
++    pid_m = tl.program_id(0)
++    pid_h = tl.program_id(1)
++    is_q = pid_h < HQ
++    h = tl.where(is_q, pid_h, pid_h - HQ)
++
++    pos = tl.load(pos_ptr + pid_m).to(tl.int64)
++    offs = tl.arange(0, HALF_PAD)
++    mask = offs < HALF
++
++    c = tl.load(cache_ptr + pos * stride_cp + offs, mask=mask, other=0.0)
++    s = tl.load(cache_ptr + pos * stride_cp + HALF + offs, mask=mask, other=0.0)
++
++    if is_q:
++        x_base = q_ptr + pid_m * stride_qm + h * stride_qh
++        o_base = oq_ptr + pid_m * stride_oqm + h * stride_oqh
++        s_xd = stride_qd
++        s_od = stride_oqd
++    else:
++        x_base = k_ptr + pid_m * stride_km + h * stride_kh
++        o_base = ok_ptr + pid_m * stride_okm + h * stride_okh
++        s_xd = stride_kd
++        s_od = stride_okd
++
++    if IS_NEOX:
++        x1 = tl.load(x_base + offs * s_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (offs + HALF) * s_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + offs * s_od, o1, mask=mask)
++        tl.store(o_base + (offs + HALF) * s_od, o2, mask=mask)
++    else:
++        x1 = tl.load(x_base + (2 * offs) * s_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (2 * offs + 1) * s_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + (2 * offs) * s_od, o1, mask=mask)
++        tl.store(o_base + (2 * offs + 1) * s_od, o2, mask=mask)
++
++    if PASS_DIM > 0:
++        p_offs = tl.arange(0, PASS_PAD)
++        p_mask = p_offs < PASS_DIM
++        rot_dim = 2 * HALF
++        v = tl.load(x_base + (rot_dim + p_offs) * s_xd, mask=p_mask, other=0.0)
++        tl.store(o_base + (rot_dim + p_offs) * s_od, v, mask=p_mask)
++
++
++def hcu_apply_rotary_emb(
++    x: torch.Tensor,
++    cos: torch.Tensor,
++    sin: torch.Tensor,
++    is_neox_style: bool,
++) -> torch.Tensor:
++    M, H, D = x.shape
++    half = D // 2
++    out = torch.empty((M, H, D), dtype=x.dtype, device=x.device)
++    if M == 0 or H == 0:
++        return out
++    half_pad = triton.next_power_of_2(half)
++    _hcu_apply_rotary_emb_kernel[(M, H)](
++        x, cos, sin, out,
++        x.stride(0), x.stride(1), x.stride(2),
++        cos.stride(0), cos.stride(1),
++        sin.stride(0), sin.stride(1),
++        out.stride(0), out.stride(1), out.stride(2),
++        M, H,
++        HALF=half, HALF_PAD=half_pad, IS_NEOX=is_neox_style,
++        num_warps=2 if half_pad <= 64 else 4,
++    )
++    return out
++
++
++def hcu_partial_rope_1d(
++    x: torch.Tensor,
++    positions: torch.Tensor,
++    cos_sin_cache: torch.Tensor,
++    rotary_dim: int,
++    is_neox_style: bool,
++) -> torch.Tensor:
++    M, H, D = x.shape
++    out = torch.empty((M, H, D), dtype=x.dtype, device=x.device)
++    if M == 0 or H == 0:
++        return out
++    half = rotary_dim // 2
++    pass_dim = D - rotary_dim
++    half_pad = triton.next_power_of_2(half)
++    pass_pad = triton.next_power_of_2(pass_dim) if pass_dim > 0 else 1
++    _hcu_partial_rope_1d_kernel[(M, H)](
++        x, positions, cos_sin_cache, out,
++        x.stride(0), x.stride(1), x.stride(2),
++        cos_sin_cache.stride(0),
++        out.stride(0), out.stride(1), out.stride(2),
++        M, H,
++        HEAD_DIM=D, HALF=half, HALF_PAD=half_pad,
++        PASS_DIM=pass_dim, PASS_PAD=pass_pad,
++        IS_NEOX=is_neox_style,
++        num_warps=2 if max(half_pad, pass_pad) <= 128 else 4,
++    )
++    return out
++
++
++def hcu_mrope_qk_1d(
++    positions: torch.Tensor,
++    query: torch.Tensor,
++    key: torch.Tensor,
++    cos_sin_cache: torch.Tensor,
++    head_size: int,
++    rotary_dim: int,
++    is_neox_style: bool,
++):
++    q_shape = query.shape
++    k_shape = key.shape
++    M = q_shape[0]
++    q3 = query.view(M, -1, head_size)
++    k3 = key.view(M, -1, head_size)
++    HQ = q3.shape[1]
++    HK = k3.shape[1]
++    oq = torch.empty((M, HQ, head_size), dtype=query.dtype, device=query.device)
++    ok = torch.empty((M, HK, head_size), dtype=key.dtype, device=key.device)
++    if M == 0:
++        return oq.reshape(q_shape), ok.reshape(k_shape)
++    half = rotary_dim // 2
++    pass_dim = head_size - rotary_dim
++    half_pad = triton.next_power_of_2(half)
++    pass_pad = triton.next_power_of_2(pass_dim) if pass_dim > 0 else 1
++    _hcu_mrope_qk_1d_kernel[(M, HQ + HK)](
++        q3, k3, positions, cos_sin_cache, oq, ok,
++        q3.stride(0), q3.stride(1), q3.stride(2),
++        k3.stride(0), k3.stride(1), k3.stride(2),
++        cos_sin_cache.stride(0),
++        oq.stride(0), oq.stride(1), oq.stride(2),
++        ok.stride(0), ok.stride(1), ok.stride(2),
++        M, HQ, HK,
++        HEAD_DIM=head_size, HALF=half, HALF_PAD=half_pad,
++        PASS_DIM=pass_dim, PASS_PAD=pass_pad,
++        IS_NEOX=is_neox_style,
++        num_warps=2 if max(half_pad, pass_pad) <= 128 else 4,
++    )
++    return oq.reshape(q_shape), ok.reshape(k_shape)
++
++
++# (GPUWORKS_HCU_FAST_ROPE_2D)
++@triton.jit
++def _hcu_partial_rope_mrope_2d_kernel(
++    x_ptr,
++    pos_ptr,
++    cache_ptr,
++    out_ptr,
++    stride_xm, stride_xh, stride_xd,
++    stride_p0, stride_p1,
++    stride_cp,
++    stride_om, stride_oh, stride_od,
++    M, H,
++    HEAD_DIM: tl.constexpr,
++    HALF: tl.constexpr,
++    HALF_PAD: tl.constexpr,
++    PASS_DIM: tl.constexpr,
++    PASS_PAD: tl.constexpr,
++    S1_LIM: tl.constexpr,
++    S2_LIM: tl.constexpr,
++    IS_NEOX: tl.constexpr,
++):
++    pid_m = tl.program_id(0)
++    pid_h = tl.program_id(1)
++    p0 = tl.load(pos_ptr + 0 * stride_p0 + pid_m * stride_p1).to(tl.int64)
++    p1 = tl.load(pos_ptr + 1 * stride_p0 + pid_m * stride_p1).to(tl.int64)
++    p2 = tl.load(pos_ptr + 2 * stride_p0 + pid_m * stride_p1).to(tl.int64)
++
++    offs = tl.arange(0, HALF_PAD)
++    mask = offs < HALF
++    is_r1 = ((offs % 3) == 1) & (offs < S1_LIM)
++    is_r2 = ((offs % 3) == 2) & (offs < S2_LIM)
++    pos = tl.where(is_r1, p1, tl.where(is_r2, p2, p0))
++
++    c = tl.load(cache_ptr + pos * stride_cp + offs, mask=mask, other=0.0)
++    s = tl.load(cache_ptr + pos * stride_cp + HALF + offs, mask=mask, other=0.0)
++    x_base = x_ptr + pid_m * stride_xm + pid_h * stride_xh
++    o_base = out_ptr + pid_m * stride_om + pid_h * stride_oh
++
++    if IS_NEOX:
++        x1 = tl.load(x_base + offs * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (offs + HALF) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + offs * stride_od, o1, mask=mask)
++        tl.store(o_base + (offs + HALF) * stride_od, o2, mask=mask)
++    else:
++        x1 = tl.load(x_base + (2 * offs) * stride_xd, mask=mask, other=0.0)
++        x2 = tl.load(x_base + (2 * offs + 1) * stride_xd, mask=mask, other=0.0)
++        c_t = c.to(x1.dtype)
++        s_t = s.to(x1.dtype)
++        o1 = x1 * c_t - x2 * s_t
++        o2 = x2 * c_t + x1 * s_t
++        tl.store(o_base + (2 * offs) * stride_od, o1, mask=mask)
++        tl.store(o_base + (2 * offs + 1) * stride_od, o2, mask=mask)
++
++    if PASS_DIM > 0:
++        p_offs = tl.arange(0, PASS_PAD)
++        p_mask = p_offs < PASS_DIM
++        rot_dim = 2 * HALF
++        v = tl.load(x_base + (rot_dim + p_offs) * stride_xd, mask=p_mask, other=0.0)
++        tl.store(o_base + (rot_dim + p_offs) * stride_od, v, mask=p_mask)
++
++
++def hcu_partial_rope_mrope_2d(
++    x: torch.Tensor,
++    positions: torch.Tensor,
++    cos_sin_cache: torch.Tensor,
++    rotary_dim: int,
++    mrope_section,
++    is_neox_style: bool,
++) -> torch.Tensor:
++    M, H, D = x.shape
++    out = torch.empty((M, H, D), dtype=x.dtype, device=x.device)
++    if M == 0 or H == 0:
++        return out
++    half = rotary_dim // 2
++    pass_dim = D - rotary_dim
++    half_pad = triton.next_power_of_2(half)
++    pass_pad = triton.next_power_of_2(pass_dim) if pass_dim > 0 else 1
++    _hcu_partial_rope_mrope_2d_kernel[(M, H)](
++        x, positions, cos_sin_cache, out,
++        x.stride(0), x.stride(1), x.stride(2),
++        positions.stride(0), positions.stride(1),
++        cos_sin_cache.stride(0),
++        out.stride(0), out.stride(1), out.stride(2),
++        M, H,
++        HEAD_DIM=D, HALF=half, HALF_PAD=half_pad,
++        PASS_DIM=pass_dim, PASS_PAD=pass_pad,
++        S1_LIM=int(mrope_section[1]) * 3,
++        S2_LIM=int(mrope_section[2]) * 3,
++        IS_NEOX=is_neox_style,
++        num_warps=2 if max(half_pad, pass_pad) <= 128 else 4,
++    )
++    return out
+--- a/sglang/srt/layers/attention/linear/gdn_backend.py
++++ b/sglang/srt/layers/attention/linear/gdn_backend.py
+@@ -865,6 +865,12 @@
+                         f"{eligibility_reason}"
+                     )
+                     _fused_decode_proj_conv_fallback_logged = True
++                # (GPUWORKS_HCU_GDN_F32_AB) output fp32 a,b directly for aiter target_verify
++                _ba_dtype = (
++                    torch.float32
++                    if (_is_hcu and forward_batch.forward_mode.is_target_verify())
++                    else None
++                )
+                 mixed_qkv, z, b, a = fused_qkvzba_split_reshape_cat_contiguous(
+                     projected_qkvz,
+                     projected_ba,
+@@ -872,6 +878,7 @@
+                     layer.num_v_heads,
+                     layer.head_q_dim,
+                     layer.head_v_dim,
++                    ba_dtype=_ba_dtype,
+                 )
+             return_z = True
+         else:
+@@ -1024,12 +1031,24 @@
+             intermediate_conv_window_cache = (
+                 mamba_cache_params.intermediate_conv_window[0]
+             )
+-            intermediate_state_indices = select_verify_intermediate_state_indices(
+-                self.verify_intermediate_state_indices,
+-                forward_batch.req_pool_indices,
+-                cache_indices[: query_start_loc.shape[0] - 1] >= 0,
+-                self.req_to_token_pool.size,
+-            )
++            # (GPUWORKS_HCU_GDN_CACHE_VERIFY_IDX) compute once per forward_batch, reuse across 30 GDN layers
++            _vidx_key = (
++                id(self.verify_intermediate_state_indices),
++                id(forward_batch.req_pool_indices),
++                id(cache_indices),
++                id(query_start_loc),
++            )
++            _vidx_cache = getattr(forward_batch, "_hcu_gdn_verify_idx_cache", None)
++            if _vidx_cache is not None and _vidx_cache[0] == _vidx_key:
++                intermediate_state_indices = _vidx_cache[1]
++            else:
++                intermediate_state_indices = select_verify_intermediate_state_indices(
++                    self.verify_intermediate_state_indices,
++                    forward_batch.req_pool_indices,
++                    cache_indices[: query_start_loc.shape[0] - 1] >= 0,
++                    self.req_to_token_pool.size,
++                )
++                forward_batch._hcu_gdn_verify_idx_cache = (_vidx_key, intermediate_state_indices)
+             mamba_pool = self.req_to_token_pool.mamba_pool
+             use_replayssm_fold = (
+                 mamba_cache_params.replayssm_rawv is not None
+--- a/sglang/srt/layers/attention/linear/kernels/gdn_triton.py
++++ b/sglang/srt/layers/attention/linear/kernels/gdn_triton.py
+@@ -57,7 +57,8 @@
+     """Triton-based kernel for GDN (Gated Delta Network) linear attention."""
+ 
+     supports_packed_decode: bool = not is_cpu() and not is_npu()
+-    supports_strided_target_verify_qkv: bool = True
++    # (GPUWORKS_HCU_GDN_FUSED_QKV)
++    supports_strided_target_verify_qkv: bool = not _use_decode_aiter_linear_attn
+ 
+     def packed_decode(
+         self,
+@@ -274,6 +275,18 @@
+             )
+         else:
+             import aiter
++            # (GPUWORKS_HCU_GDN_F32_AB) cache static dt_bias in fp32 once
++            if dt_bias.dtype != torch.float32:
++                _c = getattr(self, "_dt_bias_f32_cache", None)
++                if _c is None:
++                    _c = {}
++                    self._dt_bias_f32_cache = _c
++                _k = dt_bias.data_ptr()
++                _dt_f32 = _c.get(_k)
++                if _dt_f32 is None or _dt_f32.device != dt_bias.device:
++                    _dt_f32 = dt_bias.detach().float().contiguous()
++                    _c[_k] = _dt_f32
++                dt_bias = _dt_f32
+             return aiter.sglang_fused_sigmoid_gating_delta_rule_update(
+                 A_log=A_log,
+                 dt_bias=dt_bias,
+--- a/sglang/srt/layers/attention/qsa/qsa_indexer.py
++++ b/sglang/srt/layers/attention/qsa/qsa_indexer.py
+@@ -290,6 +290,7 @@
+             sequence_lengths=metadata.sequence_lengths,
+             logical_positions=logical_positions,
+             compress_ratio=self.compress_ratio,
++            ring_size=metadata.token_to_kv_pool.qsa_ring_size,
+             is_extend=is_extend,
+         )
+ 
+@@ -301,6 +302,7 @@
+             group_end_positions=group_end_positions,
+             sequence_ids=sequence_ids,
+             compress_ratio=self.compress_ratio,
++            ring_size=metadata.token_to_kv_pool.qsa_ring_size,
+         )
+ 
+     def update_key_state_and_compress(
+@@ -445,6 +447,40 @@
+         ):
+             self.rotary_emb._ensure_cos_sin_cache_length(int(positions.max().item()))
+ 
++        # (GPUWORKS_HCU_FAST_ROPE) (GPUWORKS_HCU_FAST_ROPE_2D) 1-kernel fused partial RoPE (1D & 2D interleaved M-RoPE)
++        if (
++            _is_hcu
++            and tensor.is_cuda
++            and tensor.ndim == 3
++            and hasattr(self.rotary_emb, "cos_sin_cache")
++            and self.rotary_emb.cos_sin_cache.stride(-1) == 1
++        ):
++            if positions.ndim == 1:
++                from sglang.kernels.ops.rotary.hcu_fast_rope import hcu_partial_rope_1d
++                return hcu_partial_rope_1d(
++                    tensor,
++                    positions,
++                    self.rotary_emb.cos_sin_cache,
++                    self.rotary_emb.rotary_dim,
++                    self.rotary_emb.is_neox_style,
++                )
++            elif (
++                positions.ndim == 2
++                and positions.shape[0] == 3
++                and getattr(self.rotary_emb, "mrope_interleaved", False)
++                and not getattr(self.rotary_emb, "mrope_interleaved_glm", False)
++                and getattr(self.rotary_emb, "mrope_section", None)
++                and len(self.rotary_emb.mrope_section) == 3
++            ):
++                from sglang.kernels.ops.rotary.hcu_fast_rope import hcu_partial_rope_mrope_2d
++                return hcu_partial_rope_mrope_2d(
++                    tensor,
++                    positions,
++                    self.rotary_emb.cos_sin_cache,
++                    self.rotary_emb.rotary_dim,
++                    self.rotary_emb.mrope_section,
++                    self.rotary_emb.is_neox_style,
++                )
+         # position_cos/position_sin repeat cos/sin to the full rotary width;
+         # apply_rotary_emb consumes one half.
+         self.rotary_emb.get_cos_sin_with_position(positions)
+@@ -568,6 +604,11 @@
+             q.is_cuda
+             and self.block_topk == 512
+             and not is_batch_invariant_mode_enabled()
++            # (GPUWORKS_QSA_BOLTOPS_DECODE) The shortcut sets min_scored_len to
++            # block_topk, and qsa_mqa_decode only tries Hygon's boltops kernel
++            # at min_scored_len == 0. Opting out routes scoring to boltops and
++            # selection to the generic qsa_fast_topk.
++            and __import__("os").environ.get("GPUWORKS_QSA_BOLTOPS_DECODE") != "1"
+         )
+         logits = qsa_mqa_decode(
+             q,
+@@ -603,6 +644,14 @@
+             token_topk=self.token_topk,
+         )
+ 
++    def _torch_compile_forward(self, num_tokens: int):
++        # (GPUWORKS_QSA_KEEP_DISPATCH) BaseFusedOp's default compile-safe
++        # forward is forward_native, which MultiPlatformOp defines as raising
++        # NotImplementedError -- QSA has no pure-torch reference. Returning
++        # None keeps the platform dispatch, as the TopK and FusedMoE overrides
++        # do for the same reason.
++        return None
++
+     def forward_cuda_cp(
+         self,
+         hidden_states: torch.Tensor,
+--- a/sglang/srt/layers/logits_processor.py
++++ b/sglang/srt/layers/logits_processor.py
+@@ -1321,8 +1321,10 @@
+                     hidden_states.bfloat16(), lm_head.weight.T.bfloat16()
+                 )
+             else:
+-                logits = torch.matmul(
+-                    hidden_states.to(lm_head.weight.dtype), lm_head.weight.T
++                # (GPUWORKS_HCU_FAST_LMHEAD)
++                from sglang.kernels.ops.gemm.hcu_lmhead import hcu_fast_lmhead_matmul
++                logits = hcu_fast_lmhead_matmul(
++                    hidden_states.to(lm_head.weight.dtype).contiguous(), lm_head.weight
+                 )
+         else:
+             # GGUF models
+--- a/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py
++++ b/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py
+@@ -1227,6 +1227,20 @@
+                     activation,
+                     swiglu_limit=swiglu_limit_for_triton,
+                 )
++        elif (
++            _is_hcu
++            and use_int8_w8a8
++            and per_channel_quant
++            and block_shape is None
++            and a2_scale is None
++            and not row_filter
++            and intermediate_cache1.dtype == torch.bfloat16
++        ):
++            # (GPUWORKS_HCU_FUSED_SILU_QUANT_INT8) bit-exact fused silu_and_mul + per_token_quant_int8
++            from lightop.activation import lm_fuse_silu_mul_quant
++            intermediate_cache2, a2_scale = lm_fuse_silu_mul_quant(
++                intermediate_cache1.view(-1, N)
++            )
+         elif _is_cuda or _is_hip or _is_xpu:
+             silu_and_mul(
+                 intermediate_cache1.view(-1, N), intermediate_cache2, **row_filter
+--- a/sglang/srt/layers/moe/moe_runner/triton_utils/moe_align_block_size.py
++++ b/sglang/srt/layers/moe/moe_runner/triton_utils/moe_align_block_size.py
+@@ -48,13 +48,14 @@
+ _CUDA_SMALL_BATCH_MAX_BUCKETS = 64
+ 
+ 
++# (GPUWORKS_HCU_MOE_ALIGN_NO_JIT) runtime loop bounds avoid per-length JIT recompile
+ @triton.jit
+ def _hcu_moe_align_stage1(
+     topk_ids_ptr,
+     tokens_cnts_ptr,
+     num_experts: tl.constexpr,
+-    numel: tl.constexpr,
+-    tokens_per_thread: tl.constexpr,
++    numel,
++    tokens_per_thread,
+ ):
+     pid = tl.program_id(0)
+     start_idx = pid * tokens_per_thread
+@@ -102,8 +103,8 @@
+     cumsum_ptr,
+     num_experts: tl.constexpr,
+     block_size: tl.constexpr,
+-    numel: tl.constexpr,
+-    tokens_per_thread: tl.constexpr,
++    numel,
++    tokens_per_thread,
+ ):
+     pid = tl.program_id(0)
+     expert_begin = tl.load(cumsum_ptr + pid)
+@@ -121,6 +122,53 @@
+         tl.store(tokens_cnts_ptr + thread_counts + expert_id, token_cnt + 1)
+ 
+ 
++@triton.jit
++def _hcu_fast_moe_align_1cta_kernel(
++    topk_ids_ptr,
++    sorted_ids_ptr,
++    expert_ids_ptr,
++    num_tokens_post_pad_ptr,
++    numel,
++    num_experts: tl.constexpr,
++    block_size: tl.constexpr,
++    CHUNK: tl.constexpr,
++):
++    offs_e = tl.arange(0, num_experts)
++    counts = tl.zeros((num_experts,), dtype=tl.int32)
++    c_idx = tl.arange(0, CHUNK)
++    for base in range(0, numel, CHUNK):
++        idx = base + c_idx
++        m = idx < numel
++        e = tl.load(topk_ids_ptr + idx, mask=m, other=-1)
++        counts += tl.sum((e[:, None] == offs_e[None, :]).to(tl.int32), axis=0)
++
++    padded = tl.cdiv(counts, block_size) * block_size
++    cumsum_end = tl.cumsum(padded, axis=0)
++    cumsum_start = cumsum_end - padded
++    total_padded = tl.sum(padded, axis=0)
++    tl.store(num_tokens_post_pad_ptr, total_padded)
++
++    n_blocks = padded // block_size
++    blk_start = cumsum_start // block_size
++    tl.store(expert_ids_ptr + blk_start, offs_e, mask=n_blocks >= 1)
++    max_b = tl.max(n_blocks, axis=0)
++    b = 1
++    while b < max_b:
++        tl.store(expert_ids_ptr + blk_start + b, offs_e, mask=n_blocks > b)
++        b += 1
++
++    cur = cumsum_start
++    for base in range(0, numel, CHUNK):
++        idx = base + c_idx
++        m = idx < numel
++        e = tl.load(topk_ids_ptr + idx, mask=m, other=-1)
++        eq = (e[:, None] == offs_e[None, :]).to(tl.int32)
++        intra_rank = tl.cumsum(eq, axis=0) - 1
++        slot = tl.sum(eq * (cur[None, :] + intra_rank), axis=1)
++        tl.store(sorted_ids_ptr + slot, idx, mask=m)
++        cur += tl.sum(eq, axis=0)
++
++
+ def _hcu_moe_align_block_size_triton(
+     topk_ids: torch.Tensor,
+     num_experts: int,
+@@ -131,6 +179,24 @@
+ ) -> None:
+     """Portable HCU align which avoids LightOp's corrupt count/sort scratch."""
+     numel = topk_ids.numel()
++    # (GPUWORKS_HCU_FAST_MOE_ALIGN) Single-CTA register-cumsum fast path
++    if (
++        numel <= 512
++        and num_experts <= 512
++        and (num_experts & (num_experts - 1)) == 0
++    ):
++        _hcu_fast_moe_align_1cta_kernel[(1,)](
++            topk_ids,
++            sorted_ids,
++            expert_ids,
++            num_tokens_post_pad,
++            numel,
++            num_experts=num_experts,
++            block_size=block_size,
++            CHUNK=16,
++            num_warps=4,
++        )
++        return
+     tokens_per_thread = triton.cdiv(numel, num_experts)
+     tokens_cnts = torch.zeros(
+         (num_experts + 1, num_experts),
+@@ -159,6 +225,64 @@
+     )
+ 
+ 
++@triton.jit
++def _hcu_fast_moe_align_allinone_kernel(
++    topk_ids_ptr,
++    sorted_ids_ptr,
++    expert_ids_ptr,
++    num_tokens_post_pad_ptr,
++    numel,
++    num_experts: tl.constexpr,
++    NUM_SLOTS_PAD: tl.constexpr,
++    block_size: tl.constexpr,
++    CHUNK: tl.constexpr,
++):
++    offs_e = tl.arange(0, NUM_SLOTS_PAD)
++    valid_slot = offs_e <= num_experts
++    counts = tl.zeros((NUM_SLOTS_PAD,), dtype=tl.int32)
++    c_idx = tl.arange(0, CHUNK)
++
++    for base in range(0, numel, CHUNK):
++        idx = base + c_idx
++        m = idx < numel
++        e = tl.load(topk_ids_ptr + idx, mask=m, other=-999)
++        e_mapped = tl.where(m, tl.where(e < 0, num_experts, e), -1)
++        counts += tl.sum((e_mapped[:, None] == offs_e[None, :]).to(tl.int32), axis=0)
++
++    counts = tl.where(valid_slot, counts, 0)
++    padded = tl.cdiv(counts, block_size) * block_size
++    cumsum_end = tl.cumsum(padded, axis=0)
++    cumsum_start = cumsum_end - padded
++    total_padded = tl.sum(padded, axis=0)
++    tl.store(num_tokens_post_pad_ptr, total_padded)
++
++    for base in range(0, total_padded, NUM_SLOTS_PAD):
++        s_idx = base + offs_e
++        tl.store(sorted_ids_ptr + s_idx, numel, mask=s_idx < total_padded)
++
++    n_blocks = padded // block_size
++    blk_start = cumsum_start // block_size
++    out_eid = tl.where(offs_e == num_experts, -1, offs_e)
++    tl.store(expert_ids_ptr + blk_start, out_eid, mask=n_blocks >= 1)
++    max_b = tl.max(n_blocks, axis=0)
++    b = 1
++    while b < max_b:
++        tl.store(expert_ids_ptr + blk_start + b, out_eid, mask=n_blocks > b)
++        b += 1
++
++    cur = cumsum_start
++    for base in range(0, numel, CHUNK):
++        idx = base + c_idx
++        m = idx < numel
++        e = tl.load(topk_ids_ptr + idx, mask=m, other=-999)
++        e_mapped = tl.where(m, tl.where(e < 0, num_experts, e), -1)
++        eq = (e_mapped[:, None] == offs_e[None, :]).to(tl.int32)
++        intra_rank = tl.cumsum(eq, axis=0) - 1
++        slot = tl.sum(eq * (cur[None, :] + intra_rank), axis=1)
++        tl.store(sorted_ids_ptr + slot, idx, mask=m)
++        cur += tl.sum(eq, axis=0)
++
++
+ def moe_align_block_size(
+     topk_ids: torch.Tensor,
+     block_size: int,
+@@ -307,26 +431,38 @@
+         # -1.  LightOp expects non-negative ids, so route them through one
+         # extra sentinel expert and map the aligned sentinel blocks back to
+         # -1 for the Triton MoE kernel's filter_expert path.
+-        invalid_expert = num_experts
+-        # LightOp preserves the caller-provided padding value.  Triton masks a
+-        # row only when its sorted token id is >= topk_ids.numel(); leaving the
+-        # torch.empty buffer uninitialized can turn padding into real tokens.
+-        sorted_ids.fill_(topk_ids.numel())
+-        hcu_topk_ids = torch.where(
+-            topk_ids < 0,
+-            torch.full_like(topk_ids, invalid_expert),
+-            topk_ids,
+-        )
+-        # LightOp's count/sort scratch overflows for batched decode shapes.
+-        _hcu_moe_align_block_size_triton(
+-            hcu_topk_ids,
+-            num_experts + 1,
+-            block_size,
+-            sorted_ids,
+-            expert_ids,
+-            num_tokens_post_pad,
+-        )
+-        expert_ids.masked_fill_(expert_ids == invalid_expert, -1)
++        # (GPUWORKS_HCU_ALLINONE_MOE_ALIGN) Single-CTA 13-in-1 fast path
++        _numel = topk_ids.numel()
++        if _numel <= 512 and num_experts <= 511:
++            _hcu_fast_moe_align_allinone_kernel[(1,)](
++                topk_ids,
++                sorted_ids,
++                expert_ids,
++                num_tokens_post_pad,
++                _numel,
++                num_experts=num_experts,
++                NUM_SLOTS_PAD=triton.next_power_of_2(num_experts + 1),
++                block_size=block_size,
++                CHUNK=8,
++                num_warps=4,
++            )
++        else:
++            invalid_expert = num_experts
++            sorted_ids.fill_(_numel)
++            hcu_topk_ids = torch.where(
++                topk_ids < 0,
++                torch.full_like(topk_ids, invalid_expert),
++                topk_ids,
++            )
++            _hcu_moe_align_block_size_triton(
++                hcu_topk_ids,
++                num_experts + 1,
++                block_size,
++                sorted_ids,
++                expert_ids,
++                num_tokens_post_pad,
++            )
++            expert_ids.masked_fill_(expert_ids == invalid_expert, -1)
+     elif use_jit_align:
+         from sglang.kernels.ops.moe.moe_align import (
+             moe_align_block_size as jit_moe_align_block_size,
+--- a/sglang/srt/layers/rotary_embedding/mrope.py
++++ b/sglang/srt/layers/rotary_embedding/mrope.py
+@@ -205,6 +205,27 @@
+         )
+         assert positions.ndim == 1 or positions.ndim == 2
+ 
++        # (GPUWORKS_HCU_FAST_ROPE) 1-kernel fused Q+K partial RoPE for 1D text positions
++        if (
++            getattr(torch.version, "hip", None) is not None
++            and positions.ndim == 1
++            and query.is_cuda
++            and key.is_cuda
++            and query.shape[0] == key.shape[0]
++            and query.shape[0] == positions.shape[0]
++            and self.cos_sin_cache.stride(-1) == 1
++        ):
++            from sglang.kernels.ops.rotary.hcu_fast_rope import hcu_mrope_qk_1d
++            return hcu_mrope_qk_1d(
++                positions,
++                query,
++                key,
++                self.cos_sin_cache,
++                self.head_size,
++                self.rotary_dim,
++                self.is_neox_style,
++            )
++
+         cos_sin = self.cos_sin_cache[positions]
+         cos, sin = cos_sin.chunk(2, dim=-1)
+         if positions.ndim == 2:
+--- a/sglang/srt/layers/rotary_embedding/utils.py
++++ b/sglang/srt/layers/rotary_embedding/utils.py
+@@ -47,6 +47,10 @@
+         is_neox_style: Whether to use the Neox-style or GPT-J-style rotary
+             positional embeddings.
+     """
++    # (GPUWORKS_HCU_FAST_ROPE) 1-kernel Triton RoPE on HIP/HCU
++    if getattr(torch.version, "hip", None) is not None and x.is_cuda and x.ndim == 3 and cos.ndim == 2 and sin.ndim == 2:
++        from sglang.kernels.ops.rotary.hcu_fast_rope import hcu_apply_rotary_emb
++        return hcu_apply_rotary_emb(x, cos, sin, is_neox_style)
+     cos = cos.unsqueeze(-2).to(x.dtype)
+     sin = sin.unsqueeze(-2).to(x.dtype)
+     if is_neox_style:
+--- a/sglang/srt/models/dflash.py
++++ b/sglang/srt/models/dflash.py
+@@ -103,7 +103,9 @@
+     """Project draft hiddens through the target head, restricted to the org vocab."""
+     if not use_quant_head:
+         weight = lm_head.weight
+-        return torch.matmul(hidden.to(weight.dtype), weight[:num_org].T)
++        # (GPUWORKS_HCU_DFLASH_LMHEAD)
++        from sglang.kernels.ops.gemm.hcu_lmhead import hcu_fast_lmhead_matmul
++        return hcu_fast_lmhead_matmul(hidden.to(weight.dtype).contiguous(), weight[:num_org])
+     # A packed weight can't be row-sliced to the org vocab like the dense path,
+     # and flashinfer's radix top-k rejects the crop view (non-contiguous), so
+     # mask the padded tail out of the top-k instead.
+--- a/sglang/srt/models/qwen2_moe.py
++++ b/sglang/srt/models/qwen2_moe.py
+@@ -246,6 +246,19 @@
+         if self._enable_silu_fp4_quant_fusion and not isinstance(gate_up, tuple):
+             x, _ = self.down_proj(self._silu_fp4_quant_fused(gate_up))
+             return x
++        # (GPUWORKS_HCU_SHARED_SILU_QUANT) bit-exact fused silu_and_mul + per_token_quant_int8
++        if (
++            _is_hip
++            and gate_up.dtype == torch.bfloat16
++            and gate_up.is_cuda and self.down_proj.input_is_parallel
++            and getattr(self.down_proj, "scheme", None) is not None
++            and type(self.down_proj.scheme).__name__ == "CompressedTensorsW8A8Int8"
++        ):
++            from lightop.activation import lm_fuse_silu_mul_quant
++            from sglang.srt.layers.fused_rms_quant import Int8QuantizedInput
++            q, scale = lm_fuse_silu_mul_quant(gate_up)
++            x, _ = self.down_proj(Int8QuantizedInput(q, scale, gate_up.dtype))
++            return x
+         x = self.act_fn(gate_up)
+         x, _ = self.down_proj(x)
+         return x
+--- a/sglang/srt/speculative/dflash_worker_v2.py
++++ b/sglang/srt/speculative/dflash_worker_v2.py
+@@ -187,7 +187,9 @@
+         if hs.dtype != self.weight.dtype:
+             hs = hs.to(self.weight.dtype)
+         n = hs.shape[0]
+-        logits = torch.matmul(hs, self.weight[: self.num_org].T)
++        # (GPUWORKS_HCU_FAST_LMHEAD)
++        from sglang.kernels.ops.gemm.hcu_lmhead import hcu_fast_lmhead_matmul
++        logits = hcu_fast_lmhead_matmul(hs.contiguous(), self.weight[: self.num_org])
+         if self.tp_size == 1:
+             tokens = torch.argmax(logits, dim=-1).to(torch.long)
+             if self.org_vocab_start:

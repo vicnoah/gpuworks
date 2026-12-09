@@ -34,6 +34,7 @@ const { MemoryRouter } = await import("react-router-dom");
 const { cleanup, render, screen, waitFor, fireEvent } = await import("@testing-library/react");
 const { api } = await import("../src/api.ts");
 const { default: ServiceLogStream } = await import("../src/pages/monitor/ServiceLogStream.tsx");
+const { logReplicaColors } = await import("../src/theme/terminalTheme.ts");
 import type { InstanceEvent, LogEntry, LogsPage } from "../src/api";
 import { cursorPage } from "./helpers/listPage.ts";
 
@@ -46,13 +47,17 @@ const REPLICA_B = "5555eeee6666ffff7777000088889999";
 const SHORT_A = "1111aaaa";
 const SHORT_B = "5555eeee";
 
+const DEPLOYMENT_ID = 7;
+
 const originalLogsSearch = api.logsSearch;
 const originalInstanceEvents = api.instanceEvents;
+const originalDeploymentEvents = api.deploymentEvents;
 
 afterEach(() => {
   cleanup();
   api.logsSearch = originalLogsSearch;
   api.instanceEvents = originalInstanceEvents;
+  api.deploymentEvents = originalDeploymentEvents;
 });
 
 function entry(uuid: string, timeMS: number, line: string, level = "info"): LogEntry {
@@ -63,14 +68,21 @@ function stubLogs(page: LogsPage) {
   api.logsSearch = async () => page;
 }
 
-function stubEvents(byReplica: Record<string, InstanceEvent[]>) {
-  api.instanceEvents = async (uuid: string) => cursorPage(byReplica[uuid] ?? []);
+// The stream reads the deployment's timeline, never an instance's: the
+// deployment timeline is newest first and names each instance entry's
+// instance (and, once known, its node), as the server sends it.
+function stubEvents(timeline: InstanceEvent[]) {
+  api.instanceEvents = async () => { throw new Error("the stream must not read per-instance timelines"); };
+  api.deploymentEvents = async (id: number) => {
+    assert.equal(id, DEPLOYMENT_ID);
+    return cursorPage(timeline);
+  };
 }
 
 function renderStream(logInstances: string[], range: "1h" | "6h" = "1h") {
   return render(
     <I18nextProvider i18n={i18n}>
-      <MemoryRouter><ServiceLogStream logInstances={logInstances} range={range} /></MemoryRouter>
+      <MemoryRouter><ServiceLogStream deploymentId={DEPLOYMENT_ID} logInstances={logInstances} range={range} /></MemoryRouter>
     </I18nextProvider>,
   );
 }
@@ -82,7 +94,7 @@ function preText(container: HTMLElement): string {
 test("shows a loading skeleton until the first fetch resolves", async () => {
   let resolveFetch: (page: LogsPage) => void = () => {};
   api.logsSearch = () => new Promise((resolve) => { resolveFetch = resolve; });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A]);
   assert.equal(container.querySelector(".ant-skeleton") != null, true);
   assert.equal(container.querySelector("pre"), null);
@@ -95,7 +107,7 @@ test("shows a loading skeleton until the first fetch resolves", async () => {
 test("an empty replica set shows the empty state without fetching", async () => {
   let called = false;
   api.logsSearch = async () => { called = true; return { items: [] }; };
-  render(<I18nextProvider i18n={i18n}><MemoryRouter><ServiceLogStream logInstances={[]} range="1h" /></MemoryRouter></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><MemoryRouter><ServiceLogStream deploymentId={DEPLOYMENT_ID} logInstances={[]} range="1h" /></MemoryRouter></I18nextProvider>);
   await waitFor(() => assert.ok(screen.getByText("No replicas to show logs for")));
   assert.equal(called, false);
 });
@@ -104,7 +116,7 @@ test("each log line is prefixed with its replica's short id, colored consistentl
   // The search API already returns newest-first (a's 2000 before b's 1000);
   // the stream must not reorder it into chronological order.
   stubLogs({ items: [entry(REPLICA_A, 2000, "line from a"), entry(REPLICA_B, 1000, "line from b", "error")] });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A, REPLICA_B]);
   await waitFor(() => assert.ok(preText(container).includes("line from a")));
 
@@ -122,9 +134,7 @@ test("each log line is prefixed with its replica's short id, colored consistentl
 
 test("system lines from each replica's own events merge into the stream, newest first", async () => {
   stubLogs({ items: [entry(REPLICA_A, 1000, "log a1"), entry(REPLICA_A, 3000, "log a2")] });
-  stubEvents({
-    [REPLICA_A]: [{ id: 1, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(2000).toISOString() }],
-  });
+  stubEvents([{ id: 1, instance_uuid: REPLICA_A, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(2000).toISOString() }]);
   const { container } = renderStream([REPLICA_A]);
   await waitFor(() => assert.ok(preText(container).includes("log a2")));
 
@@ -142,7 +152,7 @@ test("system lines from each replica's own events merge into the stream, newest 
 
 test("a per-replica filter chip hides that replica's lines and events", async () => {
   stubLogs({ items: [entry(REPLICA_A, 1000, "line from a"), entry(REPLICA_B, 2000, "line from b")] });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A, REPLICA_B]);
   await waitFor(() => assert.ok(preText(container).includes("line from a")));
   assert.ok(preText(container).includes("line from b"));
@@ -159,7 +169,7 @@ test("a per-replica filter chip hides that replica's lines and events", async ()
 test("a fetch failure shows an error banner with a working retry", async () => {
   let calls = 0;
   api.logsSearch = async () => { calls += 1; if (calls === 1) throw new Error("network down"); return { items: [entry(REPLICA_A, 1000, "recovered")] }; };
-  stubEvents({});
+  stubEvents([]);
   renderStream([REPLICA_A]);
   await waitFor(() => assert.ok(screen.getByText("Failed to load logs")));
   assert.ok(screen.getByText("network down"));
@@ -173,7 +183,7 @@ test("a fetch failure shows an error banner with a working retry", async () => {
 
 test("a successful fetch with zero matching lines shows the no-logs-in-range message", async () => {
   stubLogs({ items: [] });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A]);
   await waitFor(() => assert.ok(preText(container).includes("No log lines in the selected range")));
 });
@@ -186,7 +196,7 @@ test("the truncated banner reports the tail limit when the server returns a full
   // Newest-first, matching the real search API's own ordering convention.
   const entries = Array.from({ length: 2000 }, (_, i) => entry(REPLICA_A, 3000 - i, `line ${i}`));
   stubLogs({ items: entries, truncated: true });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A]);
   await waitFor(() => assert.ok(screen.getByText(/More than 2000 log lines/)));
   assert.equal(preText(container).split("\n").length, 2000);
@@ -194,7 +204,7 @@ test("the truncated banner reports the tail limit when the server returns a full
 
 test("the header link deep-links to the first replica only, scoped to the stream's fetch window", async () => {
   stubLogs({ items: [entry(REPLICA_A, 1000, "line")] });
-  stubEvents({});
+  stubEvents([]);
   const before = Date.now();
   renderStream([REPLICA_A, REPLICA_B]);
   const link = await waitFor(() => screen.getByRole("link", { name: "Open first replica in log console" })) as HTMLAnchorElement;
@@ -211,7 +221,7 @@ test("the header link deep-links to the first replica only, scoped to the stream
 
 test("each rendered line carries its own deep link to the log console for its own replica", async () => {
   stubLogs({ items: [entry(REPLICA_A, 1000, "line from a")] });
-  stubEvents({});
+  stubEvents([]);
   const { container } = renderStream([REPLICA_A, REPLICA_B]);
   await waitFor(() => assert.ok(screen.getByText("line from a")));
 
@@ -235,13 +245,98 @@ test("each rendered line carries its own deep link to the log console for its ow
 
 test("a system line's own deep link points at its own replica, not the first one", async () => {
   stubLogs({ items: [] });
-  stubEvents({
-    [REPLICA_B]: [{ id: 1, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(1000).toISOString() }],
-  });
+  stubEvents([{ id: 1, instance_uuid: REPLICA_B, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(1000).toISOString() }]);
   renderStream([REPLICA_A, REPLICA_B]);
   await waitFor(() => assert.ok(screen.getByText(/State changed to Running/)));
 
-  const link = screen.getByRole("link", { name: new RegExp(SHORT_B) }) as HTMLAnchorElement;
+  const link = screen.getByRole("link", { name: `Open in log console (${SHORT_B})` }) as HTMLAnchorElement;
   const url = new URL(link.getAttribute("href") ?? "", "http://localhost");
   assert.equal(url.searchParams.get("instance"), REPLICA_B);
+});
+
+test("the timeline is read once for the deployment, whatever the number of replicas", async () => {
+  stubLogs({ items: [] });
+  let calls = 0;
+  let page: { limit?: number; before?: number } | undefined = { limit: -1 };
+  api.instanceEvents = async () => { throw new Error("the stream must not read per-instance timelines"); };
+  api.deploymentEvents = async (id: number, requested?: { limit?: number; before?: number }) => {
+    calls += 1;
+    page = requested;
+    assert.equal(id, DEPLOYMENT_ID);
+    return cursorPage([{ id: 1, instance_uuid: REPLICA_B, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(1000).toISOString() }]);
+  };
+  renderStream([REPLICA_A, REPLICA_B]);
+  await waitFor(() => assert.ok(screen.getByText(/State changed to Running/)));
+  assert.equal(calls, 1, "one deployment timeline request, not one per replica");
+  // The page size is the server's rule: the stream asks for its default page.
+  assert.equal(page?.limit, undefined);
+  assert.equal(page?.before, undefined);
+});
+
+test("an instance entry names its instance and node and opens the instance; a deployment entry stands unlabelled", async () => {
+  stubLogs({ items: [] });
+  stubEvents([
+    { id: 3, instance_uuid: REPLICA_A, node_uuid: "node-a", node_name: "gpu-a", kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(3000).toISOString() },
+    { id: 2, instance_uuid: REPLICA_B, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "starting" }, created_at: new Date(2000).toISOString() },
+    { id: 1, kind: "lifecycle", code: "REPLICA_REBUILT", params: { replica: 1 }, created_at: new Date(1000).toISOString() },
+  ]);
+  const { container } = renderStream([REPLICA_A, REPLICA_B]);
+  await waitFor(() => assert.equal(preText(container).split("\n").length, 3));
+
+  const [withNode, withoutNode, deploymentLine] = preText(container).split("\n");
+  assert.match(withNode, new RegExp(`\\[${SHORT_A} · gpu-a\\] State changed to Running`));
+  assert.match(withoutNode, new RegExp(`\\[${SHORT_B}\\] State changed to Starting`));
+  assert.ok(!deploymentLine.includes("[" + SHORT_A) && !deploymentLine.includes("[" + SHORT_B), `deployment entry is unlabelled: ${deploymentLine}`);
+
+  const instanceLink = screen.getByRole("link", { name: `[${SHORT_A} · gpu-a]` });
+  assert.equal(instanceLink.getAttribute("href"), `/deployments?deployment=${DEPLOYMENT_ID}&instance=${REPLICA_A}`);
+  // A current replica's label keeps its own tint: the first replica's colour,
+  // read back through the DOM so both sides are normalised the same way.
+  const tint = document.createElement("span");
+  tint.style.color = logReplicaColors[0];
+  assert.notEqual(tint.style.color, "");
+  assert.equal((instanceLink as HTMLElement).style.color, tint.style.color);
+  assert.ok(screen.getByRole("link", { name: `[${SHORT_B}]` }));
+  // The deployment's own line opens neither an instance nor a replica's console.
+  const rows = [...container.querySelectorAll(".log-line")];
+  assert.equal(rows[2].querySelectorAll("a").length, 0);
+});
+
+test("an entry of a replica since replaced is labelled but opens no instance, only its logs", async () => {
+  const GONE = "9999aaaa8888bbbb7777cccc6666dddd";
+  stubLogs({ items: [] });
+  stubEvents([{ id: 1, instance_uuid: GONE, node_name: "gpu-old", kind: "residency", code: "INSTANCE_REMOVED", params: { gpus: [0] }, created_at: new Date(1000).toISOString() }]);
+  const { container } = renderStream([REPLICA_A]);
+  await waitFor(() => assert.ok(preText(container).includes("[9999aaaa · gpu-old]")));
+  // The deployments page would quietly open a current replica for an
+  // instance it no longer has, so the label is not a link there.
+  assert.equal(screen.queryByRole("link", { name: "[9999aaaa · gpu-old]" }), null);
+  const label = [...container.querySelectorAll("pre span")].find((el) => el.textContent === "[9999aaaa · gpu-old]") as HTMLElement;
+  assert.equal(label.style.color, "", "no replica tint: it reads in the line's own color");
+  // The line's own link still opens the replaced replica's logs.
+  const logs = screen.getByRole("link", { name: "Open in log console (9999aaaa)" });
+  assert.equal(new URL(logs.getAttribute("href") ?? "", "http://localhost").searchParams.get("instance"), GONE);
+});
+
+test("a replica's filter chip hides its entries but not the deployment's own", async () => {
+  stubLogs({ items: [] });
+  stubEvents([
+    { id: 2, instance_uuid: REPLICA_B, kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(2000).toISOString() },
+    { id: 1, kind: "lifecycle", code: "REPLICA_REBUILT", params: { replica: 1 }, created_at: new Date(1000).toISOString() },
+  ]);
+  const { container } = renderStream([REPLICA_A, REPLICA_B]);
+  await waitFor(() => assert.equal(preText(container).split("\n").length, 2));
+
+  fireEvent.click(screen.getByText(SHORT_B));
+  await waitFor(() => assert.equal(preText(container).split("\n").length, 1));
+  assert.equal(preText(container).includes(SHORT_B), false);
+});
+
+test("a failed timeline read leaves the log lines on their own", async () => {
+  stubLogs({ items: [entry(REPLICA_A, 1000, "only the log")] });
+  api.deploymentEvents = async () => { throw new Error("timeline down"); };
+  const { container } = renderStream([REPLICA_A]);
+  await waitFor(() => assert.ok(preText(container).includes("only the log")));
+  assert.equal(preText(container).split("\n").length, 1);
+  assert.equal(screen.queryByText("Failed to load logs"), null, "the timeline is secondary: its failure is not the logs' error");
 });

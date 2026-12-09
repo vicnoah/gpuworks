@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // Placement is where a worker runs among the members of a cluster. A single
@@ -144,4 +146,49 @@ func RunTerm(ctx context.Context, workers []Worker, trace Trace) {
 		})
 	}
 	wg.Wait()
+}
+
+// Current names the term a member runs now, for what its workers call
+// without handing it the term's context: the store view each leader-only
+// worker is built on (store.WithTermContext) reads Context, so the calls a
+// worker makes with no context of their own end with its term (GWKS-784).
+// The zero Current names no term and gives no grace.
+type Current struct {
+	// Grace is how long after its term ends a call made on Context may still
+	// run: the term's final-write limit, so the writes a worker makes as it
+	// stops land while the database answers, and a worker whose database
+	// does not answer still returns within it. Zero ends them with the term.
+	Grace time.Duration
+	calls atomic.Pointer[context.Context]
+}
+
+// Context is the context of the calls of the term running now, nil between
+// terms: it has the term's values and ends Grace after the term does. A term
+// that has ended but whose workers have not all returned is still the one
+// running.
+func (c *Current) Context() context.Context {
+	if calls := c.calls.Load(); calls != nil {
+		return *calls
+	}
+	return nil
+}
+
+// RunTerm is RunTerm with c naming ctx's term until every worker has
+// returned.
+func (c *Current) RunTerm(ctx context.Context, workers []Worker, trace Trace) {
+	calls, end := context.WithCancel(context.WithoutCancel(ctx))
+	defer end()
+	grace := c.Grace
+	stopWatch := context.AfterFunc(ctx, func() {
+		if grace <= 0 {
+			end()
+			return
+		}
+		time.AfterFunc(grace, end)
+	})
+	defer stopWatch()
+	held := &calls
+	c.calls.Store(held)
+	defer c.calls.CompareAndSwap(held, nil)
+	RunTerm(ctx, workers, trace)
 }

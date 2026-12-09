@@ -1,5 +1,7 @@
 package dto
 
+import "encoding/json"
+
 // AIAskRequest is POST /api/v1/ai/ask: a task about a subject named by
 // reference - instance_uuid for instance.diagnose, model_id for model.fit,
 // deployment_id for deployment.unscheduled, node_uuid for node.health - and
@@ -18,6 +20,24 @@ type AIAskRequest struct {
 	Images       []string    `json:"images,omitempty"`
 	History      []AIMessage `json:"history,omitempty"`
 	Locale       string      `json:"locale,omitempty"`
+	// PermissionMode is read_only (the default), confirm, auto_recoverable
+	// or auto_all: how far the assistant may change the platform itself.
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// ConfirmActions are changes the asker confirmed from the thread's last
+	// answer, made before the model goes on.
+	ConfirmActions []AIAction `json:"confirm_actions,omitempty"`
+}
+
+// AIAction is one change to the platform API the assistant proposed: what
+// it calls, the effect the server classified it as (read, recoverable,
+// irreversible) and the model's reason. A confirmed action is classified
+// again when it is made; its effect is ignored.
+type AIAction struct {
+	Method string          `json:"method"`
+	Path   string          `json:"path"`
+	Body   json.RawMessage `json:"body,omitempty"`
+	Effect string          `json:"effect,omitempty"`
+	Reason string          `json:"reason,omitempty"`
 }
 
 // AIMessage is one earlier turn of a thread.
@@ -34,6 +54,10 @@ type AIAvailability struct {
 	Available  bool          `json:"available"`
 	ImageInput bool          `json:"image_input"`
 	Images     *AIImageLimit `json:"images,omitempty"`
+	// PermissionModes are the modes an ask may name, in the order the
+	// console offers them, and DefaultPermissionMode the one it starts in.
+	PermissionModes       []string `json:"permission_modes"`
+	DefaultPermissionMode string   `json:"default_permission_mode"`
 }
 
 // AIImageLimit bounds the images of one ask: per message, per request (the
@@ -53,6 +77,9 @@ type AIAnswer struct {
 	Steps  []AIStep `json:"steps"`
 	Calls  int      `json:"calls"`
 	Usage  AIUsage  `json:"usage"`
+	// Pending are the changes held for the asker's confirmation; send them
+	// back as confirm_actions to make them.
+	Pending []AIAction `json:"pending,omitempty"`
 }
 
 type AIStep struct {
@@ -109,7 +136,8 @@ type AIFitRow struct {
 
 // The streamed form of /ai/ask (Accept: text/event-stream) sends these as SSE
 // events: "step" for each tool call as it starts and ends, "text" and
-// "reasoning" deltas, then one "done" or "error" event. ": ping" comments keep
+// "reasoning" deltas, "action" for each change held for the asker's
+// confirmation, then one "done" or "error" event. ": ping" comments keep
 // idle proxies from closing the stream.
 
 // AIStreamStep is a "step" event. id ties a tool call's running and finished
@@ -121,6 +149,13 @@ type AIStreamStep struct {
 	Status string `json:"status"` // running | done | error
 	MS     int64  `json:"ms"`
 	Error  string `json:"error,omitempty"`
+}
+
+// AIStreamAction is an "action" event: a change held for the asker's
+// confirmation, numbered from 1 within the answer.
+type AIStreamAction struct {
+	ID int `json:"id"`
+	AIAction
 }
 
 // AIStreamDelta is a "text" or "reasoning" event.

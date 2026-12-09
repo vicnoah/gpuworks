@@ -20,14 +20,19 @@ import (
 type LaunchHeld struct {
 	GPUIndexes []int
 	Holders    []HeldBy
+	// Tenant is the tenant the launch is for (Input.Tenant): HeldRefusal
+	// names only its holders.
+	Tenant store.TenantID
 }
 
 // HeldBy is an awake deployment on cards a launch would take, with its yield
-// policy (never for one that does not share cards).
+// policy (never for one that does not share cards) and its tenant, which its
+// instance stores.
 type HeldBy struct {
 	DeploymentID uint
 	Deployment   string
 	Policy       yieldpolicy.Policy
+	Tenant       store.TenantID
 }
 
 // launchHeld re-plans req with every awake instance among insts (the
@@ -69,11 +74,13 @@ func launchHeld(st *store.Store, node *store.Node, insts []store.Instance, launc
 	sharing := sharingByID(st)
 	var ids, unshared []uint
 	seen := map[uint]bool{}
+	tenants := map[uint]store.TenantID{}
 	for _, in := range instancesOnCards(awake, result.Plan) {
 		if seen[in.DeploymentID] {
 			continue
 		}
 		seen[in.DeploymentID] = true
+		tenants[in.DeploymentID] = in.TenantID
 		ids = append(ids, in.DeploymentID)
 		if sharing[in.DeploymentID] == nil {
 			unshared = append(unshared, in.DeploymentID)
@@ -90,6 +97,7 @@ func launchHeld(st *store.Store, node *store.Node, insts []store.Instance, launc
 		if dep := sharing[id]; dep != nil {
 			h = HeldBy{DeploymentID: id, Deployment: dep.Name, Policy: dep.Policy()}
 		}
+		h.Tenant = tenants[id]
 		if policy == yieldpolicy.Never {
 			held = held || h.Policy.Yield != yieldpolicy.Never
 		} else {
@@ -111,12 +119,22 @@ func launchHeld(st *store.Store, node *store.Node, insts []store.Instance, launc
 // holders the ones that do, each with the terms it gives way on
 // (yieldpolicy.TermsOf), as waiting_for_yield names them. Every entry names
 // its deployment's yield policy.
+//
+// Cards are shared by every tenant, but a refusal names only the deployments
+// of the launch's tenant (held.Tenant): those of other tenants are counted in
+// other_tenants, set only when there are any, so an installation with one
+// tenant answers as before (ADR 0099 decision 7).
 func HeldRefusal(node *store.Node, policy yieldpolicy.Policy, held *LaunchHeld) scheduler.Reason {
 	if policy.Yield == "" {
 		policy.Yield = yieldpolicy.Never
 	}
 	holders, blockers := []map[string]any{}, []map[string]any{}
+	others := 0
 	for _, h := range held.Holders {
+		if !SameTenant(h.Tenant, held.Tenant) {
+			others++
+			continue
+		}
 		entry := map[string]any{"deployment": h.Deployment, "policy": h.Policy.Yield}
 		switch {
 		case policy.Yield == yieldpolicy.Never && h.Policy.Yield != yieldpolicy.Never:
@@ -132,7 +150,22 @@ func HeldRefusal(node *store.Node, policy yieldpolicy.Policy, held *LaunchHeld) 
 	if policy.Yield == yieldpolicy.Never {
 		code = scheduler.ReasonDoesNotWaitForYield
 	}
-	return scheduler.Reason{Code: code, Params: map[string]any{
-		"node": node.DisplayName(), "gpus": held.GPUIndexes, "holders": holders, "blockers": blockers,
-	}}
+	params := map[string]any{"node": node.DisplayName(), "gpus": held.GPUIndexes, "holders": holders, "blockers": blockers}
+	if others > 0 {
+		params["other_tenants"] = others
+	}
+	return scheduler.Reason{Code: code, Params: params}
+}
+
+// SameTenant reports whether two tenants are one, zero reading as the
+// default tenant: a launch or wake whose tenant was not stated is the
+// default tenant's, as every row is while it is the only one.
+func SameTenant(a, b store.TenantID) bool {
+	if a == 0 {
+		a = store.DefaultTenantID
+	}
+	if b == 0 {
+		b = store.DefaultTenantID
+	}
+	return a == b
 }

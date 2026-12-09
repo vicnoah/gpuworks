@@ -53,6 +53,40 @@ func agentControlConnect(r *http.Request) bool {
 	return lane == "" || lane == proto.LaneCtrl
 }
 
+// serveAgentConnect answers an agent connection on the public listener that
+// this member does not pass on as business, and reports whether it did.
+//
+// While this member's database node has lost the majority, or known no
+// leader past the hold (readyz answers no_known_leader then), every agent
+// connection is refused at once with 503 no_known_leader, on either lane:
+// registering a session or binding a data lane reads the database, and
+// that read would wait for the majority, holding the agent until the cut
+// heals and then answering from a member that no longer leads (GWKS-921,
+// ADR 0110 decision 10.9). The agent dials again through the entry and
+// reaches a member that can serve it.
+//
+// Otherwise a control connection stays with this member whoever leads, and
+// is not held here while the route cannot carry its session nor while this
+// member's clock is off; a data lane goes on as business and reaches the
+// leader like any other request.
+func (f *memberForward) serveAgentConnect(w http.ResponseWriter, r *http.Request) bool {
+	if !agentConnect(r) {
+		return false
+	}
+	if f.readinessNodeLost() {
+		f.refusals.refuse(w, r, refusalNoKnownLeader)
+		return true
+	}
+	if f.agents == nil || !f.routed() || !agentControlConnect(r) {
+		return false
+	}
+	if f.refuseAgentWithoutRoute(w, r) || f.refuseClockSkew(w, r) {
+		return true
+	}
+	f.agents.serve(w, r)
+	return true
+}
+
 func (m *memberAgentRelay) serve(w http.ResponseWriter, r *http.Request) {
 	m.relay.ServeWS(w, r, m.remote(r))
 }

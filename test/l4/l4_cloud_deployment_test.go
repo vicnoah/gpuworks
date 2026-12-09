@@ -260,7 +260,7 @@ func createCloudDeploymentWithTimeout(t *testing.T, envs []*cloudTestEnv, body m
 		t.Fatal(err)
 	}
 	instances := waitCloudDeploymentGroup(t, envs, created.ID, expectedInstances, startupTimeout)
-	key, err := envs[0].Control.Store().CreateAPIKey("l4-cloud", 0)
+	key, err := envs[0].Control.Store().InTenant(store.DefaultTenantID).CreateAPIKey("l4-cloud", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -118,7 +118,7 @@ func TestOneReplicaSleepsWhileTheOtherServes(t *testing.T) {
 		}
 	}
 
-	key, err := env.Store().CreateAPIKey("replica-sleep", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("replica-sleep", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

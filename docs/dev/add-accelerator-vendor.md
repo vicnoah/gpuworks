@@ -54,6 +54,7 @@ var exampleVendor = vendorSpec{
 - `runtimes` 列出它的卡能在哪些运行时驱动上交给负载。节点用的运行时不在列表里，调度前拒绝。一个都不列，这家的卡就只被发现和监控，不承载负载；先接监控、后接部署的厂商就这样起步。
 - `supports` 列出卡上提供的平台功能。没列的，server 在调度前拒绝，agent 在准入时拒绝。
 - `partition`（dGPU 后端）、`gpuPlugins`、`healthProbe` 等没有就不写。
+- `runtimeEnv` 列出这家的容器运行时或运行库读取的环境变量，并标明属于哪一档（选卡、设备开关、平台自管、运行时选项）。档的含义和 server、agent 各自怎么处理，见 [ADR 0129](../adr/0129-container-host-access-refused-by-default.md) 决策 8。按 `--device` 授卡的厂商应当固定使用普通运行时（`runtime.PlainRuntimeClass`），这样节点的默认运行时是厂商运行时也不会读这些键。
 - 两个列表里只写在真机上验证过的项。
 - `precedence` 决定一个字符串同时像两个厂商时归谁，数值小的先试。`named` 里不要用会被别的厂商名包含的短词。
 - `detectCommand` 只在工具名是这家独有时填（昆仑芯的 `xpu-smi` 与 Intel 的同名，所以不填）。

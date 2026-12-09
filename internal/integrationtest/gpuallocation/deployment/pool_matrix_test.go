@@ -65,7 +65,7 @@ func TestPoolStrategyByEligibilityAndReplicaShape(t *testing.T) {
 					if gate.name != "open" {
 						want = fallback
 					}
-					preview, err := svc.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: req})
+					preview, err := svc.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 					if err != nil || !preview.OK || len(preview.Errors) > 0 || preview.SelectedNode == nil || preview.SelectedNode.UUID != want.UUID {
 						t.Fatalf("preview selected=%+v errors=%+v candidates=%+v err=%v, want %s", preview.SelectedNode, preview.Errors, preview.Candidates, err, want.UUID)
 					}

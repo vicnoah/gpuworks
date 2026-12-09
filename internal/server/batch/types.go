@@ -96,8 +96,12 @@ const (
 )
 
 // Owner is who a request acts for. A caller sees the files and batches its
-// user created; an administrator of the console (All) sees every user's.
+// user created; an administrator of the console (All) sees every user's of
+// its tenant. TenantID is the tenant the request acts in (ADR 0099 decision
+// 6): every file and batch it reads or writes is that tenant's, and a row of
+// another tenant does not exist for it.
 type Owner struct {
+	TenantID uint
 	UserID   uint
 	APIKeyID uint
 	All      bool
@@ -114,7 +118,10 @@ func (o Owner) Sees(userID, keyID uint) bool {
 
 // File is a stored file's metadata.
 type File struct {
-	ID        string
+	ID string
+	// TenantID is the tenant the file belongs to: its uploader's, or its
+	// batch's for a result.
+	TenantID  uint
 	UserID    uint
 	APIKeyID  uint
 	Purpose   string
@@ -127,7 +134,10 @@ type File struct {
 
 // Batch is a batch's state.
 type Batch struct {
-	ID               string
+	ID string
+	// TenantID is the tenant the batch belongs to, its creator's: its
+	// requests are routed in it and its files are its.
+	TenantID         uint
 	UserID           uint
 	APIKeyID         uint
 	Endpoint         string
@@ -189,7 +199,7 @@ type Warning struct {
 
 // Owner is the owner a batch acts for when it sends requests.
 func (b Batch) Owner() Owner {
-	return Owner{UserID: b.UserID, APIKeyID: b.APIKeyID, PriorityClass: b.PriorityClass}
+	return Owner{TenantID: b.TenantID, UserID: b.UserID, APIKeyID: b.APIKeyID, PriorityClass: b.PriorityClass}
 }
 
 // Progress is an executor checkpoint: the requests with a result so far and
@@ -225,12 +235,15 @@ var (
 // Repo persists files and batches. Its writes are per state change or per
 // checkpoint, never per request.
 type Repo interface {
+	// CreateFile and CreateBatch write the row in its TenantID; the other
+	// methods that name a row by id answer in tenant, where a row of
+	// another tenant does not exist (ErrNotFound).
 	CreateFile(f File) error
-	GetFile(id string) (File, error)
+	GetFile(tenant uint, id string) (File, error)
 	ListFiles(owner Owner, purpose, after string, limit int) ([]File, error)
-	DeleteFile(id string) error
+	DeleteFile(tenant uint, id string) error
 	CreateBatch(b Batch) error
-	GetBatch(id string) (Batch, error)
+	GetBatch(tenant uint, id string) (Batch, error)
 	ListBatchesAfter(owner Owner, after string, limit int) ([]Batch, error)
 	ListBatchesPage(owner Owner, statuses []string, offset, limit int) ([]Batch, int, error)
 	// CountByStatus counts the owner's batches in each of the statuses; a
@@ -240,7 +253,7 @@ type Repo interface {
 	Start(id string, at time.Time) (bool, error)
 	// SaveProgress records a checkpoint within ctx.
 	SaveProgress(ctx context.Context, id string, p Progress) error
-	RequestCancel(id string, at time.Time) (Batch, error)
+	RequestCancel(tenant uint, id string, at time.Time) (Batch, error)
 	BeginFinalize(id string, at time.Time) error
 	// Hold records why an unfinished batch is not being executed here (code
 	// and message, the batch's error fields), or clears it with empty ones;
@@ -336,15 +349,18 @@ func (e ModelEntry) Serves(endpoint string) bool {
 	return false
 }
 
-// Models looks a served model name up among the platform's deployments, and
-// lists every name a batch can be sent to. Both answer from the same rule, so
-// the list a client chooses from and the check a create makes agree.
+// Models looks a served model name up among a tenant's deployments, and
+// lists every name a batch of the tenant can be sent to. Both answer from the
+// same rule, so the list a client chooses from and the check a create makes
+// agree. A served name of another tenant is unknown (ADR 0099 decision 4).
 type Models interface {
-	// Lookup is the name's entry, ModelUnknown when no deployment serves it.
-	Lookup(name string) (ModelEntry, error)
-	// List is every served name of a deployment that is not being deleted,
-	// none ModelUnknown, in the order of ModelStates and then by name.
-	List() ([]ModelEntry, error)
+	// Lookup is the name's entry, ModelUnknown when no deployment of tenant
+	// serves it.
+	Lookup(tenant uint, name string) (ModelEntry, error)
+	// List is every served name of a deployment of tenant that is not being
+	// deleted, none ModelUnknown, in the order of ModelStates and then by
+	// name.
+	List(tenant uint) ([]ModelEntry, error)
 }
 
 // Reply is what sending one request came to.

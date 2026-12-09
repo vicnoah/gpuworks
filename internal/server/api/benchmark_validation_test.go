@@ -48,7 +48,7 @@ func TestCreateBenchmarkRejectsInvalidParametersBeforeAdmission(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.ListBenchmarkRuns()
+	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid requests persisted %d runs, err=%v", len(runs), err)
 	}
@@ -71,7 +71,7 @@ func TestCreateBenchmarkRejectsInvalidSearchFields(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.ListBenchmarkRuns()
+	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid requests persisted %d runs, err=%v", len(runs), err)
 	}
@@ -126,7 +126,7 @@ func TestCreateBenchmarkValidatesBeforeProbeAndConflict(t *testing.T) {
 	if probes != 0 {
 		t.Fatalf("invalid requests probed endpoint %d times", probes)
 	}
-	runs, err := f.store.ListBenchmarkRuns()
+	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 1 || runs[0].Name != "existing" {
 		t.Fatalf("runs=%+v err=%v", runs, err)
 	}
@@ -202,7 +202,7 @@ func TestCreateBenchmarkRejectsRequestCountOverflow(t *testing.T) {
 			}
 		})
 	}
-	runs, err := st.ListBenchmarkRuns()
+	runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("overflowing requests persisted %d runs: %v", len(runs), err)
 	}
@@ -241,7 +241,7 @@ func TestBenchmarkAdmissionMatchesExecutedPoints(t *testing.T) {
 			if w.Code != http.StatusAccepted {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
-			runs, err := st.ListBenchmarkRuns()
+			runs, err := st.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 			if err != nil || len(runs) != 1 {
 				t.Fatalf("runs=%v err=%v", runs, err)
 			}
@@ -321,7 +321,7 @@ func TestCreateBenchmarkRejectsUnexecutableAllocationsBeforeProbe(t *testing.T) 
 	if probes != 0 {
 		t.Fatalf("invalid allocations triggered %d probes", probes)
 	}
-	runs, err := f.store.ListBenchmarkRuns()
+	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("invalid allocations persisted runs=%v err=%v", runs, err)
 	}
@@ -355,7 +355,7 @@ func TestCreateBenchmarkSharesRunnerAllocationBound(t *testing.T) {
 	if probes != 0 {
 		t.Fatalf("invalid allocation probed %d times", probes)
 	}
-	runs, err := f.store.ListBenchmarkRuns()
+	runs, err := f.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("persisted runs=%v err=%v", runs, err)
 	}

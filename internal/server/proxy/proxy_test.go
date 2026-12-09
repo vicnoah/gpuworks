@@ -232,7 +232,7 @@ func newProxyE2E(t *testing.T, upstream http.Handler) (*Proxy, string, func()) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	apiKey, err := st.CreateAPIKey("proxy-test", 0)
+	apiKey, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("proxy-test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

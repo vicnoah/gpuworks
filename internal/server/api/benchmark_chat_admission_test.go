@@ -30,7 +30,7 @@ func TestBenchmarkManagedTargetRequiresDeclaredChatBeforeCreatingRun(t *testing.
 					body = strings.TrimSuffix(body, "}") + `,"instance_uuid":"target-leader"}`
 				}
 				response := fixture.create(t, body)
-				runs, err := fixture.store.ListBenchmarkRuns()
+				runs, err := fixture.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
 				if err != nil {
 					t.Fatal(err)
 				}

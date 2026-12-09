@@ -52,6 +52,8 @@ type ImageInput struct {
 	DeprecatedSince  string
 	Notes            string
 	KVOffload        *KVOffload
+	VLLMOmni         *bool
+	RegistryDigest   string
 }
 
 // Sink is the small persistence adapter shared by every manifest source.
@@ -180,6 +182,7 @@ func ImportOfficial(m Manifest, sink Sink, opt ImportOptions) (Result, error) {
 				SizeBytes:  version.SizeBytes,
 				Deprecated: version.Deprecated, DeprecatedSince: deprecatedSince,
 				Notes: version.Notes, KVOffload: version.KVOffload,
+				VLLMOmni: version.VLLMOmni, RegistryDigest: version.RegistryDigest,
 			}); err != nil {
 				return result, err
 			}

@@ -109,6 +109,72 @@ func TestAPinnedReplicaNamesTheDeploymentHoldingItsCard(t *testing.T) {
 	}
 }
 
+// Cards are shared by every tenant, but a pinned deployment's refusal names
+// only its own tenant's holders (ADR 0099 decision 7): another tenant's are
+// counted in other_tenants by deployment - two of its instances on the card
+// count once - and its name is not in the record. When every holder is
+// another tenant's the reason stands, with no holder named.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run 'TestAPinnedReplicaNamesOnlyItsTenantsHolders' ./internal/server/controller/
+func TestAPinnedReplicaNamesOnlyItsTenantsHolders(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ownHolder   bool
+		wantHolders []any
+	}{
+		{"with a holder of its own tenant", true, []any{map[string]any{"deployment": "qa-holder", "state": "starting"}}},
+		{"held only by another tenant", false, []any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, hub, nodes, model := poolFixture(t, "pinned_tenant", 1, 2)
+			node := nodes[0]
+			if tc.ownHolder {
+				holder, err := createTestDeployment(t, st, &store.Deployment{Name: "qa-holder", ModelID: model.ID, NodeID: node.ID, ServedName: "qa-holder", Engine: "vllm", State: "active", Replicas: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.CreateInstance(&store.Instance{UUID: "qa-holder-1", DeploymentID: holder.ID, NodeID: node.ID, State: proto.InstStarting, GPUIndexes: "[0]"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dep, err := createTestDeploymentWithRequirements(t, st, &store.Deployment{
+				Name: "qa-pinned", ModelID: model.ID, NodeID: node.ID, ServedName: "qa-pinned", Engine: "vllm",
+				Placement: `{"gpus":[0],"tp":1}`, QuickParams: `{"max_model_len":512}`, Replicas: 1,
+			}, map[string][]string{"gpuworks.ai/node": {node.UUID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			carol, _, err := st.InTenant(2).CreateExternalUser("carol", "acme", "corp:9")
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs, err := createTestDeployment(t, st, &store.Deployment{TenantID: 2, OwnerAccountID: carol.ID, Name: "their-secret", ModelID: model.ID, NodeID: node.ID, ServedName: "their-secret", Engine: "vllm", State: "active", Replicas: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, uuid := range []string{"their-secret-1", "their-secret-2"} {
+				if _, err := st.CreateInstance(&store.Instance{UUID: uuid, DeploymentID: theirs.ID, NodeID: node.ID, State: proto.InstRunning, GPUIndexes: "[0]"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := New(st, hub, nil)
+			if err := c.reconcileDeployment(context.Background(), dep.ID); err != nil {
+				t.Fatal(err)
+			}
+			events := eventCodes(t, st, dep.ID, store.EventDeploymentUnschedulable)
+			want := []map[string]any{{"scheduler": map[string]any{"code": "pinned_gpus_unavailable", "params": map[string]any{
+				"node": node.DisplayName(), "gpus": []any{float64(0)}, "holders": tc.wantHolders, "other_tenants": float64(1),
+			}}}}
+			if got, _ := json.Marshal(events); !reflect.DeepEqual(events, want) || strings.Contains(string(got), "their-secret") {
+				t.Fatalf("events = %s", got)
+			}
+		})
+	}
+}
+
 // A holder asleep on the pinned card is named as asleep, so the operator
 // knows the card is waiting on a sleeper rather than on a starting engine.
 func TestAPinnedReplicaNamesASleepingHolder(t *testing.T) {

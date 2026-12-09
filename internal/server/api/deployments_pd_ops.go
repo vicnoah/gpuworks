@@ -26,7 +26,7 @@ type pdUpdateRequest struct {
 
 // pdDeployment loads a deployment and its PD placement.
 func (a *apiHandlers) pdDeployment(w http.ResponseWriter, r *http.Request) (*store.Deployment, planning.Placement, bool) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return nil, planning.Placement{}, false
@@ -77,7 +77,7 @@ func (a *apiHandlers) updatePD(w http.ResponseWriter, r *http.Request) {
 			a.operatorEvent(r, dep, store.EventReplicasChanged, map[string]any{"role": role, "from": from, "to": to})
 		}
 	}
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := a.inTenant(r).Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

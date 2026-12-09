@@ -87,7 +87,7 @@ func TestConsoleBatchesAreReadableByTheirUsersHTTPKeys(t *testing.T) {
 	}
 	var output string
 	env.Eventually(t, 10*time.Second, func() bool {
-		row, err := st.GetBatch(created.ID)
+		row, err := st.InTenant(store.DefaultTenantID).GetBatch(created.ID)
 		if err == nil && row.Status == store.BatchCompleted {
 			output = row.OutputFileID
 			return output != ""
@@ -135,7 +135,7 @@ func TestConsoleBatchesAreReadableByTheirUsersHTTPKeys(t *testing.T) {
 	}
 	var errorFile string
 	env.Eventually(t, 10*time.Second, func() bool {
-		row, err := st.GetBatch(restrictedBatch.ID)
+		row, err := st.InTenant(store.DefaultTenantID).GetBatch(restrictedBatch.ID)
 		if err == nil && row.Status == store.BatchCompleted && row.Failed == 1 {
 			errorFile = row.ErrorFileID
 			return errorFile != ""

@@ -55,6 +55,20 @@ func TestDockerArgHostAccessFindsEveryOptionOfTheClosedSet(t *testing.T) {
 		{[]string{"--log-driver=BINARY:///x"}, "--log-driver=BINARY:///x", "--log-driver"},
 		{[]string{"--log-opt=log-path=/etc/cron.d/x"}, "--log-opt=log-path=/etc/cron.d/x", "--log-opt"},
 		{[]string{"--log-opt", "log-path=/root/x"}, "--log-opt", "--log-opt"},
+		// An annotation whose key asks for CDI devices, in either spelling
+		// and any case; a label is one on nerdctl.
+		{[]string{"--annotation", "cdi.k8s.io/x=nvidia.com/gpu=all"}, "--annotation", "--annotation"},
+		{[]string{"--annotation=cdi.k8s.io/x=nvidia.com/gpu=all"}, "--annotation=cdi.k8s.io/x=nvidia.com/gpu=all", "--annotation"},
+		{[]string{"--annotation cdi.k8s.io/x=nvidia.com/gpu=0"}, "--annotation cdi.k8s.io/x=nvidia.com/gpu=0", "--annotation"},
+		{[]string{"--annotation=CDI.K8S.IO/X=nvidia.com/gpu=all"}, "--annotation=CDI.K8S.IO/X=nvidia.com/gpu=all", "--annotation"},
+		{[]string{"--annotation", "nvidia.cdi.k8s.io/gpu=nvidia.com/gpu=all"}, "--annotation", "--annotation"},
+		{[]string{"--annotation=Nvidia.CDI.k8s.io/gpu"}, "--annotation=Nvidia.CDI.k8s.io/gpu", "--annotation"},
+		{[]string{"--label=cdi.k8s.io/x=nvidia.com/gpu=all"}, "--label=cdi.k8s.io/x=nvidia.com/gpu=all", "--label"},
+		{[]string{"-l", "cdi.k8s.io/x=nvidia.com/gpu=all"}, "-l", "--label"},
+		{[]string{"-lcdi.k8s.io/x=nvidia.com/gpu=all"}, "-lcdi.k8s.io/x=nvidia.com/gpu=all", "--label"},
+		{[]string{"-l cdi.k8s.io/x=nvidia.com/gpu=all"}, "-l cdi.k8s.io/x=nvidia.com/gpu=all", "--label"},
+		{[]string{"-it", "-l=CDI.k8s.io/x=nvidia.com/gpu=all"}, "-l=CDI.k8s.io/x=nvidia.com/gpu=all", "--label"},
+		{[]string{"-itl", "cdi.k8s.io/x=nvidia.com/gpu=all"}, "-itl", "--label"},
 	} {
 		items := DockerArgHostAccess(tc.args)
 		if len(items) != 1 || items[0].Arg != tc.arg || items[0].Option != tc.option {
@@ -78,6 +92,11 @@ func TestDockerArgHostAccessLeavesSafeOptionsAlone(t *testing.T) {
 		{"--group-add", "video"}, {"--tmpfs", "/scratch"}, {"--add-host=a:10.0.0.1"}, {"--init"}, {"--read-only"},
 		{"--device-read-bps", "/dev/sda:1mb"},
 		{"--rootfs=false"}, {"--log-driver=json-file"}, {"--log-driver", "journald"}, {"--log-opt=max-size=10m"}, {"--log-opt", "max-file=3"},
+		// Annotations and labels whose key does not ask for CDI devices.
+		{"--annotation=io.example/trace=on"}, {"--annotation", "example.com/x=cdi.k8s.io/y"}, {"--annotation=cdi.k8s.io"},
+		{"--label=app=x"}, {"-l", "team=infer"}, {"-lcdi=1"}, {"--label", "cdi.k8s.io.example.com/x=y"},
+		// -u takes the rest of its token, so the l belongs to its value.
+		{"-ulocal"},
 		// A value token is not an option.
 		{"host"}, {"/dev/sda"},
 	} {
@@ -105,6 +124,13 @@ func TestHostAccessKeyIsTheMeaningNotTheSpelling(t *testing.T) {
 	}
 	if DockerArgHostAccess([]string{"--security-opt=seccomp:unconfined"})[0].Key() != DockerArgHostAccess([]string{"--security-opt", "seccomp=unconfined"})[0].Key() {
 		t.Fatal("seccomp:unconfined and seccomp=unconfined are different items")
+	}
+	cdi := DockerArgHostAccess([]string{"--annotation", "CDI.k8s.io/x=nvidia.com/gpu=all"})[0].Key()
+	if got := DockerArgHostAccess([]string{"--annotation=cdi.k8s.io/x=nvidia.com/gpu=all"})[0].Key(); got != cdi {
+		t.Fatalf("annotation key %q, want %q", got, cdi)
+	}
+	if DockerArgHostAccess([]string{"--annotation=cdi.k8s.io/x=nvidia.com/gpu=0"})[0].Key() == cdi {
+		t.Fatal("another device request has the same key")
 	}
 	mounts := MountHostAccess([]ContainerMount{{HostPath: "/etc/", ContainerPath: "/a"}, {HostPath: "/etc", ContainerPath: "/b"}})
 	if len(mounts) != 2 || mounts[0].Key() != mounts[1].Key() {

@@ -92,11 +92,11 @@ func TestBatchServiceOverTheStore(t *testing.T) {
 	if done.Completed != 2 || done.Failed != 0 || done.Metadata["k"] != "v" || done.OutputFileID == "" || done.ErrorFileID != "" || done.InProgressAt == nil || done.CompletedAt == nil {
 		t.Fatalf("batch = %+v", done)
 	}
-	row, err := st.GetBatch(b.ID)
+	row, err := st.InTenant(store.DefaultTenantID).GetBatch(b.ID)
 	if err != nil || row.UserID != 4 || row.APIKeyID != 40 || row.Total != 2 || row.Status != store.BatchCompleted {
 		t.Fatalf("row = %+v err=%v", row, err)
 	}
-	out, err := st.GetBatchFile(done.OutputFileID)
+	out, err := st.InTenant(store.DefaultTenantID).GetBatchFile(done.OutputFileID)
 	if err != nil || out.Purpose != store.BatchFilePurposeOutput || out.UserID != 4 || out.Bytes == 0 {
 		t.Fatalf("output row = %+v err=%v", out, err)
 	}
@@ -126,10 +126,10 @@ func TestBatchServiceOverTheStore(t *testing.T) {
 func TestBatchRepoMapsStoreErrors(t *testing.T) {
 	_, st := batchStack(t, &scriptedSender{reply: func(string, []byte) batch.Reply { return batch.Reply{Status: 200} }})
 	repo := batchRepo{st}
-	if _, err := repo.GetFile("file-x"); err != batch.ErrNotFound {
+	if _, err := repo.GetFile(1, "file-x"); err != batch.ErrNotFound {
 		t.Errorf("missing file = %v", err)
 	}
-	if _, err := repo.GetBatch("batch_x"); err != batch.ErrNotFound {
+	if _, err := repo.GetBatch(1, "batch_x"); err != batch.ErrNotFound {
 		t.Errorf("missing batch = %v", err)
 	}
 	if err := repo.Finish("batch_x", batch.Finish{Status: batch.StatusCompleted}); err != batch.ErrNotFound {
@@ -142,19 +142,19 @@ func TestBatchRepoMapsStoreErrors(t *testing.T) {
 	if err := repo.CreateBatch(batch.Batch{ID: "batch_1", InputFileID: "file-1", Endpoint: batch.EndpointChat, CompletionWindow: "24h", Status: batch.StatusInProgress, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteFile("file-1"); err != batch.ErrFileInUse {
+	if err := repo.DeleteFile(1, "file-1"); err != batch.ErrFileInUse {
 		t.Errorf("delete in use = %v", err)
 	}
-	if b, err := repo.RequestCancel("batch_1", now); err != nil || b.Status != batch.StatusCancelling {
+	if b, err := repo.RequestCancel(1, "batch_1", now); err != nil || b.Status != batch.StatusCancelling {
 		t.Errorf("cancel = %+v %v", b, err)
 	}
 	if err := repo.Finish("batch_1", batch.Finish{Status: batch.StatusCancelled, At: now}); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := repo.RequestCancel("batch_1", now); err != batch.ErrTerminal || b.Status != batch.StatusCancelled {
+	if b, err := repo.RequestCancel(1, "batch_1", now); err != batch.ErrTerminal || b.Status != batch.StatusCancelled {
 		t.Errorf("cancel finished = %+v %v", b, err)
 	}
-	if _, err := repo.RequestCancel("batch_x", now); err != batch.ErrNotFound {
+	if _, err := repo.RequestCancel(1, "batch_x", now); err != batch.ErrNotFound {
 		t.Errorf("cancel missing = %v", err)
 	}
 }

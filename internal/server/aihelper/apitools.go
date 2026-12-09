@@ -29,8 +29,9 @@ const (
 func searchAPITool() Tool {
 	return Tool{
 		Name: "search_api",
-		Description: "Search the platform's read-only HTTP API (GET endpoints) by keywords - English path words (nodes, gpus, models, deployments, instances, logs, metrics, images, storages, networks, templates, benchmarks, monitor) or words from the descriptions. " +
-			"Returns matching endpoints with what they answer and their query parameters. Read one with call_api.",
+		Description: "Search the platform's HTTP API by keywords - English path words (nodes, gpus, models, deployments, instances, logs, metrics, images, storages, networks, templates, benchmarks, monitor) or words from the descriptions. " +
+			"Returns matching endpoints with what they answer and their parameters. GET endpoints are read with call_api; other methods are marked " +
+			"[read] (a preview that changes nothing - run it with call_api), [recoverable] or [irreversible] (changes, made with change_api where the conversation allows).",
 		Schema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"keywords, e.g. \"node disk usage\" or \"deployment events\""}},"required":["query"]}`),
 		Call: func(ctx context.Context, env ToolEnv, args json.RawMessage) (string, error) {
 			var a struct {
@@ -43,24 +44,44 @@ func searchAPITool() Tool {
 			if api == nil {
 				return "", errNoAPI
 			}
-			return searchAPI(api.Routes(), a.Query), nil
+			var writes map[string]Effect
+			if w, ok := api.(APIWriter); ok {
+				writes = w.WriteRoutes()
+			}
+			return searchAPIWith(api.Routes(), writes, a.Query), nil
 		},
 	}
 }
 
-func searchAPI(routes []string, query string) string {
+// searchAPI searches GET routes alone.
+func searchAPI(routes []string, query string) string { return searchAPIWith(routes, nil, query) }
+
+// searchAPIWith searches GET routes and the non-GET routes of writes
+// ("METHOD pattern" to its effect) together.
+func searchAPIWith(routes []string, writes map[string]Effect, query string) string {
 	terms := searchTerms(query)
 	type hit struct {
-		route string
+		route string // "METHOD pattern"
+		doc   string
 		score int
 	}
-	var hits []hit
+	type entry struct{ route, path, doc string }
+	var entries []entry
 	for _, route := range routes {
-		doc := RouteDoc(route)
-		if !Readable(route) || doc == "" {
-			continue
+		if doc := RouteDoc(route); Readable(route) && doc != "" {
+			entries = append(entries, entry{"GET " + route, route, doc})
 		}
-		path, text := strings.ToLower(route), strings.ToLower(doc)
+	}
+	for route, effect := range writes {
+		method, path, _ := strings.Cut(route, " ")
+		if doc := WriteRouteDoc(method, path); doc != "" {
+			entries = append(entries, entry{route + " [" + string(effect) + "]", path, doc})
+		}
+	}
+	var hits []hit
+	for _, e := range entries {
+		route, doc := e.route, e.doc
+		path, text := strings.ToLower(e.path), strings.ToLower(doc)
 		score := 0
 		for _, t := range terms {
 			if strings.Contains(path, t) {
@@ -71,7 +92,7 @@ func searchAPI(routes []string, query string) string {
 			}
 		}
 		if score > 0 || len(terms) == 0 {
-			hits = append(hits, hit{route, score})
+			hits = append(hits, hit{route, doc, score})
 		}
 	}
 	if len(hits) == 0 {
@@ -89,7 +110,7 @@ func searchAPI(routes []string, query string) string {
 			fmt.Fprintf(&b, "(%d more match; use more specific words)\n", len(hits)-searchAPIResults)
 			break
 		}
-		fmt.Fprintf(&b, "GET %s — %s\n", h.route, clip(RouteDoc(h.route), 600))
+		fmt.Fprintf(&b, "%s — %s\n", h.route, clip(h.doc, 600))
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -109,7 +130,8 @@ func searchTerms(query string) []string {
 func callAPITool() Tool {
 	return Tool{
 		Name: "call_api",
-		Description: "Read one GET endpoint of the platform API (find it with search_api) and get its JSON. " +
+		Description: "Read one GET endpoint of the platform API (find it with search_api) and get its JSON; with method and body, run a preview that changes nothing " +
+			"(POST /api/v1/evaluate, PUT /api/v1/deployments/{id} with query dry_run=1, and the other routes search_api marks [read]). " +
 			"Collections answer {\"items\": [...], \"total\": N}. A single object has no items: filter `.name`, not `.items[].name`. " +
 			"Metric points are [unix ms, value] arrays: `.items[].points[-1][1]`. " +
 			"Arrays are cut to `limit` items (default 20, max 200) and strings to 300 characters, each cut marked; " +
@@ -120,17 +142,21 @@ func callAPITool() Tool {
 			`"path":{"type":"string","description":"e.g. /api/v1/nodes or /api/v1/deployments/12"},` +
 			`"query":{"type":"object","description":"query parameters, e.g. {\"level\":\"error\",\"limit\":50}"},` +
 			`"jq":{"type":"string","description":"jq filter applied before the answer is cut"},` +
-			`"limit":{"type":"integer","description":"items kept per array, default 20"}},"required":["path"]}`),
+			`"limit":{"type":"integer","description":"items kept per array, default 20"},` +
+			`"method":{"type":"string","enum":["GET","POST","PUT","PATCH"],"description":"GET (default), or the method of a preview"},` +
+			`"body":{"type":"object","description":"a preview's JSON body"}},"required":["path"]}`),
 		Call: callAPI,
 	}
 }
 
 func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, error) {
 	var a struct {
-		Path  string         `json:"path"`
-		Query map[string]any `json:"query"`
-		JQ    string         `json:"jq"`
-		Limit int            `json:"limit"`
+		Path   string          `json:"path"`
+		Query  map[string]any  `json:"query"`
+		JQ     string          `json:"jq"`
+		Limit  int             `json:"limit"`
+		Method string          `json:"method"`
+		Body   json.RawMessage `json:"body"`
 	}
 	if err := strictArgs(args, &a); err != nil {
 		return "", err
@@ -142,6 +168,13 @@ func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, er
 	path, query, err := splitPathQuery(a.Path, a.Query)
 	if err != nil {
 		return "", err
+	}
+	if method := strings.ToUpper(strings.TrimSpace(a.Method)); method != "" && method != "GET" {
+		status, body, err := preview(ctx, api, method, path, query, a.Body)
+		if err != nil {
+			return "", err
+		}
+		return shapeAnswer(ctx, status, body, a.JQ, a.Limit)
 	}
 	pattern := api.Route(path)
 	if pattern == "" {
@@ -157,6 +190,13 @@ func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
+	return shapeAnswer(ctx, status, body, a.JQ, a.Limit)
+}
+
+// shapeAnswer is an API answer as the model gets it: an error status as an
+// error, secrets redacted, jq applied, times aged, and arrays, strings and
+// the whole cut to fit.
+func shapeAnswer(ctx context.Context, status int, body []byte, jq string, limit int) (string, error) {
 	if status >= 400 {
 		return "", fmt.Errorf("HTTP %d: %s", status, clip(string(body), 1500))
 	}
@@ -167,7 +207,6 @@ func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, er
 	// Secrets go before jq can reach them; times are aged after it, so a
 	// filter still compares time_ms as the number it is.
 	data = redact(data)
-	limit := a.Limit
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
@@ -177,12 +216,12 @@ func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, er
 	// A filter that does not run at all still returns this body: the GET
 	// succeeded, and a failed step only sends the model back for another try.
 	note := ""
-	if a.JQ != "" {
-		out, err := runJQ(ctx, a.JQ, data)
+	if jq != "" {
+		out, err := runJQ(ctx, jq, data)
 		if err != nil {
-			note = fmt.Sprintf("\n(filter did not apply: %v.%s The answer's structure: %s)", err, fieldHints(a.JQ, data), outlineText(data))
+			note = fmt.Sprintf("\n(filter did not apply: %v.%s The answer's structure: %s)", err, fieldHints(jq, data), outlineText(data))
 		} else {
-			if hints := fieldHints(a.JQ, data); hints != "" {
+			if hints := fieldHints(jq, data); hints != "" {
 				note = "\n(note:" + hints + " jq reads a missing field as null, so a null above may only mean the field name is wrong.)"
 			}
 			data = out
@@ -193,7 +232,7 @@ func callAPI(ctx context.Context, env ToolEnv, args json.RawMessage) (string, er
 		return compact(data, "") + "\n(empty. If you expected data, check the parameter values against search_api's description: an unknown filter value answers empty, not an error.)" + note, nil
 	}
 	hint := "Select fields with jq or lower limit."
-	if a.JQ == "" {
+	if jq == "" {
 		hint += " The answer's structure: " + outlineText(data)
 	}
 	return clipToFit(compact(shape(data, limit), hint), maxAnswerChars-len(note)) + note, nil

@@ -101,7 +101,7 @@ func (g *writerGuard) reportStop() {
 // made. A member calls it when a requested stop begins, before it stops its
 // work. A Store that is not replicated has no such wait and ignores it.
 func (s *Store) BoundForStop(deadline, end time.Time) {
-	if s == nil || s.writerGuard == nil {
+	if s == nil || s.storeState == nil || s.writerGuard == nil {
 		return
 	}
 	s.writerGuard.stopped.begun.Store(true)

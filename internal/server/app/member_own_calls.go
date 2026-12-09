@@ -1,0 +1,36 @@
+//go:build linux && dqlite
+
+package app
+
+import (
+	"net/http"
+	"strings"
+)
+
+// serveOwn answers a member's own call on the member route: whichever member
+// it reaches answers it, whether or not that member leads. Anything else on
+// the route is not found.
+func (f *memberForward) serveOwn(w http.ResponseWriter, r *http.Request) {
+	switch path := r.URL.Path; {
+	case strings.HasPrefix(path, memberAskPrefix):
+		// A question to a module (member_ask.go).
+		f.serveAsk(w, r)
+	case strings.HasPrefix(path, memberFilePrefix):
+		// A file a peer streams is kept by the member it reaches
+		// (member_files_route.go).
+		f.serveFile(w, r)
+	case path == memberReachPath:
+		// The probe of the route.
+		f.serveReach(w, r)
+	case path == memberBuildPath:
+		// Which build this member runs, for the progress document of a
+		// rolling upgrade (cluster_upgrade_rolling.go).
+		f.serveBuild(w, r)
+	case path == memberStallsPath:
+		// When this member's database last stalled past the election
+		// timeout, for a leader that hands over (member_stalls_route.go).
+		f.serveStalls(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}

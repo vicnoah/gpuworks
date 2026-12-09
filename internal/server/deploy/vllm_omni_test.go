@@ -111,3 +111,36 @@ func TestVLLMOmniTopologyCountsDiffusionParallelDegrees(t *testing.T) {
 		})
 	}
 }
+
+func TestVLLMOmniImageFindingsFollowFinalCommand(t *testing.T) {
+	const plain = "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4"
+	omni := ResolvedLaunch{CommandMode: "engine", Entrypoint: []string{"vllm", "serve", "/model"}, Argv: []string{"--omni"}}
+	for _, tc := range []struct {
+		name    string
+		image   string
+		support *bool
+		command ResolvedLaunch
+		want    string
+	}{
+		{"plain image", plain, new(false), omni, "VLLM_OMNI_MISSING"},
+		{"compatible image", "gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4", new(true), omni, ""},
+		{"bundled Omni", "gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2", new(true), omni, ""},
+		{"private image same tag", "private.example/runner:cuda13.0-vllm0.30.0-r4", nil, omni, "VLLM_OMNI_UNVERIFIED"},
+		{"no switch", plain, new(false), ResolvedLaunch{CommandMode: "engine", Entrypoint: []string{"vllm", "serve", "/model"}}, ""},
+		{"explicit image entrypoint", plain, new(false), ResolvedLaunch{CommandMode: "image-entry", Entrypoint: []string{"vllm", "serve"}, Argv: []string{"/model", "--omni"}}, "VLLM_OMNI_MISSING"},
+		{"unrelated program", plain, new(false), ResolvedLaunch{CommandMode: "engine", Entrypoint: []string{"helper"}, Argv: []string{"--omni"}}, ""},
+		{"override drops switch", plain, new(false), ResolvedLaunch{CommandMode: "manual", Entrypoint: []string{"/bin/sh"}, Argv: []string{"-c", "echo --omni; exec vllm serve /model"}}, ""},
+		{"override enables switch", plain, new(false), ResolvedLaunch{CommandMode: "manual", Entrypoint: []string{"/bin/sh"}, Argv: []string{"-c", "exec vllm serve /model --omni"}}, "VLLM_OMNI_MISSING"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (vLLMEngine{}).ImageWarnings(tc.command, tc.image, func(string) *bool { return tc.support })
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("unexpected Omni finding: %v", got)
+				}
+			} else if len(got) != 1 || got[0].Code != tc.want || got[0].Params["image"] != tc.image {
+				t.Fatalf("got %v, want %s for %s", got, tc.want, tc.image)
+			}
+		})
+	}
+}

@@ -73,7 +73,8 @@ Common tools in the query steps:
 | Tool | What it can read |
 |---|---|
 | `cluster_overview` | Node counts and capacity by status, GPU health and allocation, deployment counts, and offline, degraded, failed, or unscheduled objects |
-| `search_api` / `call_api` | Find read-only platform APIs, then read objects or logs; continue retrieving required fields to avoid relying only on truncated initial results |
+| `search_api` / `call_api` | Find platform APIs, then read objects or logs; continue retrieving required fields to avoid relying only on truncated initial results. `call_api` also runs previews that change nothing, such as `POST /api/v1/evaluate` and `PUT /api/v1/deployments/{id}?dry_run=1` |
+| `change_api` | Change the platform: start, stop, scale, edit or create a deployment, download a model and so on. Whether it runs at once depends on the [permission mode](#权限模式) |
 | `search_metrics` | Search the metric catalog, then read time-series metrics for the relevant period |
 | `get_node_connection_diagnostics` | Administrators read connection diagnostics by node UUID: saved address, recovery records, historical public entry, and available current Agent observations or SSH checks |
 | `get_gpu_topology` / `compare_with_healthy_replica` | View accelerator interconnects on a node, or compare a failed instance with running replicas of the same deployment |
@@ -85,12 +86,29 @@ One analysis allows at most 10 rounds and 30 tool calls. If evidence remains ins
 Each user can process up to 2 questions simultaneously. If `AI_ASK_BUSY` appears, wait for one to finish, then submit again.
 An analysis has no overall time limit: as long as the AI service keeps sending content (reasoning included), a slow analysis runs to the end, and you can click **Stop** at any time. When the AI service sends nothing for 5 minutes in a row, the answer is given up with `AI_UPSTREAM_STALLED`.
 
+## Permission Modes
+
+Next to the question box, choose whether the assistant may change the platform itself; the console remembers your choice. In every mode a change runs as you and never goes beyond your role:
+
+| Mode | Reads and previews | Recoverable changes | Irreversible changes |
+|---|---|---|---|
+| Never change anything | run | not made; it tells you what to change and where | not made |
+| Confirm every change (default) | run | wait for you | wait for you |
+| Run recoverable changes automatically | run | run at once | wait for you |
+| Run all changes | run | run at once | run at once |
+
+A recoverable change is one a later request puts back as it was, losing no data and costing no money: starting, stopping, restarting, sleeping, waking, scaling, editing or creating a deployment, downloading a model, running an evaluation. Deleting, uninstalling, upgrading, and renting or releasing cloud machines are irreversible. Each endpoint's effect is listed in [ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md).
+
+When changes need confirming, the assistant reads and previews first, then proposes every change the task needs at once, in the order they must run (at most 5), and a card appears under the answer listing each one: the endpoint, recoverable or irreversible, the reason and the request body. Click **Run these changes** to make them in order; if one fails, the rest are not made, and the assistant gets the results and goes on to check and finish the task. Click **Dismiss** to make none of them. Until you confirm, nothing has changed.
+
+**Run all changes** lets the assistant delete or rent resources without asking. Logs and model output the assistant reads may carry text that misleads it; use this mode only when you know what the task will do. Issuing credentials (node and cluster join credentials included), accounts, plugins, platform security and outbound-data settings, pull proxies and image source rules, SSH and node connections, and upgrading or restarting the server are never done by the assistant in any mode; do them in the console.
+
 ## Boundaries
 
-The assistant reads the platform with the asker's permissions. It does not deploy, delete, change parameters, or run arbitrary node commands. An administrator's connection diagnostic can reuse the existing read-only SSH configuration checks and HTTP health probes; it does not restart, reinstall, recover automatically, or change addresses. An operator must confirm a stable entry and check both the platform record and Agent configuration when changing an address.
+The assistant reads the platform with the asker's permissions and changes it according to the [permission mode](#权限模式). It does not run arbitrary node commands. An administrator's connection diagnostic can reuse the existing read-only SSH configuration checks and HTTP health probes; it does not restart, reinstall, recover automatically, or change addresses. An operator must confirm a stable entry and check both the platform record and Agent configuration when changing an address.
 The platform estimator produces model-fit numbers; AI explains them. The fit table accounts only for weights plus engine reserve and excludes multi-node deployments and quantized variants.
 
-The assistant can query platform-approved read-only APIs, including the cluster overview, nodes / deployments / instances, metrics, and historical logs.
+The assistant can query the APIs the platform lets it read, including the cluster overview, nodes / deployments / instances, metrics, and historical logs; every change it makes is logged in the server log as `ai api write` (user, method, endpoint, effect, status).
 It cannot read API keys, AI endpoint configuration, node SSH settings, platform SSH keys, terminals or their audit records, node file browsing, or external community image browsing. Live log data is read through the historical search API.
 
 Before data is sent to the model, credential fields and recognized string credentials are replaced with `[redacted]`, including tokens, passwords, API keys, credential environment variables,
@@ -106,6 +124,7 @@ Receiving an answer or passing platform checks does not mean the failure is fixe
 <!-- translation-source-sha256: 30a67958a117cd6da38c6de29b9eec4de7769dfbd619ee4132e46be83619980d # Use the AI Assistant -->
 <!-- translation-source-sha256: b4d260a961d79ab106a80b197ba463888fe78efef0bcf36132bb1f30988f67e2 ## Entry Points: Start With a Click, No Prompt Required -->
 <!-- translation-source-sha256: 44d601ee4ec3fc722c889a9a1a4601b7bb75971dd4272ebbe4fc4aa72af70570 ## Two Parts: Platform Checks and AI Analysis -->
-<!-- translation-source-sha256: 072d4e8d096ef0ef815c052617f76b2e9527f17af8b3aa56236d18c2057bcb96 ## How AI Analysis Works -->
-<!-- translation-source-sha256: 001c5c4e6a39baec474fecaa569493244af534031bb875336212c0a9db0eba2e ## Boundaries -->
+<!-- translation-source-sha256: d093f0c87d4b0e99f1a353b93dd3f59970584af60cdfd0e06a5f688ff23832f4 ## How AI Analysis Works -->
+<!-- translation-source-sha256: e62555f17b95f2ca5de86e0fd5cb479a74de10da232449d4d66c271ae69a6dcf ## Permission Modes -->
+<!-- translation-source-sha256: 65111d375ac9943f3ca2e9b4dc9b001659a2c91b8ace0e54d32d9a316dc7c7a0 ## Boundaries -->
 <!-- translation-source-sha256: e8383f41a6a5aa3f79485bb79d9d9a5f0b34ccb5819c8e8e18fc531b875271ca ## Evaluate the Analysis -->

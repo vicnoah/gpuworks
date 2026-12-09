@@ -105,7 +105,7 @@ func TestSetNodeSchedulingWire(t *testing.T) {
 	}{
 		"an unknown state":      {`{"scheduling":"paused"}`, http.StatusBadRequest, ErrorFieldInvalid},
 		"the stored zero value": {`{"scheduling":""}`, http.StatusBadRequest, ErrorFieldInvalid},
-		"an unknown field":      {`{"scheduling":"cordoned","force":true}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field force is not part of this request","params":{"field":"force"}`},
+		"an unknown field":      {`{"scheduling":"cordoned","force":true}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field force is not part of this request","params":{"accepted":["scheduling"],"field":"force"}`},
 		"not an object":         {`[]`, http.StatusBadRequest, `"code":"REQUEST_FIELD_TYPE","error":"request body field body must be a JSON object","params":{"expected":"object","field":"body"}`},
 	} {
 		if status, body := callNode(t, h.setNodeScheduling, http.MethodPut, "drain-a", "/scheduling", c.body); status != c.status || !strings.Contains(body, c.want) {

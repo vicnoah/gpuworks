@@ -166,12 +166,12 @@ func TestCreateBenchmarkGatesArrivalAndWarmupOnAgentCapability(t *testing.T) {
 
 func TestBenchmarkDetailExposesPointRequestRate(t *testing.T) {
 	h, st, token := benchmarkLoadRouter(t, "detail_rate", nil)
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "rates", LoadOrigin: "server", Mode: "grid", Search: `{"request_rates":[2.5]}`}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "rates", LoadOrigin: "server", Mode: "grid", Search: `{"request_rates":[2.5]}`}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []store.BenchmarkPoint{{RunID: run.ID, Seq: 1, State: "done", RequestRate: 2.5, Concurrency: 0}, {RunID: run.ID, Seq: 2, State: "done", Concurrency: 4}} {
-		if err := st.UpsertBenchmarkPoint(&p); err != nil {
+		if err := st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&p); err != nil {
 			t.Fatal(err)
 		}
 	}

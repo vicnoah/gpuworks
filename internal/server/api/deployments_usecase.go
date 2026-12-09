@@ -17,6 +17,9 @@ func (a *apiHandlers) deployments() *deployment.Service {
 	d.Online, d.UCXNetlinkHang, d.NodeSync, d.CallNode = a.d.Online, a.ucxNetlinkHangOf(), a.d.NodeSync, a.d.CallNode
 	d.ImageExists, d.CatalogPackages, d.Networks, d.AfterAutomaticPick = a.d.ImageExists, a.d.CatalogPackages, a.d.Networks, afterAutomaticPick
 	d.NodeCaps, d.HostMemory, d.ResourceLimitsUnavailable = a.d.NodeCaps, a.hostMemory, a.resourceLimitsUnavailableOf()
+	if a.d.Extensions.CountLimits != nil {
+		d.CountLimits = a.d.Extensions.CountLimits
+	}
 	return deployment.New(d)
 }
 
@@ -88,7 +91,7 @@ func (a *apiHandlers) evaluate(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	resp, err := a.deployments().Evaluate(r.Context(), req)
+	resp, err := a.deployments().Evaluate(r.Context(), requestTenant(r), req)
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return

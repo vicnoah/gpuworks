@@ -180,7 +180,7 @@ func TestClusterWriteDiagnosticDistinguishesFailureAndUnknownCommit(t *testing.T
 }
 
 func TestClusterGrantDiagnosticThresholdAndClasses(t *testing.T) {
-	st := &Store{}
+	st := &Store{storeState: &storeState{}}
 	output := captureClusterGrantDiagnostics(t, st)
 	st.logClusterGrantDiagnostic(t.Context(), "membership", "complete", time.Now(), nil)
 	if output.Len() != 0 {
@@ -239,11 +239,11 @@ func TestClusterGrantDiagnosticSeparatesCallerCancellation(t *testing.T) {
 }
 
 func TestClusterGrantDiagnosticLoggerIsScopedPerStore(t *testing.T) {
-	first, second := &Store{}, &Store{}
+	first, second := &Store{storeState: &storeState{}}, &Store{storeState: &storeState{}}
 	firstOutput := captureClusterGrantDiagnostics(t, first)
 	secondOutput := captureClusterGrantDiagnostics(t, second)
 	// A scoped Store built for one transaction carries its owner's logger.
-	copied := &Store{diagnosticLogger: first.diagnosticLogger}
+	copied := &Store{storeState: &storeState{diagnosticLogger: first.diagnosticLogger}}
 	failure := errors.New("secret-token")
 	copied.logClusterGrantDiagnostic(t.Context(), "membership", "live_before", time.Now(), failure)
 	assertClusterGrantDiagnostic(t, firstOutput, "membership", "live_before")

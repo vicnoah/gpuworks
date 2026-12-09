@@ -9,10 +9,12 @@ import (
 )
 
 // The tenant handle on deployments and instances (ADR 0099 decisions 3 and
-// 6): creating a deployment, and the reads that answer a signed-in caller
-// with a whole table of its tenant (the deployment and instance lists, the
-// playground's models). Every statement carries the tenant, reads by id and
-// uuid included, so a row of another tenant reads as missing. The platform's
+// 6): creating a deployment, the reads that answer a signed-in caller with
+// a whole table of its tenant (the deployment and instance lists, the
+// playground's models), and the API's reads of the one deployment or
+// instance a request names, with its node requirements and schedule. Every
+// statement carries the tenant, reads by id and uuid included, so a row of
+// another tenant reads as missing. The platform's
 // own flows (scheduling, the controller, the gateway's route table) read
 // every tenant through the cross-tenant handle instead.
 
@@ -57,6 +59,24 @@ func (t *TenantStore) Deployment(id uint) (*Deployment, error) {
 		return nil, err
 	}
 	return &d, nil
+}
+
+// DeploymentsByServedName is the tenant's active deployments of served
+// name, newest first (Store.DeploymentsByServedName).
+func (t *TenantStore) DeploymentsByServedName(name string) ([]Deployment, error) {
+	var deployments []Deployment
+	err := t.deployments(t.db()).Where("served_name = ? AND desired_state = ?", name, DeployActive).Order("id desc").Find(&deployments).Error
+	return deployments, err
+}
+
+// DeploymentsServingName are the tenant's deployments of a served name that
+// a batch may be sent to, newest first: the active ones and the stopped ones,
+// which serve again once started. A deployment being deleted is neither, and
+// another tenant's are not the tenant's (ADR 0099 decision 4).
+func (t *TenantStore) DeploymentsServingName(name string) ([]Deployment, error) {
+	var deployments []Deployment
+	err := t.deployments(t.reader()).Where("served_name = ? AND desired_state IN ?", name, []DeploymentState{DeployActive, DeployStopped}).Order("id desc").Find(&deployments).Error
+	return deployments, err
 }
 
 // ListInstances is the tenant's instances, newest first, in the order
@@ -119,6 +139,74 @@ func (t *TenantStore) InstanceByUUID(uuid string) (*Instance, error) {
 	return &i, err
 }
 
+// requirementsOf is db on the node requirements of deployment depID, one
+// the handle read in its tenant: the dynamic check reads the deployment
+// again and refuses one of another tenant (ADR 0099 decision 2). The
+// primary key (deployment_id, key, value) serves it in key order.
+func requirementsOf(db *gorm.DB, depID uint) *gorm.DB {
+	return db.Model(&DeploymentNodeRequirement{}).Where("deployment_id = ?", depID)
+}
+
+// schedulesOf is db on the schedule of deployment depID, one the handle
+// read in its tenant, as requirementsOf; the deployment_id index serves it
+// in id order.
+func schedulesOf(db *gorm.DB, depID uint) *gorm.DB {
+	return db.Model(&LifecycleSchedule{}).Where("deployment_id = ?", depID)
+}
+
+// DeploymentRequirements is the node requirements of the tenant's
+// deployment id as stored (Store.DeploymentRequirements); none for another
+// tenant's, as for a missing one.
+func (t *TenantStore) DeploymentRequirements(id uint) (nodelabel.Requirements, error) {
+	if _, err := t.Deployment(id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var rows []DeploymentNodeRequirement
+	if err := requirementsOf(t.reader(), id).Order("key, value").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	var out nodelabel.Requirements
+	for _, row := range rows {
+		if out == nil {
+			out = nodelabel.Requirements{}
+		}
+		out[row.Key] = append(out[row.Key], row.Value)
+	}
+	return out, nil
+}
+
+// LifecycleSchedules is the schedule of the tenant's deployment
+// deploymentID in creation order; none for another tenant's.
+func (t *TenantStore) LifecycleSchedules(deploymentID uint) ([]LifecycleSchedule, error) {
+	if _, err := t.Deployment(deploymentID); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []LifecycleSchedule
+	err := schedulesOf(t.reader(), deploymentID).Order("id").Find(&out).Error
+	return out, err
+}
+
+// LifecycleSchedule is one order of the schedule of the tenant's deployment
+// deploymentID; ErrNotFound when there is none, or the deployment is
+// another tenant's.
+func (t *TenantStore) LifecycleSchedule(deploymentID, id uint) (*LifecycleSchedule, error) {
+	if _, err := t.Deployment(deploymentID); err != nil {
+		return nil, err
+	}
+	var sc LifecycleSchedule
+	err := schedulesOf(t.reader(), deploymentID).Where("id = ?", id).First(&sc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	return &sc, err
+}
+
 // CreateDeploymentWithRequirements creates d in the tenant, with its node
 // requirements, in one transaction, so no reader ever sees the deployment
 // without the requirements that bound where it may run. The requirements
@@ -158,6 +246,9 @@ func (t *TenantStore) createDeployment(d *Deployment, reqs nodelabel.Requirement
 	modelChanged := false
 	err = t.s.db.Transaction(func(tx *gorm.DB) error {
 		if err := t.servedNameFree(t.mark(tx), d.ServedName); err != nil {
+			return err
+		}
+		if err := t.deploymentRoom(t.mark(tx)); err != nil {
 			return err
 		}
 		if config != nil && d.TemplateID != 0 {

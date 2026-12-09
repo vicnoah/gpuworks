@@ -1,0 +1,19 @@
+# Environment keys a deployment may state on an NVIDIA slice. The agent's
+# drop test (internal/agent/engine) and the server's warning test
+# (internal/server/api) both read this list: for each key, the agent drops
+# it exactly when accelerator.DGPULimitEnvKey says so, and the server warns
+# about exactly those (GWKS-898). Add a key here when HAMi-core reads a new one.
+CUDA_DEVICE_MEMORY_LIMIT
+CUDA_DEVICE_MEMORY_LIMIT_0
+CUDA_DEVICE_MEMORY_LIMIT_7
+CUDA_DEVICE_MEMORY_SHARED_CACHE
+CUDA_REDIRECT
+CUDA_DEVICE_SM_LIMIT
+CUDA_DEVICE_SM_LIMIT_0
+CUDA_DEVICE_SM_LIMIT_7
+GPU_CORE_UTILIZATION_POLICY
+CUDA_DISABLE_CONTROL
+CUDA_OVERSUBSCRIBE
+CUDA_VISIBLE_DEVICES
+LIBCUDA_LOG_LEVEL
+HF_HOME

@@ -50,7 +50,7 @@ func TestFirstStartHintIsQuietWhenAKeyExists(t *testing.T) {
 	t.Setenv(adminPasswordEnvVar, "")
 	dir := t.TempDir()
 	st := bootstrapPolicyStoreIn(t, filepath.Join(dir, "gpuworks.db"))
-	if _, err := st.CreateAPIKey("operator", 0); err != nil {
+	if _, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("operator", 0); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder

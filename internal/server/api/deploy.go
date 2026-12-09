@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -113,13 +114,14 @@ func instanceMatches(rows deployment.Rows, in *store.Instance, query listQuery) 
 }
 
 func (a *apiHandlers) getInstance(w http.ResponseWriter, r *http.Request) {
-	inst, err := a.d.Store.InstanceByUUID(chi.URLParam(r, "uuid"))
+	tenant := a.inTenant(r)
+	inst, err := tenant.InstanceByUUID(chi.URLParam(r, "uuid"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
 	out := a.instanceDTO(inst)
-	a.fillNextResources(&out, inst)
+	a.fillNextResources(tenant, &out, inst)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -224,6 +226,15 @@ func (a *apiHandlers) instanceEventDTOs(t *store.TenantStore, evs []store.Instan
 	if err != nil {
 		return nil, err
 	}
+	nodes := make([]store.NodeRef, len(evs))
+	if a.d.Store != nil {
+		if nodes, err = a.d.Store.EventNodes(evs); err != nil {
+			return nil, err
+		}
+	}
+	if err := unnameOtherTenantTargets(t, evs, params); err != nil {
+		return nil, err
+	}
 	out := make([]dto.InstanceEvent, 0, len(evs))
 	for i, e := range evs {
 		raw := e.Data
@@ -236,10 +247,43 @@ func (a *apiHandlers) instanceEventDTOs(t *store.TenantStore, evs []store.Instan
 			eventRuntimeFailure(params[i], e.InstanceUUID, limits)
 		}
 		out = append(out, dto.InstanceEvent{
-			ID: e.ID, InstanceUUID: e.InstanceUUID, Kind: e.Kind, Code: e.Code, Params: params[i], Message: e.Message, Data: raw, CreatedAt: utcTime(e.CreatedAt),
+			ID: e.ID, InstanceUUID: e.InstanceUUID, NodeUUID: nodes[i].UUID, NodeName: nodes[i].Name, Kind: e.Kind, Code: e.Code, Params: params[i], Message: e.Message, Data: raw, CreatedAt: utcTime(e.CreatedAt),
 		})
 	}
 	return out, nil
+}
+
+// unnameOtherTenantTargets drops the deployment an event made room for from
+// its params when that deployment is another tenant's: cards are shared by
+// every tenant, so a yield (YIELDED_FOR_WAKE, a preempting AUTO_SLEEP, the
+// SCHEDULE_ACTION_FAILED of a preempting sleep that failed) can give the
+// cards to another tenant's deployment, which the timeline of t does not
+// name (ADR 0099 decision 7). for_deployment and deployment are removed and
+// for_other_tenant is true; the stored event keeps them for the platform's
+// own views.
+func unnameOtherTenantTargets(t *store.TenantStore, evs []store.InstanceEvent, params []map[string]any) error {
+	var ids []uint
+	for _, e := range evs {
+		if id := store.EventForDeployment(e.Data); id != 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	others, err := t.EventTargetsOfOtherTenants(ids)
+	if err != nil {
+		return err
+	}
+	for i, e := range evs {
+		if params[i] == nil || !others[store.EventForDeployment(e.Data)] {
+			continue
+		}
+		delete(params[i], "for_deployment")
+		delete(params[i], "deployment")
+		params[i]["for_other_tenant"] = true
+	}
+	return nil
 }
 
 // ---- helpers ----

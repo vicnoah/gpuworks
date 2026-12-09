@@ -20,12 +20,13 @@ import (
 
 // getDeploymentDraft answers GET /deployments/{id}/draft.
 func (a *apiHandlers) getDeploymentDraft(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	reqs, err := a.d.Store.DeploymentRequirements(dep.ID)
+	reqs, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

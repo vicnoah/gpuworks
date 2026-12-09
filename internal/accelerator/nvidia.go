@@ -79,4 +79,16 @@ var nvidiaVendor = vendorSpec{
 	healthGuide: func(card HealthCard, target string, evidence []HealthField) (HealthGuide, bool) {
 		return nvidiaHealthGuide(card.Code, target, evidence)
 	},
+	// The NVIDIA Container Toolkit's selection and its gated devices: GDS,
+	// MOFED, NVSwitch and GDRCopy only on "enabled"; IMEX channels by list,
+	// none on "void" (nvidia-container-toolkit internal/modifier/gated.go,
+	// internal/config/image/cuda_image.go).
+	runtimeEnv: []RuntimeEnv{
+		{Key: EnvNVIDIAVisibleDevices, Class: RuntimeEnvCardSelection},
+		{Key: "NVIDIA_GDS", Class: RuntimeEnvDeviceSwitch, Off: "disabled"},
+		{Key: "NVIDIA_MOFED", Class: RuntimeEnvDeviceSwitch, Off: "disabled"},
+		{Key: "NVIDIA_NVSWITCH", Class: RuntimeEnvDeviceSwitch, Off: "disabled"},
+		{Key: "NVIDIA_GDRCOPY", Class: RuntimeEnvDeviceSwitch, Off: "disabled"},
+		{Key: "NVIDIA_IMEX_CHANNELS", Class: RuntimeEnvDeviceSwitch, Off: "void"},
+	},
 }

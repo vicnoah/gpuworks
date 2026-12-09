@@ -1,0 +1,322 @@
+--- a/sglang/srt/models/qwen4_exp.py
++++ b/sglang/srt/models/qwen4_exp.py
+@@ -2382,16 +2382,21 @@
+         hidden_states: torch.Tensor,
+         forward_batch: ForwardBatch,
+         ple_batch: Optional[Union[_PLEBatch, _BreakablePLEBatch]],
++        captured=None,
+     ) -> torch.Tensor:
+         # The read runs inside prepare and reaches the PLE batch through the
+         # layer for the duration of that call.
+         if self.ple is None:
+-            return self.attn_boundary.prepare(hidden_states, forward_batch)
+-        self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
+-        try:
+-            return self.attn_boundary.prepare(hidden_states, forward_batch)
+-        finally:
+-            self._ple_forward_batch = self._ple_batch = None
++            hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
++        else:
++            self._ple_forward_batch, self._ple_batch = forward_batch, ple_batch
++            try:
++                hidden_states = self.attn_boundary.prepare(hidden_states, forward_batch)
++            finally:
++                self._ple_forward_batch = self._ple_batch = None
++        if captured is not None:
++            captured.capture(hidden_states)
++        return hidden_states
+ 
+     def _run_ffn_stage(
+         self, hidden_states: torch.Tensor, forward_batch: ForwardBatch
+@@ -2459,7 +2464,10 @@
+         forward_batch = kwargs.get("forward_batch", None)
+ 
+         hidden_states = self._prepare_attn_stage(
+-            hidden_states, forward_batch, kwargs.get("ple_batch")
++            hidden_states,
++            forward_batch,
++            kwargs.get("ple_batch"),
++            kwargs.get("captured_last_layer_outputs"),
+         )
+ 
+         if not forward_batch.forward_mode.is_idle():
+@@ -2674,7 +2682,10 @@
+         **kwargs: Any,
+     ):
+         hidden_states = self._prepare_attn_stage(
+-            hidden_states, forward_batch, kwargs.get("ple_batch")
++            hidden_states,
++            forward_batch,
++            kwargs.get("ple_batch"),
++            kwargs.get("captured_last_layer_outputs"),
+         )
+ 
+         if not forward_batch.forward_mode.is_idle():
+@@ -2865,6 +2876,7 @@
+                 else None
+             )
+         if not forward_batch.forward_mode.is_idle():
++            self.last_aux_hidden_states = aux_hidden_states
+             return hidden_states, hc_hidden_states
+ 
+         if len(aux_hidden_states) == 0:
+@@ -2924,6 +2936,8 @@
+             return model_output
+         if isinstance(model_output, tuple):
+             hidden_states, self.last_hc_hidden_states = model_output
++            if self.layers_to_capture:
++                return hidden_states, self.last_aux_hidden_states
+             return hidden_states
+         return model_output
+ 
+@@ -2987,7 +3001,11 @@
+             pp_proxy_tensors=pp_proxy_tensors,
+         )
+         hc_hidden_states = self.model.last_hc_hidden_states
+-        if hc_hidden_states is not None and isinstance(output, LogitsProcessorOutput):
++        if (
++            hc_hidden_states is not None
++            and not self.capture_aux_hidden_states
++            and isinstance(output, LogitsProcessorOutput)
++        ):
+             # Do not alias the decoder residual or the BCG shared output
+             # buffer. Overlap + graph replay would otherwise clobber the
+             # MTP recurrent state while draft-extend still reads it.
+--- a/sglang/srt/layers/attention/qsa/graph_metadata.py
++++ b/sglang/srt/layers/attention/qsa/graph_metadata.py
+@@ -83,6 +83,7 @@
+     req_to_token_row_stride,
+     max_pages,
+     RATIO: tl.constexpr,
++    RING: tl.constexpr,
+     FULL_PAGE: tl.constexpr,  # full-KV tokens per page
+     PAGE_BLOCK: tl.constexpr,
+     seq_lens_ptr,
+@@ -128,11 +129,11 @@
+         tl.store(write_locs_ptr + row, write_loc)
+ 
+         tl.store(logical_positions_ptr + row, current)
+-        tl.store(state_slots_ptr + row, req * RATIO + (current % RATIO).to(tl.int64))
++        tl.store(state_slots_ptr + row, req * RING + (current % RING).to(tl.int64))
+         ring_base = row.to(tl.int64) * RATIO
+         for k in tl.static_range(RATIO):
+             member = tl.maximum(current - (RATIO - 1 - k), 0)
+-            slot = req * RATIO + (member % RATIO).to(tl.int64)
++            slot = req * RING + (member % RING).to(tl.int64)
+             tl.store(ring_locs_ptr + ring_base + k, slot.to(tl.int32))
+ 
+     # Page-table entries are the request's FULL-KV page ids, read from the
+@@ -207,6 +208,7 @@
+         req_to_token.stride(0),
+         max_pages,
+         RATIO=indexer.compress_ratio,
++        RING=pool.qsa_ring_size,
+         FULL_PAGE=pool.qsa_compressed_page_size * indexer.compress_ratio,
+         PAGE_BLOCK=128,
+         seq_lens_ptr=seq_lens,
+@@ -232,6 +234,7 @@
+     num_padding,
+     MAX_PAGES: tl.constexpr,
+     RATIO: tl.constexpr,
++    RING: tl.constexpr,
+     FULL_PAGE: tl.constexpr,
+ ):
+     for step in tl.static_range(len(buffers)):
+@@ -250,6 +253,7 @@
+                 row_stride,
+                 MAX_PAGES,
+                 RATIO,
++                RING,
+                 FULL_PAGE,
+                 128,
+                 seq_lens,
+@@ -284,12 +288,13 @@
+         req_to_token.stride(0),
+         metadata[0].indexer_metadata.graph_compressed_page_table.shape[1],
+         pool.qsa_compress_ratio,
++        pool.qsa_ring_size,
+         pool.qsa_compressed_page_size * pool.qsa_compress_ratio,
+     )
+ 
+ 
+ def launch_draft_graph_metadata(args, seq_lens, req_pool_indices, bs, num_padding):
+-    buffers, req_to_token, row_stride, max_pages, ratio, full_page = args
++    buffers, req_to_token, row_stride, max_pages, ratio, ring, full_page = args
+     if bs == 0:
+         return
+     _qsa_draft_graph_metadata_kernel[(bs, triton.cdiv(max_pages, 128), len(buffers))](
+@@ -302,6 +307,7 @@
+         max(0, min(int(num_padding or 0), bs)),
+         max_pages,
+         ratio,
++        ring,
+         full_page,
+         num_warps=1,
+     )
+--- a/sglang/srt/layers/attention/qsa/metadata.py
++++ b/sglang/srt/layers/attention/qsa/metadata.py
+@@ -247,6 +247,7 @@
+     sequence_lengths: torch.Tensor,
+     logical_positions: torch.Tensor,
+     compress_ratio: int,
++    ring_size: int,
+     is_extend: bool,
+ ) -> torch.Tensor:
+     """Pending-ring slot ``req_pool_idx * ratio + position % ratio`` per token.
+@@ -255,11 +256,11 @@
+     rows = token_to_batch_idx.long()[: logical_positions.numel()]
+     requests = req_pool_indices.long()[rows]
+     positions = logical_positions.long()
+-    slots = requests * compress_ratio + positions % compress_ratio
++    slots = requests * ring_size + positions % ring_size
+     if is_extend:
+         lengths = sequence_lengths.long()[rows]
+         pending = positions >= (lengths // compress_ratio) * compress_ratio
+-        slots = torch.where(pending, slots, positions % compress_ratio)
++        slots = torch.where(pending, slots, positions % ring_size)
+     return slots
+ 
+ 
+@@ -269,6 +270,7 @@
+     group_end_positions: torch.Tensor,
+     sequence_ids: torch.Tensor,
+     compress_ratio: int,
++    ring_size: int,
+ ) -> torch.Tensor:
+     """Ring slots of a planned group's members, oldest first."""
+     requests = req_pool_indices.long()[sequence_ids]
+@@ -280,7 +282,7 @@
+         dtype=torch.long,
+     )
+     positions = (group_end_positions[:, None] - offsets[None, :]).clamp_min(0)
+-    return requests[:, None] * compress_ratio + positions % compress_ratio
++    return requests[:, None] * ring_size + positions % ring_size
+ 
+ 
+ def build_rope_position_matrix(
+--- a/sglang/srt/layers/attention/qwen_sparse_attn_backend.py
++++ b/sglang/srt/layers/attention/qwen_sparse_attn_backend.py
+@@ -433,20 +433,26 @@
+         return forward_mode.is_target_verify() or forward_mode.is_draft_extend_v2()
+ 
+     def _require_chain_speculation(self, forward_mode, spec_info) -> None:
+-        if forward_mode is None or not forward_mode.is_target_verify():
++        if forward_mode is None:
+             return
+-        if int(getattr(spec_info, "topk", 1) or 1) != 1:
+-            raise NotImplementedError(
+-                "Qwen QSA target verification supports only speculative_eagle_topk=1"
+-            )
+-        draft_tokens = int(getattr(spec_info, "draft_token_num", 0) or 0)
+-        if draft_tokens > self.compress_ratio:
+-            # The pending-group ring keys state by position % ratio; a verify
+-            # window wider than the ratio would collide within one forward.
++        if forward_mode.is_target_verify():
++            if int(getattr(spec_info, "topk", 1) or 1) != 1:
++                raise NotImplementedError(
++                    "Qwen QSA target verification supports only speculative_eagle_topk=1"
++                )
++            rows = int(getattr(spec_info, "draft_token_num", 0) or 0)
++        elif forward_mode.is_draft_extend_v2():
++            rows = int(getattr(spec_info, "num_tokens_per_req", 0) or 0)
++        else:
++            return
++        ring_size = self.token_to_kv_pool.qsa_ring_size
++        # Ring must fit max uncompressed tokens (compress_ratio - 1) + draft rows.
++        if self.compress_ratio + rows - 1 > ring_size:
+             raise NotImplementedError(
+-                "Qwen QSA requires speculative_num_draft_tokens <= the QSA "
+-                f"compress ratio ({self.compress_ratio}): the pending "
+-                f"index-key ring holds one group; got {draft_tokens}"
++                f"Qwen QSA {forward_mode.name} of {rows} rows per request needs "
++                "a pending index-key ring of at least "
++                f"{self.compress_ratio + rows - 1} slots, but it has {ring_size} "
++                "(sized at startup from --speculative-num-draft-tokens)"
+             )
+ 
+     @staticmethod
+@@ -882,6 +888,7 @@
+                 sequence_lengths=sequence_lengths,
+                 logical_positions=ring_logical_positions,
+                 compress_ratio=self.compress_ratio,
++                ring_size=self.token_to_kv_pool.qsa_ring_size,
+                 is_extend=group_member_rows is not None,
+             )
+             if write_locs.numel():
+@@ -900,6 +907,7 @@
+                         group_end_positions=group_positions.long(),
+                         sequence_ids=group_sequence_ids.long(),
+                         compress_ratio=self.compress_ratio,
++                        ring_size=self.token_to_kv_pool.qsa_ring_size,
+                     )
+         indexer_metadata = QSAIndexerMetadata(
+             sequence_lengths=sequence_lengths,
+@@ -1327,6 +1335,7 @@
+                 sequence_lengths=metadata.sequence_lengths,
+                 logical_positions=current_positions,
+                 compress_ratio=ratio,
++                ring_size=pool.qsa_ring_size,
+                 is_extend=False,
+             )
+         )
+@@ -1336,6 +1345,7 @@
+                 group_end_positions=current_positions,
+                 sequence_ids=metadata.token_to_batch_idx.long(),
+                 compress_ratio=ratio,
++                ring_size=pool.qsa_ring_size,
+             ).to(torch.int32)
+         )
+ 
+--- a/sglang/srt/mem_cache/kv_cache_configurator.py
++++ b/sglang/srt/mem_cache/kv_cache_configurator.py
+@@ -2747,6 +2747,7 @@
+                 qsa_token_topk=qsa_profile.budget,
+                 num_request_slots=req_to_token_pool.req_to_token.shape[0],
+                 qsa_indexer_dtype=resolve_qsa_indexer_dtype(qsa_indexer_dtype),
++                qsa_max_rows_per_request=max_speculative_num_draft_tokens() or 1,
+             )
+         token_to_kv_pool = pool_class(
+             page_size=self.pool_page_size,
+--- a/sglang/srt/mem_cache/qsa_kv_pool.py
++++ b/sglang/srt/mem_cache/qsa_kv_pool.py
+@@ -69,6 +69,11 @@
+         buffer[loc] = values
+ 
+ 
++def qsa_pending_ring_size(compress_ratio: int, max_rows_per_request: int = 1) -> int:
++    span = int(compress_ratio) + max(int(max_rows_per_request), 1) - 1
++    return 1 << (span - 1).bit_length()
++
++
+ class QSATokenToKVPool(HybridLinearKVPool):
+     """Hybrid KV pool with the minimal BF16 state required by simple QSA."""
+ 
+@@ -119,6 +124,7 @@
+         quant_method=None,
+         post_capture_active: bool = False,
+         qsa_indexer_dtype: torch.dtype = torch.bfloat16,
++        qsa_max_rows_per_request: int = 1,
+     ):
+         if page_size <= 1 or page_size % qsa_compress_ratio != 0:
+             raise ValueError(
+@@ -194,7 +200,10 @@
+                 f"QSA pending ring needs request slots, got {num_request_slots}"
+             )
+         self.qsa_num_request_slots = int(num_request_slots)
+-        ring_slots = self.qsa_num_request_slots * self.qsa_compress_ratio
++        self.qsa_ring_size = qsa_pending_ring_size(
++            self.qsa_compress_ratio, qsa_max_rows_per_request
++        )
++        ring_slots = self.qsa_num_request_slots * self.qsa_ring_size
+         # These buffers participate in Mooncake PD transfer just like the base
+         # KV and Mamba pools.  Keep their allocation in the same memory-saver
+         # and Mooncake custom-pool regions; otherwise MNNVL cannot resolve the
+@@ -307,7 +316,7 @@
+         tensors = [*self.qsa_key_state_buffer_pool, self.qsa_rope_position_buffer]
+         return self._get_paged_state_buf_infos(
+             tensors,
+-            self.qsa_compress_ratio,
++            self.qsa_ring_size,
+         )
+ 
+     def get_qsa_pending_state_layer_ids(self):

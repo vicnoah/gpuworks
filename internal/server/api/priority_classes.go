@@ -181,7 +181,7 @@ func (a *apiHandlers) setAPIKeyPriority(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	prefix := chi.URLParam(r, "prefix")
-	if err := a.d.Store.SetAPIKeyPriority(prefix, binding); err != nil {
+	if err := a.inTenant(r).SetAPIKeyPriority(prefix, binding); err != nil {
 		writeAPIKeyPriorityError(w, err)
 		return
 	}

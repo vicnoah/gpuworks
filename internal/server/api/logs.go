@@ -13,7 +13,7 @@ import (
 // sourced from the agent's logtail yamux stream via the hub.
 func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 	uuid := chi.URLParam(r, "uuid")
-	inst, err := a.d.Store.InstanceByUUID(uuid)
+	inst, err := a.inTenant(r).InstanceByUUID(uuid)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

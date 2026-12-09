@@ -37,7 +37,7 @@ func TestMaterialConsumerReadsSelectOnlyRowsNamingFiles(t *testing.T) {
 	if rows, err := s.ModelLogoRows(ctx); err != nil || len(rows) != 1 || rows[0].LogoPath != "logos/a.png" {
 		t.Fatalf("model logos = %#v %v", rows, err)
 	}
-	if err := s.db.Create(&[]BenchmarkRun{{TokenizerRef: "tok/a.json", LoadOrigin: "server"}, {}}).Error; err != nil {
+	if err := s.db.Create(&[]BenchmarkRun{{TenantID: DefaultTenantID, TokenizerRef: "tok/a.json", LoadOrigin: "server"}, {TenantID: DefaultTenantID}}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := s.BenchmarkTokenizerRows(ctx); err != nil || len(rows) != 1 || rows[0].TokenizerRef != "tok/a.json" || rows[0].LoadOrigin != "server" || rows[0].ID == 0 {

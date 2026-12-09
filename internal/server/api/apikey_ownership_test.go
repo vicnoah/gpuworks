@@ -55,7 +55,7 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 	// An owner the body names is not the request's to set: it is refused by
 	// name, and the key a user creates is theirs.
 	if rec := rig.do(sessionA, http.MethodPost, "/api/v1/apikeys", fmt.Sprintf(`{"name":"a","user_id":%d}`, userB.ID)); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), `"params":{"field":"user_id"}`) {
+		!strings.Contains(rec.Body.String(), `"params":{"accepted":["all_deployments","deployment_ids","name","priority"],"field":"user_id"}`) {
 		t.Fatalf("create naming another owner = %d %s", rec.Code, rec.Body)
 	}
 	keyA := create(sessionA, `{"name":"a"}`)
@@ -69,7 +69,7 @@ func TestInferenceKeyManagementUsesTheAuthenticatedOwner(t *testing.T) {
 			t.Errorf("key owner=%d valid=%v, want %d from login", identity.UserID, resolveErr == nil, row.owner)
 		}
 	}
-	legacy, err := rig.st.CreateAPIKey("legacy", 0)
+	legacy, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("legacy", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

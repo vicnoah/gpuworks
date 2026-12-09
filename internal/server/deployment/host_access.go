@@ -11,8 +11,9 @@ import (
 
 // ContainerHostAccess judges the host access a deployment's own container
 // overrides state (ADR 0129): each item the platform security setting
-// container_host_access does not allow is refused, and each accepted one is
-// warned about. stored is the deployment an edit changes, nil for a new one:
+// container_host_access does not allow is refused, as is each environment
+// key the platform owns whatever the setting says (decision 8), and each
+// accepted one is warned about. stored is the deployment an edit changes, nil for a new one:
 // an edit may keep the items the stored row already states (decision 6),
 // read as the controller launches them (planning.LaunchSourceFromDeployment).
 //
@@ -37,6 +38,11 @@ func (s *Service) ContainerHostAccess(overrides deploy.ContainerOverrides, store
 	for _, item := range items {
 		if kept[item.Key()] {
 			warnings = append(warnings, item.Warning())
+			continue
+		}
+		if item.Owned {
+			// The platform's own key: no setting allows it (decision 8).
+			refused = append(refused, invalid(item.Refusal()))
 			continue
 		}
 		if policy == nil {
@@ -103,8 +109,11 @@ func (r *evaluateState) judgeContainerHostAccess(overrides deploy.ContainerOverr
 	}
 	for _, err := range refused {
 		field := FieldContainerDocker
-		if containsProductCode(err, messages.ErrorMountHostPathHostAccessRefused) {
+		switch {
+		case containsProductCode(err, messages.ErrorMountHostPathHostAccessRefused):
 			field = FieldContainerMounts
+		case containsProductCode(err, messages.ErrorEnvHostAccessRefused), containsProductCode(err, messages.ErrorEnvPlatformOwnedRefused):
+			field = FieldContainerEnv
 		}
 		r.errs.add(field, err)
 	}

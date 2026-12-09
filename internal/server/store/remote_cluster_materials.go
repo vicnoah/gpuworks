@@ -63,7 +63,7 @@ func readClosedClusterMaterials(ctx context.Context, tx *sql.Tx, expected Cluste
 	if err != nil {
 		return fail(err)
 	}
-	phase, err := (&Store{db: db}).ReadMaintenancePhase(ctx)
+	phase, err := (&Store{db: db, storeState: &storeState{}}).ReadMaintenancePhase(ctx)
 	if err != nil {
 		return fail(err)
 	}

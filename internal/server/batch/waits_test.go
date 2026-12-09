@@ -21,17 +21,17 @@ func (m *switchModels) set(name string, state ModelState) {
 	m.states[name] = state
 }
 
-func (m *switchModels) Lookup(name string) (ModelEntry, error) {
+func (m *switchModels) Lookup(_ uint, name string) (ModelEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lookups++
 	return fakeModels{states: m.states}.entry(name), nil
 }
 
-func (m *switchModels) List() ([]ModelEntry, error) {
+func (m *switchModels) List(tenant uint) ([]ModelEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return fakeModels{states: m.states}.List()
+	return fakeModels{states: m.states}.List(tenant)
 }
 
 func (m *switchModels) lookupCount() int {
@@ -71,7 +71,7 @@ func TestRequestsForAStoppedModelWaitForItsStart(t *testing.T) {
 	if w.Model != "m" || w.Status != 404 || w.Message != "no deployment serves model m" || !w.Since.Equal(r.clock.Now()) {
 		t.Fatalf("wait = %+v", w)
 	}
-	if st, _ := r.repo.GetBatch(b.ID); st.Failed != 0 || st.Status != StatusInProgress {
+	if st, _ := r.repo.GetBatch(0, b.ID); st.Failed != 0 || st.Status != StatusInProgress {
 		t.Fatalf("a waiting request counted: %+v", st)
 	}
 	// Three refusals within the cache's life cost one lookup at most beyond
@@ -102,7 +102,7 @@ type overlapModels struct {
 	max int
 }
 
-func (m *overlapModels) Lookup(name string) (ModelEntry, error) {
+func (m *overlapModels) Lookup(_ uint, name string) (ModelEntry, error) {
 	m.mu.Lock()
 	m.in++
 	if m.in > m.max {
@@ -113,7 +113,7 @@ func (m *overlapModels) Lookup(name string) (ModelEntry, error) {
 	m.mu.Lock()
 	m.in--
 	m.mu.Unlock()
-	return m.fakeModels.Lookup(name)
+	return m.fakeModels.Lookup(0, name)
 }
 
 func (m *overlapModels) maxInFlight() int {

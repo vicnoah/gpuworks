@@ -33,7 +33,7 @@ func TestPartitionFrameworkMigrationFromVersion49IsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	assertMigrated := func() {
 		t.Helper()
 		if err := st.migrate(); err != nil {
@@ -87,7 +87,7 @@ func TestPartitionProbeMigrationReconcilesOccupiedVersion51And52(t *testing.T) {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatal(err)
 	}

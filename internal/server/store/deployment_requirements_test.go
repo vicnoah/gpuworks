@@ -215,7 +215,7 @@ func TestCreateDeploymentRefusesAServedNameInUse(t *testing.T) {
 	if err := st.DB().Create(&Deployment{TenantID: DefaultTenantID, OwnerAccountID: 1, Name: "legacy", ServedName: active.ServedName, State: DeployActive}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if shared, err := st.DeploymentsByServedName(active.ServedName); err != nil || len(shared) != 2 {
+	if shared, err := st.DeploymentsByServedName(DefaultTenantID, active.ServedName); err != nil || len(shared) != 2 {
 		t.Fatalf("legacy shared rows = %d, %v", len(shared), err)
 	}
 	var inUse *ServedNameInUseError

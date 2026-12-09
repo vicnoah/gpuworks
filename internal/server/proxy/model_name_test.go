@@ -57,7 +57,7 @@ func TestProxyKeepsPublicDiscoveryAndRewritesJSONModel(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	defer closeUpstream()
-	serving, err := storeOf(p.store).DeploymentsByServedName("omni")
+	serving, err := storeOf(p.store).DeploymentsByServedName(store.DefaultTenantID, "omni")
 	if err != nil || len(serving) == 0 {
 		t.Fatalf("deployments serving omni = %v, %v", serving, err)
 	}

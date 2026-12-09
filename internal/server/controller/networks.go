@@ -25,6 +25,6 @@ type Networks interface {
 	Endpoints(networkID uint, nodes []store.Node) (netplan.Resolution, error)
 }
 
-// SetNetworks replaces the network service. The app passes the one every
-// component shares, so they all read the same catalog.
+// SetNetworks replaces the network service. The app passes one on the
+// leadership term's store; it reads the same catalog as the others.
 func (c *Controller) SetNetworks(n Networks) { c.networks = n }

@@ -178,3 +178,66 @@ func TestRunTermWithoutWorkersOrTraceReturns(t *testing.T) {
 	cancel()
 	RunTerm(ctx, []Worker{Leader("w", func(ctx context.Context) { <-ctx.Done() })}, nil)
 }
+
+type termKey struct{}
+
+// Current names a term while its workers run: its calls' context carries
+// the term's values, outlives the term by Grace (for the final writes), and
+// then ends, so a worker that waits on it still returns. No term is named
+// between terms.
+func TestCurrentNamesTheTermUntilItsWorkersReturn(t *testing.T) {
+	const grace = 50 * time.Millisecond
+	c := &Current{Grace: grace}
+	if c.Context() != nil {
+		t.Fatal("a term is named before any runs")
+	}
+	ctx, end := context.WithCancel(context.WithValue(context.Background(), termKey{}, "term 1"))
+	defer end()
+	inTerm := make(chan context.Context, 1)
+	var ended time.Time
+	var waited time.Duration
+	worker := Leader("w", func(ctx context.Context) {
+		calls := c.Context()
+		inTerm <- calls
+		<-ctx.Done()
+		ended = time.Now()
+		<-calls.Done() // a call made without a context, still waiting
+		waited = time.Since(ended)
+	})
+	done := make(chan struct{})
+	go func() { defer close(done); c.RunTerm(ctx, []Worker{worker}, nil) }()
+	calls := <-inTerm
+	if calls.Value(termKey{}) != "term 1" {
+		t.Fatal("the calls' context does not carry the term's values")
+	}
+	if calls.Err() != nil {
+		t.Fatal("the calls' context ended while the term runs")
+	}
+	end()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the term's worker did not return after the term and its grace ended")
+	}
+	if waited < grace {
+		t.Fatalf("the calls' context ended %v after the term; want the grace %v", waited, grace)
+	}
+	if c.Context() != nil {
+		t.Fatal("a term is named after its workers returned")
+	}
+}
+
+// With no grace the calls end with the term.
+func TestCurrentWithoutGraceEndsTheCallsWithTheTerm(t *testing.T) {
+	c := &Current{}
+	ctx, end := context.WithCancel(context.Background())
+	got := make(chan context.Context, 1)
+	go c.RunTerm(ctx, []Worker{Leader("w", func(ctx context.Context) { got <- c.Context(); <-ctx.Done() })}, nil)
+	calls := <-got
+	end()
+	select {
+	case <-calls.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the calls' context outlived the term")
+	}
+}

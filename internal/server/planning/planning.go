@@ -126,6 +126,12 @@ type Input struct {
 	// policy keeps it off awake holders' cards, those holders (launchHeld).
 	// The deploy form's evaluation asks for it; the controller does not.
 	ExplainHolders bool
+	// Tenant is the tenant the launch is for, whose holders and sleepers a
+	// refusal names: the launching deployment's, or the caller's for one not
+	// created yet. Cards are shared by every tenant, so a holder of another tenant is
+	// counted, never named (ADR 0099 decision 7). Zero reads as the default
+	// tenant.
+	Tenant store.TenantID
 	// ModelRules are the deployment's model source rules (store.SourceRules).
 	ModelRules store.SourceRules
 }
@@ -391,7 +397,7 @@ func (in Input) Evaluate(st *store.Store) Output {
 	// No fit → suggest sleeping sleepable instances to free room (confirm-based;
 	// the platform never sleeps silently).
 	if !out.Result.OK {
-		out.Eviction = suggestEviction(st, in.Node, req, view)
+		out.Eviction = suggestEviction(st, in.Node, req, view, in.Tenant)
 		// Only a launch that shares cards by yield policy may wait for
 		// holders, and only one sleepers keep cards from may be refused by
 		// their name, or one whose evaluation asks who holds its cards
@@ -401,11 +407,19 @@ func (in Input) Evaluate(st *store.Store) Output {
 		if !in.Unloaded && st != nil && (shares || view.reserved != nil || in.ExplainHolders) {
 			if insts, err := st.InstancesForNode(in.Node.ID); err == nil {
 				out.Yield = launchYield(st, in.Node, insts, in.DeploymentID, in.YieldPolicy, req, dtypeOK, dtypeReason, view)
-				if out.Yield == nil {
+				if out.Yield != nil {
+					out.Yield.Tenant = in.Tenant
+				} else {
 					out.Reserved = launchReserved(st, in.Node, insts, req, dtypeOK, dtypeReason, view)
+					if out.Reserved != nil {
+						out.Reserved.Tenant = in.Tenant
+					}
 				}
 				if out.Yield == nil && out.Reserved == nil && in.ExplainHolders {
 					out.Held = launchHeld(st, in.Node, insts, in.DeploymentID, in.YieldPolicy, req, dtypeOK, dtypeReason, view)
+					if out.Held != nil {
+						out.Held.Tenant = in.Tenant
+					}
 				}
 			}
 		}

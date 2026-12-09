@@ -94,6 +94,11 @@
       "title": "Model hub download failed",
       "fix": "Check the repository id, the access token for gated models, and the node's network or proxy."
     },
+    "ENGINE_ARGS_UNRECOGNIZED": {
+      "title": "Engine does not accept a launch argument",
+      "title_template_image": "Engine does not accept a launch argument (the template's arguments were validated on {{template_image}}; another image may not accept them and fail to start)",
+      "fix": "Use the image the arguments were written for, or remove the argument the engine rejects."
+    },
     "ENGINE_NO_OUTPUT": {
       "title": "Engine exited without output",
       "fix": "Check the node's free disk space and the image's entrypoint."
@@ -130,6 +135,7 @@
     "cluster_overview": "Cluster overview",
     "search_api": "Find endpoint",
     "call_api": "Read",
+    "change_api": "Change",
     "search_metrics": "Find metric",
     "get_node_connection_diagnostics": "Check node connection",
     "get_gpu_topology": "GPU topology",
@@ -139,8 +145,38 @@
   "reasoning": "Reasoning",
   "streamCut": "The connection closed before the answer finished; what arrived is shown above.",
   "thinking": "AI is thinking…",
+  "mode": {
+    "label": "Permission mode",
+    "read_only": { "label": "Never change anything", "hint": "The assistant only reads; it cannot change the platform." },
+    "confirm": { "label": "Confirm every change", "hint": "The assistant proposes changes and nothing runs until you confirm." },
+    "auto_recoverable": { "label": "Run recoverable changes automatically", "hint": "Changes a later request can undo run at once; anything irreversible still waits for you." },
+    "auto_all": { "label": "Run all changes", "hint": "Everything the assistant decides to change runs at once, deletes included. Use with care." }
+  },
+  "confirmReason": {
+    "read_only": "the assistant is set to never change anything. Pick another permission mode first.",
+    "too_many": "at most {{limit}} changes can run at once. Ask the assistant again for fewer.",
+    "method": "a change uses a method the assistant cannot run. Ask the assistant again to get fresh ones.",
+    "path": "a change points at an address the assistant cannot change. Ask the assistant again to get fresh ones.",
+    "body": "a change carries a body that is not valid. Ask the assistant again to get fresh ones."
+  },
+  "change": {
+    "title_one": "{{count}} change waiting for your confirmation",
+    "title_other": "{{count}} changes waiting for your confirmation",
+    "notRun": "These changes have not run yet.",
+    "effect": { "read": "Read", "recoverable": "Recoverable", "irreversible": "Irreversible" },
+    "body": "Request body",
+    "run": "Run these changes",
+    "dismiss": "Dismiss",
+    "confirmed": "Confirmed. The result is in the answer below.",
+    "dismissed": "Dismissed. Nothing was run.",
+    "readOnly": "The mode “Never change anything” is on, so these cannot run. Pick another mode to run them.",
+    "superseded": "A later message replaced these changes. Ask again to get them back."
+  },
   "panel": {
     "shortcut": "⌘I / Ctrl+I",
+    "jumpToLatest": "Latest message",
+    "confirmedTurn_one": "Confirmed {{count}} change",
+    "confirmedTurn_other": "Confirmed {{count}} changes",
     "headerTooltip": "AI assistant (⌘I / Ctrl+I)",
     "newThread": "New conversation",
     "close": "Close",

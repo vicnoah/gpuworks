@@ -12,8 +12,9 @@ import (
 )
 
 // A cluster changes its schema in one coordinated step. Members are first
-// replaced by an executable that knows more migrations than the database has
-// applied; such a member serves the database and keeps its business closed.
+// replaced by an executable that has migrations the database has not applied
+// (wherever they sit in its list, migration_markers.go); such a member serves
+// the database and keeps its business closed.
 // When every member has reported that executable, the leader takes the
 // maintenance phase to upgrading, applies the migrations once, and returns the
 // phase to serving. The phase closes business writes on every member for the
@@ -25,8 +26,9 @@ import (
 // repeated on the new leader; applied migrations are skipped by their markers.
 
 var (
-	// ErrSchemaUpgradePending means the database has applied a prefix of this
-	// executable's migrations. The member waits for the cluster upgrade.
+	// ErrSchemaUpgradePending means the database has applied some of this
+	// executable's migrations and nothing else. The member waits for the
+	// cluster upgrade.
 	ErrSchemaUpgradePending = errors.New("database schema is older than this executable and awaits the cluster upgrade")
 	// ErrClusterUpgradeRefused means a step's precondition does not hold.
 	// Nothing was changed.
@@ -51,21 +53,43 @@ func isClusterUpgradeSetting(key SettingKey) bool {
 	return strings.HasPrefix(string(key), "cluster.upgrade.")
 }
 
-// schemaPosition is how far the migration lists have been followed: for the
-// core list the number of markers and the name of the last one, and the same
-// for every extension namespace that has a marker.
+// schemaPosition is a schema: for the core list the number of markers, the
+// name of the highest and the digest of them all (markersDigest), and the
+// same for every extension namespace that has a marker. The digest tells
+// apart two sets with the same count and highest marker, such as a database
+// without 265 and an executable whose 264 is another migration.
+//
+// The value is written as JSON into the upgrade's settings rows (a member's
+// report and the base). A row written before the digest has none: such a
+// report never equals a position that has one, so a member that reported
+// from an executable without the digest is asked to report again, and a base
+// without one is compared by count and highest marker (sameAsBase).
 type schemaPosition struct {
 	Markers int                       `json:"markers"`
 	Last    string                    `json:"last"`
+	Digest  string                    `json:"digest,omitempty"`
 	Sets    map[string]schemaPosition `json:"sets,omitempty"`
 }
 
 func (p schemaPosition) equal(other schemaPosition) bool {
+	return p.matches(other, true)
+}
+
+// sameAsBase reports whether the applied position p is still the base the
+// window began at; a base recorded without a digest is compared without it.
+func (p schemaPosition) sameAsBase(base schemaPosition) bool {
+	return p.matches(base, base.Digest != "")
+}
+
+func (p schemaPosition) matches(other schemaPosition, digest bool) bool {
 	if p.Markers != other.Markers || p.Last != other.Last || len(p.Sets) != len(other.Sets) {
 		return false
 	}
+	if digest && p.Digest != other.Digest {
+		return false
+	}
 	for namespace, set := range p.Sets {
-		if theirs, ok := other.Sets[namespace]; !ok || !set.equal(theirs) {
+		if theirs, ok := other.Sets[namespace]; !ok || !set.matches(theirs, digest) {
 			return false
 		}
 	}
@@ -82,16 +106,13 @@ func (p schemaPosition) extensionMarkers() int {
 }
 
 func positionOf(list []migration, sets []MigrationSet) schemaPosition {
-	position := schemaPosition{Markers: len(list)}
-	if len(list) > 0 {
-		position.Last = list[len(list)-1].Name
-	}
+	position := markersPosition(listMarkers(list))
 	for _, set := range sets {
-		if n := len(set.Migrations); n > 0 {
+		if len(set.Migrations) > 0 {
 			if position.Sets == nil {
 				position.Sets = map[string]schemaPosition{}
 			}
-			position.Sets[set.Namespace] = schemaPosition{Markers: n, Last: set.Migrations[n-1].Name}
+			position.Sets[set.Namespace] = markersPosition(setMarkers(set))
 		}
 	}
 	return position
@@ -142,20 +163,32 @@ func pendingSchemaMigrations(db *gorm.DB) (int, error) {
 	return pendingMigrationsOf(db, migrations)
 }
 
-func pendingMigrationsOf(db *gorm.DB, migrations []migration) (int, error) {
+// pendingMigrationsOf counts list's migrations the database has not applied.
+// Every marker must name one of list's migrations; the missing ones may sit
+// anywhere in list (GWKS-940).
+func pendingMigrationsOf(db *gorm.DB, list []migration) (int, error) {
+	pending, _, err := appliedMarkersOf(db, list)
+	return pending, err
+}
+
+// appliedMarkersOf is pendingMigrationsOf that also returns the markers.
+func appliedMarkersOf(db *gorm.DB, list []migration) (int, []markerKey, error) {
 	var applied []SchemaMigration
-	if err := db.Select("version", "name").Order("version").Limit(len(migrations) + 1).Find(&applied).Error; err != nil {
-		return 0, fmt.Errorf("%w: read migration markers: %w", ErrSchemaIncompatible, err)
+	if err := db.Select("version", "name").Order("version").Limit(len(list) + 1).Find(&applied).Error; err != nil {
+		return 0, nil, fmt.Errorf("%w: read migration markers: %w", ErrSchemaIncompatible, err)
 	}
-	if len(applied) == 0 || len(applied) > len(migrations) {
-		return 0, fmt.Errorf("%w: this executable knows %d migration markers, the database has %d", ErrSchemaIncompatible, len(migrations), len(applied))
+	if len(applied) == 0 || len(applied) > len(list) {
+		return 0, nil, fmt.Errorf("%w: this executable knows %d migration markers, the database has %d", ErrSchemaIncompatible, len(list), len(applied))
 	}
+	keys := make([]markerKey, len(applied))
 	for i, marker := range applied {
-		if migrations[i].Version != marker.Version || migrations[i].Name != marker.Name {
-			return 0, fmt.Errorf("%w: migration %d differs from this executable", ErrSchemaIncompatible, marker.Version)
-		}
+		keys[i] = markerKey{marker.Version, marker.Name}
 	}
-	return len(migrations) - len(applied), nil
+	pending, err := missingMarkers(keys, listMarkers(list))
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrSchemaIncompatible, err)
+	}
+	return pending, keys, nil
 }
 
 func clusterUpgradeMemberKey(fingerprint string) (string, error) {
@@ -362,7 +395,7 @@ func (u clusterUpgrader) abort(ctx context.Context) (ClusterUpgradeStatus, error
 		}
 		return status, s.removeClusterUpgradeRecords(ctx)
 	}
-	if status.Base == 0 || !status.applied.equal(status.base) {
+	if status.Base == 0 || !status.applied.sameAsBase(status.base) {
 		return status, refuseClusterUpgrade("the schema has moved in this window (core markers %d, now %d; extension markers %d, now %d); restore a backup to go back",
 			status.base.Markers, status.Applied, status.base.extensionMarkers(), status.AppliedExtensions)
 	}

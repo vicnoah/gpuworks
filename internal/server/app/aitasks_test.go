@@ -124,7 +124,7 @@ func TestPrepareLaysOutFirstTurnsAndFollowUps(t *testing.T) {
 	f.configureLLM(t, &scriptedLLM{})
 	in := f.instance(t, "ai-prep-inst", proto.InstFailed, "engine exited", nil)
 
-	first, err := f.ai.prepare(aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "only on gpu 1?", Locale: "zh"})
+	first, err := f.ai.prepare(aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "only on gpu 1?", Locale: "zh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestPrepareLaysOutFirstTurnsAndFollowUps(t *testing.T) {
 		t.Fatalf("first turn = %+v", first.messages)
 	}
 
-	follow, err := f.ai.prepare(aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "and the fix?",
+	follow, err := f.ai.prepare(aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "and the fix?",
 		History: []aihelper.Message{{Role: "user", Content: "diagnose"}, {Role: "assistant", Content: "OOM"}, {Role: "tool", Content: "dropped"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestPrepareLaysOutFirstTurnsAndFollowUps(t *testing.T) {
 
 	// A free question about a subject is seeded like the subject's task
 	// under the general prompt; it follows the user's language.
-	ask, err := f.ai.prepare(aihelper.AskRequest{Task: aihelper.TaskAsk, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "why?", Locale: "en"})
+	ask, err := f.ai.prepare(aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskAsk, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "why?", Locale: "en"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestAskDeploymentUnscheduledRuns(t *testing.T) {
 	f := newAIFixture(t, "app_ai_ask_unscheduled")
 	llm := &scriptedLLM{turns: []string{finalTurn}}
 	f.configureLLM(t, llm)
-	if _, err := f.ai.Ask(context.Background(), aihelper.AskRequest{Task: aihelper.TaskDeploymentUnscheduled, Target: aihelper.Target{DeploymentID: f.dep.ID}}); err != nil {
+	if _, err := f.ai.Ask(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskDeploymentUnscheduled, Target: aihelper.Target{DeploymentID: f.dep.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(llm.reqs[0].Messages[0].Content, aihelper.SystemSchedulingDiagnosis) || !strings.Contains(llm.reqs[0].Messages[1].Content, "(none recorded)") {

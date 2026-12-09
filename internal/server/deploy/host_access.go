@@ -10,10 +10,11 @@ import (
 
 // HostAccess is one item of a deployment's own container options that takes
 // host access or bypasses the container's isolation (ADR 0129): a docker arg
-// of the closed set in decision 2, or an extra mount of a protected host
-// directory (decision 3). Whether it is refused is not decided here: that
-// takes the platform setting and, on an edit, the stored deployment
-// (deployment.Service.ContainerHostAccess).
+// of the closed set in decision 2, an extra mount of a protected host
+// directory (decision 3), or an environment key a vendor's runtime reads to
+// hand over host devices or change host state (decision 8). Whether it is
+// refused is not decided here: that takes the platform setting and, on an
+// edit, the stored deployment (deployment.Service.ContainerHostAccess).
 type HostAccess struct {
 	// Index is the docker arg's index in docker_args, or the mount row's in
 	// extra_mounts.
@@ -26,7 +27,11 @@ type HostAccess struct {
 	// written and the protected directory it hits.
 	HostPath  string
 	Protected string
-	key       string
+	// EnvKey names an environment item. Owned: the key is the platform's
+	// own, refused whatever the setting says (decision 8, tier one).
+	EnvKey string
+	Owned  bool
+	key    string
 }
 
 // Key is the item's meaning: the option and its normalized value, or the
@@ -35,6 +40,16 @@ func (h HostAccess) Key() string { return h.key }
 
 // Refusal is the coded error that refuses the item.
 func (h HostAccess) Refusal() error {
+	if h.Owned {
+		return messages.NewProductError(messages.ErrorEnvPlatformOwnedRefused,
+			"env "+h.EnvKey+" is the platform's own: the container runtime would change the host or what it mounts; remove it",
+			map[string]any{"key": h.EnvKey})
+	}
+	if h.EnvKey != "" {
+		return messages.NewProductError(messages.ErrorEnvHostAccessRefused,
+			"env "+h.EnvKey+" hands host devices to the container; a platform administrator can allow host access in the security settings",
+			map[string]any{"key": h.EnvKey})
+	}
 	if h.HostPath != "" {
 		return messages.NewProductError(messages.ErrorMountHostPathHostAccessRefused,
 			"mount host path "+h.HostPath+" gives the container the host's "+h.Protected+"; a platform administrator can allow host access in the security settings",
@@ -47,16 +62,23 @@ func (h HostAccess) Refusal() error {
 
 // Warning is the warning that names the item where it is accepted.
 func (h HostAccess) Warning() messages.Warning {
+	if h.Owned {
+		return messages.NewWarning(messages.WarningEnvPlatformOwned, map[string]any{"key": h.EnvKey})
+	}
+	if h.EnvKey != "" {
+		return messages.NewWarning(messages.WarningEnvHostAccess, map[string]any{"key": h.EnvKey})
+	}
 	if h.HostPath != "" {
 		return messages.NewWarning(messages.WarningMountHostPathHostAccess, map[string]any{"host_path": h.HostPath, "protected": h.Protected})
 	}
 	return messages.NewWarning(messages.WarningDockerArgHostAccess, map[string]any{"arg": h.Arg, "option": h.Option})
 }
 
-// HostAccess lists the overrides' host access items: the docker args', then
-// the mounts'.
+// HostAccess lists the overrides' host access items: the docker args', the
+// mounts', then the environment's.
 func (o ContainerOverrides) HostAccess() []HostAccess {
-	return append(DockerArgHostAccess(o.DockerArgs), MountHostAccess(o.ExtraMounts)...)
+	items := append(DockerArgHostAccess(o.DockerArgs), MountHostAccess(o.ExtraMounts)...)
+	return append(items, EnvHostAccess(o.Env)...)
 }
 
 // HostAccessWarnings names each item as accepted.
@@ -128,23 +150,65 @@ func hostAccessValue(option, value string) (string, bool) {
 	case "--device", "--device-cgroup-rule", "--volumes-from", "--cgroup-parent", "--cidfile", "--label-file",
 		"--pidfile", "--init-binary":
 		return value, value != ""
+	case "--annotation", "--label":
+		key, rest, _ := strings.Cut(value, "=")
+		key = strings.ToLower(strings.TrimSpace(key))
+		return key + "=" + rest, CDIAnnotationKey(key)
 	}
 	return "", false
+}
+
+// CDIAnnotationKey answers whether an OCI annotation key asks the runtime
+// for devices by CDI name: its prefix, up to the first "/", ends with
+// cdi.k8s.io (cdi.k8s.io/<name>, nvidia.cdi.k8s.io/<name>), whatever the
+// case. The NVIDIA runtime and containerd's CRI read cdi.k8s.io/ keys, and
+// one such key hands the container every GPU on the node (ADR 0129
+// decision 2). Other annotations do not ask for devices.
+func CDIAnnotationKey(key string) bool {
+	prefix, _, named := strings.Cut(strings.ToLower(strings.TrimSpace(key)), "/")
+	return named && strings.HasSuffix(prefix, "cdi.k8s.io")
+}
+
+// shortLabelValue reads nerdctl's and docker's -l, the short spelling of
+// --label, in a token such as "-l", "-lkey=value" or "-it -l": nerdctl hands
+// a container's labels to the runtime as OCI annotations, so a label is an
+// annotation there. inline reports a value written in the token itself.
+func shortLabelValue(token string) (value string, inline, label bool) {
+	if strings.HasPrefix(token, "--") || !strings.HasPrefix(token, "-") {
+		return "", false, false
+	}
+	for i := 1; i < len(token); i++ {
+		letter := token[i]
+		if letter == 'l' {
+			value = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(token[i+1:]), "="))
+			return value, value != "", true
+		}
+		if strings.IndexByte(shortValueOptions, letter) >= 0 || letter == ' ' || letter == '=' {
+			return "", false, false
+		}
+	}
+	return "", false, false
 }
 
 // DockerArgHostAccess lists the docker args of the closed set in ADR 0129
 // decision 2, in argument order. A value may follow "=", a space in the same
 // row, or be the next argument; --privileged and --rootfs are flags and only
-// read a value written in their own token.
+// read a value written in their own token. An annotation, or a label (which
+// nerdctl passes on as one), is in the set when its key asks for CDI
+// devices.
 func DockerArgHostAccess(args []string) []HostAccess {
 	var items []HostAccess
 	for index, arg := range args {
 		token := strings.TrimSpace(arg)
 		option := dockerOptionName(token)
-		if option == "" {
-			continue
-		}
 		value, inline := writtenOptionValue(token)
+		if option == "" {
+			var label bool
+			if value, inline, label = shortLabelValue(token); !label {
+				continue
+			}
+			option = "--label"
+		}
 		if !inline && option != "--privileged" && option != "--rootfs" && index+1 < len(args) {
 			value = strings.TrimSpace(args[index+1])
 		}

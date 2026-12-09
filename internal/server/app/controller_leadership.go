@@ -26,10 +26,15 @@ type inferenceRoleObservation struct {
 //
 // The supervisor is the one owner of whether the controller runs: while this
 // member leads and grace holds no proof-expiry window
-// (closed_business_grace.go); nil grace has none.
+// (closed_business_grace.go); nil grace has none. A member whose own database
+// node has lost its leader, as readyz judges it, does not lead
+// (nodeLossEndsTerm).
 func (a *App) runLeaderController(ctx context.Context, grace *proofGrace, run func(context.Context)) {
-	timing := leaderTermTiming(cluster.ProcessStorageTier())
-	superviseTerms(ctx, a.inferenceRoleHeld(), grace.leadsUnlessHeld(a.store.LocalSchedulingLeader), run, a.log, timing, func(leader bool) error {
+	tier := cluster.ProcessStorageTier()
+	timing := leaderTermTiming(tier)
+	hold := cluster.NodeLeaderHold(tier)
+	leads := nodeLossEndsTerm(a.store.DatabaseNodeLeader, hold, time.Now, a.store.LocalSchedulingLeader)
+	superviseTerms(ctx, a.inferenceRoleHeld(), grace.leadsUnlessHeld(leads), run, a.log, timing, func(leader bool) error {
 		if leader {
 			if err := a.store.BeginSchedulingLeadership(ctx); err != nil {
 				return err
@@ -37,6 +42,7 @@ func (a *App) runLeaderController(ctx context.Context, grace *proofGrace, run fu
 			a.noteInferenceRole(true)
 			return nil
 		}
+		logNodeLoss(a.log, a.store.DatabaseNodeLeader(), time.Now(), hold)
 		a.noteInferenceRole(false)
 		return a.store.NoteSchedulingLeadership(ctx, false)
 	}, a.restoredSchedulingOpen, grace.Wake())
@@ -79,12 +85,6 @@ func (a *App) inferenceDatabaseRoleChanged(context.Context) bool {
 // which is how a caller that must stop leading now (a held role) says so.
 const leaderFreshness = 3 * time.Second
 
-// termDrainLimit is how long a lost term is waited for before the loss is
-// recorded (ADR 0109 decision 2, step 1 of the leadership handler). A term
-// that has not returned by then still has to return before the next term
-// starts.
-const termDrainLimit = 5 * time.Second
-
 // termObservation bounds one observation of the role.
 const termObservation = 2 * time.Second
 
@@ -99,7 +99,7 @@ func leaderTermTiming(tier storagetier.Tier) termTiming {
 		interval:    time.Second,
 		observation: tier.Stretch(termObservation),
 		tolerance:   tier.Stretch(leaderFreshness),
-		drainLimit:  tier.Stretch(termDrainLimit),
+		drainLimit:  termDrainLimitFor(tier),
 	}
 }
 

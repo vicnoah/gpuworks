@@ -12,13 +12,10 @@ import (
 // The runner catalog generator identifies releases with a date and eight hex digits.
 var publishedCatalogVersion = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9a-f]{8}$`)
 
-// IsLegacyProjection identifies a lossy catalog emitted for older readers: a
-// schema 3 projection, or a schema 4 projection of a schema 5 catalog. A
-// server that reads the full catalog must not apply one in its place, which
-// would drop what the projection leaves out.
+// IsLegacyProjection recognizes the marked, lossy catalogs published for older readers.
 func (m Manifest) IsLegacyProjection() bool {
 	switch m.SchemaVersion {
-	case 3, SelectionSchema:
+	case 3, SelectionSchema, KVOffloadSchema:
 	default:
 		return false
 	}
@@ -35,44 +32,42 @@ func (m Manifest) IsLegacyProjection() bool {
 	return err == nil
 }
 
-// SelectionCatalog is the schema 4 projection of a schema 5 catalog, for
-// servers that read schema 4 (up to v26.12.0): the KV offload declarations
-// are dropped, everything else is kept. A catalog of schema 4 or older is
-// returned unchanged.
-func SelectionCatalog(body []byte) ([]byte, error) {
-	m, err := Parse(body)
-	if err != nil || m.SchemaVersion <= SelectionSchema {
-		return body, err
-	}
-	m.SchemaVersion = SelectionSchema
-	for _, series := range m.Series {
-		for i := range series.Versions {
-			series.Versions[i].KVOffload = nil
-		}
-	}
-	return projected(m)
+// KVOffloadCatalog preserves the fields understood by schema 5 readers.
+func KVOffloadCatalog(body []byte) ([]byte, error) {
+	return projectCatalog(body, KVOffloadSchema)
 }
 
-// LegacyCatalog is the schema 3 projection of a schema 4 or 5 catalog. A
-// schema 3 reader selects a partially eligible multi-platform image as multi.
-// Only manual releases need to be hidden from its automatic selector.
-// Its deprecated rows still resolve explicit references and their mirrors.
+// SelectionCatalog preserves the fields understood by schema 4 readers.
+func SelectionCatalog(body []byte) ([]byte, error) {
+	return projectCatalog(body, SelectionSchema)
+}
+
+// LegacyCatalog keeps manual releases out of schema 3 automatic selection.
 func LegacyCatalog(body []byte) ([]byte, error) {
+	return projectCatalog(body, 3)
+}
+
+func projectCatalog(body []byte, schema int) ([]byte, error) {
 	m, err := Parse(body)
-	if err != nil || m.SchemaVersion < SelectionSchema {
+	if err != nil || m.SchemaVersion <= schema {
 		return body, err
 	}
-	m.SchemaVersion = 3
+	m.SchemaVersion = schema
 	for _, series := range m.Series {
 		for i := range series.Versions {
 			v := &series.Versions[i]
-			if v.AutoSelect == "manual" && !v.Deprecated {
-				v.Deprecated = true
-				v.DeprecatedSince = m.CatalogVersion
+			v.VLLMOmni = nil
+			if schema < KVOffloadSchema {
+				v.KVOffload = nil
 			}
-			v.AutoSelect = ""
-			v.RegistryDigest = ""
-			v.KVOffload = nil
+			if schema < SelectionSchema {
+				if v.AutoSelect == "manual" && !v.Deprecated {
+					v.Deprecated = true
+					v.DeprecatedSince = m.CatalogVersion
+				}
+				v.AutoSelect = ""
+				v.RegistryDigest = ""
+			}
 		}
 	}
 	return projected(m)

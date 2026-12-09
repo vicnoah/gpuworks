@@ -39,7 +39,7 @@ func (s *Service) upload(owner Owner, filename string, src io.Reader) (File, inp
 		return File{}, inputStats{}, verr
 	}
 	f := File{
-		ID: randomID("file-"), UserID: owner.UserID, APIKeyID: owner.APIKeyID, Purpose: PurposeBatch,
+		ID: randomID("file-"), TenantID: owner.TenantID, UserID: owner.UserID, APIKeyID: owner.APIKeyID, Purpose: PurposeBatch,
 		Filename: cleanFilename(filename), Bytes: stats.Bytes, Lines: stats.Lines, Endpoint: stats.Endpoint,
 		CreatedAt: s.cfg.Clock.Now().UTC(),
 	}
@@ -69,7 +69,7 @@ func cleanFilename(name string) string {
 
 // File reads a file's metadata; a file of another user is not found.
 func (s *Service) File(owner Owner, id string) (File, error) {
-	f, err := s.repo.GetFile(id)
+	f, err := s.repo.GetFile(owner.TenantID, id)
 	if errors.Is(err, ErrNotFound) || (err == nil && !owner.Sees(f.UserID, f.APIKeyID)) {
 		return File{}, notFound(CodeFileNotFound, "No such File object: "+id)
 	}
@@ -117,7 +117,7 @@ func (s *Service) DeleteFile(owner Owner, id string) error {
 	if err != nil {
 		return err
 	}
-	switch err := s.repo.DeleteFile(f.ID); {
+	switch err := s.repo.DeleteFile(owner.TenantID, f.ID); {
 	case errors.Is(err, ErrFileInUse):
 		return &Error{Status: 409, Type: "invalid_request_error", Code: "file_in_use", Message: "A batch that has not finished uses this file: " + id}
 	case errors.Is(err, ErrNotFound):
@@ -167,7 +167,7 @@ func (s *Service) CreateBatch(owner Owner, req CreateRequest) (Batch, error) {
 	if err != nil {
 		return Batch{}, err
 	}
-	in, err := s.repo.GetFile(req.InputFileID)
+	in, err := s.repo.GetFile(owner.TenantID, req.InputFileID)
 	if errors.Is(err, ErrNotFound) || (err == nil && !owner.Sees(in.UserID, in.APIKeyID)) {
 		return Batch{}, invalid(CodeFileNotFound, ParamInputFileID, "No such File object: "+req.InputFileID)
 	}
@@ -188,16 +188,16 @@ func (s *Service) CreateBatch(owner Owner, req CreateRequest) (Batch, error) {
 	// matter only without one.
 	var warnings []Warning
 	if req.Model != "" {
-		warnings, err = s.checkModel(req.Model, req.Endpoint)
+		warnings, err = s.checkModel(owner.TenantID, req.Model, req.Endpoint)
 	} else {
-		warnings, err = s.checkFileModels(in, req.Endpoint)
+		warnings, err = s.checkFileModels(owner.TenantID, in, req.Endpoint)
 	}
 	if err != nil {
 		return Batch{}, err
 	}
 	now := s.cfg.Clock.Now().UTC()
 	b := Batch{
-		ID: randomID("batch_"), UserID: owner.UserID, APIKeyID: owner.APIKeyID, Endpoint: req.Endpoint,
+		ID: randomID("batch_"), TenantID: owner.TenantID, UserID: owner.UserID, APIKeyID: owner.APIKeyID, Endpoint: req.Endpoint,
 		InputFileID: in.ID, CompletionWindow: req.CompletionWindow, Status: StatusValidating, Total: in.Lines,
 		Metadata: req.Metadata, Model: req.Model, PriorityClass: class, CreatedAt: now, ExpiresAt: now.Add(window),
 	}
@@ -232,11 +232,11 @@ func (s *Service) checkPriorityClass(name string) (string, error) {
 // checkModel refuses a model no deployment serves, or one whose deployments
 // do not expose endpoint, and warns about one whose requests wait for someone
 // to act. No model is always fine.
-func (s *Service) checkModel(model, endpoint string) ([]Warning, error) {
+func (s *Service) checkModel(tenant uint, model, endpoint string) ([]Warning, error) {
 	if model == "" || s.cfg.Models == nil {
 		return nil, nil
 	}
-	c, err := s.classify([]string{model}, endpoint)
+	c, err := s.classify(tenant, []string{model}, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func checkMetadata(m map[string]string) error {
 
 // Batch reads a batch; a batch of another user is not found.
 func (s *Service) Batch(owner Owner, id string) (Batch, error) {
-	b, err := s.repo.GetBatch(id)
+	b, err := s.repo.GetBatch(owner.TenantID, id)
 	if errors.Is(err, ErrNotFound) || (err == nil && !owner.Sees(b.UserID, b.APIKeyID)) {
 		return Batch{}, notFound(CodeBatchNotFound, "No such Batch object: "+id)
 	}
@@ -309,7 +309,7 @@ func (s *Service) Cancel(owner Owner, id string) (Batch, error) {
 	if _, err := s.Batch(owner, id); err != nil {
 		return Batch{}, err
 	}
-	b, err := s.repo.RequestCancel(id, s.cfg.Clock.Now())
+	b, err := s.repo.RequestCancel(owner.TenantID, id, s.cfg.Clock.Now())
 	if err != nil && !errors.Is(err, ErrTerminal) {
 		return Batch{}, err
 	}

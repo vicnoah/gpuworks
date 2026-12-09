@@ -87,4 +87,12 @@ var hygonVendor = vendorSpec{
 	healthGuide: func(card HealthCard, _ string, _ []HealthField) (HealthGuide, bool) {
 		return hygonHealthGuide(card.Code, card.BDF)
 	},
+	// hcu-container-toolkit's selection, as Hygon's documentation names
+	// it. Its source is not public, so the keys are not traced to code; on
+	// the Hygon node checked (docker 26.1, only runc installed) neither key
+	// handed over a device without a grant.
+	runtimeEnv: []RuntimeEnv{
+		{Key: "HCU_VISIBLE_DEVICES", Class: RuntimeEnvCardSelection},
+		{Key: "VHCU_VISIBLE_DEVICES", Class: RuntimeEnvCardSelection},
+	},
 }

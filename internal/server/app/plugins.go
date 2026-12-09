@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/extpkg"
 	"gpuworks.ai/gpuworks/internal/server/extpkg/trust"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
@@ -91,6 +92,9 @@ func (m *pluginsModule) Init(ctx context.Context, h *Host) error {
 		Packages: pkgs,
 		State: pushstate.Config{Store: m.st, Fleet: PushedStateFleet(m.st), Bus: bus, FleetTopic: store.NodeFleetTopic, Modules: modules,
 			CoreVersion: version.Version, Clock: rt.Clock, TickInterval: rt.TickInterval, MaxDownGrace: maxGrace,
+			// The writer runs in the leader's terms (Placement); its last
+			// commit, after the plugins stopped, is a term's final write.
+			FinalWrite: termFinalWriteFor(cluster.ProcessStorageTier()),
 			Effects: pushstate.Effects{
 				ReapplyHolds: func(nodes []uint) {
 					if nodes == nil {

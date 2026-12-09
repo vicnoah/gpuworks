@@ -57,7 +57,7 @@ func TestStatusReportsIdentityOnlySpareWithoutReplicationLag(t *testing.T) {
 		"materials_ready: not observed",
 		"Leader: not observed",
 		"Term: not observed",
-		"Commit index: not observed",
+		"Leader commit index: not observed",
 		"Configuration index: not observed",
 		"  7 " + database + " spare (cluster.yaml cache)",
 		"  8 " + peer + " voter (cluster.yaml cache)",
@@ -67,7 +67,7 @@ func TestStatusReportsIdentityOnlySpareWithoutReplicationLag(t *testing.T) {
 			t.Fatalf("missing %q\n%s", line, text)
 		}
 	}
-	if strings.Contains(text, "Commit index: 0") || strings.Contains(text, "Seconds_Behind") || strings.Contains(text, "Fault tolerant: true") {
+	if strings.Contains(text, "Leader commit index: 0") || strings.Contains(text, "Seconds_Behind") || strings.Contains(text, "Fault tolerant: true") {
 		t.Fatalf("identity-only status invented replication or fault tolerance\n%s", text)
 	}
 }
@@ -102,14 +102,14 @@ func TestStatusFaultToleranceRequiresThreeVotersIncludingSelf(t *testing.T) {
 				"Voters: " + strconv.Itoa(tc.voters),
 				"Fault tolerant: " + ready,
 				"Sync: not observed",
-				"Commit index: not observed",
+				"Leader commit index: not observed",
 				"persisted raft directory has metadata and a log or snapshot",
 			} {
 				if !strings.Contains(text, line) {
 					t.Fatalf("missing %q\n%s", line, text)
 				}
 			}
-			if strings.Contains(text, "only identity files") || strings.Contains(text, "Commit index: 0") {
+			if strings.Contains(text, "only identity files") || strings.Contains(text, "Leader commit index: 0") {
 				t.Fatalf("raft directory was reported as unreplicated or lagging by zero\n%s", text)
 			}
 		})

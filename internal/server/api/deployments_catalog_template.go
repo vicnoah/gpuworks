@@ -36,7 +36,15 @@ func (a *apiHandlers) exportCatalogTemplate(w http.ResponseWriter, r *http.Reque
 	if !decodeJSONBodyAs(w, r, &body, jsonBody{Limit: 64 << 10, Optional: true}) {
 		return
 	}
-	out, err := a.d.CatalogTemplates.Export(r.Context(), parseUint(chi.URLParam(r, "id")), body.IncludeEnv)
+	// The export reads the deployment by id across tenants, so it is read in
+	// the caller's tenant first: another tenant's answers as a missing one
+	// does (ADR 0099 decision 6).
+	id := parseUint(chi.URLParam(r, "id"))
+	if _, err := a.inTenant(r).Deployment(id); err != nil {
+		writeCatalogTemplateError(w, err)
+		return
+	}
+	out, err := a.d.CatalogTemplates.Export(r.Context(), id, body.IncludeEnv)
 	if err != nil {
 		writeCatalogTemplateError(w, err)
 		return

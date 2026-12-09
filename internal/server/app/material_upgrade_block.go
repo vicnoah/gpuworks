@@ -146,12 +146,32 @@ func (e *materialPeerAwaitsUpgrade) Error() string {
 
 func (e *materialPeerAwaitsUpgrade) Unwrap() error { return e.err }
 
-// remoteMaterialBatchUnavailable is the batch read's 503.
+// remoteMaterialBatchUnavailable is the batch read's 503. It is always
+// errRemoteMaterialBatchUnavailable, which the proof counts as no answer. A
+// refusal the receiver labels as reaching no verdict also keeps the label, so
+// a replication pass's read-back takes it as an unavailable peer and not as
+// missing bytes (peerUnreachable), as it does for a single file.
 func remoteMaterialBatchUnavailable(response *http.Response) error {
+	if uninspectedMaterialRefusal(response.Header.Get(materialRefusalHeader)) {
+		return &materialBatchRefusal{status: newMaterialReceiverStatus(response, errRemoteMaterialBatchUnavailable.Error()+": HTTP 503")}
+	}
 	if response.Header.Get(materialAwaitingHeader) == materialAwaitingClusterUpgrade {
 		return &materialPeerAwaitsUpgrade{err: errRemoteMaterialBatchUnavailable}
 	}
 	return errRemoteMaterialBatchUnavailable
+}
+
+// materialBatchRefusal is a batch read's 503 labelled as reaching no verdict:
+// errRemoteMaterialBatchUnavailable that keeps the receiver's account. The
+// account (and its awaiting-upgrade mark) is the leaf of its chain.
+type materialBatchRefusal struct{ status *materialReceiverStatus }
+
+func (e *materialBatchRefusal) Error() string { return e.status.Error() }
+
+func (e *materialBatchRefusal) Unwrap() error { return e.status }
+
+func (e *materialBatchRefusal) Is(target error) bool {
+	return target == errRemoteMaterialBatchUnavailable
 }
 
 // peerAwaitsUpgrade reports a peer whose refusal said it awaits a cluster

@@ -18,18 +18,21 @@ func prepareAPIKey(name string, userID uint) (string, *APIKey, error) {
 	if prefix == "" {
 		return "", nil, errors.New("api key prefix is empty")
 	}
-	return full, &APIKey{Name: name, Prefix: prefix, Hash: hash, UserID: userID}, nil
+	return full, &APIKey{TenantID: DefaultTenantID, Name: name, Prefix: prefix, Hash: hash, UserID: userID}, nil
 }
 
+// insertAPIKey writes k, a key without an owner and so the default tenant's
+// (ADR 0099 decision 1), through that tenant's handle.
 func insertAPIKey(tx *gorm.DB, k *APIKey) error {
-	if err := tx.Create(k).Error; err != nil {
+	if err := markTenant(tx, k.TenantID).Create(k).Error; err != nil {
 		return err
 	}
 	return saveUnpublishedNotification(tx, CommittedNotification{RequestKey: apiKeyNotifyKey(k.Prefix), ResourceID: k.Prefix, Topic: "apikey", Reason: "created"})
 }
 
 // EnsureDefaultAPIKey creates a default only when the serialized transaction
-// still observes an empty key set. Existing configuration is a read-only no-op.
+// still observes an empty key set, in every tenant. Existing configuration is
+// a read-only no-op.
 // Unknown commit outcomes return no creation fact and must not be blindly replayed.
 func (s *Store) EnsureDefaultAPIKey() (bool, error) {
 	has, err := s.HasAnyAPIKeyContext(context.Background())
@@ -43,7 +46,7 @@ func (s *Store) EnsureDefaultAPIKey() (bool, error) {
 	created := false
 	err = s.withBusinessWriteTx(context.Background(), func(tx *gorm.DB) error {
 		var count int64
-		if err := tx.Model(&APIKey{}).Count(&count).Error; err != nil {
+		if err := acrossTenants(tx).db.Model(&APIKey{}).Count(&count).Error; err != nil {
 			return err
 		}
 		if count != 0 {

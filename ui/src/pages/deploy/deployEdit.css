@@ -42,3 +42,34 @@
 .deploy-submit-bar {
   align-items: center;
 }
+
+.deploy-edit-changes {
+  --deploy-edit-layer-width: 9rem;
+}
+
+@media (max-width: 767px) {
+  .deploy-edit-changes {
+    --deploy-edit-layer-width: 6rem;
+  }
+}
+
+.deploy-edit-changes table {
+  min-width: 0;
+}
+
+.deploy-edit-changes td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.deploy-edit-changes pre {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.deploy-edit-layer {
+  max-width: 100%;
+  margin-inline-end: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

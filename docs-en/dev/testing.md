@@ -227,6 +227,32 @@ Initial public reachability (promotion to `ready`), the first SSE chunk/cancella
 publish a route in their own Cloudflare account. Because named is currently unavailable to users (`--provider cloudflare-named` is
 explicitly rejected), these items cannot be accepted before it is enabled and must not be reported as passed.
 
+## HA Matrix: Launches Refused for a Taken Host Port
+
+This applies to the controller handover matrix (`TestEveryControllerHandsOverOnEveryWayLeadershipEnds`, `hamatrix` tag) and to the C13 row of the credential rotation test (`internal/integrationtest/credentialrotation`). It is a rule that loosens a count, recorded here as the rule "when a check fails, fix the code or the data, not the check" requires.
+
+**Background.** Both tests run several logical nodes in one test process, and the fake engines really listen on host ports. Every node has an engine port range of its own (`testenv.ReserveEnginePorts`, a machine-wide claim), so the nodes no longer share ports; but the claim binds only the tests that honour it, and a process outside the test can still hold a port in a node's range. The agent checks the host ports the server gave a launch before starting it and refuses when one is taken (`ENGINE_PORT_REFUSED`), starting nothing. Under the 2026-11-08 amendment of [ADR 0029](../adr/0029-deployments-reconcile-as-units.md), the failed rows are kept as usual and the ports they hold are avoided by the next allocation; the server places the replica again on another port at once.
+
+**What is loosened.** When the instances of a deployment are counted, one kind of row is left out: failed, no container, failure code `ENGINE_PORT_REFUSED`, and (in the handover matrix) the same deployment already runs a replacement. Every other failed row still counts, and so does this row while there is no replacement.
+
+**Why.** The row is kept by design; counting it would judge a fleet that is what was asked for as one instance too many. Under the rules below, the only NO-DATA left is a process outside the test that ignored the per-node claim and holds a port in the range (or a working probe that finds nobody on it).
+
+**Never a quiet pass.** When the row is first seen, whoever held the port then is read and recorded:
+
+- the server's own instance on the same node in any state but stopped (the instances the allocator `network.TakenEnginePorts` counts as holding their ports, failed and pending-removal ones included): the server handed out a port it already uses, and the check fails;
+- this test process or a process it started: every node has an engine port range of its own (`testenv.ReserveEnginePorts`, claimed machine-wide), so a listener of ours in it is a leaked engine, an allocation outside the range or a fixture bug, and the check fails;
+- any other process: the build machine's environment, NO-DATA (environment);
+- nobody found: NO-DATA (holder unknown), never a pass;
+- the probe itself failed (`ss` returned an error, or listed no listener at all, not even this test process's own): who held the port cannot be told, and the check fails instead of falling into NO-DATA. "Nobody found" means only that the probe worked and listed other listeners, but none on this port.
+
+A NO-DATA subtest passes and logs one line `NO-DATA <row> <record>`; the cell is judged from it as no data (U), naming the holder kind, never as passed.
+
+**What a refusal counts against.** A refusal counts against the cell (row × event) in whose run it was first seen: every check of that cell is judged with it. In the handover matrix that is from the start of the event, the first settle before it included, and every row and probe of that event; in C13 it is from the round before the rotation, and the round after the rotation carries the refusals seen before it. Later events that read the row again take it as history: they count the replacement, and the refusal is not charged again.
+
+**When it is taken back.** When GWKS-962 is done (in-process logical nodes no longer hold real host ports) and a matrix run proves it, every row is counted again and this rule is removed.
+
+**Decision record.** On 2026-12-08 the matrix's judge accepted the relaxation on five conditions: narrow (only the row kind above is left out); the holder recorded; a mapping from holder to verdict; rule tests for every holder; and the PR naming it a rule change and citing the ADR 0029 line. `judge()` and the NO-DATA convention are unchanged. The review on 2026-12-09 tightened the holder rules to what they are now: failed and pending-removal instances hold their ports too, a port held by this test process fails the check instead of making it NO-DATA, and a failed probe fails it instead of counting as "nobody found".
+
 ## Architecture Gates
 
 `make check-architecture` (included in `make test-unit`, in the same CI job as `check_time_policy.sh`)
@@ -508,6 +534,7 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 <!-- translation-source-sha256: 5c3e60a90cab0e3fbfb98c31b738915fd326f9056c1c12c2f97956fef4febd32 ### List Responses During Onboarding -->
 <!-- translation-source-sha256: 86a7d492ecd7cba3c0d779343b3d51cdcd2187b7075ea9457ac6ddb1578ec2c3 ### Scaling and Prerequisites -->
 <!-- translation-source-sha256: 79d788f9b325de50911bbacf523a0afcf302fb0dc53149802e23a6235b44e64b ## Public Access (expose) -->
+<!-- translation-source-sha256: 0426b0c7a4ab427bc3185f1dc5d7816fb14148afee8b203704dfb8d892842c04 ## HA Matrix: Launches Refused for a Taken Host Port -->
 <!-- translation-source-sha256: 2358061f84042c82e51270aff833ade51dfe474ae32bf12e8f9724f462206c1f ## Architecture Gates -->
 <!-- translation-source-sha256: 7f453deca452b26014227f08ffdbd3c26237f7024b30a904a4c19e151c4c7278 ## GitLab MR Pipeline Splitting -->
 <!-- translation-source-sha256: c89370c750fe3b52e5de358ab0f7b805685a573ea39ee7060f7096b48de0c1c5 ## GitHub Actions Mirror Gates -->

@@ -40,12 +40,13 @@ func (a *apiHandlers) cloneDeployment(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -60,7 +61,7 @@ func (a *apiHandlers) getDeployment(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	dep, err := a.inTenant(r).Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -86,6 +87,17 @@ func (a *apiHandlers) setRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) stopDeployment(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
+	// The deployment is read in the caller's tenant first: the write below
+	// goes by id across tenants, so another tenant's deployment answers as a
+	// missing one does (ADR 0099 decision 6).
+	if _, err := a.inTenant(r).Deployment(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, err)
+		} else {
+			writeErr(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
 	if err := a.d.Store.SetDeploymentState(id, store.DeployStopped); err != nil {
 		switch {
 		case errors.Is(err, store.ErrStateChanged):
@@ -102,7 +114,8 @@ func (a *apiHandlers) stopDeployment(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) deleteDeployment(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -123,7 +136,7 @@ func (a *apiHandlers) deleteDeployment(w http.ResponseWriter, r *http.Request) {
 		// best-effort and not waited on - that is what force means - so an
 		// unreachable node is logged and the delete proceeds regardless.
 		nodeUUIDs := map[string]bool{}
-		if insts, err := a.d.Store.InstancesForDeployment(id); err == nil {
+		if insts, err := tenant.InstancesForDeployment(id); err == nil {
 			for _, inst := range insts {
 				if node, err := a.d.Store.NodeByID(inst.NodeID); err == nil && node.UUID != "" {
 					nodeUUIDs[node.UUID] = true

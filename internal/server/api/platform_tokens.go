@@ -55,8 +55,8 @@ func (a *apiHandlers) createPlatformToken(w http.ResponseWriter, r *http.Request
 	if req.Scope == "" {
 		req.Scope = store.PlatformTokenRead
 	}
-	if req.Scope != store.PlatformTokenRead && req.Scope != store.PlatformTokenWrite {
-		writeProductError(w, http.StatusBadRequest, ErrorPlatformTokenScopeInvalid, "scope must be read or write", map[string]any{"scope": req.Scope})
+	if !store.ValidPlatformTokenScope(req.Scope) {
+		writeProductError(w, http.StatusBadRequest, ErrorPlatformTokenScopeInvalid, "scope must be read, recoverable or write", map[string]any{"scope": req.Scope})
 		return
 	}
 	if req.ExpiresInDays < 0 || req.ExpiresInDays > maxPlatformTokenDays {

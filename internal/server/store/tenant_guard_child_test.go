@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -563,4 +564,36 @@ func TestTenantGuardRefusesGuardedTablesAnywhereInAStatement(t *testing.T) {
 		Where("fixture_deployments.tenant_id = ?", DefaultTenantID).
 		Select("fixture_events.id, fixture_deployments.state").Order("fixture_deployments.state").Find(&[]map[string]any{}).Error)
 	passed(t, "a node read with subqueries on nodes", h.Model(&Node{}).Where("id IN (?)", nodes(h.Model(&Node{}).Select("id"))).Order("id").Count(&n).Error)
+}
+
+// A child whose parents' ids are text (batch_metadata under batches, by a
+// batch's random id) is checked as one under integer ids: the check reads
+// the named batch and refuses another tenant's, on a read and on an insert,
+// and an insert that names no batch.
+func TestTenantGuardChecksChildrenOfTextParents(t *testing.T) {
+	st := newTestStore(t)
+	first, second := st.InTenant(DefaultTenantID), secondTenant(t, st)
+	now := time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		h  *TenantStore
+		id string
+	}{{first, "batch_mine"}, {second, "batch_theirs"}} {
+		if err := c.h.CreateBatch(&Batch{ID: c.id, UserID: 1, Endpoint: "/v1/chat/completions", InputFileID: "f", CompletionWindow: "24h",
+			Status: BatchInProgress, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, map[string]string{"team": c.id}); err != nil {
+			t.Fatalf("tenant %d's batch with metadata was refused: %v", c.h.Tenant(), err)
+		}
+	}
+	h := probeTenantGuard(first.db())
+	var rows []BatchMetadata
+	passed(t, "a read of the tenant's batch's metadata", h.Where("batch_id = ?", "batch_mine").Find(&rows).Error)
+	if len(rows) != 1 || rows[0].Value != "batch_mine" {
+		t.Fatalf("metadata = %+v", rows)
+	}
+	passed(t, "a read by a list of text ids", h.Where("batch_id IN ?", []string{"batch_mine"}).Find(&[]BatchMetadata{}).Error)
+	refused(t, "a read of another tenant's batch's metadata", h.Where("batch_id = ?", "batch_theirs").Find(&[]BatchMetadata{}).Error)
+	refused(t, "a read naming a batch that does not exist", h.Where("batch_id IN ?", []string{"batch_mine", "batch_none"}).Find(&[]BatchMetadata{}).Error)
+	refused(t, "a read comparing the text key with a number", h.Where("batch_id = ?", 1).Find(&[]BatchMetadata{}).Error)
+	refused(t, "an insert under another tenant's batch", h.Create(&BatchMetadata{BatchID: "batch_theirs", Key: "k", Value: "v"}).Error)
+	refused(t, "an insert that names no batch", h.Create(&BatchMetadata{Key: "k", Value: "v"}).Error)
+	passed(t, "an insert under the tenant's batch", h.Create(&BatchMetadata{BatchID: "batch_mine", Key: "k", Value: "v"}).Error)
 }

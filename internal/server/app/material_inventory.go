@@ -418,12 +418,21 @@ func inspectRequiredMaterials(ctx context.Context, dataDir, served string, st *s
 		return MaterialInventory{}, err
 	}
 	for _, point := range points {
-		path, err := contained(MaterialBenchmarkDetail, artifactRoot, reference(point.DetailPath))
+		// A detail file reaches the other members after its reference does,
+		// like a logo: absent here, it is pending replication (ADR 0095
+		// decision 13).
+		detail := reference(point.DetailPath)
+		pending, err := pendingMaterialReference(root, artifactRoot, detail)
 		if err != nil {
 			return MaterialInventory{}, fmt.Errorf("%s material: %w", MaterialBenchmarkDetail, err)
 		}
-		if path == "" {
+		if pending != "" {
+			result.Pending = append(result.Pending, pending)
 			continue
+		}
+		path, err := containedMaterialPath(artifactRoot, detail)
+		if err != nil {
+			return MaterialInventory{}, fmt.Errorf("%s material: %w", MaterialBenchmarkDetail, err)
 		}
 		if err := add(MaterialBenchmarkDetail, path); err != nil {
 			return MaterialInventory{}, err

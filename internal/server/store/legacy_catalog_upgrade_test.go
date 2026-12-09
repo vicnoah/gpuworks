@@ -111,7 +111,7 @@ func TestLegacyCatalogV68UpgradeToHeadPreservesOwnership(t *testing.T) {
 			// The current Go structs contain future columns. Replace only the
 			// catalog with literal v68 wire storage, retaining its migration ledger.
 			legacyCatalogRows(t, db, sourceColumn)
-			st := &Store{db: db}
+			st := &Store{db: db, storeState: &storeState{}}
 			for attempt := 0; attempt < 2; attempt++ {
 				if err := st.migrate(); err != nil {
 					t.Fatalf("start %d: %v", attempt, err)

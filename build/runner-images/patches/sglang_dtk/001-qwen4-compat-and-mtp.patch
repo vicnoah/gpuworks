@@ -1,0 +1,199 @@
+--- a/sglang/srt/utils/hf_transformers/common.py
++++ b/sglang/srt/utils/hf_transformers/common.py
+@@ -278,6 +278,48 @@
+ except ImportError:
+     pass
+ 
++# The released Qwen4-35B-A3B checkpoints name this architecture qwen4_moe,
++# while this build carries the pre-release qwen4_exp names for the same model.
++# Answer to the released names and rename the model as the config is built, so
++# the ~8 places that match on the qwen4_exp names keep working.
++# (GPUWORKS_QWEN4_MOE_ALIAS)
++class _Qwen4MoeConfigAlias(Qwen4ExpConfig):
++    model_type = "qwen4_moe"
++
++    # Own __init__ on purpose: transformers turns config subclasses into
++    # dataclasses, and one without its own __init__ gets a generated one that
++    # leaves the nested configs as dicts.
++    def __init__(self, **kwargs):
++        kwargs = dict(kwargs)
++        for key, sub_model_type in (
++            ("text_config", "qwen4_exp_text"),
++            ("vision_config", "qwen4_exp"),
++        ):
++            sub = kwargs.get(key)
++            if isinstance(sub, dict) and str(sub.get("model_type", "")).startswith(
++                "qwen4_moe"
++            ):
++                kwargs[key] = {**sub, "model_type": sub_model_type}
++        if kwargs.get("architectures") == ["Qwen4MoeForConditionalGeneration"]:
++            kwargs["architectures"] = ["Qwen4ExpForConditionalGeneration"]
++        super().__init__(**kwargs)
++        self.model_type = "qwen4_exp"
++
++
++class _Qwen4ExpConfigAlias(_Qwen4MoeConfigAlias):
++    # `get_config` reloads the config through the registry entry for the
++    # model_type it ends up with — qwen4_exp — and that reload reads the file
++    # again, so this entry has to rename the released names too. Its own
++    # __init__ keeps the dataclass machinery from generating one.
++    model_type = "qwen4_exp"
++
++    def __init__(self, **kwargs):
++        super().__init__(**kwargs)
++
++
++_CONFIG_REGISTRY["qwen4_moe"] = _Qwen4MoeConfigAlias
++_CONFIG_REGISTRY["qwen4_exp"] = _Qwen4ExpConfigAlias
++
+ # Bare register: `get_config` re-parses every registry entry through its own
+ # class, so AutoConfig need not resolve to it.
+ #
+--- a/sglang/srt/utils/common.py
++++ b/sglang/srt/utils/common.py
+@@ -417,6 +417,18 @@
+     return importlib.util.find_spec("flashinfer") is not None and is_cuda()
+ 
+ 
++def is_tokenspeed_mla_available():
++    """
++    Check whether the TokenSpeed MLA kernels are usable.
++
++    This build imports this helper from sglang.srt.utils in
++    layers/attention/tokenspeed_mla_backend.py but never defines it; the
++    kernels are CUDA ones, so HCU reports them unavailable.
++    (GPUWORKS_TOKENSPEED_HELPER)
++    """
++    return importlib.util.find_spec("tokenspeed_mla") is not None and is_cuda()
++
++
+ def is_nvidia_cublas_version_ge_12_9():
+     """
+     temporary fix for issue #11272 (cublas 12.9+)
+--- a/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py
++++ b/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py
+@@ -275,6 +275,17 @@
+     def __call__(self, *args, **kwargs):
+         return self._graph_call(*args, **kwargs)
+ 
++    # inspect.signature() cannot read this callable object, and
++    # ModelRunner asks it whether the model's forward takes pp_proxy_tensors.
++    # Every call goes to the wrapped function, so report its signature.
++    # (GPUWORKS_GRAPH_CALLABLE_SIGNATURE)
++    @property
++    def __signature__(self):
++        import inspect as _inspect
++
++        return _inspect.signature(self._eager_call)
++
++
+     def run_eager(self, *args, **kwargs):
+         return self._eager_call(*args, **kwargs)
+ 
+--- a/sglang/srt/layers/attention/qsa/sparse_attn.py
++++ b/sglang/srt/layers/attention/qsa/sparse_attn.py
+@@ -484,6 +484,25 @@
+     group_size = num_q_heads // num_kv_heads
+     block_m = max(16, triton.next_power_of_2(group_size))
+     block_n, warps, stages = _get_best_config(total_q)
++    # (GPUWORKS_QSA_DECODE_LDS) The config table is measured on L20/H20. On
++    # gfx936, head_dim 256 with BF16 K/V at block_n 64 and 2 stages asks for
++    # 66 KB of shared memory and the card has 64 KB. Same measured fallback
++    # the two prefill paths in this file already apply.
++    kv_is_fp8 = k.element_size() == 1
++    device_arch = getattr(
++        torch.cuda.get_device_properties(q.device), "gcnArchName", ""
++    ).split(":", 1)[0]
++    if (
++        device_arch == "gfx936"
++        and head_dim == 256
++        and not kv_is_fp8
++        and block_n == 64
++        and stages == 2
++    ):
++        if total_q <= 64:
++            stages = 1
++        else:
++            block_n = 32
+     out = torch.empty_like(q)
+     _sparse_gqa_chunk_prefill[(1, (cu_q.shape[0] - 1) * num_kv_heads)](
+         q,
+--- a/sglang/srt/layers/attention/qsa/mqa.py
++++ b/sglang/srt/layers/attention/qsa/mqa.py
+@@ -694,10 +694,17 @@
+     score_scale: Optional[float] = None,
+ ) -> torch.Tensor:
+     """Request-relative prefill scoring; see ``tilelang_qsa_mqa_prefill_relative``."""
+-    if q.is_cuda and HAS_TILELANG:
+-        return tilelang_qsa_mqa_prefill_relative(
+-            q, k, row_starts, row_ends, width, score_scale
+-        )
++    # (GPUWORKS_QSA_RELATIVE_FALLBACK) Same shape as qsa_mqa_prefill and
++    # qsa_mqa_decode: HCU's TileLang cannot compile this kernel (Downcast from
++    # tirx.Sub to ir.IntImm), so take the torch path there, and treat a
++    # TileLang failure anywhere else as a fallback rather than a crash.
++    if q.is_cuda and HAS_TILELANG and not _is_hcu:
++        try:
++            return tilelang_qsa_mqa_prefill_relative(
++                q, k, row_starts, row_ends, width, score_scale
++            )
++        except Exception as exc:
++            _warn_tilelang_fallback("prefill_relative", str(exc))
+     return torch_qsa_mqa_prefill_relative(
+         q, k, row_starts, row_ends, width, score_scale
+     )
+--- a/sglang/srt/layers/attention/glm5_next/kpool/indexer.py
++++ b/sglang/srt/layers/attention/glm5_next/kpool/indexer.py
+@@ -15,7 +15,21 @@
+ from sglang.srt.configs.model_config import get_dsa_index_kpool
+ from sglang.srt.environ import envs
+ from sglang.srt.layers import deep_gemm_wrapper
+-from sglang.srt.layers.attention.glm5_next.dsa_backend import TopkTransformMethod
++try:
++    from sglang.srt.layers.attention.glm5_next.dsa_backend import TopkTransformMethod
++except ImportError:  # (GPUWORKS_KPOOL_CIRCULAR_IMPORT)
++    # dsa_backend imports kpool.planner at module level, so whoever imports
++    # dsa_backend first (the speculative worker does) arrives here while it is
++    # still initializing. Resolve the enum on first use instead.
++    class _LazyTopkTransformMethod:
++        def __getattr__(self, name):
++            from sglang.srt.layers.attention.glm5_next.dsa_backend import (
++                TopkTransformMethod as _TopkTransformMethod,
++            )
++
++            return getattr(_TopkTransformMethod, name)
++
++    TopkTransformMethod = _LazyTopkTransformMethod()
+ from sglang.srt.layers.attention.glm5_next.indexer import (
+     DUAL_STREAM_TOKEN_THRESHOLD,
+     BaseIndexerMetadata,
+--- a/sglang/srt/speculative/eagle_utils.py
++++ b/sglang/srt/speculative/eagle_utils.py
+@@ -52,6 +52,12 @@
+ _is_xpu = is_xpu()
+ _is_cpu = is_cpu()
+ _is_hcu = is_hcu()
++# (GPUWORKS_EAGLE_DEVICE_GLOBALS) This build reads _is_npu (eagle_sample's
++# greedy check) and _is_musa without defining them.
++from sglang.srt import utils as _gpuworks_sgl_utils  # noqa: E402
++
++_is_npu = bool(getattr(_gpuworks_sgl_utils, "is_npu", lambda: False)())
++_is_musa = bool(getattr(_gpuworks_sgl_utils, "is_musa", lambda: False)())
+ 
+ logger = logging.getLogger(__name__)
+ 
+--- a/sglang/srt/speculative/eagle_worker_v2.py
++++ b/sglang/srt/speculative/eagle_worker_v2.py
+@@ -483,6 +483,12 @@
+             self.topk,
+             self.speculative_num_steps,
+             seed_dsa_topk_from_draft_extend=self.seed_dsa_topk_from_draft_extend,
++            # (GPUWORKS_MTP_QSA_PROFILE) Qwen4's MTP layer carries the same
++            # sparse attention as the target, so the draft needs the QSA
++            # backend. The multi-layer worker passes this; this one did not,
++            # and the first draft forward then fails with "QSA backend did
++            # not provide indexer metadata". None for non-QSA models.
++            qsa_profile=parse_qsa_profile(self.draft_runner.model_config.hf_config),
+         )
+ 
+         # Initialize decode attention backend

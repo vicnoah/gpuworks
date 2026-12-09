@@ -19,10 +19,25 @@ func (s *Store) explainUsage(ctx context.Context, hourly bool, f UsageFilter) (s
 	if !hourly {
 		r = usageDays(0, 1)
 	}
-	stmt := f.where(s.reader().Session(&gorm.Session{DryRun: true}).Table(r.table).
-		Where(r.column+" >= ? AND "+r.column+" < ?", r.from, r.to)).
-		Select("api_key_id, user_id, deployment_id, source, " + usageSums).
-		Group("api_key_id, user_id, deployment_id, source").Find(&[]UsageGroup{}).Statement
+	return s.explainStatement(ctx, f.where(r.rows(s.reader().Session(&gorm.Session{DryRun: true}))).
+		Select("api_key_id, user_id, deployment_id, source, "+usageSums).
+		Group("api_key_id, user_id, deployment_id, source"))
+}
+
+// explainKeyUsage is the query plan of one of TenantStore.UsageByKey's two
+// range reads (tests).
+func (s *Store) explainKeyUsage(ctx context.Context, tenant TenantID, hourly bool) (string, error) {
+	r := usageHours(0, 1)
+	if !hourly {
+		r = usageDays(0, 1)
+	}
+	return s.explainStatement(ctx, s.InTenant(tenant).usageIn(s.reader().Session(&gorm.Session{DryRun: true}), r).
+		Where("api_key_id <> 0").Select("api_key_id, "+usageSums).Group("api_key_id"))
+}
+
+// explainStatement is the query plan of q, a dry run (tests).
+func (s *Store) explainStatement(ctx context.Context, q *gorm.DB) (string, error) {
+	stmt := q.Find(&[]UsageGroup{}).Statement
 	var rows []struct {
 		ID, Parent, Notused int
 		Detail              string
@@ -55,11 +70,11 @@ func TestUsageQueriesSumBucketsAndGroups(t *testing.T) {
 	if err := st.AddUsage(ctx, delta); err != nil {
 		t.Fatal(err)
 	}
-	buckets, err := st.UsageHourBuckets(ctx, h(0), h(5), UsageFilter{})
+	buckets, err := st.UsageHourBucketsAcrossTenants(ctx, h(0), h(5), UsageFilter{})
 	if err != nil || len(buckets) != 2 || buckets[0].Bucket != h(1) || buckets[1].Requests != 3 || buckets[1].PromptTokens != 300 {
 		t.Fatalf("buckets = %+v %v", buckets, err)
 	}
-	groups, err := st.UsageHourGroups(ctx, h(0), h(24), UsageFilter{APIKeyID: 3})
+	groups, err := st.UsageHourGroupsAcrossTenants(ctx, h(0), h(24), UsageFilter{APIKeyID: 3})
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("key 3 groups = %+v %v", groups, err)
 	}
@@ -68,41 +83,42 @@ func TestUsageQueriesSumBucketsAndGroups(t *testing.T) {
 			t.Fatalf("key 3 on 17 = %+v", g)
 		}
 	}
-	if g, _ := st.UsageHourGroups(ctx, h(0), h(24), UsageFilter{KeylessOnly: true}); len(g) != 1 || g[0].Source != uint8(uxrecord.SourcePlayground) {
+	if g, _ := st.UsageHourGroupsAcrossTenants(ctx, h(0), h(24), UsageFilter{KeylessOnly: true}); len(g) != 1 || g[0].Source != uint8(uxrecord.SourcePlayground) {
 		t.Fatalf("keyless = %+v", g)
 	}
-	if g, _ := st.UsageHourGroups(ctx, h(0), h(24), UsageFilter{Source: 1 + uint8(uxrecord.SourcePlayground)}); len(g) != 1 {
+	if g, _ := st.UsageHourGroupsAcrossTenants(ctx, h(0), h(24), UsageFilter{Source: 1 + uint8(uxrecord.SourcePlayground)}); len(g) != 1 {
 		t.Fatalf("playground = %+v", g)
 	}
-	if g, _ := st.UsageHourGroups(ctx, h(0), h(24), UsageFilter{DeploymentID: 18}); len(g) != 1 {
+	if g, _ := st.UsageHourGroupsAcrossTenants(ctx, h(0), h(24), UsageFilter{DeploymentID: 18}); len(g) != 1 {
 		t.Fatalf("deployment 18 = %+v", g)
 	}
 	loc := time.UTC
 	if err := st.RollupUsageDay(ctx, 20261022, loc); err != nil {
 		t.Fatal(err)
 	}
-	days, err := st.UsageDayBuckets(ctx, 20261001, 20261101, UsageFilter{})
+	days, err := st.UsageDayBucketsAcrossTenants(ctx, 20261001, 20261101, UsageFilter{})
 	if err != nil || len(days) != 1 || days[0].Bucket != 20261022 || days[0].Requests != 5 {
 		t.Fatalf("days = %+v %v", days, err)
 	}
-	if dg, _ := st.UsageDayGroups(ctx, 20261022, 20261023, UsageFilter{}); len(dg) != 4 {
+	if dg, _ := st.UsageDayGroupsAcrossTenants(ctx, 20261022, 20261023, UsageFilter{}); len(dg) != 4 {
 		t.Fatalf("day groups = %+v", dg)
 	}
 	rolled, err := st.UsageRolledDays(ctx, 20261020, 20261025)
 	if err != nil || len(rolled) != 1 || !rolled[20261022] {
 		t.Fatalf("rolled = %v %v", rolled, err)
 	}
-	firstHour, firstDay, err := st.UsageEarliest(ctx)
+	firstHour, firstDay, err := st.UsageEarliestAcrossTenants(ctx)
 	if err != nil || firstHour != h(1) || firstDay != 20261022 {
 		t.Fatalf("earliest = %d %d %v", firstHour, firstDay, err)
 	}
-	byKey, err := st.UsageByKey(ctx, 20261022, 20261023, h(5), h(6))
+	byKey, err := st.InTenant(DefaultTenantID).UsageByKey(ctx, 20261022, 20261023, h(5), h(6))
 	if err != nil || byKey[3].Requests != 3 || byKey[4].Requests != 2 || byKey[0].Requests != 0 {
 		t.Fatalf("by key = %+v %v", byKey, err)
 	}
 }
 
-// Ranges read the primary key, a key filter the key index: never the table.
+// Ranges read the primary key, a key filter the key index, one tenant the
+// tenant index: never the table.
 func TestUsageQueriesUseTheirIndexes(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -122,6 +138,21 @@ func TestUsageQueriesUseTheirIndexes(t *testing.T) {
 		}
 		if !strings.Contains(plan, tc.want) {
 			t.Errorf("hourly=%v filter=%+v: plan %s", tc.hourly, tc.filter, plan)
+		}
+	}
+	// One tenant's keys read the tenant's rows in range by the tenant
+	// index: the grouping sorts those rows, never the table (ADR 0099
+	// decision 3).
+	for _, tc := range []struct {
+		hourly bool
+		want   string
+	}{{true, "idx_usage_hourly_tenant_hour"}, {false, "idx_usage_daily_tenant_day"}} {
+		plan, err := st.explainKeyUsage(ctx, 2, tc.hourly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(plan, "SEARCH") || !strings.Contains(plan, tc.want) || strings.Contains(plan, "SCAN usage_") {
+			t.Errorf("hourly=%v: the key usage of one tenant plans %s, want a search of %s", tc.hourly, plan, tc.want)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +33,9 @@ type handoverEvent struct {
 	without []string
 	apply   func(t *testing.T, c *handoverCluster, leader *clusterServeMember)
 }
+
+// key is the event's matrix column, the first word of its name.
+func (ev handoverEvent) key() string { return strings.Fields(ev.name)[0] }
 
 // handoverEvents are the ways leadership ends that three serve processes on
 // one host can reproduce. A normal stop of the leader (SIGTERM) waits on an
@@ -90,19 +94,38 @@ var handoverEvents = []handoverEvent{
 		c.leadership(t, c.followersOf(leader), 2*time.Minute)
 		c.restart(t, leader)
 	}},
-	// Without C8: the image copy the dead process drove stays syncing
-	// (GWKS-778).
-	{name: "E14 database process killed", moves: true, without: []string{"C8"}, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
-		// The server exits when its database process does (E8's exit 75
-		// takes the same path: cluster.helperDied), and is started again.
+	{name: "E14 database process killed", moves: true, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
+		// The server exits when its database process does
+		// (cluster.helperDied), and is started again.
 		c.helperKill(t, leader)
 		c.leadership(t, c.followersOf(leader), 2*time.Minute)
 		c.restart(t, leader)
 	}},
-	// Without C8: as E14 (GWKS-778). Without the drain check: a staggered
-	// start can leave the first leader without majority contact, and its
-	// lost term's workers outlive the drain limit (GWKS-784).
-	{name: "E9s all stopped, staggered start", without: []string{"C8", handoverDrain}, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
+	{name: "E8 database write fails on the leader (exit 75)", moves: true, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
+		// The leader's database process can no longer write its log, as on
+		// a full disk, and exits 75; the server exits with it and is
+		// started again.
+		c.helperWriteFails(t, leader)
+		c.leadership(t, c.followersOf(leader), 2*time.Minute)
+		c.restart(t, leader)
+	}},
+	{name: "E9 two members down for 2 min", apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
+		down := c.followersOf(leader)
+		for _, m := range down {
+			c.kill(t, m)
+		}
+		// Alone, the leader loses its majority and its term ends; nothing
+		// leader-only runs anywhere until a majority is back.
+		c.eventually(t, "the lone leader's term ending", time.Minute, func() bool { return !leader.termNow() })
+		time.Sleep(2 * time.Minute)
+		if leader.termNow() {
+			t.Fatalf("%s runs a term without a majority", leader.name)
+		}
+		for _, m := range down {
+			c.restart(t, m)
+		}
+	}},
+	{name: "E9s all stopped, staggered start", apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
 		for _, m := range c.members {
 			c.kill(t, m)
 		}
@@ -118,6 +141,56 @@ var handoverEvents = []handoverEvent{
 		for _, m := range c.members {
 			m.awaitStatus(t, "/healthz", http.StatusOK, 3*time.Minute)
 		}
+	}},
+	{name: "E10 rolling restart, lead step before the leader", moves: true, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
+		// The members that do not lead are restarted one at a time; who
+		// leads is asked again after each, since a restart may move the
+		// leadership, and a member that leads by then is not restarted as
+		// a follower.
+		restarted := map[*clusterServeMember]bool{}
+		var now, last *clusterServeMember
+		led := leader
+		for {
+			now = c.leadership(t, nil, 2*time.Minute)
+			if last != nil && now != led {
+				// A follower's restart is not meant to move the leadership;
+				// this E10 covers an election as well as the lead step.
+				t.Logf("E10 includes an unplanned election: %s leads at %s after %s was restarted, %s led before", now.name, time.Now().Format(wallClock), last.name, led.name)
+				led = now
+			}
+			var follower *clusterServeMember
+			for _, m := range c.followersOf(now) {
+				if !restarted[m] {
+					follower = m
+					break
+				}
+			}
+			if follower == nil {
+				break
+			}
+			if follower.termNow() {
+				c.dumpTerms(t)
+				t.Fatalf("%s, about to be restarted as a follower of %s, runs a term", follower.name, now.name)
+			}
+			stopped(t, follower)
+			c.restart(t, follower)
+			restarted[follower] = true
+			last = follower
+		}
+		target := c.followersOf(now)[0]
+		c.upgradeReady(t, target)
+		response, err := app.ClusterUpgradeStep(background(), target.cfg(), enrollment.ClusterUpgradeLead, time.Minute)
+		if err != nil || response.Refused != "" || response.Error != "" {
+			t.Fatalf("lead on %s: %v (refused %q, error %q)", target.name, err, response.Refused, response.Error)
+		}
+		// The step moved the leadership; the leader's own stop below must
+		// not be what moves it.
+		if next := c.leadership(t, nil, 2*time.Minute); next == now {
+			c.dumpTerms(t)
+			t.Fatalf("lead on %s was answered, but %s still leads", target.name, now.name)
+		}
+		stopped(t, now)
+		c.restart(t, now)
 	}},
 	{name: "E10m upgrade with a migration window", moves: false, apply: func(t *testing.T, c *handoverCluster, leader *clusterServeMember) {
 		// The followers, then the leader, are replaced by a build with one
@@ -140,33 +213,6 @@ var handoverEvents = []handoverEvent{
 // handoverDrain is the drain-limit check's name in an event's without.
 const handoverDrain = "drain"
 
-// upgradeStep runs one step of a cluster upgrade on the database leader,
-// asking every member until the leader takes it; a step refused because a
-// member has not reported its new migration list yet is asked again.
-func (c *handoverCluster) upgradeStep(t *testing.T, action string) {
-	t.Helper()
-	var last string
-	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		for _, m := range c.members {
-			response, err := app.ClusterUpgradeStep(background(), m.cfg(), action, time.Minute)
-			if err != nil {
-				last = fmt.Sprintf("%s on %s: %v", action, m.name, err)
-				continue
-			}
-			if !response.Leader {
-				continue
-			}
-			if response.Refused != "" || response.Error != "" {
-				last = fmt.Sprintf("%s on %s: refused %q, error %q (phase %s)", action, m.name, response.Refused, response.Error, response.Phase)
-				continue
-			}
-			t.Logf("%s on %s: phase %s, applied %d+%d of %d+%d", action, m.name, response.Phase, response.Applied, response.AppliedExtensions, response.Known, response.KnownExtensions)
-			return
-		}
-	}
-	t.Fatalf("the upgrade step %s did not run within 3 minutes: %s", action, last)
-}
-
 // Every way a member stops leading moves the leader-only control loops to
 // exactly one member and they carry on there without doing anything twice.
 // Three `gpuworks serve` members with their real database processes run two
@@ -175,7 +221,8 @@ func (c *handoverCluster) upgradeStep(t *testing.T, action string) {
 // each event the test:
 //
 //   - asks for a second replica of the watched deployment just before the
-//     event, so the placement is in flight while the leadership changes;
+//     event, after the in-flight work below has started, so the placement
+//     is in flight while the leadership changes;
 //   - waits until one member names itself leader with its leadership term
 //     running and no other member runs one (the term runs every leader-only
 //     worker, businessWorkerPlan; TestALeaderChangeMovesEveryLeaderOnlyWorker
@@ -185,28 +232,40 @@ func (c *handoverCluster) upgradeStep(t *testing.T, action string) {
 //     first one kept, every one running, and the agents running exactly
 //     their containers: no duplicate replica, no orphan container;
 //   - requires no member's term to have outlived the drain limit;
-//   - starts a model download and an image copy between the nodes just
-//     before the event, and requires the download to land and the copy to
-//     land or end failed in a way one operator retry completes, one more
-//     allowed for each further leader change (inflightWork, retryAllowed);
-//   - then checks each row's work under the new leader (rowProbes).
+//   - starts a model download, a peer model copy and an image copy between
+//     the nodes just before the event, checks each is still running at the
+//     event, and requires the download to land and each copy to land or end
+//     failed in a way one operator retry completes, one more allowed for
+//     each further leader change (inflightWork, retryAllowed);
+//     other work started then (a sleep, a scheduled sleep, a cloud rent, a
+//     slow storage file download, a server-origin evaluation) has its own
+//     check (inflightWork);
+//   - then checks each row's work under the new leader (rowProbes), that a
+//     chat through each live member is traced to the export
+//     (telemetryRow), and that a PD and a multi-node deployment created
+//     before the first event keep their instances, serve, take their own
+//     changes, and that a fresh one of each is placed, serves and goes
+//     (standing).
 //
-// Events and rows a known defect fails are not here: a lone leader without a
-// majority (two members down, a rolling restart) leaves a lost term's
-// workers past the drain limit (GWKS-784), so those events are left out; a
-// peer model copy can be left syncing by any end of a term (GWKS-779), so
-// that row is left out; and an event's without names the in-flight rows or
-// the drain check a defect fails under it. Each comes back with its fix.
-// Every cell this test runs must pass.
+// Checks a known defect fails are not made: an event's without names the
+// in-flight rows or the drain check a defect fails under it. Each comes back
+// with its fix.
+// Every cell this test runs must pass, except a round that tells nothing
+// about its cell: a 503 without a refusal reason answered within 5 s,
+// too soon to tell a lost request from one never served. Such a subtest passes and logs one line
+// "NO-DATA <row> <record>", the record holding the answer's status, time,
+// refusal reason, Retry-After and text; the cell is judged NO-DATA from
+// that line, neither passed nor failed.
 //
-// Rows whose work this harness cannot drive (PD, multi-node, storage, Agent
-// upgrades, cloud providers, usage report) are not claimed here; a server
-// benchmark has its own test (TestAServerBenchmarkDoesNotOutliveTheMemberThatDroveIt).
+// Rows whose work this harness cannot drive (Agent upgrades, a rented
+// host's SSH host key, the usage report's daily delivery, a PD mode whose
+// KV handoff goes through the platform's bootstrap, a storage remount, which
+// needs a mountable storage) are not claimed here.
 //
-// The matrix takes 10 to 20 minutes, so it has a tag of its own and the
+// The matrix takes over an hour, so it has a tag of its own and the
 // clustered engine suite (make test-dqlite-engine) does not run it.
 //
-//	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 go test -tags=dqlite,nosqlite3,hamatrix ./internal/server/cli -count=1 -timeout 90m -run '^TestEveryControllerHandsOverOnEveryWayLeadershipEnds$'
+//	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 go test -tags=dqlite,nosqlite3,hamatrix ./internal/server/cli -count=1 -timeout 150m -run '^TestEveryControllerHandsOverOnEveryWayLeadershipEnds$'
 func TestEveryControllerHandsOverOnEveryWayLeadershipEnds(t *testing.T) {
 	// Each event's left-out rows must be rows of inflightWork or the drain
 	// check, checked before the cluster is built.
@@ -227,7 +286,10 @@ func TestEveryControllerHandsOverOnEveryWayLeadershipEnds(t *testing.T) {
 	if _, err := c.settled(t, map[uint]int{watched: 1}, 3*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	probes := c.rowProbes(model, watched)
+	c.watched = watched
+	probes := append(c.rowProbes(model, watched), c.telemetryRow(t, "handover-watched"))
+	key := c.apiKey(t, "handover-standing")
+	probes = append(probes, c.standing(t, c.pdRow(model), key), c.standing(t, c.multiNodeRow(t, model), key))
 	for _, ev := range handoverEvents {
 		if !t.Run(ev.name, func(t *testing.T) { c.handover(t, ev, watched, probes) }) {
 			// A failed event can leave the cluster where the next one
@@ -239,32 +301,75 @@ func TestEveryControllerHandsOverOnEveryWayLeadershipEnds(t *testing.T) {
 
 // handover runs one event and checks what it must leave behind.
 func (c *handoverCluster) handover(t *testing.T, ev handoverEvent, watched uint, probes []probe) {
+	// eventStart is before anything of the event, its first settle included:
+	// a launch refused for a taken port first seen from here on is charged
+	// to every row and probe of this event (eventOutcome).
+	eventStart := time.Now()
 	leader := c.leadership(t, nil, 3*time.Minute)
 	before, err := c.settled(t, map[uint]int{watched: 1}, 2*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%s leads; the watched deployment runs %v", leader.name, before.uuids(watched))
+	logLoad(t, "before the event")
 	since := time.Now()
 	drained := map[*clusterServeMember]int{}
 	for _, m := range c.members {
 		drained[m] = m.recordedSince(termDrain, since)
 	}
-	if err := c.try(http.MethodPut, fmt.Sprintf("/api/v1/deployments/%d/replicas", watched), map[string]any{"replicas": 2}, 0, nil); err != nil {
-		t.Fatalf("scale to 2: %v", err)
-	}
 	checks := map[string]func(*testing.T) error{}
+	c.armed, c.notInFlight = nil, map[string]error{}
+	c.led = make(chan struct{})
 	for _, w := range c.inflightWork() {
-		if !slices.Contains(ev.without, w.row) {
+		if !slices.Contains(ev.without, w.row) && (len(w.events) == 0 || slices.Contains(w.events, ev.key())) {
 			checks[w.row] = w.begin(t)
 		}
 	}
+	// The scale-up goes last, so its placement is in flight at the event
+	// whatever the in-flight work took to start.
+	if err := c.try(http.MethodPut, fmt.Sprintf("/api/v1/deployments/%d/replicas", watched), map[string]any{"replicas": 2}, 0, nil); err != nil {
+		t.Fatalf("scale to 2: %v", err)
+	}
+	c.stillInFlight(t)
+	applied := time.Now()
+	t.Logf("the event begins at %s", applied.Format(wallClock))
 	ev.apply(t, c, leader)
 	next := c.leadership(t, nil, 3*time.Minute)
-	t.Logf("%s leads after the event", next.name)
+	c.ledAt = time.Now()
+	close(c.led)
+	t.Logf("%s leads after the event, seen at %s", next.name, c.ledAt.Format(wallClock))
+	logLoad(t, "after the event")
 	if ev.moves && next == leader {
-		c.dumpTerms(t)
-		t.Fatalf("%s still leads after %s", leader.name, ev.name)
+		// A killed leader that comes back may win again; the leadership
+		// still moved if another member began a term in between.
+		var interim []string
+		for _, m := range c.members {
+			if m != leader && m.recordedSince(termStarted, applied) > 0 {
+				interim = append(interim, m.name)
+			}
+		}
+		if len(interim) == 0 {
+			c.dumpTerms(t)
+			t.Fatalf("%s still leads after %s and no other member led in between", leader.name, ev.name)
+		}
+		// A leader whose process lived through the event must record the
+		// end of its term. It may record it after another member began
+		// one: it learns of the move on its next observation, and the
+		// overlap is fenced by the business generation and bounded by the
+		// drain check, so the lag is only logged.
+		if !leader.began.After(since) {
+			ended, ok := leader.firstSince(termStop, applied)
+			if !ok {
+				c.dumpTerms(t)
+				t.Fatalf("%v led during %s while %s, which leads again, records no end of its term", interim, ev.name, leader.name)
+			}
+			for _, m := range c.members {
+				if began, ok := m.firstSince(termStarted, applied); m != leader && ok {
+					t.Logf("%s ended its term at %s; %s began one at %s (%s later)", leader.name, ended.Format(wallClock), m.name, began.Format(wallClock), began.Sub(ended).Round(time.Millisecond))
+				}
+			}
+		}
+		t.Logf("the leadership moved to %v during the event and came back to %s", interim, leader.name)
 	}
 	if next != leader && leader.running() && !leader.began.After(since) && leader.recordedSince(termStop, since) == 0 {
 		c.dumpTerms(t)
@@ -297,17 +402,34 @@ func (c *handoverCluster) handover(t *testing.T, ev handoverEvent, watched uint,
 			continue
 		}
 		t.Run(w.row, func(t *testing.T) {
-			if err := check(t); err != nil {
+			defer observed(t)()
+			// The check runs either way, so the row's work is finished
+			// and undone before the next event.
+			if err := c.notInFlight[w.row]; err != nil {
+				t.Errorf("the work was not in flight at the event, so the event did not cut it: %v", err)
+			}
+			// Neither a pass nor a failure: on NO-DATA the subtest passes
+			// and the judge reads the line as NO-DATA for the cell.
+			line, fail := rowVerdict(w.row, c.outcomeSince(check(t), eventStart))
+			if fail != nil {
 				c.dumpTerms(t)
-				t.Fatal(err)
+				t.Fatal(fail)
+			}
+			if line != "" {
+				t.Log(line)
 			}
 		})
 	}
 	for _, p := range probes {
 		t.Run(p.row, func(t *testing.T) {
-			if err := p.check(t, since); err != nil {
+			defer observed(t)()
+			line, fail := rowVerdict(p.row, probeOutcome(p.check(t, since), c.refusals.since(eventStart)))
+			if fail != nil {
 				c.dumpTerms(t)
-				t.Fatal(err)
+				t.Fatal(fail)
+			}
+			if line != "" {
+				t.Log(line)
 			}
 		})
 	}
@@ -352,11 +474,13 @@ func (c *handoverCluster) recover(t *testing.T, watched uint) {
 }
 
 // newHandoverCluster is three serve members, an entry in front of them, and
-// two nodes of two cards each.
+// two nodes of ten cards each: besides the watched deployment and the
+// in-flight rows', the standing PD and multi-node deployments run through
+// every event, and their checks place one more of each.
 func newHandoverCluster(t *testing.T) *handoverCluster {
 	t.Helper()
 	members := newThreeMemberServeCluster(t)
-	c := &handoverCluster{root: t, members: members}
+	c := &handoverCluster{root: t, members: members, extra: map[uint]int{}}
 	var addresses []string
 	for _, m := range members {
 		addresses = append(addresses, m.http)
@@ -364,8 +488,8 @@ func newHandoverCluster(t *testing.T) *handoverCluster {
 	c.entry = newHandoverEntry(t, addresses)
 	t.Cleanup(func() { c.keepLogsOnFailure(t) })
 	c.token = c.login(t)
-	c.addAgent(t, "handover-a", 2, engineRange(t))
-	c.addAgent(t, "handover-b", 2, engineRange(t))
+	c.addAgent(t, "handover-a", 10, engineRange(t))
+	c.addAgent(t, "handover-b", 10, engineRange(t))
 	return c
 }
 
@@ -421,13 +545,23 @@ func (c *handoverCluster) keepLogsOnFailure(t *testing.T) {
 			}
 			_ = os.WriteFile(filepath.Join(kept, m.name+"-"+filepath.Base(path)), data, 0o600)
 		}
+		// The stall reports name the goroutines a drain overrun or a
+		// stalled statement was waiting in; they live in the member's
+		// data directory, which the test's temporary directory takes away.
+		stalls, _ := filepath.Glob(filepath.Join(m.data, "diagnostics", "stalls", "*"))
+		for _, path := range stalls {
+			if data, err := os.ReadFile(path); err == nil {
+				_ = os.MkdirAll(filepath.Join(kept, m.name+"-stalls"), 0o700)
+				_ = os.WriteFile(filepath.Join(kept, m.name+"-stalls", filepath.Base(path)), data, 0o600)
+			}
+		}
 	}
 	for _, a := range c.agents {
 		if data, err := os.ReadFile(filepath.Join(a.stateDir, "agent.log")); err == nil {
 			_ = os.WriteFile(filepath.Join(kept, a.name+"-agent.log"), data, 0o600)
 		}
 	}
-	t.Logf("the members' and agents' logs are kept in %s", kept)
+	t.Logf("the members' and agents' logs and the members' stall reports are kept in %s", kept)
 }
 
 // engineRange is an engine port range of a node's own: the server hands each

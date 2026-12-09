@@ -242,7 +242,14 @@ func (i *nodeImages) fetchAndLoadImageArchive(ctx context.Context, d runtime.Dri
 		return failed(message), true
 	}
 
-	i.deps.report(proto.ImageNodeStatus{ImageRef: p.CanonicalRef, State: "syncing", TransferID: p.TransferID, SizeBytes: p.SizeBytes, Message: "loading image archive"})
+	// The whole archive is on disk: the loading report carries it as done,
+	// since it may take the place of the download's last sample (the
+	// progress gate keeps the latest of a second) and the server keeps the
+	// bytes of the last report that names any.
+	if info, statErr := os.Stat(archive); statErr == nil {
+		total = info.Size()
+	}
+	i.deps.report(proto.ImageNodeStatus{ImageRef: p.CanonicalRef, State: "syncing", TransferID: p.TransferID, SizeBytes: total, TransferredBytes: total, Message: "loading image archive"})
 	status, err := loadImageArchive(ctx, d, imageArchiveLoad{
 		CanonicalRef: p.CanonicalRef,
 		RuntimeName:  i.driverName(),

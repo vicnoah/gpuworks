@@ -13,7 +13,7 @@ import (
 
 func TestRevokeAPIKeyUnknownTargetDoesNotChangeExistingKey(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("keep", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("keep", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,11 +23,11 @@ func TestRevokeAPIKeyUnknownTargetDoesNotChangeExistingKey(t *testing.T) {
 	sub := st.Bus.Subscribe(4, "apikey")
 	defer sub.Close()
 	for _, target := range []string{"gw-unknown000", key, ""} {
-		if err := st.RevokeAPIKey(target); !errors.Is(err, ErrNotFound) {
+		if err := st.InTenant(DefaultTenantID).RevokeAPIKey(target); !errors.Is(err, ErrNotFound) {
 			t.Errorf("unknown target returned %v, want ErrNotFound", err)
 		}
 	}
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(DefaultTenantID).ListAPIKeys()
 	if err != nil || len(keys) != 1 || keys[0].RevokedAt != nil || !st.VerifyAPIKey(key) {
 		t.Fatalf("unknown target changed the existing key: rows=%d err=%v", len(keys), err)
 	}
@@ -40,7 +40,7 @@ func TestRevokeAPIKeyUnknownTargetDoesNotChangeExistingKey(t *testing.T) {
 
 func TestRevokeAPIKeyConcurrentRetriesPublishOnce(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("revoke", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("revoke", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestRevokeAPIKeyConcurrentRetriesPublishOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- st.RevokeAPIKey(auth.PrefixOf(key))
+			results <- st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key))
 		}()
 	}
 	wg.Wait()
@@ -62,7 +62,7 @@ func TestRevokeAPIKeyConcurrentRetriesPublishOnce(t *testing.T) {
 			t.Errorf("concurrent revoke: %v", err)
 		}
 	}
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(DefaultTenantID).ListAPIKeys()
 	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil || st.VerifyAPIKey(key) {
 		t.Fatalf("concurrent revoke did not retain one revoked key: rows=%d err=%v", len(keys), err)
 	}
@@ -85,7 +85,7 @@ func TestRevokeAPIKeyConcurrentRetriesPublishOnce(t *testing.T) {
 
 func TestRevokeAPIKeyWriteFailureRollsBackBeforePublishing(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("retain-on-failure", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("retain-on-failure", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,10 +101,10 @@ func TestRevokeAPIKeyWriteFailureRollsBackBeforePublishing(t *testing.T) {
 	t.Cleanup(func() { _ = st.db.Callback().Update().Remove(callback) })
 	sub := st.Bus.Subscribe(4, "apikey")
 	defer sub.Close()
-	if err := st.RevokeAPIKey(auth.PrefixOf(key)); !errors.Is(err, injected) {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key)); !errors.Is(err, injected) {
 		t.Fatalf("revoke error = %v, want injected failure", err)
 	}
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(DefaultTenantID).ListAPIKeys()
 	if err != nil || len(keys) != 1 || keys[0].RevokedAt != nil || !st.VerifyAPIKey(key) {
 		t.Fatalf("failed revocation committed changes: rows=%d err=%v", len(keys), err)
 	}

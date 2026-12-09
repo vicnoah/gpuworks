@@ -1,5 +1,11 @@
 package deploy
 
+import (
+	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
+)
+
 // vllm-omni takes over `vllm serve` only when the command line carries --omni
 // (vllm_omni/entrypoints/cli/main.py); without it the same image runs plain
 // vLLM. The adapter reads that switch, never the image name: an omni image
@@ -11,6 +17,34 @@ func isVLLMOmniLaunch(arguments []string) bool {
 		}
 	}
 	return false
+}
+
+// ImageWarnings reads the final server invocation; a model name, a shell
+// comment or an argument passed to another executable cannot request Omni.
+func (e vLLMEngine) ImageWarnings(launch ResolvedLaunch, image string, lookup ImageOmniLookup) []messages.Warning {
+	args := launchArguments(launch)
+	if script, ok := manualScriptEngineCommand(e.Name(), launch); ok {
+		args = script
+	}
+	if !isEngineServerCommand(e.Name(), args) || !isVLLMOmniLaunch(args) {
+		return nil
+	}
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return nil
+	}
+	params := map[string]any{"image": image}
+	var support *bool
+	if lookup != nil {
+		support = lookup(image)
+	}
+	if support == nil {
+		return []messages.Warning{{Code: messages.WarningVLLMOmniUnverified, Params: params, Severity: messages.SeverityWarning}}
+	}
+	if *support {
+		return nil
+	}
+	return []messages.Warning{{Code: messages.WarningVLLMOmniMissing, Params: params, Severity: messages.SeverityError}}
 }
 
 // DefaultApplicable leaves the GPU memory share of an omni launch to

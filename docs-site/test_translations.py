@@ -13,6 +13,48 @@ import translation_markers
 
 
 class TranslationTest(unittest.TestCase):
+    def test_adr_index_rejects_a_different_number_before_recording_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            name = "adr/README.md"
+            source, translated = root / "docs" / name, root / "docs-en" / name
+            for page in (source, translated):
+                page.parent.mkdir(parents=True)
+            for chinese, english in (("ADR 0091", "ADR 0091"),
+                                     ("[ADR 0091](a.md)", "[ADR 0091](b.md)"),
+                                     ("ADR 0091", "ADR [0091](b.md)")):
+                with self.subTest(chinese=chinese, english=english):
+                    source.write_text(f"# 索引\n\n## {chinese}\n提议中\n\n## 编号沿革\n")
+                    translated.write_text(f"# Index\n\n## {english}\nProposed\n\n## Numbering history\n")
+                    with redirect_stderr(io.StringIO()):
+                        check_translations.write(root, [name])
+                    self.assertEqual(check_translations.inspect(root)["errors"], [])
+                    wrong = translated.read_text().replace("0091", "0092", 1)
+                    translated.write_text(wrong)
+                    errors = check_translations.inspect(root)["errors"]
+                    self.assertEqual(len(errors), 1)
+                    self.assertRegex(errors[0], "ADR number mismatch:.*0091.*0092")
+                    with self.assertRaisesRegex(SystemExit, "0091.*0092"):
+                        check_translations.write(root, [name])
+                    self.assertEqual(translated.read_text(), wrong)
+
+    def test_adr_write_normalizes_the_page_path_before_updating_the_english_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "docs/adr/README.md"
+            translated = root / "docs-en/adr/README.md"
+            for page in (source, translated):
+                page.parent.mkdir(parents=True)
+            source.write_text("# 索引\n\n## ADR 0091\n")
+            wrong = "# Index\n\n## ADR 0092\n"
+            translated.write_text(wrong)
+            for path in ("docs/adr/../adr/README.md", "docs-en/adr/../adr/README.md",
+                         "adr/../adr/README.md", translated.parent / ".." / "adr" / "README.md"):
+                with self.subTest(path=path):
+                    with self.assertRaisesRegex(SystemExit, "0091.*0092"):
+                        check_translations.write(root, [path])
+                    self.assertEqual(translated.read_text(), wrong)
+
     def test_source_changes_and_modified_commands_require_translation_review(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -45,7 +87,7 @@ class TranslationTest(unittest.TestCase):
                 "how-to/install.md: code blocks differ",
             ])
             with redirect_stderr(io.StringIO()):
-                check_translations.write(root, [check_translations.page_name("docs/how-to/install.md", root)])
+                check_translations.write(root, ["docs/how-to/install.md"])
             self.assertEqual(check_translations.inspect(root)["errors"], ["how-to/install.md: code blocks differ"])
             with redirect_stderr(io.StringIO()):
                 check_translations.write(root, ["how-to/install.md"], approve_code_blocks=True)
@@ -59,7 +101,7 @@ class TranslationTest(unittest.TestCase):
             self.assertEqual(page.count("translation-localized-code-block"), 1)
             # Rewriting keeps one marker block and leaves the body unchanged.
             with redirect_stderr(io.StringIO()):
-                check_translations.write(root, [check_translations.page_name("docs-en/how-to/install.md", root)])
+                check_translations.write(root, ["docs-en/how-to/install.md"])
             self.assertEqual((root / "docs-en/how-to/install.md").read_text(), page)
             with self.assertRaises(SystemExit):
                 check_translations.write(root, ["extra.md"])

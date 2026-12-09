@@ -58,6 +58,17 @@ def stale_sections(original, translated, reviewed):
             yield title
 
 
+def adr_number_mismatch(name, original, translated):
+    if name != "adr/README.md":
+        return None
+    # The link label can contain the whole heading or just its number.
+    number = re.compile(r"^\[?(?:ADR\s+\[?)?([0-9]{4})\b")
+    for (_, _, chinese), (_, _, english) in zip(headings(original), headings(translated)):
+        if number.findall(chinese) != number.findall(english):
+            return f'ADR number mismatch: Chinese "{chinese}", English "{english}"'
+    return None
+
+
 def inspect(root):
     source = root / "docs"
     english = root / "docs-en"
@@ -76,6 +87,8 @@ def inspect(root):
         sections = len(translation_markers.section_starts(old))
         if [h[1] for h in headings(old)] != [h[1] for h in headings(new)]:
             errors.append(f"{name}: heading structure changed")
+        elif mismatch := adr_number_mismatch(name, old, new):
+            errors.append(f"{name}: {mismatch}")
         elif not sections:
             errors.append(f"{name}: no heading of level 1-{translation_markers.SECTION_LEVEL} to record the review under")
         else:
@@ -92,16 +105,20 @@ def inspect(root):
 def page_name(argument, root):
     """Accept docs/<path>, docs-en/<path> or <path> (relative to docs/)."""
     path = Path(argument)
-    if path.is_absolute():
-        path = path.resolve().relative_to(root)
-    if path.parts and path.parts[0] in ("docs", "docs-en"):
-        path = Path(*path.parts[1:])
-    return path.as_posix()
+    if not path.is_absolute() and path.parts[:1] not in (("docs",), ("docs-en",)):
+        path = Path("docs") / path
+    path = (root / path).resolve()
+    for edition in ("docs", "docs-en"):
+        directory = (root / edition).resolve()
+        if path.is_relative_to(directory):
+            return path.relative_to(directory).as_posix()
+    raise SystemExit(f"{argument}: expected a page under docs/ or docs-en/")
 
 
 def write(root, names, approve_code_blocks=False):
     """Record the current Chinese section hashes in each matching docs-en page."""
-    for name in names:
+    for argument in names:
+        name = page_name(argument, root)
         original, target = root / "docs" / name, root / "docs-en" / name
         if not original.is_file():
             raise SystemExit(f"{name}: no Chinese source at docs/{name}")
@@ -125,6 +142,8 @@ def write(root, names, approve_code_blocks=False):
         if len(translation_markers.section_starts(body)) != len(digests):
             raise SystemExit(f"{name}: docs-en/{name} needs the same level 1-{translation_markers.SECTION_LEVEL} "
                              f"headings as docs/{name}")
+        if mismatch := adr_number_mismatch(name, source, body):
+            raise SystemExit(f"{name}: {mismatch}")
         target.write_text(translation_markers.render(body, digests, approved))
         print(f"recorded docs-en/{name}: {len(digests)} section source hashes", file=sys.stderr)
 
@@ -142,7 +161,7 @@ def main():
     if args.approve_code_blocks and not args.write:
         parser.error("--approve-code-blocks requires --write")
     if args.write:
-        write(ROOT, [page_name(name, ROOT) for name in args.write], args.approve_code_blocks)
+        write(ROOT, args.write, args.approve_code_blocks)
     result = inspect(ROOT)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return bool(result["errors"] or (args.require_complete and result["missing"]))

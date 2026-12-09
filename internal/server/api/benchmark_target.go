@@ -46,7 +46,10 @@ func (e *benchmarkTargetError) write(w http.ResponseWriter) {
 // instance, directly, from its own node — the only place its port is reachable
 // without the gateway.
 func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentID uint, instanceUUID, origin string) (managedBenchmarkTarget, *benchmarkTargetError) {
-	dep, err := a.d.Store.GetDeployment(deploymentID)
+	// Only a deployment of the caller's tenant is a target: another
+	// tenant's answers as a missing one does (ADR 0099 decision 6).
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(deploymentID)
 	if err != nil || dep.State != store.DeployActive {
 		return managedBenchmarkTarget{}, &benchmarkTargetError{http.StatusBadRequest, ErrorBenchmarkTargetInactive, "target deployment is not active"}
 	}
@@ -57,7 +60,7 @@ func (a *apiHandlers) resolveManagedBenchmarkTarget(r *http.Request, deploymentI
 	if !inferenceapi.AllowsContractRequest(contract, http.MethodPost, "/v1/chat/completions") {
 		return managedBenchmarkTarget{}, &benchmarkTargetError{http.StatusBadRequest, ErrorBenchmarkChatRequired, "benchmark target must declare the Chat Completions operation"}
 	}
-	insts, _ := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, _ := tenant.InstancesForDeployment(dep.ID)
 	target := managedBenchmarkTarget{deployment: dep, instances: insts, model: dep.ServedName}
 	// Serving is judged by planning.InstanceAsleep, not the reported level: an
 	// instance under a sleep order its engine has not carried out is already

@@ -113,7 +113,7 @@ func (h *createHooks) takeOriginBeforeRetry(t *testing.T, origin string) {
 			return
 		}
 		done = true
-		holder := BenchmarkRun{Name: "late holder", LoadOrigin: origin, State: "running", DetailCapMB: 1}
+		holder := BenchmarkRun{TenantID: DefaultTenantID, Name: "late holder", LoadOrigin: origin, State: "running", DetailCapMB: 1}
 		late := db.Session(&gorm.Session{NewDB: true, Context: context.WithValue(db.Statement.Context, lateHolderKey{}, true)})
 		if err := late.Create(&holder).Error; err != nil {
 			_ = db.AddError(err)
@@ -125,7 +125,7 @@ func (h *createHooks) takeOriginBeforeRetry(t *testing.T, origin string) {
 
 func countRuns(t *testing.T, s *Store) int {
 	t.Helper()
-	runs, err := s.ListBenchmarkRuns()
+	runs, err := s.InTenant(DefaultTenantID).ListBenchmarkRuns()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func checkCreateRetriesABusyWriter(t *testing.T, s *Store, busy error) {
 	t.Run("retried until it commits", func(t *testing.T) {
 		hooks := hookCreates(t, s)
 		hooks.failInserts(t, 2, busy)
-		started, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "started", LoadOrigin: "node-a"}, BenchmarkConflictStart)
+		started, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "started", LoadOrigin: "node-a"}, BenchmarkConflictStart)
 		if err != nil {
 			t.Fatalf("busy create returned %v, want it retried", err)
 		}
@@ -175,7 +175,7 @@ func checkCreateRetriesABusyWriter(t *testing.T, s *Store, busy error) {
 		hooks := hookCreates(t, s)
 		hooks.failInserts(t, 1, busy)
 		hooks.takeOriginBeforeRetry(t, "node-q")
-		retried, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "requeued", LoadOrigin: "node-q"}, BenchmarkConflictQueue)
+		retried, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "requeued", LoadOrigin: "node-q"}, BenchmarkConflictQueue)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +198,7 @@ func checkCreateRetriesABusyWriter(t *testing.T, s *Store, busy error) {
 		hooks := hookCreates(t, s)
 		hooks.failInserts(t, 1000, busy)
 		run := BenchmarkRun{Name: "gave-up", LoadOrigin: "node-b"}
-		if _, err := s.CreateBenchmarkRun(&run, BenchmarkConflictQueue); !errors.Is(err, busy) {
+		if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&run, BenchmarkConflictQueue); !errors.Is(err, busy) {
 			t.Fatalf("create busy on every attempt returned %v, want the busy error", err)
 		}
 		if hooks.inserts != benchmarkCreateAttempts {
@@ -216,7 +216,7 @@ func checkCreateRetriesABusyWriter(t *testing.T, s *Store, busy error) {
 		other := errors.New("disk on fire")
 		hooks := hookCreates(t, s)
 		hooks.failInserts(t, 1, other)
-		if _, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "failed", LoadOrigin: "node-c"}, BenchmarkConflictQueue); !errors.Is(err, other) {
+		if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "failed", LoadOrigin: "node-c"}, BenchmarkConflictQueue); !errors.Is(err, other) {
 			t.Fatalf("create returned %v, want the failure", err)
 		}
 		if hooks.inserts != 1 {

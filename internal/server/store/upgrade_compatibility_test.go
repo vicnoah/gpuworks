@@ -157,7 +157,7 @@ func TestLegacyUpgradePreservesStoppedDeploymentAndOrdinaryInstance(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	st := &Store{db: db}
+	st := &Store{db: db, storeState: &storeState{}}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := st.migrate(); err != nil {
 			t.Fatalf("start %d: %v", attempt, err)

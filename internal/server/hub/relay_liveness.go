@@ -40,12 +40,13 @@ import (
 // dead one, and the yamux keepalive stays its judge.
 //
 // One direct lane is checked all the same: on a cluster member, the current
-// lane of a session whose control connection also reached the leader directly
-// (or through its own in-process relay). Without it a cut between the leader
-// and the agent holds every request on the lane until the session's keepalive
-// ends the session, 30-40 s, while a forwarded lane answers within 5 s; which
-// member the agent reaches is the entry's choice, not the user's (ADR 0110
-// decision 10.8, GWKS-820). It counts only the pong and the bytes the lane
+// lane, whichever way the session's control connection came (directly,
+// through the member's own in-process relay, or relayed by another member).
+// Without it a cut between the leader and the agent holds every request on
+// the lane until the session's keepalive ends the session, 30-40 s, while a
+// forwarded lane answers within 5 s; which member the agent reaches is the
+// entry's choice, not the user's (ADR 0110 decision 10.8, GWKS-820; the
+// relayed control connection since 2026-12-08, GWKS-783). It counts only the pong and the bytes the lane
 // delivers, not the peer's kernel: behind a proxy entry the peer is the proxy,
 // which keeps acknowledging after the agent's side of it is cut. An agent
 // stalled for a few seconds loses its lane, and redials when it resumes.
@@ -88,9 +89,8 @@ const (
 	// checkRetiringLane is a retiring data lane that another member forwards
 	// (drainRetiredLane).
 	checkRetiringLane livenessCheck = "retiring_lane"
-	// checkDirectLane is the current data lane of a session whose control
-	// connection and lane both reached this cluster member directly
-	// (watchCurrentLane, ADR 0110 decision 10.8).
+	// checkDirectLane is a session's current data lane that reached this
+	// cluster member directly (watchCurrentLane, ADR 0110 decision 10.8).
 	checkDirectLane livenessCheck = "direct_lane"
 )
 
@@ -224,8 +224,8 @@ func (s *Session) watchRelay() {
 // by the agent's own keepalive.
 //
 // check says which lane it is: checkCurrentLane for one another member
-// forwards, checkDirectLane for a direct lane of a direct session on a
-// cluster member (decision 10.8), whose activity carries no leg reading, so
+// forwards, checkDirectLane for a direct lane on a cluster member (decision
+// 10.8), whose activity carries no leg reading, so
 // only the pong and the bytes read keep it.
 func (s *Session) watchCurrentLane(lane *yamux.Session, laneID string, check livenessCheck, activity *laneActivity, current <-chan struct{}) {
 	if !s.awaitSilence(lane, check, activity, current) {

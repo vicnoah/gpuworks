@@ -90,10 +90,6 @@ func (s ClusterUpgradeStatus) Ready() bool {
 	return fresh*2 > len(s.Members)
 }
 
-// pendingSchemaMigrations counts this executable's migrations the database
-// has not applied. The applied markers must be a prefix of the executable's
-// list by version and name; anything else is incompatible.
-
 // ClusterUpgradeStatus reads the phase, the schema position and every
 // member's report. It uses plain column lists, because the schema it reads
 // may be older than this executable's entities.
@@ -110,17 +106,17 @@ func (u clusterUpgrader) status(ctx context.Context) (ClusterUpgradeStatus, erro
 
 func readClusterUpgradeStatus(ctx context.Context, tx *gorm.DB, list []migration, sets []MigrationSet) (ClusterUpgradeStatus, error) {
 	status := ClusterUpgradeStatus{Known: len(list), want: positionOf(list, sets)}
-	pending, err := pendingMigrationsOf(tx, list)
+	pending, applied, err := appliedMarkersOf(tx, list)
 	if err != nil {
 		return status, err
 	}
 	status.Applied = status.Known - pending
-	status.applied = positionOf(list[:status.Applied], nil)
+	status.applied = markersPosition(applied)
 	if status.applied.Sets, err = appliedNamespacePositions(tx, sets); err != nil {
 		return status, err
 	}
 	status.KnownExtensions, status.AppliedExtensions = status.want.extensionMarkers(), status.applied.extensionMarkers()
-	if status.Phase, err = (&Store{db: tx}).ReadMaintenancePhase(ctx); err != nil {
+	if status.Phase, err = (&Store{db: tx, storeState: &storeState{}}).ReadMaintenancePhase(ctx); err != nil {
 		return status, err
 	}
 	rows, err := tx.Raw(`SELECT key_fingerprint, address FROM cluster_admissions WHERE revoked_at IS NULL ORDER BY address`).Rows()
@@ -187,9 +183,10 @@ func readClusterUpgradeSetting(tx *gorm.DB, key string, into *schemaPosition, ag
 }
 
 // appliedNamespacePositions reads how far the database has followed each of
-// the executable's extension sets. A namespace's markers must be a prefix of
-// its set, and the database must hold no namespace the executable lacks: an
-// executable without a module cannot stand in for one that has it.
+// the executable's extension sets. Every marker of a namespace must name one
+// of its set's migrations, missing ones may sit anywhere in the set (as for
+// the core list), and the database must hold no namespace the executable
+// lacks: an executable without a module cannot stand in for one that has it.
 func appliedNamespacePositions(tx *gorm.DB, sets []MigrationSet) (map[string]schemaPosition, error) {
 	if !tx.Migrator().HasTable(&NamespaceMigration{}) {
 		return nil, nil
@@ -209,16 +206,18 @@ func appliedNamespacePositions(tx *gorm.DB, sets []MigrationSet) (map[string]sch
 		if len(applied) > len(set.Migrations) {
 			return nil, fmt.Errorf("%w: namespace %s has %d markers, this executable knows %d", ErrSchemaIncompatible, set.Namespace, len(applied), len(set.Migrations))
 		}
+		keys := make([]markerKey, len(applied))
 		for i, marker := range applied {
-			if set.Migrations[i].Version != marker.Version || set.Migrations[i].Name != marker.Name {
-				return nil, fmt.Errorf("%w: namespace %s migration %d differs from this executable", ErrSchemaIncompatible, set.Namespace, marker.Version)
-			}
+			keys[i] = markerKey{marker.Version, marker.Name}
+		}
+		if _, err := missingMarkers(keys, setMarkers(set)); err != nil {
+			return nil, fmt.Errorf("%w: namespace %s: %w", ErrSchemaIncompatible, set.Namespace, err)
 		}
 		if len(applied) > 0 {
 			if positions == nil {
 				positions = map[string]schemaPosition{}
 			}
-			positions[set.Namespace] = schemaPosition{Markers: len(applied), Last: applied[len(applied)-1].Name}
+			positions[set.Namespace] = markersPosition(keys)
 		}
 	}
 	for namespace := range recorded {

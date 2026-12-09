@@ -496,6 +496,9 @@ func (s *storageRuntime) readyMount(storageID uint) (string, storagemount.Status
 	if !checked || status.State != storagemount.StateReady {
 		return "", status, fmt.Errorf("storage %s is not ready on this node (%s)", task.Name, status.State)
 	}
+	if !s.backed(storageSpec(task)) {
+		return "", status, fmt.Errorf("storage %s is not mounted on this node any more", task.Name)
+	}
 	return storageSpec(task).Path, status, nil
 }
 

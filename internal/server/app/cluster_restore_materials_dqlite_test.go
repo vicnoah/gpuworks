@@ -75,7 +75,7 @@ func seedEveryMaterial(t *testing.T, dataDir string, st *store.Store) clusterRes
 	if err := pins.Put(seeded.sshEndpoint, seeded.sshPin); err != nil {
 		t.Fatal(err)
 	}
-	run := &store.BenchmarkRun{Name: "restore", TokenizerRef: "artifact://tokenizer-restore.json", KeepDetail: true, State: "completed"}
+	run := &store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: "restore", TokenizerRef: "artifact://tokenizer-restore.json", KeepDetail: true, State: "completed"}
 	for _, row := range []any{
 		&store.InferenceModel{ModelID: "restore-catalog", PackageDigest: digest},
 		&store.Image{ImageRef: "restore:offline", OfflineBlobPath: "offline.tar", OfflineBlobSHA256: materialTestDigest(offline), OfflineBlobBytes: int64(len(offline))},
@@ -251,7 +251,13 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 		if rebuilt {
 			continue
 		}
-		if !slices.Contains(after.Files, file) {
+		// The restore writes each file anew, so the modification time the
+		// restored member's scan records is not the one the backed-up member's
+		// scan saw (ScanSize and ScanModTime are diagnostics); a material is
+		// the same when its class, path and digest are (GWKS-954).
+		if !slices.ContainsFunc(after.Files, func(restored MaterialFile) bool {
+			return restored.Class == file.Class && restored.Path == file.Path && restored.SHA256 == file.SHA256
+		}) {
 			t.Errorf("after the restore %s material %s is not there with digest %s", file.Class, file.Path, file.SHA256)
 		}
 		if digest, err := hashFile(file.Path); err != nil || digest != file.SHA256 {

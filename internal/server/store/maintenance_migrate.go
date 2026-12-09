@@ -12,7 +12,7 @@ import (
 // schema can be upgraded explicitly; a known non-serving phase stays closed.
 func (s *Store) migrateSchemaOffline(ctx context.Context) error {
 	// Store holds mutexes, so the offline pass uses its own value instead of copying s.
-	initializing := &Store{db: s.schedulingWriter().WithContext(ctx)}
+	initializing := &Store{db: s.schedulingWriter().WithContext(ctx), storeState: &storeState{}}
 	initializing.readDB = initializing.db
 	if err := checkKnownSchema(initializing.db); err != nil {
 		return err

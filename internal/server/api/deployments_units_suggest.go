@@ -24,7 +24,8 @@ const (
 // free, led from a node that leads no other replica, each rank trial-planned
 // with the deployment's stored configuration. Nothing is written.
 func (a *apiHandlers) suggestUnit(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -57,7 +58,7 @@ func (a *apiHandlers) suggestUnit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	facts, err := a.unitSuggestFacts(dep, req.Units, perRank)
+	facts, err := a.unitSuggestFacts(tenant, dep, req.Units, perRank)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -105,8 +106,8 @@ func (a *apiHandlers) suggestUnit(w http.ResponseWriter, r *http.Request) {
 // (planning.LoadUnitSuggestFacts): the listed replicas' leaders cannot lead
 // another, and the cards of a listed rank no instance of the deployment holds
 // yet are claimed.
-func (a *apiHandlers) unitSuggestFacts(dep *store.Deployment, listed []dto.UnitInput, perRank int) (planning.UnitSuggestFacts, error) {
-	reqs, err := a.d.Store.DeploymentRequirements(dep.ID)
+func (a *apiHandlers) unitSuggestFacts(tenant *store.TenantStore, dep *store.Deployment, listed []dto.UnitInput, perRank int) (planning.UnitSuggestFacts, error) {
+	reqs, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		return planning.UnitSuggestFacts{}, err
 	}

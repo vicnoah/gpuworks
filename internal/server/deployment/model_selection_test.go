@@ -93,7 +93,7 @@ func TestTemplateAutomaticModelRejectsFailedArtifact(t *testing.T) {
 				// Remove the other registrations so a failed exact match cannot hide
 				// behind another candidate, or be upserted again as a new download.
 				for _, model := range []*store.Model{f.hf, f.shared} {
-					if _, err := f.h.d.Store.DeleteModel(model.ID, false); err != nil {
+					if _, err := f.h.d.Store.DeleteModel(model.ID, false, store.PlatformProcess); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -229,7 +229,7 @@ func TestTemplateUnrelatedModelIsRefusedWithStableCode(t *testing.T) {
 	}
 	evaluated := f.request()
 	evaluated.ModelID, evaluated.NodeUUID = local.ID, f.node.UUID
-	resp, err := f.h.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: evaluated})
+	resp, err := f.h.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: evaluated})
 	if err != nil || resp.OK || len(resp.Errors) != 1 || resp.Errors[0].Field != "model_id" || resp.Errors[0].Code != messages.ErrorTemplateModelMismatch {
 		t.Fatalf("evaluate = ok %t errors %+v, %v; want a model_id %s", resp.OK, resp.Errors, err, messages.ErrorTemplateModelMismatch)
 	}

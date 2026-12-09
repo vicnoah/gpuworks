@@ -107,7 +107,7 @@ func TestScaleDownDrainsTheNamedReplicaWithoutCuttingItsRequest(t *testing.T) {
 	driver.SetEngineHandler(gates.handler)
 	env, api, depID := lifecycleEnv(t, driver)
 	running := waitRunning(t, env, depID, 2, nil)
-	key, err := env.Store().CreateAPIKey("drain", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("drain", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

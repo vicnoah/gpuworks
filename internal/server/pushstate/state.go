@@ -82,6 +82,11 @@ type Config struct {
 	// SelectFloor is the least time between two capacity selections; zero
 	// is two seconds.
 	SelectFloor time.Duration
+	// FinalWrite bounds the commit the writer makes as it stops, so a
+	// writer whose database does not answer still stops; zero is ten
+	// seconds. A writer that runs in a leadership term is given its term's
+	// final-write limit.
+	FinalWrite time.Duration
 }
 
 // Defaults of the time rules (ADR 0071 decision 9).
@@ -98,6 +103,7 @@ const (
 	hwmPersistEvery     = time.Minute
 	defaultTick         = time.Second
 	defaultSelectWait   = 2 * time.Second
+	defaultFinalWrite   = 10 * time.Second
 	maxTimerWait        = time.Minute
 )
 
@@ -181,6 +187,9 @@ func New(cfg Config) *State {
 	}
 	if cfg.TickInterval <= 0 {
 		cfg.TickInterval = defaultTick
+	}
+	if cfg.FinalWrite <= 0 {
+		cfg.FinalWrite = defaultFinalWrite
 	}
 	if cfg.SelectFloor <= 0 {
 		cfg.SelectFloor = defaultSelectWait

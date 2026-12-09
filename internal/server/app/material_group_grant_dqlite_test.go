@@ -269,7 +269,7 @@ func TestNativeRemoteMaterialProgressWithOnePublishedSource(t *testing.T) {
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	expected := store.ClusterIdentity{ClusterID: f.bundles[1].info.ClusterID, CAFingerprint: f.bundles[1].info.CAFingerprint, Protocol: store.ClusterProtocolVersion}
 	bundle := f.bundles[0]
-	if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[0], bundle, "", true, func() {}, enrollmentNativeLog()); err != nil {
+	if err := replicateRequiredMaterials(ctx, bundle.dataDir, f.stores[0], bundle, "", true, enrollmentNativeLog()); err != nil {
 		t.Fatalf("source 0 replication and publication: %v", err)
 	}
 	// As the bootstrap reader does, the leader is observed once the cluster

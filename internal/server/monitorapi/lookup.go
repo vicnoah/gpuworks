@@ -14,8 +14,11 @@ import (
 )
 
 // LookupQuery is RequestSource.Lookup's query: one id, a window within
-// uxrecord.MaxLookupWindow.
+// uxrecord.MaxLookupWindow, and the tenant whose requests are searched (ADR
+// 0099 decision 5): the source reads that tenant's deployments and keys
+// through the store's tenant handle.
 type LookupQuery struct {
+	Tenant       uint
 	TraceID      tracecontext.TraceID
 	RequestID    string
 	FromMS, ToMS int64
@@ -49,7 +52,7 @@ const (
 // LookupRequests serves GET /monitor/requests/lookup. A query it refuses (no
 // id or both, a malformed trace id, a window too long) comes back as
 // Deps.BadQuery wrapped with the reason.
-func (s *Service) LookupRequests(ctx context.Context, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
+func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.MonitorRequestLookupQuery) (dto.MonitorRequestLookup, error) {
 	src := s.deps.Requests
 	now := s.deps.now()
 	traceText, requestID := strings.TrimSpace(q.TraceID), strings.TrimSpace(q.RequestID)
@@ -92,7 +95,7 @@ func (s *Service) LookupRequests(ctx context.Context, q dto.MonitorRequestLookup
 	var records []uxrecord.Request
 	used := windows[0]
 	for _, w := range windows {
-		found, err := src.Lookup(ctx, LookupQuery{TraceID: trace, RequestID: requestID, FromMS: w.from, ToMS: w.to, Limit: q.Limit})
+		found, err := src.Lookup(ctx, LookupQuery{Tenant: tenant, TraceID: trace, RequestID: requestID, FromMS: w.from, ToMS: w.to, Limit: q.Limit})
 		if errors.Is(err, ErrBadHistoryQuery) {
 			return dto.MonitorRequestLookup{}, fmt.Errorf("%w: %w", s.badQuery(), err)
 		}

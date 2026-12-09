@@ -79,6 +79,26 @@ func TestAwaitingHeaderComesBackAsNoAnswer(t *testing.T) {
 	if peerAwaitsUpgrade(remoteMaterialBatchUnavailable(statusResponse(http.StatusServiceUnavailable))) {
 		t.Fatal("a batch 503 without the header awaits the upgrade")
 	}
+	// What a member awaiting the upgrade really sends: the not-started label
+	// and the header. The batch read keeps both: still no answer in the
+	// proof, an unavailable peer in a replication pass (GWKS-873), and the
+	// renewal records the peer as awaiting the upgrade.
+	labelled := statusResponse(http.StatusServiceUnavailable)
+	labelled.Header.Set(materialRefusalHeader, materialRefusalNotStarted)
+	labelled.Header.Set(materialAwaitingHeader, materialAwaitingClusterUpgrade)
+	both := fmt.Errorf("peer 2: %w", remoteMaterialBatchUnavailable(labelled))
+	if !peerAwaitsUpgrade(both) || !errors.Is(both, errRemoteMaterialBatchUnavailable) || !proofClusterLost(both) || !peerUnreachable(both) {
+		t.Fatalf("batch 503 with the label and the header: awaits=%t unavailable=%t lost=%t unreachable=%t",
+			peerAwaitsUpgrade(both), errors.Is(both, errRemoteMaterialBatchUnavailable), proofClusterLost(both), peerUnreachable(both))
+	}
+	if vote, err := materialPeerVote(both); vote || err != nil {
+		t.Fatalf("a labelled peer awaiting the upgrade voted %t or ended the proof: %v", vote, err)
+	}
+	record := &renewalPeers{}
+	renewalPeerAnswered(withRenewalPeers(t.Context(), record), 2, both)
+	if len(record.peers) != 1 || record.peers[0].outcome != renewalPeerAwaiting {
+		t.Fatalf("the renewal recorded %+v, want peer 2 awaiting the upgrade", record.peers)
+	}
 	for _, tc := range []struct {
 		status        int
 		label, header string

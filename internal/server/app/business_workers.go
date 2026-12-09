@@ -50,7 +50,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 		// The independent SSH path after ordinary reconnects exhaust.
 		leaderterm.Leader("ssh_recovery", a.recovery.Run),
 		// Verify each PD prefill instance's KV handoff once.
-		leaderterm.Leader("pd_verifier", func(ctx context.Context) { runPDVerifier(ctx, a.store, a.proxy, a.obs.TSDB()) }),
+		leaderterm.Leader("pd_verifier", func(ctx context.Context) { runPDVerifier(ctx, a.termStore, a.proxy, a.obs.TSDB()) }),
 		// Schedules, auto sleep, waiting wakes and the residency arbiter.
 		leaderterm.Leader("automation", a.runAutomation),
 		leaderterm.Leader("health_checks", a.health.Run),
@@ -91,7 +91,7 @@ func (a *App) businessWorkerPlan() (leaderterm.Plan, error) {
 // runAutomation runs the scheduling automation for one leadership term, on a
 // new evaluator: its idle clocks start with the term.
 func (a *App) runAutomation(ctx context.Context) {
-	runAutomation(ctx, a.store, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.log)
+	runAutomation(ctx, a.termStore, a.proxy, a.proxyAcct, a.obs.hostMemory(), a.scaleReplicas, a.ctrl.PlacementWaits(), a.ctrl.Orders(), a.wake, a.platformLimiter(), a.log)
 }
 
 // runBatches executes the batches in progress for one leadership term and

@@ -28,7 +28,7 @@ func (o *opsStats) backfill(ctx context.Context) {
 	if o.obs == nil || o.obs.UX() == nil {
 		return
 	}
-	state, err := o.store.UsageRollupState(o.now())
+	state, err := o.term.UsageRollupState(o.now())
 	if err != nil {
 		o.log.Warn("usage fill: read state", "err", err)
 		return
@@ -83,7 +83,7 @@ func (o *opsStats) backfill(ctx context.Context) {
 		usage, qualityDelta := acc.TakeUsage(), acc.TakeQuality()
 		touched := touchedDays(usage, qualityDelta, loc)
 		if needUsage {
-			if err := o.store.AddUsageBackfill(ctx, usage, day.StartMS, last); err != nil {
+			if err := o.term.AddUsageBackfill(ctx, usage, day.StartMS, last); err != nil {
 				o.log.Warn("usage fill: write", "day", day.Name, "err", err)
 				return
 			}
@@ -112,7 +112,7 @@ func (o *opsStats) backfill(ctx context.Context) {
 		}
 	}
 	if !usageDone {
-		_ = o.store.AddUsageBackfill(ctx, nil, usageThrough, true)
+		_ = o.term.AddUsageBackfill(ctx, nil, usageThrough, true)
 	}
 	if !quality.Done {
 		_ = o.stats.SetBackfillState(ctx, statsdb.KindQuality, statsdb.Backfill{ThroughMS: quality.ThroughMS, Done: true})

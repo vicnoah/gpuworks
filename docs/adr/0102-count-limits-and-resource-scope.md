@@ -106,7 +106,37 @@
 
 ## 实施状态
 
-未实施。顺序：
+部分实施（2026-12-07）：按租户的计数上限，维度 `cards`（可带 `gpu_model`）、`gpu_memory_mib`、`deployments`，只由编译模块推；在意图与启动两处执行，加上读路由与 Host 读。其余未实施。
+
+已实施：
+
+- 第 2 步的用量快照，只数上面三维、只按租户：`internal/server/countlimit` 的计数器（不可变快照、待定用量、判断与记入同一步、读到行之后放下待定），用量一次读出（`planning.CountLimitUsage`：活着的实例与它们的节点，按卡台账的算术；`Store.DeploymentCountsAcrossTenants` 数没在删除的部署）。没有行时不读。
+- 第 3 步的表种类，只有按租户的行：描述 `internal/server/pushstate/kind_count_limits.go`（取最小，覆盖只能删除或调高一条，通知码按模块的声明），带类型的行 `pstate_count_limit` 与迁移 300 及其三项测试，契约测试 `internal/testenv/extmodule/contract_count_limits_test.go`（推送即拒绝写入、启动等待而运行中的实例不动、调低到 0 不停任何实例、调高后等待的副本启动、读路由与 Host 读；重启的 server 在接请求之前已数过用量），预算 `count_limit_dimensions_outside_definition`（0），`docs/dev/extensions.md`「计数上限」。两个推送方取最小、server 重启后在任何启动之前照常执行、覆盖只能调高由 `pushstate` 的测试覆盖，不在契约测试里（编译模块与 server 同进程，从不掉线）。
+- 第 4 步的意图与启动两处：创建、克隆、扩容（含多机部署的单元）、启动已停止的部署，以及编辑部署（`PUT /deployments/{id}`）时随编辑启动或加副本，超出时回 409 `LIMIT_EXCEEDED`；`deployments` 另在插入的事务里数（`TenantStore.WithDeploymentCap`，并发创建的测试）；`persistGeneration` 在预留外部资源之前经 `controller.LaunchGates` 的计数器判断，超出时以 `count_limit_reached` 等待。没有行的租户在两处只多一次原子读加一次 map 查找（`pushstate` 的 `TestHooksDoNotAllocate` 覆盖 `CountLimits()`）。中英文案已加。
+- 第 6 步的读路由 `GET /api/v1/limits`（动作 `limits.read`），只有租户这一层；Host 读 `Host.Limits(ctx)`（以请求的调用方为界，没有时 `HOST_READ_CALLER_REQUIRED`）与 `Host.LimitsAcrossTenants`（按租户翻页，一页至多 500）。
+
+做法上与上文的出入（不改决策）：
+
+1. 表体 `CountLimitsV1` 放在 `pkg/extapi`，但只列在 `ModuleTableKinds`（与 ADR 0101 的 `actions.restrictions` 相同）：编译模块的进程内推送入口 `Host.PushState` 收的就是 `extapi.Table`。插件包不能申请、握手不提供，不进黄金文件，线上 schema 没有冻结，与「扩展等级」第 7 条一致；第 3 步原写「不进 `pkg/extapi`」。
+2. 计数器不订阅事件：它每秒看一次实例与部署两个总线主题的代数，变了才重读，至多每秒一次；这与「事件触发、合并、至多每秒一次」等价，被总线合并掉的事件也不会漏。只改进度的事件（`bus.ReasonProgress`）不推进代数，不引起重读；其余实例与部署事件都推进，所以实例频繁变动时每个成员至多每秒读一次活着的实例与它们的节点，这一读与容量选择的合并重读同一量级，规模对比列在下面未实施的一项里。每个成员各自计数（各成员的 API 都要判断写入），只读库。总线是进程内的，控制面集群里别的成员的写入不推进本成员的代数，所以快照满一分钟（`countlimit.DefaultMaxAge`）也重读一次。准入的判断（意图处与启动处）用的是 leader 的计数：持有写连接、运行调度的那个成员。业务请求（`GET /api/v1/limits` 在内）都由 follower 转给 leader，所以也由 leader 的计数回答；follower 自己的计数只回答在它上面运行的模块不经请求的 Host 读（`Host.LimitsAcrossTenants`），可能落后至多一分钟。
+3. 启动时的第一次读在扩展启动那一步的末尾同步完成，早于 server 接请求与控制器放置；读失败只记日志，此后有卡数、卡型或显存上限的租户的启动等到某次读成功为止（只限部署数的租户不等：启动不数部署），写入在第一次读之前不因上限被拒（插入事务里对部署数的计数照常生效）。
+4. 正在删除的部署不计入 `deployments`：它的删除已经下达，不再占额度。
+5. 意图处 `cards` 与 `gpu_memory_mib` 按本次至少要的数查：每个新副本最少的卡数乘以新副本数，有显存上限时每卡按上限计。副本用哪些卡由启动从部署的候选池里定，所以卡型与整卡显存只在操作员把卡钉在部署节点上时计入；跨节点的副本（多机、PD）只计卡数与显存上限。准数在启动时。已停止的部署改副本数不查，启动时按副本数查。编辑部署时，随编辑启动按编辑后的副本数查，运行中的部署加副本按加的数查，都按编辑后的配置与节点要求；只原地替换副本的编辑不在意图处查，替换的副本在启动处按上限等待。
+6. Host 读返回 API 的 DTO（`dto.CountLimit`、`dto.TenantCountLimits`）；码 `HOST_READ_CALLER_REQUIRED`（ADR 0103 决策 4）在这里先加上。
+7. 用量不计正在排空、等待移除或移除中的实例（`draining`、`pending-removal`、`removing`）：它们不再承接新工作、正在离开；计入它们会让失联节点上转为移除中的副本挡住补它的副本，节点不回来就一直挡着。代价是正在排空的实例在停下之前仍占着卡（排空至多 5 分钟），这段时间里租户实际占的可以比上限多出这些实例；等待移除与移除中的实例也一样，直到它们停下。用量另读只有计数要用的列（`LiveInstanceCharges`），没记下占用的显存切片的启动配置一次批量读出（`LaunchConfigsAcrossTenants`）。
+8. 换下实例不算增长：排空节点先起后停时，新副本（单机副本，或多机、PD 的整个单元）点名它接替的、还在计数的实例（排空节点上最早的那个副本，或被移走的单元的 leader 与 follower），启动处只按它比这些实例多占的部分判断（`countlimit.Ask.Less`、`planning.ReplacedAsk`）。池放置的单元可以互换，新副本落在哪个空位都一样，所以抵扣绑在被接替的那个副本上：抵扣过的替换写下时（`persistGeneration`），它的实例行记下它接替的实例（`instances.replaces_instance`，迁移 301）。这是行里的事实，换任期、重启之后照样读得到：有点名这个副本的替换在起动或运行时，不再为它抵扣；多机、PD 单元同样按 leader 判断，新任期重新选定移动时，旧替换还在就不再抵扣，新替换按全量判断，等旧替换离开放置、不再计入之后才抵扣。替换运行之后部署若仍缺副本（副本数在此期间被调高，或别的副本没了），只有计数上限挡住补缺时（按全量判断一个副本会被拒绝）才先放下这个副本，新加的副本按全量、按排空腾出的额度判断；上限挡不住时先补缺，旧副本留到补上之后再放下，与没有上限的租户一样。抵扣只在每个单元都有副本、每个副本要么在服务要么在排空节点上时给出，只给这一个替换，不给它起来期间或之后加的副本、重启的副本。另有一道，按每个上限分别判断：租户在这次启动之前已超出的上限（`used+pending > limit`）按全量判断这次启动，没超出的上限照常抵扣。因此上限调低到当前用量以下时，排空的替换在那个上限上按全量判断而等待，节点排不空，旧副本照常运行，从不被停。一个不在排空节点上、卡在拉镜像或起动中的副本也让抵扣暂缓（不满足「每个副本要么在服务要么在排空节点上」），排空等它运行或失败之后再继续。用满上限的租户照样能排空节点；新副本起来、旧副本排空之前，两者都计入，`over_by` 短暂大于 0，其间别的启动等待。滚动重启与失联节点上的换下不需要这一条：旧实例先转为排空或移除中，已不计入。只按副本数增加的启动不享受它，在上限处照常等待。
+9. PD 部署的 `PUT /deployments/{id}/pd` 与自动化（定时计划）改副本数只在启动处判断，不在意图处：PD 的副本按角色各自放置，意图处的最少估算要按角色重做，留到 PD 也要在意图处拒绝时再做；定时计划改副本数时没有请求可以回 409，判断只能在启动处，超出时以 `count_limit_reached` 等待，与其他超出的启动相同。
+
+未实施：
+
+- 按账号的行（`user_id`）与 `level` 为 `account` 的判断；读路由里按账号分页的部分。
+- 维度 `replicas`、`api_keys`、`active_batches`、`concurrent_requests`、`requests_per_minute`，网关这一处执行点与 `REQUEST_LIMIT_EXCEEDED`。
+- 第 5 步资源范围 `resource_scope` 的全部。
+- 部署表单评估接口带上判断结果；插件状态页显示不匹配任何东西的行数。
+- 插件包推送这两种表、线上 schema 的冻结与权限 `read:limits_across_tenants`。
+- 第 2、4 步的 `GPUWORKS_FLEET_NODES=200` churn 对比与网关负载对比（第 2 步随机增删、丢掉一部分事件之后快照与从头计算相同，由 `countlimit` 的 `TestAReadIsTheTruthWhateverEventsWereLost` 覆盖）。
+
+原定顺序：
 
 1. 前置：ADR 0084 实施步骤 1、2（表种类注册表、编译模块的进程内推送入口）；ADR 0099 给部署、实例、API key 与批处理定下租户，给部署存下 `owner_account_id`，`store.APIKeyIdentity` 带上 `TenantID`。
 2. 用量快照：按归属方的汇总、合并重算、待定用量与发布。测试：随机增删实例与部署、丢掉一部分事件之后，快照与从头计算相同；没有行时不重算；改动后按 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例，对比 server CPU-seconds。

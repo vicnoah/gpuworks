@@ -190,6 +190,91 @@ func TestUpdatesSaysWhetherTheServerCanUpgradeItself(t *testing.T) {
 	}
 }
 
+// Whether the page offers a command, and which, is the server's: it sends
+// upgrade_command for every server that cannot upgrade itself but can be
+// upgraded with the CLI on its host, and none otherwise - a server that
+// upgrades itself, a cluster member (the single-server command refuses
+// there), and an installed server nothing would restart (supervising it is
+// the fix, not the CLI). Without an online channel the command takes a
+// downloaded archive. The page builds no command of its own (GWKS-944).
+func TestUpdatesSendTheUpgradeCommandForEveryBlocker(t *testing.T) {
+	cases := []struct {
+		blocker, installDir string
+		online, offline     string // the expected server object's tail
+	}{
+		{"", "/opt/gpuworks/server",
+			`"self_upgrade":true,"install_dir":"/opt/gpuworks/server"}`,
+			`"self_upgrade":true,"install_dir":"/opt/gpuworks/server"}`},
+		{"not_writable", "/opt/gpuworks/server",
+			`"self_upgrade_blocker":"not_writable","install_dir":"/opt/gpuworks/server","upgrade_command":"sudo gpuworks upgrade"}`,
+			`"self_upgrade_blocker":"not_writable","install_dir":"/opt/gpuworks/server","upgrade_command":"sudo gpuworks upgrade --archive \u003cfile\u003e"}`},
+		{"not_installed", "",
+			`"self_upgrade_blocker":"not_installed","upgrade_command":"sudo gpuworks upgrade"}`,
+			`"self_upgrade_blocker":"not_installed","upgrade_command":"sudo gpuworks upgrade --archive \u003cfile\u003e"}`},
+		{"not_installed_binary", "/opt/gpuworks/server",
+			`"self_upgrade_blocker":"not_installed_binary","install_dir":"/opt/gpuworks/server","upgrade_command":"sudo gpuworks upgrade"}`,
+			`"self_upgrade_blocker":"not_installed_binary","install_dir":"/opt/gpuworks/server","upgrade_command":"sudo gpuworks upgrade --archive \u003cfile\u003e"}`},
+		// Started without an installation: nothing to supervise, the CLI it is.
+		{"no_service_manager", "",
+			`"self_upgrade_blocker":"no_service_manager","upgrade_command":"sudo gpuworks upgrade"}`,
+			`"self_upgrade_blocker":"no_service_manager","upgrade_command":"sudo gpuworks upgrade --archive \u003cfile\u003e"}`},
+		{"no_service_manager", "/opt/gpuworks/server",
+			`"self_upgrade_blocker":"no_service_manager","install_dir":"/opt/gpuworks/server"}`,
+			`"self_upgrade_blocker":"no_service_manager","install_dir":"/opt/gpuworks/server"}`},
+		{"cluster_member", "/opt/gpuworks/server",
+			`"self_upgrade_blocker":"cluster_member","install_dir":"/opt/gpuworks/server"}`,
+			`"self_upgrade_blocker":"cluster_member","install_dir":"/opt/gpuworks/server"}`},
+		{"shared_root", "/opt/gpuworks",
+			`"self_upgrade_blocker":"shared_root","install_dir":"/opt/gpuworks","upgrade_command":"sudo /opt/gpuworks/gpuworks upgrade"}`,
+			`"self_upgrade_blocker":"shared_root","install_dir":"/opt/gpuworks","upgrade_command":"sudo /opt/gpuworks/gpuworks upgrade --archive \u003cfile\u003e"}`},
+	}
+	for _, c := range cases {
+		name := c.blocker
+		if name == "" {
+			name = "self_upgrade"
+		}
+		t.Run(name+"_"+map[bool]string{true: "dir", false: "nodir"}[c.installDir != ""], func(t *testing.T) {
+			run := newUpgradeRun(t, &upgradingServer{blocker: c.blocker, installDir: c.installDir}, newTestChannel(t))
+			rec := run.do(http.MethodGet, "/api/v1/updates", "", "")
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), c.online) {
+				t.Fatalf("online: updates = %d %s, want the server to end with %s", rec.Code, rec.Body.String(), c.online)
+			}
+			offline, _, _ := noChannelRun(t)
+			offline.deps.Server = &upgradingServer{blocker: c.blocker, installDir: c.installDir}
+			offline.router = Router(offline.deps)
+			rec = offline.do(http.MethodGet, "/api/v1/updates", "", "")
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), c.offline) {
+				t.Fatalf("offline: updates = %d %s, want the server to end with %s", rec.Code, rec.Body.String(), c.offline)
+			}
+		})
+	}
+}
+
+// An install in the agent's shared root says so, names its directory and
+// sends the whole command that upgrades it on its host, which the page only
+// shows and copies; the field names and their order are the wire contract.
+func TestUpdatesNamesTheSharedRootAndItsDirectory(t *testing.T) {
+	run := newUpgradeRun(t, &upgradingServer{blocker: "shared_root", installDir: "/opt/gpuworks"}, newTestChannel(t))
+	rec := run.do(http.MethodGet, "/api/v1/updates", "", "")
+	want := `"self_upgrade":false,"self_upgrade_blocker":"shared_root","install_dir":"/opt/gpuworks","upgrade_command":"sudo /opt/gpuworks/gpuworks upgrade"}`
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("updates = %d %s, want the server to end with %s", rec.Code, rec.Body.String(), want)
+	}
+	// Without an online channel the command takes a downloaded archive.
+	offline, _, _ := noChannelRun(t)
+	offline.deps.Server = &upgradingServer{blocker: "shared_root", installDir: "/opt/gpuworks"}
+	offline.router = Router(offline.deps)
+	rec = offline.do(http.MethodGet, "/api/v1/updates", "", "")
+	want = `"self_upgrade":false,"self_upgrade_blocker":"shared_root","install_dir":"/opt/gpuworks","upgrade_command":"sudo /opt/gpuworks/gpuworks upgrade --archive \u003cfile\u003e"}`
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("updates without a channel = %d %s, want the server to end with %s", rec.Code, rec.Body.String(), want)
+	}
+	rec = run.do(http.MethodPost, "/api/v1/updates/server/upload", "application/gzip", "x")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"SERVER_UPGRADE_UNAVAILABLE"`) || !strings.Contains(rec.Body.String(), `"params":{"reason":"shared_root"}`) {
+		t.Fatalf("upload in the shared root = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestServerUpgradeRoutesRequireAnAdministrator(t *testing.T) {
 	run := newUpgradeRun(t, &upgradingServer{}, newTestChannel(t))
 	_, user := roleTestToken(t, run.store, "user")

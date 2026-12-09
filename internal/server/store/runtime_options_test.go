@@ -33,7 +33,7 @@ func TestAdoptExtensionSchemasRequiresEveryRecordedStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound := &Store{db: st.db}
+	bound := &Store{db: st.db, storeState: &storeState{}}
 	err = bound.AdoptExtensionSchemas(context.Background(), []MigrationSet{quotaSet()})
 	if !errors.Is(err, ErrExtensionSchemaNotApplied) || !strings.Contains(err.Error(), "migration 2") {
 		t.Fatalf("adopt with step 2 missing = %v", err)
@@ -59,7 +59,7 @@ func TestAdoptExtensionSchemasRequiresEveryRecordedStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := markers(t, full, "quota")
-	bound = &Store{db: full.db}
+	bound = &Store{db: full.db, storeState: &storeState{}}
 	if err := bound.AdoptExtensionSchemas(context.Background(), []MigrationSet{quotaSet()}); err != nil {
 		t.Fatalf("adopt applied set: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestAdoptExtensionSchemasRequiresEveryRecordedStep(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := (&Store{db: full.db}).AdoptExtensionSchemas(canceled, []MigrationSet{quotaSet()}); err == nil {
+	if err := (&Store{db: full.db, storeState: &storeState{}}).AdoptExtensionSchemas(canceled, []MigrationSet{quotaSet()}); err == nil {
 		t.Fatal("adoption ignored a canceled context")
 	}
 }

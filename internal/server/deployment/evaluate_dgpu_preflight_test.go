@@ -69,7 +69,7 @@ func TestEvaluateRunsTheCreateLaunchPreflight(t *testing.T) {
 		if createErr == nil || KindOf(createErr) != KindInvalid {
 			t.Fatalf("create = %v; want an invalid request", createErr)
 		}
-		resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+		resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 		if err != nil || resp.OK || len(resp.Errors) != 1 || resp.Errors[0].Params["detail"] != createErr.Error() {
 			t.Fatalf("evaluate ok=%t errors=%+v err=%v; want the create's refusal %q", resp.OK, resp.Errors, err, createErr.Error())
 		}
@@ -86,7 +86,7 @@ func TestEvaluateRunsTheCreateLaunchPreflight(t *testing.T) {
 			if tc.tp > 0 {
 				req.Placement.TP = degree(tc.tp)
 			}
-			resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+			resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 			if err != nil || !resp.OK || len(resp.Errors) != 0 {
 				t.Fatalf("evaluate ok=%t errors=%+v err=%v; want ok", resp.OK, resp.Errors, err)
 			}

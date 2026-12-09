@@ -319,12 +319,6 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eligibility := newMaterialEligibility(time.Now, func(context.Context) (bool, error) { return true, nil }, time.Hour)
-	closed := &App{ha: &memberRuntime{}, memberState: memberState{joinedClosed: true, materialEligibility: eligibility}}
-	receiver.onChange = func() { closed.invalidateCandidateMaterialEligibility(closeMaterialReceived) }
-	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
-		t.Fatalf("initial material proof: ready=%v err=%v", ready, err)
-	}
 	var uploadedBytes atomic.Int64
 	handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -370,18 +364,9 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if _, err := sendMaterialReplica(t.Context(), unpinned, server.URL, source, digest, 7); err == nil {
 		t.Fatal("unverified HTTPS client was allowed to send material")
 	}
-	if !eligibility.Eligible() {
-		t.Fatal("rejected transfer closed material eligibility")
-	}
 	ack, err := sendMaterialReplica(t.Context(), client, server.URL, source, digest, 7)
 	if err != nil || ack.MemberID != 7 || ack.Bytes != int64(len(body)) {
 		t.Fatalf("member transfer failed: %+v %v", ack, err)
-	}
-	if eligibility.Eligible() {
-		t.Fatal("published receiver bytes retained old material proof")
-	}
-	if ready, err := eligibility.Reprove(t.Context()); err != nil || !ready {
-		t.Fatalf("fresh material proof: ready=%v err=%v", ready, err)
 	}
 	target := filepath.Join(targetRoot, digest[:2], digest)
 	if got, err := os.ReadFile(target); err != nil || string(got) != string(body) {
@@ -405,9 +390,6 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err != nil || !transferred || uploadedBytes.Load() != beforeFirst+int64(len(body)) || changes != 1 {
 		t.Fatalf("unrecorded remote bytes bypassed transfer notice: transferred=%v bytes=%d changes=%d err=%v", transferred, uploadedBytes.Load()-beforeFirst, changes, err)
 	}
-	if !eligibility.Eligible() {
-		t.Fatal("idempotent receiver upload closed material eligibility")
-	}
 	if err := st.RecordMaterialRemoteReceipt(t.Context(), digest, 7, int64(len(body))); err != nil {
 		t.Fatal(err)
 	}
@@ -422,9 +404,6 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	transferred, err = ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 7, onTransfer)
 	if err != nil || !transferred || uploadedBytes.Load() != beforeReuse+int64(len(body)) || changes != 2 {
 		t.Fatalf("missing remote bytes lacked repair notice: transferred=%v bytes=%d changes=%d err=%v", transferred, uploadedBytes.Load()-beforeReuse, changes, err)
-	}
-	if eligibility.Eligible() {
-		t.Fatal("repaired receiver bytes retained old material proof")
 	}
 	if err := probeRemoteMaterialReplica(t.Context(), wrongPeer, server.URL, digest, int64(len(body)), 7); err == nil {
 		t.Fatal("probe accepted a same-CA peer with the wrong key")
@@ -491,7 +470,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	}
 	rejectedTransfers := 0
 	if transferred, err := ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 7, func() { rejectedTransfers++ }); err == nil || transferred || rejectedTransfers != 0 {
-		t.Fatalf("rejected remote transfer changed eligibility: transferred=%t notices=%d err=%v", transferred, rejectedTransfers, err)
+		t.Fatalf("rejected remote transfer counted as a transfer: transferred=%t notices=%d err=%v", transferred, rejectedTransfers, err)
 	}
 	if err := st.DB().Migrator().DropTable(&store.MaterialReplica{}); err != nil {
 		t.Fatal(err)

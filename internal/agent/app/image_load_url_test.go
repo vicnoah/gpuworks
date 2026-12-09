@@ -182,6 +182,48 @@ func TestRPCImageLoadURLDownloadsLoadsAndHydrates(t *testing.T) {
 	h.assertNoStagedArchive(t)
 }
 
+// While the runtime loads the archive, the node reports the whole archive
+// as done, in the archive's own size even when the server's word on it was
+// another: the report may take the place of the download's last sample in
+// the progress gate, and the server keeps the bytes of the last report that
+// names any, so a report without them left a transfer shown downloading at
+// the bytes of an earlier sample (GWKS-758).
+//
+// go test ./internal/agent/app -run TestRPCImageLoadURLReportsTheWholeArchiveWhileLoading
+func TestRPCImageLoadURLReportsTheWholeArchiveWhileLoading(t *testing.T) {
+	h := newArchiveLoadHarness(t)
+	if _, err := h.node.imageWork().rpcImageLoadURL(context.Background(), h.params(h.size/2)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(20 * time.Second)
+	var loading, last *proto.ImageNodeStatus
+	for done := false; !done; {
+		select {
+		case status := <-h.statuses:
+			switch status.State {
+			case "syncing":
+				last = &status
+				if status.Message == "loading image archive" {
+					loading = &status
+				}
+			case "present", "failed":
+				if status.State != "present" {
+					t.Fatalf("terminal status = %+v", status)
+				}
+				done = true
+			}
+		case <-deadline:
+			t.Fatal("no terminal image status")
+		}
+	}
+	if loading == nil || loading.SizeBytes != h.size || loading.TransferredBytes != h.size {
+		t.Fatalf("loading report = %+v, want %d of %d bytes", loading, h.size, h.size)
+	}
+	if last.TransferredBytes != last.SizeBytes {
+		t.Fatalf("the last report before present = %+v", last)
+	}
+}
+
 func TestRPCImageLoadURLTagsAnArchiveThatCarriedAnotherReference(t *testing.T) {
 	h := newArchiveLoadHarness(t)
 	const realRef = "gpustack/runner:cuda13.0-vllm0.25.1"

@@ -59,7 +59,7 @@ func TestLockUnlockAndRevokeWireJSON(t *testing.T) {
 	t.Cleanup(func() { _ = rig.st.Close() })
 	user, session := disabledAccountUser(t, rig, "member")
 	for _, name := range []string{"k1", "k2"} {
-		if _, err := rig.st.CreateAPIKey(name, user.ID); err != nil {
+		if _, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey(name, user.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

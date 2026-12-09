@@ -1,0 +1,441 @@
+package api
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"gpuworks.ai/gpuworks/internal/server/aihelper"
+	"gpuworks.ai/gpuworks/internal/server/auth"
+)
+
+// Route effects (docs/adr/0133-assistant-and-token-changes-by-effect.md):
+// what each non-GET route does to the platform. A platform token's scope,
+// the assistant's permission mode and MCP's tools are decided by it. A GET,
+// HEAD or OPTIONS is a read; every other route of the inventory is listed
+// here, and TestEveryWriteRouteHasAnEffect fails on one that is not.
+//
+//   - read: changes nothing - a preview, a probe, a test, an estimate;
+//   - recoverable: a later request puts it back as it was, losing no data,
+//     costing no money and weakening no security;
+//   - irreversible: everything else - deleting, uninstalling, upgrading,
+//     renting or releasing machines, credentials, security, accounts, and
+//     anything that sends data outside the platform.
+//
+// When in doubt a route is irreversible: a token or a mode that allows
+// recoverable changes must never reach further than it says.
+const (
+	effectRead         = aihelper.EffectRead
+	effectRecoverable  = aihelper.EffectRecoverable
+	effectIrreversible = aihelper.EffectIrreversible
+)
+
+var routeEffects = map[string]aihelper.Effect{
+	"DELETE /api/v1/ai/configs/{id}":                             effectIrreversible,
+	"DELETE /api/v1/apikeys/{prefix}":                            effectIrreversible,
+	"DELETE /api/v1/benchmarks/{id}":                             effectIrreversible,
+	"DELETE /api/v1/deployments/{id}":                            effectIrreversible,
+	"DELETE /api/v1/deployments/{id}/schedule/{sid}":             effectIrreversible,
+	"DELETE /api/v1/deployments/{id}/wake-waiting":               effectRecoverable,
+	"DELETE /api/v1/diagnostics/debug-session":                   effectRecoverable,
+	"DELETE /api/v1/image-series/{id}":                           effectIrreversible,
+	"DELETE /api/v1/images/{id}":                                 effectIrreversible,
+	"DELETE /api/v1/images/{id}/nodes/{uuid}":                    effectIrreversible,
+	"DELETE /api/v1/inference-templates":                         effectIrreversible,
+	"DELETE /api/v1/inference-templates/spec":                    effectIrreversible,
+	"DELETE /api/v1/kube/clusters/{uuid}":                        effectIrreversible,
+	"DELETE /api/v1/models/{id}":                                 effectIrreversible,
+	"DELETE /api/v1/models/{id}/nodes/{uuid}":                    effectIrreversible,
+	"DELETE /api/v1/models/{id}/storages/{storage_id}":           effectIrreversible,
+	"DELETE /api/v1/networks/{id}":                               effectIrreversible,
+	"DELETE /api/v1/networks/{id}/attachments/{attachmentID}":    effectIrreversible,
+	"DELETE /api/v1/nodes/{uuid}":                                effectIrreversible,
+	"DELETE /api/v1/nodes/{uuid}/ssh":                            effectIrreversible,
+	"DELETE /api/v1/platform-tokens/{id}":                        effectIrreversible,
+	"DELETE /api/v1/playground/v1/*":                             effectIrreversible,
+	"DELETE /api/v1/plugins/overrides/{oid}":                     effectIrreversible,
+	"DELETE /api/v1/plugins/{id}":                                effectIrreversible,
+	"DELETE /api/v1/priority-classes/{name}":                     effectIrreversible,
+	"DELETE /api/v1/providers/{id}":                              effectIrreversible,
+	"DELETE /api/v1/providers/{id}/instances/{externalID}":       effectIrreversible,
+	"DELETE /api/v1/pull/credentials/{id}":                       effectIrreversible,
+	"DELETE /api/v1/pull/proxies/{id}":                           effectIrreversible,
+	"DELETE /api/v1/pull/registry-credentials/{id}":              effectIrreversible,
+	"DELETE /api/v1/pull/source-rules/{id}":                      effectIrreversible,
+	"DELETE /api/v1/pull/sync-groups/{id}":                       effectIrreversible,
+	"DELETE /api/v1/slurm/clusters/{uuid}":                       effectIrreversible,
+	"DELETE /api/v1/storages/{id}":                               effectIrreversible,
+	"DELETE /api/v1/storages/{id}/cache":                         effectIrreversible,
+	"DELETE /api/v1/storages/{id}/files":                         effectIrreversible,
+	"DELETE /api/v1/users/{id}/identities/{identityID}":          effectIrreversible,
+	"PATCH /api/v1/ai/configs/{id}":                              effectIrreversible,
+	"PATCH /api/v1/branding":                                     effectRecoverable,
+	"PATCH /api/v1/images/versions/{id}":                         effectRecoverable,
+	"PATCH /api/v1/images/{id}":                                  effectRecoverable,
+	"PATCH /api/v1/models/{id}":                                  effectRecoverable,
+	"PATCH /api/v1/models/{id}/inference-config":                 effectRecoverable,
+	"PATCH /api/v1/nodes/management-roles":                       effectRecoverable,
+	"PATCH /api/v1/nodes/{uuid}/accelerator":                     effectRecoverable,
+	"PATCH /api/v1/nodes/{uuid}/name":                            effectRecoverable,
+	"PATCH /api/v1/nodes/{uuid}/runtime":                         effectRecoverable,
+	"PATCH /api/v1/playground/v1/*":                              effectIrreversible,
+	"PATCH /api/v1/security/settings":                            effectIrreversible,
+	"PATCH /api/v1/storages/settings":                            effectRecoverable,
+	"PATCH /api/v1/storages/{id}":                                effectRecoverable,
+	"PATCH /api/v1/storages/{id}/node-overrides":                 effectRecoverable,
+	"POST /api/v1/agent-upgrades":                                effectIrreversible,
+	"POST /api/v1/agent-upgrades/preview":                        effectRead,
+	"POST /api/v1/agent-upgrades/{id}/continue-preview":          effectRead,
+	"POST /api/v1/agent-upgrades/{id}/items/{uuid}/release":      effectIrreversible,
+	"POST /api/v1/agent-upgrades/{id}/stop":                      effectRecoverable,
+	"POST /api/v1/ai/ask":                                        effectRead,
+	"POST /api/v1/ai/configs":                                    effectIrreversible,
+	"POST /api/v1/ai/configs/test":                               effectRead,
+	"POST /api/v1/apikeys":                                       effectIrreversible,
+	"POST /api/v1/auth/activity":                                 effectRead,
+	"POST /api/v1/auth/login":                                    effectRead,
+	"POST /api/v1/auth/logout":                                   effectRecoverable,
+	"POST /api/v1/auth/password":                                 effectIrreversible,
+	"POST /api/v1/batches":                                       effectRecoverable,
+	"POST /api/v1/batches/{id}/cancel":                           effectIrreversible,
+	"POST /api/v1/benchmarks":                                    effectRecoverable,
+	"POST /api/v1/benchmarks/datasets/import":                    effectRecoverable,
+	"POST /api/v1/benchmarks/models":                             effectRecoverable,
+	"POST /api/v1/benchmarks/probe":                              effectRead,
+	"POST /api/v1/benchmarks/tokenizers/import":                  effectRecoverable,
+	"POST /api/v1/benchmarks/{id}/cancel":                        effectRecoverable,
+	"POST /api/v1/deployments":                                   effectRecoverable,
+	"POST /api/v1/deployments/preflight":                         effectRead,
+	"POST /api/v1/deployments/{id}/catalog-template":             effectRead,
+	"POST /api/v1/deployments/{id}/clone":                        effectRecoverable,
+	"POST /api/v1/deployments/{id}/restart":                      effectRecoverable,
+	"POST /api/v1/deployments/{id}/schedule":                     effectRecoverable,
+	"POST /api/v1/deployments/{id}/sleep":                        effectRecoverable,
+	"POST /api/v1/deployments/{id}/start":                        effectRecoverable,
+	"POST /api/v1/deployments/{id}/stop":                         effectRecoverable,
+	"POST /api/v1/deployments/{id}/units/retry":                  effectRecoverable,
+	"POST /api/v1/deployments/{id}/units/suggest":                effectRead,
+	"POST /api/v1/deployments/{id}/wake":                         effectRecoverable,
+	"POST /api/v1/deployments/{id}/wake-on-request":              effectRecoverable,
+	"POST /api/v1/diagnostics/bundles":                           effectIrreversible,
+	"POST /api/v1/diagnostics/debug-session":                     effectRecoverable,
+	"POST /api/v1/evaluate":                                      effectRead,
+	"POST /api/v1/experience/password":                           effectIrreversible,
+	"POST /api/v1/experience/reset":                              effectIrreversible,
+	"POST /api/v1/images/import":                                 effectRecoverable,
+	"POST /api/v1/images/nodes/{uuid}/preview-archive-path":      effectRead,
+	"POST /api/v1/images/nodes/{uuid}/runtime-images/inspect":    effectRead,
+	"POST /api/v1/images/preview-archive-url":                    effectRead,
+	"POST /api/v1/images/sync":                                   effectRecoverable,
+	"POST /api/v1/images/{id}/nodes/{uuid}/cancel":               effectRecoverable,
+	"POST /api/v1/images/{id}/nodes/{uuid}/inspect":              effectRead,
+	"POST /api/v1/images/{id}/nodes/{uuid}/sync":                 effectRecoverable,
+	"POST /api/v1/images/{id}/nodes/{uuid}/sync/probe":           effectRead,
+	"POST /api/v1/images/{id}/nodes/{uuid}/sync/retry":           effectRecoverable,
+	"POST /api/v1/inference-templates/clone":                     effectRecoverable,
+	"POST /api/v1/inference-templates/evaluate":                  effectRead,
+	"POST /api/v1/inference-templates/import":                    effectRecoverable,
+	"POST /api/v1/inference-templates/official":                  effectIrreversible,
+	"POST /api/v1/inference-templates/sync":                      effectIrreversible,
+	"POST /api/v1/instances/{uuid}/restart":                      effectRecoverable,
+	"POST /api/v1/instances/{uuid}/sleep":                        effectRecoverable,
+	"POST /api/v1/instances/{uuid}/wake":                         effectRecoverable,
+	"POST /api/v1/kube/clusters":                                 effectIrreversible,
+	"POST /api/v1/kube/clusters/{uuid}/apply":                    effectIrreversible,
+	"POST /api/v1/kube/clusters/{uuid}/remove":                   effectIrreversible,
+	"POST /api/v1/kube/clusters/{uuid}/revoke":                   effectIrreversible,
+	"POST /api/v1/kube/enroll":                                   effectIrreversible,
+	"POST /api/v1/kube/precheck":                                 effectRead,
+	"POST /api/v1/mcp":                                           effectRead,
+	"POST /api/v1/models":                                        effectRecoverable,
+	"POST /api/v1/models/batch-delete":                           effectIrreversible,
+	"POST /api/v1/models/local":                                  effectRecoverable,
+	"POST /api/v1/models/local/preview":                          effectRead,
+	"POST /api/v1/models/preview-url":                            effectRead,
+	"POST /api/v1/models/quick-register":                         effectRecoverable,
+	"POST /api/v1/models/register-url":                           effectRecoverable,
+	"POST /api/v1/models/{id}/copy":                              effectRecoverable,
+	"POST /api/v1/models/{id}/download":                          effectRecoverable,
+	"POST /api/v1/models/{id}/download/cancel":                   effectRecoverable,
+	"POST /api/v1/models/{id}/metadata/refresh":                  effectRecoverable,
+	"POST /api/v1/models/{id}/nodes/{uuid}/cache/retry":          effectRecoverable,
+	"POST /api/v1/models/{id}/nodes/{uuid}/sync":                 effectRecoverable,
+	"POST /api/v1/models/{id}/nodes/{uuid}/sync/cancel":          effectRecoverable,
+	"POST /api/v1/models/{id}/nodes/{uuid}/sync/probe":           effectRead,
+	"POST /api/v1/models/{id}/register-path":                     effectRecoverable,
+	"POST /api/v1/networks":                                      effectRecoverable,
+	"POST /api/v1/networks/{id}/attachments":                     effectRecoverable,
+	"POST /api/v1/networks/{id}/attachments/batch":               effectRecoverable,
+	"POST /api/v1/networks/{id}/hcas":                            effectRecoverable,
+	"POST /api/v1/networks/{id}/tests":                           effectRecoverable,
+	"POST /api/v1/networks/{id}/tests/estimate":                  effectRead,
+	"POST /api/v1/nodes":                                         effectIrreversible,
+	"POST /api/v1/nodes/install":                                 effectIrreversible,
+	"POST /api/v1/nodes/precheck":                                effectRead,
+	"POST /api/v1/nodes/{uuid}/connection-diagnostics":           effectRead,
+	"POST /api/v1/nodes/{uuid}/doctor":                           effectRead,
+	"POST /api/v1/nodes/{uuid}/evict":                            effectRecoverable,
+	"POST /api/v1/nodes/{uuid}/gpus/recheck":                     effectRecoverable,
+	"POST /api/v1/nodes/{uuid}/recovery/probe":                   effectRead,
+	"POST /api/v1/nodes/{uuid}/runtime/restart":                  effectIrreversible,
+	"POST /api/v1/nodes/{uuid}/token/regenerate":                 effectIrreversible,
+	"POST /api/v1/nodes/{uuid}/upgrade":                          effectIrreversible,
+	"POST /api/v1/notices/read":                                  effectRecoverable,
+	"POST /api/v1/platform-tokens":                               effectIrreversible,
+	"POST /api/v1/playground/v1/*":                               effectIrreversible,
+	"POST /api/v1/plugins/install":                               effectIrreversible,
+	"POST /api/v1/plugins/overrides":                             effectIrreversible,
+	"POST /api/v1/plugins/{id}/disable":                          effectIrreversible,
+	"POST /api/v1/plugins/{id}/enable":                           effectIrreversible,
+	"POST /api/v1/plugins/{id}/restart":                          effectIrreversible,
+	"POST /api/v1/plugins/{id}/rollback":                         effectIrreversible,
+	"POST /api/v1/plugins/{id}/upgrade":                          effectIrreversible,
+	"POST /api/v1/priority-classes":                              effectRecoverable,
+	"POST /api/v1/providers":                                     effectIrreversible,
+	"POST /api/v1/providers/test":                                effectRead,
+	"POST /api/v1/providers/{id}/install":                        effectIrreversible,
+	"POST /api/v1/providers/{id}/instances":                      effectIrreversible,
+	"POST /api/v1/providers/{id}/instances/{externalID}/power":   effectIrreversible,
+	"POST /api/v1/providers/{id}/instances/{externalID}/resize":  effectIrreversible,
+	"POST /api/v1/providers/{id}/sync":                           effectRecoverable,
+	"POST /api/v1/providers/{id}/test":                           effectRead,
+	"POST /api/v1/pull/credentials":                              effectIrreversible,
+	"POST /api/v1/pull/credentials/{id}/test":                    effectRead,
+	"POST /api/v1/pull/proxies":                                  effectIrreversible,
+	"POST /api/v1/pull/registry-credentials":                     effectIrreversible,
+	"POST /api/v1/pull/registry-credentials/{id}/test":           effectRead,
+	"POST /api/v1/pull/source-rules":                             effectIrreversible,
+	"POST /api/v1/pull/source-rules/test":                        effectRead,
+	"POST /api/v1/pull/sync-groups":                              effectRecoverable,
+	"POST /api/v1/server/outbound-policy/check":                  effectRead,
+	"POST /api/v1/server/restart":                                effectIrreversible,
+	"POST /api/v1/slurm/clusters":                                effectIrreversible,
+	"POST /api/v1/slurm/clusters/{uuid}/apply":                   effectIrreversible,
+	"POST /api/v1/slurm/clusters/{uuid}/remove":                  effectIrreversible,
+	"POST /api/v1/slurm/clusters/{uuid}/revoke":                  effectIrreversible,
+	"POST /api/v1/slurm/enroll":                                  effectIrreversible,
+	"POST /api/v1/slurm/gpu-nodes":                               effectIrreversible,
+	"POST /api/v1/ssh-key/rotate":                                effectIrreversible,
+	"POST /api/v1/storages":                                      effectRecoverable,
+	"POST /api/v1/storages/probe":                                effectRead,
+	"POST /api/v1/storages/{id}/cache/reconcile":                 effectRecoverable,
+	"POST /api/v1/storages/{id}/files/mkdir":                     effectRecoverable,
+	"POST /api/v1/storages/{id}/files/rename":                    effectRecoverable,
+	"POST /api/v1/storages/{id}/import":                          effectRecoverable,
+	"POST /api/v1/storages/{id}/remount":                         effectRecoverable,
+	"POST /api/v1/storages/{id}/scan":                            effectRecoverable,
+	"POST /api/v1/telemetry/export/test":                         effectIrreversible,
+	"POST /api/v1/updates/prefetch":                              effectRecoverable,
+	"POST /api/v1/updates/server":                                effectIrreversible,
+	"POST /api/v1/updates/server/upload":                         effectIrreversible,
+	"POST /api/v1/users/{id}/disable":                            effectIrreversible,
+	"POST /api/v1/users/{id}/enable":                             effectIrreversible,
+	"POST /api/v1/users/{id}/identities":                         effectIrreversible,
+	"POST /api/v1/users/{id}/lock":                               effectIrreversible,
+	"POST /api/v1/users/{id}/revoke-api-keys":                    effectIrreversible,
+	"POST /api/v1/users/{id}/unlock":                             effectIrreversible,
+	"PUT /api/v1/apikeys/{prefix}/priority":                      effectRecoverable,
+	"PUT /api/v1/apikeys/{prefix}/scope":                         effectIrreversible,
+	"PUT /api/v1/data-retention":                                 effectIrreversible,
+	"PUT /api/v1/deployments/{id}":                               effectRecoverable,
+	"PUT /api/v1/deployments/{id}/dgpu":                          effectRecoverable,
+	"PUT /api/v1/deployments/{id}/health-check":                  effectRecoverable,
+	"PUT /api/v1/deployments/{id}/node-replacement":              effectRecoverable,
+	"PUT /api/v1/deployments/{id}/pd":                            effectRecoverable,
+	"PUT /api/v1/deployments/{id}/placement-mode":                effectRecoverable,
+	"PUT /api/v1/deployments/{id}/replicas":                      effectRecoverable,
+	"PUT /api/v1/deployments/{id}/requirements":                  effectRecoverable,
+	"PUT /api/v1/deployments/{id}/routing":                       effectRecoverable,
+	"PUT /api/v1/deployments/{id}/schedule/{sid}":                effectRecoverable,
+	"PUT /api/v1/deployments/{id}/tokenize":                      effectRecoverable,
+	"PUT /api/v1/deployments/{id}/yield-policy":                  effectRecoverable,
+	"PUT /api/v1/experience/enabled":                             effectIrreversible,
+	"PUT /api/v1/kube/clusters/{uuid}":                           effectRecoverable,
+	"PUT /api/v1/kube/clusters/{uuid}/pools":                     effectRecoverable,
+	"PUT /api/v1/mcp/settings":                                   effectIrreversible,
+	"PUT /api/v1/networks/{id}":                                  effectRecoverable,
+	"PUT /api/v1/networks/{id}/attachments/{attachmentID}":       effectRecoverable,
+	"PUT /api/v1/networks/{id}/attachments/{attachmentID}/label": effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/gpus/scheduling":                   effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/labels":                            effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/management-roles":                  effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/network":                           effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/scheduling":                        effectRecoverable,
+	"PUT /api/v1/nodes/{uuid}/server-dial-address":               effectIrreversible,
+	"PUT /api/v1/nodes/{uuid}/server-url":                        effectIrreversible,
+	"PUT /api/v1/nodes/{uuid}/ssh":                               effectIrreversible,
+	"PUT /api/v1/playground/v1/*":                                effectIrreversible,
+	"PUT /api/v1/priority-classes/{name}":                        effectRecoverable,
+	"PUT /api/v1/priority-classes/{name}/default":                effectRecoverable,
+	"PUT /api/v1/providers/{id}":                                 effectIrreversible,
+	"PUT /api/v1/pull/credentials/{id}":                          effectIrreversible,
+	"PUT /api/v1/pull/proxies/order":                             effectIrreversible,
+	"PUT /api/v1/pull/proxies/{id}":                              effectIrreversible,
+	"PUT /api/v1/pull/registry-credentials/{id}":                 effectIrreversible,
+	"PUT /api/v1/pull/source-rules/order":                        effectIrreversible,
+	"PUT /api/v1/pull/source-rules/{id}":                         effectIrreversible,
+	"PUT /api/v1/pull/sync-groups/{id}":                          effectRecoverable,
+	"PUT /api/v1/server/listen":                                  effectIrreversible,
+	"PUT /api/v1/server/outbound-policy":                         effectIrreversible,
+	"PUT /api/v1/settings/{key}":                                 effectIrreversible,
+	"PUT /api/v1/slurm/clusters/{uuid}":                          effectRecoverable,
+	"PUT /api/v1/ssh-key":                                        effectIrreversible,
+	"PUT /api/v1/storages/{id}/files/upload":                     effectRecoverable,
+	"PUT /api/v1/telemetry/export":                               effectIrreversible,
+	"PUT /api/v1/updates/auto-check":                             effectIrreversible,
+	"PUT /api/v1/updates/channel":                                effectIrreversible,
+	"PUT /api/v1/usage-report/enabled":                           effectIrreversible,
+	"QUERY /api/v1/playground/v1/*":                              effectIrreversible,
+}
+
+// previewQueries are routes whose query makes a request a preview: an
+// edit with ?dry_run=1 only returns its plan.
+var previewQueries = map[string]string{
+	"PUT /api/v1/deployments/{id}": "dry_run",
+}
+
+// routeEffect is what method on pattern with query does. An unlisted non-GET
+// route is irreversible: a scope or a mode never reaches further than its
+// name says because a route was forgotten.
+func routeEffect(method, pattern string, query url.Values) aihelper.Effect {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return effectRead
+	}
+	key := method + " " + pattern
+	if q, ok := previewQueries[key]; ok {
+		if v := query.Get(q); v == "1" || v == "true" {
+			return effectRead
+		}
+	}
+	if e, ok := routeEffects[key]; ok {
+		return e
+	}
+	return effectIrreversible
+}
+
+// assistantKeptWrites are the non-GET routes the assistant's tools - the
+// console's assistant and MCP alike - never call, whatever the mode or the
+// token: credentials and accounts, plugins, platform security and outbound
+// configuration, terminals and SSH, the assistant and MCP themselves, and
+// the playground's proxy to the models. They stay in the console, and in the
+// REST API for a token whose scope reaches them. TestEveryWriteRouteHasAnEffect
+// keeps every entry a real route.
+var assistantKeptWrites = map[string]string{
+	"DELETE /api/v1/ai/configs/{id}":                    "AI service configuration",
+	"PATCH /api/v1/ai/configs/{id}":                     "AI service configuration",
+	"POST /api/v1/ai/configs":                           "AI service configuration",
+	"POST /api/v1/ai/configs/test":                      "AI service configuration",
+	"POST /api/v1/ai/ask":                               "the assistant itself",
+	"POST /api/v1/mcp":                                  "MCP itself",
+	"PUT /api/v1/mcp/settings":                          "MCP configuration",
+	"POST /api/v1/apikeys":                              "mints a credential",
+	"DELETE /api/v1/apikeys/{prefix}":                   "gateway credentials",
+	"PUT /api/v1/apikeys/{prefix}/scope":                "gateway credentials",
+	"POST /api/v1/platform-tokens":                      "mints a credential",
+	"DELETE /api/v1/platform-tokens/{id}":               "platform credentials",
+	"POST /api/v1/auth/activity":                        "the console session",
+	"POST /api/v1/auth/login":                           "the console session",
+	"POST /api/v1/auth/logout":                          "the console session",
+	"POST /api/v1/auth/password":                        "an account password",
+	"POST /api/v1/notices/read":                         "the console's notices",
+	"DELETE /api/v1/users/{id}/identities/{identityID}": "accounts",
+	"POST /api/v1/users/{id}/disable":                   "accounts",
+	"POST /api/v1/users/{id}/enable":                    "accounts",
+	"POST /api/v1/users/{id}/identities":                "accounts",
+	"POST /api/v1/users/{id}/lock":                      "accounts",
+	"POST /api/v1/users/{id}/revoke-api-keys":           "accounts",
+	"POST /api/v1/users/{id}/unlock":                    "accounts",
+	"DELETE /api/v1/plugins/overrides/{oid}":            "plugin administration",
+	"DELETE /api/v1/plugins/{id}":                       "plugin administration",
+	"POST /api/v1/plugins/install":                      "plugin administration",
+	"POST /api/v1/plugins/overrides":                    "plugin administration",
+	"POST /api/v1/plugins/{id}/disable":                 "plugin administration",
+	"POST /api/v1/plugins/{id}/enable":                  "plugin administration",
+	"POST /api/v1/plugins/{id}/restart":                 "plugin administration",
+	"POST /api/v1/plugins/{id}/rollback":                "plugin administration",
+	"POST /api/v1/plugins/{id}/upgrade":                 "plugin administration",
+	"PATCH /api/v1/security/settings":                   "platform security",
+	"PUT /api/v1/settings/{key}":                        "platform settings",
+	"PUT /api/v1/server/listen":                         "the server's listeners",
+	"PUT /api/v1/server/outbound-policy":                "outbound access policy",
+	"POST /api/v1/server/restart":                       "restarts the control plane",
+	"POST /api/v1/updates/server":                       "upgrades the control plane",
+	"POST /api/v1/updates/server/upload":                "upgrades the control plane",
+	"PUT /api/v1/updates/auto-check":                    "update settings",
+	"PUT /api/v1/updates/channel":                       "update settings",
+	"PUT /api/v1/usage-report/enabled":                  "sends data outside",
+	"PUT /api/v1/telemetry/export":                      "sends data outside",
+	"POST /api/v1/telemetry/export/test":                "sends data outside",
+	"PUT /api/v1/data-retention":                        "deletes history platform-wide",
+	"POST /api/v1/experience/password":                  "the experience environment",
+	"POST /api/v1/experience/reset":                     "the experience environment",
+	"PUT /api/v1/experience/enabled":                    "the experience environment",
+	"POST /api/v1/diagnostics/bundles":                  "collects recorded request contents",
+	"DELETE /api/v1/nodes/{uuid}/ssh":                   "SSH access",
+	"PUT /api/v1/nodes/{uuid}/ssh":                      "SSH access",
+	"POST /api/v1/nodes/{uuid}/token/regenerate":        "a node's credential",
+	"PUT /api/v1/nodes/{uuid}/server-url":               "a node's connection",
+	"PUT /api/v1/nodes/{uuid}/server-dial-address":      "a node's connection",
+	"POST /api/v1/ssh-key/rotate":                       "the platform's SSH key",
+	"PUT /api/v1/ssh-key":                               "the platform's SSH key",
+	"POST /api/v1/kube/enroll":                          "cluster enrollment",
+	"POST /api/v1/slurm/enroll":                         "cluster enrollment",
+	"POST /api/v1/slurm/gpu-nodes":                      "cluster enrollment",
+	"POST /api/v1/providers":                            "cloud credentials",
+	"PUT /api/v1/providers/{id}":                        "cloud credentials",
+	"DELETE /api/v1/providers/{id}":                     "cloud credentials",
+	"POST /api/v1/providers/test":                       "cloud credentials",
+	"POST /api/v1/pull/credentials":                     "registry credentials",
+	"PUT /api/v1/pull/credentials/{id}":                 "registry credentials",
+	"DELETE /api/v1/pull/credentials/{id}":              "registry credentials",
+	"POST /api/v1/pull/registry-credentials":            "registry credentials",
+	"PUT /api/v1/pull/registry-credentials/{id}":        "registry credentials",
+	"DELETE /api/v1/pull/registry-credentials/{id}":     "registry credentials",
+	"PATCH /api/v1/branding":                            "console branding",
+	"POST /api/v1/nodes":                                "mints a node's join credential",
+	"POST /api/v1/kube/clusters":                        "mints a cluster's enrollment credential",
+	"POST /api/v1/slurm/clusters":                       "mints a cluster's enrollment credential",
+	"POST /api/v1/pull/proxies":                         "where the platform's traffic goes",
+	"PUT /api/v1/pull/proxies/order":                    "where the platform's traffic goes",
+	"PUT /api/v1/pull/proxies/{id}":                     "where the platform's traffic goes",
+	"DELETE /api/v1/pull/proxies/{id}":                  "where the platform's traffic goes",
+	"POST /api/v1/pull/source-rules":                    "where images and weights come from",
+	"PUT /api/v1/pull/source-rules/order":               "where images and weights come from",
+	"PUT /api/v1/pull/source-rules/{id}":                "where images and weights come from",
+	"DELETE /api/v1/pull/source-rules/{id}":             "where images and weights come from",
+	"PUT /api/v1/storages/{id}/files/upload":            "a file upload",
+	"DELETE /api/v1/playground/v1/*":                    "the playground's proxy to model endpoints",
+	"PATCH /api/v1/playground/v1/*":                     "the playground's proxy to model endpoints",
+	"POST /api/v1/playground/v1/*":                      "the playground's proxy to model endpoints",
+	"PUT /api/v1/playground/v1/*":                       "the playground's proxy to model endpoints",
+	"QUERY /api/v1/playground/v1/*":                     "the playground's proxy to model endpoints",
+}
+
+// actionEffects is, for each action of a core non-GET route, the most any of
+// its routes does: what a token's scope must reach to take the action.
+var actionEffects = sync.OnceValue(func() map[string]aihelper.Effect {
+	rank := map[aihelper.Effect]int{effectRead: 0, effectRecoverable: 1, effectIrreversible: 2}
+	out := map[string]aihelper.Effect{}
+	for key, act := range coreRouteActions {
+		method, pattern, _ := strings.Cut(key, " ")
+		if method == "*" || method == http.MethodGet || method == http.MethodHead {
+			continue
+		}
+		e := routeEffect(method, pattern, nil)
+		if cur, ok := out[act.Name()]; !ok || rank[e] > rank[cur] {
+			out[act.Name()] = e
+		}
+	}
+	return out
+})
+
+// actionEffect is what act does at most; an action no core write route
+// takes - a read - is a read.
+func actionEffect(act auth.Action) aihelper.Effect {
+	if e, ok := actionEffects()[act.Name()]; ok {
+		return e
+	}
+	return effectRead
+}

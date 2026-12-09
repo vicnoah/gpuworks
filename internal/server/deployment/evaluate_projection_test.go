@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func nodeStatusTwoGPUs(hostname string, index int) proto.NodeStatus {
@@ -33,7 +34,7 @@ func TestEvaluateWeightSourceRegistrationProjection(t *testing.T) {
 	}
 	for _, model := range models {
 		if model.SourceID == "Acme/Deploy-FP8" {
-			if _, err := st.DeleteModel(model.ID, false); err != nil {
+			if _, err := st.DeleteModel(model.ID, false, store.PlatformProcess); err != nil {
 				t.Fatal(err)
 			}
 		}

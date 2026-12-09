@@ -260,13 +260,20 @@ func (p *AMDProber) runtimeInjectionForDriver(indexes []int, target runtime.Targ
 		}
 		devices = append(devices, runtime.Device{Path: path, Access: runtime.DeviceAccessAll})
 	}
+	grant := runtime.DeviceGrant{
+		Devices:  devices,
+		Replaces: runtime.Replaced{ToolkitRequest: true, RuntimeClass: true, Devices: p.dockerDevicePathsUnset(inventory)},
+	}
+	if target.View == runtime.ViewGranted {
+		// The plain runtime, so that a node whose default runtime injects
+		// devices (another vendor's, or every card a selection variable of
+		// the workload names) cannot add them (ADR 0129 decision 8).
+		grant.RuntimeClass = runtime.PlainRuntimeClass
+	}
 	return RuntimeInjection{
 		ClearEnv: []string{"NVIDIA_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"},
-		Grant: runtime.DeviceGrant{
-			Devices:  devices,
-			Replaces: runtime.Replaced{ToolkitRequest: true, RuntimeClass: true, Devices: p.dockerDevicePathsUnset(inventory)},
-		},
-		Env: amdPinnedEnv(pinned),
+		Grant:    grant,
+		Env:      amdPinnedEnv(pinned),
 	}
 }
 

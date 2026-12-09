@@ -94,7 +94,7 @@ type Service interface {
 | `NodeIdentity(ctx, ids, salt)` | 指定节点的加盐硬件身份（`store.NodeIdentity`），原始序列号不出核心，见[节点身份与节点清单](#节点身份与节点清单) |
 | `NodeInventory(ctx, cursor, limit)` | 按加入顺序分页的节点清单（`store.NodeInventoryPage`）：名称、加入时间、自己的卡（序号、型号、有无序列号） |
 | `NodeNamesByID(ctx, ids)` | 指定节点的显示名，以 id 为键（`map[uint]string`），读池上一次查询 |
-| `ClusterObservation(ctx, timeout)` | 本 server 所在控制面集群的一次观测（`app.ClusterObservation`）：成员、角色、谁在回应、能否再失去一个成员；与 `cluster-status` 报告同源。单机或不含集群运行时的构建回答 `Clustered: false`。只读，可在 `Init` 之后、服务请求时调用；每个探测以 `timeout` 为限并依次进行 |
+| `ClusterObservation(ctx, timeout)` | 本 server 所在控制面集群的一次观测（`app.ClusterObservation`）：成员、角色、谁在回应、能否再失去一个成员，以及每个成员自己的数据库节点回答的 Raft 进度（`RaftProgress`，问不到时为空，`RaftProgressUnknown` 给出原因代码 `ClusterProgressReason`；各成员同时问，一个不回答的成员让观察多等至多一个时限）；与 `cluster-status` 报告同源。单机或不含集群运行时的构建回答 `Clustered: false`。只读，可在 `Init` 之后、服务请求时调用；每个探测以 `timeout` 为限，除 Raft 进度（各成员同时问，单个至多 5 秒）外依次进行 |
 | `HostIdentity(salt)` | 管理 server 所在机器的加盐身份（`hostidentity.Salted`），见[管理 server 的主机身份](#管理-server-的主机身份) |
 | `DeclareIdentitySources(names...)` | 认领身份源的来源名（`user_identities.source`，`[a-z][a-z0-9_]{1,31}`），一个名字只属于一个模块，已被别的模块认领时返回 `IDENTITY_SOURCE_CONFLICT`，见[身份连接器](#身份连接器) |
 | `OfferSignIn(entry)` | 在登录页放一个登录入口（`app.SignInEntry{Source, Label, Icon, Start}`；`Icon` 是预留字段，控制台目前不显示）：来源须是本模块认领的，`Start` 须是本模块一条标为 `SignIn` 的 `AccessPublic` GET 路由（路由构建时检查） |
@@ -594,6 +594,22 @@ func TestConformance(t *testing.T) {
 - **控制台**：`GET /api/v1/console/manifest` 的 `actions` 是调用方现在能做的核心动作（角色上限减去收紧），供控制台隐藏入口而不另写规则；控制台今天还没有读它。
 - **掉线与覆盖**：限制永不失效；模块从不记为掉线，重启后在任何请求之前照常生效。管理员可以按条目（键）删除一行（`State.Override`，只能删除），所有者再推并改了这一行时覆盖被取代；`gpuworks plugin pstate clear <id> actions.restrictions` 离线清掉整张表。卸载预览的 `users_affected` 是卸载后自己那一行会放松的账号数（租户行不按账号计）。
 - **没有行时**：快照为 nil，每条路由的答案与没有这种表时逐字节相同（`internal/server/api/testdata/route_answers.golden`，契约测试 `TestNoActionRestrictionRowChangesNoAnswer`）；只有控制台清单多了调用方的 `actions`。
+
+### 计数上限
+
+`count_limits` 是一种限制类推送表（[ADR 0102](../adr/0102-count-limits-and-resource-scope.md) 决策 1 到 3 与 6），扩展用它给每个租户定下最多能占多少；核心自己数用量并执行，只拒绝新的工作，从不驱逐。今天只有按租户的行与下面三个维度，ADR 里其余部分（按账号的行、其余维度、资源范围）见它的实施状态：
+
+- **谁能推**：只有编译模块，在 `Host.DeclarePushedState` 里声明这个种类后经 `Host.PushState` 推。`pkg/extapi` 定义它的表体 `CountLimitsV1`，与 `actions.restrictions` 一样只在 `extapi.ModuleTableKinds` 里：清单要求 `push:count_limits` 时以 `PLUGIN_WIRE_INVALID` 拒绝，握手不提供 `table.count_limits`，插件包推送以 `PLUGIN_STATE_NOT_PERMITTED` 被拒。线上 schema 等第一个要推它的插件包出现时再冻结。
+- **行**：`{tenant_id, dimension, gpu_model, max, notice}`，按 `(tenant_id, dimension, gpu_model)` 排序、每个键一行（键写作 `<tenant_id>/<dimension>/<gpu_model>`，如 `2/cards/`）。`dimension` 是 `cards`（活着的实例占的卡，一个实例占几张算几张，正在排空、等待移除或移除中的不算；带 `gpu_model` 时只数该卡型，值同系统标签 `gpuworks.ai/gpu-model`）、`gpu_memory_mib`（实例在各卡上占的显存之和，与卡台账同一套算术，按 MiB 向上取整）或 `deployments`（没在删除的部署，含已停止的）。`max` 是 0 到 2^53−1 的整数，0 表示不允许任何新的占用；`notice` 只能用模块声明的码（否则 `PLUGIN_STATE_NOT_OWNER`），随拒绝一起带出。不认识的维度、`cards` 以外的行带 `gpu_model`，整表以 `PLUGIN_WIRE_INVALID` 拒绝（`field` 指到那一行的字段，`rule` 为 `enum`）。一张表至多 20000 行；点名不存在的租户的行什么也不匹配。维度名只在 `internal/server/countlimit` 里定义（预算 `count_limit_dimensions_outside_definition`）。
+- **合并**：多个所有者对同一个键取最小的 `max`（`mergeMin`），相同时取所有者 id 在前的那一行（连同它的 `notice`）；装一个扩展放不松另一个扩展的上限。
+- **持久化**：`pstate_count_limit`，每行一条带类型的记录（所有者、租户、维度、卡型、`max`、通知码），通知参数是 `pstate_notice_param` 的行；推送只写变了的条目。迁移 300 给已有的库建表。
+- **用量**：`countlimit.Counter` 在内存里数，不持久化。只有在有行时才读：一次读活着的实例计数要用的列（`Store.LiveInstanceCharges`）与它们的节点，一次读没记下占用的显存切片所属部署的启动配置（`Store.LaunchConfigsAcrossTenants`），加上按租户的部署数（`planning.CountLimitUsage`，`Store.DeploymentCountsAcrossTenants`），发布成不可变快照；之后只在实例或部署主题的代数变了时再读（只改进度的事件不推进代数），至多每秒一次，并且快照满一分钟也重读一次（总线是进程内的，控制面集群里别的成员的写入不推进本成员的代数），从不随某次启动或某个请求读。每个成员各自计数；准入的判断用 leader 的计数（持有写连接、运行调度），业务请求（`GET /api/v1/limits` 在内）都由 follower 转给 leader、由它的计数回答；follower 自己的计数只回答在它上面运行的模块不经请求的 Host 读（`Host.LimitsAcrossTenants`），可能落后至多一分钟。启动时在扩展启动那一步的末尾先读一次，早于 server 接请求与控制器放置。两次读之间，控制器放行的启动记成待定用量，直到某次读看到它们的行；判断与记入在计数器的锁里一步完成。
+- **意图**：创建、克隆、扩容（`PUT /deployments/{id}/replicas` 与多机部署的单元）、启动已停止的部署，以及随编辑（`PUT /deployments/{id}`）启动或加副本，在写入之前按快照加待定用量查，超出时回 409 `LIMIT_EXCEEDED{dimension, gpu_model, level, limit, used, asked, notice}`（`level` 今天总是 `tenant`，`gpu_model` 与 `notice` 没有时省略），什么都不写。`cards` 与 `gpu_memory_mib` 按本次至少要的数查：每个新副本至少的卡数，有显存上限时每卡按上限计；副本用哪些卡由启动从部署的候选池里定，所以卡型与整卡显存只在操作员把卡钉在部署节点上时计入（钉住的卡同型时按该卡型，显存按其中最小的一张，按显存共卡的卡不计整卡显存），跨节点的副本只计卡数与显存上限。还没读过用量时不拒绝。已停止的部署改副本数不查，启动时再查；编辑按编辑后的配置与节点要求查，只原地替换副本的编辑不在意图处查。`deployments` 另在插入的那个事务里按租户的索引数一次（`TenantStore.WithDeploymentCap`），两个并发的创建不会一起越过上限。缩容、停止、删除从不查上限。
+- **启动**：`persistGeneration` 在预留外部资源与写实例之前，用这一代与卡台账相同的卡数与显存问 `Counter.Admit`；超出时记下调度原因 `count_limit_reached{dimension, gpu_model, level, limit, used, asked}`，副本等待，平台什么都没预留、库里什么都没写。还没读过用量时，有卡数、卡型或显存上限的租户的启动等这次读；只限部署数的租户的启动不查。调低上限使它低于当前用量时，运行中的实例照常运行，只是不再启动新的；调高之后等待的副本照常启动。失联节点上的副本转为移除中后不再计入，补它的副本照常启动；排空节点先起后停：新副本点名它接替的、还在计数的实例，只按比它们多占的部分判断（池放置时抵扣绑在被接替的副本上，只给它写下的一个替换，替换的实例行记下它接替的实例（`Instance.ReplacesInstance`），换任期照样读得到；替换运行之后部署仍缺副本时，只有计数上限挡住补缺才先放下旧副本，否则先补缺；不给之后加的副本；租户在启动之前已超出的上限按全量判断，所以上限调低到用量以下时排空等待），所以用满上限的租户照样能排空节点，新副本起来、旧副本排空之前两者都计入（`over_by` 短暂大于 0，其间别的启动等待）；只按副本数增加的启动没有这份抵扣。正在排空、等待移除或移除中的实例不计入，而它们停下之前仍占着卡（排空至多 5 分钟），所以这段时间里租户实际占的可以比上限多出这些实例。
+- **读**：`GET /api/v1/limits`（动作 `limits.read`，成员级）给出调用方租户每个受限维度的 `limit`、`used`、`available`、`over_by` 与 `notice`，没有行时列表为空，上限刚生效、还没读过用量时回 503 `COUNT_LIMITS_NOT_READ`（带 `Retry-After: 1`）。编译模块经 `Host.Limits(ctx)` 读同样的条目，范围以 `ctx` 所服务的请求的调用方为界，不带调用方时回 `HOST_READ_CALLER_REQUIRED{read}`；`Host.LimitsAcrossTenants(ctx, after, limit)` 按租户 id 翻页读每个有行的租户，一页至多 500 个，从不一次返回全量。
+- **热路径**：`State.CountLimits()` 是一次原子读（`pushstate` 的 `TestHooksDoNotAllocate`）；没有行的租户在意图与启动处只多一次原子读加一次 map 查找，不分配。
+- **掉线与覆盖**：上限永不失效。管理员可以按条目删除一行或调高它（`State.Override`，调低或不变被拒）；`gpuworks plugin pstate clear <id> count_limits` 离线清掉整张表。
+- **没有行时**：计数器什么都不读，没有任何写入或启动被拒，答案与没有这种表时相同。
 
 ## 开源代码不做的事
 

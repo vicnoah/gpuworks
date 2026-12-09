@@ -216,3 +216,12 @@ test("a multi-node draft with pinned cards and TP but no PP creates with the ser
   assert.equal("nnodes" in (body.placement as Record<string, unknown>), false);
   assert.equal(body.nnodes, 2);
 });
+
+test("Deploy submits the user's chosen image after an Omni compatibility finding", async () => {
+  const image = "gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4";
+  const harness = mount({ ...evaluated, image, warnings: [{ code: "VLLM_OMNI_MISSING", params: { image } }] });
+  await act(async () => harness.getForm().setFieldsValue({ name: "omni-image-choice", image }));
+  await harness.click();
+  assert.equal(harness.requests.length, 1);
+  assert.equal((harness.requests[0] as Record<string, unknown>).image, image);
+});

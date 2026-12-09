@@ -26,7 +26,7 @@ func TestBenchmarkReportDownloadAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
 		Name: "Agentic 80K", State: "done", Mode: "grid", Model: "glm-5.2",
 		Dataset: `{"kind":"agentic","turns":13,"mean_input_tokens":79998,"output_tokens":220,"design_prefix_reuse_rate":0.92,"workload_fingerprint":"agentic-80k-v1-test"}`,
 		Search:  `{"sessions_per_point":{"4":8}}`, TargetSnapshot: `{"engine":"sglang","env":{"API_KEY":"secret"}}`, Warnings: `["BENCHMARK_AGENTIC_LENGTH_DRIFT"]`,
@@ -34,7 +34,7 @@ func TestBenchmarkReportDownloadAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", Concurrency: 4, Success: 104, ActualISL: 80001, ActualOSL: 220, OutputTput: 400, TotalTput: 500, RequestTput: 3, P50TTFT: 20, P99TTFT: 40, P50TPOT: 4, P99TPOT: 7, LongTail: `{"KVHitRate":0.91,"CacheReportCoverage":1,"PeakInputTokens":85800}`}); err != nil {
+	if err := st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", Concurrency: 4, Success: 104, ActualISL: 80001, ActualOSL: 220, OutputTput: 400, TotalTput: 500, RequestTput: 3, P50TTFT: 20, P99TTFT: 40, P50TPOT: 4, P99TPOT: 7, LongTail: `{"KVHitRate":0.91,"CacheReportCoverage":1,"PeakInputTokens":85800}`}); err != nil {
 		t.Fatal(err)
 	}
 	signer, _ := auth.NewTokenSigner("benchmark-report-api", time.Hour)
@@ -113,7 +113,7 @@ func TestBenchmarkWarmupFailureReportWithoutPoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "warmup-only failure", LoadOrigin: "server", Model: "m", Dataset: `{"kind":"random"}`, Search: `{"warmup_requests":1}`}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "warmup-only failure", LoadOrigin: "server", Model: "m", Dataset: `{"kind":"random"}`, Search: `{"warmup_requests":1}`}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestWarmupEscapedErrorIsSafeInPersistedAPIAndExports(t *testing.T) {
 	if err := os.WriteFile(tokenizerPath, []byte(`{"model":{"vocab":{"a":0,"b":1}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "safe warmup", LoadOrigin: "server", Model: "m", BaseURL: fixture.URL, TokenizerRef: tokenizerPath, Dataset: `{"kind":"random"}`, Search: `{"concurrency":1,"warmup_requests":1,"isl":[8],"osl":[1]}`}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "safe warmup", LoadOrigin: "server", Model: "m", BaseURL: fixture.URL, TokenizerRef: tokenizerPath, Dataset: `{"kind":"random"}`, Search: `{"concurrency":1,"warmup_requests":1,"isl":[8],"osl":[1]}`}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

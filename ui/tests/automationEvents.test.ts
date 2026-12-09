@@ -51,6 +51,7 @@ test("waiting, giving up and yielding entries name the instances, the wait and w
   assert.equal(text("WAKE_WAITING", { trigger: "schedule", instances: [uuid] }), "Wake of instance 01234567 waits for room");
   assert.equal(text("WAKE_WAIT_TIMEOUT", { trigger: "wake_waiting", instances: [uuid], waited_sec: 1800 }), "Stopped waiting for room to wake instance 01234567 after 30 min");
   assert.equal(text("YIELDED_FOR_WAKE", { deployment: "qwen", instances: [uuid], level: 1 }), "Put to sleep (L1) to make room for waking qwen");
+  assert.equal(text("YIELDED_FOR_WAKE", { for_other_tenant: true, instances: [uuid], level: 1 }), "Put to sleep (L1) to make room for waking a deployment of another tenant");
   assert.equal(text("SCHEDULE_ACTION_FAILED", { trigger: "schedule", action: "sleep", reason: "deployment cannot sleep", reason_code: "SLEEP_NOT_ENABLED", schedule_id: 3 }), "Scheduled sleep failed: deployment cannot sleep");
 });
 
@@ -58,6 +59,7 @@ test("the same entries read in Chinese, and a payload without params still rende
   const text = await texts("zh");
   assert.equal(text("AUTO_SLEEP", { trigger: "idle", level: 2, idle_sec: 900 }), "已休眠（L2），无抢占时自动休眠（15 分钟内没有请求）");
   assert.equal(text("AUTO_SCALE", { trigger: "schedule", schedule_id: 2, replicas: 4 }), "副本数已设为 4，由定时计划触发");
+  assert.equal(text("YIELDED_FOR_WAKE", { for_other_tenant: true, instances: [uuid], level: 1 }), "已休眠（L1），为别的租户的一个部署的唤醒让位");
   assert.ok(text("AUTO_WAKE", {}).length > 0);
 });
 

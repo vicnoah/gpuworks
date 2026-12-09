@@ -54,7 +54,7 @@ func TestDockerFakeEngineStartsWithMaterializedArgv(t *testing.T) {
 	// Reaching this point already means the container passed its health check
 	// (the fixture waits for the running state). Answering a request through
 	// the gateway proves the process behind it is really serving.
-	key, err := fixture.env.Store().CreateAPIKey("l3-materialized-argv", 0)
+	key, err := fixture.env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("l3-materialized-argv", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

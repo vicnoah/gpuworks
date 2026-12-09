@@ -69,7 +69,7 @@ func TestBenchmarkMigrationsPreserveRunsAndRemoveBaselines(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := &Store{db: database, Bus: bus.New()}
+	st := &Store{db: database, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestBenchmarkMigrationsPreserveRunsAndRemoveBaselines(t *testing.T) {
 	if run.Name != "historical" || run.TargetSnapshot != "" || run.Warnings != "" {
 		t.Fatalf("historical run after migration = %+v", run)
 	}
-	points, err := st.ListBenchmarkPoints(41)
+	points, err := st.InTenant(DefaultTenantID).ListBenchmarkPoints(41)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -466,6 +466,14 @@ _Avoid_: 从点位序列反推（启发式不可靠）
 GPUWorks OpenAI 兼容网关签发的访问凭证，用于调用 `/v1` 下的推理接口。与上游 AI/provider 配置中的 API Key 是两种不同凭证。
 _Avoid_: API Key（当指 GPUWorks 网关自身签发的凭证时）、节点 token（agent 身份凭证）
 
+**影响等级 — Effect**:
+ADR 0133。一个管理 API 请求对平台做了什么，按路由（及其 query）登记在 `route_effects.go`：`read`（不改状态，含预演、探测与测试）、`recoverable`（之后的请求能原样改回，不丢数据、不产生费用、不削弱安全）、`irreversible`（其余，含删除、卸载、升级、租机与退租、凭据与安全配置）。平台令牌的范围（`read`/`recoverable`/`write`）与 AI 助手的[[权限模式]]都按它判定。
+_Avoid_: 危险操作、写操作（当指等级时）、可逆
+
+**权限模式 — Permission Mode**:
+ADR 0133。AI 助手一次提问里能否自己修改平台：`read_only`（禁止执行修改操作）、`confirm`（所有修改需确认）、`auto_recoverable`（允许自动执行可恢复命令）、`auto_all`（允许所有命令）。修改总以提问者身份执行；等确认的修改不执行，由控制台在追问里以 `confirm_actions` 带回。
+_Avoid_: 授权级别、自动驾驶
+
 **节点 token — Node Token**:
 每节点唯一的长期凭证，token 即身份——server 凭它识别连接属于哪个节点。无 TTL，踢机器靠删节点。
 _Avoid_: bootstrap token（已退役的全局共享凭证）、api key（网关侧概念）
@@ -1018,7 +1026,7 @@ ADR 0101（编译模块推送已实施，`internal/server/pushstate/kind_action_
 _Avoid_: 禁用动作、拒绝列表、权限授予
 
 **计数上限 — Count Limit**:
-ADR 0102（尚未实施）。限制类推送表 `count_limits` 的一行：某租户或（租户、账号）在一个封闭维度上的上限，多个推送方取最小；核心自己数用量，在意图、启动与网关处只拒绝新工作，从不驱逐。
+ADR 0102（按租户的 `cards`、`gpu_memory_mib`、`deployments` 三个维度已实施，编译模块推送，`internal/server/countlimit` 与 `internal/server/pushstate/kind_count_limits.go`；按账号的行、其余维度与网关尚未实施）。限制类推送表 `count_limits` 的一行：某租户或（租户、账号）在一个封闭维度上的上限，多个推送方取最小；核心自己数用量，在意图、启动与网关处只拒绝新工作，从不驱逐。超出时写入回 `409 LIMIT_EXCEEDED`，启动以调度原因 `count_limit_reached` 等待。
 _Avoid_: 配额（易与可用性的 limits 混淆）、限流（只指网关的两个维度）
 
 **资源范围 — Resource Scope**:
@@ -1026,8 +1034,12 @@ ADR 0102（尚未实施）。限制类推送表 `resource_scope`：一个租户�
 _Avoid_: 资源池、可见范围（它不决定谁看得见什么）
 
 **归属方 — Owning Party**:
-ADR 0102（尚未实施）。被[[计数上限]]限住的一方：租户，或（租户、账号）；部署按它的 `owner_account_id` 计入。与推送方（推表的扩展，`pushstate` 代码里叫 owner）区分。
+ADR 0102（今天只有租户这一级）。被[[计数上限]]限住的一方：租户，或（租户、账号）；部署按它的 `owner_account_id` 计入。与推送方（推表的扩展，`pushstate` 代码里叫 owner）区分。
 _Avoid_: 所有者（在 pushstate 里指推送方）、主体（ADR 0081 指登录主体）
+
+**待定用量 — Pending Usage**:
+ADR 0102（`internal/server/countlimit`）。控制器已放行、但用量的上一次读还没看到其行的启动所占的卡与显存；判断与记入在计数器的锁里一步完成，某次读看到这些行（或启动放弃）之后不再计入，所以两次读之间同一份额度不会被两个启动都用掉。
+_Avoid_: 预留（指平台为实例预留的外部资源）、占位
 
 **计量事实 — Metering Fact**:
 ADR 0103（尚未实施）。核心在主库里按使用时的归属记下的用量：token（`usage_hourly`、`usage_daily`）与[[卡时]]（`card_time_hourly`、`card_time_daily`）；口径由核心定义，扩展只读关闭的[[计量周期]]，定价不在核心。

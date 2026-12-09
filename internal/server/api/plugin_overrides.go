@@ -20,7 +20,7 @@ type PluginAdministrator struct {
 // pluginOverrideRoutes mounts /api/v1/plugins/overrides: the list on the
 // chain of GET /plugins, every change by an administrator's login session.
 func (a *apiHandlers) pluginOverrideRoutes(r chi.Router) {
-	r.With(a.managementAuth, readTokensRead).Get("/plugins/overrides", compressed(a.listPluginOverrides))
+	r.With(a.managementAuth, tokensWithinScope).Get("/plugins/overrides", compressed(a.listPluginOverrides))
 	r.Group(func(r chi.Router) {
 		r.Use(a.managementAuth, sessionOnly)
 		r.Post("/plugins/overrides", a.createPluginOverride)

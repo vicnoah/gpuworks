@@ -28,12 +28,16 @@ type WakeResult struct {
 // how much in total, and who is awake on them. HeldOutside says a process
 // outside the platform holds one of the GPUs, whose use the platform cannot
 // see. A refused wake carries the same fields as its error params.
+// Occupants names only the waking deployment's tenant's deployments;
+// OtherTenants counts those of other tenants awake on the GPUs, sent only
+// when there are any (ADR 0099 decision 7).
 type WakeRefusal struct {
 	Instances    []string `json:"instances"`
 	Node         string   `json:"node"`
 	GPUIndexes   []int    `json:"gpu_indexes"`
 	ShortfallGiB string   `json:"shortfall_gib"`
 	Occupants    []string `json:"occupants"`
+	OtherTenants int      `json:"other_tenants,omitempty"`
 	HeldOutside  bool     `json:"held_outside,omitempty"`
 }
 

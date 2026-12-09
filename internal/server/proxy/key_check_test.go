@@ -49,7 +49,7 @@ func TestGatewayAnswersAKeyItCannotCheckWith503(t *testing.T) {
 	rig := newKeyScopeRig(t)
 	var logs bytes.Buffer
 	rig.p.log = slog.New(slog.NewTextHandler(&logs, nil))
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestGatewayAnswersAKeyItCannotCheckWith503(t *testing.T) {
 // store.ErrInvalidAPIKey only for a refused key.
 func TestIdentifyTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestGatewayRefusesADisabledAccountsKeyWithUserDisabled(t *testing.T) {
 	if err := rig.st.DB().Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
-	key, err := rig.st.CreateAPIKey("dora", owner.ID)
+	key, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("dora", owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

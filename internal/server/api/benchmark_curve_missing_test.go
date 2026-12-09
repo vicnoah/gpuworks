@@ -22,12 +22,12 @@ func benchmarkCurveHTTPFixture(t *testing.T, log *slog.Logger, curves ...string)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: t.Name(), State: "done"}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: t.Name(), State: "done"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, curve := range curves {
-		if err := st.UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: i + 1, State: "done", Concurrency: i + 1, Curve: curve}); err != nil {
+		if err := st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: i + 1, State: "done", Concurrency: i + 1, Curve: curve}); err != nil {
 			t.Fatal(err)
 		}
 	}

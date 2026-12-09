@@ -195,7 +195,7 @@ func TestAdmissionJournalCarriesOnlyListedCauses(t *testing.T) {
 		"proof_canceled": true, "proof_expired": true, "proof_run_canceled": true, "proof_context_ended": true, "proof_failed": true,
 		"proof_stopped": false, "member_stopping": false, "transport_refresh_refused": false, "own_origin_changed": false,
 		"member_absent": false, "material_probe_rejected": false, "material_startup_rejected": false, "material_check_rejected": false,
-		"material_pass_rejected": false, "material_received": false, "material_installed": false, "origin_registered": false,
+		"material_pass_rejected": false, "origin_registered": false,
 		"writer_refused": false, "other": false,
 	}
 	if len(want) != len(admissionCloseCauses) {

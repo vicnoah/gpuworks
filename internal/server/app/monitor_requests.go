@@ -70,7 +70,23 @@ func (s *requestSource) Latency(ctx context.Context, deploymentID uint, fromMS, 
 }
 
 func (s *requestSource) Lookup(ctx context.Context, q monitorapi.LookupQuery) ([]uxrecord.Request, error) {
-	records, err := s.ux.Lookup(ctx, uxstore.LookupQuery{TraceID: q.TraceID, RequestID: q.RequestID, FromMS: q.FromMS, ToMS: q.ToMS, Limit: q.Limit})
+	// The tenant's requests are those of its deployments and keys, which its
+	// handle reads (ADR 0099 decision 5).
+	id := store.TenantID(q.Tenant)
+	if id == 0 {
+		id = store.DefaultTenantID
+	}
+	tenant := s.store.InTenant(id)
+	deployments, err := tenant.DeploymentScope()
+	if err != nil {
+		return nil, err
+	}
+	keys, err := tenant.KeyScope()
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.ux.LookupInTenant(ctx, uxstore.LookupQuery{TraceID: q.TraceID, RequestID: q.RequestID, FromMS: q.FromMS, ToMS: q.ToMS, Limit: q.Limit},
+		deployments, keys)
 	if errors.Is(err, uxstore.ErrBadQuery) {
 		return nil, fmt.Errorf("%w: %w", monitorapi.ErrBadHistoryQuery, err)
 	}
@@ -105,7 +121,7 @@ func (s *requestSource) KeyNames() map[uint]string {
 	if s.names != nil && s.now().Sub(s.namesAt) < s.namesTTL {
 		return s.names
 	}
-	keys, err := s.store.ListAPIKeys()
+	keys, err := s.store.ListAPIKeysAcrossTenants()
 	if err != nil {
 		if s.names == nil {
 			return map[uint]string{}
@@ -141,7 +157,7 @@ func (a *App) openRequestSinks(readPrivateHosts func() []string) error {
 		return err
 	}
 	a.proxy.SetTraceSampler(a.telemetry.exporter.Sample)
-	a.ops, err = newOpsStats(a.cfg.DataDir, a.cfg.MetricsRetention, a.cfg.statisticsSince(), a.store, a.obs, a.log)
+	a.ops, err = newOpsStats(a.cfg.DataDir, a.cfg.MetricsRetention, a.cfg.statisticsSince(), a.store, a.termStore, a.obs, a.log)
 	if err != nil {
 		return err
 	}

@@ -82,7 +82,7 @@ func TestSleepWakeRouteAndProxy(t *testing.T) {
 		t.Fatalf("instance did not become awake: %+v", instances)
 	}
 
-	key, err := env.Store().CreateAPIKey("sleepwake", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("sleepwake", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

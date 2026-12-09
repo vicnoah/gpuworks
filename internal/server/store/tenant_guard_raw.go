@@ -326,7 +326,7 @@ func childRawReason(tx *gorm.DB, sql string, children []tenantChildTable, want T
 			if !used[i] || len(b.ids) == 0 {
 				continue
 			}
-			ids := make([]uint64, len(b.ids))
+			ids := make([]any, len(b.ids))
 			for j, id := range b.ids {
 				ids[j] = uint64(id)
 			}

@@ -20,7 +20,8 @@ import (
 // cards when the policy is idle: the two may share, but neither gives way
 // to the other while busy.
 func (a *apiHandlers) setYieldPolicy(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -44,7 +45,7 @@ func (a *apiHandlers) setYieldPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	out := dto.YieldPolicyOf(p)
 	if p.Yield == yieldpolicy.Idle {
-		if out.IdleNeighbours, err = a.idleNeighbours(dep); err != nil {
+		if out.IdleNeighbours, err = a.idleNeighbours(tenant, dep); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -57,8 +58,8 @@ func (a *apiHandlers) setYieldPolicy(w http.ResponseWriter, r *http.Request) {
 // (ADR 0099 decision 6), but another tenant's deployment is never named to
 // this one: its name is that tenant's (ADR 0099 decision 3). The
 // neighbours' instances are read in one statement, in dep's tenant.
-func (a *apiHandlers) idleNeighbours(dep *store.Deployment) ([]string, error) {
-	mine, err := a.d.Store.InstancesForDeployment(dep.ID)
+func (a *apiHandlers) idleNeighbours(tenant *store.TenantStore, dep *store.Deployment) ([]string, error) {
+	mine, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		return nil, err
 	}

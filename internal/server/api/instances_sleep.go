@@ -54,7 +54,7 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := a.inTenant(r).InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -92,17 +92,18 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 // the mode needs (409, the deployment's state). It writes the response on
 // refusal.
 func (a *apiHandlers) instanceSleepTarget(w http.ResponseWriter, r *http.Request, sleeping bool) (*store.Deployment, []store.Instance, bool) {
-	inst, err := a.d.Store.InstanceByUUID(chi.URLParam(r, "uuid"))
+	tenant := a.inTenant(r)
+	inst, err := tenant.InstanceByUUID(chi.URLParam(r, "uuid"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return nil, nil, false
 	}
-	dep, err := a.d.Store.GetDeployment(inst.DeploymentID)
+	dep, err := tenant.Deployment(inst.DeploymentID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return nil, nil, false
 	}
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return nil, nil, false
@@ -139,9 +140,11 @@ func uuidsOf(insts []store.Instance) []string {
 func wakeRefusalDTO(r planning.WakeRefusal) dto.WakeRefusal {
 	out := dto.WakeRefusal{Instances: uuidsOf(r.Instances), Node: nodeDisplayName(r.Node), GPUIndexes: []int{}, Occupants: []string{}}
 	var shortfallBytes int64
+	var others []uint
 	for _, s := range r.Verdict.Shortfalls {
 		out.GPUIndexes = append(out.GPUIndexes, s.GPUIndex)
 		out.Occupants = appendUnique(out.Occupants, s.Occupants...)
+		others = appendUniqueIDs(others, s.OtherTenantOccupants...)
 		if s.HeldOutside {
 			out.HeldOutside = true
 			continue
@@ -149,7 +152,18 @@ func wakeRefusalDTO(r planning.WakeRefusal) dto.WakeRefusal {
 		shortfallBytes += s.NeedBytes - s.FreeBytes
 	}
 	out.ShortfallGiB = fmt.Sprintf("%.1f", float64(shortfallBytes)/(1<<30))
+	out.OtherTenants = len(others)
 	return out
+}
+
+// appendUniqueIDs appends the ids not yet in ids.
+func appendUniqueIDs(ids []uint, more ...uint) []uint {
+	for _, id := range more {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // writeWakeRefusal answers a wake the GPUs cannot take with 409: the message
@@ -161,19 +175,33 @@ func wakeRefusalDTO(r planning.WakeRefusal) dto.WakeRefusal {
 // occupants are on a short card (sleep.CanYield), never for a card held
 // outside the platform, which no yield frees. Whether they can sleep is
 // decided when yielding (WAKE_YIELD_BLOCKED); the console's offer follows it.
+//
+// Cards are shared by every tenant, but the answer names only the deployments
+// of the waking deployment's tenant (ADR 0099 decision 7): those of other
+// tenants, awake or asleep on the cards, are counted in other_tenants (on
+// the answer and on each shortfall), sent only when there are any, and still
+// decide held_by and can_yield, since they keep the memory all the same.
 func writeWakeRefusal(w http.ResponseWriter, refusals []planning.WakeRefusal) {
 	first := wakeRefusalDTO(refusals[0])
 	shortfalls := make([]map[string]any, 0, len(refusals[0].Verdict.Shortfalls))
 	sleepers := []string{}
+	var otherOccupants, otherSleepers []uint
 	for _, s := range refusals[0].Verdict.Shortfalls {
-		shortfalls = append(shortfalls, map[string]any{
+		shortfall := map[string]any{
 			"gpu_index": s.GPUIndex, "need_bytes": s.NeedBytes, "free_bytes": s.FreeBytes, "occupants": s.Occupants, "sleepers": s.Sleepers, "held_outside": s.HeldOutside,
-		})
+		}
+		if n := len(appendUniqueIDs(append([]uint{}, s.OtherTenantOccupants...), s.OtherTenantSleepers...)); n > 0 {
+			shortfall["other_tenants"] = n
+		}
+		shortfalls = append(shortfalls, shortfall)
+		otherOccupants = appendUniqueIDs(otherOccupants, s.OtherTenantOccupants...)
 		if !s.HeldOutside {
 			sleepers = appendUnique(sleepers, s.Sleepers...)
+			otherSleepers = appendUniqueIDs(otherSleepers, s.OtherTenantSleepers...)
 		}
 	}
-	heldBy := planning.WakeHeldBy(first.Occupants, sleepers)
+	others := len(appendUniqueIDs(append([]uint{}, otherOccupants...), otherSleepers...))
+	heldBy := planning.WakeHeldBy(len(first.Occupants)+len(otherOccupants), len(sleepers)+len(otherSleepers))
 	all := make([]dto.WakeRefusal, 0, len(refusals))
 	for _, r := range refusals {
 		all = append(all, wakeRefusalDTO(r))
@@ -181,6 +209,9 @@ func writeWakeRefusal(w http.ResponseWriter, refusals []planning.WakeRefusal) {
 	params := map[string]any{
 		"node": first.Node, "gpu_indexes": first.GPUIndexes, "shortfall_gib": first.ShortfallGiB,
 		"occupants": first.Occupants, "sleepers": sleepers, "held_by": heldBy, "can_yield": !first.HeldOutside && planning.WakeCanYield(heldBy), "shortfalls": shortfalls, "refused": all,
+	}
+	if others > 0 {
+		params["other_tenants"] = others
 	}
 	if first.HeldOutside {
 		writeProductError(w, http.StatusConflict, ErrorWakeGPUHeldOutside,
@@ -190,9 +221,19 @@ func writeWakeRefusal(w http.ResponseWriter, refusals []planning.WakeRefusal) {
 	short := fmt.Sprintf("GPU %v on node %s cannot take the sleeping instance back: %s GiB short", first.GPUIndexes, first.Node, first.ShortfallGiB)
 	switch heldBy {
 	case planning.WakeHeldByOccupants:
-		short += fmt.Sprintf("; stop or sleep %s first", strings.Join(first.Occupants, ", "))
+		if len(first.Occupants) > 0 {
+			short += fmt.Sprintf("; stop or sleep %s first", strings.Join(first.Occupants, ", "))
+		}
 	case planning.WakeHeldBySleepers:
-		short += fmt.Sprintf("; the sleeping deployments %s keep part of its memory, stopping them frees it", strings.Join(sleepers, ", "))
+		if len(sleepers) > 0 {
+			short += fmt.Sprintf("; the sleeping deployments %s keep part of its memory, stopping them frees it", strings.Join(sleepers, ", "))
+		}
+	}
+	switch {
+	case others == 1:
+		short += "; a deployment of another tenant holds part of its memory"
+	case others > 1:
+		short += fmt.Sprintf("; %d deployments of other tenants hold part of its memory", others)
 	}
 	writeProductError(w, http.StatusConflict, ErrorWakeInsufficientGPUMemory, short, params)
 }

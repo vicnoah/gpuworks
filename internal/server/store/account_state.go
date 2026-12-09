@@ -404,7 +404,7 @@ type AccountView struct {
 // when one of them is on it, one count of the local administrators' floor.
 func (t *TenantStore) AccountViews(users []User) ([]AccountView, error) {
 	now := time.Now().UTC()
-	keys, err := activeAPIKeys(t.s.reader(), users)
+	keys, err := t.activeAPIKeys(users)
 	if err != nil {
 		return nil, err
 	}
@@ -436,10 +436,10 @@ func (t *TenantStore) AccountViews(users []User) ([]AccountView, error) {
 	return out, nil
 }
 
-// activeAPIKeys counts the unrevoked API keys of each of users in one
-// grouped query on the index on api_keys.user_id, limited to their ids, so a
-// tenant's list never counts another tenant's keys.
-func activeAPIKeys(db *gorm.DB, users []User) (map[uint]int, error) {
+// activeAPIKeys counts the unrevoked API keys of each of users, accounts of
+// the tenant, in one grouped query on the tenant's keys by
+// idx_api_keys_tenant_user, limited to their ids.
+func (t *TenantStore) activeAPIKeys(users []User) (map[uint]int, error) {
 	if len(users) == 0 {
 		return map[uint]int{}, nil
 	}
@@ -451,7 +451,7 @@ func activeAPIKeys(db *gorm.DB, users []User) (map[uint]int, error) {
 		UserID uint
 		N      int
 	}
-	if err := db.Model(&APIKey{}).Select("user_id, COUNT(*) AS n").Where("user_id IN ? AND revoked_at IS NULL", ids).
+	if err := t.keys(t.reader()).Select("user_id, COUNT(*) AS n").Where("user_id IN ? AND revoked_at IS NULL", ids).
 		Group("user_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}

@@ -247,7 +247,7 @@ func TestUpkeepWritesOnTheWireUnderALimit(t *testing.T) {
 	if got := r.sleepIntentOf("s-0"); got != 1 {
 		t.Fatalf("locked: sleep intent = %d after a refused wake, want 1", got)
 	}
-	if keys, err := r.st.ListAPIKeys(); err != nil || len(keys) != 0 {
+	if keys, err := r.st.InTenant(store.DefaultTenantID).ListAPIKeys(); err != nil || len(keys) != 0 {
 		t.Fatalf("locked: api keys = %+v, %v; want none", keys, err)
 	}
 	if v := r.st.GetSetting(store.SettingOrphanCleanup); v == "true" {
@@ -294,7 +294,7 @@ func TestUpkeepWritesOnTheWireUnderALimit(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("read-only: api key = %d %s, want 201", rec.Code, rec.Body.String())
 	}
-	if keys, err := r.st.ListAPIKeys(); err != nil || len(keys) != 1 || keys[0].Name != "read-only-key" {
+	if keys, err := r.st.InTenant(store.DefaultTenantID).ListAPIKeys(); err != nil || len(keys) != 1 || keys[0].Name != "read-only-key" {
 		t.Fatalf("read-only: api keys = %+v, %v; want the one created", keys, err)
 	}
 

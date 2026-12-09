@@ -72,10 +72,11 @@ func TestInstallRerunWithARealReadOnlyCheckNamesTheFirstSnapshot(t *testing.T) {
 	req.Addr, req.AddrSet = "", false
 	req.ServiceUser = DefaultServiceUser
 
-	if _, err := h.installer.Install(context.Background(), req); err == nil {
+	_, firstErr := h.installer.Install(context.Background(), req)
+	if firstErr == nil {
 		t.Fatal("first run succeeded")
 	}
-	first := onlyBackup(t, h.layout.BackupsDir)
+	first := onlyBackup(t, h.layout.BackupsDir, firstErr)
 	h.now = h.now.Add(time.Hour)
 	time.Sleep(10 * time.Millisecond) // a later mtime for anything the opens touch
 

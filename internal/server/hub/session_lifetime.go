@@ -98,7 +98,10 @@ func (h *Hub) StartSessions() {
 // handshakes, and waits for all their store/ingest work before the App closes
 // its stores. Parent connections register before doing work; their children
 // register synchronously while a parent is still counted.
-func (h *Hub) StopSessions() { h.sessionWork.stop() }
+func (h *Hub) StopSessions() {
+	h.sessionWork.stop()
+	h.offline.ForgetAll()
+}
 
 // MarkStopping records that the server process is stopping, a restart or an
 // upgrade included. From then on a session whose connection ends, whether the

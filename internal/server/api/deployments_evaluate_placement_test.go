@@ -325,7 +325,7 @@ func TestCreateStoresNodeRequirements(t *testing.T) {
 
 	for _, key := range []string{"mode", "node_uuid"} {
 		status, _, body := create(`{"name":"manual","model_id":%d,"engine":"vllm","image":"example/vllm:test","placement_mode":"manual","node_uuid":"auto-labelled","placement":{"` + key + `":"x","tp":1},"quick_params":{}}`)
-		if want := `"params":{"field":"placement.` + key + `"}`; status != http.StatusBadRequest || !strings.Contains(body, want) {
+		if want := `"field":"placement.` + key + `"}`; status != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Fatalf("placement.%s = %d %s, want 400 %s", key, status, body, want)
 		}
 	}
@@ -356,7 +356,7 @@ func TestCreateStoresNodeRequirements(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ body, code string }{
-		"a selector still in the placement":          {`{"name":"x","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-labelled","placement":{"node_labels":{"pool":"inference"}},"quick_params":{}}`, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field placement.node_labels is not part of this request","params":{"field":"placement.node_labels"}`},
+		"a selector still in the placement":          {`{"name":"x","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-labelled","placement":{"node_labels":{"pool":"inference"}},"quick_params":{}}`, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field placement.node_labels is not part of this request","params":{"accepted":["gpu_indexes","gpus","pd","pp","tp","units"],"field":"placement.node_labels"}`},
 		"a misspelt system key":                      {`{"name":"x","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-labelled","node_requirements":{"gpuworks.ai/gpu_model":["H100"]},"quick_params":{}}`, ErrorNodeRequirementsInvalid},
 		"the named node outside a stated node list":  {`{"name":"x","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-labelled","node_requirements":{"gpuworks.ai/node":["auto-big"]},"quick_params":{}}`, ErrorNodeRequirementsInvalid},
 		"a vendor that disagrees with target_vendor": {`{"name":"x","model_id":%d,"engine":"vllm","image":"example/vllm:test","node_uuid":"auto-labelled","target_vendor":"nvidia","node_requirements":{"gpuworks.ai/vendor":["ascend"]},"quick_params":{}}`, ErrorNodeRequirementsInvalid},
@@ -513,14 +513,22 @@ func TestCreateRefusesADeploymentNoNodeCouldEverFit(t *testing.T) {
 	if status, body := create("small-pool", "auto-small", `{"gpuworks.ai/node":["auto-small"],"gpuworks.ai/gpu-model":["A100"]}`); status != http.StatusBadRequest || !strings.Contains(body, ErrorDeploymentNeverFits) {
 		t.Fatalf("small-card pool create = %d %s", status, body)
 	}
-	// A create names its node - automatic placement names the one its
-	// evaluation picked - and one that names none, or a node that does not
-	// exist, is told which field is wrong.
-	for _, node := range []string{"", "ghost"} {
-		status, body := create("no-node", node, `{}`)
-		if status != http.StatusBadRequest || !strings.Contains(body, `"code":"`+ErrorFieldInvalid+`"`) || !strings.Contains(body, `"field":"node_uuid"`) {
-			t.Fatalf("create naming node %q = %d %s", node, status, body)
-		}
+	// A create that names a node that does not exist is told which field is
+	// wrong; one that names none and states no mode is placed by the server
+	// (defaultPlacementMode), on a card it fits.
+	if status, body := create("ghost-node", "ghost", `{}`); status != http.StatusBadRequest || !strings.Contains(body, `"code":"`+ErrorFieldInvalid+`"`) || !strings.Contains(body, `"field":"node_uuid"`) {
+		t.Fatalf("create naming node ghost = %d %s", status, body)
+	}
+	status, body := create("no-node", "", `{}`)
+	var placed struct {
+		ID uint `json:"id"`
+	}
+	if status != http.StatusCreated || strings.Contains(body, `"node_uuid":"auto-small"`) || json.Unmarshal([]byte(body), &placed) != nil {
+		t.Fatalf("create naming no node = %d %s, want it placed on a card it fits", status, body)
+	}
+	// It holds the model's served name the cases below create under.
+	if err := st.DeleteDeployment(placed.ID); err != nil {
+		t.Fatal(err)
 	}
 	// The 80 GiB card, fully taken by another instance right now: it waits.
 	big, err := st.NodeByUUID("auto-big")

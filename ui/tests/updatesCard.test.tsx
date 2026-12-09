@@ -102,7 +102,7 @@ function row(name: string): HTMLElement {
 }
 
 test("shows each item against the channel without naming the sources", async () => {
-  const s = stub([statusFixture()]);
+  const s = stub([statusFixture({ server: { ...statusFixture().server, self_upgrade: false, self_upgrade_blocker: "not_writable", upgrade_command: "sudo gpuworks upgrade" } })]);
   try {
     const { container } = renderCard();
     await waitFor(() => assert.ok(screen.getByText("f90e474e")));
@@ -633,7 +633,7 @@ test("a cluster member sends the package to the settings tab that upgrades the c
 });
 
 test("a server that cannot upgrade itself shows the command and why", async () => {
-  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "not_writable" } })]);
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "not_writable", upgrade_command: "sudo gpuworks upgrade" } })]);
   try {
     renderCard();
     await waitFor(() => assert.ok(within(row(u.server)).getByText("sudo gpuworks upgrade")));
@@ -641,6 +641,36 @@ test("a server that cannot upgrade itself shows the command and why", async () =
     assert.equal(within(row(u.server)).queryByRole("button", { name: u.upgrade }), null);
   } finally {
     s.restore();
+  }
+});
+
+// Whether a command is offered, and which, is the server's (GWKS-944): the
+// page shows upgrade_command as sent, for any blocker, and offers none when
+// the server sends none - it neither builds one from the channel nor decides
+// from the blocker that one applies.
+test("the upgrade command is the server's: shown as sent for any blocker, and none when the server sends none", async () => {
+  const fromServer = "sudo /usr/local/gpuworks/gpuworks upgrade --from-server-fixture";
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "not_writable", upgrade_command: fromServer } })]);
+  try {
+    const user = userEvent.setup();
+    renderCard();
+    await waitFor(() => assert.ok(within(row(u.server)).getByText(fromServer)));
+    assert.equal(within(row(u.server)).queryByText("sudo gpuworks upgrade"), null, "the page builds no command of its own");
+    await user.click(within(row(u.server)).getByRole("button", { name: commonLocale.gpuHealth.copyCommand }));
+    assert.equal(await navigator.clipboard.readText(), fromServer);
+    await navigator.clipboard.writeText("");
+  } finally {
+    s.restore();
+  }
+  cleanup();
+  const none = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "not_writable" } })]);
+  try {
+    renderCard();
+    await waitFor(() => assert.ok(within(row(u.server)).getByText(u.blocker.not_writable)));
+    assert.equal(within(row(u.server)).queryByText(/gpuworks upgrade/), null, "no command when the server sends none");
+    assert.equal(within(row(u.server)).queryByRole("button", { name: commonLocale.gpuHealth.copyCommand }), null);
+  } finally {
+    none.restore();
   }
 });
 
@@ -659,8 +689,69 @@ test("an installed server nothing would restart is told how to run it behind its
   }
 });
 
+// The command is the server's, not built here: the fixture's is one the page
+// could not derive from the directory or the channel.
+const SHARED_ROOT_COMMAND = "sudo /srv/legacy/gpuworks upgrade --from-server-fixture";
+
+test("an install in the shared root says why, shows the server's command as is, and copies it", async () => {
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "shared_root", install_dir: "/opt/gpuworks", upgrade_command: SHARED_ROOT_COMMAND } })]);
+  try {
+    const user = userEvent.setup();
+    renderCard();
+    const r = () => row(u.server);
+    await waitFor(() => assert.ok(within(r()).getByText(u.sharedRootUpgrade.replace("{{dir}}", "/opt/gpuworks"))));
+    assert.ok(within(r()).getByText(SHARED_ROOT_COMMAND));
+    assert.equal(within(r()).queryByText(/^sudo \/opt\/gpuworks\/gpuworks upgrade/), null, "the page builds no command of its own");
+    assert.equal(within(r()).queryByText("sudo gpuworks upgrade"), null);
+    assert.equal(within(r()).queryByText(u.blocker.not_writable), null, "it is not a permission to grant");
+    assert.equal(within(r()).queryByRole("button", { name: u.upgrade }), null);
+    await user.hover(within(r()).getByRole("button", { name: commonLocale.helpTip.label }));
+    assert.equal((await screen.findByRole("tooltip")).textContent, u.sharedRootUpgradeHelp, "why, and where new installs go, sit behind the help mark");
+    await user.click(within(r()).getByRole("button", { name: commonLocale.gpuHealth.copyCommand }));
+    assert.equal(await navigator.clipboard.readText(), SHARED_ROOT_COMMAND);
+    await navigator.clipboard.writeText("");
+    within(r()).getByRole("button", { name: commonLocale.gpuHealth.copyCommand }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(async () => assert.equal(await navigator.clipboard.readText(), SHARED_ROOT_COMMAND));
+    // The version list says the same, naming the directory.
+    const serverVersions = apiModule.api.serverVersions;
+    apiModule.api.serverVersions = async channel => ({ channel, platform: "linux/amd64", versions: [] });
+    try {
+      await user.click(within(r()).getByRole("button", { name: picker.browse }));
+      const drawer = within(await screen.findByRole("dialog", { name: picker.title }));
+      assert.ok(drawer.getByText(u.blocker.shared_root.replace("{{dir}}", "/opt/gpuworks")));
+      assert.equal(drawer.queryByText(/\{\{dir\}\}/), null, "the directory is filled in");
+    } finally {
+      apiModule.api.serverVersions = serverVersions;
+    }
+  } finally {
+    s.restore();
+  }
+});
+
+test("an install in the shared root reads in Chinese and still shows only the server's command", async () => {
+  const zh = (ns: string) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/zh/${ns}.json`, import.meta.url), "utf8"));
+  const zhSettings = zh("settings");
+  i18n.addResourceBundle("zh", "settings", zhSettings);
+  i18n.addResourceBundle("zh", "common", zh("common"));
+  i18n.addResourceBundle("zh", "nodes", zh("nodes"));
+  await i18n.changeLanguage("zh");
+  const offline = "sudo /srv/legacy/gpuworks upgrade --archive /tmp/server-fixture.tgz";
+  const s = stub([statusFixture({ has_channel: false, server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "shared_root", install_dir: "/opt/gpuworks", upgrade_command: offline } })]);
+  try {
+    renderCard();
+    const r = () => row(zhSettings.updates.server);
+    await waitFor(() => assert.ok(within(r()).getByText(zhSettings.updates.sharedRootUpgrade.replace("{{dir}}", "/opt/gpuworks"))));
+    assert.ok(within(r()).getByText(offline));
+    assert.equal(within(r()).queryByText(/--archive <file>/), null, "the page does not add the archive form itself");
+  } finally {
+    s.restore();
+    await i18n.changeLanguage("en");
+  }
+});
+
 test("a server started without an installation keeps the CLI command", async () => {
-  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager" } })]);
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager", upgrade_command: "sudo gpuworks upgrade" } })]);
   try {
     renderCard();
     await waitFor(() => assert.ok(within(row(u.server)).getByText("sudo gpuworks upgrade")));
@@ -794,7 +885,7 @@ test("a server without an online channel names the files that update it and offe
 });
 
 test("a server without an online channel that cannot upgrade itself shows the archive command", async () => {
-  const s = stub([noChannelFixture({ self_upgrade: false, self_upgrade_blocker: "not_writable" })]);
+  const s = stub([noChannelFixture({ self_upgrade: false, self_upgrade_blocker: "not_writable", upgrade_command: "sudo gpuworks upgrade --archive <file>" })]);
   try {
     renderCard();
     await waitFor(() => assert.ok(screen.getByText(u.noChannel)));

@@ -375,7 +375,7 @@ func (s *Service) applyTemplateDefaults(req *dto.DeployRequest, hardware templat
 	}
 	selection.Diff = flatTemplateRequestDiff(requestedEngine, requestedScenario, requestedImage, requestedSpec, req, selection)
 	selection.Deviated = len(selection.Diff) > 0
-	if warning := patchedImageWarning(requestedImage, spec, selection); warning != nil {
+	if warning := templateImageWarning(requestedImage, selection); warning != nil {
 		selection.Warnings = append(selection.Warnings, *warning)
 	}
 	// The spec's args stay as the author wrote them. Which of them become
@@ -539,7 +539,7 @@ func snapshotTemplateSelection(selection templateSelection, image string) deploy
 	}
 	return deploy.CatalogSelection{
 		TemplateID: selection.Model.ID, ModelID: selection.Model.ModelID, SpecSource: selection.Spec.Source, SpecName: selection.Spec.Name,
-		Scenario: selection.Spec.Scenario, Engine: selection.Spec.Engine, Image: image,
+		Scenario: selection.Spec.Scenario, Engine: selection.Spec.Engine, Image: image, TemplateImage: overriddenTemplateImage(selection, image),
 		Quantization: selection.Spec.Quantization, WeightProvider: selection.Weight.Provider,
 		WeightRepoID: selection.Weight.RepoID, WeightRevision: selection.Weight.Revision, WeightSubfolder: selection.Weight.Subfolder, WeightBytes: selection.Spec.WeightBytes, RuntimeWeightBytes: selection.Spec.RuntimeWeightBytes,
 		GPUs: json.RawMessage(selection.Spec.GPUs), Unsupported: json.RawMessage(selection.Model.Unsupported), ExtraArgs: selection.ExtraArgs, Env: selection.Env,

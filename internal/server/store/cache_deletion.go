@@ -25,7 +25,7 @@ func (s *Store) BeginCacheDeletion(row *ModelFile) (*ModelFile, error) {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// Parent-resource/config changes use the same write transaction. A
 		// pre-transaction check would leave a gap where a new path could win.
-		snapshot := &Store{db: tx}
+		snapshot := &Store{db: tx, storeState: &storeState{}}
 		checked, err := snapshot.CacheEvictionFile(row.StorageID, row.NodeID, row.ID, row.Path)
 		if err != nil {
 			return err

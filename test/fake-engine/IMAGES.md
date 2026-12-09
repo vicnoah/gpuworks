@@ -1,7 +1,8 @@
 # Image publication record
 
-The source now supports text-completion streaming and optional
-`FAKE_ENGINE_REASONING_TEXT`. These additions have not been published to the
+The source now supports text-completion streaming, optional
+`FAKE_ENGINE_REASONING_TEXT` and multi-node launches (README, "Multi-node
+launch"). These additions have not been published to the
 registry tags recorded below. Build the current source with
 `make fake-engine-image` to exercise them; a local image ID is not a published
 manifest digest. `FAKE_ENGINE_RESPONSE_TEXT` is verified at the current binary

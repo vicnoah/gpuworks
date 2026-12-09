@@ -164,7 +164,7 @@ The nodes picked are written into the placement, and afterwards the instances ar
 
 ### Cards Pinned by Manual Placement Are Held
 
-When the cards a manual placement pins are held by other deployments, the instance does not use other free cards on the same node; it waits until the pinned cards are free. The scheduling reason in `DEPLOYMENT_UNSCHEDULABLE` is then `pinned_gpus_unavailable`: it gives the node, the pinned card indexes, and the deployments holding them with the state of their instances on those cards (starting, running, asleep, being removed and so on), instead of only saying that there are not enough free whole cards. A single-node deployment whose pinned cards are held gets the same reason. To resolve it, stop or move the deployments holding the cards, or switch this deployment to automatic placement so the platform uses free cards. When a pinned card is held by a process outside the platform, is not healthy, or is free but still does not fit (memory, sharing), the scheduler's original reason applies.
+When the cards a manual placement pins are held by other deployments, the instance does not use other free cards on the same node; it waits until the pinned cards are free. The scheduling reason in `DEPLOYMENT_UNSCHEDULABLE` is then `pinned_gpus_unavailable`: it gives the node, the pinned card indexes, and the deployments holding them with the state of their instances on those cards (starting, running, asleep, being removed and so on; only the deployments of this deployment's tenant are named, and other tenants' are only counted), instead of only saying that there are not enough free whole cards. A single-node deployment whose pinned cards are held gets the same reason. To resolve it, stop or move the deployments holding the cards, or switch this deployment to automatic placement so the platform uses free cards. When a pinned card is held by a process outside the platform, is not healthy, or is free but still does not fit (memory, sharing), the scheduler's original reason applies.
 
 ## Hygon DCU
 
@@ -317,7 +317,7 @@ By default, evaluations measure end-to-end performance through the gateway. If y
 <!-- translation-source-sha256: c198b0420c795cc1fed41757a97ef4e9f847ecd308cfae3d52329aea58e15b4c ## Automatic and Manual Placement -->
 <!-- translation-source-sha256: ab918e0f856854a460427efaa0f465bb444a0388af1c544e5a0ae927c4f57c1b ### How Automatic Placement Chooses Nodes -->
 <!-- translation-source-sha256: a6fa4d973cbf77ec863a8927da1ab33b2d378a420907272cc983303ca3c5d872 ### Choosing Again When an Instance Starts -->
-<!-- translation-source-sha256: 614be0130c0934bdf8945d0c30fd1908d5c9d5998afa62eec6da9be8633cecbd ### Cards Pinned by Manual Placement Are Held -->
+<!-- translation-source-sha256: 422aa0f347d24edd694f1830166bb1ccab0dfc5f7bbab82f36a1c47c22637537 ### Cards Pinned by Manual Placement Are Held -->
 <!-- translation-source-sha256: db05ad4774342f25c46c9529701fe41d9403d56e621768c9ebb1c09792074c5b ## Hygon DCU -->
 <!-- translation-source-sha256: 1d224b7be02be9b0d6ea7aee4b90c09989fa5269be90f76d234afb9c824f761a ### Hygon SGLang over Mooncake RDMA -->
 <!-- translation-source-sha256: 3dc81d1da52a27e49784cfc374413d3c14e39a79716167a333fe81eea914119e ## During Operation -->

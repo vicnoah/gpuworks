@@ -214,7 +214,7 @@ class ComponentsTest(unittest.TestCase):
         expected = {"image.architecture 可选值": 3, "image.framework 可选值": 7,
                     "host_ethernet 非空角色组合": 7, "host_rdma 非空角色组合": 7,
                     "accelerator_rdma 非空角色组合": 1, "accelerator_hccs 非空角色组合": 1,
-                    "平台令牌 scope × expiry 组合": 8, "平台令牌 scope 可选值": 2, "平台令牌 expiry 可选值": 4}
+                    "平台令牌 scope × expiry 组合": 12, "平台令牌 scope 可选值": 3, "平台令牌 expiry 可选值": 4}
         for name, count in expected.items():
             with self.subTest(name=name):
                 self.assertEqual((metrics[name]["numerator"], metrics[name]["denominator"], metrics[name]["percent"]), (count, count, 100.0))
@@ -228,7 +228,7 @@ class ComponentsTest(unittest.TestCase):
         data = inventory(root)
         data["contracts"] = [row for row in data["contracts"] if row["id"] != "gpuworks/platform-token/options/read-0"]
         row = next(row for row in components(root, data) if row["name"] == "平台令牌 scope × expiry 组合")
-        self.assertEqual((row["numerator"], row["denominator"], row["percent"]), (7, 8, 87.5))
+        self.assertEqual((row["numerator"], row["denominator"], row["percent"]), (11, 12, 91.7))
         self.assertEqual(row["missing"], ["read × 0"])
 
     def test_network_missing_leaf_retains_full_product_universe(self):

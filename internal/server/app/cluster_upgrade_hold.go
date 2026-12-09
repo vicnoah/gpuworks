@@ -319,9 +319,12 @@ func (f *memberForward) refusePublic(w http.ResponseWriter, r *http.Request, rea
 // routeReadyForReopening is the forwarder's half of rule 3's clear: true on
 // a member that does not forward (no member route, or it leads by a fresh
 // observation); otherwise its verdict on the leader it observes exists,
-// counts no failure and is not down. This is stricter than readiness, for
-// which no verdict yet is reachable (ADR 0106 decision 3), and a member with
-// no fresh observation forwards nowhere and is not ready.
+// counts no failure, is not down, and was last counted by this generation's
+// own probe. This is stricter than readiness, for which no verdict yet is
+// reachable (ADR 0106 decision 3), and a member with no fresh observation
+// forwards nowhere and is not ready. A verdict a rebuilt generation carried
+// over keeps a route that is down closed, but does not reopen it: the stack
+// that reopens has not had an answer through the route yet (GWKS-969).
 func (f *memberForward) routeReadyForReopening() bool {
 	if !f.routed() {
 		return true
@@ -333,8 +336,8 @@ func (f *memberForward) routeReadyForReopening() bool {
 	if leader == f.memberID() {
 		return true
 	}
-	reach := f.reach.Load()
-	return reach != nil && reach.leader == leader && reach.failures == 0 && !reach.down
+	reach := f.reach.current()
+	return reach != nil && reach.leader == leader && reach.failures == 0 && !reach.down && f.counted.Load() == leader
 }
 
 // refusalsRelayedInAReopening are the leader's own refusals a forward

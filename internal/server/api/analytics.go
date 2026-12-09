@@ -33,7 +33,8 @@ type Analytics interface {
 	Quality(ctx context.Context, q AnalyticsQuery) (dto.QualityAnalytics, error)
 	GPUs(ctx context.Context, q AnalyticsQuery) (dto.GPUAnalytics, error)
 	GPUTime(ctx context.Context, q AnalyticsQuery) (dto.GPUTimeAnalytics, error)
-	KeyUsage(ctx context.Context) (dto.KeyUsageList, error)
+	// KeyUsage is the API keys' usage of one tenant, the caller's.
+	KeyUsage(ctx context.Context, tenant store.TenantID) (dto.KeyUsageList, error)
 }
 
 // AnalyticsQuery is a statistics query's parameters: the range (Unix ms)
@@ -230,7 +231,7 @@ func (a *apiHandlers) getKeyUsage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, ErrAnalyticsUnavailable)
 		return
 	}
-	out, err := a.d.Analytics.KeyUsage(r.Context())
+	out, err := a.d.Analytics.KeyUsage(r.Context(), requestTenant(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

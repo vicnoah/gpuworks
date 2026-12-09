@@ -633,7 +633,9 @@ specs:
   display_name_en: 910B (A2) · INT8 W8A8 · 8 cards · text only
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1
+  image: quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
   weights:
     quantization: w8a8
     sources:
@@ -707,8 +709,8 @@ specs:
   - python /opt/gpuworks/glm53-910b/install.py && source /usr/local/Ascend/ascend-toolkit/set_env.sh && source /usr/local/Ascend/cann-9.2.1/share/info/ascendnpu-ir/bin/set_env.sh && source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1 && python /opt/gpuworks/glm53-910b/warmup.py
   assets:
   - file: assets/runtime-910b.tar.gz
-    sha256: 739c30299547de7a2ae0b4a178c9c5a020c6da85916e00eaf0710990bbff70e3
-    size_bytes: 218423
+    sha256: aa216d7ac8416063da8fed385250f3e391a5d5e54d07b67abb9b7f2198dbd8ae
+    size_bytes: 218450
     unpack_to: /opt/gpuworks/glm53-910b
   placement:
     language: starlark

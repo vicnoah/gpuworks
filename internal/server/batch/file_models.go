@@ -87,7 +87,7 @@ func (s *Service) fileModels(f File) ([]string, error) {
 // of its requests at once. Such a file is refused; models that wait for
 // someone to act (ModelState.Waits) are only warned about, as an override
 // naming one is.
-func (s *Service) checkFileModels(f File, endpoint string) ([]Warning, error) {
+func (s *Service) checkFileModels(tenant uint, f File, endpoint string) ([]Warning, error) {
 	if s.cfg.Models == nil {
 		return nil, nil
 	}
@@ -95,7 +95,7 @@ func (s *Service) checkFileModels(f File, endpoint string) ([]Warning, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.classify(names, endpoint)
+	c, err := s.classify(tenant, names, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -127,10 +127,10 @@ type classified struct {
 
 // classify looks names up for a batch of endpoint. It stops once
 // maxReportedModels are refused.
-func (s *Service) classify(names []string, endpoint string) (classified, error) {
+func (s *Service) classify(tenant uint, names []string, endpoint string) (classified, error) {
 	c := classified{waiting: map[ModelState][]string{}}
 	for _, name := range names {
-		entry, err := s.cfg.Models.Lookup(name)
+		entry, err := s.cfg.Models.Lookup(tenant, name)
 		if err != nil {
 			return classified{}, err
 		}

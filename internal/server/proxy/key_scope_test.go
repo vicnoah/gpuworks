@@ -108,11 +108,11 @@ func (r *keyScopeRig) models(t *testing.T, key string) []string {
 
 func TestScopedKeyReachesOnlyItsDeployments(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	open, err := rig.st.CreateAPIKey("open", 0)
+	open, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("open", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scoped, err := rig.st.CreateScopedAPIKey("scoped", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.alpha}})
+	scoped, err := rig.st.InTenant(store.DefaultTenantID).CreateScopedAPIKey("scoped", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.alpha}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestScopedKeyReachesOnlyItsDeployments(t *testing.T) {
 	if err := rig.st.DB().Where("name = ?", "scoped").First(&k).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := rig.st.SetAPIKeyScope(k.Prefix, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.beta}}); err != nil {
+	if err := rig.st.InTenant(store.DefaultTenantID).SetAPIKeyScope(k.Prefix, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.beta}}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := rig.chat(t, scoped, "alpha"); code != http.StatusForbidden {
@@ -167,7 +167,7 @@ func TestScopedKeyReachesOnlyItsDeployments(t *testing.T) {
 // time.
 func TestInProcessRequestsKeepTheirKeyScope(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	if _, err := rig.st.CreateScopedAPIKey("batch", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.alpha}}); err != nil {
+	if _, err := rig.st.InTenant(store.DefaultTenantID).CreateScopedAPIKey("batch", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.alpha}}); err != nil {
 		t.Fatal(err)
 	}
 	var k store.APIKey
@@ -184,7 +184,7 @@ func TestInProcessRequestsKeepTheirKeyScope(t *testing.T) {
 	if r := send("beta"); r.Status != http.StatusForbidden {
 		t.Fatalf("beta = %d %s", r.Status, r.Body)
 	}
-	if err := rig.st.SetAPIKeyScope(k.Prefix, store.APIKeyScope{}); err != nil {
+	if err := rig.st.InTenant(store.DefaultTenantID).SetAPIKeyScope(k.Prefix, store.APIKeyScope{}); err != nil {
 		t.Fatal(err)
 	}
 	if r := send("beta"); r.Status != http.StatusOK {

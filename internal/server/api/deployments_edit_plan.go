@@ -8,11 +8,12 @@ import (
 )
 
 // deploymentEditPlan reads what the edit plan is judged from and asks
-// deployment.EditPlan for it. A stopped deployment has no instances to read.
-func (a *apiHandlers) deploymentEditPlan(dep, next *store.Deployment, changes []dto.DeploymentChange, revision string) (dto.DeploymentEditPlan, error) {
+// deployment.EditPlan for it, with the instances read in the caller's
+// tenant. A stopped deployment has no instances to read.
+func (a *apiHandlers) deploymentEditPlan(tenant *store.TenantStore, dep, next *store.Deployment, changes []dto.DeploymentChange, revision string) (dto.DeploymentEditPlan, error) {
 	in := deployment.EditPlanInput{Deployment: dep, Changes: changes, Revision: revision, Reshape: deployment.PartitionReshaped(dep, next)}
 	if dep.State != store.DeployStopped {
-		insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+		insts, err := tenant.InstancesForDeployment(dep.ID)
 		if err != nil {
 			return dto.DeploymentEditPlan{}, err
 		}

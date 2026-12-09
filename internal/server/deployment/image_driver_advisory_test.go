@@ -82,7 +82,7 @@ func TestTemplateImageBelowTheDriverFloorIsRefused(t *testing.T) {
 	s, _, req := driverRig(t, "refused", "official", driverNode("old-node", "550.144.03", "12.4"), driverNode("new-node", "580.126.09", "13.0"))
 
 	req.NodeUUID = "old-node"
-	resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+	resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestTemplateImageBelowTheDriverFloorIsRefused(t *testing.T) {
 	}
 
 	req.NodeUUID = "new-node"
-	resp, err = s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+	resp, err = s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 	if err != nil || !resp.OK || hasWarningCode(resp.Warnings, messages.WarningImageDriverTooOld) || hasWarningCode(resp.Warnings, messages.WarningImageDriverCompatibility) {
 		t.Fatalf("580 evaluate ok=%t warnings=%+v errors=%+v err=%v, want a clean preview", resp.OK, resp.Warnings, resp.Errors, err)
 	}
@@ -117,7 +117,7 @@ func TestUserImageBelowTheDriverFloorStaysAdvisory(t *testing.T) {
 	ctx := context.Background()
 	s, _, req := driverRig(t, "advisory", "custom", driverNode("old-node", "550.144.03", "12.4"))
 	req.NodeUUID = "old-node"
-	resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+	resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestEvaluateAutomaticPlacementSkipsNodesBelowTheDriverFloor(t *testing.T) {
 	ctx := context.Background()
 	s, _, req := driverRig(t, "auto_hard", "official", driverNode("old-node", "550.144.03", "12.4"), driverNode("new-node", "580.126.09", "13.0"))
 	req.PlacementMode = "auto"
-	resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+	resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestEvaluateAutomaticPlacementSkipsNodesBelowTheDriverFloor(t *testing.T) {
 
 	s, _, req = driverRig(t, "auto_hard_only", "official", driverNode("old-node", "550.144.03", "12.4"))
 	req.PlacementMode = "auto"
-	if resp, err = s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req}); err != nil {
+	if resp, err = s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req}); err != nil {
 		t.Fatal(err)
 	}
 	if resp.SelectedNode != nil || len(resp.Candidates) != 1 || resp.Candidates[0].Reason.Code != "image_driver_too_old" {
@@ -232,7 +232,7 @@ func TestEvaluateAutomaticPlacementFallsBackBelowAUserImageFloor(t *testing.T) {
 	ctx := context.Background()
 	s, _, req := driverRig(t, "auto_user", "custom", driverNode("old-node", "550.144.03", "12.4"), driverNode("new-node", "580.126.09", "13.0"))
 	req.PlacementMode = "auto"
-	resp, err := s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req})
+	resp, err := s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestEvaluateAutomaticPlacementFallsBackBelowAUserImageFloor(t *testing.T) {
 	}
 	s, _, req = driverRig(t, "auto_user_only", "custom", driverNode("old-node", "550.144.03", "12.4"))
 	req.PlacementMode = "auto"
-	if resp, err = s.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: req}); err != nil {
+	if resp, err = s.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req}); err != nil {
 		t.Fatal(err)
 	}
 	if resp.SelectedNode == nil || resp.SelectedNode.UUID != "old-node" || !hasWarningCode(resp.Warnings, messages.WarningImageDriverCompatibility) {

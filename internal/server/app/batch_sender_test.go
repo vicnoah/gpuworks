@@ -29,7 +29,7 @@ func TestBatchAuthTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	key, err := st.CreateAPIKey("batch", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("batch", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBatchAuthTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 	if err := st.DB().Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
-	disabledKey, err := st.CreateAPIKey("dora", owner.ID)
+	disabledKey, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("dora", owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestBatchAuthTellsAnUncheckedKeyFromAnInvalidOne(t *testing.T) {
 	}
 	armed.Store(true)
 	// A key not checked before, so no cached check can answer for it.
-	other, err := st.CreateAPIKey("batch-other", 0)
+	other, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("batch-other", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

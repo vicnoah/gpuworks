@@ -19,18 +19,18 @@ var update = flag.Bool("update", false, "rewrite what a test generates from the 
 
 // routeAnswersGolden is every core route's answer to an administrator and
 // a member of the default tenant, to a caller with no credential, to an
-// administrator's read and write platform tokens, to a member's read
-// platform token and, for a GET, to the assistant reading as the
-// administrator and as the member: "METHOD pattern<TAB>admin=<answer>
+// administrator's read, recoverable and write platform tokens, to a
+// member's read platform token and, for a GET, to the assistant reading as
+// the administrator and as the member: "METHOD pattern<TAB>admin=<answer>
 // <TAB>member=<answer><TAB>anonymous=<answer><TAB>read_token=<answer>
-// <TAB>write_token=<answer><TAB>member_read_token=<answer>
+// <TAB>recoverable_token=<answer><TAB>write_token=<answer><TAB>member_read_token=<answer>
 // <TAB>assistant_admin=<answer><TAB>assistant_member=<answer>", each answer
 // "<status> <code>", <code> "-" when the body names none, and an assistant
 // answer "-" for a route that is not a GET.
 const routeAnswersGolden = "testdata/route_answers.golden"
 
 // routeAnswerFields is the number of tab-separated fields of a golden line.
-const routeAnswerFields = 9
+const routeAnswerFields = 10
 
 // pathParamValues fill a route's parameters with values no row has, so a
 // request reaches the handler and changes nothing that the next one reads.
@@ -123,7 +123,7 @@ func routeAnswers(t *testing.T) []string {
 	t.Helper()
 	rig := newTokenRig(t, withEveryCoreMount)
 	t.Cleanup(func() { _ = rig.st.Close() })
-	read, write := rig.mint("read"), rig.mint("write")
+	read, recoverable, write := rig.mint("read"), rig.mint("recoverable"), rig.mint("write")
 	memberRead := mintAs(t, rig, sessionFor(t, rig, "user"), "read")
 	var out []string
 	for _, route := range inventoryRoutes(t, rig.h) {
@@ -133,6 +133,7 @@ func routeAnswers(t *testing.T) []string {
 			"\tmember="+routeAnswer(t, rig, sessionFor(t, rig, "user"), method, pattern)+
 			"\tanonymous="+routeAnswer(t, rig, "", method, pattern)+
 			"\tread_token="+routeAnswer(t, rig, read, method, pattern)+
+			"\trecoverable_token="+routeAnswer(t, rig, recoverable, method, pattern)+
 			"\twrite_token="+routeAnswer(t, rig, write, method, pattern)+
 			"\tmember_read_token="+routeAnswer(t, rig, memberRead, method, pattern)+
 			"\tassistant_admin="+assistantAnswer(t, rig, sessionFor(t, rig, "admin"), method, pattern)+

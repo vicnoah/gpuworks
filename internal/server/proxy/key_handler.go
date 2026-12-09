@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/priority"
+	"gpuworks.ai/gpuworks/internal/server/uxrecord"
 )
 
 // KeyPath is the key information route: what the presenting API key's
@@ -83,7 +84,7 @@ type KeyModelState struct {
 // scope are those of /v1/models.
 func (p *Proxy) KeyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		_, identity, ok := p.authenticate(w, r)
+		caller, identity, ok := p.authenticate(w, r)
 		if !ok {
 			return
 		}
@@ -92,7 +93,7 @@ func (p *Proxy) KeyHandler() http.HandlerFunc {
 			writeAPIError(w, r, ErrorMethodNotAllowed, map[string]any{"path": KeyPath, "method": http.MethodGet})
 			return
 		}
-		info := KeyInfo{Object: "key", Features: []string{FeaturePriorityScheduling, FeatureBusyReject}, Models: p.routes.modelStates(identity.Allows)}
+		info := KeyInfo{Object: "key", Features: []string{FeaturePriorityScheduling, FeatureBusyReject}, Models: p.routes.modelStates(caller, identity.Allows)}
 		if identity.KeyID != 0 {
 			reach := priority.KeyReach(p.priority.get(), identity.Priority)
 			info.Priority = &KeyPriority{Own: keyClass(reach.Own), Ceiling: keyClass(reach.Ceiling), Reachable: make([]KeyClass, 0, len(reach.Reachable))}
@@ -107,11 +108,12 @@ func (p *Proxy) KeyHandler() http.HandlerFunc {
 
 func keyClass(c priority.Class) KeyClass { return KeyClass{Name: c.Name, Value: c.Value} }
 
-// modelStates are the served names allow accepts, in name order as
-// servedNames lists them, each with how its running replicas schedule and
-// whether a busy one refuses a request that asked it to. A name several
-// deployments share counts the replicas of those allow accepts.
-func (r *routeTable) modelStates(allow func(deploymentID uint) bool) []KeyModelState {
+// modelStates are the served names of caller's tenant (callerTenant) that
+// allow accepts, in name order as servedNames lists them, each with how its
+// running replicas schedule and whether a busy one refuses a request that
+// asked it to. A name several deployments share counts the replicas of those
+// allow accepts.
+func (r *routeTable) modelStates(caller uxrecord.Caller, allow func(deploymentID uint) bool) []KeyModelState {
 	out := []KeyModelState{}
 	if r == nil {
 		return out
@@ -120,10 +122,12 @@ func (r *routeTable) modelStates(allow func(deploymentID uint) bool) []KeyModelS
 	if s == nil {
 		return out
 	}
-	for name, deps := range s.byName {
-		if name == "" {
+	tenant := callerTenant(caller)
+	for key, deps := range s.byName {
+		if key.name == "" || key.tenant != tenant {
 			continue
 		}
+		name := key.name
 		replicas, prioritized, allowed, rejects := 0, 0, false, true
 		for _, d := range deps {
 			if allow(d.id) {

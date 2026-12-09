@@ -19,7 +19,7 @@ func (s *Store) servingClusterWriteTransaction(ctx context.Context, fn func(*gor
 	// manifests, the action-grant roster, its enrollment origin) is a
 	// member's write like any other: a revoked member does not commit it.
 	return s.clusterWriteTransaction(ctx, func(tx *gorm.DB) error {
-		phase, err := (&Store{db: tx}).ReadMaintenancePhase(ctx)
+		phase, err := (&Store{db: tx, storeState: &storeState{}}).ReadMaintenancePhase(ctx)
 		if err != nil {
 			return err
 		}
@@ -43,7 +43,7 @@ func requireServingClusterPhase(phase MaintenancePhaseState) error {
 }
 
 func requireUnchangedServingClusterPhase(tx *gorm.DB, ctx context.Context, phase MaintenancePhaseState) error {
-	after, err := (&Store{db: tx}).ReadMaintenancePhase(ctx)
+	after, err := (&Store{db: tx, storeState: &storeState{}}).ReadMaintenancePhase(ctx)
 	if err != nil {
 		return err
 	}

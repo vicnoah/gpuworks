@@ -29,7 +29,7 @@ func TestGatewayRequiresAKeyByDefault(t *testing.T) {
 		t.Fatalf("a refused request reached an engine (%d hits)", hits)
 	}
 	// The same holds with a live key present.
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestGatewayRequiresAKeyByDefault(t *testing.T) {
 // from whether any unrevoked key existed. It must not change the posture now.
 func TestRevokingTheLastKeyDoesNotOpenTheGateway(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	key, err := rig.st.CreateAPIKey("only-key", 0)
+	key, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("only-key", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if code, body := rig.chat(t, key, "alpha"); code != http.StatusOK {
 		t.Fatalf("baseline with the key = %d %s", code, body)
 	}
-	if err := rig.st.RevokeAPIKey(auth.PrefixOf(key)); err != nil {
+	if err := rig.st.InTenant(store.DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key)); err != nil {
 		t.Fatal(err)
 	}
 	before := rig.upstreamHits.Load()
@@ -75,7 +75,7 @@ func TestRevokingTheLastKeyDoesNotOpenTheGateway(t *testing.T) {
 // on the setting, so a count failure cannot open it.
 func TestFailedKeyCountDoesNotOpenTheGateway(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	if _, err := rig.st.CreateAPIKey("live-key", 0); err != nil {
+	if _, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live-key", 0); err != nil {
 		t.Fatal(err)
 	}
 	injectKeyCountFailure(t, rig.st)
@@ -94,7 +94,7 @@ func TestFailedKeyCountDoesNotOpenTheGateway(t *testing.T) {
 // injected on the settings read so nothing else about the request changes.
 func TestUnreadableOpenAccessSettingRefusesKeylessRequests(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestUnreadableOpenAccessSettingRefusesKeylessRequests(t *testing.T) {
 // one is still verified, so a forged key is not a way in.
 func TestExplicitOpenAccessAcceptsOnlyKeylessRequests(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestBatchEntryRequiresAKeyByDefault(t *testing.T) {
 	if _, err := rig.p.Identify(req); !errors.Is(err, store.ErrInvalidAPIKey) {
 		t.Fatalf("Identify answered %v for a request with no key, want store.ErrInvalidAPIKey", err)
 	}
-	live, err := rig.st.CreateAPIKey("live", 0)
+	live, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("live", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

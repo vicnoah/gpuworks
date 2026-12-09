@@ -211,7 +211,7 @@ var (
 )
 
 func init() {
-	kindList = []*tableKind{actionRestrictionsKind, attestationsKind, availabilityKind, bannersKind, fleetCapacityKind, nodeHoldsKind}
+	kindList = []*tableKind{actionRestrictionsKind, attestationsKind, availabilityKind, bannersKind, countLimitsKind, fleetCapacityKind, nodeHoldsKind}
 	slices.SortFunc(kindList, func(a, b *tableKind) int { return strings.Compare(a.name, b.name) })
 	kindsByName = make(map[string]*tableKind, len(kindList))
 	for _, k := range kindList {

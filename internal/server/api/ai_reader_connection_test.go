@@ -74,12 +74,8 @@ func TestAIConnectionToolPreservesPlatformTokenScope(t *testing.T) {
 			ask := httptest.NewRequest(http.MethodPost, "/api/v1/ai/ask", nil)
 			ask.Header.Set("Authorization", "Bearer "+token)
 			result, err := connectionToolResult(t, a.apiReaderFor(ask), `{"node_uuid":"`+node.UUID+`"}`)
-			if scope == "read" {
-				if direct.Code != http.StatusForbidden || err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "PLATFORM_TOKEN_READ_ONLY") {
-					t.Fatalf("read scope changed: direct=%d tool=%v", direct.Code, err)
-				}
-				return
-			}
+			// The diagnostic only checks (ADR 0133: a read), so a read token
+			// runs it as a write token does, directly and through the tool.
 			if direct.Code != http.StatusOK || err != nil || !strings.Contains(result, `"outcome":"credentials_unavailable"`) {
 				t.Fatalf("write scope diverged from the existing route: direct=%d tool=%v %s", direct.Code, err, result)
 			}

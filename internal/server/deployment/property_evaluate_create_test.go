@@ -50,7 +50,7 @@ func TestEvaluateAgreesWithCreate(t *testing.T) {
 		defer func() { _ = f.st.Close() }()
 		ctx := context.Background()
 
-		resp, evalErr := f.svc.Evaluate(ctx, dto.EvaluateRequest{DeployRequest: f.request(w)})
+		resp, evalErr := f.svc.Evaluate(ctx, store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: f.request(w)})
 		blocking := evaluationBlocks(w, resp, evalErr)
 		created, createErr := f.svc.Create(ctx, testCaller, f.request(w))
 		refusedInvalid := createErr != nil && KindOf(createErr) == KindInvalid

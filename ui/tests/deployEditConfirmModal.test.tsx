@@ -59,6 +59,29 @@ test("each change shows its field, old and new value and when it takes effect; a
   ]);
 });
 
+test("old and new JSON values are indented without rewriting their contents", async () => {
+  mount({ plan: plan({ changes: [{
+    field: "quick_params.config", layer: "restart",
+    from: ' {"pool":["gpu", "x, {y}:  z"],"empty":{ }} ',
+    to: '[9007199254740993,"a\\"b",[],{"a":1,"a":2}]',
+  }] }), body: {} });
+  const cells = within(await screen.findByRole("dialog")).getAllByRole("cell");
+  assert.equal(cells[1].textContent, '{\n  "pool": [\n    "gpu",\n    "x, {y}:  z"\n  ],\n  "empty": {}\n}');
+  assert.equal(cells[2].textContent, '[\n  9007199254740993,\n  "a\\"b",\n  [],\n  {\n    "a": 1,\n    "a": 2\n  }\n]');
+});
+
+test("non-JSON and scalar text stays verbatim beside a structured value", async () => {
+  const invalid = "  {unfinished";
+  mount({ plan: plan({ changes: [
+    { field: "extra_args", layer: "restart", from: invalid, to: '["--verbose"]' },
+    { field: "quick_params.scale", layer: "restart", from: "1.00", to: "1e0" },
+  ] }), body: {} });
+  const rows = within(await screen.findByRole("dialog")).getAllByRole("row").slice(1);
+  assert.deepEqual(rows.map(row => within(row).getAllByRole("cell").slice(1, 3).map(cell => cell.textContent)), [
+    [invalid, '[\n  "--verbose"\n]'], ["1.00", "1e0"],
+  ]);
+});
+
 test("the server's default apply is preselected and the primary button names the choice", async () => {
   const { saves, user } = mount({ plan: plan(), body: {} });
   const dialog = await screen.findByRole("dialog");

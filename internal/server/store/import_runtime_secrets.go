@@ -28,7 +28,9 @@ func (s *Store) validateImportedSecrets(ctx context.Context, masterSecret string
 		{&AIConfig{}, "api_key", true},
 		{&BenchmarkRun{}, "api_key", true},
 	} {
-		rows, err := s.db.WithContext(ctx).Model(field.model).Select(field.column).Rows()
+		// The imported database is the whole installation's: every
+		// tenant's runs hold a credential (ADR 0099 decision 6).
+		rows, err := acrossTenants(s.db.WithContext(ctx)).db.Model(field.model).Select(field.column).Rows()
 		if err != nil {
 			return fmt.Errorf("inspect imported credential field %T.%s: %w", field.model, field.column, err)
 		}

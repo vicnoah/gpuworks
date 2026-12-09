@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/apiwire"
 )
 
@@ -110,7 +111,7 @@ func TestProxyAccountingClassifiesStatusesAndSleepRejections(t *testing.T) {
 	})
 	depKey := strconv.FormatUint(uint64(depID), 10)
 
-	apiKey, err := fixture.env.Store().CreateAPIKey("l3-proxy-accounting", 0)
+	apiKey, err := fixture.env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("l3-proxy-accounting", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

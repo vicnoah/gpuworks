@@ -68,7 +68,7 @@ func (c *createState) checkRequest() error {
 	if err != nil {
 		return invalid(err)
 	}
-	if err := c.s.pickAutomaticNode(c.ctx, c.req); err != nil {
+	if err := c.s.pickAutomaticNode(c.ctx, c.caller.Tenant, c.req); err != nil {
 		return err
 	}
 	return nil

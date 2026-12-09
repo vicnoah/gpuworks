@@ -322,11 +322,11 @@ specs:
 # and run with the W8A8 weights. --engram-config keeps the 51B-parameter
 # per-layer embedding table in host memory: each rank maps its own 23.8 GiB
 # copy (dp_shared_memory false), so the node needs about 96 GiB of free RAM
-# on top of the page cache for the checkpoint. The image is the 910B runner
-# tier on vLLM-Ascend v0.32.0rc1. The launches above were measured on that
-# release's openEuler build; the runner is built on the Ubuntu build of the
-# same release. The MTP profiles add the checkpoints' own BF16 MTP
-# layer (method mtp, this release's name for the 910C recipe's deprecated
+# on top of the page cache for the checkpoint. The image is vLLM-Ascend's
+# v0.32.0rc1 openEuler release, pinned by index digest; the NJU quay mirror
+# and the public gpuworks SWR copy serve the same digest (quay.io reached
+# 50-200 KB/s from a Gitee 910B rental). The MTP profiles add the checkpoints' own BF16 MTP
+# layer (method mtp, this image's name for the 910C recipe's deprecated
 # qwen3_5_mtp; three draft tokens as in that recipe) and
 # move the decode graph sizes to multiples of four (one target plus three
 # draft tokens per sequence). Two arguments come from measuring the MTP
@@ -345,7 +345,10 @@ specs:
   display_name_en: 910B (A2) · INT8 W8A8 · 4 cards
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
+  image: quay.io/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
   weights:
     quantization: int8
     sources:
@@ -434,7 +437,10 @@ specs:
   display_name_en: 910B (A2) · INT8 W8A8 · 4 cards · MTP speculative
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
+  image: quay.io/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
   weights:
     quantization: int8
     sources:
@@ -503,7 +509,10 @@ specs:
   display_name_en: 910B (A2) · INT4 W4A8 · 4 cards
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
+  image: quay.io/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
   weights:
     quantization: w4a8
     sources:
@@ -524,7 +533,10 @@ specs:
   display_name_en: 910B (A2) · INT4 W4A8 · 4 cards · MTP speculative
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
+  image: quay.io/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
   weights:
     quantization: w4a8
     sources:
@@ -559,9 +571,8 @@ specs:
 # is no fixed KV pool as in the four-card profiles, which need 64 GiB).
 # Thinking is off unless a request turns it on
 # (chat_template_kwargs.enable_thinking).
-# The image is the v0.32.0rc1 runner tier the four-card profiles run (this
-# run used the release's openEuler build); the speculative method is `mtp`,
-# this release's name for the recipe's
+# The image is the pinned v0.32.0rc1 openEuler index the four-card profiles
+# run; the speculative method is `mtp`, this image's name for the recipe's
 # deprecated `qwen3_5_mtp`. The recipe's node-specific settings (HCCL_IF_IP,
 # the *_SOCKET_IFNAME interface names) and its jemalloc preload are left
 # out. --engram-config maps one copy of the embedding table per rank: the
@@ -571,7 +582,10 @@ specs:
   display_name_en: 910B (A2) · INT4 W4A8 · 8 cards · MTP speculative
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
+  image: quay.io/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/vllm-ascend@sha256:53a60329962f843fa4c8965c28e98c194a894e34ce5e473edf79e57cbb723188
   weights:
     quantization: w4a8
     sources:

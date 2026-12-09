@@ -344,7 +344,7 @@ func (s *Store) Coverage(ctx context.Context, deploymentID uint, fromMS, toMS in
 // RequestsByDeployment counts every request (sampling does not apply) per
 // deployment over the buckets in range (the same bucket rule as GridQuery),
 // for the daily usage report.
-func (s *Store) RequestsByDeployment(ctx context.Context, fromMS, toMS int64) (map[uint]int64, error) {
+func (s *Store) RequestsByDeploymentAcrossTenants(ctx context.Context, fromMS, toMS int64) (map[uint]int64, error) {
 	where, args := bucketRange(0, fromMS, toMS)
 	out := map[uint]int64{}
 	err := s.eachDay(ctx, fromMS, toMS, func(day string) (string, []any) {

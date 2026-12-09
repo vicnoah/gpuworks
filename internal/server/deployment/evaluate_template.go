@@ -101,7 +101,19 @@ func (r *evaluateState) resolveTemplate() bool {
 	// Host access the template states is the template's (ADR 0129 decision
 	// 1) and only warned about; the deployment's own was judged above.
 	r.resp.Warnings = append(r.resp.Warnings, deploy.HostAccessWarnings(deploy.DockerArgHostAccess(r.selection.dockerArgs()))...)
+	r.resp.Warnings = append(r.resp.Warnings, deploy.HostAccessWarnings(deploy.EnvHostAccess(r.selection.Env))...)
 	r.resp.Warnings = append(r.resp.Warnings, hostAccessWarnings...)
+	// Card selection keys, vendor runtime options and annotations are
+	// accepted from either layer and warned about (ADR 0129 decisions 2
+	// and 8).
+	r.resp.Warnings = append(r.resp.Warnings, deploy.LaunchLayerWarnings(r.selection.Env, r.selection.dockerArgs())...)
+	r.resp.Warnings = append(r.resp.Warnings, deploy.LaunchLayerWarnings(ownOverrides.Env, ownOverrides.DockerArgs)...)
+	if requestsNVIDIASlice(r.req) {
+		// No request sets a compute limit, so only the keys that are
+		// always the platform's are dropped (GWKS-898).
+		r.resp.Warnings = append(r.resp.Warnings, deploy.PartitionLimitEnvWarnings(r.selection.Env, false)...)
+		r.resp.Warnings = append(r.resp.Warnings, deploy.PartitionLimitEnvWarnings(ownOverrides.Env, false)...)
+	}
 	// A placement read failure was collected above; the zero placement keeps
 	// the rest of the answer renderable.
 	r.pool, r.poolErr = requestPool(r.req)

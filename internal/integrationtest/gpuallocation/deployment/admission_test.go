@@ -112,7 +112,7 @@ func TestPlacementModeByAllocationAndOccupancy(t *testing.T) {
 						req, rows := row.arrange(t, w)
 						want := row.expectation()
 						svc := service(t, w, nil)
-						preview, err := svc.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: req})
+						preview, err := svc.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 						if err != nil || len(preview.Errors) != 0 || preview.OK != want.previewOK {
 							t.Fatalf("preview OK=%v errors=%+v err=%v, want %+v plan=%+v candidates=%+v", preview.OK, preview.Errors, err, want, preview.Plan, preview.Candidates)
 						}

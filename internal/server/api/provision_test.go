@@ -206,7 +206,7 @@ func TestInstallNodeEndpointPassesNoSystemd(t *testing.T) {
 	fake.req = provision.SSHInstallRequest{}
 	rec = httptest.NewRecorder()
 	h.installNode(rec, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/install", strings.NewReader(`{"target":"root@example.com","password":"secret","server_url":"http://gpuworks.example","KeepSupervisor":true}`)))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"params":{"field":"KeepSupervisor"}`) || fake.req.Target != "" {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"KeepSupervisor"}`) || fake.req.Target != "" {
 		t.Fatalf("KeepSupervisor = %d %s, installer got %+v", rec.Code, rec.Body, fake.req)
 	}
 }

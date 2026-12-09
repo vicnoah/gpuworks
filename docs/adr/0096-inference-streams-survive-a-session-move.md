@@ -105,3 +105,4 @@ leader 一换，旧 leader 的 `observeLeaderOnce` 调用 `hub.DropSessions`，`
 - 推理请求记录（`ux.db`，每个成员各自一份、不复制）由实际转发请求的成员写入：退役通道上的请求记在旧 leader 上，与今天在 leader 变化前已经转发的请求一样。
 - [ADR 0110](0110-session-migration.md) 实施后，会话的结束路径统一为一个 `End(reason)`：决策 1 的四种情形改由 0110 决策 2 的结束原因表决定（另加写 ctrl 失败 `ctrl_write_failed`、通道晚于会话结束才挂上两种），决策 6 的原因加 `ctrl_write_failed`，`DropSessions` 由领导处理器在状态边沿上调用的 `EndSessions` 取代（ADR 0109）。
 - [ADR 0110](0110-session-migration.md) 决策 10（2026-12-04 补充，GWKS-708）修订本 ADR 退役的「不设时限」：经成员通道到达的退役中的通道每 1 s 被 ping 一次，3 s 没有回答就关闭，上面回应尚未开始的隧道得到可重试的 503；通道还在回答时仍不设时限，直连 leader 的退役通道不 ping，仍不设时限。
+- [ADR 0110](0110-session-migration.md) 决策 10.9（2026-12-08 补充，GWKS-807）修订本 ADR 决策 3「3 秒后仍可能被拒，这时退回通常的退避」中 `stale_session` 的那一半：不在退役之后的快速重试窗口里发起的数据通道拨号被回 `stale_session` 时，agent 结束控制连接并重新登记，不再只按退避重拨数据通道；窗口里发起的拨号照旧，其他拒绝照旧退避。

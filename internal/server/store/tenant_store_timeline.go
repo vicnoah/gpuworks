@@ -42,11 +42,11 @@ const eventFoldKey = `COALESCE(instance_uuid,'') || char(31) || COALESCE(kind,''
 // the end of its run if the next row by id is a different milestone, which is a
 // property of the row itself - so it does not change as the cursor moves, and a
 // run that straddles a page boundary can neither be returned twice nor lost.
-const eventTimelineQuery = `SELECT id, instance_id, instance_uuid, deployment_id, kind, code, message, data, created_at FROM (
-	SELECT id, instance_id, instance_uuid, deployment_id, kind, code, message, data, created_at, fold_key,
+const eventTimelineQuery = `SELECT id, instance_id, instance_uuid, deployment_id, node_uuid, kind, code, message, data, created_at FROM (
+	SELECT id, instance_id, instance_uuid, deployment_id, node_uuid, kind, code, message, data, created_at, fold_key,
 		LEAD(fold_key) OVER (ORDER BY id) AS next_fold_key
 	FROM (
-		SELECT id, instance_id, instance_uuid, deployment_id, kind, code, message, data, created_at,
+		SELECT id, instance_id, instance_uuid, deployment_id, node_uuid, kind, code, message, data, created_at,
 			` + eventFoldKey + ` AS fold_key
 		FROM instance_events WHERE %s
 	)
@@ -169,4 +169,38 @@ func eventTimeline(db *gorm.DB, scope string, scopeArgs []any, before uint, limi
 	args := append(append([]any(nil), scopeArgs...), before, before, NormalizeEventTimelineLimit(limit))
 	err := db.Raw(fmt.Sprintf(eventTimelineQuery, scope), args...).Scan(&evs).Error
 	return evs, err
+}
+
+// EventTargetsOfOtherTenants is which of the deployments ids, named by the
+// tenant's events as the one they made room for (for_deployment,
+// EventForDeployment), are another tenant's, live or deleted. Cards are
+// shared by every tenant, so a yield can give one tenant's cards to
+// another's deployment; the timeline then leaves that deployment unnamed
+// (ADR 0099 decision 7). It reads across tenants by id: an id no deployment
+// holds any more is no other tenant's, so its events read as before.
+func (t *TenantStore) EventTargetsOfOtherTenants(ids []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	live, err := deploymentTenants(t.reader(), ids)
+	if err != nil {
+		return nil, err
+	}
+	var deleted []struct {
+		ID       uint
+		TenantID TenantID
+	}
+	if err := acrossTenants(t.reader()).db.Model(&DeletedDeployment{}).Select("id", "tenant_id").Where("id IN ?", ids).Scan(&deleted).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range deleted {
+		live[row.ID] = row.TenantID
+	}
+	for id, tenant := range live {
+		if tenant != t.id {
+			out[id] = true
+		}
+	}
+	return out, nil
 }

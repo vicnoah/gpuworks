@@ -42,6 +42,8 @@ To specify another installation directory, append `--dir /path/to/installation` 
 | | `version` | Print the version | Anyone |
 | | `edition` | Print the build edition (`community` for the community build); the `version` output does not include it | Anyone; to confirm which build is installed when troubleshooting |
 | | `console-upgrade-protocol` | Print the console upgrade protocol number supported by this version (currently `2`: the first start completes the snapshot of a single-member replicated database); versions predating console upgrades do not have this subcommand | Before a console upgrade, the server invokes it on the new binary to be installed |
+| | `database-migration` | Print the highest core migration version of this build | The publish script writes it into the channel index; cluster upgrade commands that predate `database-migrations` read it |
+| | `database-migrations` | Print every migration of this build as one line of JSON: the version lists of the core and of each extension module, with the digest of their markers (version and name). Migrations reach a build in the order they are merged, not in numbering order, so two builds with the same highest version can differ by a lower-numbered migration; only this list shows it. Earlier versions do not have this subcommand | A cluster upgrade compares the schema of the installed and the new server; the publish script writes it into the channel index |
 | `gpuworks-agent` | [`configure`](#gpuworks-agent-configure) | Write startup configuration to `<state>/gpuworks-agent.conf` | Called by the installation script; used for manually connected nodes |
 | | [`run`](#gpuworks-agent-run) | Connect to the server and provide node capabilities | Started by the installation script/unit; usually not run manually |
 | | [`smoke`](#gpuworks-agent-smoke) | Validate a single connection handshake, then exit | Validation before agent self-upgrade; connectivity troubleshooting |
@@ -685,7 +687,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 201e0a433d652e54297fff0d12494ee8e9e067fc4a58c576efa1babb109cc7a2 # CLI Reference -->
 <!-- translation-source-sha256: e48f15361d91f7b2f52f08c0c47cc942c26fcef3931465b0068745f4003f3da5 ## Example: Restart the Control Plane -->
-<!-- translation-source-sha256: 52f4088701931c0fafdc50062ea00e131b36e8c37a88e70512e2b001437bc2f4 ## Command Overview -->
+<!-- translation-source-sha256: 546ca5d1e68ba281575a8065cf1fec2036a500cff54ebbdc43d7dab8d6ab75df ## Command Overview -->
 <!-- translation-source-sha256: 5ae0dfec1e1a6493031a0dc7fd01d470aaafd20f86319603523a9a54eb406593 ## gpuworks serve -->
 <!-- translation-source-sha256: 9354558496572bea467e9a0059214f586dfbea9ed5f2044628f2c64796e28c63 ### Process Behavior of `--supervise` -->
 <!-- translation-source-sha256: 9acc4b0b80dab92dd448889f72d6ed540ed36ee615a635ca31df508492127fcd ## gpuworks install -->

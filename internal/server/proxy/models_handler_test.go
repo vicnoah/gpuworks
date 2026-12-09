@@ -85,7 +85,7 @@ func TestModelsListsTheRoutedNamesWithoutReadingDeployments(t *testing.T) {
 	if _, err := createDeployment(st, &store.Deployment{Name: "unnamed", ModelID: model.ID, NodeID: node.ID, Engine: "vllm", State: "active"}); err != nil {
 		t.Fatal(err)
 	}
-	key, err := st.CreateAPIKey("models", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("models", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

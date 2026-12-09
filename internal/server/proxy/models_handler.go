@@ -6,7 +6,9 @@ import (
 )
 
 // ModelsHandler serves GET /v1/models listing deployed served-names (OpenAI
-// shape), only those of deployments the caller's API key may call.
+// shape), only those of the caller's tenant (the key's, or the default
+// tenant's for a request the gateway accepted without a key) whose
+// deployments the caller's API key may call (ADR 0099 decision 4).
 //
 // It answers from the route table the gateway routes requests by, not from
 // the store: a client polling the list reads no deployment rows, and every
@@ -15,7 +17,7 @@ import (
 // in name order so two polls with no change read the same.
 func (p *Proxy) ModelsHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		_, identity, ok := p.authenticate(w, r)
+		caller, identity, ok := p.authenticate(w, r)
 		if !ok {
 			return
 		}
@@ -25,7 +27,7 @@ func (p *Proxy) ModelsHandler() http.HandlerFunc {
 			OwnedBy string `json:"owned_by"`
 		}
 		out := []model{}
-		for _, name := range p.routes.servedNames(identity.Allows) {
+		for _, name := range p.routes.servedNames(callerTenant(caller), identity.Allows) {
 			out = append(out, model{ID: name, Object: "model", OwnedBy: "gpuworks"})
 		}
 		w.Header().Set("Content-Type", "application/json")

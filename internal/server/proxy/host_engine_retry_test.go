@@ -78,7 +78,7 @@ func TestGatewayRetriesBetweenHostReplicasThatAnswerUnderDifferentNames(t *testi
 			t.Fatal(err)
 		}
 	}
-	key, err := st.CreateAPIKey("host-engine-retry", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("host-engine-retry", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

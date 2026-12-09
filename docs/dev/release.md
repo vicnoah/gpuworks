@@ -109,7 +109,7 @@ server 版本、系统镜像目录与内置推理模板目录通过同一个发�
 |---|---|
 | `<channel>/index.json` | ed25519 签名信封，即带签名的发布索引；正文列出 server 各平台压缩包、镜像目录与推理模板目录包，每个文件带路径、大小与 sha256 |
 | `<channel>/latest` | release id 纯文本，供首次下载定位版本 |
-| `<channel>/manifest.json` | schema 3 离线目录，匹配签名索引中的 `image_catalog`。新版 server 使用 `image_catalog_v5.path`，v26.12.0 及之前的 server 使用 `image_catalog_v4.path`（schema 4 投影） |
+| `<channel>/manifest.json` | schema 3 离线目录，匹配签名索引中的 `image_catalog`。新版 server 使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，v26.12.0 及之前的 server 使用 `image_catalog_v4.path`（schema 4 投影） |
 | `releases/<release_id>/` | server 压缩包与 `SHA256SUMS` |
 | `catalog/images/<sha256>.json` | 按内容摘要标识的镜像目录 |
 | `catalog/templates/<sha256>.tar.gz` | 按内容摘要标识的推理模板目录包 |
@@ -140,7 +140,7 @@ CI 的 `release-publish` 在 master 或版本 tag 的四个构建 job 全部成�
 7. 把 `scripts/get.sh` 以 `Cache-Control: no-cache` 传到每个源的根目录 `get.sh`；
 8. 版本 tag（`vYY.M.PATCH`）的目录在每个源上永久保留；nightly 目录每个源只保留最近 30 个（`GPUWORKS_DIST_KEEP`），以及渠道指针和 nightly 签名清单引用的版本。
 
-渠道索引的 `server` 仍表示最新服务端。发布时校验上一次的签名索引，把保留的构建加入 `previous_servers`。首次遇到旧格式时只能继承其中一个版本。客户端从同一份签名清单取得对应平台的包路径、大小和 SHA-256。新构建的 `database_migration` 用于检查跨渠道安装能否读取现有数据库。
+渠道索引的 `server` 仍表示最新服务端。发布时校验上一次的签名索引，把保留的构建加入 `previous_servers`。首次遇到旧格式时只能继承其中一个版本。客户端从同一份签名清单取得对应平台的包路径、大小和 SHA-256。新构建的 `database_migration`（最高的核心迁移版本号）与 `database_migrations`（全部核心迁移版本号）用于检查跨渠道安装能否读取现有数据库：数据库记录的迁移有一个不在 `database_migrations` 里，控制台就提示这个版本打不开它，包括低于最高版本号、因为乱序合入而缺的那个；只有 `database_migration` 的旧索引按最高版本号比较。
 
 源上的 `releases/<id>/` 与它自己的 `SHA256SUMS` 对不上（例如本规则之前被覆盖过）时，发布会在第 4 步失败而不切换。处理方式：确认哪个源上的
 那份是对的，把错的那份删掉或换成对的，并清掉 CDN 上 `releases/<id>/` 的缓存，再重跑发布。

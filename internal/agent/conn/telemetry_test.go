@@ -2,6 +2,7 @@ package conn
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -120,7 +121,7 @@ func TestTelemetryWaitsForADetachedDataLane(t *testing.T) {
 
 	s.mu.Lock()
 	first := s.dataSess
-	s.holdData = true
+	s.dataStatus = http.StatusServiceUnavailable
 	s.mu.Unlock()
 	_ = first.Close()
 	waitDataLane(t, c, false)
@@ -132,7 +133,7 @@ func TestTelemetryWaitsForADetachedDataLane(t *testing.T) {
 	}
 
 	s.mu.Lock()
-	s.holdData = false
+	s.dataStatus = 0
 	s.mu.Unlock()
 	waitDataLane(t, c, true)
 	waitFor(t, "a send on the reattached lane", func() bool { return send(proto.TLogs, logBatch("after")) == nil })
@@ -154,7 +155,7 @@ func TestHandshakeRecordsServerCapabilities(t *testing.T) {
 // the lane is still coming up: the batch waits (logs are held by the caller),
 // and once the lane attaches it carries everything.
 func TestTelemetryWaitsForTheExpectedDataLane(t *testing.T) {
-	s := &laneTestServer{sessionID: "sess-1", caps: []string{proto.CapTelemetryStream}, holdData: true}
+	s := &laneTestServer{sessionID: "sess-1", caps: []string{proto.CapTelemetryStream}, dataStatus: http.StatusServiceUnavailable}
 	c, stop := runAgainst(t, s, true)
 	defer stop()
 	waitFor(t, "the handshake", func() bool { ctrl, _ := s.kinds(); return len(ctrl) > 0 })
@@ -163,7 +164,7 @@ func TestTelemetryWaitsForTheExpectedDataLane(t *testing.T) {
 		t.Fatalf("send before the lane = %v, want ErrTelemetryUnavailable", err)
 	}
 	s.mu.Lock()
-	s.holdData = false
+	s.dataStatus = 0
 	s.mu.Unlock()
 	waitDataLane(t, c, true)
 	if err := send(proto.TLogs, logBatch("on the lane")); err != nil {
@@ -178,7 +179,7 @@ func TestTelemetryWaitsForTheExpectedDataLane(t *testing.T) {
 // A data lane that has not attached after the wait does not hold the node's
 // telemetry: it goes on ctrl, and moves to the lane once the lane attaches.
 func TestTelemetryUsesCtrlUntilALateDataLaneAttaches(t *testing.T) {
-	s := &laneTestServer{sessionID: "sess-1", caps: []string{proto.CapTelemetryStream}, holdData: true}
+	s := &laneTestServer{sessionID: "sess-1", caps: []string{proto.CapTelemetryStream}, dataStatus: http.StatusServiceUnavailable}
 	c, stop := runAgainstWith(t, s, true, func(c *Conn) { c.tel.laneWait = 100 * time.Millisecond })
 	defer stop()
 	waitFor(t, "the handshake", func() bool { ctrl, _ := s.kinds(); return len(ctrl) > 0 })
@@ -190,7 +191,7 @@ func TestTelemetryUsesCtrlUntilALateDataLaneAttaches(t *testing.T) {
 	waitFor(t, "the batch on ctrl", func() bool { ctrl, _ := s.kinds(); return slices.Contains(ctrl, proto.TLogs) })
 
 	s.mu.Lock()
-	s.holdData = false
+	s.dataStatus = 0
 	s.mu.Unlock()
 	waitDataLane(t, c, true)
 	if err := send(proto.TLogs, logBatch("lane attached later")); err != nil {

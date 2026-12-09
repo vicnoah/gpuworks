@@ -75,18 +75,11 @@ func TestMaterializeReceivedManifestCleansKnownStagesWithoutOldManifestParent(t 
 	if err := os.Symlink(outside, filepath.Join(packageStage, "outside-link")); err != nil {
 		t.Fatal(err)
 	}
-	changes := 0
-	if err := materializeReceivedManifestWithChange(t.Context(), receiver, manifest, func() { changes++ }, nil); err != nil {
+	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
-	if changes != 1 {
-		t.Fatalf("new consumer path changed material notice count=%d", changes)
-	}
-	if err := materializeReceivedManifestWithChange(t.Context(), receiver, manifest, func() { changes++ }, nil); err != nil {
+	if err := materializeReceivedManifest(t.Context(), receiver, manifest); err != nil {
 		t.Fatalf("idempotent materialize: %v", err)
-	}
-	if changes != 1 {
-		t.Fatalf("idempotent materialize changed notice count=%d", changes)
 	}
 	for _, name := range orphans {
 		if _, err := os.Lstat(filepath.Join(dataDir, name)); !errors.Is(err, os.ErrNotExist) {

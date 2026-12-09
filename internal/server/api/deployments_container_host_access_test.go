@@ -104,7 +104,7 @@ func TestDeploymentContainerHostAccess(t *testing.T) {
 			t.Fatalf("mount create = %d %v", status, out)
 		}
 		for _, name := range []string{"refused", "refused-mount"} {
-			if stored, err := st.DeploymentsByServedName(name); err != nil || len(stored) != 0 {
+			if stored, err := st.DeploymentsByServedName(store.DefaultTenantID, name); err != nil || len(stored) != 0 {
 				t.Fatalf("a refused create stored %s: %v err=%v", name, stored, err)
 			}
 		}
@@ -250,7 +250,7 @@ func TestDeploymentContainerHostAccessSettingUnreadable(t *testing.T) {
 	if failedReads == 0 {
 		t.Fatal("the create did not read the security setting")
 	}
-	if stored, err := st.DeploymentsByServedName("unreadable"); err != nil || len(stored) != 0 {
+	if stored, err := st.DeploymentsByServedName(store.DefaultTenantID, "unreadable"); err != nil || len(stored) != 0 {
 		t.Fatalf("a create whose setting could not be read stored the deployment: %v err=%v", stored, err)
 	}
 

@@ -130,7 +130,7 @@ func reconnectFixtureVia(t *testing.T, hub *reconnectingHub, tunnels storeplane.
 			t.Fatal(err)
 		}
 	}
-	key, err := st.CreateAPIKey("reconnect", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("reconnect", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

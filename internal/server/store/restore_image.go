@@ -16,8 +16,7 @@ import (
 )
 
 // ErrRestoreImageSchema reports a database image this executable cannot
-// restore: its migration markers are not a leading part of the executable's
-// own list.
+// restore: its migration markers are not all of the executable's own list.
 var ErrRestoreImageSchema = errors.New("database image has a schema this executable does not know")
 
 // ImageMigrationVersions returns the migration markers of a database image,
@@ -28,7 +27,15 @@ func ImageMigrationVersions(ctx context.Context, imagePath string) ([]int, error
 		return nil, err
 	}
 	defer source.Close()
-	return imageMigrationVersions(ctx, source)
+	markers, err := imageMigrationMarkers(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	versions := make([]int, len(markers))
+	for i, marker := range markers {
+		versions[i] = marker.Version
+	}
+	return versions, nil
 }
 
 // ImageExtensionMigrationVersions returns the applied steps of every
@@ -102,44 +109,39 @@ func openRestoreImage(ctx context.Context, imagePath string) (*sql.DB, error) {
 	return openSQLiteImportReader(ctx, imagePath, true)
 }
 
-func imageMigrationVersions(ctx context.Context, source *sql.DB) ([]int, error) {
-	rows, err := source.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+func imageMigrationMarkers(ctx context.Context, source *sql.DB) ([]markerKey, error) {
+	rows, err := source.QueryContext(ctx, "SELECT version, name FROM schema_migrations ORDER BY version")
 	if err != nil {
 		return nil, fmt.Errorf("%w: read migration markers: %w", ErrRestoreImageSchema, err)
 	}
 	defer rows.Close()
-	var versions []int
+	var markers []markerKey
 	for rows.Next() {
-		var version int
-		if err := rows.Scan(&version); err != nil {
+		var marker markerKey
+		if err := rows.Scan(&marker.Version, &marker.Name); err != nil {
 			return nil, err
 		}
-		versions = append(versions, version)
+		markers = append(markers, marker)
 	}
-	return versions, rows.Err()
+	return markers, rows.Err()
 }
 
-// validateRestoreImageMigrations accepts the markers of this executable's
-// list up to any point: an image of an earlier release is restored as it is,
+// validateRestoreImageMigrations accepts the markers of any part of this
+// executable's list: an image of an earlier release is restored as it is,
 // on its own schema, and upgraded afterwards like the cluster it came from.
-// Markers this executable does not know, and a list with a gap, are refused.
+// The part need not be a prefix: a release without a migration merged out of
+// numbering order records the higher ones only (GWKS-940). Markers this
+// executable does not know, or knows under another name, are refused.
 func validateRestoreImageMigrations(ctx context.Context, source *sql.DB) error {
-	applied, err := imageMigrationVersions(ctx, source)
+	applied, err := imageMigrationMarkers(ctx, source)
 	if err != nil {
 		return err
 	}
-	known := make([]int, 0, len(migrations))
-	for _, m := range migrations {
-		known = append(known, m.Version)
+	if len(applied) == 0 || len(applied) > len(migrations) {
+		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(migrations))
 	}
-	sort.Ints(known)
-	if len(applied) == 0 || len(applied) > len(known) {
-		return fmt.Errorf("%w: %d markers, this executable knows %d", ErrRestoreImageSchema, len(applied), len(known))
-	}
-	for i, version := range applied {
-		if version != known[i] {
-			return fmt.Errorf("%w: marker %d where this executable expects %d", ErrRestoreImageSchema, version, known[i])
-		}
+	if _, err := missingMarkers(applied, listMarkers(migrations)); err != nil {
+		return fmt.Errorf("%w: %w", ErrRestoreImageSchema, err)
 	}
 	return nil
 }

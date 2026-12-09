@@ -155,11 +155,11 @@ func TestBatchModelListAndLookupAgreeOnAuthenticatedConnections(t *testing.T) {
 		if err := st.SetNodeState(node.UUID, tc.stored); err != nil {
 			t.Fatal(err)
 		}
-		list, err := models.List()
+		list, err := models.List(1)
 		if err != nil || len(list) != 1 || list[0].State != tc.want {
 			t.Fatalf("list=%+v err=%v want=%v", list, err, tc.want)
 		}
-		found, err := models.Lookup("batch-live")
+		found, err := models.Lookup(1, "batch-live")
 		if err != nil || found.State != tc.want {
 			t.Fatalf("lookup=%+v err=%v want=%v", found, err, tc.want)
 		}

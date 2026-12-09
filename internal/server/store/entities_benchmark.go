@@ -4,15 +4,23 @@ import "time"
 
 // Ownership: tenant.
 type BenchmarkRun struct {
-	ID           uint   `gorm:"primaryKey"`
-	Name         string `gorm:"size:128"`
-	TargetKind   string `gorm:"size:16;index"`
-	DeploymentID uint   `gorm:"index"`
-	InstanceUUID string `gorm:"size:64;index"`
-	BaseURL      string `gorm:"size:512"`
-	APIKey       string `gorm:"type:text"` // ciphertext of the target's API key (EncryptAIKey)
-	Model        string `gorm:"size:255"`
-	LoadOrigin   string `gorm:"size:128;index"`
+	ID uint `gorm:"primaryKey"`
+	// TenantID is the tenant the run belongs to (ADR 0099 decision 1): its
+	// creator's, copied when it is created. No default (ADR 0094 decision
+	// 6). idx_benchmark_runs_tenant lists one tenant's runs newest first
+	// with no sort (the index ends in the rowid, the run's id);
+	// idx_benchmark_runs_tenant_state counts its open runs without reading
+	// its finished ones; idx_benchmark_runs_tenant_creator counts an
+	// account's (ADR 0102).
+	TenantID     TenantID `gorm:"not null;check:tenant_id > 0;index:idx_benchmark_runs_tenant;index:idx_benchmark_runs_tenant_state,priority:1;index:idx_benchmark_runs_tenant_creator,priority:1"`
+	Name         string   `gorm:"size:128"`
+	TargetKind   string   `gorm:"size:16;index"`
+	DeploymentID uint     `gorm:"index"`
+	InstanceUUID string   `gorm:"size:64;index"`
+	BaseURL      string   `gorm:"size:512"`
+	APIKey       string   `gorm:"type:text"` // ciphertext of the target's API key (EncryptAIKey)
+	Model        string   `gorm:"size:255"`
+	LoadOrigin   string   `gorm:"size:128;index"`
 	// PriorityClass is the request priority class the run asked the gateway
 	// for (a server-origin run of a managed deployment); empty asks for
 	// none. A name, so the report still says it once the class is deleted.
@@ -26,11 +34,13 @@ type BenchmarkRun struct {
 	Warnings       string `gorm:"type:text"` // JSON []string
 	KeepDetail     bool
 	DetailCapMB    int
-	State          string `gorm:"size:16;index"`
+	State          string `gorm:"size:16;index;index:idx_benchmark_runs_tenant_state,priority:2"`
 	Progress       string `gorm:"type:text"` // JSON proto.BenchmarkStatus, the latest report
 	Verdict        string `gorm:"type:text"` // JSON store.BenchmarkVerdict
 	Error          string `gorm:"type:text"` // free text
-	CreatedBy      uint   `gorm:"index"`
+	// CreatedBy is the account that created the run, an account of its
+	// tenant; 0 for a run from before it was recorded.
+	CreatedBy uint `gorm:"index;index:idx_benchmark_runs_tenant_creator,priority:2"`
 	// AdmittedAt is when the run left the queue for pending, on the clock of
 	// the server that admitted it (ADR 0124); a run created straight into
 	// pending has it equal to CreatedAt. Nil is unknown: a run from before

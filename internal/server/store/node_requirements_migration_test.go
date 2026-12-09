@@ -260,7 +260,7 @@ func TestMoveNodeRequirementsOnTheRealSchema(t *testing.T) {
 	if err := migrateDB(db, []migration{m}); err != nil {
 		t.Fatal(err)
 	}
-	st := &Store{db: db}
+	st := &Store{db: db, storeState: &storeState{}}
 	got, err := st.DeploymentRequirementsFor([]uint{1, 2})
 	if err != nil {
 		t.Fatal(err)

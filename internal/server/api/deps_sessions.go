@@ -114,6 +114,10 @@ var depsMemberGroups = map[string]memberGroup{
 	"Extensions.Accounts.RedeemSignInTicket":   memberNone,
 	"Extensions.Accounts.RefusalKey":           memberNone,
 	"Extensions.Banners":                       memberNone,
+	"Extensions.CountLimits.Check":             memberNone, // the counter's snapshot of what each tenant holds
+	"Extensions.CountLimits.DeploymentsCap":    memberNone,
+	"Extensions.CountLimits.Limited":           memberNone,
+	"Extensions.CountLimits.TenantLimits":      memberNone,
 	"Extensions.Dynamic":                       memberNone,
 	"Extensions.Edition":                       memberNone,
 	"Extensions.Extensions":                    memberNone,

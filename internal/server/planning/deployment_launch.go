@@ -213,7 +213,7 @@ func DeploymentLaunch(dep *store.Deployment, reqs map[string][]string, node *sto
 		Source: source, Quick: quick, ExtraArgs: extra,
 		ModelMount: modelMount, ModelHostPath: modelHostPath, ComponentMounts: componentMounts, ModelPaths: modelPaths,
 		ServedName: served, Sleepable: dep.Sleepable, PriorityScheduling: dep.PriorityScheduling, MasterAddr: dep.MasterAddr, MasterPort: dep.MasterPort,
-		YieldPolicy:    dep.YieldPolicy,
+		YieldPolicy: dep.YieldPolicy, Tenant: dep.TenantID,
 		VRAMLimitBytes: dep.VRAMLimitBytes, PartitionBackend: dep.PartitionBackend,
 		APIContract: DeploymentAPIContract(model, templateLayer.APIContract),
 		ModelRules:  store.SourceRules{Pinned: store.StoragePins(reqs), SaveTo: dep.SaveToStorageID, Deployment: dep.ID},

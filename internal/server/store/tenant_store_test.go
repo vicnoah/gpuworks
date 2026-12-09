@@ -187,29 +187,34 @@ func TestCredentialOwnersAreReadInTheDefaultTenant(t *testing.T) {
 	if links, err := second.ExternalIdentities(carol.ID); err != nil || len(links) != 1 || links[0].LastSignInAt != nil {
 		t.Fatalf("the refused ticket touched the second tenant's link: %+v, %v", links, err)
 	}
-	// An API key of the second tenant's account is refused, enabled or
-	// disabled, as its session, token and ticket are; a key whose owner has
-	// no row at all, and the user 0 keys, are not.
-	if _, err := apiKeyOwnerRefused(st.db, carol.ID); !errors.Is(err, ErrInvalidAPIKey) || errors.Is(err, ErrUserDisabled) {
-		t.Fatalf("the key of the second tenant's enabled account = %v, want ErrInvalidAPIKey and not ErrUserDisabled", err)
+	// An API key stores its tenant, its owner's (ADR 0099 decision 4): a key
+	// of the second tenant's account is made in that tenant and resolves
+	// there, with its owner read in it (the dynamic check refuses a key of
+	// another tenant's account, TestTenantGuardChecksAPIKeyOwnersAndGrants).
+	// A disabled owner refuses its key; a key whose
+	// owner has no row in the key's tenant, and the user 0 keys, are not
+	// refused.
+	key, err := second.CreateAPIKey("carol-key", carol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := st.ResolveAPIKey(key)
+	if err != nil || identity.TenantID != 2 || identity.UserID != carol.ID {
+		t.Fatalf("the second tenant's key resolved to %+v, %v; want carol in tenant 2", identity, err)
+	}
+	if _, err := apiKeyOwnerRefused(st.db, 2, carol.ID); err != nil {
+		t.Fatalf("the key of the second tenant's enabled account = %v, want accepted", err)
 	}
 	if _, err := second.DisableUser(carol.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apiKeyOwnerRefused(st.db, carol.ID); !errors.Is(err, ErrInvalidAPIKey) || errors.Is(err, ErrUserDisabled) {
-		t.Fatalf("the key of the second tenant's disabled account = %v, want ErrInvalidAPIKey and not ErrUserDisabled", err)
+	if _, err := apiKeyOwnerRefused(st.db, 2, carol.ID); !errors.Is(err, ErrInvalidAPIKey) || !errors.Is(err, ErrUserDisabled) {
+		t.Fatalf("the key of the second tenant's disabled account = %v, want ErrInvalidAPIKey and ErrUserDisabled", err)
 	}
 	for _, owner := range []uint{0, carol.ID + 1000} {
-		if _, err := apiKeyOwnerRefused(st.db, owner); err != nil {
+		if _, err := apiKeyOwnerRefused(st.db, 2, owner); err != nil {
 			t.Fatalf("the key of owner %d, which has no account = %v, want accepted", owner, err)
 		}
-	}
-	key, err := st.CreateAPIKey("carol-key", carol.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, resolveErr := st.ResolveAPIKey(key); !errors.Is(resolveErr, ErrInvalidAPIKey) {
-		t.Fatal("the gateway accepted the key of the second tenant's account")
 	}
 	if _, err := st.DisableUser(admin.ID); !errors.Is(err, ErrLastLocalAdmin) {
 		t.Fatalf("disabling the only local administrator = %v", err)

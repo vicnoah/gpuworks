@@ -128,7 +128,7 @@ func readRaftLeaderHint(ctx context.Context, address string, dial func(context.C
 		return Member{}, fmt.Errorf("read leader hint body: %w", err)
 	}
 	if header[4] == 0 {
-		return Member{}, decodeQuorumProofFailure(body)
+		return Member{}, decodeClusterFailure(body, "leader hint")
 	}
 	offset := 0
 	id, err := quorumProofWord(body, &offset)

@@ -33,3 +33,29 @@ func (s *Store) TouchNodesAt(seen map[string]time.Time) error {
 	}
 	return err
 }
+
+// SetNodesOfflineAt writes nodes offline in one transaction, each with the
+// last-seen time given: the time its session ended, so failover counts from
+// the end and not from this write (ADR 0110 decision 12.5). Each node's
+// change is published after the commit, as SetNodeState does.
+func (s *Store) SetNodesOfflineAt(lastSeen map[string]time.Time) error {
+	if len(lastSeen) == 0 {
+		return nil
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		for uuid, at := range lastSeen {
+			if err := tx.Model(&Node{}).Where("uuid = ?", uuid).
+				Updates(map[string]any{"state": NodeStateOffline, "last_seen_at": at.UTC()}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for uuid := range lastSeen {
+		s.publishNode(uuid, "state:"+NodeStateOffline)
+	}
+	return nil
+}

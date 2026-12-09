@@ -276,3 +276,18 @@ func TestRequestsObserveWeighted(t *testing.T) {
 		t.Fatalf("quality = %+v", q)
 	}
 }
+
+// A request's usage row is its tenant's: the same hour, key, account,
+// deployment and source in two tenants are two rows (ADR 0099 decision 3).
+func TestRequestsKeepTenantsApart(t *testing.T) {
+	r := NewRequests()
+	r.Observe(request(17, 3, uxrecord.SourceAPI, nil))
+	r.Observe(request(17, 3, uxrecord.SourceAPI, func(x *uxrecord.Request) { x.TenantID = 2 }))
+	usage := r.TakeUsage()
+	hour := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC).UnixMilli()
+	for _, tenant := range []uint{0, 2} {
+		if u := usage[UsageKey{HourMS: hour, TenantID: tenant, APIKeyID: 3, UserID: 1, DeploymentID: 17, Source: uxrecord.SourceAPI}]; u.Requests != 1 {
+			t.Fatalf("tenant %d = %+v (%v)", tenant, u, usage)
+		}
+	}
+}

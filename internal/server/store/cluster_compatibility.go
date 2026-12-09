@@ -29,7 +29,7 @@ func (s *Store) CheckClusterCompatibility(ctx context.Context, expected ClusterI
 		if err := checkCurrentSchema(tx); err != nil {
 			return err
 		}
-		actual, err := (&Store{db: tx}).ClusterIdentity(ctx)
+		actual, err := (&Store{db: tx, storeState: &storeState{}}).ClusterIdentity(ctx)
 		if err != nil {
 			return err
 		}

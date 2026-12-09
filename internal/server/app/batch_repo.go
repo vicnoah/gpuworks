@@ -9,10 +9,23 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// batchRepo gives the batch service its files and batches over the store.
+// batchRepo gives the batch service its files and batches over the store:
+// a row a caller names is read through the handle of the caller's tenant,
+// and the executor's platform reads go across tenants (ADR 0099 decision 6).
 type batchRepo struct {
 	st *store.Store
 }
+
+// batchTenant is the store tenant of a batch owner's or row's tenant; 0,
+// which the batch package never sets, reads as the default tenant.
+func batchTenant(tenant uint) store.TenantID {
+	if tenant == 0 {
+		return store.DefaultTenantID
+	}
+	return store.TenantID(tenant)
+}
+
+func (r batchRepo) in(tenant uint) *store.TenantStore { return r.st.InTenant(batchTenant(tenant)) }
 
 func (r batchRepo) owner(o batch.Owner) store.BatchOwnerFilter {
 	if o.All {
@@ -42,18 +55,18 @@ func batchErr(err error) error {
 }
 
 func fileRow(f batch.File) *store.BatchFile {
-	return &store.BatchFile{ID: f.ID, UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
+	return &store.BatchFile{ID: f.ID, TenantID: batchTenant(f.TenantID), UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
 		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, CreatedAt: f.CreatedAt}
 }
 
 func fileOf(f store.BatchFile) batch.File {
-	return batch.File{ID: f.ID, UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
+	return batch.File{ID: f.ID, TenantID: uint(f.TenantID), UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
 		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, CreatedAt: f.CreatedAt}
 }
 
 func batchOf(b store.Batch, metadata map[string]string) batch.Batch {
 	return batch.Batch{
-		ID: b.ID, UserID: b.UserID, APIKeyID: b.APIKeyID, Endpoint: b.Endpoint, InputFileID: b.InputFileID,
+		ID: b.ID, TenantID: uint(b.TenantID), UserID: b.UserID, APIKeyID: b.APIKeyID, Endpoint: b.Endpoint, InputFileID: b.InputFileID,
 		OutputFileID: b.OutputFileID, ErrorFileID: b.ErrorFileID, CompletionWindow: b.CompletionWindow, Model: b.ModelOverride, PriorityClass: b.PriorityClass, Status: b.Status,
 		ErrorCode: b.ErrorCode, ErrorMessage: b.ErrorMessage, Total: b.Total, Completed: b.Completed, Failed: b.Failed,
 		CheckpointOffset: b.CheckpointOffset, Metadata: metadata, CreatedAt: b.CreatedAt, ExpiresAt: b.ExpiresAt,
@@ -62,13 +75,15 @@ func batchOf(b store.Batch, metadata map[string]string) batch.Batch {
 	}
 }
 
-// batchesOf converts rows, reading their metadata in one query.
-func (r batchRepo) batchesOf(rows []store.Batch) ([]batch.Batch, error) {
+// batchesOf converts rows, reading their metadata in one query with
+// metadata: the handle of the rows' tenant, or across tenants for the
+// executor's.
+func batchesOf(rows []store.Batch, metadata func([]string) (map[string]map[string]string, error)) ([]batch.Batch, error) {
 	ids := make([]string, len(rows))
 	for i, b := range rows {
 		ids[i] = b.ID
 	}
-	meta, err := r.st.BatchMetadataOf(ids)
+	meta, err := metadata(ids)
 	if err != nil {
 		return nil, err
 	}
@@ -79,10 +94,12 @@ func (r batchRepo) batchesOf(rows []store.Batch) ([]batch.Batch, error) {
 	return out, nil
 }
 
-func (r batchRepo) CreateFile(f batch.File) error { return r.st.CreateBatchFile(fileRow(f)) }
+func (r batchRepo) CreateFile(f batch.File) error {
+	return r.in(f.TenantID).CreateBatchFile(fileRow(f))
+}
 
-func (r batchRepo) GetFile(id string) (batch.File, error) {
-	f, err := r.st.GetBatchFile(id)
+func (r batchRepo) GetFile(tenant uint, id string) (batch.File, error) {
+	f, err := r.in(tenant).GetBatchFile(id)
 	if err != nil {
 		return batch.File{}, batchErr(err)
 	}
@@ -90,7 +107,7 @@ func (r batchRepo) GetFile(id string) (batch.File, error) {
 }
 
 func (r batchRepo) ListFiles(o batch.Owner, purpose, after string, limit int) ([]batch.File, error) {
-	rows, err := r.st.ListBatchFiles(r.owner(o), purpose, after, limit)
+	rows, err := r.in(o.TenantID).ListBatchFiles(r.owner(o), purpose, after, limit)
 	out := make([]batch.File, len(rows))
 	for i, f := range rows {
 		out[i] = fileOf(f)
@@ -98,21 +115,24 @@ func (r batchRepo) ListFiles(o batch.Owner, purpose, after string, limit int) ([
 	return out, err
 }
 
-func (r batchRepo) DeleteFile(id string) error { return batchErr(r.st.DeleteBatchFile(id)) }
+func (r batchRepo) DeleteFile(tenant uint, id string) error {
+	return batchErr(r.in(tenant).DeleteBatchFile(id))
+}
 
 func (r batchRepo) CreateBatch(b batch.Batch) error {
-	return batchErr(r.st.CreateBatch(&store.Batch{
+	return batchErr(r.in(b.TenantID).CreateBatch(&store.Batch{
 		ID: b.ID, UserID: b.UserID, APIKeyID: b.APIKeyID, Endpoint: b.Endpoint, InputFileID: b.InputFileID,
 		CompletionWindow: b.CompletionWindow, ModelOverride: b.Model, PriorityClass: b.PriorityClass, Status: b.Status, Total: b.Total, CreatedAt: b.CreatedAt, ExpiresAt: b.ExpiresAt,
 	}, b.Metadata))
 }
 
-func (r batchRepo) GetBatch(id string) (batch.Batch, error) {
-	row, err := r.st.GetBatch(id)
+func (r batchRepo) GetBatch(tenant uint, id string) (batch.Batch, error) {
+	in := r.in(tenant)
+	row, err := in.GetBatch(id)
 	if err != nil {
 		return batch.Batch{}, batchErr(err)
 	}
-	out, err := r.batchesOf([]store.Batch{*row})
+	out, err := batchesOf([]store.Batch{*row}, in.BatchMetadataOf)
 	if err != nil {
 		return batch.Batch{}, err
 	}
@@ -120,24 +140,26 @@ func (r batchRepo) GetBatch(id string) (batch.Batch, error) {
 }
 
 func (r batchRepo) ListBatchesAfter(o batch.Owner, after string, limit int) ([]batch.Batch, error) {
-	rows, err := r.st.ListBatchesAfter(r.owner(o), after, limit)
+	in := r.in(o.TenantID)
+	rows, err := in.ListBatchesAfter(r.owner(o), after, limit)
 	if err != nil {
 		return nil, err
 	}
-	return r.batchesOf(rows)
+	return batchesOf(rows, in.BatchMetadataOf)
 }
 
 func (r batchRepo) ListBatchesPage(o batch.Owner, statuses []string, offset, limit int) ([]batch.Batch, int, error) {
-	rows, total, err := r.st.ListBatchesPage(r.owner(o), statuses, offset, limit)
+	in := r.in(o.TenantID)
+	rows, total, err := in.ListBatchesPage(r.owner(o), statuses, offset, limit)
 	if err != nil {
 		return nil, 0, err
 	}
-	out, err := r.batchesOf(rows)
+	out, err := batchesOf(rows, in.BatchMetadataOf)
 	return out, total, err
 }
 
 func (r batchRepo) CountByStatus(o batch.Owner, statuses []string) (map[string]int, error) {
-	return r.st.CountBatchesByStatus(r.owner(o), statuses)
+	return r.in(o.TenantID).CountBatchesByStatus(r.owner(o), statuses)
 }
 
 func (r batchRepo) Unfinished() ([]batch.Batch, error) {
@@ -145,7 +167,7 @@ func (r batchRepo) Unfinished() ([]batch.Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.batchesOf(rows)
+	return batchesOf(rows, r.st.BatchMetadataAcrossTenants)
 }
 
 func (r batchRepo) Start(id string, at time.Time) (bool, error) { return r.st.StartBatch(id, at) }
@@ -154,12 +176,13 @@ func (r batchRepo) SaveProgress(ctx context.Context, id string, p batch.Progress
 	return r.st.SaveBatchProgress(ctx, id, store.BatchProgress{Completed: p.Completed, Failed: p.Failed, Offset: p.Offset})
 }
 
-func (r batchRepo) RequestCancel(id string, at time.Time) (batch.Batch, error) {
-	row, err := r.st.RequestBatchCancel(id, at)
+func (r batchRepo) RequestCancel(tenant uint, id string, at time.Time) (batch.Batch, error) {
+	in := r.in(tenant)
+	row, err := in.RequestBatchCancel(id, at)
 	if row == nil {
 		return batch.Batch{}, batchErr(err)
 	}
-	out, merr := r.batchesOf([]store.Batch{*row})
+	out, merr := batchesOf([]store.Batch{*row}, in.BatchMetadataOf)
 	if merr != nil {
 		return batch.Batch{}, merr
 	}

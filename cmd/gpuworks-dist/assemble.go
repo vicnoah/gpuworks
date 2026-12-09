@@ -54,9 +54,12 @@ func archivePattern(prefix string) *regexp.Regexp {
 type assembleInput struct {
 	Adopted           bool
 	DatabaseMigration int
-	Previous          string
-	Keep              int
-	Channel           string
+	// DatabaseMigrations is what `gpuworks database-migrations` printed for
+	// the packaged build; empty when it was not asked (an adopted build).
+	DatabaseMigrations string
+	Previous           string
+	Keep               int
+	Channel            string
 	// Edition is the edition the index is published for; empty is
 	// community, which leaves the index exactly as before editions.
 	Edition string
@@ -82,6 +85,7 @@ func assembleCommand(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("assemble", flag.ContinueOnError)
 	in := assembleInput{}
 	fs.IntVar(&in.DatabaseMigration, "database-migration", 0, "database migration supported by the packaged build")
+	fs.StringVar(&in.DatabaseMigrations, "database-migrations", "", "the packaged build's `gpuworks database-migrations` output")
 	fs.BoolVar(&in.Adopted, "adopted", false, "archives were adopted from a prior publication")
 	var keyEnv string
 	fs.StringVar(&in.Previous, "previous-index", "", "prior signed channel index")
@@ -181,51 +185,34 @@ func assemble(in assembleInput) (distribution.Index, error) {
 	if err != nil {
 		return distribution.Index{}, fmt.Errorf("image catalog: %w", err)
 	}
-	imageFile, err := writeBlob(in.OutDir, "catalog/images/"+sha256Hex(in.ImageCatalog)+".json", in.ImageCatalog)
+	if images.SchemaVersion >= manifest.OmniSchema {
+		index.ImageCatalogV6, err = writeImageCatalog(in.OutDir, in.ImageCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+	}
+	if images.SchemaVersion >= manifest.KVOffloadSchema {
+		index.ImageCatalogV5, err = writeProjectedCatalog(in.OutDir, in.ImageCatalog, manifest.KVOffloadCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+	}
+	if images.SchemaVersion >= manifest.SelectionSchema {
+		index.ImageCatalogV4, err = writeProjectedCatalog(in.OutDir, in.ImageCatalog, manifest.SelectionCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+	}
+	legacy, err := manifest.LegacyCatalog(in.ImageCatalog)
 	if err != nil {
 		return distribution.Index{}, err
 	}
-	index.ImageCatalog = &distribution.CatalogFile{Version: images.CatalogVersion, File: imageFile}
-	if images.SchemaVersion >= manifest.KVOffloadSchema {
-		// Servers that read schema 4 take its projection: they recompute the
-		// sha256 from the fields they know, so the schema 5 catalog would
-		// fail their integrity check.
-		index.ImageCatalogV5 = index.ImageCatalog
-		selection, err := manifest.SelectionCatalog(in.ImageCatalog)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		desc, err := manifest.Parse(selection)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		file, err := writeBlob(in.OutDir, "catalog/images/"+sha256Hex(selection)+".json", selection)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		index.ImageCatalogV4 = &distribution.CatalogFile{Version: desc.CatalogVersion, File: file}
-	} else if images.SchemaVersion == manifest.SelectionSchema {
-		index.ImageCatalogV4 = index.ImageCatalog
+	index.ImageCatalog, err = writeImageCatalog(in.OutDir, legacy)
+	if err != nil {
+		return distribution.Index{}, err
 	}
-	if images.SchemaVersion >= manifest.SelectionSchema {
-		legacy, err := manifest.LegacyCatalog(in.ImageCatalog)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		desc, err := manifest.Parse(legacy)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		file, err := writeBlob(in.OutDir, "catalog/images/"+sha256Hex(legacy)+".json", legacy)
-		if err != nil {
-			return distribution.Index{}, err
-		}
-		index.ImageCatalog = &distribution.CatalogFile{Version: desc.CatalogVersion, File: file}
-		in.ImageCatalog = legacy
-	}
-	// Keep the fixed channel URL compatible with older offline servers.
-	// New servers obtain the full catalog through the signed index.
-	if _, err := writeBlob(in.OutDir, in.Channel+"/manifest.json", in.ImageCatalog); err != nil {
+	// Older offline servers use the fixed channel URL.
+	if _, err := writeBlob(in.OutDir, in.Channel+"/manifest.json", legacy); err != nil {
 		return distribution.Index{}, err
 	}
 
@@ -241,6 +228,11 @@ func assemble(in assembleInput) (distribution.Index, error) {
 
 	if !in.Adopted {
 		index.Server.DatabaseMigration = in.DatabaseMigration
+		versions, err := coreMigrationVersions(in.DatabaseMigrations)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+		index.Server.DatabaseMigrations = versions
 	}
 	if in.Previous != "" {
 		raw, err := os.ReadFile(in.Previous)
@@ -262,6 +254,7 @@ func assemble(in assembleInput) (distribution.Index, error) {
 		if in.Adopted {
 			if original, ok := previous.FindServer(releaseID); ok && slices.Equal(original.Files, index.Server.Files) {
 				index.Server.DatabaseMigration = original.DatabaseMigration
+				index.Server.DatabaseMigrations = original.DatabaseMigrations
 				index.Server.Commit = original.Commit
 			}
 		}
@@ -336,6 +329,26 @@ func findArchives(dir, prefix, want string) ([]archiveName, string, error) {
 }
 
 // writeBlob writes data at a tree-relative path and describes it.
+func writeProjectedCatalog(root string, source []byte, project func([]byte) ([]byte, error)) (*distribution.CatalogFile, error) {
+	body, err := project(source)
+	if err != nil {
+		return nil, err
+	}
+	return writeImageCatalog(root, body)
+}
+
+func writeImageCatalog(root string, body []byte) (*distribution.CatalogFile, error) {
+	m, err := manifest.Parse(body)
+	if err != nil {
+		return nil, err
+	}
+	file, err := writeBlob(root, "catalog/images/"+sha256Hex(body)+".json", body)
+	if err != nil {
+		return nil, err
+	}
+	return &distribution.CatalogFile{Version: m.CatalogVersion, File: file}, nil
+}
+
 func writeBlob(root, rel string, data []byte) (distribution.File, error) {
 	target := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

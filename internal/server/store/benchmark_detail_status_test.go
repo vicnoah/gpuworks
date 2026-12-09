@@ -21,7 +21,7 @@ func TestBenchmarkDetailChunkDoesNotReplaceProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "detail", LoadOrigin: node.UUID, KeepDetail: true}, BenchmarkConflictStart)
+	run, err := st.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "detail", LoadOrigin: node.UUID, KeepDetail: true}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestBenchmarkWarningsFromTheSinkAndStatusesBothSurvive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "warnings", LoadOrigin: node.UUID}, BenchmarkConflictStart)
+	run, err := st.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "warnings", LoadOrigin: node.UUID}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +139,11 @@ func TestBenchmarkWarningsFromTheSinkAndStatusesBothSurvive(t *testing.T) {
 // does not exist is reported, not taken as committed.
 func TestBenchmarkDetailWritesPublishTheRun(t *testing.T) {
 	st := newTestStore(t)
-	run, err := st.CreateBenchmarkRun(&BenchmarkRun{Name: "events", LoadOrigin: "node", State: "done"}, BenchmarkConflictStart)
+	run, err := st.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "events", LoadOrigin: "node", State: "done"}, BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertBenchmarkPoint(&BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done"}); err != nil {
+	if err := st.InTenant(DefaultTenantID).UpsertBenchmarkPoint(&BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done"}); err != nil {
 		t.Fatal(err)
 	}
 	sub := st.Bus.Subscribe(8, "benchmark")

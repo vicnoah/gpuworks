@@ -118,21 +118,28 @@ UNION SELECT id, node_id FROM deployments WHERE node_id IN @ids`,
 const listsOtherNodes = "node_ids NOT IN ('', 'null', '[]') AND node_ids <> '[' || node_id || ']'"
 
 // DeleteNode removes a node no deployment uses (DeleteNodeAndDeployments).
+// It never deletes a deployment, so who asks decides nothing: its callers
+// are the platform's own sweeps and cleanups, and API handlers that answer
+// a refusal in the caller's tenant themselves.
 func (s *Store) DeleteNode(uuid string) error {
-	_, err := s.DeleteNodeAndDeployments(uuid, false)
+	_, err := s.DeleteNodeAndDeployments(uuid, false, PlatformProcess)
 	return err
 }
 
 // DeleteNodeAndDeployments removes a node and clears records that point at
 // it; its name stays behind in DeletedNode for the statistics it leaves.
-// A node any deployment uses (nodeReferences) is refused with a
-// *NodeReferenceError listing them. With withIdleDeployments those
-// deployments go too, in the same transaction, when every one of them is
-// stopped with no instance row left; any other still refuses the whole
-// deletion, since its instances must be removed through the
-// deployment/controller path first (GWKS-558). It returns the deployments it
-// deleted.
-func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) ([]DeploymentReference, error) {
+// A node any deployment of any tenant uses (nodeReferences) is refused with
+// a *NodeReferenceError listing them. With withIdleDeployments those
+// deployments go too, in the same transaction, when by may delete them with
+// it (Deleter.MayDeleteWith: every one stopped with no instance row left,
+// and in by's tenant unless by is a platform administrator); any other
+// still refuses the whole deletion, since its instances must be removed
+// through the deployment/controller path first (GWKS-558), and another
+// tenant's deployments are only a platform administrator's to delete (ADR
+// 0099 decision 7). The rule holds in the deletion's own transaction, so a
+// deployment made after a read ahead (NodeDeploymentReferences) is never
+// deleted by a caller that may not. It returns the deployments it deleted.
+func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool, by Deleter) ([]DeploymentReference, error) {
 	var nodeID uint
 	var removals []InstanceEvent
 	var leftWith []string
@@ -153,7 +160,7 @@ func (s *Store) DeleteNodeAndDeployments(uuid string, withIdleDeployments bool) 
 		}
 		if len(refs) > 0 {
 			refused := &NodeReferenceError{Deployments: refs}
-			if !withIdleDeployments || !refused.AllIdle() {
+			if !withIdleDeployments || !by.MayDeleteWith(refs) {
 				return refused
 			}
 			gone, deleted = make(map[uint]deletedDeployment, len(refs)), refs

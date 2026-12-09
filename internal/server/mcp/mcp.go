@@ -14,11 +14,14 @@ import (
 // ProtocolVersions are the protocol revisions served, newest first.
 var ProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-// Tool is one tool as a client lists it. Every tool served is read-only.
+// Tool is one tool as a client lists it. A tool is read-only unless it
+// Changes what it is pointed at; a client uses the hint to decide what to
+// ask its user before calling.
 type Tool struct {
 	Name        string
 	Description string
 	InputSchema json.RawMessage
+	Changes     bool
 }
 
 // Server answers messages for one set of tools.
@@ -98,7 +101,11 @@ func (s Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 	case "tools/list":
 		tools := make([]map[string]any, 0, len(s.Tools))
 		for _, t := range s.Tools {
-			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema, "annotations": map[string]any{"readOnlyHint": true}})
+			annotations := map[string]any{"readOnlyHint": true}
+			if t.Changes {
+				annotations = map[string]any{"readOnlyHint": false, "destructiveHint": true}
+			}
+			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema, "annotations": annotations})
 		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":

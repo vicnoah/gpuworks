@@ -3,7 +3,8 @@ export interface PlatformToken {
   id: number;
   name: string;
   prefix: string;
-  scope: "read" | "write";
+  /** read: reads and previews; recoverable: also changes a later request can undo; write: everything the user may do. */
+  scope: "read" | "recoverable" | "write";
   created_at: string;
   expires_at: string | null;
   last_used_at: string | null;

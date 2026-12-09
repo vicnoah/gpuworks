@@ -129,7 +129,7 @@ func TestBootstrapCredentialsWriteFailureFailsClosedAndKeepsExistingAccountOnRet
 // its secret would be discarded, so nothing could authenticate with it.
 func countLiveAPIKeys(t *testing.T, st *store.Store) int {
 	t.Helper()
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(store.DefaultTenantID).ListAPIKeys()
 	if err != nil {
 		t.Fatal(err)
 	}

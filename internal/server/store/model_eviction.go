@@ -18,8 +18,12 @@ type ModelFileEviction struct {
 // ModelFileReferencedError identifies every active deployment that prevents a
 // node-local model cache eviction. Is keeps errors.Is(err, ErrReferenced)
 // compatible with older callers while allowing APIs to expose stable IDs.
+// A model file is platform data every tenant's deployments may use, so the
+// ids are every tenant's; Tenants states each one's tenant, read with them,
+// for a refusal that names only its caller's (ADR 0099 decision 7).
 type ModelFileReferencedError struct {
 	DeploymentIDs []uint
+	Tenants       map[uint]TenantID
 }
 
 func (e *ModelFileReferencedError) Error() string {
@@ -115,7 +119,11 @@ func referencedBy(db *gorm.DB, rows []ModelFile) error {
 	if ids = sortedUnique(ids); len(ids) == 0 {
 		return nil
 	}
-	return &ModelFileReferencedError{DeploymentIDs: ids}
+	tenants, err := deploymentTenants(db, ids)
+	if err != nil {
+		return err
+	}
+	return &ModelFileReferencedError{DeploymentIDs: ids, Tenants: tenants}
 }
 
 // modelFilesInUse is the one answer to "which deployments use these model

@@ -37,6 +37,9 @@ type serverSettings struct {
 	replicated bool
 	// executablePath replaces os.Executable in tests.
 	executablePath string
+	// inSharedRoot is selfinstall.Layout.InSharedRoot; tests, which cannot
+	// install under /opt/gpuworks, name their own tree the shared root.
+	inSharedRoot func(selfinstall.Layout) bool
 
 	mu    sync.Mutex
 	saved serverconfig.Listen
@@ -55,7 +58,7 @@ func newServerSettings(cfg Config, restart func(), snapshot func(dest string) er
 	if host.RouteIP == nil && host.Interfaces == nil {
 		host = serverconfig.SystemHost()
 	}
-	return &serverSettings{cfg: cfg, host: host, readPrivateHosts: privateHostPermissions(cfg, nil), restart: restart, snapshot: snapshot, saved: cfg.Listen, channel: cfg.UpdateChannel, manualChecks: cfg.ManualUpdateChecks, usageReportOff: cfg.UsageReportOff}
+	return &serverSettings{cfg: cfg, host: host, readPrivateHosts: privateHostPermissions(cfg, nil), restart: restart, snapshot: snapshot, inSharedRoot: selfinstall.Layout.InSharedRoot, saved: cfg.Listen, channel: cfg.UpdateChannel, manualChecks: cfg.ManualUpdateChecks, usageReportOff: cfg.UsageReportOff}
 }
 
 var _ api.ServerSettings = (*serverSettings)(nil)

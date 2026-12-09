@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // A connection on the member route carries business forwarded to the leader,
@@ -162,4 +163,28 @@ func (s *memberRouteConns) closeAll() int {
 func memberRouteConnContext(ctx context.Context, conn net.Conn) context.Context {
 	ctx = context.WithValue(ctx, memberPeerKey{}, &memberPeer{})
 	return hub.WithRelayedConn(ctx, conn)
+}
+
+type memberPeerKey struct{}
+
+// memberPeer is one member connection's authorization: decided once, by the
+// first answer. An attempt that brought no answer decides nothing.
+type memberPeer struct {
+	mu      sync.Mutex
+	decided bool
+	err     error
+}
+
+func (p *memberPeer) authorize(decide func() error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.decided {
+		return p.err
+	}
+	err := decide()
+	if err != nil && store.GrantUndecided.Unanswered(err) {
+		return err
+	}
+	p.decided, p.err = true, err
+	return err
 }

@@ -53,7 +53,7 @@ func OpenWith(dsn string, b *bus.Bus, o OpenOptions) (result *Store, err error) 
 	}
 	policies := o.Policies
 	inMemory := isInMemoryDSN(dsn)
-	s := &Store{Bus: b}
+	s := &Store{Bus: b, storeState: &storeState{}}
 	defer func() {
 		if result == nil {
 			err = errors.Join(err, s.Close())
@@ -176,8 +176,13 @@ func (s *Store) Close() error {
 		return nil
 	}
 	defer s.releaseDatabase()
+	// A zero Store has no shared state, so no stop report and no backend:
+	// only the pools it was handed are closed.
+	state := s.storeState != nil
 	// A stopping member's summary of what its stop gave up.
-	s.writerGuard.reportStop()
+	if state {
+		s.writerGuard.reportStop()
+	}
 	// A replicated store has a third pool; the pools may also be shared.
 	pools, closeErr := rawPools(s.schedulingDB, s.readDB, s.db)
 	for _, pool := range pools {
@@ -185,7 +190,7 @@ func (s *Store) Close() error {
 	}
 	// The runtime lease and a replicated backend outlive the pools: nothing
 	// else may own the database until its connections are gone.
-	if s.closeBackend != nil {
+	if state && s.closeBackend != nil {
 		closeErr = errors.Join(closeErr, s.closeBackend())
 		s.closeBackend = nil
 	}

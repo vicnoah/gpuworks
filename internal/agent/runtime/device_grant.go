@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/accelerator"
 )
 
 // DeviceAccessAll is read, write and mknod: what a compute device needs.
@@ -45,6 +48,17 @@ type DeviceGrant struct {
 	// ToolkitDevices are the host indexes asked of the NVIDIA Container
 	// Toolkit, which renumbers them from zero inside the container.
 	ToolkitDevices []int
+	// ToolkitNode says the node's cards are handed over by the NVIDIA
+	// Container Toolkit and none were granted: the toolkit's selection is
+	// still voided (DockerRunEnv), so that a container granted no cards
+	// does not get every card its own selection names (GWKS-903).
+	ToolkitNode bool
+	// OffEnv is the off value of each device switch and platform-owned key
+	// the grant's vendor's runtime reads (ADR 0129 decision 8). A driver
+	// writes it for each key the workload does not state (GrantedEnv), so
+	// that an image's own cannot turn one on; it is part of the grant, not
+	// of the workload's environment.
+	OffEnv map[string]string
 	// Devices are the device nodes handed over, in the backend's order.
 	Devices []Device
 	// Groups are host group ids the workload's process joins to open them.
@@ -81,6 +95,7 @@ func (g DeviceGrant) Clone() DeviceGrant {
 	g.Devices = append([]Device(nil), g.Devices...)
 	g.Groups = append([]int(nil), g.Groups...)
 	g.Replaces.Devices = append([]string(nil), g.Replaces.Devices...)
+	g.OffEnv = maps.Clone(g.OffEnv)
 	return g
 }
 
@@ -125,6 +140,48 @@ func (g DeviceGrant) DockerDeviceArgs() []string {
 func (s WorkloadSpec) DockerRunArgs() []string {
 	return append(s.OwnDockerArgs(), s.Grant.DockerDeviceArgs()...)
 }
+
+// DockerRunEnv is the workload's environment as the drivers whose CLI takes
+// `docker run` options (docker, nerdctl) pass it. Where the grant names
+// toolkit devices, or names none on a toolkit node, the toolkit's selection
+// variable is void, whatever the workload or its image says: those CLIs hand the granted cards to the
+// toolkit on their own (docker appends its own value after the container's,
+// nerdctl names them to the hook), so the container's value is read only by
+// a node whose default runtime is the toolkit's, which would then add every
+// card it names (ADR 0129 decision 8). A pod is different: its spec carries
+// the granted cards in that variable, so the kube driver does not use this.
+func (s WorkloadSpec) DockerRunEnv() map[string]string {
+	env := s.GrantedEnv()
+	if len(s.Grant.ToolkitDevices) == 0 && !s.Grant.ToolkitNode {
+		return env
+	}
+	if len(s.Grant.OffEnv) == 0 {
+		env = maps.Clone(env)
+	}
+	env[accelerator.EnvNVIDIAVisibleDevices] = toolkitSelectsNothing
+	return env
+}
+
+// GrantedEnv is the workload's environment with the grant's off values
+// (DeviceGrant.OffEnv) for the keys it does not state; a key it states
+// keeps its value, an empty one included. The workload's own map is not
+// edited: with no off values it is returned as it is, otherwise a copy.
+func (s WorkloadSpec) GrantedEnv() map[string]string {
+	if len(s.Grant.OffEnv) == 0 {
+		return s.Env
+	}
+	env := make(map[string]string, len(s.Env)+len(s.Grant.OffEnv))
+	maps.Copy(env, s.Env)
+	for key, value := range s.Grant.OffEnv {
+		if _, stated := s.Env[key]; !stated {
+			env[key] = value
+		}
+	}
+	return env
+}
+
+// toolkitSelectsNothing is the toolkit's selection value for no device.
+const toolkitSelectsNothing = "void"
 
 // OwnDockerArgs is the workload's own options without the accelerator
 // settings its grant replaces. The granted selection is authoritative: an

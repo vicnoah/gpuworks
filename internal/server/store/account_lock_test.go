@@ -77,7 +77,7 @@ func TestLockAndUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := st.CreateAPIKey("jo-key", u.ID)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("jo-key", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,19 +363,19 @@ func TestRevokeUserAPIKeys(t *testing.T) {
 	tenant := st.InTenant(DefaultTenantID)
 	u := insertUser(t, st, "max", "user", false)
 	other := insertUser(t, st, "ned", "user", false)
-	first, err := st.CreateAPIKey("max-1", u.ID)
+	first, err := st.InTenant(DefaultTenantID).CreateAPIKey("max-1", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := st.CreateAPIKey("max-2", u.ID)
+	second, err := st.InTenant(DefaultTenantID).CreateAPIKey("max-2", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs, err := st.CreateAPIKey("ned-1", other.ID)
+	theirs, err := st.InTenant(DefaultTenantID).CreateAPIKey("ned-1", other.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RevokeAPIKey(auth.PrefixOf(second)); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.ResolveAPIKey(first); err != nil {
@@ -383,7 +383,7 @@ func TestRevokeUserAPIKeys(t *testing.T) {
 	}
 	keys := st.Bus.Subscribe(16, "apikey")
 	defer keys.Close()
-	third, err := st.CreateAPIKey("max-3", u.ID)
+	third, err := st.InTenant(DefaultTenantID).CreateAPIKey("max-3", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,15 +444,15 @@ func TestAccountViewsCountKeysWithOneGroupedQuery(t *testing.T) {
 	tenant := st.InTenant(DefaultTenantID)
 	u := insertUser(t, st, "olga", "user", false)
 	for _, name := range []string{"a", "b", "c"} {
-		if _, err := st.CreateAPIKey(name, u.ID); err != nil {
+		if _, err := st.InTenant(DefaultTenantID).CreateAPIKey(name, u.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	revoked, err := st.CreateAPIKey("d", u.ID)
+	revoked, err := st.InTenant(DefaultTenantID).CreateAPIKey("d", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tenant.LockUser(u.ID, LockReasonPolicy, nil); err != nil {

@@ -33,7 +33,7 @@ func recordInstanceRemoved(tx *gorm.DB, inst *Instance) ([]InstanceEvent, error)
 	if inst.NodeID == 0 || len(gpus) == 0 {
 		return nil, nil
 	}
-	ev := InstanceEvent{InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID}
+	ev := instanceEventOf(tx, inst)
 	if err := addEventTo(tx, inst.TenantID, &ev, EventKindResidency, EventInstanceRemoved, map[string]any{"node_id": inst.NodeID, "gpus": gpus}); err != nil {
 		return nil, err
 	}

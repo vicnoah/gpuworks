@@ -26,22 +26,10 @@ import (
 )
 
 type Store struct {
-	db  *gorm.DB
-	Bus *bus.Bus
-	// extensions are the migration sets the store was opened with
-	// (ExtensionTables).
-	extensions []MigrationSet
-	// sharing keeps SharingDeployments' rows between deployment changes.
-	sharing sharingCache
-	// fleetNodes is FleetNodes' snapshot of every node.
-	fleetNodes fleetNodeCache
-	// admission is the enrollment guards and scheduling holders extensions
-	// registered on node writes (node_enrollment.go, node_hold.go).
-	admission nodeAdmission
-	// scheduleEvents counts the scheduling events written (ScheduleEventCount).
-	scheduleEvents atomic.Uint64
-	// priorityGen counts priority class changes (PriorityClassGeneration).
-	priorityGen atomic.Uint64
+	// The database handles. A term view of the store (WithTermContext) has
+	// its own, which carry the running term's context; the store's state is
+	// in storeState, which the store and its views share.
+	db *gorm.DB
 	// readDB is a second connection pool (same database file) dedicated to
 	// hot, pure-read paths (ListNodes, ListDeployments, ListInstances, the
 	// timeline reads, InstanceByUUID — see reader()): under WAL, readers do
@@ -65,8 +53,50 @@ type Store struct {
 	// commit collided mid-flight and the pool's read simply failed, which
 	// several read call sites (proxy.selectDeploymentInstances among them)
 	// treat the same as "not found yet" because they discard the error.
-	readDB    *gorm.DB
-	secretbox *auth.Secretbox
+	readDB *gorm.DB
+	// schedulingDB is the local-only database connection for replicated
+	// scheduling decisions. SQLite single-member stores use db when nil.
+	schedulingDB *gorm.DB
+	// readinessDB is the handle CheckBusinessReads reads through: the
+	// replicated database's readiness pool, nil to read through db.
+	readinessDB *gorm.DB
+	// agentStatusTx marks a scoped ordinary-pool transaction. Agent reports are
+	// not scheduling decisions and must remain writable on dqlite followers.
+	agentStatusTx bool
+	// fencedSchedulingTx marks a scoped transaction whose owner already checks
+	// the scheduling generation before and after all enclosed writes.
+	fencedSchedulingTx bool
+	// schedulingKey is the handle a term view's scheduling epoch is kept
+	// under (schedulingEpochState): the one of the store the view was made
+	// from. Nil keeps it under schedulingWriter().
+	schedulingKey *gorm.DB
+	// Bus is where the store publishes its changes; a view publishes on the
+	// store's.
+	Bus *bus.Bus
+	// storeState is the store's state, shared by its views: every cache,
+	// counter and setting a view must see as the store does. Nil on a Store
+	// built by hand as a zero value: a method documented to answer on a
+	// store without some part checks it before reading a field of the state.
+	*storeState
+}
+
+// storeState is what the views of one Store share (Store.storeState).
+type storeState struct {
+	// extensions are the migration sets the store was opened with
+	// (ExtensionTables).
+	extensions []MigrationSet
+	// sharing keeps SharingDeployments' rows between deployment changes.
+	sharing sharingCache
+	// fleetNodes is FleetNodes' snapshot of every node.
+	fleetNodes fleetNodeCache
+	// admission is the enrollment guards and scheduling holders extensions
+	// registered on node writes (node_enrollment.go, node_hold.go).
+	admission nodeAdmission
+	// scheduleEvents counts the scheduling events written (ScheduleEventCount).
+	scheduleEvents atomic.Uint64
+	// priorityGen counts priority class changes (PriorityClassGeneration).
+	priorityGen atomic.Uint64
+	secretbox   *auth.Secretbox
 	// apiKeys remembers verified gateway keys so /v1 does not pay argon2id
 	// and a last_used write on every request (apikey_cache.go).
 	apiKeys apiKeyCache
@@ -94,10 +124,7 @@ type Store struct {
 	// between reading the ticket and deleting it (sign_in_tickets.go). A
 	// same-package test removes the ticket there, as a concurrent redemption
 	// on another member can; nil in production.
-	signInRedeemHook func(tx *gorm.DB)
-	// schedulingDB is the local-only database connection for replicated
-	// scheduling decisions. SQLite single-member stores use db when nil.
-	schedulingDB          *gorm.DB
+	signInRedeemHook      func(tx *gorm.DB)
 	localSchedulingLeader func(context.Context) (bool, error)
 	closeBackend          func() error
 	// backend is the database these connections belong to; the zero value
@@ -119,23 +146,17 @@ type Store struct {
 	// presentedDatabaseCertificate observes the member certificate the
 	// replicated database's own process presents (docs/adr/0119).
 	presentedDatabaseCertificate func(context.Context) (*x509.Certificate, error)
-	// readinessDB is the handle CheckBusinessReads reads through: the
-	// replicated database's readiness pool, nil to read through db.
-	readinessDB *gorm.DB
 	// nodeLeader is what the replicated database's own node says about its
 	// leader; nil on a store without one.
 	nodeLeader func() cluster.NodeLeader
+	// handoverNode is the replicated database's own node for a handover
+	// of the leadership; nil on a store without one.
+	handoverNode *cluster.HandoverNode
 
 	businessWriteBarrier *businessWriteBarrier
 	inferenceMembership  func(context.Context) error
 	// maintenanceToken is process-local and shared with Store copies. It is not a replicated ledger.
 	maintenanceToken *maintenanceToken
-	// agentStatusTx marks a scoped ordinary-pool transaction. Agent reports are
-	// not scheduling decisions and must remain writable on dqlite followers.
-	agentStatusTx bool
-	// fencedSchedulingTx marks a scoped transaction whose owner already checks
-	// the scheduling generation before and after all enclosed writes.
-	fencedSchedulingTx bool
 }
 
 func (s *Store) SetSecretbox(box *auth.Secretbox) { s.secretbox = box }

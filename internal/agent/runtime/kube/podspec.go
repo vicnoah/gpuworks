@@ -222,7 +222,7 @@ func instancePod(spec runtime.WorkloadSpec, o podOptions) (kubeapi.Pod, error) {
 	for k, v := range tr.Env {
 		env[k] = v
 	}
-	for k, v := range spec.Env {
+	for k, v := range spec.GrantedEnv() {
 		env[k] = v
 	}
 	// The grant's cards are set last, as docker appends the --gpus selection

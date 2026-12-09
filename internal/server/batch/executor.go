@@ -19,7 +19,7 @@ func (s *Service) execute(ctx context.Context, b Batch, h *handle) {
 	// A batch whose input file is on another server waits for it without
 	// taking an executor slot (hold.go).
 	if s.cfg.FilesElsewhere {
-		fresh, err := s.repo.GetBatch(b.ID)
+		fresh, err := s.repo.GetBatch(b.TenantID, b.ID)
 		if err != nil || Terminal(fresh.Status) || !s.awaitInput(ctx, fresh, h) {
 			return
 		}
@@ -32,7 +32,7 @@ func (s *Service) execute(ctx context.Context, b Batch, h *handle) {
 	case <-ctx.Done():
 		return
 	}
-	fresh, err := s.repo.GetBatch(b.ID)
+	fresh, err := s.repo.GetBatch(b.TenantID, b.ID)
 	if err != nil || Terminal(fresh.Status) {
 		return
 	}
@@ -60,7 +60,7 @@ func (r *run) execute(ctx context.Context) {
 			r.log("start", "err", err)
 			return
 		}
-		fresh, err := s.repo.GetBatch(r.b.ID)
+		fresh, err := s.repo.GetBatch(r.b.TenantID, r.b.ID)
 		if err != nil || Terminal(fresh.Status) {
 			return
 		}
@@ -274,7 +274,7 @@ func (r *run) process(dispCtx, sendCtx context.Context, l requestLine) {
 			return // aborted by the expiry, a cancel's grace or a shutdown
 		}
 		v, code, message := classify(reply)
-		if v == verdictFail && reply.Status == http.StatusNotFound && s.modelStopped(model) {
+		if v == verdictFail && reply.Status == http.StatusNotFound && s.modelStopped(r.b.TenantID, model) {
 			v = verdictRetry
 		}
 		switch v {

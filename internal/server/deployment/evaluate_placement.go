@@ -26,7 +26,7 @@ import (
 // create repeating the draft re-validates the selection and answers
 // AUTOMATIC_PLACEMENT_STALE when the world moved - nothing is silently
 // re-placed.
-func (s *Service) evaluateAutomaticPlacement(ctx context.Context, req *dto.DeployRequest, engine deploy.Engine, model *store.Model, selection templateSelection, placement planning.Placement, quick deploy.LaunchConfig, userExtraArgs []string, servedName, image string, requestOverrides deploy.ContainerOverrides, eligible []dto.EligibleNode, excludeDeployment uint) (*dto.PlacementNode, []dto.PlacementCandidate) {
+func (s *Service) evaluateAutomaticPlacement(ctx context.Context, tenant store.TenantID, req *dto.DeployRequest, engine deploy.Engine, model *store.Model, selection templateSelection, placement planning.Placement, quick deploy.LaunchConfig, userExtraArgs []string, servedName, image string, requestOverrides deploy.ContainerOverrides, eligible []dto.EligibleNode, excludeDeployment uint) (*dto.PlacementNode, []dto.PlacementCandidate) {
 	if len(eligible) == 0 {
 		return nil, nil
 	}
@@ -81,7 +81,7 @@ func (s *Service) evaluateAutomaticPlacement(ctx context.Context, req *dto.Deplo
 			Topology:   planning.DistTopology{NNodes: 1, Role: "standalone"},
 			Source:     planning.LaunchSourceFromRequest(image, requestOverrides, RequestResourceLayer(req)),
 			ModelMount: modelMount, ComponentMounts: componentMounts,
-			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy), ExplainHolders: true,
+			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy), ExplainHolders: true, Tenant: tenant,
 			MasterAddr: req.MasterAddr, MasterPort: req.MasterPort,
 			VRAMLimitBytes: int64(req.VRAMLimitGiB * (1 << 30)), PartitionBackend: backend,
 			APIContract: previewSelection.APIContract,
@@ -234,7 +234,7 @@ func (r *evaluateState) placeAutomatically() bool {
 		if overrideErr == nil {
 			automaticSelection := r.selection
 			automaticSelection.ExtraArgs = r.launch.TemplateResidual
-			selected, candidates := r.s.evaluateAutomaticPlacement(r.ctx, r.req, r.eng, r.model, automaticSelection, r.placement, r.quick, r.launch.UserResidual, r.servedName, r.resp.Image, requestOverrides, r.resp.EligibleNodes, r.excludeDeployment)
+			selected, candidates := r.s.evaluateAutomaticPlacement(r.ctx, r.out.tenant, r.req, r.eng, r.model, automaticSelection, r.placement, r.quick, r.launch.UserResidual, r.servedName, r.resp.Image, requestOverrides, r.resp.EligibleNodes, r.excludeDeployment)
 			r.resp.SelectedNode = selected
 			r.resp.Candidates = candidates
 			if selected != nil {

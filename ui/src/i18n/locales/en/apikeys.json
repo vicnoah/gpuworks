@@ -47,15 +47,16 @@
   },
   "platform": {
     "title": "Platform API tokens",
-    "description": "Call the platform management API without signing in, and connect to the MCP service; they start with gwp_. A token acts as you, with your current permissions, narrowed by its scope: a read token can only read; a read-write token can do what you can in the console. Tokens are created and revoked from a signed-in session only.",
+    "description": "Call the platform management API without signing in, and connect to the MCP service; they start with gwp_. A token acts as you, with your current permissions, narrowed by its scope: the scope sets how much it may do (see Scope). Tokens are created and revoked from a signed-in session only.",
     "create": "Create platform token",
     "createTitle": "Create a platform API token",
     "namePlaceholder": "e.g. claude-code, ci",
     "scope": "Scope",
-    "scopeHelp": "MCP needs read only. A read-write token can change the platform; give one only to programs that need it.",
+    "scopeHelp": "Read: reads and previews such as evaluate or dry-run. Recoverable changes: also changes a later request can undo, such as starting, stopping, scaling or editing a deployment, and downloads. All operations: everything you may do, including deletes. MCP needs Read only; give a wider scope only to programs that need it.",
     "scopes": {
       "read": "Read",
-      "write": "Read-write"
+      "recoverable": "Recoverable changes",
+      "write": "All operations"
     },
     "expiresAt": "Expires",
     "noExpiry": "No expiry",

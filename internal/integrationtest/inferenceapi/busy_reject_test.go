@@ -133,7 +133,7 @@ func TestBusyDeploymentRefusesADeclaredRequestThroughTheControlPlane(t *testing.
 	env := testenv.New(t)
 	t.Cleanup(engine.letAll)
 	deployBusyModel(t, env, engine)
-	key, err := env.Store().CreateAPIKey("busy", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("busy", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

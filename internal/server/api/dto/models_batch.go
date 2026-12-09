@@ -48,8 +48,13 @@ type ModelBatchDeleteItem struct {
 	Name   string `json:"name,omitempty"`
 	Status string `json:"status"`
 	*ProductMessage
-	// DeletedDeployments are the stopped deployments deleted with it.
+	// DeletedDeployments are the stopped deployments of the caller's
+	// tenant deleted with it.
 	DeletedDeployments []ModelDeploymentRef `json:"deleted_deployments,omitempty"`
+	// DeletedOtherTenants counts the stopped deployments of other tenants
+	// deleted with it, which only a platform administrator may (ADR 0099
+	// decision 7); sent only when there are any.
+	DeletedOtherTenants int `json:"deleted_other_tenants,omitempty"`
 }
 
 // ModelDeploymentRef names a deployment of a model.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,34 +12,54 @@ import (
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
+// noticeAccounts makes n accounts of the default tenant, ids 1..n in a new
+// store: a read mark belongs to its account (ADR 0099 decision 1).
+func noticeAccounts(t *testing.T, s *Store, n int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		if _, _, err := s.CreateExternalUser(fmt.Sprintf("user%d", i), "acme", fmt.Sprintf("corp:%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Marks are kept per account and pruned when their notice is gone:
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run 'TestNoticeReads' ./internal/server/store/
 func TestNoticeReadsMarkListAndPrune(t *testing.T) {
 	s := newTestStore(t)
+	noticeAccounts(t, s, 2)
+	h := s.InTenant(DefaultTenantID)
 	at := time.Date(2026, 10, 22, 1, 0, 0, 0, time.UTC)
-	if err := s.MarkNoticesRead(1, []string{"cve-1", "event-1"}, at); err != nil {
+	if err := h.MarkNoticesRead(1, []string{"cve-1", "event-1"}, at); err != nil {
 		t.Fatal(err)
 	}
 	// Marking again keeps the first time and adds nothing.
-	if err := s.MarkNoticesRead(1, []string{"cve-1"}, at.Add(time.Hour)); err != nil {
+	if err := h.MarkNoticesRead(1, []string{"cve-1"}, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkNoticesRead(2, []string{"cve-1"}, at); err != nil {
+	if err := h.MarkNoticesRead(2, []string{"cve-1"}, at); err != nil {
 		t.Fatal(err)
 	}
 	var first NoticeRead
 	if err := s.db.First(&first, "user_id = 1 AND notice_id = 'cve-1'").Error; err != nil || !first.ReadAt.Equal(at) {
 		t.Fatalf("first mark = %+v, %v", first, err)
 	}
-	reads, err := s.NoticeReads(1)
+	reads, err := h.NoticeReads(1)
 	if err != nil || len(reads) != 2 || !reads["cve-1"] || !reads["event-1"] {
 		t.Fatalf("reads = %v, %v", reads, err)
 	}
-	if reads, _ := s.NoticeReads(3); len(reads) != 0 {
-		t.Fatalf("another user's reads = %v", reads)
+	// An id that is no account has no marks and cannot be marked.
+	if reads, err := h.NoticeReads(3); err != nil || len(reads) != 0 {
+		t.Fatalf("a missing account's reads = %v, %v", reads, err)
+	}
+	if err := h.MarkNoticesRead(3, []string{"cve-1"}, at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("marking for a missing account = %v, want ErrNotFound", err)
 	}
 	if err := s.DeleteNoticeReadsExcept([]string{"cve-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := s.NoticeReads(1); len(reads) != 1 || !reads["cve-1"] {
+	if reads, _ := h.NoticeReads(1); len(reads) != 1 || !reads["cve-1"] {
 		t.Fatalf("after prune = %v", reads)
 	}
 	if err := s.DeleteNoticeReadsExcept(nil); err != nil {
@@ -47,6 +68,57 @@ func TestNoticeReadsMarkListAndPrune(t *testing.T) {
 	var n int64
 	if s.db.Model(&NoticeRead{}).Count(&n); n != 0 {
 		t.Fatalf("%d marks left when no notice is served", n)
+	}
+}
+
+// Read marks are a child table of users (ADR 0099 decisions 1 and 2): an
+// account of tenant 2 marks a notice in its tenant, tenant 1's handle sees
+// no marks for that account's id and cannot mark for it, and the retention
+// of marks whose notice is gone removes them in both tenants.
+func TestNoticeReadsStayInTheirAccountsTenant(t *testing.T) {
+	s := newTestStore(t)
+	first, second := s.InTenant(DefaultTenantID), secondTenant(t, s)
+	ann, _, err := first.CreateExternalUser("ann", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, _, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC)
+	if err := second.MarkNoticesRead(carol.ID, []string{"cve-1", "event-1"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.MarkNoticesRead(ann.ID, []string{"event-1"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if reads, err := second.NoticeReads(carol.ID); err != nil || len(reads) != 2 || !reads["cve-1"] || !reads["event-1"] {
+		t.Fatalf("tenant 2 reads its account's marks %v, %v", reads, err)
+	}
+	if reads, err := first.NoticeReads(carol.ID); err != nil || len(reads) != 0 {
+		t.Fatalf("tenant 1 reads tenant 2's account's marks %v, %v", reads, err)
+	}
+	if reads, err := second.NoticeReads(ann.ID); err != nil || len(reads) != 0 {
+		t.Fatalf("tenant 2 reads tenant 1's account's marks %v, %v", reads, err)
+	}
+	if err := first.MarkNoticesRead(carol.ID, []string{"release-1"}, at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tenant 1 marks for tenant 2's account: %v, want ErrNotFound", err)
+	}
+	var marks []NoticeRead
+	if err := s.DB().Where("user_id = ?", carol.ID).Order("notice_id").Find(&marks).Error; err != nil || len(marks) != 2 || marks[1].NoticeID != "event-1" {
+		t.Fatalf("tenant 2's account's marks after tenant 1 tried = %+v, %v", marks, err)
+	}
+
+	// The channel withdraws event-1: its marks go in both tenants.
+	if err := s.DeleteNoticeReadsExcept([]string{"cve-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if reads, _ := second.NoticeReads(carol.ID); len(reads) != 1 || !reads["cve-1"] {
+		t.Fatalf("tenant 2's marks after the withdrawal = %v", reads)
+	}
+	if reads, _ := first.NoticeReads(ann.ID); len(reads) != 0 {
+		t.Fatalf("tenant 1's marks after the withdrawal = %v", reads)
 	}
 }
 

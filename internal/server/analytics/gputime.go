@@ -30,7 +30,7 @@ func (s *Service) GPUTime(ctx context.Context, q Query, deploymentID uint) (dto.
 	capacity := map[string]*rollup.Capacity{}
 	allocated := map[string]float64{}
 	for i, part := range parts {
-		times, err := s.Stats.GPUTime(ctx, part, deploymentID)
+		times, err := s.Stats.GPUTimeAcrossTenants(ctx, part, deploymentID)
 		if err != nil {
 			return dto.GPUTimeAnalytics{}, err
 		}

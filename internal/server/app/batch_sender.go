@@ -20,7 +20,8 @@ type batchSender struct {
 }
 
 func (s batchSender) Send(ctx context.Context, owner batch.Owner, path string, body []byte) batch.Reply {
-	r := s.proxy.Do(ctx, uxrecord.Caller{APIKeyID: owner.APIKeyID, UserID: owner.UserID, Source: uxrecord.SourceBatch}, path, body, proxy.WithPriorityClass(owner.PriorityClass))
+	// The request acts in the batch's tenant (ADR 0099 decision 4).
+	r := s.proxy.Do(ctx, uxrecord.Caller{APIKeyID: owner.APIKeyID, UserID: owner.UserID, TenantID: uint(batchTenant(owner.TenantID)), Source: uxrecord.SourceBatch}, path, body, proxy.WithPriorityClass(owner.PriorityClass))
 	return batch.Reply{Status: r.Status, RequestID: r.RequestID, Body: r.Body, RetryAfter: r.RetryAfter, TooLarge: r.TooLarge, Err: r.Err}
 }
 
@@ -55,7 +56,9 @@ func batchAuth(px *proxy.Proxy, restrictions func() *auth.ActionRestrictions) ba
 			return batch.Owner{}, auth.Claims{}, err
 		}
 		claims := auth.Claims{UserID: key.UserID, Role: key.Role, TenantID: key.TenantID, Restrictions: restrictions()}
-		return batch.Owner{UserID: caller.UserID, APIKeyID: caller.APIKeyID}, claims, nil
+		// The batch acts in the key's tenant; a request the gateway accepted
+		// without a key acts in the default tenant.
+		return batch.Owner{TenantID: uint(batchTenant(key.TenantID)), UserID: caller.UserID, APIKeyID: caller.APIKeyID}, claims, nil
 	}
 }
 

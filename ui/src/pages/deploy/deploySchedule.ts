@@ -2,6 +2,7 @@ import { acceleratorMessageParams, hostRequirement } from "../../acceleratorMess
 import type { TFunction } from "i18next";
 
 import type { GPUPredicate, ScheduleMessageLike } from "../../api";
+import { countLimitDimensionText } from "../../countLimitText";
 import { durationText } from "../durationText";
 import { formatBytes } from "../../format";
 
@@ -95,6 +96,8 @@ function scheduleParams(t: TFunction<"deploy">, code: string, params: Record<str
     case "held_outside_platform_not_allowed":
     case "external_resource_unavailable":
       return { ...params, gpus: listText(params?.gpus) };
+    case "count_limit_reached":
+      return { ...params, dimension: countLimitDimensionText(t as never, params) };
     case "runtime_unsupported":
     case "runtime_unreported":
       return { ...params, required: hostRequirement(params) };

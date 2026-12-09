@@ -30,6 +30,17 @@ export function warningText(
   });
 }
 
+// The warnings evaluate returns for a template run on another image than its
+// own; params.image is the template's image, which the summary offers to
+// restore.
+const TEMPLATE_IMAGE_WARNINGS = ["TEMPLATE_IMAGE_OVERRIDDEN", "TEMPLATE_IMAGE_PINNED_BY_RUNTIME_PATCH"];
+
+/** templateImageToRestore is the template's own image a warning names, for its restore action. */
+export function templateImageToRestore(warning: ProductWarning): string | undefined {
+  const image = warning.params?.image;
+  return TEMPLATE_IMAGE_WARNINGS.includes(warning.code) && typeof image === "string" && image !== "" ? image : undefined;
+}
+
 export function warningKey(warning: ProductWarning): string {
   const params = Object.entries(warning.params ?? {}).sort(([left], [right]) =>
     left.localeCompare(right),

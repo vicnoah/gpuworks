@@ -35,9 +35,12 @@ const evaluateSchemaVersion = 1
 // Evaluate previews a create request for the deploy form: the launch it
 // assembles, where it would run and what it would fetch. A rule the form can
 // show beside a field is a field error in the preview (OK false); an error is
-// returned only when nothing about the draft can be previewed.
-func (s *Service) Evaluate(ctx context.Context, evaluateReq dto.EvaluateRequest) (dto.EvaluateResponse, error) {
-	out := &evaluation{}
+// returned only when nothing about the draft can be previewed. tenant is the
+// caller's: a refusal names only its deployments among the holders of the
+// cards (ADR 0099 decision 7).
+func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateReq dto.EvaluateRequest) (dto.EvaluateResponse, error) {
+	defaultPlacementMode(&evaluateReq.DeployRequest)
+	out := &evaluation{tenant: tenant}
 	s.evaluate(ctx, out, evaluateReq)
 	if out.err != nil {
 		return dto.EvaluateResponse{}, out.err
@@ -49,6 +52,8 @@ func (s *Service) Evaluate(ctx context.Context, evaluateReq dto.EvaluateRequest)
 // stopped it before a preview meant anything. Each step that answers returns
 // right after it.
 type evaluation struct {
+	// tenant is the caller's (Evaluate).
+	tenant       store.TenantID
 	resp         dto.EvaluateResponse
 	err          error
 	admissionErr error
@@ -76,8 +81,9 @@ func (s *Service) evaluate(ctx context.Context, out *evaluation, evaluateReq dto
 	// the request: evaluation is the interactive endpoint, and the form keeps
 	// the draft while it shows each error beside its control. Create refuses.
 	r := &evaluateState{s: s, ctx: ctx, out: out, req: &evaluateReq.DeployRequest, errs: &evaluateFieldErrors{},
-		excludeDeployment: evaluateReq.DeploymentID, statedVendor: evaluateReq.TargetVendor}
+		editing: evaluateReq.DeploymentID != 0, statedVendor: evaluateReq.TargetVendor}
 	for _, step := range []func() bool{
+		func() bool { return r.resolveEdited(evaluateReq.DeploymentID) },
 		r.resolveTemplate,
 		r.resolveEngineAndModel,
 		r.materializeLaunch,
@@ -94,6 +100,27 @@ func (s *Service) evaluate(ctx context.Context, out *evaluation, evaluateReq dto
 	}
 }
 
+// resolveEdited reads the deployment an edit previews in the caller's
+// tenant. One of another tenant answers as a missing one does: an edit of
+// nothing, with no stored launch to build on and no cards of its own to set
+// aside (ADR 0099 decision 6); a preview never frees another tenant's
+// cards or shows its settings.
+func (r *evaluateState) resolveEdited(id uint) bool {
+	if id == 0 {
+		return true
+	}
+	_, err := r.s.d.Store.InTenant(r.out.tenant).Deployment(id)
+	switch {
+	case err == nil:
+		r.excludeDeployment = id
+	case errors.Is(err, store.ErrNotFound):
+	default:
+		r.out.err = internal(err)
+		return false
+	}
+	return true
+}
+
 // evaluateState is the evaluation state the steps share: what the steps so
 // far have settled about the draft and a later step reads. The request is
 // rewritten as the draft is normalized (its node, ranks, placement and
@@ -105,9 +132,12 @@ type evaluateState struct {
 	req  *dto.DeployRequest
 	errs *evaluateFieldErrors
 	resp dto.EvaluateResponse
-	// excludeDeployment is the deployment an edit previews, whose own
-	// holdings do not count against it; statedVendor is the target vendor as
-	// the request wrote it.
+	// editing says the request previews an edit: it names a deployment.
+	// excludeDeployment is that deployment when it is one of the caller's
+	// tenant, whose own holdings do not count against it, and 0 otherwise
+	// (resolveEdited); statedVendor is the target vendor as the request wrote
+	// it.
+	editing           bool
 	excludeDeployment uint
 	statedVendor      string
 

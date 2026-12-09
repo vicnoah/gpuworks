@@ -27,7 +27,7 @@ func newTestOpsStats(t *testing.T, now *time.Time) (*opsStats, *store.Store, *ob
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 	if err := obs.UX().Sync(); err != nil {
 		t.Fatal(err)
 	}
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func TestReplicasAreCreatedAndRoutableThroughThePublicAPI(t *testing.T) {
 		t.Fatalf("replicas did not converge: deployment=%+v instances=%+v", depRow, rows)
 	}
 
-	key, err := env.Store().CreateAPIKey("replicas", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("replicas", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

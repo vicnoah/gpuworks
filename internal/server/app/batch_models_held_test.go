@@ -32,11 +32,11 @@ func TestBatchModelsAHeldReplicaLeavesTheOthersServing(t *testing.T) {
 	m := batchModels{st: st}
 	check := func(want batch.ModelState) {
 		t.Helper()
-		got, err := m.Lookup("chat")
+		got, err := m.Lookup(1, "chat")
 		if err != nil || got.State != want {
 			t.Fatalf("Lookup = %v err=%v, want %v", got, err, want)
 		}
-		list, err := m.List()
+		list, err := m.List(1)
 		if err != nil || len(list) != 1 || list[0].State != want {
 			t.Fatalf("List = %v err=%v, want %v", list, err, want)
 		}

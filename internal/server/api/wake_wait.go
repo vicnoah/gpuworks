@@ -77,19 +77,34 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 			return
 		}
 		if len(blockers) > 0 {
+			// Cards are shared by every tenant, but the refusal names only
+			// the occupants of dep's tenant: another tenant's are counted
+			// (ADR 0099 decision 7). A process outside the platform is no
+			// tenant's and is named as before.
 			names := make([]string, 0, len(blockers))
+			var elsewhere []uint
 			for _, b := range blockers {
 				name := b.Deployment
 				if name == "" {
 					name = "process outside the platform"
+				} else if !planning.SameTenant(b.Tenant, dep.TenantID) {
+					// Names are unique only in a tenant: another
+					// tenant's are counted by deployment.
+					elsewhere = appendUniqueIDs(elsewhere, b.DeploymentID)
+					continue
 				}
 				names = appendUnique(names, name)
 			}
-			writeProductError(w, http.StatusConflict, messages.ErrorWakeYieldBlocked,
-				fmt.Sprintf("cannot make room: %s cannot be put to sleep", strings.Join(names, ", ")),
-				map[string]any{"occupants": names, "woken": result.Woken})
+			params := map[string]any{"occupants": names, "woken": result.Woken}
+			fallback := fmt.Sprintf("cannot make room: %s cannot be put to sleep", strings.Join(names, ", "))
+			if len(elsewhere) > 0 {
+				params["other_tenants"] = len(elsewhere)
+				fallback += fmt.Sprintf(" (and %d deployments of other tenants)", len(elsewhere))
+			}
+			writeProductError(w, http.StatusConflict, messages.ErrorWakeYieldBlocked, fallback, params)
 			return
 		}
+		var elsewhere []uint
 		for _, target := range targets {
 			// An occupant that shares its cards by yield policy gives them
 			// up as it would to the platform: a request wakes it again. One
@@ -109,11 +124,16 @@ func (a *apiHandlers) wakeAndWait(w http.ResponseWriter, r *http.Request, dep *s
 			a.d.Store.AddDeploymentEventCode(target.Deployment.TenantID, target.Deployment.ID, store.EventKindAutomation, automation.EventYieldedForWake, map[string]any{
 				"deployment": dep.Name, "for_deployment": dep.ID, "instances": uuidsOf(target.Members), "level": level, "wake_on_request": wakes,
 			})
+			if !planning.SameTenant(target.Deployment.TenantID, dep.TenantID) {
+				elsewhere = appendUniqueIDs(elsewhere, target.Deployment.ID)
+				continue
+			}
 			result.Yielded = appendUnique(result.Yielded, target.Deployment.Name)
 			if !wakes {
 				result.YieldedHeld = appendUnique(result.YieldedHeld, target.Deployment.Name)
 			}
 		}
+		result.YieldedOtherTenants = len(elsewhere)
 	}
 	for _, r := range refused {
 		result.Waiting = append(result.Waiting, uuidsOf(r.Instances)...)

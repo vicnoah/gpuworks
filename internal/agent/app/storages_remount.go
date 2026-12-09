@@ -172,10 +172,19 @@ func (s *storageRuntime) enter(ctx context.Context, path string, wait time.Durat
 // under dlMu once past the gate. It runs on the state sync, which must not
 // wait for a remount: at a closed gate the task parks, reports itself pending
 // with ErrorStorageRemounting, and the storage check the remount asks for
-// retries it. parked is true when the caller is to stop there.
+// retries it. Past the gate, a shared storage whose mount dropped since the
+// last check parks the task for the storage (storages_backed.go). parked is
+// true when the caller is to stop there.
 func (s *storageRuntime) enterOrPark(ctx context.Context, task proto.ModelFileTask, target string, retry bool, report func(proto.ModelFileStatus)) (leave func(), parked bool) {
 	leave, err := s.enter(ctx, target, 0)
 	if err == nil {
+		if !s.backedFor(task) {
+			leave()
+			if s.park(task, false, retry) {
+				s.poke(false)
+			}
+			return nil, true
+		}
 		return leave, false
 	}
 	if s.park(task, false, retry) {

@@ -212,11 +212,18 @@ func TestStoreHasNoUnreviewedWayAroundTheGuardedPool(t *testing.T) {
 		// The Store's own raw pools after opening them (its definition and
 		// two callers): closing them, and bounding a stopping member's leader
 		// waits. Neither runs a statement.
-		`rawPools\(`:  {"store/database_open.go": 2, "store/replicated_stop_bound.go": 1},
-		`GetDBConn\(`: {"store/replicated_writer.go": 1, "store/stall_watch.go": 3},
-		// Calls on a pool object: the stall watch's pass-through, and import
-		// inside its own transaction.
-		`ConnPool\.(ExecContext|QueryContext|QueryRowContext|PrepareContext)\(`: {"store/import_sqlite.go": 1, "store/stall_watch.go": 4},
+		`rawPools\(`: {"store/database_open.go": 2, "store/replicated_stop_bound.go": 1},
+		// The database behind a pool, as (*gorm.DB).DB asks for it: the
+		// guarded pool's own, and the stall watch's and the term view's
+		// pass-throughs (each asks the pool it wraps, the guarded one on a
+		// member). What a caller does with the database is the raw pool
+		// entry's business above.
+		`GetDBConn\(`: {"store/replicated_writer.go": 1, "store/stall_watch.go": 3, "store/term_context.go": 2},
+		// Calls on a pool object: the stall watch's and the term view's
+		// pass-throughs (each calls the pool it wraps, the guarded one on a
+		// member; the term view with the call's context joined with the
+		// term's), and import inside its own transaction.
+		`ConnPool\.(ExecContext|QueryContext|QueryRowContext|PrepareContext)\(`: {"store/import_sqlite.go": 1, "store/stall_watch.go": 4, "store/term_context.go": 4},
 		// The member key is set in one place.
 		`writerGuard\.key\.Store\(`: {"store/zz_ha_dqlite_only.go": 1},
 		// Startup work is exempt in the one constructor that does any.

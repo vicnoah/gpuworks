@@ -80,7 +80,8 @@ func withoutPinnedGPUs(pd *planning.PDPlacement) *planning.PDPlacement {
 // to automatic drops the PD units' pinned cards, which the platform then
 // picks.
 func (a *apiHandlers) setPlacementMode(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -110,7 +111,7 @@ func (a *apiHandlers) setPlacementMode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

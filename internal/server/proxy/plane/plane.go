@@ -91,7 +91,7 @@ type Lookups interface {
 	PriorityClassGeneration() uint64
 	PriorityClassTable() (priority.Table, error)
 
-	DeploymentsByServedName(name string) ([]store.Deployment, error)
+	DeploymentsByServedName(tenant store.TenantID, name string) ([]store.Deployment, error)
 	GetDeployment(id uint) (*store.Deployment, error)
 	InstancesForDeployment(deploymentID uint) ([]store.Instance, error)
 	InstanceByUUID(uuid string) (*store.Instance, error)

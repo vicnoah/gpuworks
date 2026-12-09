@@ -49,13 +49,13 @@ func (t *TenantStore) RevokeUserAPIKeys(id uint) (*User, int, error) {
 		if err := t.users(tx).First(&out, id).Error; err != nil {
 			return sessionLookupError(err)
 		}
-		if err := tx.Model(&APIKey{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Pluck("prefix", &prefixes).Error; err != nil {
+		if err := t.keys(tx).Where("user_id = ? AND revoked_at IS NULL", out.ID).Pluck("prefix", &prefixes).Error; err != nil {
 			return err
 		}
 		if len(prefixes) == 0 {
 			return nil
 		}
-		return tx.Model(&APIKey{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Update("revoked_at", time.Now().UTC()).Error
+		return t.keys(tx).Where("user_id = ? AND revoked_at IS NULL", out.ID).Update("revoked_at", time.Now().UTC()).Error
 	})
 	if err != nil {
 		return nil, 0, err

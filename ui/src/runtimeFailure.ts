@@ -30,9 +30,11 @@ export function runtimeFailureText(t: APIErrorTranslator, failure: ProductMessag
     .filter((cause) => cause && typeof cause.code === "string")
     .map((cause) => {
       const params = cause.params ?? {};
+      // The server names the template's image only on an engine that refused
+      // its arguments while the deployment runs another image.
       const allocation = typeof params.needed_bytes === "number" && typeof params.native_code === "string"
         ? { context: "allocation", size: formatBytes(params.needed_bytes, { compact: true }) }
-        : {};
+        : typeof params.template_image === "string" ? { context: "template_image" } : {};
       return t(`ai:finding.${cause.code}.title`, { ...params, ...allocation, defaultValue: cause.message || cause.code });
     });
   if (titles.length > 0) text = t("runtimeFailure.causes", { text, causes: titles, defaultValue: `${text} (${titles.join(", ")})` });

@@ -93,7 +93,7 @@ func TestDeploymentContainerResourcesRequestContract(t *testing.T) {
 		if status != http.StatusBadRequest || out["code"] != messages.ErrorContainerLimitInvalid {
 			t.Fatalf("invalid create = %d %v", status, out)
 		}
-		if stored, err := st.DeploymentsByServedName("refused"); err != nil || len(stored) != 0 {
+		if stored, err := st.DeploymentsByServedName(store.DefaultTenantID, "refused"); err != nil || len(stored) != 0 {
 			t.Fatalf("a refused create stored the deployment: %v, %v", stored, err)
 		}
 		for _, tc := range []struct {

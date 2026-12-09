@@ -27,7 +27,7 @@ GWKS-473 asks for "queueing tasks by resource conflict". When two benchmark runs
   - `RecoverServerBenchmarkRuns` fails every `pending` and `running` server-origin run (`BENCHMARK_SERVER_RESTARTED`). It is called at every member's startup (`app/startup_state.go`), so a follower restart also fails a run the leader is executing. This is inferred from the code and not reproduced. It is the same class of error as the batch misjudgement GWKS-705 fixed.
 - **Background worker placement (GWKS-705, on master).**
   - Every background loop declares its placement in `businessWorkerPlan` (`app/business_workers.go`) with `leaderterm.Leader(name, run)` or `leaderterm.Every(name, reason, run)`.
-  - `leaderterm.RunTerm` runs the leader-only workers in one leadership term. At term end it cancels them and waits for them to return, up to `termDrainLimit` (5 s, stretched by the storage tier), before it records the loss of leadership.
+  - `leaderterm.RunTerm` runs the leader-only workers in one leadership term. At term end it cancels them and waits for them to return, up to the drain limit `termDrainLimitFor` (5 s stretched by the storage tier, and never shorter than the final-write limit plus 2 s: 7 s on `slow-storage`), before it records the loss of leadership.
   - Every term starts from fresh state. `beginTerm` clears the controller's term memories, and `TestEveryControllerFieldIsTermClassified` requires every field to be classified. Node failover's term state is cleared at term end by the `end` that `nodeFailover.lead()` returns (`controller/node_failover_term.go`).
   - A worker with external side effects **claims before it acts** in the replicated database: a conditional update, with `RowsAffected` deciding whether the claim succeeded.
 
@@ -151,7 +151,7 @@ GWKS-473 asks for "queueing tasks by resource conflict". When two benchmark runs
 
      So during a leader-change overlap the old term and the new term cannot both execute the same run. When the new term's step 1 has failed a run, the old term's later status writes for it are rejected by the terminal-state guard.
 
-     The old term may still claim a `pending` run during the overlap and then stop with its term, leaving nobody to write its outcome. So once the overlap window has passed after term start (`leaderFreshness + termDrainLimit`, both stretched by the tier), the executor repeats step 1, for the `running` runs this term is not executing only.
+     The old term may still claim a `pending` run during the overlap and then stop with its term, leaving nobody to write its outcome. So once the overlap window has passed after term start (`leaderTermOverlap`: `leaderFreshness` stretched by the tier plus the drain limit `termDrainLimitFor`), the executor repeats step 1, for the `running` runs this term is not executing only.
    - **Every write of the executor is made under the term's context.**
      - The claim and the status, sample, warning and detail-reference writes all use the term's context (`db.WithContext(termCtx)`). The executor checks `ctx.Err()` before it claims, and each execution's context derives from the term's context.
      - Under ADR 0109, a worker stuck past the drain limit still has the loss recorded, but its goroutine may still be alive. A dqlite member that is not the leader can still write, too: its writes are forwarded to the leader.
@@ -159,7 +159,7 @@ GWKS-473 asks for "queueing tasks by resource conflict". When two benchmark runs
      - The old term can claim only before its context ends, that is, within the overlap window. The one sweep after the overlap window is therefore enough, and no periodic re-sweep is needed.
    - **Term end.**
      - When `RunTerm`'s context is cancelled, every execution's context is cancelled with it (executions derive from the term's context), and the load stops.
-     - `RunTerm` returns only after every execution has returned, within `termDrainLimit`.
+     - `RunTerm` returns only after every execution has returned, within the drain limit (`termDrainLimitFor`).
      - An execution uses `context.Cause` to tell "term ended" from "user cancelled". At term end it writes neither `canceled` nor a failure, because an isolated old leader may be unable to write. The next term's step 1 writes `BENCHMARK_SERVER_RESTARTED` instead.
      - The points and samples the execution had collected by term end are kept as usual.
      - Samples and warnings the old term wrote during the overlap, after the new term's step 1, are kept too. They are not bound by the state guard, and they span at most one overlap window. They measure load that really happened, and their times are later than the run's `ended_at`, the same class as the late samples ADR 0110 records. The report draws them by sample time. The run's verdict stays `failed` + `BENCHMARK_SERVER_RESTARTED`, so they are not presented as a complete measurement.
@@ -167,7 +167,7 @@ GWKS-473 asks for "queueing tasks by resource conflict". When two benchmark runs
      - `CancelBenchmarkRun` accepts `queued`. A queued run becomes `canceled` at once, with no RPC and no executor to stop, and the response is 200.
      - A server-origin cancel writes `canceled` first. It then asks this member's current term to stop that execution and waits, with the same bound as today's `benchmarkCancelTimeout`; a timeout is still reported as unconfirmed.
      - The executor also subscribes to `benchmark` changes and stops a run it is executing when that run becomes `canceled`.
-     - An execution never outlives its term, so "the leader finds no execution" means this member is not generating load. During a leader-change overlap, the old leader's execution runs for at most `leaderFreshness + termDrainLimit` more (both stretched by the tier).
+     - An execution never outlives its term, so "the leader finds no execution" means this member is not generating load. During a leader-change overlap, the old leader's execution runs for at most the overlap `leaderTermOverlap` more (`leaderFreshness` stretched by the tier plus the drain limit `termDrainLimitFor`).
      - Agent-origin cancel does not change.
    - **Benchmark artifacts are member-local.** Server-origin detail is written to the `BenchmarkArtifactDir` of the member that executes the run. With execution moved into the term, it is still written only on the leader of the time. How artifacts become available across members belongs to [ADR 0120](0120-member-local-data-in-a-cluster.md) and step 2 of [ADR 0095](0095-material-references-bind-through-publication.md); this ADR does not change it.
 
@@ -350,8 +350,8 @@ Consequences:
 Verification: an expired session token, a bad signature, a signed-out or timed-out session, an expired or deleted platform token, a disabled account and a locked account each turn a queued run that loads through the gateway into `failed` + `BENCHMARK_CREDENTIAL_EXPIRED` with the matching `reason` at admission, with no request reaching the endpoint. In each case the check's answer matches the gateway route's answer for the same credential. A credential that is still valid is admitted as usual. A read error on the credential leaves the run `queued`. Runs against an external endpoint, direct agent runs and runs created directly as `pending` are not checked. The DTO's `failure` is checked with literal wire JSON, and the console's en/zh copy is rendered for every `reason`.
 
 <!-- translation-source-sha256: 12c0947b01acd9f5a3e2256ed789ec6a4e36f52c6c798a827d831b78f0dfc781 # ADR 0124: Benchmark Runs Can Queue on a Resource Conflict: a `queued` State, Admission in a Store Transaction, and Admission and Server-Origin Execution Only in the Leader's Term -->
-<!-- translation-source-sha256: 553ea4f71caec9a785d85e37f0b8a2abfc8b6e5133b974336b008688ab1a942c ## Background -->
-<!-- translation-source-sha256: 37c1f4734e56b6777e6164a22c74e401a84beb37a45255477cc0d0b5f66a66c7 ## Decision -->
+<!-- translation-source-sha256: b20c6f7ad59f9d4ca0b03c8589d6c959287b9eee98b858e11cdcbbd7722e2ea6 ## Background -->
+<!-- translation-source-sha256: bafde1e78ff2f182d42036e2a7d336cb85ebf6bead2fd46a088875a4efcb1f73 ## Decision -->
 <!-- translation-source-sha256: 56ebbd401ff02bd04cd6f253bcf4142e6640273a0fb9012d6080b5c5d5ee9a63 ## Options Not Taken -->
 <!-- translation-source-sha256: 565efe201557546a2a2449ec4c8f1caa2aabf0b32a2c5ffde6a948e7d14bc15f ## Trade-offs -->
 <!-- translation-source-sha256: 767b928a06fd146c8c5b170c6c306139f52049d6dd6abcf8b1ee522d6d76e941 ## Consequences -->

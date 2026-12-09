@@ -14,6 +14,8 @@ import (
 
 // BenchmarkExecutionWrites are the reads and writes of server-side benchmark
 // execution, all under one context: the leader term's (ADR 0124 decision 6).
+// The server executes every tenant's server-origin runs, so it finds them
+// across tenants (ADR 0099 decision 6).
 // Once the term ends its context is canceled, so an executor abandoned past
 // the term's drain limit can neither claim a run nor write anything.
 type BenchmarkExecutionWrites struct {
@@ -22,14 +24,14 @@ type BenchmarkExecutionWrites struct {
 
 // BenchmarkExecutionWrites binds the execution writes to ctx.
 func (s *Store) BenchmarkExecutionWrites(ctx context.Context) BenchmarkExecutionWrites {
-	return BenchmarkExecutionWrites{s: &Store{db: s.db.WithContext(ctx), Bus: s.Bus}}
+	return BenchmarkExecutionWrites{s: &Store{db: s.db.WithContext(ctx), Bus: s.Bus, storeState: &storeState{}}}
 }
 
-// PendingServerRuns lists the server-origin runs admitted and not yet
-// claimed, oldest first, over the state index.
+// PendingServerRuns lists the server-origin runs of every tenant admitted
+// and not yet claimed, oldest first, over the state index.
 func (w BenchmarkExecutionWrites) PendingServerRuns() ([]BenchmarkRun, error) {
 	var rows []BenchmarkRun
-	if err := w.s.db.Where("state = ? AND load_origin = ?", "pending", "server").Find(&rows).Error; err != nil {
+	if err := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where("state = ? AND load_origin = ?", "pending", "server").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	slices.SortFunc(rows, func(a, b BenchmarkRun) int { return cmp.Compare(a.ID, b.ID) })
@@ -41,7 +43,7 @@ func (w BenchmarkExecutionWrites) PendingServerRuns() ([]BenchmarkRun, error) {
 // cancellation or the end of the term got there first; nothing may be sent.
 func (w BenchmarkExecutionWrites) Claim(id uint) (bool, error) {
 	now := time.Now().UTC()
-	result := w.s.db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "pending").
+	result := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "pending").
 		Updates(map[string]any{"state": "running", "started_at": now, "updated_at": now})
 	if result.Error != nil || result.RowsAffected == 0 {
 		return false, result.Error
@@ -81,7 +83,7 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 		cond, args = "load_origin = ? AND (state = ? OR (state = ? AND admitted_at IS NULL))", []any{"server", "running", "pending"}
 	}
 	var ids []uint
-	if err := w.s.db.Model(&BenchmarkRun{}).Where(cond, args...).Pluck("id", &ids).Error; err != nil {
+	if err := acrossTenants(w.s.db).db.Model(&BenchmarkRun{}).Where(cond, args...).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	ids = slices.DeleteFunc(ids, func(id uint) bool { return slices.Contains(executing, id) })
@@ -95,7 +97,7 @@ func (w BenchmarkExecutionWrites) FailInterrupted(executing []uint, unadmittedPe
 		for _, id := range ids {
 			// The selection is repeated as the update's condition, so a run
 			// that finished or was claimed in between is left alone.
-			result := tx.Model(&BenchmarkRun{}).Where("id = ?", id).Where(cond, args...).Updates(map[string]any{
+			result := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ?", id).Where(cond, args...).Updates(map[string]any{
 				"state": "failed", "error": BenchmarkErrorServerRestarted,
 				"verdict": string(mustJSON(BenchmarkVerdict{Kind: "failed"})), "ended_at": now, "updated_at": now,
 			})

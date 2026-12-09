@@ -40,7 +40,7 @@ func TestBusinessWorkerPlacements(t *testing.T) {
 	leader := []string{"controller", "stale_nodes", "event_retention", "cluster_nodes", "server_dial_redial", "ssh_recovery",
 		"pd_verifier", "automation", "health_checks", "card_health", "usage_report", "notices", "batches", "benchmarks", "usage_rollup", "usage_backfill",
 		"extension_plugins", "extension_scheduling_holds"}
-	every := []string{"node_queues", "ops_statistics", "ops_scheduling_replay", "self_logs", "telemetry_follow", "extension_node_work"}
+	every := []string{"node_queues", "ops_statistics", "ops_scheduling_replay", "self_logs", "telemetry_follow", "extension_node_work", "count_limits"}
 	if got := workerNames(plan.LeaderOnly()); !slices.Equal(got, leader) {
 		t.Errorf("leader-only workers = %v\nwant %v", got, leader)
 	}
@@ -180,10 +180,10 @@ func TestAFollowerGenerationDoesNotExecuteRunningBatches(t *testing.T) {
 	a := newMemberApp(t, ha)
 	watch := watchTerms(a)
 	now := time.Now().UTC()
-	if err := a.store.CreateBatchFile(&store.BatchFile{ID: "file-elsewhere", UserID: 1, Purpose: store.BatchFilePurposeInput, Filename: "in.jsonl", Bytes: 10, Lines: 1, CreatedAt: now}); err != nil {
+	if err := a.store.InTenant(store.DefaultTenantID).CreateBatchFile(&store.BatchFile{ID: "file-elsewhere", UserID: 1, Purpose: store.BatchFilePurposeInput, Filename: "in.jsonl", Bytes: 10, Lines: 1, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.CreateBatch(&store.Batch{ID: "batch_running", UserID: 1, Endpoint: batch.EndpointChat, InputFileID: "file-elsewhere",
+	if err := a.store.InTenant(store.DefaultTenantID).CreateBatch(&store.Batch{ID: "batch_running", UserID: 1, Endpoint: batch.EndpointChat, InputFileID: "file-elsewhere",
 		CompletionWindow: "24h", Status: store.BatchInProgress, Total: 1, ExpiresAt: now.Add(24 * time.Hour), InProgressAt: &now}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestAFollowerGenerationDoesNotExecuteRunningBatches(t *testing.T) {
 	if _, started := watch.snapshot(); len(started) != 0 {
 		t.Fatalf("a follower started leader-only workers: %v", started)
 	}
-	row, err := a.store.GetBatch("batch_running")
+	row, err := a.store.InTenant(store.DefaultTenantID).GetBatch("batch_running")
 	if err != nil {
 		t.Fatal(err)
 	}

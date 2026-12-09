@@ -156,7 +156,7 @@ func (s *State) shutdown() {
 	s.mu.Lock()
 	s.hwmDirty = true
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.FinalWrite)
 	defer cancel()
 	s.commit(ctx)
 	s.mu.Lock()

@@ -172,8 +172,8 @@ func (n *noticeService) fleetVendors() []string {
 // severityRank orders the bell: most urgent first.
 var severityRank = map[string]int{distribution.SeverityCritical: 0, distribution.SeverityImportant: 1, distribution.SeverityInfo: 2}
 
-func (n *noticeService) List(userID uint) (dto.NoticeList, error) {
-	reads, err := n.store.NoticeReads(userID)
+func (n *noticeService) List(tenant store.TenantID, userID uint) (dto.NoticeList, error) {
+	reads, err := n.store.InTenant(tenant).NoticeReads(userID)
 	if err != nil {
 		return dto.NoticeList{}, err
 	}
@@ -208,6 +208,6 @@ func (n *noticeService) List(userID uint) (dto.NoticeList, error) {
 	return out, nil
 }
 
-func (n *noticeService) MarkRead(userID uint, ids []string) error {
-	return n.store.MarkNoticesRead(userID, ids, n.now())
+func (n *noticeService) MarkRead(tenant store.TenantID, userID uint, ids []string) error {
+	return n.store.InTenant(tenant).MarkNoticesRead(userID, ids, n.now())
 }

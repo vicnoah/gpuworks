@@ -4,12 +4,12 @@
   "priority": "P0",
   "page_id": "api-tokens",
   "control_id": "platform-tokens.create",
-  "scope": "Eight targeted option combinations; not full form/page or actual-expiration coverage",
+  "scope": "Twelve targeted option combinations; not full form/page or actual-expiration coverage",
   "test_file": "test/e2e/platform_token_options.py",
   "test_function": "test_platform_token_option",
   "command": "python3 -B test/e2e/platform_token_options.py --case read-0 --locale en",
   "lane": "local-real-server-sqlite",
-  "identity": "admin login session creates; read/write bearer consumes without cookies",
+  "identity": "admin login session creates; read/recoverable/write bearer consumes without cookies",
   "fixture": "fresh isolated server/SQLite for each case, real Chrome, runId-owned resources, no management mocks",
   "cases": [
     {
@@ -83,6 +83,42 @@
         "days": 365
       },
       "command": "python3 -B test/e2e/platform_token_options.py --case write-365 --locale en"
+    },
+    {
+      "case": "recoverable-0",
+      "contract_id": "gpuworks/platform-token/options/recoverable-0",
+      "parameters": {
+        "scope": "recoverable",
+        "days": 0
+      },
+      "command": "python3 -B test/e2e/platform_token_options.py --case recoverable-0 --locale en"
+    },
+    {
+      "case": "recoverable-30",
+      "contract_id": "gpuworks/platform-token/options/recoverable-30",
+      "parameters": {
+        "scope": "recoverable",
+        "days": 30
+      },
+      "command": "python3 -B test/e2e/platform_token_options.py --case recoverable-30 --locale en"
+    },
+    {
+      "case": "recoverable-90",
+      "contract_id": "gpuworks/platform-token/options/recoverable-90",
+      "parameters": {
+        "scope": "recoverable",
+        "days": 90
+      },
+      "command": "python3 -B test/e2e/platform_token_options.py --case recoverable-90 --locale en"
+    },
+    {
+      "case": "recoverable-365",
+      "contract_id": "gpuworks/platform-token/options/recoverable-365",
+      "parameters": {
+        "scope": "recoverable",
+        "days": 365
+      },
+      "command": "python3 -B test/e2e/platform_token_options.py --case recoverable-365 --locale en"
     }
   ],
   "product_contracts": [
@@ -130,14 +166,16 @@
       "persistence": "scope",
       "options": [
         "read",
+        "recoverable",
         "write"
       ],
       "covered": [
         "option:read",
+        "option:recoverable",
         "option:write",
         "switch from opposite selection",
-        "read/write × all expiry choices",
-        "read denial has no side effects; write creates and deletes a real inference token"
+        "read/recoverable/write × all expiry choices",
+        "read denial has no side effects; recoverable creates a priority class, is refused minting an inference token and deleting the class (no side effects); write creates and deletes a real inference token"
       ],
       "missing": [
         "non-admin current-role/ownership isolation"
@@ -209,7 +247,7 @@
     "reference": "test/e2e/coverage/platform-token-read-revoke.json",
     "scope": "Creation cancel/close/Esc, table preferences/sorting/pagination/refresh, usage snippet and inference-token sibling card retain their existing claims and gaps; this case does not claim them"
   },
-  "combination_contract": "Scope and expiry are independent persisted fields; choosing expiry must preserve scope. Both scopes run all four expiry options.",
+  "combination_contract": "Scope and expiry are independent persisted fields; choosing expiry must preserve scope. All three scopes run all four expiry options.",
   "crud": {
     "create": "8 named option combinations",
     "read": "exact independent GET + UI reload",

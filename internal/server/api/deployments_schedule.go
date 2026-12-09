@@ -30,12 +30,13 @@ const (
 )
 
 func (a *apiHandlers) listSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	rows, err := a.d.Store.LifecycleSchedules(dep.ID)
+	rows, err := tenant.LifecycleSchedules(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -48,7 +49,7 @@ func (a *apiHandlers) listSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) createSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -65,13 +66,14 @@ func (a *apiHandlers) createSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) updateSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
 	id := parseUint(chi.URLParam(r, "sid"))
-	if _, err := a.d.Store.LifecycleSchedule(dep.ID, id); err != nil {
+	if _, err := tenant.LifecycleSchedule(dep.ID, id); err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
@@ -92,7 +94,7 @@ func (a *apiHandlers) updateSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) deleteSchedule(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -233,13 +235,14 @@ func scheduleDTO(row store.LifecycleSchedule, now time.Time) dto.LifecycleSchedu
 
 // endWakeWaiting withdraws every wake of the deployment that waits for room.
 func (a *apiHandlers) endWakeWaiting(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
 	defer a.orders().Lock()()
-	insts, err := a.d.Store.InstancesForDeployment(dep.ID)
+	insts, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

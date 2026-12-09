@@ -190,11 +190,16 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// independently, never blocking the ctrl loops; it is cancelled when this
 	// connection ends, which retires the data lane rather than closing it: the
 	// streams on it run to their end (ADR 0096, datalane_retire.go).
+	// The data lane may also end this connection: a stale_session outside a
+	// retirement's quick retries says the server no longer holds its session
+	// (errServerEndedSession, ADR 0110 decision 10.9).
+	sctx, endCtrl := context.WithCancelCause(ctx)
+	defer endCtrl(nil)
 	if wantData && c.sessionID != "" {
-		dctx, dcancel := context.WithCancel(ctx)
+		dctx, dcancel := context.WithCancel(sctx)
 		defer dcancel()
 		defer c.endDataLane(c.retiresDataLane())
-		go c.runDataLane(dctx)
+		go c.runDataLane(dctx, endCtrl)
 	}
 
 	// Report initial status immediately, then run the periodic loops. The
@@ -204,7 +209,11 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// starts the server's first state.sync and RPCs sit unread while the node
 	// already reads as online.
 	c.requestStatus(ctx)
-	return c.serve(ctx)
+	err = c.serve(sctx)
+	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil && errors.Is(cause, errServerEndedSession) {
+		return &connectionFailure{reason: proto.RejectStaleSession, cause: cause, stage: "session"}
+	}
+	return err
 }
 
 func (c *Conn) handshake() error {

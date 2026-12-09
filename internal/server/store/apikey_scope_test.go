@@ -28,13 +28,13 @@ func TestScopedAPIKeyCreateRefusesBadScopesWithoutAKey(t *testing.T) {
 	st := openAPIKeyStore(t)
 	a := scopeTestDeployment(t, st, "a")
 
-	_, err := st.CreateScopedAPIKey("unknown", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, 999, 998}})
+	_, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("unknown", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, 999, 998}})
 	var unknown *UnknownDeploymentsError
 	if !errors.As(err, &unknown) || !reflect.DeepEqual(unknown.IDs, []uint{998, 999}) {
 		t.Fatalf("err = %v", err)
 	}
 	for _, ids := range [][]uint{nil, {}, {0}} {
-		if _, err := st.CreateScopedAPIKey("empty", 0, APIKeyScope{Restricted: true, DeploymentIDs: ids}); !errors.Is(err, ErrAPIKeyScopeEmpty) {
+		if _, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("empty", 0, APIKeyScope{Restricted: true, DeploymentIDs: ids}); !errors.Is(err, ErrAPIKeyScopeEmpty) {
 			t.Fatalf("ids %v: err = %v", ids, err)
 		}
 	}
@@ -51,11 +51,11 @@ func TestScopedAPIKeyResolvesItsDeploymentsOnBothPaths(t *testing.T) {
 	calls := countSlowChecks(t)
 	st := openAPIKeyStore(t)
 	a, b := scopeTestDeployment(t, st, "a"), scopeTestDeployment(t, st, "b")
-	key, err := st.CreateScopedAPIKey("scoped", 3, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, a}})
+	key, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("scoped", 3, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, a}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := st.CreateAPIKey("open", 0)
+	open, err := st.InTenant(DefaultTenantID).CreateAPIKey("open", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestScopedAPIKeyResolvesItsDeploymentsOnBothPaths(t *testing.T) {
 	if resolveErr != nil || id.Restricted || !id.Allows(a) || !id.Allows(b) || !id.Allows(12345) {
 		t.Fatalf("unrestricted identity = %+v %v", id, resolveErr == nil)
 	}
-	grants, err := st.APIKeyGrants()
+	grants, err := st.InTenant(DefaultTenantID).APIKeyGrants()
 	scopedID, _ := st.ResolveAPIKey(key)
 	if err != nil || !reflect.DeepEqual(grants, map[uint][]APIKeyGrant{scopedID.KeyID: {{APIKeyID: scopedID.KeyID, DeploymentID: a, Name: "a", ServedName: "a"}}}) {
 		t.Fatalf("grants = %v err=%v", grants, err)
@@ -83,7 +83,7 @@ func TestSetAPIKeyScopeTakesEffectOnTheNextRequest(t *testing.T) {
 	calls := countSlowChecks(t)
 	st := openAPIKeyStore(t)
 	a, b := scopeTestDeployment(t, st, "a"), scopeTestDeployment(t, st, "b")
-	key, err := st.CreateScopedAPIKey("k", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a}})
+	key, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("k", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestSetAPIKeyScopeTakesEffectOnTheNextRequest(t *testing.T) {
 		t.Fatal("b allowed before the edit")
 	}
 
-	if err := st.SetAPIKeyScope(prefix, APIKeyScope{Restricted: true, DeploymentIDs: []uint{b}}); err != nil {
+	if err := st.InTenant(DefaultTenantID).SetAPIKeyScope(prefix, APIKeyScope{Restricted: true, DeploymentIDs: []uint{b}}); err != nil {
 		t.Fatal(err)
 	}
 	if id, _ := st.ResolveAPIKey(key); id.Allows(a) || !id.Allows(b) {
@@ -103,12 +103,12 @@ func TestSetAPIKeyScopeTakesEffectOnTheNextRequest(t *testing.T) {
 	}
 
 	// A failed edit keeps the old scope whole.
-	err = st.SetAPIKeyScope(prefix, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, 777}})
+	err = st.InTenant(DefaultTenantID).SetAPIKeyScope(prefix, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, 777}})
 	var unknown *UnknownDeploymentsError
 	if !errors.As(err, &unknown) {
 		t.Fatalf("err = %v", err)
 	}
-	if err := st.SetAPIKeyScope(prefix, APIKeyScope{Restricted: true}); !errors.Is(err, ErrAPIKeyScopeEmpty) {
+	if err := st.InTenant(DefaultTenantID).SetAPIKeyScope(prefix, APIKeyScope{Restricted: true}); !errors.Is(err, ErrAPIKeyScopeEmpty) {
 		t.Fatalf("empty: %v", err)
 	}
 	if id, _ := st.ResolveAPIKey(key); id.Allows(a) || !id.Allows(b) {
@@ -116,23 +116,23 @@ func TestSetAPIKeyScopeTakesEffectOnTheNextRequest(t *testing.T) {
 	}
 
 	// Widening to every deployment drops the grants.
-	if err := st.SetAPIKeyScope(prefix, APIKeyScope{DeploymentIDs: []uint{a}}); err != nil {
+	if err := st.InTenant(DefaultTenantID).SetAPIKeyScope(prefix, APIKeyScope{DeploymentIDs: []uint{a}}); err != nil {
 		t.Fatal(err)
 	}
 	if id, _ := st.ResolveAPIKey(key); id.Restricted || !id.Allows(a) || !id.Allows(b) {
 		t.Fatalf("after widening: %+v", id)
 	}
-	if grants, _ := st.APIKeyGrants(); len(grants) != 0 {
+	if grants, _ := st.InTenant(DefaultTenantID).APIKeyGrants(); len(grants) != 0 {
 		t.Fatalf("grants = %v", grants)
 	}
 
-	if err := st.SetAPIKeyScope("gw-missing000", APIKeyScope{}); !errors.Is(err, ErrNotFound) {
+	if err := st.InTenant(DefaultTenantID).SetAPIKeyScope("gw-missing000", APIKeyScope{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown key: %v", err)
 	}
-	if err := st.RevokeAPIKey(prefix); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(prefix); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetAPIKeyScope(prefix, APIKeyScope{}); !errors.Is(err, ErrNotFound) {
+	if err := st.InTenant(DefaultTenantID).SetAPIKeyScope(prefix, APIKeyScope{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revoked key: %v", err)
 	}
 }
@@ -140,11 +140,11 @@ func TestSetAPIKeyScopeTakesEffectOnTheNextRequest(t *testing.T) {
 func TestDeletingADeploymentDropsItsGrants(t *testing.T) {
 	st := openAPIKeyStore(t)
 	a, b := scopeTestDeployment(t, st, "a"), scopeTestDeployment(t, st, "b")
-	both, err := st.CreateScopedAPIKey("both", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, b}})
+	both, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("both", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a, b}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	onlyA, err := st.CreateScopedAPIKey("only-a", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a}})
+	onlyA, err := st.InTenant(DefaultTenantID).CreateScopedAPIKey("only-a", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{a}})
 	if err != nil {
 		t.Fatal(err)
 	}

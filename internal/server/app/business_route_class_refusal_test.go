@@ -69,7 +69,7 @@ func TestEveryBusinessRouteClassRefusesRetryablyOnAClosedMember(t *testing.T) {
 		}
 	})
 	signer, session := memberAdminSession(t, st, "route-class-refusal")
-	key, err := st.CreateAPIKey("route-class-refusal", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("route-class-refusal", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

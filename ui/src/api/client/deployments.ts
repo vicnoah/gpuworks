@@ -5,6 +5,7 @@ import type { WakeOptions, WakeResult } from "../wake";
 import type { InstanceEvent } from "../instances";
 import type { Deployment, DeploymentCandidateStatus, DeploymentCandidates, DeploymentDraft, DeploymentEditBody, DeploymentEditPlan, DeploymentEditResult, DeploymentPage, NodeReplacement, PdScaleRequest, PdScaleUnitInput, UnitSuggestion, UnitsPlacementMode } from "../deployments";
 import type { DGPUQuotaResult } from "../dgpus";
+import type { OperationExample } from "../../inferenceApi";
 import { eventPageQuery } from "./transport";
 
 // wakeOnRequestQuery is a sleep order's wake_on_request parameter; none
@@ -49,6 +50,9 @@ export const deploymentsApi = {
     sendJSON<Deployment>("PUT", `/api/v1/deployments/${id}/tokenize`, { enabled }),
   deploymentDraft: (id: number) =>
     getJSON<DeploymentDraft>(`/api/v1/deployments/${id}/draft`),
+  // The request that calls the deployment, addressed at baseURL.
+  deploymentExample: (id: number, baseURL: string) =>
+    getJSON<OperationExample>(`/api/v1/deployments/${id}/example?base_url=${encodeURIComponent(baseURL)}`),
   editDeployment,
   exportCatalogTemplate: (id: number, includeEnv: string[] = [], signal?: AbortSignal) =>
     sendJSON<CatalogTemplateExport>(

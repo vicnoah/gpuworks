@@ -269,7 +269,7 @@ func TestSameNamedBuiltInAndUserSpecsReadAssetsFromTheirOwnPackages(t *testing.T
 	}
 	// A deployment naming the user spec runs the user spec, whose assets are
 	// the ones its own package holds (read above).
-	evaluated, err := handler.deployments().Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: dto.DeployRequest{TemplateID: stored.ID, TemplateSpecSource: "user", TemplateSpecName: "general"}})
+	evaluated, err := handler.deployments().Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: dto.DeployRequest{TemplateID: stored.ID, TemplateSpecSource: "user", TemplateSpecName: "general"}})
 	if err != nil {
 		t.Fatal(err)
 	}

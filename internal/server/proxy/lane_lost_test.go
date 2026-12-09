@@ -98,7 +98,7 @@ func newMidRequestProxy(t *testing.T, name string, hub Tunneler) (*Proxy, string
 	if _, err := st.CreateInstance(&store.Instance{UUID: name + "-instance", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000}); err != nil {
 		t.Fatal(err)
 	}
-	apiKey, err := st.CreateAPIKey(name, 0)
+	apiKey, err := st.InTenant(store.DefaultTenantID).CreateAPIKey(name, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,7 +56,7 @@ func OpenReplicated(ctx context.Context, normal, scheduling *sql.DB, b *bus.Bus,
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, schedulingDB: local, Bus: b, backend: backend, writerGuard: guard}, nil
+	return &Store{db: db, schedulingDB: local, Bus: b, storeState: &storeState{backend: backend, writerGuard: guard}}, nil
 }
 
 // bindReplicated opens a handle on one pool of the replicated database.
@@ -83,7 +83,7 @@ func (s *Store) InitializeSchema(ctx context.Context) error {
 		db = s.schedulingDB
 	}
 	// Store holds mutexes, so schema setup uses its own value instead of copying s.
-	initializing := &Store{db: db.WithContext(ctx), schedulingDB: s.schedulingDB, Bus: s.Bus}
+	initializing := &Store{db: db.WithContext(ctx), schedulingDB: s.schedulingDB, Bus: s.Bus, storeState: &storeState{}}
 	initializing.readDB = initializing.db
 	if err := checkKnownSchema(initializing.db); err != nil {
 		return err

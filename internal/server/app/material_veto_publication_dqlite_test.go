@@ -48,7 +48,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 		// manifest changed while it checked; the next pass completes it.
 		var err error
 		for range 3 {
-			if err = replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, func() {}, enrollmentNativeLog()); err == nil {
+			if err = replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, enrollmentNativeLog()); err == nil {
 				break
 			}
 		}
@@ -113,7 +113,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 			t.Fatalf("restart check after an offline identity change closes=%v: %v", materialReplicationFailureInvalidates(err), err)
 		}
 		// Bring the publication up to date for the next case.
-		if err := replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, func() {}, enrollmentNativeLog()); err != nil {
+		if err := replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, enrollmentNativeLog()); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -145,7 +145,7 @@ func TestNativeMaterialVerdictClosesOnlyProofsBeforeItsRepublication(t *testing.
 
 	t.Run("a verdict a publication does not change closes its pass and is repaired next", func(t *testing.T) {
 		// Bring the publication up to date after the previous case.
-		if err := replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, func() {}, enrollmentNativeLog()); err != nil {
+		if err := replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, enrollmentNativeLog()); err != nil {
 			t.Fatal(err)
 		}
 		m := startVetoMember(t, ctx, f)

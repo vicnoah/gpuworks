@@ -35,7 +35,7 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "timeline", State: "done", Mode: "grid", Model: "fixture-model", KeepDetail: keep, DetailCapMB: 1}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "timeline", State: "done", Mode: "grid", Model: "fixture-model", KeepDetail: keep, DetailCapMB: 1}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func newTimelineHTTPFixture(t *testing.T, keep bool, raw string) timelineHTTPFix
 			t.Fatal(err)
 		}
 	}
-	if err = st.UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", DetailPath: path, Errors: 1}); err != nil {
+	if err = st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, State: "done", DetailPath: path, Errors: 1}); err != nil {
 		t.Fatal(err)
 	}
 	signer, _ := auth.NewTokenSigner("timeline-api-test", time.Hour)
@@ -183,7 +183,7 @@ func TestBenchmarkRequestTimelineRedactsHistoricalErrorsAndRejectsEscapedPaths(t
 		t.Fatal(err)
 	}
 	point.DetailPath = external
-	if err = f.store.UpsertBenchmarkPoint(point); err != nil {
+	if err = f.store.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(point); err != nil {
 		t.Fatal(err)
 	}
 	rec = f.request(http.MethodGet, f.path, f.token)

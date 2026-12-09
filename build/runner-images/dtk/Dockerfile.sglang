@@ -35,9 +35,13 @@ RUN <<EOF
     fi
 EOF
 
-## diffusion 依赖（声明在 requires 里，装不上即失败）
+## diffusion 依赖（仅当 REQUIRES 包含 diffusion 时安装，避免 0.5.23 档改动厂商基础依赖）
 RUN <<EOF
     set -eux
+    case " ${REQUIRES} " in
+        *" diffusion "*) ;;
+        *) echo "diffusion not in REQUIRES (${REQUIRES}), skipped"; exit 0 ;;
+    esac
     # 只补 base 缺的模块。base 已带 opencv-python 时再装 opencv-python-headless，会让两个包的
     # cv2 互相覆盖（2026-10-05 在 .32 验证时发现 opencv-python 4.10 与 headless 5.0.0 并存，
     # cv2 实际是 5.0.0，把 base 测试过的版本悄悄升了级）。
@@ -54,6 +58,41 @@ RUN <<EOF
     # dtk 的 torch 依赖宿主 /opt/hyhal 里的 librocm_smi64.so.2，构建容器里 `import diffusers`
     # （会连带 import torch）必然失败；这里只确认模块能被定位，真 import 由真机验证覆盖。
     python3 -c "import importlib.util as u, importlib.metadata as m; [(print(x, 'located') if u.find_spec(x) else (_ for _ in ()).throw(SystemExit(x + ' missing'))) for x in ('diffusers','cv2','soundfile','librosa')]; print('diffusers', m.version('diffusers'))"
+EOF
+
+## SGLang DTK 补丁层（DTK_SGLANG_PATCHES=1 的 0.5.23 档启用；0.5.12 档不开）
+ARG DTK_SGLANG_PATCHES=""
+COPY shared/apply_patches.sh /opt/gpuworks/shared/apply_patches.sh
+COPY patches/sglang_dtk/ /tmp/patches-sglang-dtk/
+COPY dtk/files/sglang_moe_configs/ /tmp/sglang-moe-configs/
+RUN <<EOF
+    set -eux
+    if [ "${DTK_SGLANG_PATCHES}" = "1" ]; then
+        SITE=$(python3 -c "import importlib.util,os;print(os.path.dirname(os.path.dirname(importlib.util.find_spec('sglang').origin)))")
+        # Hygon's 0.5.23 base ships CRLF endings in sglang/*.py; normalize to LF so -F0 unified patches apply cleanly.
+        python3 - "${SITE}/sglang" <<'PY'
+import pathlib, sys
+for p in pathlib.Path(sys.argv[1]).rglob("*.py"):
+    b = p.read_bytes()
+    if b"\r\n" in b:
+        p.write_bytes(b.replace(b"\r\n", b"\n"))
+PY
+        PATCH_DIR=/tmp/patches-sglang-dtk TARGET="${SITE}" \
+            MANIFEST=/opt/gpuworks/patches-sglang.json EXPECT_ALL=1 \
+            bash /opt/gpuworks/shared/apply_patches.sh
+        MOE_CFG_DIR="${SITE}/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_6_0"
+        mkdir -p "${MOE_CFG_DIR}"
+        cp -v /tmp/sglang-moe-configs/*.json "${MOE_CFG_DIR}/"
+        # 确认核心补丁已落盘且语法编译无误
+        grep -q "GPUWORKS_QWEN4_MOE_ALIAS" "${SITE}/sglang/srt/utils/hf_transformers/common.py"
+        grep -q "GPUWORKS_HCU_ALLINONE_MOE_ALIGN" "${SITE}/sglang/srt/layers/moe/moe_runner/triton_utils/moe_align_block_size.py"
+        grep -q "GPUWORKS_HCU_FAST_ROPE_2D" "${SITE}/sglang/kernels/ops/rotary/hcu_fast_rope.py"
+        grep -q "GPUWORKS_HCU_GDN_F32_AB" "${SITE}/sglang/kernels/ops/attention/triton_gdn_fused_proj.py"
+        grep -q "def _answer_started" "${SITE}/sglang/srt/entrypoints/openai/serving_base.py"
+        python3 -m compileall -q "${SITE}/sglang/kernels/ops" "${SITE}/sglang/srt/layers" "${SITE}/sglang/srt/models" "${SITE}/sglang/srt/entrypoints/openai" "${SITE}/sglang/srt/speculative"
+        find "${SITE}/sglang" -name '*.rej' -o -name '*.orig' | head -50 | xargs -r rm -f
+    fi
+    rm -rf /tmp/patches-sglang-dtk /tmp/sglang-moe-configs
 EOF
 
 COPY overlays/ /opt/gpuworks/overlays/

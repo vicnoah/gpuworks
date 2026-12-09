@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestBatchUploadRefusals(t *testing.T) {
@@ -32,7 +34,7 @@ func testBatchUploadRefusalSurvivesAnUnfinishedUpload(t *testing.T, application 
 	srv := httptest.NewServer(application.http.Handler)
 	defer srv.Close()
 	token := login(t, srv.URL)
-	key, err := application.store.CreateAPIKey("upload-refusal", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("upload-refusal", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,7 @@ func testBatchUploadRefusalBoundsStalledCancelledAndOversizedBodies(t *testing.T
 	}))
 	defer srv.Close()
 	token := login(t, srv.URL)
-	key, err := application.store.CreateAPIKey("bounded-upload-refusal", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("bounded-upload-refusal", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +217,7 @@ func testBatchUploadStillRejectsFilesAboveThePublishedLimit(t *testing.T, applic
 	srv := httptest.NewServer(application.http.Handler)
 	defer srv.Close()
 	token := login(t, srv.URL)
-	key, err := application.store.CreateAPIKey("upload-size-limit", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("upload-size-limit", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func testBatchUploadRefusalClosesAtTheDrainLimit(t *testing.T, application *App)
 	srv := httptest.NewServer(application.http.Handler)
 	defer srv.Close()
 	token := login(t, srv.URL)
-	key, err := application.store.CreateAPIKey("upload-exact-drain-limit", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("upload-exact-drain-limit", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +302,7 @@ func testBatchUploadRefusalKeepsConsumedConnectionsReusable(t *testing.T, applic
 	srv := httptest.NewServer(application.http.Handler)
 	defer srv.Close()
 	token := login(t, srv.URL)
-	key, err := application.store.CreateAPIKey("upload-keep-alive", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("upload-keep-alive", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

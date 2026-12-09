@@ -44,7 +44,7 @@ func TestExpiryFollowsTheCompletionWindow(t *testing.T) {
 	eventually(t, "retries waiting", func() bool { return retryDelays(r.clock) >= 2 })
 	r.clock.Advance(time.Hour + 59*time.Minute)
 	time.Sleep(50 * time.Millisecond)
-	if st, _ := r.repo.GetBatch(b.ID); st.Status != StatusInProgress {
+	if st, _ := r.repo.GetBatch(0, b.ID); st.Status != StatusInProgress {
 		t.Fatalf("before the window ended the batch is %q", st.Status)
 	}
 	r.clock.Advance(2 * time.Minute)
@@ -180,7 +180,7 @@ func TestConsoleFormPriorityClass(t *testing.T) {
 		t.Fatalf("sent at %q", sent)
 	}
 	mu.Unlock()
-	if got, _ := r.repo.GetBatch(b.ID); got.PriorityClass != "high" {
+	if got, _ := r.repo.GetBatch(0, b.ID); got.PriorityClass != "high" {
 		t.Fatalf("stored %q", got.PriorityClass)
 	}
 	// None named: the batch class, which the gateway applies.

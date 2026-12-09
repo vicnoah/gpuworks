@@ -49,7 +49,8 @@ func newImageManifestRun(t *testing.T) *imageManifestRun {
 
 // useChannel points "check for updates" at a test channel.
 func (r *imageManifestRun) useChannel(channel *testChannel) {
-	r.deps.Outside = channel.sources()
+	sources := channel.sources()
+	r.deps.Outside = sources
 	r.router = Router(r.deps)
 }
 
@@ -153,6 +154,62 @@ func TestCheckForUpdatesFailuresLeaveCatalogUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Both catalog entry points feed the next PD preview, including when the
+// running process has already evaluated the very same image.
+func TestPDEvaluationFollowsUploadedAndSyncedOmniManifest(t *testing.T) {
+	h, modelID, st := pdAPIFixture(t)
+	signer, admin := roleTestToken(t, st, "admin")
+	h.d.AuthSigner = signer
+	run := &imageManifestRun{t: t, store: st, router: Router(h.d), admin: admin, deps: h.d}
+	const ref = "vllm/vllm-openai:v0.25.1"
+	const catalog = `{"schema_version":6,"catalog_version":"%s","series":[{"name":"runner","engine":"vllm","purpose":"inference","versions":[{"image_ref":"` + ref + `","vllm_omni":%t}]}]}`
+	post := func(path, body string, want int) {
+		t.Helper()
+		rec := run.do(http.MethodPost, "/api/v1/images/"+path, "application/json", body)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	check := func(wantCount int) {
+		t.Helper()
+		rec := run.do(http.MethodPost, "/api/v1/evaluate", "application/json", pdBody(modelID, pdOneEach, `,"extra_args":"[\"--omni\"]"`))
+		var result struct {
+			OK       bool `json:"ok"`
+			Warnings []struct {
+				Code     string         `json:"code"`
+				Severity string         `json:"severity"`
+				Params   map[string]any `json:"params"`
+			} `json:"warnings"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || !result.OK {
+			t.Fatalf("PD preview: %d %s", rec.Code, rec.Body.String())
+		}
+		count := 0
+		for _, warning := range result.Warnings {
+			if strings.HasPrefix(warning.Code, "VLLM_OMNI_") {
+				if warning.Code != "VLLM_OMNI_MISSING" || warning.Severity != "error" || warning.Params["image"] != ref {
+					t.Fatalf("unexpected Omni warning: %+v", warning)
+				}
+				count++
+			}
+		}
+		if count != wantCount {
+			t.Fatalf("got %d Omni warnings, want %d", count, wantCount)
+		}
+	}
+	post("import", fmt.Sprintf(catalog, "site-r5", false), http.StatusOK)
+	check(1)
+	post("import", `{"schema_version":6,"series":[]}`, http.StatusBadRequest)
+	check(1)
+	channel := newTestChannel(t)
+	channel.publishImageCatalog([]byte(fmt.Sprintf(catalog, "channel-r5", true)))
+	run.useChannel(channel)
+	post("sync", "", http.StatusConflict)
+	check(1)
+	post("sync?replace_uploaded=true", "", http.StatusOK)
+	check(0)
 }
 
 func TestUploadManifestIsIdempotentAndRefusesOldFormats(t *testing.T) {
@@ -380,14 +437,14 @@ func TestChannelUsesSelectionAwareCatalogForStatusAndSync(t *testing.T) {
 }
 
 func TestUploadLegacyProjectionLeavesActiveCatalogUntouched(t *testing.T) {
-	for name, project := range map[string]func([]byte) ([]byte, error){"schema 3": manifest.LegacyCatalog, "schema 4": manifest.SelectionCatalog} {
+	for name, project := range map[string]func([]byte) ([]byte, error){"schema 3": manifest.LegacyCatalog, "schema 4": manifest.SelectionCatalog, "schema 5": manifest.KVOffloadCatalog} {
 		t.Run(name, func(t *testing.T) { uploadLegacyProjection(t, project) })
 	}
 }
 
 // A projection for older servers leaves out what they cannot read: applied
 // here it would drop the selection policy or the KV offload declarations
-// (ADR 0098), so it is refused and the upload is pointed at the full one.
+// (KV offload or Omni), so it is refused and the upload is pointed at the full one.
 func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) {
 	run := newImageManifestRun(t)
 	if err := run.store.RecordImageCatalogImport("before", false); err != nil {
@@ -400,13 +457,13 @@ func uploadLegacyProjection(t *testing.T, project func([]byte) ([]byte, error)) 
 	}
 	rec := run.do(http.MethodPost, "/api/v1/images/import", "application/json", string(body))
 	var response struct {
-		Code   string            `json:"code"`
-		Params map[string]string `json:"params"`
+		Code   string         `json:"code"`
+		Params map[string]any `json:"params"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v5.path" {
+	if rec.Code != http.StatusBadRequest || response.Code != "IMAGE_MANIFEST_LEGACY_PROJECTION" || len(response.Params) != 1 || response.Params["path"] != "image_catalog_v6.path" {
 		t.Fatalf("rejection %d: %s", rec.Code, rec.Body.String())
 	}
 	state, err := run.store.OfficialCatalogState()

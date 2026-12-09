@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -29,14 +30,48 @@ const quorumProofMaxBody = 64 * 1024
 // ReadQuorumProof requests the repository's barrier-capable cluster wire format.
 // The supplied dial must authenticate and pin the intended member transport.
 // Old servers and ordinary cluster responses are refused without fallback.
-func ReadQuorumProof(parent context.Context, address string, dial func(context.Context, string) (net.Conn, error)) (proof QuorumProof, result error) {
-	if dial == nil {
-		return proof, errors.New("quorum proof requires an authenticated dialer")
+func ReadQuorumProof(parent context.Context, address string, dial func(context.Context, string) (net.Conn, error)) (QuorumProof, error) {
+	// CLUSTER format 2: no SQL or leader-discovery request.
+	body, err := askCluster(parent, address, dial, 2, 2, "quorum proof")
+	if err != nil {
+		return QuorumProof{}, err
 	}
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	proof, err := decodeQuorumProof(body)
+	if err != nil {
+		return QuorumProof{}, err
+	}
+	return proof, nil
+}
+
+// NodeFailure is the failure a database node answered a CLUSTER question
+// with, rather than an answer. Question names the question, Code is the
+// node's error code and Message its text, which is shown, never parsed.
+type NodeFailure struct {
+	Question string
+	Code     uint64
+	Message  string
+}
+
+func (f *NodeFailure) Error() string {
+	return fmt.Sprintf("%s server failure %d: %s", f.Question, f.Code, f.Message)
+}
+
+// ClusterQuestionLimit bounds one question on a database port (the quorum
+// proof, a member's Raft progress), whatever the caller's deadline.
+const ClusterQuestionLimit = 5 * time.Second
+
+// askCluster asks one CLUSTER question of the given format on a connection of
+// its own, bounded by ClusterQuestionLimit, and returns the body of a SERVERS answer with the
+// given schema; a failure the node answers with is returned as an error. The
+// connection is closed before it returns. what names the question in errors.
+func askCluster(parent context.Context, address string, dial func(context.Context, string) (net.Conn, error), format uint64, schema byte, what string) (body []byte, result error) {
+	if dial == nil {
+		return nil, fmt.Errorf("%s requires an authenticated dialer", what)
+	}
+	ctx, cancel := context.WithTimeout(parent, ClusterQuestionLimit)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return proof, err
+		return nil, err
 	}
 	conn, err := dial(ctx, address)
 	if err != nil || conn == nil {
@@ -45,13 +80,13 @@ func ReadQuorumProof(parent context.Context, address string, dial func(context.C
 			closeErr = conn.Close()
 		}
 		if err == nil {
-			err = errors.New("quorum proof dial returned no connection")
+			err = fmt.Errorf("%s dial returned no connection", what)
 		}
-		return proof, errors.Join(err, ctx.Err(), closeErr)
+		return nil, errors.Join(err, ctx.Err(), closeErr)
 	}
 
 	// Cancellation owns the actual Close. A return waits for that callback,
-	// including a blocked Close, before exposing its proof or error.
+	// including a blocked Close, before exposing its answer or error.
 	var once sync.Once
 	var closeErr error
 	closeConn := func() { once.Do(func() { closeErr = conn.Close() }) }
@@ -65,59 +100,59 @@ func ReadQuorumProof(parent context.Context, address string, dial func(context.C
 			<-closed
 		}
 		closeConn()
-		result = errors.Join(result, ctx.Err(), closeErr)
+		ctxErr := ctx.Err()
+		if ctxErr == nil && errors.Is(result, os.ErrDeadlineExceeded) {
+			// The connection's deadline is the context's (below), and its
+			// timer can fire before the context's: the question ran out of
+			// its time either way.
+			ctxErr = context.DeadlineExceeded
+		}
+		result = errors.Join(result, ctxErr, closeErr)
 		if result != nil {
-			proof = QuorumProof{}
+			body = nil
 		}
 	}()
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
-		return proof, err
+		return nil, err
 	}
 
-	// Literal protocol-v1 handshake, then CLUSTER format 2: one body word,
-	// request type 16, schema/extra zero. No SQL or leader-discovery request.
+	// Literal protocol-v1 handshake, then CLUSTER with one body word (the
+	// format): request type 16, schema/extra zero.
 	request := []byte{
 		1, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 0, 16, 0, 0, 0,
-		2, 0, 0, 0, 0, 0, 0, 0,
 	}
+	request = binary.LittleEndian.AppendUint64(request, format)
 	for offset := 0; offset < len(request); offset += 8 {
 		n, err := conn.Write(request[offset : offset+8])
 		if n != 8 {
 			err = errors.Join(err, io.ErrShortWrite)
 		}
 		if err != nil {
-			return proof, fmt.Errorf("write quorum proof request: %w", err)
+			return nil, fmt.Errorf("write %s request: %w", what, err)
 		}
 	}
 	var header [8]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return proof, fmt.Errorf("read quorum proof header: %w", err)
+		return nil, fmt.Errorf("read %s header: %w", what, err)
 	}
 	words := binary.LittleEndian.Uint32(header[:4])
 	if words == 0 || words > quorumProofMaxBody/8 {
-		return proof, errors.New("quorum proof response body is outside its size bound")
+		return nil, fmt.Errorf("%s response body is outside its size bound", what)
 	}
-	responseType, schema := header[4], header[5]
-	if binary.LittleEndian.Uint16(header[6:]) != 0 || !((responseType == 3 && schema == 2) || (responseType == 0 && schema == 0)) {
-		return proof, fmt.Errorf("unsupported quorum proof response type %d schema %d extra %d", responseType, schema, binary.LittleEndian.Uint16(header[6:]))
+	responseType, responseSchema := header[4], header[5]
+	if binary.LittleEndian.Uint16(header[6:]) != 0 || !((responseType == 3 && responseSchema == schema) || (responseType == 0 && responseSchema == 0)) {
+		return nil, fmt.Errorf("unsupported %s response type %d schema %d extra %d", what, responseType, responseSchema, binary.LittleEndian.Uint16(header[6:]))
 	}
-	body := make([]byte, int(words)*8)
+	body = make([]byte, int(words)*8)
 	if _, err := io.ReadFull(conn, body); err != nil {
-		return proof, fmt.Errorf("read quorum proof body: %w", err)
+		return nil, fmt.Errorf("read %s body: %w", what, err)
 	}
 	if responseType == 0 {
-		return proof, decodeQuorumProofFailure(body)
+		return nil, decodeClusterFailure(body, what)
 	}
-	proof, err = decodeQuorumProof(body)
-	if err != nil {
-		return QuorumProof{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return QuorumProof{}, err
-	}
-	return proof, nil
+	return body, nil
 }
 
 func decodeQuorumProof(body []byte) (QuorumProof, error) {
@@ -169,7 +204,7 @@ func decodeQuorumProof(body []byte) (QuorumProof, error) {
 	return proof, nil
 }
 
-func decodeQuorumProofFailure(body []byte) error {
+func decodeClusterFailure(body []byte, what string) error {
 	offset := 0
 	code, err := quorumProofWord(body, &offset)
 	if err != nil {
@@ -180,9 +215,9 @@ func decodeQuorumProofFailure(body []byte) error {
 		return err
 	}
 	if offset != len(body) {
-		return errors.New("quorum proof failure has trailing data")
+		return fmt.Errorf("%s failure has trailing data", what)
 	}
-	return fmt.Errorf("quorum proof server failure %d: %s", code, message)
+	return &NodeFailure{Question: what, Code: code, Message: message}
 }
 
 func quorumProofWord(body []byte, offset *int) (uint64, error) {

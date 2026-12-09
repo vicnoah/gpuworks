@@ -162,19 +162,25 @@ func newWorld(t *testing.T) *world {
 func (w *world) addNodes() {
 	t := w.t
 	gpu := testenv.GPUSpec{Model: "A100", VRAMMB: 24576}
-	w.nodes[steadyNode] = w.env.AddNode(steadyNode, testenv.WithGPUs(12, gpu), testenv.WithDriverName("docker"))
+	// Every node has its own engine port range, as separate machines have
+	// their own port spaces: otherwise two nodes are handed the same port and
+	// the second launch is refused for a port only the other node's engine
+	// holds, which C13 can only count as no data.
+	own := testenv.WithOwnEnginePorts()
+	w.nodes[steadyNode] = w.env.AddNode(steadyNode, testenv.WithGPUs(12, gpu), testenv.WithDriverName("docker"), own)
 	// Every engine on the steady node streams slowly, so a streamed answer
 	// can span the rotation; it is otherwise the default fake engine.
 	w.nodes[steadyNode].Driver.SetEngineHandler(func(inst testenv.EngineInstance) http.Handler {
 		return fakehandler.New(fakehandler.Options{Model: inst.Model, ResponseText: "steady answer", PromptTokens: 4, CompletionTokens: 2,
 			StreamChunks: streamChunks, TPOTDelay: chunkDelay})
 	})
-	w.nodes[rotatedNode] = w.env.AddNode(rotatedNode, testenv.WithGPUs(4, gpu), testenv.WithDriverName("docker"))
-	w.nodes[peerNode] = w.env.AddNode(peerNode, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"))
-	w.nodes[pdNode] = w.env.AddNode(pdNode, testenv.WithGPUs(4, gpu), testenv.WithDriverName("docker"))
-	w.nodes[rank0Node] = w.env.AddNode(rank0Node, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"), testenv.WithManagementAddress(rank0Addr))
-	w.nodes[rank1Node] = w.env.AddNode(rank1Node, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"), testenv.WithManagementAddress(rank1Addr))
-	w.nodes[sshNode] = w.env.AddNode(sshNode, testenv.WithGPUs(1, gpu), testenv.WithDriverName("docker"))
+	// The rotated node's last card is the C13 pair's alone (residencyCard).
+	w.nodes[rotatedNode] = w.env.AddNode(rotatedNode, testenv.WithGPUs(residencyCard+1, gpu), testenv.WithDriverName("docker"), own)
+	w.nodes[peerNode] = w.env.AddNode(peerNode, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"), own)
+	w.nodes[pdNode] = w.env.AddNode(pdNode, testenv.WithGPUs(4, gpu), testenv.WithDriverName("docker"), own)
+	w.nodes[rank0Node] = w.env.AddNode(rank0Node, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"), own, testenv.WithManagementAddress(rank0Addr))
+	w.nodes[rank1Node] = w.env.AddNode(rank1Node, testenv.WithGPUs(2, gpu), testenv.WithDriverName("docker"), own, testenv.WithManagementAddress(rank1Addr))
+	w.nodes[sshNode] = w.env.AddNode(sshNode, testenv.WithGPUs(1, gpu), testenv.WithDriverName("docker"), own)
 	for name, node := range w.nodes {
 		node.Driver.AfterRun(func(spec runtime.WorkloadSpec) {
 			w.startsMu.Lock()

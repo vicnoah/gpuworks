@@ -250,7 +250,11 @@ func bindNativeRuntimeCallbacks(st *Store, db *cluster.Database) {
 		return err == nil && db.ID != 0 && leader.ID == db.ID, err
 	}
 	st.presentedDatabaseCertificate = db.PresentedCertificate
-	st.nodeLeader = db.NodeLeader
+	st.SetDatabaseNodeLeader(db.NodeLeader)
+	if db.ID != 0 {
+		node := db.HandoverNode()
+		st.handoverNode = &node
+	}
 	if db.Readiness != nil {
 		// readyz's read runs on its own connections (ADR 0109 decision
 		// 14); it only reads, so it has no writer admission.

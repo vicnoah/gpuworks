@@ -66,11 +66,11 @@ func classifyJoinedSchemaClass(ctx context.Context, tx *gorm.DB, expected Cluste
 			}
 			class = joinedSchemaPending
 		}
-		if _, err := (&Store{db: tx}).ReadMaintenancePhase(ctx); err != nil {
+		if _, err := (&Store{db: tx, storeState: &storeState{}}).ReadMaintenancePhase(ctx); err != nil {
 			return 0, fmt.Errorf("%w: %w", ErrMaintenancePhaseUnavailable, err)
 		}
 	}
-	actual, err := (&Store{db: tx}).ClusterIdentity(ctx)
+	actual, err := (&Store{db: tx, storeState: &storeState{}}).ClusterIdentity(ctx)
 	if err != nil {
 		return 0, err
 	}

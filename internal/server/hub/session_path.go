@@ -31,6 +31,9 @@ type sessionPath struct {
 	// the relay before it closes the connection to move the agent to another
 	// member (inProcessRelayConn.MoveAway).
 	moved *atomic.Bool
+	// serverDial: the server dialed the agent (server_dial); its next
+	// connection comes from the server's redial, not the agent's.
+	serverDial bool
 }
 
 // routeEnds are the ends of a member-route session that keep its node: each

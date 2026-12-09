@@ -62,7 +62,7 @@ func TestCompleteCatalogPackageReferencesFailsOnAnUnreadableReference(t *testing
 			if err := damage(tx); err != nil {
 				t.Fatal(err)
 			}
-			got, err := (&Store{db: tx}).CompleteCatalogPackageReferences(t.Context())
+			got, err := (&Store{db: tx, storeState: &storeState{}}).CompleteCatalogPackageReferences(t.Context())
 			if err == nil || got != nil {
 				t.Fatalf("damaged %s returned %v, %v; want an error and no list", name, got, err)
 			}

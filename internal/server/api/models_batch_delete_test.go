@@ -191,7 +191,7 @@ func TestBatchDeleteEvaluatesTheFilterAsTheListDoes(t *testing.T) {
 	// (one matching model gone, another arrived) deletes what the filter
 	// matches now.
 	first, second := r.model("local", "shard-x", "").ID, r.model("local", "shard-y", "").ID
-	if _, err := r.st.DeleteModel(first, false); err != nil {
+	if _, err := r.st.DeleteModel(first, false, store.PlatformProcess); err != nil {
 		t.Fatal(err)
 	}
 	third := r.model("local", "shard-z", "").ID

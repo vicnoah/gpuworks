@@ -69,7 +69,7 @@ func (sqliteRuntimeDatabase) openForMigration(ctx context.Context, path string, 
 		return nil, err
 	}
 	watchDatabase(db)
-	st := &Store{db: db, Bus: b}
+	st := &Store{db: db, Bus: b, storeState: &storeState{}}
 	defer func() {
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, st.Close())

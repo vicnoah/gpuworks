@@ -85,7 +85,7 @@ func TestManagedBenchmarkTargetSnapshotSurvivesDeploymentDeletion(t *testing.T) 
 	if snapshot.NodeID != node.ID || snapshot.NodeName != "Snapshot Node" || len(snapshot.GPUs) != 1 || snapshot.GPUs[0].Index != 2 || snapshot.GPUs[0].Name != "Quadro RTX 8000" || snapshot.GPUs[0].ArchID != "sm75" || snapshot.GPUs[0].Vendor != "nvidia" || snapshot.GPUs[0].UUID != "GPU-snapshot" {
 		t.Fatalf("snapshot hardware = %+v", snapshot)
 	}
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
 		Name: "snapshot run", TargetKind: "instance", DeploymentID: deployment.ID,
 		InstanceUUID: instance.UUID, Model: deployment.ServedName, LoadOrigin: node.UUID,
 		TargetSnapshot: raw, State: "done",

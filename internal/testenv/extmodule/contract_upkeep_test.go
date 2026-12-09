@@ -99,7 +99,7 @@ func TestUpkeepWritesAreServedWhileReadOnly(t *testing.T) {
 		t.Run(c.access.String(), func(t *testing.T) {
 			limiter.set(api.PlatformLimit{Access: featuregate.Full})
 			f := newUpkeepFixture(t, e, client, "upkeep-"+c.access.String())
-			keysBefore, err := st.ListAPIKeys()
+			keysBefore, err := st.InTenant(store.DefaultTenantID).ListAPIKeys()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,7 +160,7 @@ func TestUpkeepWritesAreServedWhileReadOnly(t *testing.T) {
 
 			// An API key: created, scoped, deleted.
 			out := upkeep(http.MethodPost, "/api/v1/apikeys", `{"name":"key-`+c.access.String()+`"}`, http.StatusCreated)
-			keys, err := st.ListAPIKeys()
+			keys, err := st.InTenant(store.DefaultTenantID).ListAPIKeys()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +183,7 @@ func TestUpkeepWritesAreServedWhileReadOnly(t *testing.T) {
 			prefix := auth.PrefixOf(created.Key)
 			upkeep(http.MethodPut, "/api/v1/apikeys/"+prefix+"/scope", `{"all_deployments":true}`, http.StatusOK)
 			upkeep(http.MethodDelete, "/api/v1/apikeys/"+prefix, "", http.StatusOK)
-			if keys, err := st.ListAPIKeys(); err != nil || keys[0].Prefix != prefix || keys[0].RevokedAt == nil {
+			if keys, err := st.InTenant(store.DefaultTenantID).ListAPIKeys(); err != nil || keys[0].Prefix != prefix || keys[0].RevokedAt == nil {
 				t.Fatalf("api keys after the delete = %+v, %v; want %s revoked", keys, err, prefix)
 			}
 

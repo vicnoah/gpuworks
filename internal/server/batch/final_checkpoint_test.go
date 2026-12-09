@@ -73,7 +73,7 @@ func TestFinalCheckpointIsAbandonedAfterItsDeadline(t *testing.T) {
 	if n := r.repo.saveCount(); n != 0 {
 		t.Fatalf("progress saves = %d, want none past the deadline", n)
 	}
-	if got, _ := r.repo.GetBatch(b.ID); got.Completed != 0 {
+	if got, _ := r.repo.GetBatch(0, b.ID); got.Completed != 0 {
 		t.Fatalf("batch after the abandoned checkpoint = %+v", got)
 	}
 }

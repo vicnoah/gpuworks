@@ -300,7 +300,8 @@ func TestTheLeaderTermTimingFollowsTheTier(t *testing.T) {
 		want termTiming
 	}{
 		{storagetier.Standard, standard},
-		{storagetier.SlowStorage, standard},
+		// The final-write limit (5 s) and the return margin (2 s).
+		{storagetier.SlowStorage, termTiming{interval: time.Second, observation: 2 * time.Second, tolerance: 3 * time.Second, drainLimit: 7 * time.Second}},
 		{"slow-storage@100ms", termTiming{interval: time.Second, observation: 4 * time.Second, tolerance: 6 * time.Second, drainLimit: 10 * time.Second}},
 	} {
 		if got := leaderTermTiming(tc.tier); got != tc.want {

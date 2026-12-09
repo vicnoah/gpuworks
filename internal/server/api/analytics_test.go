@@ -25,6 +25,8 @@ type fakeAnalytics struct {
 	statErr  error
 	queries  []AnalyticsQuery
 	queryErr error
+	// keyTenants are the tenants KeyUsage was asked for.
+	keyTenants []store.TenantID
 }
 
 func (f *fakeAnalytics) Retention() dto.DataRetentionView { return f.view }
@@ -63,7 +65,8 @@ func (f *fakeAnalytics) GPUTime(_ context.Context, q AnalyticsQuery) (dto.GPUTim
 	return dto.GPUTimeAnalytics{}, f.queryErr
 }
 
-func (f *fakeAnalytics) KeyUsage(context.Context) (dto.KeyUsageList, error) {
+func (f *fakeAnalytics) KeyUsage(_ context.Context, tenant store.TenantID) (dto.KeyUsageList, error) {
+	f.keyTenants = append(f.keyTenants, tenant)
 	return dto.KeyUsageList{Items: []dto.KeyUsage{{Prefix: "gw-1", Today: dto.UsageCounts{Requests: 2}}}, TimeZone: "UTC"}, f.queryErr
 }
 
@@ -310,6 +313,15 @@ func TestAnalyticsRoutes(t *testing.T) {
 	fake.queryErr = nil
 	if code, body := call("/api/v1/analytics/key-usage", viewer); code != http.StatusOK || !strings.Contains(body, `"items":[{"prefix":"gw-1","today":{"requests":2,`) || !strings.Contains(body, `"time_zone":"UTC"`) {
 		t.Fatalf("key usage = %d %s", code, body)
+	}
+	// The keys' usage is read in the caller's tenant (ADR 0099 decision 6).
+	for _, tenant := range fake.keyTenants {
+		if tenant != store.DefaultTenantID {
+			t.Fatalf("key usage asked for tenants %v, want the caller's, the default", fake.keyTenants)
+		}
+	}
+	if len(fake.keyTenants) != 2 {
+		t.Fatalf("key usage asked %d times, want 2", len(fake.keyTenants))
 	}
 	bare := Router(Deps{Store: st, AuthSigner: signer})
 	for _, path := range []string{"/api/v1/analytics/usage?from=1&to=2", "/api/v1/analytics/key-usage"} {

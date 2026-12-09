@@ -21,8 +21,10 @@ const (
 	SelectionSchema = 4
 	// KVOffloadSchema adds each version's KV offload declaration (ADR 0098).
 	KVOffloadSchema = 5
+	// OmniSchema carries the optional vLLM-Omni declaration on each image version.
+	OmniSchema = 6
 	// RunnerSchema is the schema the runner catalog generator writes.
-	RunnerSchema = KVOffloadSchema
+	RunnerSchema = OmniSchema
 )
 
 type Manifest struct {
@@ -73,6 +75,8 @@ type ManifestVersion struct {
 	// KVOffload is what the version's engine build declares about the
 	// engine's native KV offload (ADR 0098); nil declares nothing.
 	KVOffload *KVOffload `json:"kv_offload,omitempty"`
+
+	VLLMOmni *bool `json:"vllm_omni,omitempty"` // nil means the catalog has no evidence for this version.
 }
 
 // KVOffload is one image version's KV offload declaration (ADR 0098). Each
@@ -135,6 +139,9 @@ func (m Manifest) Validate() error {
 		for _, v := range s.Versions {
 			if m.SchemaVersion < SelectionSchema && (v.AutoSelect != "" || v.RegistryDigest != "") {
 				return fmt.Errorf("%s: selection policy and registry digest require schema %d", v.ImageRef, SelectionSchema)
+			}
+			if v.VLLMOmni != nil && m.SchemaVersion < OmniSchema {
+				return fmt.Errorf("%s: vllm_omni requires schema %d", v.ImageRef, OmniSchema)
 			}
 			if v.KVOffload != nil {
 				if m.SchemaVersion < KVOffloadSchema {

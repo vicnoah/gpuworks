@@ -27,6 +27,9 @@ func (e *Engine) applyDeviceInjectionForLaunch(ctx context.Context, ws *runtime.
 		if accelerator.RequiresDeviceSelection(e.prober.Vendor()) {
 			return gpu.DeviceSelectionError(e.prober.Vendor())
 		}
+		if inj, ok := gpu.UngrantedLaunch(e.prober, target); ok {
+			applyRuntimeInjection(ws, inj, nil, target)
+		}
 		return nil
 	}
 	inj := gpu.ResolveInjection(ctx, e.prober, gpu.InjectionRequest{Indexes: indexes, Runtime: target, NNodes: nNodes, DockerArgs: ws.DockerArgs, Env: ws.Env})

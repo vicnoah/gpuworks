@@ -22,7 +22,7 @@ func (s *Store) CheckBusinessReads(ctx context.Context) error {
 	// Store holds mutexes, so this read uses its own value instead of copying s.
 	// A replicated store reads on connections of its own, never behind the
 	// business pool's statements (ADR 0109 decision 14).
-	scoped := &Store{db: s.readinessHandle().WithContext(ctx)}
+	scoped := &Store{db: s.readinessHandle().WithContext(ctx), storeState: &storeState{}}
 	if err := scoped.RequireServingMaintenancePhase(ctx); err != nil {
 		return err
 	}
@@ -56,12 +56,35 @@ func (s *Store) readinessHandle() *gorm.DB {
 	return s.db
 }
 
+// SetDatabaseNodeLeader installs the source DatabaseNodeLeader reads. The
+// native runtime installs its database's node verdict while it opens the
+// store; a test installs one before it shares the store. It is not
+// synchronized with the readers, so it is not called once the store is in
+// use. A nil source leaves the previous one in place, and a zero Store,
+// which has no shared state, ignores it, as its DatabaseNodeLeader answers
+// as a store without a node.
+func (s *Store) SetDatabaseNodeLeader(node func() cluster.NodeLeader) {
+	if node == nil || s == nil || s.storeState == nil {
+		return
+	}
+	s.nodeLeader = node
+}
+
 // DatabaseNodeLeader is what this member's own database node says about its
 // leader (ADR 0109 decision 14); a store without a node of its own always
 // knows one. It does no I/O.
 func (s *Store) DatabaseNodeLeader() cluster.NodeLeader {
-	if s == nil || s.nodeLeader == nil {
+	if s == nil || s.storeState == nil || s.nodeLeader == nil {
 		return cluster.NodeLeader{Known: true}
 	}
 	return s.nodeLeader()
+}
+
+// DatabaseHandoverNode is this member's own database node for a handover of
+// the leadership (ADR 0125 decision 9); false on a store without one.
+func (s *Store) DatabaseHandoverNode() (cluster.HandoverNode, bool) {
+	if s == nil || s.storeState == nil || s.handoverNode == nil {
+		return cluster.HandoverNode{}, false
+	}
+	return *s.handoverNode, true
 }

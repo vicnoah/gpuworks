@@ -34,7 +34,7 @@ func TestRemainingMigrationsPreserveLegacyNodeGPUAndTopologyFields(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatalf("remaining migrations: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestBenchmarkCleanupReconcilesOccupiedMigrationVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestOutOfBandRecoveryMigratesWhenVersion50IsOccupied(t *testing.T) {
 		}
 	}
 
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatal(err)
 	}

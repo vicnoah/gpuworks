@@ -142,6 +142,57 @@ func TestModelFileEvictionConflictListsDeploymentIDs(t *testing.T) {
 	}
 }
 
+// A model file is platform data every tenant's deployments may use, so the
+// refusal to evict it names only the caller's tenant's deployments and counts
+// the others in other_tenants (ADR 0099 decision 7): an id of another tenant
+// is in neither the params nor the message. The caller's own deployment is
+// named as before, which shows the fixture refuses on a reference at all.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestModelFileEvictionConflictNamesOnlyTheCallersTenant ./internal/server/api/
+func TestModelFileEvictionConflictNamesOnlyTheCallersTenant(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mine bool
+	}{{"with a deployment of its own", true}, {"used only by another tenant", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := modelEvictionStore(t, "tenants")
+			model, node := modelEvictionFixture(t, st)
+			if _, err := st.UpsertModelFile(&store.ModelFile{ModelID: model.ID, NodeID: node.ID, State: proto.MFPresent, Path: "org/model"}); err != nil {
+				t.Fatal(err)
+			}
+			// The caller's account is the default tenant's account 1, so
+			// the router (which makes it) comes before the second tenant.
+			router, token := modelEvictionRouter(t, st, nil)
+			var mine *store.Deployment
+			if tc.mine {
+				var err error
+				if mine, err = createDeployment(st, &store.Deployment{Name: "mine", ModelID: model.ID, NodeID: node.ID, State: "active"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			carol, _, err := st.InTenant(2).CreateExternalUser("carol", "acme", "corp:9")
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs, err := createDeployment(st, &store.Deployment{TenantID: 2, OwnerAccountID: carol.ID, Name: "their-secret", ModelID: model.ID, NodeID: node.ID, State: "active"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := modelEvictionRequest(t, router, token, fmt.Sprintf("/api/v1/models/%d/nodes/%s", model.ID, node.UUID))
+			want := fmt.Sprintf("{\"code\":\"%s\",\"error\":\"model file is referenced by active deployments [] and 1 of other tenants\",\"params\":{\"deployment_ids\":[],\"other_tenants\":1}}\n", ErrorModelInUse)
+			if mine != nil {
+				want = fmt.Sprintf("{\"code\":\"%s\",\"error\":\"model file is referenced by active deployments [%d] and 1 of other tenants\",\"params\":{\"deployment_ids\":[%d],\"other_tenants\":1}}\n", ErrorModelInUse, mine.ID, mine.ID)
+			}
+			if response.Code != http.StatusConflict || response.Body.String() != want {
+				t.Fatalf("conflict = %d %s\nwant %s (another tenant's deployment is %d)", response.Code, response.Body.String(), want, theirs.ID)
+			}
+		})
+	}
+}
+
 func TestModelFileEvictionNotFoundWireContract(t *testing.T) {
 	st := modelEvictionStore(t, "not_found")
 	model, _ := modelEvictionFixture(t, st)
@@ -207,4 +258,31 @@ func modelEvictionRequest(t *testing.T, router http.Handler, token, path string)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+// A deployment deleted between the reference and the read of its tenant
+// keeps the file no longer and belongs to no tenant: MODEL_IN_USE neither
+// names it nor counts it among other tenants'.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestModelFileConflictLeavesOutADeploymentDeletedMeanwhile ./internal/server/api/
+func TestModelFileConflictLeavesOutADeploymentDeletedMeanwhile(t *testing.T) {
+	referenced := &store.ModelFileReferencedError{
+		DeploymentIDs: []uint{3, 4, 5},
+		Tenants:       map[uint]store.TenantID{3: store.DefaultTenantID, 5: 2},
+	}
+	for _, c := range []struct {
+		tenant uint
+		want   string
+	}{
+		{uint(store.DefaultTenantID), `{"code":"MODEL_IN_USE","error":"model file is referenced by active deployments [3] and 1 of other tenants","params":{"deployment_ids":[3],"other_tenants":1}}`},
+		{2, `{"code":"MODEL_IN_USE","error":"model file is referenced by active deployments [5] and 1 of other tenants","params":{"deployment_ids":[5],"other_tenants":1}}`},
+		{3, `{"code":"MODEL_IN_USE","error":"model file is referenced by active deployments [] and 2 of other tenants","params":{"deployment_ids":[],"other_tenants":2}}`},
+	} {
+		r := as(httptest.NewRequest(http.MethodDelete, "/api/v1/models/1/nodes/n1", nil), auth.Claims{UserID: 1, Username: "admin", Role: auth.RoleAdmin, TenantID: c.tenant})
+		rec := httptest.NewRecorder()
+		writeModelFileReferenced(rec, r, fmt.Errorf("evict: %w", referenced))
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != c.want {
+			t.Errorf("tenant %d: %d %s, want 409 %s", c.tenant, rec.Code, rec.Body, c.want)
+		}
+	}
 }

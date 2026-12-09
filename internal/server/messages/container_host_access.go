@@ -15,4 +15,13 @@ const (
 	// path equals, lies inside or is a parent of a protected host directory
 	// (ADR 0129 decision 3). Params: host_path (as written), protected.
 	ErrorMountHostPathHostAccessRefused = "MOUNT_HOST_PATH_HOST_ACCESS_REFUSED"
+	// ErrorEnvHostAccessRefused reports an environment key that turns on a
+	// vendor runtime's device switch (ADR 0129 decision 8), handing host
+	// devices beyond the cards to the container. Params: key.
+	ErrorEnvHostAccessRefused = "ENV_HOST_ACCESS_REFUSED"
+	// ErrorEnvPlatformOwnedRefused reports an environment key the vendor's
+	// runtime reads to change host state or what it mounts, which only the
+	// platform sets (ADR 0129 decision 8); no setting allows it. Params:
+	// key.
+	ErrorEnvPlatformOwnedRefused = "ENV_PLATFORM_OWNED_REFUSED"
 )

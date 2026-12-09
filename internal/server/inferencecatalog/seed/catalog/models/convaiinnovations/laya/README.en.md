@@ -42,3 +42,22 @@ so use a two-option `choice` when a yes/no answer must be stable; probabilities 
 - The repository root also carries the multilingual and typed-decisions checkpoints, so the download is about 2.4 GB; only the root checkpoint runs.
 - License: Apache-2.0.
 - Model page: <https://huggingface.co/convaiinnovations/laya>
+
+## GPUWorks benchmark results
+
+### NVIDIA Turing and newer · FP16 (`fp16-callable-nvidia`) · GeForce RTX 2080 Ti × 1 (22.0 GiB per device)
+
+Measurement recorded on 2026-12-07 (UTC+8). Engine `callable` (framework version unlabelled by the image), image `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`, runtime image ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`. Deployment parallelism was `TP=1`.
+
+Weights came from `convaiinnovations/laya` on ModelScope. The recorded weight revision was `062105b24939`. Requests went through the GPUWorks gateway. One warm-up request preceded measurement.
+
+Decisions (one yes/no question per request)
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.059 s | 15.373 req/s | 0.064 s | 0.087 s | 0.325 s |
+| 4 | 8 | 1.096 s | 3.596 req/s | 1.088 s | 2.091 s | 2.225 s |
+
+In the measurement, concurrency 1 submitted 5 and kept 5, concurrency 4 submitted 8 and kept 8. No requests failed or were excluded at these points. Warm-up ran separately. C1 ran first; C4 reused the runtime state left by C1 and had no separate warm-up. P50 summarizes the small samples shown in the table.
+
+End-to-end p50 at concurrency 4 was 18.55× the concurrency-1 value. Overall throughput fell by 76.6%. The data does not isolate queueing, first-batch processing, or generation time.

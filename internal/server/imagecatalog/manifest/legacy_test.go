@@ -141,3 +141,16 @@ func TestSchema4ProjectionMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestOmniDeclarationRequiresSchema6(t *testing.T) {
+	for _, value := range []*bool{new(true), new(false)} {
+		m := kvManifest(nil)
+		m.Series[0].Versions[0].VLLMOmni = value
+		for _, schema := range []int{3, 4, 5} {
+			m.SchemaVersion = schema
+			if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "vllm_omni requires schema 6") {
+				t.Fatalf("schema %d accepted Omni declaration: %v", schema, err)
+			}
+		}
+	}
+}

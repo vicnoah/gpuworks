@@ -14,7 +14,7 @@ import (
 
 func TestBenchmarkReportLinksSurviveOpeningLocalExport(t *testing.T) {
 	st, signer, _ := newSessionRouter(t)
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "offline export", State: "done"}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "offline export", State: "done"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

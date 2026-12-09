@@ -212,7 +212,7 @@ func newCappedProxy(t *testing.T, maxBody int64, upstreamHit *bool) (*Proxy, str
 	if _, err := st.CreateInstance(&store.Instance{UUID: "omni-cap", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, Ports: "[30000]"}); err != nil {
 		t.Fatal(err)
 	}
-	apiKey, err := st.CreateAPIKey("cap-test", 0)
+	apiKey, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("cap-test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

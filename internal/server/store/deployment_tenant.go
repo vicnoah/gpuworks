@@ -15,8 +15,9 @@ import (
 // inserts (ADR 0099 decision 6). These read the tenant and write the event.
 
 // deploymentTenants is the tenant of each of the deployments ids that
-// exists, read across tenants for a platform flow that writes under them
-// (deploymentTenant).
+// exists, read across tenants: for a platform flow that writes under them
+// (deploymentTenant), for a refusal or timeline that names only the
+// caller's tenant's deployments, and for the usage fill.
 func deploymentTenants(db *gorm.DB, ids []uint) (map[uint]TenantID, error) {
 	out := make(map[uint]TenantID, len(ids))
 	if len(ids) == 0 {

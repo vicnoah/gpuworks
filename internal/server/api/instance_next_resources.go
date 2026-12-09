@@ -21,8 +21,8 @@ func containerResourcesDTO(r *proto.ContainerResources) *dto.ContainerResources 
 // with (ADR
 // 0121 decision 3): the deployment, its template snapshot and the site
 // default, each read once, resolved for the instance's own cards.
-func (a *apiHandlers) fillNextResources(d *dto.Instance, in *store.Instance) {
-	dep, err := a.d.Store.GetDeployment(in.DeploymentID)
+func (a *apiHandlers) fillNextResources(tenant *store.TenantStore, d *dto.Instance, in *store.Instance) {
+	dep, err := tenant.Deployment(in.DeploymentID)
 	if err != nil {
 		return
 	}

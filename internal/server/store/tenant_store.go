@@ -10,6 +10,9 @@ import "gorm.io/gorm"
 type TenantStore struct {
 	s  *Store
 	id TenantID
+	// deploymentCap is the most deployments the tenant may hold, counted
+	// in the transaction that inserts one (WithDeploymentCap); nil for none.
+	deploymentCap *int64
 }
 
 // InTenant is the store's handle on one tenant's accounts and external
@@ -31,11 +34,12 @@ func (s *Store) defaultTenant() *TenantStore { return s.InTenant(DefaultTenantID
 
 // credentialOwners is db on the users of the default tenant, where the
 // account behind a credential is read (ADR 0094 decision 4): a management
-// session, platform token or sign-in ticket found by its hash, or an API key
-// found by its prefix. The credential does not record its tenant until step 2
-// of ADR 0094 (API keys) or its step 3 (the others), so until then its account is read in the
-// default tenant with the predicate written out: an account of another
-// tenant reads as missing and its credential is refused. Each call is counted
+// session, platform token or sign-in ticket found by its hash. The credential
+// does not record its tenant until step 3 of ADR 0094, so until then its
+// account is read in the default tenant with the predicate written out: an
+// account of another tenant reads as missing and its credential is refused.
+// An API key records its tenant (ADR 0099 decision 4), and its owner is read
+// in that tenant (apiKeyOwnerRefused). Each call is counted
 // by the budget store_credential_owner_reads, which only shrinks: when a
 // credential stores its tenant, its read moves to that tenant's handle.
 func credentialOwners(db *gorm.DB) *gorm.DB {

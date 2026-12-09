@@ -38,18 +38,23 @@ func BatchTerminal(status string) bool {
 //
 // Ownership: tenant.
 type BatchFile struct {
-	ID       string `gorm:"primaryKey;size:48;index:idx_batch_files_user_created,priority:3;index:idx_batch_files_created,priority:2"`
-	UserID   uint   `gorm:"not null;default:0;index:idx_batch_files_user_created,priority:1"`
-	APIKeyID uint   `gorm:"not null;default:0"`
-	Purpose  string `gorm:"size:16;not null"`
-	Filename string `gorm:"size:255;not null"`
-	Bytes    int64  `gorm:"not null;default:0"`
+	ID string `gorm:"primaryKey;size:48;index:idx_batch_files_user_created,priority:3;index:idx_batch_files_created,priority:2;index:idx_batch_files_tenant_created,priority:3"`
+	// TenantID is the tenant the file belongs to (ADR 0099 decision 1): its
+	// uploader's, or for an output its batch's. No default (ADR 0094
+	// decision 6). idx_batch_files_tenant_created lists one tenant's files
+	// newest first with no sort.
+	TenantID TenantID `gorm:"not null;check:tenant_id > 0;index:idx_batch_files_tenant_created,priority:1"`
+	UserID   uint     `gorm:"not null;default:0;index:idx_batch_files_user_created,priority:1"`
+	APIKeyID uint     `gorm:"not null;default:0"`
+	Purpose  string   `gorm:"size:16;not null"`
+	Filename string   `gorm:"size:255;not null"`
+	Bytes    int64    `gorm:"not null;default:0"`
 	// Lines is the number of requests in an input file; zero for an output.
 	Lines int `gorm:"not null;default:0"`
 	// Endpoint is the url every request of an input file asks for; empty when
 	// they differ, which no batch accepts.
 	Endpoint  string    `gorm:"size:40;not null;default:''"`
-	CreatedAt time.Time `gorm:"index:idx_batch_files_user_created,priority:2;index:idx_batch_files_created,priority:1"`
+	CreatedAt time.Time `gorm:"index:idx_batch_files_user_created,priority:2;index:idx_batch_files_created,priority:1;index:idx_batch_files_tenant_created,priority:2"`
 }
 
 // Batch is one asynchronous batch of requests over an input file. The counts
@@ -59,14 +64,20 @@ type BatchFile struct {
 //
 // Ownership: tenant.
 type Batch struct {
-	ID               string `gorm:"primaryKey;size:48;index:idx_batches_user_created,priority:3;index:idx_batches_created,priority:2"`
-	UserID           uint   `gorm:"not null;default:0;index:idx_batches_user_created,priority:1"`
-	APIKeyID         uint   `gorm:"not null;default:0"`
-	Endpoint         string `gorm:"size:40;not null"`
-	InputFileID      string `gorm:"size:48;not null;index"`
-	OutputFileID     string `gorm:"size:48;not null;default:''"`
-	ErrorFileID      string `gorm:"size:48;not null;default:''"`
-	CompletionWindow string `gorm:"size:8;not null"`
+	ID string `gorm:"primaryKey;size:48;index:idx_batches_user_created,priority:3;index:idx_batches_created,priority:2;index:idx_batches_tenant_created,priority:3"`
+	// TenantID is the tenant the batch belongs to (ADR 0099 decision 1):
+	// its creator's, which is its API key's. No default (ADR 0094 decision
+	// 6). idx_batches_tenant_created lists one tenant's batches newest
+	// first with no sort; idx_batches_tenant_user counts an account's (ADR
+	// 0102).
+	TenantID         TenantID `gorm:"not null;check:tenant_id > 0;index:idx_batches_tenant_created,priority:1;index:idx_batches_tenant_user,priority:1"`
+	UserID           uint     `gorm:"not null;default:0;index:idx_batches_user_created,priority:1;index:idx_batches_tenant_user,priority:2"`
+	APIKeyID         uint     `gorm:"not null;default:0"`
+	Endpoint         string   `gorm:"size:40;not null"`
+	InputFileID      string   `gorm:"size:48;not null;index"`
+	OutputFileID     string   `gorm:"size:48;not null;default:''"`
+	ErrorFileID      string   `gorm:"size:48;not null;default:''"`
+	CompletionWindow string   `gorm:"size:8;not null"`
 	// ModelOverride is the served name every request of the batch is sent to,
 	// replacing its line's own body.model; empty when each line names its own.
 	ModelOverride string `gorm:"size:128;not null;default:''"`
@@ -83,7 +94,7 @@ type Batch struct {
 	Completed        int       `gorm:"not null;default:0"`
 	Failed           int       `gorm:"not null;default:0"`
 	CheckpointOffset int64     `gorm:"not null;default:0"`
-	CreatedAt        time.Time `gorm:"index:idx_batches_user_created,priority:2;index:idx_batches_created,priority:1"`
+	CreatedAt        time.Time `gorm:"index:idx_batches_user_created,priority:2;index:idx_batches_created,priority:1;index:idx_batches_tenant_created,priority:2"`
 	ExpiresAt        time.Time `gorm:"not null"`
 	InProgressAt     *time.Time
 	FinalizingAt     *time.Time

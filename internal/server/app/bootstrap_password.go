@@ -78,7 +78,7 @@ func bootstrapAdminAccount(cfg Config, st *store.Store, log *slog.Logger, polici
 // hasLiveAPIKey reports whether an unrevoked API key exists: a best-effort read
 // for the startup hint, not a security decision.
 func hasLiveAPIKey(st *store.Store) bool {
-	keys, err := st.ListAPIKeys()
+	keys, err := st.ListAPIKeysAcrossTenants()
 	if err != nil {
 		return true // Unknown: stay quiet rather than hint wrongly.
 	}

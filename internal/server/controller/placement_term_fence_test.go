@@ -123,11 +123,11 @@ func TestAPlacementFromAStaleTermDoesNotCommit(t *testing.T) {
 			return
 		}
 		fresh := New(newStore, hub, nil)
-		fresh.SetInferenceNodeLifecycleHandler(fencePauseService(nodes[0].UUID, pause))
+		fresh.SetLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, pause)})
 		newTerm = fresh.reconcileDeployment(ctx, dep.ID)
 	}
 	old := New(oldStore, hub, nil)
-	old.SetInferenceNodeLifecycleHandler(fencePauseService(nodes[0].UUID, pause))
+	old.SetLaunchGates(LaunchGates{InferenceNode: fencePauseService(nodes[0].UUID, pause)})
 	oldPass := old.reconcileDeployment(ctx, dep.ID)
 	if newTerm != nil {
 		t.Fatalf("the new term's placement: %v", newTerm)

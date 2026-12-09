@@ -80,11 +80,11 @@ func TestGridAccumulatesAcrossFlushesAndBuckets(t *testing.T) {
 		}
 	}
 
-	byDep, err := s.RequestsByDeployment(ctx, 0, 0)
+	byDep, err := s.RequestsByDeploymentAcrossTenants(ctx, 0, 0)
 	if err != nil || !reflect.DeepEqual(byDep, map[uint]int64{1: 4, 2: 1}) {
 		t.Fatalf("RequestsByDeployment = %v, %v; want every request per deployment", byDep, err)
 	}
-	if byDep, err := s.RequestsByDeployment(ctx, b2, 0); err != nil || !reflect.DeepEqual(byDep, map[uint]int64{1: 1}) {
+	if byDep, err := s.RequestsByDeploymentAcrossTenants(ctx, b2, 0); err != nil || !reflect.DeepEqual(byDep, map[uint]int64{1: 1}) {
 		t.Fatalf("RequestsByDeployment from bucket 2 = %v, %v", byDep, err)
 	}
 

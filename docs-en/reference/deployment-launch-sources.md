@@ -317,6 +317,7 @@ While the security setting `container_host_access` (off by default, changed by a
 | nerdctl's `--rootfs` | Anything but `--rootfs=false` |
 | nerdctl's `--log-driver`, `--log-opt` | A logging driver starting with `binary://`; `log-path=` |
 | `--sysctl` | A key outside the Pod Security Baseline safe set |
+| `--annotation`, and `--label`/`-l` (nerdctl hands labels to the runtime as annotations) | The key asks for CDI devices: its prefix before the first `/` ends with `cdi.k8s.io`, such as `cdi.k8s.io/<name>` or `nvidia.cdi.k8s.io/<name>`, whatever the case |
 | A mount row's `host_path` | Cleaned as written, it equals, lies inside or is a parent of one of these directories: `/etc`, `/root`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/var/lib`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/opt/gpuworks` (not `/opt/gpuworks/models` or below) |
 
 - When refused, evaluation reports `DOCKER_ARG_HOST_ACCESS_REFUSED` (`arg`, `option`) beside the docker arguments control and `MOUNT_HOST_PATH_HOST_ACCESS_REFUSED` (`host_path`, `protected`) beside the mount rows, all at once; create, edit and clone return 400 with the same code and params.
@@ -324,6 +325,22 @@ While the security setting `container_host_access` (off by default, changed by a
 - A template spec's own `docker_args` stating these items is not refused, only warned about: only a platform administrator can write templates. Arguments the platform adds itself (RDMA, memlock) do not count.
 - Deployments already carrying these items keep running, and restart, wake and the like do not judge them again; an edit may keep the items the deployment already has (another spelling is the same item), items it adds are judged by the switch; a clone is judged as a new deployment.
 - Mounts are judged by the path as written; symlinks on the node are not resolved.
+- Other annotations are not refused; the deployment layer and the template layer both get the warning `DOCKER_ARG_ANNOTATION` (`arg`). An annotation asking for CDI devices is judged by the table above: when the node's runtime reads such annotations (the nvidia runtime, containerd's CRI), one row such as `cdi.k8s.io/<name>=nvidia.com/gpu=all` gives the container every GPU on the node, see ADR 0129 decision 2.
+
+### Environment Variables Vendor Runtimes Read
+
+Among the keys in a deployment's `env` and an image's own `ENV`, some are read by a vendor's container runtime or runtime library to decide which devices the container gets, or to change what the runtime mounts ([ADR 0129](../adr/0129-container-host-access-refused-by-default.md) decision 8). Which keys belong to which vendor, and to which class, is written in each vendor's own definition (`internal/accelerator`); the server judges the union over all vendors.
+
+| Class | Keys | When the deployment writes them itself |
+|---|---|---|
+| Card selection | `NVIDIA_VISIBLE_DEVICES`, `HCU_VISIBLE_DEVICES`, `VHCU_VISIBLE_DEVICES`, `AMD_VISIBLE_DEVICES`, keys starting with `DOCKER_RESOURCE_`, `ASCEND_VISIBLE_DEVICES` | Accepted; evaluation warns `ENV_IGNORED` (`key`): the platform picks the cards, and the agent makes the key unread at every start |
+| Device switches | `NVIDIA_MOFED`, `NVIDIA_GDS`, `NVIDIA_NVSWITCH`, `NVIDIA_GDRCOPY`, `NVIDIA_IMEX_CHANNELS`, when the value is neither empty nor the off value (`disabled`, `void` for IMEX) | As the items of the previous section: refused while `container_host_access` is off (`ENV_HOST_ACCESS_REFUSED`, `key`), accepted with a warning while it is on (`ENV_HOST_ACCESS`) |
+| Platform-owned | `ASCEND_VNPU_SPECS`, `ASCEND_RUNTIME_OPTIONS`, when they have a value | Refused, with no switch (`ENV_PLATFORM_OWNED_REFUSED`, `key`) |
+| Runtime options | `ASCEND_RUNTIME_MOUNTS`, `ASCEND_ALLOW_LINK` | Accepted; evaluation warns `ENV_VENDOR_RUNTIME_OPTION` (`key`) |
+
+- Refusals are reported beside the environment rows (`container_env_rows`), all at once; create, edit and clone return 400 with the same code and params.
+- A template spec's own `env` stating these keys is not refused; each one is warned about (`ENV_PLATFORM_OWNED` for the platform-owned class).
+- Existing deployments are as in the previous section: an edit may keep the device switches and platform-owned keys it already has (the same name and value is the same item, and the preview warns), and a clone is judged as a new deployment.
 
 ## Startup Wait Limit
 
@@ -378,13 +395,16 @@ The agent does not reconstruct catalog, image, or command semantics. It only mak
 5. For a multi-node rank with a peers file, writes it as a read-only file and mounts it at `/gpuworks/peers.json`; see "Multi-Node Peers File".
 6. Sets the KV disk tier mount source and quota.
 7. **Device injection** (overrides env with the same name and replaces existing `--gpus`/`--runtime`):
-   - NVIDIA: `--gpus "device=…"` + `CUDA_VISIBLE_DEVICES` numbered from 0
-   - Hygon: `--device` kfd/DRM, `/opt/hyhal`, `--group-add video`, `HIP/ROCR/HYGON_VISIBLE_DEVICES`
-   - Ascend docker: `--runtime ascend` + `ASCEND_VISIBLE_DEVICES`, etc.; Ascend nerdctl: `/dev/davinci*` devices and driver mounts
+   - NVIDIA: `--gpus "device=…"` + `CUDA_VISIBLE_DEVICES` numbered from 0; on docker and nerdctl, `NVIDIA_VISIBLE_DEVICES=void` whatever the deployment or the image says (`--gpus` hands the cards to the toolkit, so only a node whose default runtime is NVIDIA's reads this value; in a Kubernetes pod it is the selected cards). An instance granted no cards gets `void` and the device switches' off values too (GWKS-903)
+   - Hygon: `--runtime runc`, `--device` kfd/DRM, `/opt/hyhal`, `--group-add video`, `HIP/ROCR/HYGON_VISIBLE_DEVICES`
+   - AMD: `--runtime runc`, `--device` kfd and the selected cards' render nodes
+   - Ascend docker: `--runtime ascend` + `ASCEND_VISIBLE_DEVICES`, etc.; Ascend nerdctl: `/dev/davinci*` devices and driver mounts (nerdctl does not read containerd's CRI default runtime and runs runc already)
    - PPU: `/dev/alixpu*` devices, `NVIDIA_VISIBLE_DEVICES=void`, `CUDA_VISIBLE_DEVICES`
    - Kunlunxin: Linux amd64 / Docker whole-card TP. Recheck each selected card’s UUID/BDF/minor and sysfs identity, then inject only its `/dev/xpuN` plus `/dev/xpuctrl`. Occupancy comes from the common compute-process inventory, not memory usage alone. Template options use the common administrator contract, with no vendor-specific Docker option filter. See the [support matrix](support-matrix.md) for native multi-node requirements.
+   - `--runtime runc` keeps a node whose default runtime is a vendor's from adding cards by environment variable; a Kubernetes pod does not carry it (the kubelet's default runtime is runc already).
+   - The vendor's device switches and platform-owned keys that the launch configuration does not state are written with their off value by the runtime driver when it starts the container (docker, nerdctl, Kubernetes; not into the workload's env), over the image's own: NVIDIA's `NVIDIA_GDS`, `NVIDIA_MOFED`, `NVIDIA_NVSWITCH` and `NVIDIA_GDRCOPY` get `disabled`, `NVIDIA_IMEX_CHANNELS` gets `void`; Ascend's `ASCEND_VNPU_SPECS` and `ASCEND_RUNTIME_OPTIONS` get an empty value. See [Environment Variables Vendor Runtimes Read](#厂商运行时读取的环境变量).
 8. **dGPU partitioning**: the server sends only the GPU memory limit, compute percentage, and backend name; all injection happens in the agent:
-   - HAMi-core: mounts `libvgpu.so`; sets `LD_PRELOAD`, `CUDA_DEVICE_MEMORY_LIMIT_<i>`, and `CUDA_DEVICE_SM_LIMIT` when the deployment carries a compute percentage (deployment requests currently do not accept a compute percentage; see [dGPU Explained](../explanation/dgpu.md))
+   - HAMi-core: mounts `libvgpu.so`; sets `LD_PRELOAD`, `CUDA_DEVICE_MEMORY_LIMIT_<i>`, and `CUDA_DEVICE_SM_LIMIT` when the deployment carries a compute percentage (deployment requests currently do not accept a compute percentage; see [dGPU Explained](../explanation/dgpu.md)). The keys HAMi-core reads for its limits are removed from the launch configuration before the platform's values are written: the memory limit (`CUDA_DEVICE_MEMORY_LIMIT` and `_<i>`), the shared cache path `CUDA_DEVICE_MEMORY_SHARED_CACHE` and `CUDA_REDIRECT` always, the compute keys (`CUDA_DEVICE_SM_LIMIT` and `_<i>`, `GPU_CORE_UTILIZATION_POLICY`) only when the platform limits compute. When the deployment or the template states one of the first group and the deployment is an NVIDIA slice (a memory limit, with backend `nvidia-dgpu` or none named), evaluation and the edit preview warn `ENV_PARTITION_LIMIT_IGNORED` (`key`)
    - vcann-rt: mounts `libvruntime.so`, etc.; sets `ENPU_DSMI_HOOK=1` and `LD_LIBRARY_PATH`
    - HGGC: mounts `hggc_quota.so`, etc.; sets `LD_PRELOAD` and `HGGC_DEVICE_MEMORY_LIMIT_<i>`
 
@@ -445,11 +465,12 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 <!-- translation-source-sha256: f7477b3329db98d912ad95cf7ff04e3cce49afa299dcc0a42f6e51f1bf70cdf1 ### Container CPU and Memory Limits -->
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
 <!-- translation-source-sha256: c030419fbac669d444e937e6a59a9ab381818dc1cdd03428c23a5d7f343f166c ### Disallowed Docker Arguments -->
-<!-- translation-source-sha256: 55d51d1ab5ee0e734c12e90711ad6cbf52c3fc87d5527db2ba2f9f270c15cf1f ### Items That Take Host Access -->
+<!-- translation-source-sha256: acbc9c6908e312c1b2a3b3c5106c95e4bf6b9511665a6bf1c5020647865f72d2 ### Items That Take Host Access -->
+<!-- translation-source-sha256: 13ed96d4f837d2c998271123794b6045552ece0b226e2d96380f21679b47211e ### Environment Variables Vendor Runtimes Read -->
 <!-- translation-source-sha256: 99b335171c079ef2ccccf80c3e3dd11b85713797d865528d365392695d2b9565 ## Startup Wait Limit -->
 <!-- translation-source-sha256: 26d8436b6d37095616a101da2443a1ef6de6e162268e69fb1fe09d8f3e77b157 ## Environment Variable Layers -->
 <!-- translation-source-sha256: 5db8a885d66eb6f5288f23c22744d0c85031fbd017e3af540a33d47061712e2d ## Variable Expansion -->
-<!-- translation-source-sha256: d53ef11b886a3bc5b3251a8a1c4ad708fddcad85198e71565d60cc3318f04198 ## Agent Injection -->
+<!-- translation-source-sha256: 38e730186c44012ec302aafdf7bd2e7436355222231687e119dd6edd8177ef7d ## Agent Injection -->
 <!-- translation-source-sha256: 8726e92ccab82993e82b6a6784882697af08ee5e4c185866e0f9d09e50c13d99 ## Runtime Assembly -->
 <!-- translation-source-sha256: 7458cea11e4c8b0e87bcf9b6871c25b82d6f36953dc9b2116d085dc942761d5e ## Related Documentation -->
 <!-- translation-localized-code-block: 87810a25cc9d7f6adbb697b3c419cb2727115525f01d20d8ba378215c02d16e7 9f5706e114d2dd907dd8185a9c7d45f2bdd0387155df33a59bb6930888f598f1 Translate explanatory comments and placeholders in runtime assembly illustration. -->

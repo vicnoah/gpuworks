@@ -13,15 +13,16 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 func TestRevokedKeyRejectsNewGatewayRequestWhileEarlierVerificationIsBlocked(t *testing.T) {
 	rig := newKeyScopeRig(t)
-	key, err := rig.st.CreateAPIKey("revoke-during-verification", 0)
+	key, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("revoke-during-verification", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := rig.st.CreateAPIKey("keep-authentication-enabled", 0)
+	other, err := rig.st.InTenant(store.DefaultTenantID).CreateAPIKey("keep-authentication-enabled", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestRevokedKeyRejectsNewGatewayRequestWhileEarlierVerificationIsBlocked(t *
 	case <-ctx.Done():
 		t.Fatal("earlier request did not read the live key")
 	}
-	if err := rig.st.RevokeAPIKey(prefix); err != nil {
+	if err := rig.st.InTenant(store.DefaultTenantID).RevokeAPIKey(prefix); err != nil {
 		t.Fatal(err)
 	}
 	if status := request(other); status != http.StatusOK {

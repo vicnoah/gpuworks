@@ -43,6 +43,7 @@ import { createRefreshCoalescer } from "./evaluations/evaluationRefresh";
 import { localizedText } from "../i18n/localizedText";
 import { apiErrorText } from "../apiError";
 import { useCopy } from "../components/CopyButton";
+import { useCopyDeploymentExample } from "./useCopyDeploymentExample";
 import { migrateDeploymentColumnPrefs } from "./deploymentColumnPrefs";
 import { HealthCheckHelp, HealthTag } from "../components/DeploymentHealth";
 
@@ -148,7 +149,7 @@ export default function DeploymentsPage() {
   };
   const [deleting, setDeleting] = useState<DeploymentListItem | null>(null);
   const [templating, setTemplating] = useState<number | null>(null);
-  const copyCurl = async (dep: DeploymentListItem) => { await copy(deploymentCurl(window.location.origin, dep), { success: t("page.curlCopied") }); };
+  const [copyingCurl, copyCurl] = useCopyDeploymentExample(copy);
 
   function deploymentDeleted(id: number) {
     if (id === detailId) closeDetail();
@@ -169,8 +170,10 @@ export default function DeploymentsPage() {
             const op = d.operations?.[0];
             if (op) navigate(playgroundRoute(op, d.served_name || d.model_name));
           } },
+        // The command is the server's, built from the operation the model
+        // declares first; a model that declares none has nothing to copy.
         { key: "curl", label: curl, icon: <ApiOutlined />, hint: running ? curl : unavailable,
-          disabled: !running, onClick: () => void copyCurl(d) },
+          disabled: !running || !d.operations?.length, loading: copyingCurl === d.id, onClick: () => void copyCurl(d) },
       ],
       terminal: { key: "terminal", label: t("instanceTerminal.open"), icon: <CodeOutlined />,
         disabled: !["starting", "optimizing", "running", "partial", "sleeping", "asleep"].includes(state), onClick: () => void openTerminal(d) },
@@ -281,7 +284,7 @@ export default function DeploymentsPage() {
         const remove = { key: "delete", label: t("delete.button"), icon: <DeleteOutlined />, danger: true, onClick: () => setDeleting(d) };
         return <Space size={4}>
           {primary.map(action => <Tooltip key={action.key} title={action.hint}>
-            <Button type="text" size="small" aria-label={action.label} icon={action.icon} disabled={action.disabled} onClick={action.onClick} />
+            <Button type="text" size="small" aria-label={action.label} icon={action.icon} disabled={action.disabled} loading={action.loading} onClick={action.onClick} />
           </Tooltip>)}
           <Dropdown trigger={["click"]} menu={{ items: [{ ...terminal }, ...menu.map(item => ({ ...item })), { type: "divider" }, remove] }}>
             <Tooltip title={t("page.more")}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("page.more")} /></Tooltip>
@@ -617,10 +620,4 @@ function DeploymentRuntimeNodes({ dep }: { dep: Pick<Deployment, "runtime_nodes"
 // its replicas actually run on.
 function DeploymentTargetNodes({ dep }: { dep: Pick<Deployment, "node_uuid" | "node_name" | "node_names"> }) {
   return <>{deploymentTargetLabel(dep, dep.node_uuid)}</>;
-}
-
-// The copied request names the gateway's key header: every /v1 route needs
-// an API key, and a curl without one reads as if none were required.
-export function deploymentCurl(origin: string, dep: Pick<DeploymentListItem, "served_name" | "model_name">): string {
-  return `curl '${origin}/v1/chat/completions' -H 'Content-Type: application/json' -H "Authorization: Bearer <key>" -d '{"model":"${dep.served_name || dep.model_name}","messages":[{"role":"user","content":"hello"}]}'`;
 }

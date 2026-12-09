@@ -26,7 +26,8 @@ import (
 // by the rules a create is judged by and written in one change with the way
 // it reaches the instances. ?dry_run=1 answers the plan and writes nothing.
 func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -39,7 +40,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusConflict, ErrorDeploymentDeleting, "the deployment is being deleted", nil)
 		return
 	}
-	reqs, err := a.d.Store.DeploymentRequirements(dep.ID)
+	reqs, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -72,7 +73,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changes := deploymentChanges(a.d.Store, dep, reqs, next, nextReqs)
-	plan, err := a.deploymentEditPlan(dep, next, changes, draft.Revision)
+	plan, err := a.deploymentEditPlan(tenant, dep, next, changes, draft.Revision)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -105,6 +106,13 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The replicas the edit launches (a start, or more of them on a running
+	// deployment) are judged against the tenant's count limits as a start
+	// or a scale is (ADR 0102 decision 3.1).
+	if err := a.deployments().CheckEditCounts(dep, next, nextReqs, edit.Start); err != nil {
+		writeUseCaseErr(w, err)
+		return
+	}
 	// Nothing changed and nothing to start or replace: there is nothing to
 	// write. With instances on an earlier configuration, an apply of rolling
 	// or all with no change replaces them (ADR 0128).
@@ -113,7 +121,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
-		if err := a.checkRestartStorage(dep); err != nil {
+		if err := a.checkRestartStorage(tenant, dep); err != nil {
 			writeErr(w, http.StatusConflict, err)
 			return
 		}
@@ -126,7 +134,7 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	rollingReplicas := 0
 	if restartOnly && edit.Apply == store.EditApplyRolling {
 		var err error
-		if rollingReplicas, err = a.rollingRestartReplicas(dep); err != nil {
+		if rollingReplicas, err = a.rollingRestartReplicas(tenant, dep); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -163,12 +171,12 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 			"fields": strings.Join(fields, ", "), "count": len(fields), "apply": string(edit.Apply),
 		})
 	}
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if updatedReqs, err := a.d.Store.DeploymentRequirements(dep.ID); err == nil {
+	if updatedReqs, err := tenant.DeploymentRequirements(dep.ID); err == nil {
 		if fresh, err := a.deploymentDraft(updated, updatedReqs); err == nil {
 			plan.Revision = fresh.Revision
 		}

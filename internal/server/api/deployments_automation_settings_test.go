@@ -36,10 +36,10 @@ func TestScheduleRoutesRequireAuthAndFindTheirTarget(t *testing.T) {
 				t.Fatalf("%s %s = %d %s, want 401", route.method, route.tail, rec.Code, rec.Body)
 			}
 		}
-		if rows, _ := rig.st.LifecycleSchedules(rig.sleepable.ID); len(rows) != 1 {
+		if rows, _ := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedules(rig.sleepable.ID); len(rows) != 1 {
 			t.Fatalf("an unauthenticated request changed the schedule: %+v", rows)
 		}
-		if _, err := rig.st.LifecycleSchedule(rig.sleepable.ID, own.ID); err != nil {
+		if _, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.sleepable.ID, own.ID); err != nil {
 			t.Fatalf("unauthenticated delete removed the order: %v", err)
 		}
 	})
@@ -58,7 +58,7 @@ func TestScheduleRoutesRequireAuthAndFindTheirTarget(t *testing.T) {
 				t.Fatalf("read token %s %s = %d %s, want 403 PLATFORM_TOKEN_READ_ONLY", route.method, route.tail, rec.Code, rec.Body)
 			}
 		}
-		if rows, _ := rig.st.LifecycleSchedules(rig.sleepable.ID); len(rows) != 1 || rows[0].Minute != 8*60 {
+		if rows, _ := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedules(rig.sleepable.ID); len(rows) != 1 || rows[0].Minute != 8*60 {
 			t.Fatalf("a refused read-token request changed the schedule: %+v", rows)
 		}
 		if dep, _ := rig.st.GetDeployment(rig.sleepable.ID); dep.NodeReplaceAfterSec != 600 {
@@ -92,7 +92,7 @@ func TestScheduleRoutesRequireAuthAndFindTheirTarget(t *testing.T) {
 				t.Fatalf("another deployment's order: %s = %d %s", method, rec.Code, rec.Body)
 			}
 		}
-		if got, err := rig.st.LifecycleSchedule(rig.plain.ID, other.ID); err != nil || got.Minute != 9*60 || got.Action != store.ScheduleActionWake {
+		if got, err := rig.st.InTenant(store.DefaultTenantID).LifecycleSchedule(rig.plain.ID, other.ID); err != nil || got.Minute != 9*60 || got.Action != store.ScheduleActionWake {
 			t.Fatalf("another deployment's order was touched: %+v %v", got, err)
 		}
 		if rec := rig.do(rig.session, http.MethodPut, schedPath(rig.sleepable, "schedule/abc"), wakeBody); rec.Code != http.StatusNotFound {

@@ -118,7 +118,7 @@ func (c *Controller) launchPDGeneration(ctx context.Context, deployment *unitDep
 		}
 		launches = append(launches, *launch)
 	}
-	return c.persistGeneration(ctx, dep, launches)
+	return c.persistGeneration(ctx, dep, launches, deployment.replaces[unitRefOf(slot.Unit)])
 }
 
 // portBlock lists size consecutive ports from first.

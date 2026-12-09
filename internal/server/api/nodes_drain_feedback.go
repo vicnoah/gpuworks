@@ -29,6 +29,19 @@ func (a *apiHandlers) nodeDrainFeedback(deploymentID, nodeID uint, source store.
 	if err != nil || failed == nil {
 		return out, err
 	}
-	out.DrainMessage, out.DrainFailure = failed.Message, instanceRuntimeFailure(failed)
+	out.DrainMessage, out.DrainFailure = failed.Message, instanceRuntimeFailure(failed, a.deploymentLookup(deploymentID))
 	return out, nil
+}
+
+// deploymentLookup reads deployment id when called, nil when it cannot be
+// read: for a failure that names the deployment's template image, which only
+// an engine refusing its arguments needs.
+func (a *apiHandlers) deploymentLookup(id uint) func() *store.Deployment {
+	return func() *store.Deployment {
+		dep, err := a.d.Store.GetDeployment(id)
+		if err != nil {
+			return nil
+		}
+		return dep
+	}
 }

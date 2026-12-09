@@ -15,7 +15,8 @@ import (
 
 func (a *apiHandlers) deleteBenchmark(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	run, err := a.d.Store.GetBenchmarkRun(id)
+	tenant := a.inTenant(r)
+	run, err := tenant.GetBenchmarkRun(id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -24,12 +25,12 @@ func (a *apiHandlers) deleteBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	points, err := a.d.Store.ListBenchmarkPoints(id)
+	points, err := tenant.ListBenchmarkPoints(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := a.d.Store.DeleteBenchmarkRun(id); errors.Is(err, store.ErrBenchmarkActive) {
+	if err := tenant.DeleteBenchmarkRun(id); errors.Is(err, store.ErrBenchmarkActive) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	} else if err != nil {

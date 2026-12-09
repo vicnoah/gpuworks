@@ -1,6 +1,6 @@
 {
-  "image": "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0-r1",
-  "image_id": "sha256:e6eb6c95b81a84d8035065204037b79758cccc4be81d2f6eb2103d07bd4ab94e",
+  "image": "quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a",
+  "image_id": "sha256:61584d790fa3668e7c43f0eb50a3e3a86d94b3eed15bce5ac82391ed383df229",
   "files": [
     {
       "path": "usr/local/Ascend/cann-9.2.1/python/site-packages/cann_ops_transformer/op_builder/builder.py",

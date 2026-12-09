@@ -66,7 +66,7 @@ func TestDashboardTasksCountBatchesByStatusAndRunningAndQueuedBenchmarks(t *test
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	for _, state := range []string{"queued", "queued", "pending", "running", "running", "done", "failed", "canceled"} {
-		if err := st.DB().Create(&store.BenchmarkRun{Name: "run-" + state, State: state}).Error; err != nil {
+		if err := st.DB().Create(&store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: "run-" + state, State: state}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

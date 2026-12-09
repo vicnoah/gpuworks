@@ -114,7 +114,7 @@ func TestActionRestrictionsAreModuleOnly(t *testing.T) {
 	if ClassOf(KindActionRestrictions) != Restrict {
 		t.Fatalf("class = %d", ClassOf(KindActionRestrictions))
 	}
-	if got := ModuleTableKinds(); !slices.Equal(got, []string{KindActionRestrictions}) {
+	if got := ModuleTableKinds(); !slices.Equal(got, []string{KindActionRestrictions, KindCountLimits}) {
 		t.Fatalf("module kinds = %v", got)
 	}
 	if slices.Contains(TableKinds(), KindActionRestrictions) || TableSchemas(KindActionRestrictions) != nil {

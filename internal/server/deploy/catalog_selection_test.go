@@ -332,3 +332,37 @@ func TestCatalogSelectionImageSourcesForTheTemplateImageOnly(t *testing.T) {
 		t.Fatalf("a selection with no sources offered %v", got)
 	}
 }
+
+// template_image is a key of the document, written only for a deployment
+// created on another image than its template's. The image the template's
+// arguments were validated on reads it, or the deployment's own image when
+// that was the template's; a snapshot written before the key existed for a
+// deployment created on another image does not say, and neither does one
+// without a template.
+func TestCatalogSelectionValidatedImage(t *testing.T) {
+	for name, tc := range map[string]struct{ stored, want string }{
+		"override recorded":       {`{"deviated_fields":["image"],"engine":"vllm","image":"other/vllm:1","matched_by":"spec","template_id":7,"template_image":"own/vllm:1"}`, "own/vllm:1"},
+		"template image":          {`{"engine":"vllm","image":"own/vllm:1","matched_by":"spec","template_id":7}`, "own/vllm:1"},
+		"old override":            {`{"deviated_fields":["image"],"engine":"vllm","image":"other/vllm:1","matched_by":"spec","template_id":7}`, ""},
+		"no template":             {`{"engine":"vllm","image":"own/vllm:1","matched_by":"","template_id":0}`, ""},
+		"other deviation, recent": {`{"deviated_fields":["env"],"engine":"vllm","image":"own/vllm:1","matched_by":"spec","template_id":7}`, "own/vllm:1"},
+	} {
+		selection, err := DecodeCatalogSelection([]byte(tc.stored))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := selection.ValidatedImage(); got != tc.want {
+			t.Errorf("%s: validated image = %q, want %q", name, got, tc.want)
+		}
+		if _, extra := selection.Extra["template_image"]; extra {
+			t.Fatalf("%s: template_image must be a known key", name)
+		}
+		if encoded, err := selection.Encode(); err != nil || string(encoded) != tc.stored {
+			t.Fatalf("%s: round trip = %s, %v", name, encoded, err)
+		}
+	}
+	empty, err := DecodeCatalogSelection(nil)
+	if err != nil || empty.ValidatedImage() != "" {
+		t.Fatalf("an empty snapshot = %q, %v", empty.ValidatedImage(), err)
+	}
+}

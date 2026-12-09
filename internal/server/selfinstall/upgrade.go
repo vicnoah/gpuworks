@@ -190,7 +190,7 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 		return err
 	}
 	i.recordLayoutChanges(ctx, inst.Mode)
-	if i.layout.inSharedRoot() {
+	if i.layout.InSharedRoot() {
 		roots, err := i.permissionRoots()
 		if err != nil {
 			return err

@@ -2,7 +2,7 @@
 
 Connect GPUWorks to an AI client that supports MCP HTTP transport so the client can read node, deployment, and metric information and answer questions about your cluster. When setup is complete, you can list the GPUWorks tools and read a cluster overview.
 
-The client must be able to reach the console address. You need a platform account that can sign in, and an administrator must enable the MCP service. MCP is off by default and provides only read-only tools. The client sends the data it reads to its own configured model. Before connecting, confirm that this model meets your data usage requirements. See [Where Data Goes](#数据去向).
+The client must be able to reach the console address. You need a platform account that can sign in, and an administrator must enable the MCP service. MCP is off by default. A read token gets only the read and preview tools; with the **Recoverable changes** or **All operations** scope, the client can also change the platform through `change_api`, and the scope decides how far. The client sends the data it reads to its own configured model. Before connecting, confirm that this model meets your data usage requirements. See [Where Data Goes](#数据去向).
 
 ## Enable the Service
 
@@ -10,7 +10,7 @@ Ask an administrator to open **Settings → Security & access**, turn on the swi
 
 ## Platform API Tokens
 
-Go to **API Tokens → Platform API tokens**, click **Create platform token**, enter a name, select **Read** for the scope, choose an expiration period as needed, and click **Create**. Save the displayed `gwp_...` token immediately. Its full value appears only once.
+Go to **API Tokens → Platform API tokens**, click **Create platform token**, enter a name, choose the scope for what the client will do (see [Manage Tokens](#管理令牌); select **Read** when it only reads), choose an expiration period as needed, and click **Create**. Save the displayed `gwp_...` token immediately. Its full value appears only once.
 
 This page provides two types of tokens. MCP uses platform API tokens:
 
@@ -49,15 +49,27 @@ After connecting, confirm that the client can list the GPUWorks tools. Then requ
 
 ## Available Tools
 
-MCP provides the same read-only tools as the console's [AI assistant](use-ai-helper.md): `cluster_overview` (cluster overview), `search_api` / `call_api` (find and read APIs, with jq support), `search_metrics` (metric catalog), `get_gpu_topology` (GPU interconnects), and `compare_with_healthy_replica` (differences between a failed instance and a healthy replica). The data available is the same as what the token owner can see in the console. Credentials are redacted and results are truncated before the data is handed over, just as in the console. MCP provides no write operations, regardless of the token scope.
+MCP provides the same tools as the console's [AI assistant](use-ai-helper.md): `cluster_overview` (cluster overview), `search_api` / `call_api` (find and read APIs, with jq support; `call_api` also runs previews that change nothing, such as `POST /api/v1/evaluate` or `?dry_run=1`), `search_metrics` (metric catalog), `get_gpu_topology` (GPU interconnects), and `compare_with_healthy_replica` (differences between a failed instance and a healthy replica). The data available is the same as what the token owner can see in the console. Credentials are redacted and results are truncated before the data is handed over, just as in the console.
 
-`get_node_connection_diagnostics` can also read connection diagnostics by node UUID, retaining the existing endpoint's administrator permission. It uses a fixed POST path, so the existing method restriction rejects read-only platform tokens; other GET tools remain available. The tool accepts no custom addresses or SSH parameters and performs no recovery or configuration changes.
+With a **Recoverable changes** or **All operations** token, the tool list also has `change_api`: it calls one POST, PUT, PATCH or DELETE endpoint as the token's owner. It is marked as not read-only and possibly destructive, so the client asks you before calling it by its own rules; the platform adds no confirmation of its own, and checks every request against the token's scope, so a recoverable token's irreversible request, such as a delete, is refused (`PLATFORM_TOKEN_RECOVERABLE_ONLY`). `search_api` marks each write endpoint `[recoverable]` or `[irreversible]`. Issuing credentials (node and cluster join credentials included), accounts, plugins, platform security and outbound-data settings, pull proxies and image source rules, SSH and node connections are never done through the tools, even with an **All operations** token: do them in the console or call the REST API directly. The full list is in [ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md), decision 3.
 
-A user can have at most 4 tool calls running concurrently. Additional calls return a result asking you to try again later. Every tool call writes an `mcp tool call` entry to the server log, recording the user, token prefix, tool, and duration.
+`get_node_connection_diagnostics` can also read connection diagnostics by node UUID, retaining the existing endpoint's administrator permission. The diagnostic only checks, so a read token can use it. The tool accepts no custom addresses or SSH parameters and performs no recovery or configuration changes.
+
+A user can have at most 4 tool calls running concurrently. Additional calls return a result asking you to try again later. Every tool call writes an `mcp tool call` entry to the server log, recording the user, token prefix, tool, and duration; every change also writes an `ai api write` entry (user, method, route, effect, status).
 
 ## Manage Tokens
 
-Read-only is the default scope. It allows reads from the management API and calls to MCP. Use the read-write scope only when another program actually needs to modify the platform. MCP tools always remain read-only; switching to a read-write token does not add write operations.
+Tokens have three scopes, by the effect an endpoint has on the platform (each endpoint's effect is in [ADR 0133](../adr/0133-assistant-and-token-changes-by-effect.md) and marked by `search_api`):
+
+| Scope | Shown in the console | What it can do |
+|---|---|---|
+| `read` (default) | Read | Read the management API, call MCP, and make requests that change nothing: previews, probes and tests (`POST /api/v1/evaluate`, `PUT /api/v1/deployments/{id}?dry_run=1`, connection diagnostics and so on) |
+| `recoverable` | Recoverable changes | Also changes a later request can put back without losing data or costing money: start, stop, restart, sleep, wake, scale, edit or create a deployment, download a model, run an evaluation, and so on |
+| `write` | All operations | Everything the token's owner may do, including deleting, uninstalling, upgrading, and renting or releasing cloud machines |
+
+After an upgrade to this version, an existing `write` token also gets `change_api` through MCP; before, MCP was read-only whatever the scope. If a client should only read, give it a `read` token instead.
+
+Give a token no more than it needs: `read` for dashboards and questions, `recoverable` for an agent that tunes and brings up services, `write` only when it really must delete or rent machines.
 
 Tokens can expire after 30, 90, or 365 days, or never expire. The server stores only a hash. The list shows the last usage time, updated once per minute. If you stop using a client or a token is exposed, sign in to the console and click **Revoke** in that token's row. Revocation takes effect immediately. To replace a token, create a new one, update and verify the client, and then revoke the old token.
 
@@ -79,16 +91,17 @@ The MCP client sends the platform data it reads to its own configured model. The
 |---|---|
 | 403 `MCP_DISABLED` | The MCP service is off. Ask an administrator to turn it on in the MCP service card under Settings → Security & access. |
 | 401 | The token is incorrect, revoked, or expired, or its owner's account has been deleted. |
-| 403 `PLATFORM_TOKEN_READ_ONLY` | A read-only token was used for a write operation when calling the management API directly. This does not occur in MCP itself. |
+| 403 `PLATFORM_TOKEN_READ_ONLY` | A read token made a request that changes the platform. |
+| 403 `PLATFORM_TOKEN_RECOVERABLE_ONLY` | A recoverable token made an irreversible request (delete, uninstall, upgrade, rent machines and so on); `params.effect` is `irreversible`. Use an **All operations** token when that is intended. |
 
-<!-- translation-source-sha256: 14143b5e429927138d73b5a5dc9c3150e64933b689082bd7e7bc879400f21e0b # Connect Through MCP -->
+<!-- translation-source-sha256: cd9b8e5db076e1172203422d4ea3a008ee8fb3e701574c32e392fda507a7adb6 # Connect Through MCP -->
 <!-- translation-source-sha256: 54fd635222a5a05c550e08e4c3c9739a4583d96256c31374864e64c311835604 ## Enable the Service -->
-<!-- translation-source-sha256: 005376579c8eb8892a480b486fcca6d821269ac613ac29fc2b4b2f2ec863ffb9 ## Platform API Tokens -->
+<!-- translation-source-sha256: 8f6bba8261840597d20f72301f3f4f9f49ad14036415d1d567bba3b11e8590c1 ## Platform API Tokens -->
 <!-- translation-source-sha256: cda1dc6015c0a1bfba38680ec4ea74574856213ca23e4dec66e23460018bc3a0 ## Connect to MCP -->
-<!-- translation-source-sha256: 87ae8bdf598ba113b14da98c87467f6b75c9a810ba9aade7014eb1422ccc575e ## Available Tools -->
-<!-- translation-source-sha256: e1fbba80df9687ac549f3dcde776145514f9d038023a67eb9bcf399fd37dd891 ## Manage Tokens -->
+<!-- translation-source-sha256: 37ab89c7bd8fadb04b8f92a748b0660ac5c6923593c17442cbe137804557eddb ## Available Tools -->
+<!-- translation-source-sha256: dc6fc1b22ee7d56e1c4dad4c2001ebd25f067e61ad7e807accc5a73d70bbd9cd ## Manage Tokens -->
 <!-- translation-source-sha256: 755938d861b44a22c1d32f7bc36dd5d1ad32f7e6b2a96e5dfb8e779541499fe0 ## Where Data Goes -->
-<!-- translation-source-sha256: 6c8a7a2cab8f936bc683b02b4596fd8b19f5c04c164cacad800dd5e906ba80c7 ## Troubleshooting -->
+<!-- translation-source-sha256: 28bd6985e22161495e274510a2d59329ecd28741cd4073e26198b6693a89a153 ## Troubleshooting -->
 <!-- translation-localized-code-block: 8a2b0addd4b234c1a3e1c263562caabd4ffa916daf5df56b1e4d955e2bd57e8d 3ba776d1fb4ba0682bc2b49859c7fae3017aed7443ce47b4903628cc977a5513 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 <!-- translation-localized-code-block: 9ea452f4923e0b27a59771db0cf2f7967b2d54d3f73516fd762513ed2dbe3c7a 38965e00633c7b57f1b9a7d7e299e67bd9b07a6264d4ac451f935e5bacbc8773 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->
 <!-- translation-localized-code-block: 1ae789a1be156c6e71ca0a7165a224c5f661be3a2949a075af86bddedb728f19 c9049a399aec23f86f72f4ca306d2adbfe55f155dbf0a90e4e5bd819a3632485 Translate descriptive Chinese placeholders, preserving quotes, command flags, API fields, and actual paths. -->

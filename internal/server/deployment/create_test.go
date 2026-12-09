@@ -163,7 +163,7 @@ func TestEvaluatePutsLaunchRuleErrorsOnTheFieldTheyName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := tc.req
 			req.ModelID, req.Engine, req.Image, req.NodeUUID = modelID, "vllm", "example/vllm:test", "uc-node"
-			resp, err := s.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: req})
+			resp, err := s.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: req})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,14 +178,14 @@ func TestEvaluatePutsLaunchRuleErrorsOnTheFieldTheyName(t *testing.T) {
 // it, and refuses only what cannot be previewed at all.
 func TestEvaluateAnswersFieldErrorsInThePreview(t *testing.T) {
 	s, _, modelID := createFixture(t)
-	resp, err := s.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: dto.DeployRequest{ModelID: modelID, Engine: "no-such-engine", NodeUUID: "uc-node"}})
+	resp, err := s.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: dto.DeployRequest{ModelID: modelID, Engine: "no-such-engine", NodeUUID: "uc-node"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.OK || len(resp.Errors) != 1 || resp.Errors[0].Field != "engine" || resp.Errors[0].Code != messages.ErrorEngineInvalid {
 		t.Fatalf("preview = ok %v errors %+v", resp.OK, resp.Errors)
 	}
-	resp, err = s.Evaluate(context.Background(), dto.EvaluateRequest{DeployRequest: dto.DeployRequest{ModelID: modelID, Engine: "vllm", Image: "example/vllm:test", NodeUUID: "uc-node"}})
+	resp, err = s.Evaluate(context.Background(), store.DefaultTenantID, dto.EvaluateRequest{DeployRequest: dto.DeployRequest{ModelID: modelID, Engine: "vllm", Image: "example/vllm:test", NodeUUID: "uc-node"}})
 	if err != nil || !resp.OK || resp.SchemaVersion != evaluateSchemaVersion {
 		t.Fatalf("preview = %+v, %v", resp, err)
 	}

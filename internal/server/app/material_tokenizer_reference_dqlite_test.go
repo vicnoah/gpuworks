@@ -4,12 +4,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -28,7 +30,7 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 	defer cancel()
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	pass := func(i int, installed string) error {
-		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], installed, installed == "", func() {}, enrollmentNativeLog())
+		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], installed, installed == "", enrollmentNativeLog())
 	}
 	pointer := func(i int) store.MaterialManifestRecord {
 		t.Helper()
@@ -55,7 +57,19 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 		}
 	}
 	for i := range f.bundles {
-		if err := pass(i, ""); err != nil {
+		// Setup only. While the fixture promotes its members to voters, the
+		// leader can stall long enough that a receiver's check stops before
+		// a verdict; its 503 says so with a code, and the pass then finds
+		// too few members verified. The loop's next pass completes it, so
+		// setup retries such an answer, and nothing else (GWKS-860).
+		var err error
+		for try := 1; try <= 3; try++ {
+			if err = pass(i, ""); err == nil || !setupPublicationUnanswered(err) {
+				break
+			}
+			t.Logf("initial publication of member %d, try %d: no verdict, retrying: %v", i, try, err)
+		}
+		if err != nil {
 			t.Fatalf("initial publication of member %d: %v", i, err)
 		}
 	}
@@ -121,7 +135,7 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 	if err := os.WriteFile(uploaded, body, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.stores[0].DB().WithContext(ctx).Create(&store.BenchmarkRun{Name: "uploaded", LoadOrigin: "server", TokenizerRef: "artifact://tokenizer-782.json", State: "completed"}).Error; err != nil {
+	if err := f.stores[0].DB().WithContext(ctx).Create(&store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: "uploaded", LoadOrigin: "server", TokenizerRef: "artifact://tokenizer-782.json", State: "completed"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := pass(0, published[0]); err != nil {
@@ -164,4 +178,13 @@ func TestNativeTokenizerReferencesThatAreNotServerFilesCloseNoMember(t *testing.
 	if err := selfCheck(0); err == nil || !materialReplicationFailureInvalidates(err) {
 		t.Fatalf("source self-check after losing its published uploaded tokenizer: %v", err)
 	}
+}
+
+// setupPublicationUnanswered reports a setup pass that ended without a
+// verdict: a receiver answered MATERIAL_MANIFEST_INTERRUPTED, or refused
+// before it inspected anything, or the pass found too few members verified
+// because members answered so. A refusal about bytes, identity or the
+// manifest is a verdict and fails the test at once.
+func setupPublicationUnanswered(err error) bool {
+	return materialManifestRefusalCode(err) == messages.ErrorMaterialManifestInterrupted || peerUnreachable(err) || errors.Is(err, store.ErrMaterialManifestNoMajority)
 }

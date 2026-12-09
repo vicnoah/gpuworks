@@ -152,7 +152,7 @@ func deployRunpodModel(t *testing.T, env *cloudTestEnv, model *store.Model, engi
 	}
 	deploymentID := uint(created["id"].(float64))
 	instance := waitDeploymentInstance(t, env, deploymentID, timeout)
-	key, err := env.Control.Store().CreateAPIKey("l4", 0)
+	key, err := env.Control.Store().InTenant(store.DefaultTenantID).CreateAPIKey("l4", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

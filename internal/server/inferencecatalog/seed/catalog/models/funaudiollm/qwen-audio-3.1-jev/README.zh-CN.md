@@ -53,3 +53,21 @@ curl "$GPUWORKS_URL/v1/systemone" -H "Authorization: Bearer $GPUWORKS_API_KEY" -
 - 模型代码随权重仓库分发，运行时按模板钉住的 SHA-256 校验后加载。
 - 权重许可：CC BY-NC-SA 4.0（含非商业使用限制）。
 - 开源仓库：<https://github.com/QwenAudio/Qwen-Audio-Jev>
+
+## GPUWorks 实测性能
+
+### NVIDIA Ampere 及更新 · 80 GiB+ · BF16（`bf16-callable-nvidia`） · H20-3e × 1（140.4 GiB/卡）
+
+测量记录日期 2026-12-07（UTC+8）。引擎 `callable`（镜像未公开标注框架版本），镜像 `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`，运行时镜像 ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`。部署并行度为 `TP=1`。
+
+权重来自 ModelScope 的 `FunAudioLLM/Qwen-Audio-3.1-Jev`。记录的权重版本为 `ce1b82a1d3a3`。请求经 GPUWorks 网关发送。正式测量前先预热一次。
+
+决策（每次 1 个二选一问题）
+音频时长（秒） `9.267`。
+
+| 客户端并发 | 有效请求 | 端到端延迟 P50 | 整体吞吐 | 端到端延迟均值 | 端到端延迟最大值 | 整组墙钟时间 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.303 秒 | 3.275 请求/秒 | 0.301 秒 | 0.307 秒 | 1.527 秒 |
+| 4 | 8 | 0.954 秒 | 3.853 请求/秒 | 0.859 秒 | 1.090 秒 | 2.076 秒 |
+
+正式测量中并发 1 发起 5 个，有效 5 个，并发 4 发起 8 个，有效 8 个。各组失败及排除均为 0，预热请求单独执行。并发 1 先于并发 4 运行；并发 4 复用了并发 1 完成后的运行状态，未单独预热。P50 基于表中的少量样本。

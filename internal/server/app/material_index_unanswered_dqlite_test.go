@@ -34,14 +34,14 @@ func TestNativeAnUnansweredIndexWriteIsNoVerdict(t *testing.T) {
 	defer cancel()
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	pass := func() error {
-		return replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, func() {}, enrollmentNativeLog())
+		return replicateRequiredMaterials(ctx, f.bundles[0].dataDir, f.stores[0], f.bundles[0], "", true, enrollmentNativeLog())
 	}
 	for i := range f.bundles {
 		// Setup only: on a loaded machine a peer may answer that the
 		// manifest changed while it checked; the next pass completes it.
 		var err error
 		for range 3 {
-			if err = replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, func() {}, enrollmentNativeLog()); err == nil {
+			if err = replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], "", true, enrollmentNativeLog()); err == nil {
 				break
 			}
 		}

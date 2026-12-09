@@ -1615,6 +1615,12 @@
       }
     },
     {
+      "term_en": "Pending Usage",
+      "translations": {
+        "zh": "待定用量"
+      }
+    },
+    {
       "term_en": "Metering Fact",
       "translations": {
         "zh": "计量事实"
@@ -2351,6 +2357,24 @@
       "term_en": "Disabled Account",
       "translations": {
         "zh": "停用账号"
+      }
+    },
+    {
+      "term_en": "Effect",
+      "translations": {
+        "zh": "影响等级"
+      }
+    },
+    {
+      "term_en": "Permission Mode",
+      "translations": {
+        "zh": "权限模式"
+      },
+      "forbidden": {
+        "zh": [
+          "授权级别",
+          "自动驾驶"
+        ]
       }
     }
   ],

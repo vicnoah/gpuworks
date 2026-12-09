@@ -17,6 +17,7 @@ type ClusterSessionRoute struct {
 	Peers  []ClusterSessionPeer
 }
 
+// clusterSessionRoutes is keyed by a store's state, which its views share.
 var clusterSessionRoutes sync.Map
 
 // NoteClusterSessionRoute records the member identity a replicated database
@@ -28,7 +29,7 @@ func (s *Store) NoteClusterSessionRoute(route ClusterSessionRoute) {
 	copied := route
 	copied.Key = append([]byte(nil), route.Key...)
 	copied.Peers = append([]ClusterSessionPeer(nil), route.Peers...)
-	clusterSessionRoutes.Store(s, &copied)
+	clusterSessionRoutes.Store(s.storeState, &copied)
 }
 
 // ClusterSessionRoute reports the membership noted for this process.
@@ -36,7 +37,7 @@ func (s *Store) ClusterSessionRoute() (ClusterSessionRoute, bool) {
 	if s == nil {
 		return ClusterSessionRoute{}, false
 	}
-	value, ok := clusterSessionRoutes.Load(s)
+	value, ok := clusterSessionRoutes.Load(s.storeState)
 	if !ok {
 		return ClusterSessionRoute{}, false
 	}

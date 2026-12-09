@@ -71,7 +71,7 @@ func TestExecutorCompletesABatchAndWritesTheOutputFile(t *testing.T) {
 			t.Fatalf("body = %s", l.Response.Body)
 		}
 	}
-	file, err := r.repo.GetFile(done.OutputFileID)
+	file, err := r.repo.GetFile(0, done.OutputFileID)
 	if err != nil || file.Purpose != PurposeOutput || file.UserID != testOwner.UserID || file.Bytes == 0 {
 		t.Fatalf("output row = %+v err=%v", file, err)
 	}
@@ -153,7 +153,7 @@ func TestExecutorGlobalCapAcrossBatchesAndExecutorSlots(t *testing.T) {
 	}
 	statuses := map[string]int{}
 	for _, id := range []string{a.ID, b.ID, c.ID} {
-		got, _ := r.repo.GetBatch(id)
+		got, _ := r.repo.GetBatch(0, id)
 		statuses[got.Status]++
 	}
 	if statuses[StatusInProgress] != 2 || statuses[StatusValidating] != 1 {
@@ -201,7 +201,7 @@ func TestRetryClassificationAndErrorFile(t *testing.T) {
 			b := r.batchOf(1)
 			if tc.retried {
 				eventually(t, "the retry's backoff", func() bool { return retryDelays(r.clock) > 0 })
-				if st, _ := r.repo.GetBatch(b.ID); st.Failed != 0 || st.Status != StatusInProgress {
+				if st, _ := r.repo.GetBatch(0, b.ID); st.Failed != 0 || st.Status != StatusInProgress {
 					t.Fatalf("a retried request counted: %+v", st)
 				}
 				r.clock.Advance(time.Minute)
@@ -379,7 +379,7 @@ func (r *rig) progressSeen(id string, completed int) bool {
 		r.clock.Advance(5 * time.Second)
 		time.Sleep(5 * time.Millisecond)
 	}
-	b, _ := r.repo.GetBatch(id)
+	b, _ := r.repo.GetBatch(0, id)
 	return b.Completed >= completed
 }
 
@@ -403,11 +403,11 @@ func TestRestartResumesFromTheCheckpoint(t *testing.T) {
 	eventually(t, "three results", func() bool {
 		r.clock.Advance(5 * time.Second)
 		time.Sleep(5 * time.Millisecond)
-		got, _ := r.repo.GetBatch(b.ID)
+		got, _ := r.repo.GetBatch(0, b.ID)
 		return got.Completed == 3
 	})
 	stop() // the server goes down
-	saved, _ := r.repo.GetBatch(b.ID)
+	saved, _ := r.repo.GetBatch(0, b.ID)
 	if saved.Status != StatusInProgress || saved.Completed != 3 || saved.CheckpointOffset == 0 {
 		t.Fatalf("checkpoint = %+v", saved)
 	}
@@ -469,7 +469,7 @@ func TestRestartWithoutACheckpointRerunsEverythingAndStaysUnique(t *testing.T) {
 	})
 	time.Sleep(50 * time.Millisecond)
 	stop() // shutdown takes a final checkpoint
-	saved, _ := r.repo.GetBatch(b.ID)
+	saved, _ := r.repo.GetBatch(0, b.ID)
 	if saved.Completed != 1 {
 		t.Fatalf("final checkpoint = %+v", saved)
 	}
@@ -507,7 +507,7 @@ func TestCancelStopsDispatchLetsInFlightFinishAndKeepsTheResults(t *testing.T) {
 		t.Fatalf("cancel = %+v %v", got, err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	if st, _ := r.repo.GetBatch(b.ID); st.Status != StatusCancelling {
+	if st, _ := r.repo.GetBatch(0, b.ID); st.Status != StatusCancelling {
 		t.Fatalf("status = %s while requests are in flight", st.Status)
 	}
 	close(release) // the two in flight finish
@@ -701,11 +701,11 @@ func TestAMemberWithoutTheInputFileHoldsTheBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the hold", func() bool {
-		got, _ := r.repo.GetBatch(b.ID)
+		got, _ := r.repo.GetBatch(0, b.ID)
 		return got.ErrorCode == HeldInputNotHere
 	})
 	stop() // every executor has returned
-	held, _ := r.repo.GetBatch(b.ID)
+	held, _ := r.repo.GetBatch(0, b.ID)
 	if held.Status != StatusValidating || held.FailedAt != nil || held.InProgressAt != nil || r.send.sent() != 0 {
 		t.Fatalf("held batch = %+v, sent %d", held, r.send.sent())
 	}
@@ -739,7 +739,7 @@ func TestAHoldIsWrittenOnceAndNeverOnAFinishedBatch(t *testing.T) {
 	if err := repo.Hold("batch_done", HeldInputNotHere, "m"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := repo.GetBatch("batch_done"); got.ErrorCode != "" {
+	if got, _ := repo.GetBatch(0, "batch_done"); got.ErrorCode != "" {
 		t.Fatalf("a finished batch was held: %+v", got)
 	}
 	if err := repo.Hold("missing", HeldInputNotHere, "m"); err != ErrNotFound {
@@ -752,7 +752,7 @@ func TestAHoldIsWrittenOnceAndNeverOnAFinishedBatch(t *testing.T) {
 	}
 	for range 2 {
 		stop := r.start()
-		eventually(t, "the hold", func() bool { got, _ := repo.GetBatch("batch_elsewhere"); return got.ErrorCode == HeldInputNotHere })
+		eventually(t, "the hold", func() bool { got, _ := repo.GetBatch(0, "batch_elsewhere"); return got.ErrorCode == HeldInputNotHere })
 		stop()
 	}
 	if n := held.holds(); n != 1 {
@@ -777,7 +777,7 @@ func heldBatch(t *testing.T, r *rig) Batch {
 		t.Fatal(err)
 	}
 	eventually(t, "the hold and its wait", func() bool {
-		got, _ := r.repo.GetBatch(b.ID)
+		got, _ := r.repo.GetBatch(0, b.ID)
 		return got.ErrorCode == HeldInputNotHere && slices.Contains(r.clock.delaysSeen(), holdRecheck)
 	})
 	return b

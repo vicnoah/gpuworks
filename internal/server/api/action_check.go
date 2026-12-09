@@ -145,7 +145,7 @@ func writeCeilingRefusal(w http.ResponseWriter, ceiling auth.Ceiling, act auth.A
 // The route of the write checks the identity again when it is called.
 func canRequest(r *http.Request, act auth.Action) bool {
 	id, ok := r.Context().Value(identityKey{}).(identity)
-	return ok && id.claims.May(act) && tokenAllowsWrite(id.token) && !isAssistantRead(r)
+	return ok && id.claims.May(act) && tokenMayTake(id.token, act) && !isAssistantRead(r)
 }
 
 // coreRoutes registers core routes under prefix, binding each to the check

@@ -40,11 +40,11 @@ func TestSchemaV4SplitsQualityByClass(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err := s.Quality(context.Background(), Range{From: hourMS(21, 0), To: hourMS(22, 0)}, 0)
+		rows, err := s.QualityAcrossTenants(context.Background(), Range{From: hourMS(21, 0), To: hourMS(22, 0)}, 0)
 		if err != nil || len(rows) != 1 || rows[0].PriorityClass != "" || rows[0].Requests != 3 || rows[0].TTFT.Count() != 1 {
 			t.Fatalf("hour rows = %+v %v", rows, err)
 		}
-		days, err := s.Quality(context.Background(), Range{Daily: true, From: 20261020, To: 20261021}, 7)
+		days, err := s.QualityAcrossTenants(context.Background(), Range{Daily: true, From: 20261020, To: 20261021}, 7)
 		if err != nil || len(days) != 1 || days[0].PriorityClass != "" || days[0].Requests != 3 {
 			t.Fatalf("day rows = %+v %v", days, err)
 		}
@@ -72,7 +72,7 @@ func TestQualityRowsPerClass(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := s.Quality(ctx, Range{From: hour, To: hour + 1}, 17)
+	rows, err := s.QualityAcrossTenants(ctx, Range{From: hour, To: hour + 1}, 17)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("rows = %+v %v", rows, err)
 	}
@@ -87,7 +87,7 @@ func TestQualityRowsPerClass(t *testing.T) {
 	if err := s.RollupDay(ctx, 20261022, shanghai); err != nil {
 		t.Fatal(err)
 	}
-	days, err := s.Quality(ctx, Range{Daily: true, From: 20261022, To: 20261023}, 17)
+	days, err := s.QualityAcrossTenants(ctx, Range{Daily: true, From: 20261022, To: 20261023}, 17)
 	if err != nil || len(days) != 2 {
 		t.Fatalf("day rows = %+v %v", days, err)
 	}

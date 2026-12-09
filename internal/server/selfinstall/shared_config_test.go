@@ -222,3 +222,27 @@ func sharedConfigPermissionChild(t *testing.T) bool {
 	}
 	return true
 }
+
+// The console's upgrade check asks the layout whether it is the shared root:
+// by path, through a link to it, and not for a directory beneath it (the
+// default /opt/gpuworks/server).
+func TestLayoutInSharedRoot(t *testing.T) {
+	root, _ := withSharedRoot(t)
+	if !NewLayout(root, "", "").InSharedRoot() {
+		t.Fatalf("%s is the shared root", root)
+	}
+	link := filepath.Join(t.TempDir(), "gpuworks")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	if !NewLayout(link, "", "").InSharedRoot() {
+		t.Fatalf("%s resolves to the shared root", link)
+	}
+	server := filepath.Join(root, "server")
+	if err := os.MkdirAll(server, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if NewLayout(server, "", "").InSharedRoot() {
+		t.Fatalf("%s is a dedicated directory beneath the shared root", server)
+	}
+}

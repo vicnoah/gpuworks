@@ -67,8 +67,14 @@ export function automationEventText(t: TFunction<"deployments">, event: Instance
   const action = text(event, "action");
   const role = text(event, "role");
   // A failed sleep ordered to give GPUs to another deployment is not a
-  // scheduled one: it has its own wording.
-  const key = code === "SCHEDULE_ACTION_FAILED" && preempt ? `${code}_preempt` : code;
+  // scheduled one: it has its own wording. A yield for another tenant's
+  // deployment comes without its name (for_other_tenant), and says so.
+  const key =
+    code === "SCHEDULE_ACTION_FAILED" && preempt
+      ? `${code}_preempt`
+      : code === "YIELDED_FOR_WAKE" && event.params?.for_other_tenant === true
+        ? `${code}_other_tenant`
+        : code;
   const rendered = t(`instance.event.${key}`, {
     cause,
     level,

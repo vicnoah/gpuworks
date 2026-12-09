@@ -54,6 +54,7 @@ There is one rule: **not declared means not supported.**
 - `runtimes` lists the runtime drivers its cards can be given to a workload on. A node whose runtime is not in the list is refused before scheduling. A vendor that lists none has its cards found and monitored only and carries no workload; a vendor that gets monitoring first and deployment later starts this way.
 - `supports` lists the platform features offered on its cards. What is not listed is refused by the server before scheduling and by the agent at admission.
 - `partition` (the dGPU backend), `gpuPlugins`, `healthProbe` and the like are left out when the vendor has none.
+- `runtimeEnv` lists the environment variables the vendor's container runtime or runtime library reads, each with its class (card selection, device switch, platform-owned, runtime option). What the classes mean, and what the server and the agent each do with them, is in [ADR 0129](../adr/0129-container-host-access-refused-by-default.md) decision 8. A vendor that grants cards by `--device` should pin the plain runtime (`runtime.PlainRuntimeClass`), so that a node whose default runtime is the vendor's does not read these keys either.
 - Both lists hold only what was verified on real hardware.
 - `precedence` decides which vendor a string naming two of them belongs to; the lower is tried first. Do not use a short word in `named` that another vendor's name contains.
 - Fill in `detectCommand` only when the tool's name is this vendor's alone (Kunlunxin's `xpu-smi` shares its name with Intel's, so it has none).
@@ -201,7 +202,7 @@ grep -n 'probeCards(' internal/agent/gpu/<vendor>*.go | grep -v '_test\.go'
 
 <!-- translation-source-sha256: 70761906f3f9d64cc518f65d6f2a068e4d3bc5f680e70d2d14dff422aa3f3bd2 # Adding a New Accelerator Vendor -->
 <!-- translation-source-sha256: 0be45eaa9e5040ee6ba442767d3febf2e6818f5309910f0ffeece6f340946e2a ## Files to Touch -->
-<!-- translation-source-sha256: 72f35532382ae1f8b24c0827fa855a5c43bf367873e2e75b1910e2509f73face ## Step 1: The Vendor Definition -->
+<!-- translation-source-sha256: 9f86691ed810e5312ab12d3699ef6d5ffbb0162e38801e27e784949f2096da19 ## Step 1: The Vendor Definition -->
 <!-- translation-source-sha256: 161137d84a84a278105605bad323bbb9a107594754f18484283e54417709ff8e ### Card Specs (Optional) -->
 <!-- translation-source-sha256: f87115249ebd97728701ece1fbf0b11cebb5e1ca1db5ed142eea0cab744d0030 ## Step 2: The Driver -->
 <!-- translation-source-sha256: 8fa3cafc245b6882ec70b3edaff7eee36df16d04a1e496ebe3a2502d1294761d ### Granting Devices -->

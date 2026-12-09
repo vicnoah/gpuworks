@@ -192,7 +192,7 @@ func (p *Proxy) affinityKey(modelName string, r *http.Request) string {
 	if strings.TrimSpace(r.Header.Get("X-GPUWorks-Affinity-Key")) != "" {
 		return affinityKey(r)
 	}
-	if p.routes == nil || !p.routes.needsAffinity(modelName) {
+	if p.routes == nil || !p.routes.needsAffinity(requestTenant(r.Context()), modelName) {
 		return ""
 	}
 	return affinityKey(r)

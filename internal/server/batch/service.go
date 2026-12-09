@@ -116,7 +116,7 @@ type Service struct {
 	// stopped caches whether a model is served only by stopped deployments
 	// (modelStopped).
 	stoppedMu sync.Mutex
-	stopped   map[string]stoppedLookup
+	stopped   map[stoppedKey]stoppedLookup
 }
 
 // handle is a launched batch: closing cancel tells its executor to stop;

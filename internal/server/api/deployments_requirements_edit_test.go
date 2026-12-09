@@ -122,7 +122,7 @@ func TestEditRequirementsRefusals(t *testing.T) {
 		"another vendor":        {`{"node_requirements":{"gpuworks.ai/vendor":["ascend"]}}`, http.StatusBadRequest, ErrorNodeRequirementsInvalid},
 		"a misspelt system key": {`{"node_requirements":{"gpuworks.ai/gpu_model":["H100"]}}`, http.StatusBadRequest, ErrorNodeRequirementsInvalid},
 		"an unknown strategy":   {`{"node_requirements":{},"placement_strategy":"random"}`, http.StatusBadRequest, ErrorPlacementStrategyInvalid},
-		"an unknown field":      {`{"node_requirements":{},"node_labels":{"pool":"a"}}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field node_labels is not part of this request","params":{"field":"node_labels"}`},
+		"an unknown field":      {`{"node_requirements":{},"node_labels":{"pool":"a"}}`, http.StatusBadRequest, `"code":"REQUEST_FIELD_UNKNOWN","error":"request body field node_labels is not part of this request","params":{"accepted":["node_requirements","placement_strategy"],"field":"node_labels"}`},
 		"not a JSON object":     {`[]`, http.StatusBadRequest, `"code":"REQUEST_FIELD_TYPE","error":"request body field body must be a JSON object","params":{"expected":"object","field":"body"}`},
 	} {
 		status, body := putRequirements(t, h, dep.ID, c.body)

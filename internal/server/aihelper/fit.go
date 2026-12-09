@@ -35,6 +35,15 @@ type AskRequest struct {
 	// API is the platform API as the asking user reads it; the tools read
 	// through it. Without it the API tools answer that it is unavailable.
 	API APIReader
+	// Mode is how far the assistant may change the platform on its own.
+	Mode Mode
+	// Confirmed are the held changes the asker confirmed: made first, their
+	// results handed to the model with Question.
+	Confirmed []Action
+	// Tenant is the asking user's tenant. The deployment or instance the
+	// request names is read in it before its seed is gathered, so another
+	// tenant's reads as missing (ADR 0099 decision 6).
+	Tenant uint
 }
 
 // TaskSubjectSet reports whether the request names the subject its task
@@ -50,7 +59,7 @@ func (r AskRequest) TaskSubjectSet() bool {
 	case TaskNodeHealth:
 		return r.Target.NodeUUID != ""
 	case TaskAsk:
-		return r.Question != "" || len(r.Images) > 0
+		return r.Question != "" || len(r.Images) > 0 || len(r.Confirmed) > 0
 	}
 	return false
 }

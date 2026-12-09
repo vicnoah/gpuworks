@@ -120,13 +120,16 @@
     "superviseHost": "On its host, run this to put it behind its supervisor; then it upgrades from here:",
     "superviseContainer": "In a container, make this the container's start command:",
     "openClusterUpgrade": "Open {{tab}}",
+    "sharedRootUpgrade": "An older install in the shared directory {{dir}}; for security it cannot be upgraded here. Run this on its host:",
+    "sharedRootUpgradeHelp": "Root owns the shared directory, so the service account cannot replace the binary there. New installs default to /opt/gpuworks/server, which has no such limit and upgrades from here.",
     "blocker": {
       "no_service_manager": "Nothing would start this process again after it exits (systemd, or gpuworks serve --supervise), so it cannot be upgraded from the console.",
       "not_installed": "The server was not installed with gpuworks install, so it cannot be upgraded from the console.",
       "not_installed_binary": "The server does not run the installed binary, so it cannot be upgraded from the console.",
       "cluster_member": "This server is a member of a control-plane cluster, so it cannot be upgraded from the console. Upgrade the cluster with gpuworks cluster upgrade.",
       "cluster_member_tab": "This server is a cluster member. Upload the package on the {{tab}} tab; it is sent to every member.",
-      "not_writable": "The service account cannot write the install directory, so the server cannot be upgraded from the console."
+      "not_writable": "The service account cannot write the install directory, so the server cannot be upgraded from the console.",
+      "shared_root": "This is an older install in the shared directory {{dir}}, which for security cannot be upgraded from the console."
     },
     "channel": "Update channel",
     "channelRelease": "Release",

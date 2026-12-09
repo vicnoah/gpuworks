@@ -138,7 +138,7 @@ func TestAnalyticsScale(t *testing.T) {
 		{"usage 400d by day", func() (any, error) { return svc.Usage(ctx, byDay(year, nowMS), UsageFilter{}) }},
 		{"API keys today and 7d", func() (any, error) {
 			from, _ := todayDay.Bounds(loc)
-			return st.UsageByKey(ctx, int32(weekDay), int32(todayDay), from, nowMS)
+			return st.InTenant(store.DefaultTenantID).UsageByKey(ctx, int32(weekDay), int32(todayDay), from, nowMS)
 		}},
 		{"quality today by hour", func() (any, error) { return svc.Quality(ctx, hour(todayFrom, nowMS), 0) }},
 		{"quality 7d by hour", func() (any, error) { return svc.Quality(ctx, hour(week, nowMS), 0) }},
@@ -292,7 +292,7 @@ func seedInventory(t *testing.T, st *store.Store, sc scale) inventory {
 	}
 	keys := make([]store.APIKey, sc.keys)
 	for i := range keys {
-		keys[i] = store.APIKey{Name: fmt.Sprintf("customer-%04d", i), Prefix: fmt.Sprintf("gw-%08x", i), Hash: "x", CreatedAt: time.Now().UTC()}
+		keys[i] = store.APIKey{TenantID: store.DefaultTenantID, Name: fmt.Sprintf("customer-%04d", i), Prefix: fmt.Sprintf("gw-%08x", i), Hash: "x", CreatedAt: time.Now().UTC()}
 	}
 	if err := db.CreateInBatches(keys, 500).Error; err != nil {
 		t.Fatal(err)
@@ -401,12 +401,12 @@ func (g *history) seedUsage(t *testing.T, st *store.Store) {
 		return []any{60 * scale, 0, 900000 * scale, 30000 * scale, 4000 * scale, 10 * scale, 600000 * scale, 60 * scale, 900000 * scale}
 	}
 	hourly, daily := counts(1), counts(24)
-	bulk(t, db, `INSERT INTO usage_hourly (hour_ms, api_key_id, user_id, deployment_id, source, `+cols+`) VALUES (?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	bulk(t, db, `INSERT INTO usage_hourly (hour_ms, tenant_id, api_key_id, user_id, deployment_id, source, `+cols+`) VALUES (?, 1, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		len(g.hours)*len(pairs), func(i int) []any {
 			p := pairs[i%len(pairs)]
 			return append([]any{g.hours[i/len(pairs)], p[0], p[1]}, hourly...)
 		})
-	bulk(t, db, `INSERT INTO usage_daily (day, api_key_id, user_id, deployment_id, source, `+cols+`) VALUES (?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	bulk(t, db, `INSERT INTO usage_daily (day, tenant_id, api_key_id, user_id, deployment_id, source, `+cols+`) VALUES (?, 1, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		len(g.days)*len(pairs), func(i int) []any {
 			p := pairs[i%len(pairs)]
 			return append([]any{int32(g.days[i/len(pairs)]), p[0], p[1]}, daily...)

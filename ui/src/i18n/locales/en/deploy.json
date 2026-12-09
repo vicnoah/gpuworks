@@ -68,6 +68,7 @@
     "replicasAutomatic": "For multiple replicas, automatic placement keeps the selected node and lets the scheduler choose eligible GPUs for each replica.",
     "modelRegistrationPending": "Registering the selected model source before evaluation.",
     "replicaEstimate": "Each of the {{count}} replicas passed the checks on its own.",
+    "restoreTemplateImage": "Restore template image",
     "replicaEstimateHelp": "Replicas are checked one at a time; placing all of them together can still run out of resources.",
     "perReplicaCapacity": "Memory and GPU capacity shown here apply to one replica.",
     "mountIncomplete": "A mount has only one path. Enter both host and container paths or remove the row.",
@@ -98,6 +99,8 @@
     "cloneFailed": "Failed to clone template: {{detail}}"
   },
   "warning": {
+    "VLLM_OMNI_MISSING": "The launch command uses --omni, but {{image}} does not include vLLM-Omni. Startup is expected to fail. Select an Omni-capable image.",
+    "VLLM_OMNI_UNVERIFIED": "The launch command uses --omni. GPUWorks cannot confirm whether {{image}} includes vLLM-Omni. Check the image contents.",
     "DGPU_STARTUP_MEMORY": "At {{utilization}}, Decode graph capture may run out of memory in the {{quota_gib}} GiB dGPU slice. You can continue, or use {{max_utilization}} or lower to leave more room.",
     "EXTRA_ARGS_ENGINE_UNVERIFIED": "GPUWorks cannot confirm that {{flag}} is supported by this {{engine}} image; it is listed for {{documented_engine}}. Check the image's supported arguments. The argument will be passed through unchanged.",
     "W1": "W1: Max batched tokens ({{max_num_batched_tokens}}) exceeds max sequences × context length ({{max_num_seqs}} × {{max_model_len}}) and may waste VRAM.",
@@ -114,6 +117,7 @@
     "IMAGE_OVERRIDE_INCOMPATIBLE": "The selected image {{image}} is incompatible with the node vendor, framework, operating system, or host architecture. Choose a different image or node.",
     "IMAGE_ENGINE_DEFAULT_INCOMPATIBLE": "The default engine image {{image}} supports NVIDIA CUDA nodes only and is incompatible with the selected node. Choose a different image or node.",
     "IMAGE_OVERRIDE_UNVERIFIED": "The selected image {{image}} is not in the Image Catalog, so its compatibility with this node cannot be verified automatically.",
+    "TEMPLATE_IMAGE_OVERRIDDEN": "The template's arguments were validated on {{image}}; another image may not accept them and fail to start.",
     "TEMPLATE_IMAGE_PINNED_BY_RUNTIME_PATCH": "This template patches the engine inside its container, pinned to its own image {{image}}. {{requested}} may fail the start; use {{image}} unless you know the patch applies to the other image.",
     "MANUAL_DRAFT_UNAVAILABLE": "The ranks of this deployment differ in something no platform variable carries (for example the RDMA devices of two nodes), so no single script can start them all and the command cannot be edited. Each rank's resolved launch is shown separately below.",
     "COMPUTE_NETWORK_FALLBACK": "Some of the selected nodes are on a compute network, but not all of them are on the same one, so this deployment runs over the management network. To avoid it, put every node on one compute network, or turn off compute traffic on the management network for those nodes.",
@@ -152,6 +156,12 @@
     "PD_UCX_NETLINK_HANG_RDMA": "The kernel of {{names}} makes UCX hang (its IPv6 route dump ends in a way UCX cannot read). On the RDMA network {{network}} UCX is held to RDMA transports and may not run that check, so this PD deployment is allowed; if its engine hangs while starting, turn IPv6 off on the node (this disables IPv6 for the whole host): {{fix}}",
     "DOCKER_ARG_HOST_ACCESS": "{{arg}} gives the container access to the node itself ({{option}}): it can reach devices, processes or files outside the container. Keep it only if the image needs it.",
     "MOUNT_HOST_PATH_HOST_ACCESS": "The mount of {{host_path}} gives the container the node's {{protected}}. Keep it only if the image needs it.",
+    "ENV_HOST_ACCESS": "{{key}} hands devices of the node beyond the granted cards to the container. Keep it only if the image needs them.",
+    "ENV_PLATFORM_OWNED": "{{key}} lets the container runtime change the node or what it mounts; only the template or the stored deployment may keep it.",
+    "ENV_IGNORED": "{{key}} picks cards, which the platform decides: it is ignored, and the container sees only the cards it is granted.",
+    "ENV_VENDOR_RUNTIME_OPTION": "{{key}} chooses among what the node's administrator set up for the vendor's container runtime. Check that the nodes have it.",
+    "ENV_PARTITION_LIMIT_IGNORED": "{{key}} is read by the GPU slicing library for its limits, which the platform sets on a slice: it is ignored, and the slice runs with this deployment's memory limit.",
+    "DOCKER_ARG_ANNOTATION": "{{arg}} passes an annotation to the container runtime, which may act on it. Keep it only if the image needs it.",
     "IMAGE_DRIVER_TOO_OLD": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the platform's {{framework}} {{framework_version}} image {{image}} needs, so it cannot start there. Upgrade the node's driver to {{minimum_driver}} or newer, or choose another node.",
     "CONTAINER_MEMORY_LIMIT_TIGHT": "The memory limit of {{limit_gib}} GiB leaves little room beyond what the engine writes in full. {{want_gib}} GiB also covers shared memory for NCCL and the engine process.",
     "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED": "The CPU limit of {{limit_cores}} cores is below the {{required_cores}} the API server, DP, and GPU workers need. The engine will start but run slower."
@@ -234,7 +244,8 @@
     "accelerator_feature_unsupported": "{{vendor}} does not support {{feature}}. Change the launch options or select another accelerator.",
     "accelerator_device_selection_required": "{{vendor}} requires an explicit GPU assignment before launch.",
     "launch_features_unknown": "The launch command could not be inspected for {{vendor}}. Use a recognized engine entrypoint or structured launch parameters.",
-    "image_driver_too_old": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the {{framework}} {{framework_version}} image {{image}} needs. Upgrade the driver to {{minimum_driver}} or newer, or choose another node."
+    "image_driver_too_old": "The node's NVIDIA driver {{driver}} is older than {{minimum_driver}}, which the {{framework}} {{framework_version}} image {{image}} needs. Upgrade the driver to {{minimum_driver}} or newer, or choose another node.",
+    "count_limit_reached": "Waiting: the tenant's limit of {{limit}} {{dimension}} is reached ({{used}} held, {{asked}} more needed). Replicas start once the usage drops or the limit is raised; nothing running is stopped."
   },
   "placementReason": {
     "node_cordoned": "The node is cordoned. Resume scheduling on it or choose another node.",
@@ -1268,5 +1279,11 @@
     "template": "the inference template",
     "pd": "PD for this model with recurrent layers",
     "command": "the launch command"
+  },
+  "countLimitDimension": {
+    "cards": "GPU cards",
+    "cards_model": "{{gpu_model}} GPU cards",
+    "gpu_memory_mib": "MiB of GPU memory",
+    "deployments": "deployments"
   }
 }

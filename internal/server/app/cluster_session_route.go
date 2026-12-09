@@ -110,10 +110,12 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 	}
 	expected := store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
 	confirmed := a.store.ConfirmedClusterMembership
-	grant := func(ctx context.Context) ([]store.ClusterTransportMember, error) {
+	// One grant at a time serves both ends: the connections this member
+	// accepts and the ones it dials.
+	grants := newMemberRouteGrants(func(ctx context.Context) ([]store.ClusterTransportMember, error) {
 		_, members, err := a.store.GrantClusterMembership(ctx, expected, localKey)
 		return members, err
-	}
+	})
 	authorize := func(ctx context.Context, cert *x509.Certificate) error {
 		key, err := bundle.trust.VerifyMember(cert, time.Now().UTC())
 		if err != nil {
@@ -134,7 +136,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 			}
 			return key
 		}
-		if admitted, err := memberRouteKey(ctx, confirmed, grant, pick); err != nil {
+		if admitted, err := grants.memberRouteKey(ctx, confirmed, pick); err != nil {
 			return err
 		} else if admitted == "" {
 			return errors.New("member session peer is not live and admitted")
@@ -162,7 +164,7 @@ func (a *App) configureSecureSessionRoute(route store.ClusterSessionRoute, sessi
 			}
 			return peerKey
 		}
-		peerKey, err := memberRouteKey(ctx, confirmed, grant, pick)
+		peerKey, err := grants.memberRouteKey(ctx, confirmed, pick)
 		if err != nil {
 			return nil, err
 		}
@@ -202,45 +204,14 @@ func memberRouteMembershipAge() time.Duration {
 }
 
 // memberRouteUnansweredAge is how old that list may be when a fresh grant
-// brought no answer: as long as a member's own business stays open without
-// an answer, by the same timing.
+// brought no answer, or none within memberRouteGrantPatience: as long as a
+// member's own business stays open without an answer, by the same timing.
 //
 // What it costs: a member revoked during a storage outage is accepted by its
 // peers for up to this long. The member that commits the revocation drops
 // its list at once, and so does a member whose own admission closes.
 func memberRouteUnansweredAge() time.Duration {
 	return processMaterialProofTiming().unconfirmedLimit()
-}
-
-// memberRouteKey picks a member key for one connection between members. It
-// answers from the membership this process last confirmed, so that opening a
-// connection does not wait for a replicated write. Only when there is no
-// confirmed list young enough, or that list does not name the member, does
-// it take a fresh grant: a member admitted since the last confirmation is
-// found that way, and one removed since then is still accepted until the
-// next confirmation.
-//
-// A grant that brings no answer (storage stalled, no leader) is not a
-// refusal: the last confirmed list then stands in for it up to
-// memberRouteUnansweredAge.
-func memberRouteKey(ctx context.Context, confirmed func(time.Duration) ([]store.ClusterTransportMember, bool), grant func(context.Context) ([]store.ClusterTransportMember, error), pick func([]store.ClusterTransportMember) string) (string, error) {
-	if members, ok := confirmed(memberRouteMembershipAge()); ok {
-		if key := pick(members); key != "" {
-			return key, nil
-		}
-	}
-	members, err := grant(ctx)
-	if err != nil {
-		if store.GrantUndecided.Unanswered(err) {
-			if members, ok := confirmed(memberRouteUnansweredAge()); ok {
-				if key := pick(members); key != "" {
-					return key, nil
-				}
-			}
-		}
-		return "", err
-	}
-	return pick(members), nil
 }
 
 func sessionMemberAddress(databaseAddress string) string {

@@ -94,6 +94,11 @@
       "title": "模型仓库下载失败",
       "fix": "检查仓库 ID、受限模型的访问令牌，以及节点的网络或代理。"
     },
+    "ENGINE_ARGS_UNRECOGNIZED": {
+      "title": "引擎不接受启动参数",
+      "title_template_image": "引擎不接受启动参数（模板参数是在 {{template_image}} 上验证的，换用其他镜像可能因参数不被支持而无法启动）",
+      "fix": "换回参数对应的镜像，或删去引擎不接受的参数。"
+    },
     "ENGINE_NO_OUTPUT": {
       "title": "引擎无输出即退出",
       "fix": "检查节点磁盘剩余空间和镜像入口命令。"
@@ -130,6 +135,7 @@
     "cluster_overview": "集群概况",
     "search_api": "查找接口",
     "call_api": "读取",
+    "change_api": "修改",
     "search_metrics": "查找指标",
     "get_node_connection_diagnostics": "检查节点连接",
     "get_gpu_topology": "GPU 拓扑",
@@ -139,8 +145,38 @@
   "reasoning": "推理过程",
   "streamCut": "连接在回答完成前断开，上方是已收到的部分。",
   "thinking": "AI 思考中…",
+  "mode": {
+    "label": "权限模式",
+    "read_only": { "label": "禁止执行修改操作", "hint": "助手只读取信息，不会修改平台。" },
+    "confirm": { "label": "所有修改需确认", "hint": "助手只提出修改，你确认后才会执行。" },
+    "auto_recoverable": { "label": "允许自动执行可恢复命令", "hint": "之后还能撤销的修改直接执行；不可恢复的仍等你确认。" },
+    "auto_all": { "label": "允许所有命令", "hint": "助手决定的所有修改都直接执行，包括删除。请谨慎使用。" }
+  },
+  "confirmReason": {
+    "read_only": "助手当前设为“禁止执行修改操作”，请先换一个权限模式。",
+    "too_many": "一次最多执行 {{limit}} 项修改，请让助手重新给出更少的修改。",
+    "method": "有一项修改用了助手不能执行的请求方法，请让助手重新给出。",
+    "path": "有一项修改指向助手不能修改的地址，请让助手重新给出。",
+    "body": "有一项修改的内容无效，请让助手重新给出。"
+  },
+  "change": {
+    "title_one": "有 {{count}} 项修改等待你确认",
+    "title_other": "有 {{count}} 项修改等待你确认",
+    "notRun": "这些修改还没有执行。",
+    "effect": { "read": "只读", "recoverable": "可恢复", "irreversible": "不可恢复" },
+    "body": "请求内容",
+    "run": "执行",
+    "dismiss": "忽略",
+    "confirmed": "已确认执行，结果见下方回答。",
+    "dismissed": "已忽略，没有执行任何修改。",
+    "readOnly": "当前模式是“禁止执行修改操作”，不能执行。换一个模式后才能执行。",
+    "superseded": "之后又发了新消息，这些修改已失效。请重新提问获取。"
+  },
   "panel": {
     "shortcut": "⌘I / Ctrl+I",
+    "jumpToLatest": "最新消息",
+    "confirmedTurn_one": "已确认执行 {{count}} 项修改",
+    "confirmedTurn_other": "已确认执行 {{count}} 项修改",
     "headerTooltip": "AI 助手（⌘I / Ctrl+I）",
     "newThread": "新对话",
     "close": "关闭",

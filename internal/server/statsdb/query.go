@@ -36,7 +36,7 @@ type QualityRow struct {
 // Quality reads the quality rows in range, of one deployment when
 // deploymentID is not 0. A whole fleet's week of hours is 84 000 rows of a
 // few dozen bytes; the histograms decode in Go.
-func (s *Store) Quality(ctx context.Context, r Range, deploymentID uint) ([]QualityRow, error) {
+func (s *Store) QualityAcrossTenants(ctx context.Context, r Range, deploymentID uint) ([]QualityRow, error) {
 	table, column := r.table("quality")
 	q := `SELECT ` + column + `, deployment_id, priority_class, requests, completed, length, client_closed, interrupted, error,
 		ttft_hist, e2e_hist, output_tokens, decode_ms FROM ` + table + ` WHERE ` + column + ` >= ? AND ` + column + ` < ?`
@@ -78,7 +78,7 @@ type GPUTimeRow struct {
 }
 
 // GPUTime reads the card time per bucket, deployment and model.
-func (s *Store) GPUTime(ctx context.Context, r Range, deploymentID uint) ([]GPUTimeRow, error) {
+func (s *Store) GPUTimeAcrossTenants(ctx context.Context, r Range, deploymentID uint) ([]GPUTimeRow, error) {
 	table, column := r.table("gpu_time")
 	q := `SELECT ` + column + `, deployment_id, gpu_model, gpu_seconds, whole_gpu_seconds, instance_seconds, max_instances FROM ` +
 		table + ` WHERE ` + column + ` >= ? AND ` + column + ` < ?`

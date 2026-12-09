@@ -177,7 +177,7 @@ var recoveryInstanceSkipped = []string{
 	"runtime_observation", "runtime_observation_received_at", "measured", "direct_addr",
 	"transcription_served", "phase", "progress", "bytes_done", "bytes_total", "rate_bps",
 	"sleep_level", "sleep_residue_bytes", "l1_host_buffer_held", "wake_waiting_since", "sleep_held",
-	"dist_role", "tenant_id",
+	"dist_role", "tenant_id", "replaces_instance",
 }
 
 // recoveryNodesQuery selects the id and UUID of the nodes ids, by primary

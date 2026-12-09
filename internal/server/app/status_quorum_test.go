@@ -46,7 +46,7 @@ func TestStatusAppliesLiveQuorumWithoutTreatingIndexAsMaterialReadiness(t *testi
 		"materials_ready: not observed",
 		"Leader: 8 " + database,
 		"Term: 4",
-		"Commit index: 20",
+		"Leader commit index: 20",
 		"Configuration index: 8",
 		"  7 " + self + " spare (live raft)",
 		"  8 " + database + " voter (live raft)",
@@ -56,7 +56,7 @@ func TestStatusAppliesLiveQuorumWithoutTreatingIndexAsMaterialReadiness(t *testi
 			t.Fatalf("missing %q\n%s", line, text)
 		}
 	}
-	if strings.Contains(text, "(self)") || strings.Contains(text, "Commit index: 0") || strings.Contains(text, "Seconds_Behind") || strings.Contains(text, "Fault tolerant: true") || strings.Contains(text, "unreachable") {
+	if strings.Contains(text, "(self)") || strings.Contains(text, "Leader commit index: 0") || strings.Contains(text, "Seconds_Behind") || strings.Contains(text, "Fault tolerant: true") || strings.Contains(text, "unreachable") {
 		t.Fatalf("live quorum invented leadership, lag, or an unreachable peer\n%s", text)
 	}
 }

@@ -124,8 +124,8 @@ func (c *platformTokenCache) dueLastUsed(id uint, now time.Time) bool {
 // CreatePlatformToken stores a new token for a user and returns it in full,
 // the only time it is ever shown.
 func (s *Store) CreatePlatformToken(userID uint, name, scope string, expiresAt *time.Time) (string, *PlatformToken, error) {
-	if scope != PlatformTokenRead && scope != PlatformTokenWrite {
-		return "", nil, errors.New("scope must be read or write")
+	if !ValidPlatformTokenScope(scope) {
+		return "", nil, errors.New("scope must be read, recoverable or write")
 	}
 	full, prefix := auth.NewPlatformToken()
 	row := &PlatformToken{UserID: userID, Name: name, Prefix: prefix, Hash: auth.HashPlatformToken(full), Scope: scope, ExpiresAt: expiresAt}

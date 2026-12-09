@@ -17,7 +17,7 @@ import (
 // setHealthCheck answers PUT /deployments/{id}/health-check.
 func (a *apiHandlers) setHealthCheck(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	dep, err := a.inTenant(r).Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

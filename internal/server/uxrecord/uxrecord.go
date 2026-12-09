@@ -112,6 +112,12 @@ type Request struct {
 	// open access is on).
 	APIKeyID uint
 	UserID   uint
+	// TenantID is the tenant the request acted in, its caller's
+	// (Caller.TenantID); 0 for a request the gateway accepted without a key,
+	// which is the default tenant's. In memory only: the request log keeps
+	// no tenant (ADR 0099 decision 5), so a request read back from it has 0,
+	// and the diagnostics bundle's copy of the log leaves it out.
+	TenantID uint `json:"-"`
 	Source   Source
 	// Path is the gateway request path, for example /v1/chat/completions.
 	Path   string
@@ -303,6 +309,12 @@ type Sampling struct {
 type Caller struct {
 	APIKeyID uint
 	UserID   uint
+	// TenantID is the tenant the request acts in (ADR 0099 decision 4): its
+	// API key's, the signed-in account's on the playground, a batch's; 0
+	// for a request the gateway accepted without a key, which acts in the
+	// default tenant. The gateway routes the request only to that tenant's
+	// deployments, and its usage is that tenant's.
+	TenantID uint
 	Source   Source
 	// ReceivedMS is when the entry received the request, Unix milliseconds;
 	// zero when unknown (the gateway then uses its own dispatch time).

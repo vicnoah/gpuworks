@@ -49,3 +49,21 @@ Notes:
 
 - `num_inference_steps` must be omitted or 6, `guidance_scale` omitted or 1, `negative_prompt` is not supported, and `n` is 1.
 - References are presented to the model as `Picture 1`, `Picture 2`, … in upload order, and prompts can name them. Giving references at the canvas size of the requested aspect ratio and requesting that size aligns edits best.
+
+## GPUWorks benchmark results
+
+### Ampere+ · BF16 · 1 GPU · layerwise offload (`bf16-vllm-nvidia-ampere-1x-dlo`) · GeForce RTX 3090 × 1 (24.0 GiB per device)
+
+Measurement recorded on 2026-12-07 (UTC+8). Engine `vllm` (framework version unlabelled by the image), image `vllm/vllm-omni:minimax-h3-image`. Deployment parallelism was `TP=1`.
+
+Weights came from `MiniMax/MiniMax-H3-Image` on ModelScope. The recorded weight revision was `83bdca8ee262`. Requests went through the GPUWorks gateway. One warm-up request preceded measurement.
+
+Text-to-image (one image per request)
+Requested resolution `1024x1024`.
+Observed output resolution `1024x1024`.
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 36.886 s | 0.027 req/s | 36.887 s | 36.893 s | 110.665 s |
+
+In the measurement, concurrency 1 submitted 3 and kept 3. No requests failed or were excluded at these points. Warm-up ran separately. P50 summarizes the small samples shown in the table.

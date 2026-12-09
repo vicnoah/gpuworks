@@ -112,7 +112,7 @@ func registerEnrollmentMaterialReceiver(router chi.Router, bundle *enrollmentBun
 				}
 			}
 			if action == "materialize" {
-				installErr := materializeReceivedManifestWithProgress(r.Context(), receiver, manifest, receiver.onChange, consumerRoot, substageProgress)
+				installErr := materializeReceivedManifestWithProgress(r.Context(), receiver, manifest, consumerRoot, substageProgress)
 				if installErr != nil {
 					refuseMaterialManifest(w, manifestInstallFailed, installErr)
 					return

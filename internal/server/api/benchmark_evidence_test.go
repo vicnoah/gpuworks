@@ -63,14 +63,14 @@ func TestBenchmarkEvidenceServerExecutionToReport(t *testing.T) {
 	}
 	samples[3].Messages[0].Content = "fail"
 	dc, _ := json.Marshal(dataset.Config{Kind: "imported", Seed: 42, Samples: samples})
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "Evidence execution", TargetKind: "external", BaseURL: endpoint.URL, Model: "m", LoadOrigin: "server", Mode: "grid", Dataset: string(dc), Search: `{"concurrency":[1],"isl":[8],"osl":[220],"sessions_per_point":{"1":4},"warmup_requests":0}`, KeepDetail: true, DetailCapMB: 1}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "Evidence execution", TargetKind: "external", BaseURL: endpoint.URL, Model: "m", LoadOrigin: "server", Mode: "grid", Dataset: string(dc), Search: `{"concurrency":[1],"isl":[8],"osl":[220],"sessions_per_point":{"1":4},"warmup_requests":0}`, KeepDetail: true, DetailCapMB: 1}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	handlers := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, Bus: bus.New(), Benchmarks: BenchmarkHooks{ArtifactDir: dir}}}
 	handlers.runServerBenchmark(context.Background(), run)
-	points, err := st.ListBenchmarkPoints(run.ID)
+	points, err := st.InTenant(store.DefaultTenantID).ListBenchmarkPoints(run.ID)
 	if err != nil || len(points) != 1 {
 		t.Fatalf("points=%+v err=%v", points, err)
 	}

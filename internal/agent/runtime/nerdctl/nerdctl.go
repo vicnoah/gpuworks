@@ -402,7 +402,7 @@ func (d *Driver) buildRunArgs(spec runtime.WorkloadSpec) []string {
 	if spec.ShmBytes > 0 {
 		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmBytes, 10))
 	}
-	for k, v := range spec.Env {
+	for k, v := range spec.DockerRunEnv() {
 		args = append(args, "-e", k+"="+v)
 	}
 	for _, m := range spec.Mounts {

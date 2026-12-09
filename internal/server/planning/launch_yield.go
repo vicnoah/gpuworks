@@ -24,6 +24,9 @@ type LaunchYield struct {
 	// NodeID and GPUIndexes are the cards it would take.
 	NodeID     uint
 	GPUIndexes []int
+	// Tenant is the tenant the launch is for (Input.Tenant): YieldRefusal
+	// names only its holders.
+	Tenant store.TenantID
 }
 
 // HolderInstances are the awake instances the launch waits for.
@@ -35,12 +38,14 @@ func (y *LaunchYield) HolderInstances() []string {
 	return out
 }
 
-// YieldHolder is an awake instance a launch waits for, and its deployment.
+// YieldHolder is an awake instance a launch waits for, its deployment, and
+// its tenant, which the instance stores.
 type YieldHolder struct {
 	DeploymentID uint
 	Deployment   string
 	Policy       yieldpolicy.Policy
 	Instance     string
+	Tenant       store.TenantID
 }
 
 // InstanceStarting says the instance has not started serving yet: it is
@@ -142,7 +147,7 @@ func launchYield(st *store.Store, node *store.Node, insts []store.Instance, laun
 	out := &LaunchYield{NodeID: node.ID, GPUIndexes: result.Plan.GPUIndexes}
 	for _, in := range instancesOnCards(awake, result.Plan) {
 		dep := shares[in.DeploymentID]
-		out.Holders = append(out.Holders, YieldHolder{DeploymentID: dep.ID, Deployment: dep.Name, Policy: dep.Policy(), Instance: in.UUID})
+		out.Holders = append(out.Holders, YieldHolder{DeploymentID: dep.ID, Deployment: dep.Name, Policy: dep.Policy(), Instance: in.UUID, Tenant: in.TenantID})
 	}
 	return out
 }
@@ -151,11 +156,19 @@ func launchYield(st *store.Store, node *store.Node, insts []store.Instance, laun
 // node's cards: each holder deployment once, with the terms it gives way to
 // a deployment of policy on (yieldpolicy.TermsOf), and the instances. The
 // params are for display; what the launch waits for is the LaunchYield
-// itself (LaunchPlan.YieldWait).
+// itself (LaunchPlan.YieldWait). Cards are shared by every tenant, but the
+// refusal names only the holders of the launch's tenant (yield.Tenant) and
+// their instances; another tenant's holder deployments are counted in
+// other_tenants, set only when there are any (ADR 0099 decision 7).
 func YieldRefusal(node *store.Node, policy yieldpolicy.Policy, yield *LaunchYield) scheduler.Reason {
-	holders := []map[string]any{}
-	seen := map[uint]bool{}
+	holders, instances := []map[string]any{}, []string{}
+	seen, others := map[uint]bool{}, map[uint]bool{}
 	for _, h := range yield.Holders {
+		if !SameTenant(h.Tenant, yield.Tenant) {
+			others[h.DeploymentID] = true
+			continue
+		}
+		instances = append(instances, h.Instance)
 		if seen[h.DeploymentID] {
 			continue
 		}
@@ -164,9 +177,11 @@ func YieldRefusal(node *store.Node, policy yieldpolicy.Policy, yield *LaunchYiel
 		addTerms(entry, yieldpolicy.TermsOf(h.Policy, policy))
 		holders = append(holders, entry)
 	}
-	return scheduler.Reason{Code: scheduler.ReasonWaitingForYield, Params: map[string]any{
-		"node": node.DisplayName(), "holders": holders, "instances": yield.HolderInstances(),
-	}}
+	params := map[string]any{"node": node.DisplayName(), "holders": holders, "instances": instances}
+	if len(others) > 0 {
+		params["other_tenants"] = len(others)
+	}
+	return scheduler.Reason{Code: scheduler.ReasonWaitingForYield, Params: params}
 }
 
 // addTerms states in a holder's entry the terms it gives way on: at_once, or

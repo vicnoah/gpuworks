@@ -189,7 +189,7 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 	result, err := imagecatalog.ImportManifest(a.d.Store, body)
 	switch {
 	case errors.Is(err, imagecatalog.ErrLegacyProjection):
-		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v5.path in the signed channel index", map[string]any{"path": "image_catalog_v5.path"})
+		writeProductError(w, http.StatusBadRequest, ErrorImageManifestLegacyProjection, "this catalog is for older servers; upload the file at image_catalog_v6.path in the signed channel index", map[string]any{"path": "image_catalog_v6.path"})
 		return
 	case errors.Is(err, imagecatalog.ErrManifestInvalid):
 		writeProductError(w, http.StatusBadRequest, ErrorImageManifestInvalid, err.Error(), map[string]any{"detail": err.Error()})
@@ -201,9 +201,7 @@ func (a *apiHandlers) applyOfficialManifest(w http.ResponseWriter, body []byte, 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	// The import is committed. The record is what keeps an uploaded catalog
-	// from being replaced by the channel's, so failing to write it is an
-	// error; importing the same manifest again writes it.
+	// Persist the import source and version in the control-plane database.
 	if err := a.d.Store.RecordImageCatalogImport(result.CatalogVersion, uploaded); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

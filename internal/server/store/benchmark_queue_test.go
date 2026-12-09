@@ -16,7 +16,7 @@ import (
 
 func createRun(t *testing.T, s *Store, run BenchmarkRun, policy BenchmarkConflictPolicy) *BenchmarkRun {
 	t.Helper()
-	created, err := s.CreateBenchmarkRun(&run, policy)
+	created, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&run, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestCreateBenchmarkRunAdmitsQueuesOrRefuses(t *testing.T) {
 		t.Fatalf("free run: state %q admitted %v created %v, want pending admitted at creation", first.State, first.AdmittedAt, first.CreatedAt)
 	}
 
-	_, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "refused", LoadOrigin: "server"}, BenchmarkConflictRefuse)
+	_, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "refused", LoadOrigin: "server"}, BenchmarkConflictRefuse)
 	var conflict *BenchmarkConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("refuse: err %v, want a conflict", err)
@@ -55,7 +55,7 @@ func TestCreateBenchmarkRunAdmitsQueuesOrRefuses(t *testing.T) {
 	if !reflect.DeepEqual(conflict.Standing, want) {
 		t.Fatalf("refusal %+v, want %+v", conflict.Standing, want)
 	}
-	if runs, _ := s.ListBenchmarkRuns(); len(runs) != 1 {
+	if runs, _ := s.InTenant(DefaultTenantID).ListBenchmarkRuns(); len(runs) != 1 {
 		t.Fatalf("a refused create stored a run: %d runs", len(runs))
 	}
 
@@ -64,7 +64,7 @@ func TestCreateBenchmarkRunAdmitsQueuesOrRefuses(t *testing.T) {
 		t.Fatalf("queue: state %q admitted %v", queued.State, queued.AdmittedAt)
 	}
 	// A refusal behind a queued run reports the place it would take.
-	_, err = s.CreateBenchmarkRun(&BenchmarkRun{Name: "third", LoadOrigin: "server"}, BenchmarkConflictRefuse)
+	_, err = s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "third", LoadOrigin: "server"}, BenchmarkConflictRefuse)
 	if !errors.As(err, &conflict) || conflict.Standing.Position != 2 {
 		t.Fatalf("refusal behind a queued run: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestCreateBenchmarkRunAdmitsQueuesOrRefuses(t *testing.T) {
 		t.Fatalf("free start: state %q warnings %v", free.State, got)
 	}
 
-	if _, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "bad", LoadOrigin: "node-c"}, "later"); err == nil {
+	if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "bad", LoadOrigin: "node-c"}, "later"); err == nil {
 		t.Fatal("an unknown policy was accepted")
 	}
 }
@@ -107,7 +107,7 @@ func checkConcurrentCreatesAdmitOne(t *testing.T, s *Store) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: fmt.Sprintf("race-%d", i), LoadOrigin: "server"}, BenchmarkConflictQueue)
+			_, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: fmt.Sprintf("race-%d", i), LoadOrigin: "server"}, BenchmarkConflictQueue)
 			errs <- err
 		}()
 	}
@@ -118,7 +118,7 @@ func checkConcurrentCreatesAdmitOne(t *testing.T, s *Store) {
 			t.Fatal(err)
 		}
 	}
-	runs, err := s.ListBenchmarkRuns()
+	runs, err := s.InTenant(DefaultTenantID).ListBenchmarkRuns()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestQueuedRunsCancelAndStayUndeletable(t *testing.T) {
 	defer s.Close()
 	createRun(t, s, BenchmarkRun{Name: "holder", LoadOrigin: "server"}, BenchmarkConflictQueue)
 	queued := createRun(t, s, BenchmarkRun{Name: "queued", LoadOrigin: "server"}, BenchmarkConflictQueue)
-	if err := s.DeleteBenchmarkRun(queued.ID); !errors.Is(err, ErrBenchmarkActive) {
+	if err := s.InTenant(DefaultTenantID).DeleteBenchmarkRun(queued.ID); !errors.Is(err, ErrBenchmarkActive) {
 		t.Fatalf("delete queued: %v, want ErrBenchmarkActive", err)
 	}
 	// A status naming a queued run is stale: no executor has seen it.
@@ -149,16 +149,16 @@ func TestQueuedRunsCancelAndStayUndeletable(t *testing.T) {
 	if n, err := s.CountQueuedBenchmarkRuns(); err != nil || n != 1 {
 		t.Fatalf("queued count %d err %v", n, err)
 	}
-	if n, err := s.CountActiveBenchmarkRuns(); err != nil || n != 1 {
+	if n, err := s.InTenant(DefaultTenantID).CountActiveBenchmarkRuns(); err != nil || n != 1 {
 		t.Fatalf("active count %d err %v, want only the pending run", n, err)
 	}
-	if err := s.CancelBenchmarkRun(queued.ID, "canceled by user"); err != nil {
+	if err := s.InTenant(DefaultTenantID).CancelBenchmarkRun(queued.ID, "canceled by user"); err != nil {
 		t.Fatal(err)
 	}
 	if run, _ := s.GetBenchmarkRun(queued.ID); run.State != "canceled" || run.EndedAt == nil {
 		t.Fatalf("cancel queued: %q", run.State)
 	}
-	if err := s.DeleteBenchmarkRun(queued.ID); err != nil {
+	if err := s.InTenant(DefaultTenantID).DeleteBenchmarkRun(queued.ID); err != nil {
 		t.Fatalf("delete canceled: %v", err)
 	}
 }

@@ -58,6 +58,10 @@ type ExtensionDeps struct {
 	// actions each compiled extension's routes take, by extension name:
 	// what an action restriction of the extension's namespace may name.
 	RouteActions func(byExtension map[string][]string)
+	// CountLimits are the tenants' count limits the extensions push (ADR
+	// 0102): the deployment writes that ask for more are judged against
+	// them and GET /api/v1/limits shows them; nil limits nothing.
+	CountLimits CountLimits
 }
 
 // Extension is a set of management routes a separately built server mounts.
@@ -328,7 +332,7 @@ func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler
 	if spec.Access == AccessAdminSession {
 		h = sessionOnly(h)
 	} else {
-		h = readTokensRead(h)
+		h = tokensWithinScope(h)
 	}
 	return a.managementAuth(h)
 }

@@ -26,7 +26,7 @@ func TestImageIDVerificationColumnsAreDropped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := &Store{db: gdb, Bus: bus.New()}
+	st := &Store{db: gdb, Bus: bus.New(), storeState: &storeState{}}
 	if err := st.migrate(); err != nil {
 		t.Fatal(err)
 	}

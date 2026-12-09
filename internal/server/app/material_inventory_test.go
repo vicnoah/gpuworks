@@ -99,8 +99,8 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 		&store.Image{ImageRef: "inventory:offline", OfflineBlobPath: "offline.tar", OfflineBlobSHA256: offlineSHA, OfflineBlobBytes: int64(len("offline image bytes"))},
 		&store.Image{ImageRef: "inventory:offline-alias", OfflineBlobPath: "offline.tar", OfflineBlobSHA256: offlineSHA, OfflineBlobBytes: int64(len("offline image bytes"))},
 		&store.Model{Source: "local", SourceID: "inventory-logo", LogoPath: "logo.png"},
-		&store.BenchmarkRun{Name: "inventory", TokenizerRef: tokenizer},
-		&store.BenchmarkRun{Name: "remote-tokenizer", TokenizerRef: "https://example.invalid/tokenizer.json"},
+		&store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: "inventory", TokenizerRef: tokenizer},
+		&store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: "remote-tokenizer", TokenizerRef: "https://example.invalid/tokenizer.json"},
 		&store.BenchmarkPoint{RunID: 1, Seq: 1, DetailPath: detail},
 	} {
 		if err := st.DB().Create(row).Error; err != nil {
@@ -346,8 +346,10 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if err := os.Remove(detail); err != nil {
 		t.Fatal(err)
 	}
-	if partial, err := InspectRequiredMaterials(t.Context(), root, st); err == nil || len(partial.Files) != 0 {
-		t.Fatalf("missing committed detail returned a usable partial inventory: %+v %v", partial, err)
+	// A committed detail with nothing at its path has not been replicated
+	// here yet: it is pending, not missing (ADR 0095 decision 13).
+	if partial, err := InspectRequiredMaterials(t.Context(), root, st); err != nil || !slices.Equal(partial.Pending, []string{"benchmark-artifacts/detail.jsonl.gz"}) || slices.ContainsFunc(partial.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
+		t.Fatalf("absent committed detail = %+v %v, want it pending", partial, err)
 	}
 	// Every absent file is named, not only the first: whoever repairs the
 	// member (or refuses its backup) sees the whole list at once.
@@ -362,7 +364,7 @@ func TestRequiredMaterialInventoryFindsProductReferencesAndMissingBytes(t *testi
 	if !errors.As(err, &missing) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("absent referenced files = %v, want them named as missing", err)
 	}
-	want := []string{"benchmark-artifacts/detail.jsonl.gz", "benchmark-artifacts/tokenizer-inventory.json", "images/offline.tar"}
+	want := []string{"benchmark-artifacts/tokenizer-inventory.json", "images/offline.tar"}
 	if got := missing.paths(); !slices.Equal(got, want) {
 		t.Fatalf("missing material paths = %v, want %v", got, want)
 	}
@@ -452,6 +454,7 @@ func TestRequiredMaterialInventoryKeepsVerdictsOnManagedTokenizersOnly(t *testin
 		{Name: "unclean upload path", LoadOrigin: "server", TokenizerRef: filepath.Join(root, "benchmark-artifacts") + "//tokenizer-1.json"},
 	}
 	for i := range harmless {
+		harmless[i].TenantID = store.DefaultTenantID
 		if err := st.DB().Create(&harmless[i]).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -473,7 +476,7 @@ func TestRequiredMaterialInventoryKeepsVerdictsOnManagedTokenizersOnly(t *testin
 		{"missing artifact name", "artifact://tokenizer-gone.json", func(err error) bool { return errors.Is(err, os.ErrNotExist) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := store.BenchmarkRun{Name: tc.name, LoadOrigin: "server", TokenizerRef: tc.ref}
+			run := store.BenchmarkRun{TenantID: store.DefaultTenantID, Name: tc.name, LoadOrigin: "server", TokenizerRef: tc.ref}
 			if err := st.DB().Create(&run).Error; err != nil {
 				t.Fatal(err)
 			}

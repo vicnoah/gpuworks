@@ -98,7 +98,12 @@ func TestMaterialInventoryIdentityExcludesOnlyTransportWriterStaging(t *testing.
 	}
 }
 
-func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testing.T) {
+// republishedIdentityPolicy scans the fixture's materials, then publishes
+// the next revision of the transport policy over the scanned one, as the
+// writer does (a new inode). It returns the scan, the policy's digest and
+// file facts in it, and the path.
+func republishedIdentityPolicy(t *testing.T) (string, *store.Store, string, MaterialInventory, string, os.FileInfo) {
+	t.Helper()
 	root, st, path, policy := inventoryIdentityStagingFixture(t)
 	inventory, err := InspectRequiredMaterials(t.Context(), root, st)
 	if err != nil {
@@ -117,10 +122,22 @@ func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The actual writer publishes a new inode after the original scan.
 	policy.Revision++
 	policy.SourceRevision++
 	if err := identity.PublishTransportPolicy(path, 1, policy); err != nil {
+		t.Fatal(err)
+	}
+	return root, st, path, inventory, oldDigest, scanned
+}
+
+func TestMaterialInventoryIdentityReplacementStillRejectsStaleSnapshot(t *testing.T) {
+	root, st, path, inventory, oldDigest, scanned := republishedIdentityPolicy(t)
+	// The two revisions are the same size, and on a file system with coarse
+	// timestamps the republished file can carry the scan's time too. This
+	// case makes the time differ on purpose (GWKS-976); the same size and
+	// time are the next test's case.
+	later := scanned.ModTime().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
 	local, err := persistLocalMaterialInventory(t.Context(), root, st, 7, inventory)
@@ -234,5 +251,61 @@ func TestLocalDigestMismatchAccountOfAnUnchangedLookingOrMissingFile(t *testing.
 	gone := newMaterialLocalDigestMismatch(t.Context(), file, errMaterialTransferDigestMismatch)
 	if gone.CurrentSize != -1 || gone.CurrentSHA256 != "" || !gone.CurrentModTime.IsZero() || !errors.Is(gone, errMaterialTransferDigestMismatch) {
 		t.Fatalf("missing file: %+v", gone)
+	}
+}
+
+// A republished file whose size and time both match the scan's (the two
+// revisions are the same size; a coarse timestamp or a restored time keeps
+// the time) is still refused, and the mismatch hashes it again, so the
+// account carries its current digest (GWKS-976).
+func TestMaterialInventoryIdentityReplacementWithTheScansSizeAndTimeStillRejects(t *testing.T) {
+	root, st, path, inventory, oldDigest, _ := republishedIdentityPolicy(t)
+	// The facts the product compares against: the scan's, from the inventory.
+	var scanned MaterialFile
+	for _, file := range inventory.Files {
+		if file.Path == path {
+			scanned = file
+		}
+	}
+	if err := os.Chtimes(path, scanned.ScanModTime, scanned.ScanModTime); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Size() != scanned.ScanSize || !current.ModTime().Equal(scanned.ScanModTime) {
+		t.Fatalf("the republished policy is %d bytes at %v, the scan saw %d at %v: not the case this test covers",
+			current.Size(), current.ModTime(), scanned.ScanSize, scanned.ScanModTime)
+	}
+	newDigest, err := hashFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newDigest == oldDigest {
+		t.Fatal("the republished policy has the scanned bytes")
+	}
+	local, err := persistLocalMaterialInventory(t.Context(), root, st, 7, inventory)
+	if !errors.Is(err, errMaterialTransferDigestMismatch) || local != nil {
+		t.Fatalf("stale identity snapshot was accepted: local=%v err=%v", local, err)
+	}
+	var mismatch *materialLocalDigestMismatch
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("the mismatch carries no account of the file: %v", err)
+	}
+	if mismatch.Class != MaterialMemberIdentity || mismatch.Path != path || mismatch.ScanSHA256 != oldDigest ||
+		mismatch.ScanSize != scanned.ScanSize || !mismatch.ScanModTime.Equal(scanned.ScanModTime) ||
+		mismatch.CurrentSize != scanned.ScanSize || !mismatch.CurrentModTime.Equal(scanned.ScanModTime) || mismatch.CurrentSHA256 != newDigest {
+		t.Fatalf("mismatch account %+v; want class %s, path %s, scan %s/%d/%v, current %s with the scan's size and time", mismatch,
+			MaterialMemberIdentity, path, oldDigest, scanned.ScanSize, scanned.ScanModTime, newDigest)
+	}
+	if !materialReplicationFailureInvalidates(fmt.Errorf("replicate: %w", err)) {
+		t.Fatalf("the explained mismatch is no longer a verdict: %v", err)
+	}
+	for _, model := range []any{&store.MaterialReplica{}, &store.MaterialManifestRecord{}} {
+		var count int64
+		if err := st.DB().Model(model).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("failed snapshot published indexed state: %T count=%d err=%v", model, count, err)
+		}
 	}
 }

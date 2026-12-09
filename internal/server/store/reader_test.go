@@ -16,7 +16,7 @@ import (
 // migration test fixtures do this — see e.g. legacy_migration_test.go) has no
 // readDB, and every read path must still work off the single db handle.
 func TestStoreReaderFallsBackToWriterWhenUnset(t *testing.T) {
-	s := &Store{db: nil}
+	s := &Store{db: nil, storeState: &storeState{}}
 	// reader() must not panic and must return exactly s.db (nil here), never
 	// synthesize a different handle.
 	if got := s.reader(); got != s.db {

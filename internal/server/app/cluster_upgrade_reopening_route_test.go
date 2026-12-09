@@ -316,12 +316,18 @@ func TestMemberHandlerWiresTheUpgradeHold(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	hold := newClusterUpgradeHold(nil)
 	business := &App{store: st, hub: hub.New(st, nil)}
-	runtime := &memberRuntime{business: business, borrowed: true, refusals: newBusinessRefusals(), upgradeHold: hold, route: &memberRoute{}}
+	runtime := &memberRuntime{business: business, borrowed: true, refusals: newBusinessRefusals(), upgradeHold: hold, route: &memberRoute{},
+		clock: new(memberClockVerdict), reach: new(memberReachVerdict)}
 	business.ha = runtime
 	business.memberHandler(http.NotFoundHandler())
 	forward := runtime.forward
 	if forward == nil || forward.hold != hold {
 		t.Fatal("the member's forwarder does not answer by its upgrade hold")
+	}
+	// The verdicts are the member's too: a business stack rebuilt in the
+	// process keeps them (GWKS-958, GWKS-959).
+	if forward.clock != runtime.clock || forward.reach != runtime.reach {
+		t.Fatal("the member's forwarder judges the clock or the route on its own")
 	}
 	hold.mu.Lock()
 	route := hold.routeReady
@@ -338,6 +344,7 @@ func TestMemberHandlerWiresTheUpgradeHold(t *testing.T) {
 		t.Fatal("the route half is not the forwarder serving now")
 	}
 	forward.reach.Store(&memberReach{leader: reopeningL1})
+	forward.counted.Store(reopeningL1) // as this generation's own probe records it
 	if !route() {
 		t.Fatal("the route half ignores the forwarder's verdict")
 	}

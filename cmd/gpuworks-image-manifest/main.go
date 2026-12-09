@@ -146,6 +146,8 @@ type matrixItem struct {
 	// native KV offload (ADR 0098). Each declaration is backed by a run on
 	// real hardware the item's note names.
 	KVOffload *matrixKVOffload `yaml:"kv_offload"`
+
+	VLLMOmni *bool `yaml:"vllm_omni"`
 }
 
 type matrixKVOffload struct {
@@ -206,6 +208,14 @@ func generate(data []byte, opt options) ([]byte, error) {
 		}
 		if item.Catalog != nil && !*item.Catalog {
 			continue
+		}
+		requiresOmni := slices.Contains(item.Requires, "omni")
+		if requiresOmni && item.VLLMOmni != nil && !*item.VLLMOmni {
+			return nil, fmt.Errorf("%s declares vllm_omni false but requires omni", item.ID)
+		}
+		version.VLLMOmni = item.VLLMOmni
+		if requiresOmni {
+			version.VLLMOmni = new(true)
 		}
 		if item.ManualOnly {
 			version.AutoSelect = "manual"

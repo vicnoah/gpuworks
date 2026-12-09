@@ -5,8 +5,8 @@ the GLM-5.3-Flash 910B profile (`w8a8-vllm-910b-graph-tp8`). It builds the
 catalog's `assets/runtime-910b.tar.gz`; it does not build or publish an
 inference image.
 
-`manifest.json` fixes the base image (the 910B runner tier
-`gpuworks-runner:cann9.2-910b-vllm0.30.0-r1`; `image_id` is its ARM64 manifest) and the original and patched hashes of 21
+`manifest.json` fixes the base image (the pinned multi-arch vLLM Ascend index;
+`image_id` is its ARM64 manifest) and the original and patched hashes of 21
 modules, three of them new. At startup `install.py` checks every input before
 copying the modules into the container's writable layer: a different base file
 or a damaged payload aborts startup, and already installed modules allow a

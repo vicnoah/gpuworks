@@ -42,3 +42,22 @@ curl "$GPUWORKS_URL/v1/systemone" -H "Authorization: Bearer $GPUWORKS_API_KEY" -
 - 权重约 0.7 GB。
 - 许可：Apache-2.0。
 - 模型主页：<https://huggingface.co/convaiinnovations/laya-multilingual>
+
+## GPUWorks 实测性能
+
+### NVIDIA Turing 及更新 · FP16（`fp16-callable-nvidia`） · GeForce RTX 2080 Ti × 1（22.0 GiB/卡）
+
+测量记录日期 2026-12-07（UTC+8）。引擎 `callable`（镜像未公开标注框架版本），镜像 `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`，运行时镜像 ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`。部署并行度为 `TP=1`。
+
+权重来自 ModelScope 的 `convaiinnovations/laya-multilingual`。记录的权重版本为 `e38296762b03`。请求经 GPUWorks 网关发送。正式测量前先预热一次。
+
+决策（每次 1 个二选一问题）
+
+| 客户端并发 | 有效请求 | 端到端延迟 P50 | 整体吞吐 | 端到端延迟均值 | 端到端延迟最大值 | 整组墙钟时间 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.049 秒 | 17.828 请求/秒 | 0.055 秒 | 0.080 秒 | 0.280 秒 |
+| 4 | 8 | 1.070 秒 | 3.688 请求/秒 | 1.067 秒 | 2.070 秒 | 2.169 秒 |
+
+正式测量中并发 1 发起 5 个，有效 5 个，并发 4 发起 8 个，有效 8 个。各组失败及排除均为 0，预热请求单独执行。并发 1 先于并发 4 运行；并发 4 复用了并发 1 完成后的运行状态，未单独预热。P50 基于表中的少量样本。
+
+端到端延迟 P50 从并发 1 到并发 4 是原来的 22.02 倍。整组吞吐降低 79.3%。这组记录无法分解排队、首批处理和生成各自的耗时。

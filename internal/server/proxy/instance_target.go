@@ -27,8 +27,10 @@ func (p *Proxy) pinnedTarget(r *http.Request, modelName string) (dep *store.Depl
 	if uuid == "" {
 		return nil, target{}, false, nil, false
 	}
+	// An instance of another tenant does not exist for the request (ADR
+	// 0099 decision 4).
 	inst, err := p.store.InstanceByUUID(uuid)
-	if err != nil {
+	if err != nil || inst.TenantID != requestTenant(r.Context()) {
 		return nil, target{}, true, refuse(ErrorInstanceNotFound, map[string]any{"instance": uuid}), false
 	}
 	dep, err = p.store.GetDeployment(inst.DeploymentID)

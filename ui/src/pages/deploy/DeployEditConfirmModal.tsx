@@ -16,7 +16,32 @@ const NONE = "—";
 
 function shown(change: DeploymentChange, value: string): string {
   if (change.masked) return MASK;
-  return value === "" ? NONE : value;
+  if (value === "") return NONE;
+  const text = value.trim();
+  if (!text.startsWith("{") && !text.startsWith("[")) return value;
+  try {
+    JSON.parse(value);
+  } catch {
+    return value;
+  }
+
+  // Only replace layout whitespace. Parsing and reserializing could round
+  // large integers or discard duplicate keys in a parameter's JSON text.
+  let depth = 0;
+  const newline = () => "\n" + "  ".repeat(depth);
+  return text.replace(/"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|[[\]{},:]|\s+/g, (token) => {
+    switch (token) {
+      case "{": case "[":
+        depth++;
+        return token + newline();
+      case "}": case "]":
+        depth--;
+        return newline() + token;
+      case ",": return "," + newline();
+      case ":": return ": ";
+      default: return token.startsWith('"') ? token : token.replace(/\s+/g, "");
+    }
+  });
 }
 
 function choiceOf(selection: Selection, start: boolean): EditChoice {
@@ -81,7 +106,7 @@ export default function DeployEditConfirmModal({
     <Modal
       open
       title={t("edit.confirm.title")}
-      width={720}
+      width="min(72rem, calc(100vw - 2rem))"
       onCancel={saving ? undefined : onCancel}
       maskClosable={!saving}
       keyboard={!saving}
@@ -125,6 +150,8 @@ export default function DeployEditConfirmModal({
             <Typography.Paragraph type="secondary">{t("edit.confirm.noChanges")}</Typography.Paragraph>
           ) : (
             <Table<DeploymentChange>
+              className="deploy-edit-changes"
+              tableLayout="fixed"
               size="small"
               pagination={false}
               rowKey="field"
@@ -133,21 +160,27 @@ export default function DeployEditConfirmModal({
                 {
                   title: t("edit.confirm.field"),
                   dataIndex: "field",
-                  render: (field: string) => <Typography.Text code>{field}</Typography.Text>,
+                  width: "24%",
+                  render: (field: string) => (
+                    <Typography.Text code>
+                      {field.split(".").flatMap((part, index) => index === 0 ? [part] : [".", <wbr key={index} />, part])}
+                    </Typography.Text>
+                  ),
                 },
                 {
                   title: t("edit.confirm.from"),
-                  render: (_: unknown, change) => <code>{shown(change, change.from)}</code>,
+                  render: (_: unknown, change) => <pre>{shown(change, change.from)}</pre>,
                 },
                 {
                   title: t("edit.confirm.to"),
-                  render: (_: unknown, change) => <code>{shown(change, change.to)}</code>,
+                  render: (_: unknown, change) => <pre>{shown(change, change.to)}</pre>,
                 },
                 {
                   title: t("edit.confirm.layer"),
                   dataIndex: "layer",
+                  width: "var(--deploy-edit-layer-width)",
                   render: (layer: DeploymentChange["layer"]) => (
-                    <Tag color={layer === "live" ? "green" : "orange"}>
+                    <Tag className="deploy-edit-layer" color={layer === "live" ? "green" : "orange"}>
                       {t(`edit.layer.${layer}`)}
                     </Tag>
                   ),

@@ -1,0 +1,29 @@
+--- a/sglang/srt/entrypoints/openai/serving_base.py
++++ b/sglang/srt/entrypoints/openai/serving_base.py
+@@ -140,6 +140,13 @@
+                 status_code=500,
+             )
+ 
++    @staticmethod
++    def _answer_started(reasoning_parser) -> bool:
++        return bool(
++            reasoning_parser is not None
++            and getattr(getattr(reasoning_parser, "detector", None), "answer_started", False)
++        )
++
+     @abstractmethod
+     def _request_id_prefix(self) -> str:
+         """Generate request ID based on request type"""
+--- a/sglang/srt/entrypoints/openai/serving_chat.py
++++ b/sglang/srt/entrypoints/openai/serving_chat.py
+@@ -3958,6 +3958,10 @@
+         if config.toggle_param is None or config.default_enabled is None:
+             return False
+ 
++        _hcu_effort = (request.chat_template_kwargs or {}).get("reasoning_effort") or getattr(request, "reasoning_effort", None)
++        if isinstance(_hcu_effort, str) and _hcu_effort.lower() in ("off", "none", "no_think"):
++            return False
++
+         if config.default_enabled:
+             return (
+                 not request.chat_template_kwargs

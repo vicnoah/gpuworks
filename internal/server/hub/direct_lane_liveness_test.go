@@ -57,9 +57,11 @@ func (c *routeCut) behindSplice(srv *httptest.Server) *spliceProxy {
 	return p
 }
 
-// On a cluster member, a data lane that reached the leader directly, with
-// the session's control connection, is checked like a forwarded one (ADR
-// 0110 decision 10.8, GWKS-820): answered pings keep it; once the path
+// On a cluster member, a data lane that reached the leader directly is
+// checked like a forwarded one (ADR 0110 decision 10.8), whether the
+// session's control connection came directly too (GWKS-820) or another
+// member relays it (GWKS-783, the scope decision 10.8 took over from 10.7):
+// answered pings keep it; once the path
 // between the proxy entry and the agent stops carrying it is closed at most
 // a ping interval plus a ping timeout after the cut, not before a whole
 // timeout without an answer or a byte, though the proxy's kernel goes on
@@ -70,11 +72,30 @@ func (c *routeCut) behindSplice(srv *httptest.Server) *spliceProxy {
 //
 //	go test ./internal/server/hub -count=1 -run '^TestAClusterMemberClosesADirectDataLaneThatStopsAnswering$'
 func TestAClusterMemberClosesADirectDataLaneThatStopsAnswering(t *testing.T) {
+	t.Run("direct control", func(t *testing.T) { closesADirectDataLane(t, nil, false) })
+	t.Run("control relayed by another member", func(t *testing.T) {
+		closesADirectDataLane(t, func(c *routeCut) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) { c.g.relay.ServeWS(w, r, "198.51.100.7:4242") }
+		}, true)
+	})
+}
+
+// closesADirectDataLane is TestAClusterMemberClosesADirectDataLaneThatStopsAnswering
+// with ctrl, when not nil, serving the agent's control connection; relayed
+// says it reaches the leader over the member route.
+func closesADirectDataLane(t *testing.T, ctrl func(c *routeCut) http.HandlerFunc, relayed bool) {
 	c := newRouteCut(t)
 	c.h.SetClusterMember()
-	link := c.behindSplice(c.directEntry(nil))
+	var serveCtrl http.HandlerFunc
+	if ctrl != nil {
+		serveCtrl = ctrl(c)
+	}
+	link := c.behindSplice(c.directEntry(serveCtrl))
 	c.startAgent()
 	sess, lane := c.session(nil)
+	if sess.path.memberRoute != relayed {
+		t.Fatalf("the session reached the leader over the member route: %t, want %t", sess.path.memberRoute, relayed)
+	}
 	laneTick := func(d int64) func(*livenessTick) bool {
 		return func(k *livenessTick) bool {
 			return k.s == sess && k.checked == lane && k.check == checkDirectLane && k.d == time.Duration(d)
@@ -293,10 +314,10 @@ func TestWebSocketPingsDoNotCountAsADataLaneDelivering(t *testing.T) {
 }
 
 // Which direct lanes the leader checks (decision 10.8): on a cluster member,
-// one whose control connection reached it directly or through its own
-// in-process relay. Not one whose control connection another member relays
-// (decision 10.7's, not implemented), and none on a single server, where the
-// lane's own yamux keepalive stays the judge.
+// every one, whether its control connection reached it directly, through its
+// own in-process relay, or through another member's relay (GWKS-783: the
+// user chose on 2026-12-08 to give 10.8 the scope of 10.7); none on a single
+// server, where the lane's own yamux keepalive stays the judge.
 //
 //	go test ./internal/server/hub -count=1 -run '^TestWhichDirectDataLanesTheLeaderChecks$'
 func TestWhichDirectDataLanesTheLeaderChecks(t *testing.T) {
@@ -310,7 +331,7 @@ func TestWhichDirectDataLanesTheLeaderChecks(t *testing.T) {
 		{name: "in-process relay on a cluster member", clusterMember: true, ctrl: (*routeCut).inProcessRelay, checked: true},
 		{name: "control relayed by another member", clusterMember: true, ctrl: func(c *routeCut) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) { c.g.relay.ServeWS(w, r, "198.51.100.7:4242") }
-		}},
+		}, checked: true},
 		{name: "single server", clusterMember: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

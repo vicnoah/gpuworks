@@ -27,7 +27,10 @@ type AIService interface {
 }
 
 func (a *apiHandlers) aiAvailable(w http.ResponseWriter, r *http.Request) {
-	out := dto.AIAvailability{Available: a.d.AI != nil && a.d.AI.Available()}
+	out := dto.AIAvailability{Available: a.d.AI != nil && a.d.AI.Available(), DefaultPermissionMode: string(aihelper.DefaultConsoleMode)}
+	for _, m := range aihelper.Modes {
+		out.PermissionModes = append(out.PermissionModes, string(m))
+	}
 	if out.Available {
 		if cfg, err := a.d.Store.DefaultAIConfig(); err == nil && cfg.ImageInput {
 			out.ImageInput = true
@@ -153,13 +156,17 @@ func (a *apiHandlers) aiAsk(w http.ResponseWriter, r *http.Request) {
 		Task: body.Task, Question: strings.TrimSpace(body.Question), Locale: body.Locale,
 		Target: aihelper.Target{InstanceUUID: strings.TrimSpace(body.InstanceUUID), ModelID: body.ModelID, DeploymentID: body.DeploymentID, NodeUUID: strings.TrimSpace(body.NodeUUID)},
 		// The tools read the platform API as this user, with their permissions.
-		API: a.apiReaderFor(r),
+		API:    a.apiReaderFor(r),
+		Tenant: uint(requestTenant(r)),
 	}
 	for _, m := range body.History {
 		req.History = append(req.History, aihelper.Message{Role: m.Role, Content: m.Content, Images: m.Images})
 	}
 	req.Images = body.Images
 	if !validateAskImages(w, body) {
+		return
+	}
+	if !decodeAskChanges(w, body, &req) {
 		return
 	}
 	if !aihelper.KnownTask(req.Task) {
@@ -193,6 +200,9 @@ func (a *apiHandlers) aiAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	out := dto.AIAnswer{Answer: res.Answer, Steps: make([]dto.AIStep, 0, len(res.Steps)), Calls: res.Calls,
 		Usage: dto.AIUsage{PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}}
+	for _, act := range res.Pending {
+		out.Pending = append(out.Pending, aiActionDTO(act))
+	}
 	for _, s := range res.Steps {
 		out.Steps = append(out.Steps, dto.AIStep{Tool: s.Tool, Args: s.Args, MS: s.MS, Error: s.Error})
 	}
@@ -263,6 +273,8 @@ func writeAIEvent(w http.ResponseWriter, ev aihelper.Event, withImages bool) {
 		writeSSE(w, "step", dto.AIStreamStep{ID: ev.StepID, Tool: ev.Step.Tool, Args: ev.Step.Args, Status: status, MS: ev.Step.MS, Error: ev.Step.Error})
 	case aihelper.EventText, aihelper.EventReasoning:
 		writeSSE(w, string(ev.Kind), dto.AIStreamDelta{Delta: ev.Delta})
+	case aihelper.EventAction:
+		writeSSE(w, "action", dto.AIStreamAction{ID: ev.StepID, AIAction: aiActionDTO(ev.Action)})
 	case aihelper.EventDone:
 		res := ev.Result
 		writeSSE(w, "done", dto.AIStreamDone{Calls: res.Calls, Usage: dto.AIUsage{PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens},

@@ -57,10 +57,9 @@ type Index struct {
 	PreviousServers []ServerRelease `json:"previous_servers,omitempty"`
 	// ImageCatalog and TemplateCatalog are absent when a channel publishes no
 	// catalog of that kind.
-	// ImageCatalogV5 is the current image catalog (schema 5, ADR 0098).
-	// ImageCatalogV4 is the catalog servers up to v26.12.0 read: the schema
-	// 4 projection of it, or, in a channel published before schema 5, the
-	// current catalog itself. ImageCatalog is the schema 3 projection.
+	// Each versioned entry is the fullest catalog its readers understand.
+	// ImageCatalog is the legacy schema 3 channel entry.
+	ImageCatalogV6  *CatalogFile     `json:"image_catalog_v6,omitempty"`
 	ImageCatalogV5  *CatalogFile     `json:"image_catalog_v5,omitempty"`
 	ImageCatalogV4  *CatalogFile     `json:"image_catalog_v4,omitempty"`
 	ImageCatalog    *CatalogFile     `json:"image_catalog,omitempty"`
@@ -69,11 +68,17 @@ type Index struct {
 
 // ServerRelease is the server build a channel offers, one archive per platform.
 type ServerRelease struct {
-	DatabaseMigration int           `json:"database_migration,omitempty"`
-	ReleaseID         string        `json:"release_id"`
-	Commit            string        `json:"commit"`
-	BuiltAt           string        `json:"built_at"`
-	Files             []ReleaseFile `json:"files"`
+	// DatabaseMigration is the highest core migration version of the build;
+	// DatabaseMigrations is every one of them. The highest alone does not
+	// say whether the build has a migration a database already records: a
+	// migration merged out of numbering order sits below it. Indexes
+	// published before DatabaseMigrations carry only the highest.
+	DatabaseMigration  int           `json:"database_migration,omitempty"`
+	DatabaseMigrations []int         `json:"database_migrations,omitempty"`
+	ReleaseID          string        `json:"release_id"`
+	Commit             string        `json:"commit"`
+	BuiltAt            string        `json:"built_at"`
+	Files              []ReleaseFile `json:"files"`
 }
 
 // File is one published file, addressed relative to a source's base URL.
@@ -145,6 +150,9 @@ func ParseIndexFor(payload []byte, channel, edition string) (Index, error) {
 
 // CurrentImageCatalog prefers the newest catalog schema the channel publishes.
 func (x Index) CurrentImageCatalog() *CatalogFile {
+	if x.ImageCatalogV6 != nil {
+		return x.ImageCatalogV6
+	}
 	if x.ImageCatalogV5 != nil {
 		return x.ImageCatalogV5
 	}
@@ -190,6 +198,11 @@ func (x Index) Validate() error {
 		}
 		seen[release.ReleaseID] = true
 		if err := release.validate(); err != nil {
+			return err
+		}
+	}
+	if x.ImageCatalogV6 != nil {
+		if err := x.ImageCatalogV6.validate("image catalog v6"); err != nil {
 			return err
 		}
 	}
@@ -241,6 +254,28 @@ func (r ServerRelease) validate() error {
 		}
 	}
 	return nil
+}
+
+// DowngradesSchema reports whether a database that records the applied core
+// migration versions has one this build does not: the build would open it
+// on a schema it does not know (a cluster member refuses to start). With the
+// build's full list every applied version is looked up, so a migration the
+// build lacks below its highest counts as well; an index published before
+// the list compares the highest versions only. Nothing applied, or a release
+// that says nothing, does not downgrade.
+func (r ServerRelease) DowngradesSchema(applied []int) bool {
+	if len(applied) == 0 {
+		return false
+	}
+	if len(r.DatabaseMigrations) > 0 {
+		for _, version := range applied {
+			if !slices.Contains(r.DatabaseMigrations, version) {
+				return true
+			}
+		}
+		return false
+	}
+	return r.DatabaseMigration > 0 && r.DatabaseMigration < slices.Max(applied)
 }
 
 func (c CatalogFile) validate(what string) error {

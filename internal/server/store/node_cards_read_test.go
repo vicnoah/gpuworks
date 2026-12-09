@@ -148,7 +148,7 @@ func TestWriterPoolNodeLookupsKeepAReportOutOfTheGap(t *testing.T) {
 	}
 }
 
-// A store bound to a write transaction (&Store{db: tx}, as BeginCacheDeletion
+// A store bound to a write transaction (&Store{db: tx, storeState: &storeState{}}, as BeginCacheDeletion
 // checks its row) reads a node and its cards on that transaction: asking the
 // writer pool for its one connection there would wait on the transaction
 // holding it, forever.
@@ -168,7 +168,7 @@ func TestNodeLookupsInsideAWriteTransactionDoNotWaitOnItsConnection(t *testing.T
 	done := make(chan error, 1)
 	go func() {
 		done <- s.db.Transaction(func(tx *gorm.DB) error {
-			bound := &Store{db: tx}
+			bound := &Store{db: tx, storeState: &storeState{}}
 			for name, lookup := range map[string]func() (*Node, error){
 				"NodeByID":     func() (*Node, error) { return bound.NodeByID(n.ID) },
 				"NodeWithGPUs": func() (*Node, error) { return bound.NodeWithGPUs(n.UUID) },

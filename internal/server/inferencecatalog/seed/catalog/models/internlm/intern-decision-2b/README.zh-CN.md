@@ -43,3 +43,22 @@ curl "$GPUWORKS_URL/v1/systemone" -H "Authorization: Bearer $GPUWORKS_API_KEY" -
 - 推理代码随权重仓库（`inference.py`），平台只运行模板钉住 SHA-256 的那一份。
 - 许可：Apache-2.0，并保留 Qwen 的许可（`LICENSE-QWEN`）。
 - 模型主页：<https://huggingface.co/internlm/Intern-Decision-2B>
+
+## GPUWorks 实测性能
+
+### NVIDIA Turing 及更新 · BF16（`bf16-callable-nvidia`） · GeForce RTX 2080 Ti × 1（22.0 GiB/卡）
+
+测量记录日期 2026-12-07（UTC+8）。引擎 `callable`（镜像未公开标注框架版本），镜像 `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`，运行时镜像 ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`。部署并行度为 `TP=1`。
+
+权重来自 ModelScope 的 `Shanghai_AI_Laboratory/Intern-Decision-2B`。记录的权重版本为 `463d8ef57ea7`。请求经 GPUWorks 网关发送。正式测量前先预热一次。
+
+决策（每次 1 个二选一问题）
+
+| 客户端并发 | 有效请求 | 端到端延迟 P50 | 整体吞吐 | 端到端延迟均值 | 端到端延迟最大值 | 整组墙钟时间 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.191 秒 | 5.103 请求/秒 | 0.195 秒 | 0.216 秒 | 0.980 秒 |
+| 4 | 8 | 2.074 秒 | 1.850 请求/秒 | 2.031 秒 | 3.585 秒 | 4.325 秒 |
+
+正式测量中并发 1 发起 5 个，有效 5 个，并发 4 发起 8 个，有效 8 个。各组失败及排除均为 0，预热请求单独执行。并发 1 先于并发 4 运行；并发 4 复用了并发 1 完成后的运行状态，未单独预热。P50 基于表中的少量样本。
+
+端到端延迟 P50 从并发 1 到并发 4 是原来的 10.87 倍。整组吞吐降低 63.8%。这组记录无法分解排队、首批处理和生成各自的耗时。

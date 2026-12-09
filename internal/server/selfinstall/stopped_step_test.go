@@ -99,11 +99,13 @@ func snapshotMembers(t *testing.T, path string) map[string]string {
 	}
 }
 
-func onlyBackup(t *testing.T, dir string) string {
+// onlyBackup is the one snapshot in dir. installErr is the error of the
+// install the test just ran, reported when the snapshot is missing.
+func onlyBackup(t *testing.T, dir string, installErr error) string {
 	t.Helper()
 	entries, _ := filepath.Glob(filepath.Join(dir, "*.tar.gz"))
 	if len(entries) != 1 {
-		t.Fatalf("backups = %v, want exactly one snapshot", entries)
+		t.Fatalf("backups = %v, want exactly one snapshot (install err = %v)", entries, installErr)
 	}
 	return entries[0]
 }
@@ -136,12 +138,12 @@ func TestInstallRunsAPendingStoppedStepWithTheServiceStoppedAfterASnapshot(t *te
 			t.Fatalf("the service was started before the step: %v", step.appliedAfter)
 		}
 	}
-	members := snapshotMembers(t, onlyBackup(t, h.layout.BackupsDir))
+	members := snapshotMembers(t, onlyBackup(t, h.layout.BackupsDir, nil))
 	if members["bin/gpuworks"] != "old binary" || members["data/gpuworks.db"] != "old database" || members["data/master.key"] != "old key" {
 		t.Fatalf("snapshot = %v, want the installation before install changed it", members)
 	}
-	if !strings.HasPrefix(filepath.Base(onlyBackup(t, h.layout.BackupsDir)), "v1.0.0") {
-		t.Fatalf("snapshot %s is not named after the installed release", onlyBackup(t, h.layout.BackupsDir))
+	if !strings.HasPrefix(filepath.Base(onlyBackup(t, h.layout.BackupsDir, nil)), "v1.0.0") {
+		t.Fatalf("snapshot %s is not named after the installed release", onlyBackup(t, h.layout.BackupsDir, nil))
 	}
 }
 
@@ -154,7 +156,7 @@ func TestInstallLeavesTheServiceStoppedWhenAStoppedStepFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "conversion failed") {
 		t.Fatalf("err = %v", err)
 	}
-	snapshot := onlyBackup(t, h.layout.BackupsDir)
+	snapshot := onlyBackup(t, h.layout.BackupsDir, err)
 	if !strings.Contains(err.Error(), snapshot) || !strings.Contains(err.Error(), "left stopped") {
 		t.Fatalf("err = %v, want the snapshot path and that the service stays stopped", err)
 	}
@@ -269,10 +271,11 @@ func TestUpgradeRunsNoStoppedStep(t *testing.T) {
 func TestInstallRerunNamesTheFirstRunsSnapshot(t *testing.T) {
 	step := &fakeStoppedStep{pending: true, failApp: errors.New("conversion failed")}
 	h, req := existingWithStep(t, step)
-	if _, err := h.installer.Install(context.Background(), req); err == nil {
+	_, firstErr := h.installer.Install(context.Background(), req)
+	if firstErr == nil {
 		t.Fatal("first run succeeded")
 	}
-	first := onlyBackup(t, h.layout.BackupsDir)
+	first := onlyBackup(t, h.layout.BackupsDir, firstErr)
 	if got := readFile(t, h.layout.Binary()); got != "new binary" {
 		t.Fatalf("installed binary after the failed run = %q", got)
 	}
@@ -283,7 +286,7 @@ func TestInstallRerunNamesTheFirstRunsSnapshot(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "restore the snapshot "+first) {
 		t.Fatalf("err = %v, want the first run's snapshot %s", err, first)
 	}
-	if got := onlyBackup(t, h.layout.BackupsDir); got != first {
+	if got := onlyBackup(t, h.layout.BackupsDir, err); got != first {
 		t.Fatalf("snapshots = %s, want only the first run's", got)
 	}
 	if members := snapshotMembers(t, first); members["bin/gpuworks"] != "old binary" {
@@ -313,9 +316,11 @@ func TestInstallFailureAfterTheStopNamesTheWayBack(t *testing.T) {
 	h.installer.WithHooks(&fakeHook{name: "ukey", log: &hookLog{}, failInstall: errors.New("no udev on this host")})
 
 	_, err := h.installer.Install(context.Background(), req)
-	snapshot := onlyBackup(t, h.layout.BackupsDir)
-	if err == nil || !strings.Contains(err.Error(), "no udev on this host") || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), snapshot) {
+	if err == nil || !strings.Contains(err.Error(), "no udev on this host") || !strings.Contains(err.Error(), "left stopped") {
 		t.Fatalf("err = %v", err)
+	}
+	if snapshot := onlyBackup(t, h.layout.BackupsDir, err); !strings.Contains(err.Error(), snapshot) {
+		t.Fatalf("err = %v, want it to name the snapshot %s", err, snapshot)
 	}
 	if step.applies != 0 || h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
 		t.Fatalf("applies = %d, commands = %v", step.applies, h.run.executed())
@@ -392,10 +397,11 @@ func TestInstallRestartsTheServiceWhenTheSnapshotFails(t *testing.T) {
 func TestInstallRerunNamesTheRecordedSnapshotNotTheNewest(t *testing.T) {
 	step := &fakeStoppedStep{pending: true, failApp: errors.New("conversion failed")}
 	h, req := existingWithStep(t, step)
-	if _, err := h.installer.Install(context.Background(), req); err == nil {
+	_, firstErr := h.installer.Install(context.Background(), req)
+	if firstErr == nil {
 		t.Fatal("first run succeeded")
 	}
-	first := onlyBackup(t, h.layout.BackupsDir)
+	first := onlyBackup(t, h.layout.BackupsDir, firstErr)
 	// A snapshot of yet another release, newer on disk.
 	other := filepath.Join(h.layout.BackupsDir, "v0.9.0-20991231T000000Z.tar.gz")
 	writeFile(t, other, "an unrelated snapshot", 0o600)
@@ -438,7 +444,7 @@ func TestInstallEveryFailureAfterTheStopNamesTheWayBack(t *testing.T) {
 
 			_, err := h.installer.Install(context.Background(), req)
 			if err == nil || !strings.Contains(err.Error(), "injected "+fail) || !strings.Contains(err.Error(), "left stopped") ||
-				!strings.Contains(err.Error(), onlyBackup(t, h.layout.BackupsDir)) {
+				!strings.Contains(err.Error(), onlyBackup(t, h.layout.BackupsDir, err)) {
 				t.Fatalf("err = %v", err)
 			}
 			if step.applies != 0 || h.run.ranInOrder("sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
@@ -490,10 +496,11 @@ func failedFirstRun(t *testing.T, sameRelease bool) (*harness, InstallRequest, *
 	t.Helper()
 	step := &fakeStoppedStep{pending: true, failApp: errors.New("conversion failed")}
 	h, req := existingWithStep(t, step)
-	if _, err := h.installer.Install(context.Background(), req); err == nil {
+	_, firstErr := h.installer.Install(context.Background(), req)
+	if firstErr == nil {
 		t.Fatal("first run succeeded")
 	}
-	first := onlyBackup(t, h.layout.BackupsDir)
+	first := onlyBackup(t, h.layout.BackupsDir, firstErr)
 	if got := snapshotMembers(t, first)["bin/gpuworks"]; got != "old binary" {
 		t.Fatalf("first snapshot holds %q", got)
 	}
@@ -512,7 +519,7 @@ func TestInstallRerunOfTheSameReleaseNamesTheFirstSnapshot(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "restore the snapshot "+first) || strings.Contains(err.Error(), "cold backup") {
 		t.Fatalf("err = %v, want %s", err, first)
 	}
-	if got := onlyBackup(t, h.layout.BackupsDir); got != first {
+	if got := onlyBackup(t, h.layout.BackupsDir, err); got != first {
 		t.Fatalf("snapshots = %s", got)
 	}
 }
@@ -590,7 +597,7 @@ func TestInstallOfAnotherBuildOverAPendingInstallKeepsTheRecord(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "restore the snapshot "+first) {
 		t.Fatalf("err = %v, want %s", err, first)
 	}
-	if got := onlyBackup(t, h.layout.BackupsDir); got != first {
+	if got := onlyBackup(t, h.layout.BackupsDir, err); got != first {
 		t.Fatalf("snapshots = %s, want only %s", got, first)
 	}
 }
@@ -701,11 +708,12 @@ func sumOf(t *testing.T, content string) string {
 func TestRecordRowNoRecordFreshSnapshotIsRecorded(t *testing.T) {
 	step := &fakeStoppedStep{pending: true, failApp: errors.New("conversion failed")}
 	h, req := existingWithStep(t, step)
-	if _, err := h.installer.Install(context.Background(), req); err == nil {
+	_, firstErr := h.installer.Install(context.Background(), req)
+	if firstErr == nil {
 		t.Fatal("install succeeded")
 	}
 	record := readRecord(t, h)
-	if record.Snapshot != onlyBackup(t, h.layout.BackupsDir) || record.ReplacedSHA256 != sumOf(t, "old binary") ||
+	if record.Snapshot != onlyBackup(t, h.layout.BackupsDir, firstErr) || record.ReplacedSHA256 != sumOf(t, "old binary") ||
 		record.InstalledSHA256 != sumOf(t, "new binary") || record.Data == "" {
 		t.Fatalf("record = %+v", record)
 	}

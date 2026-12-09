@@ -51,13 +51,20 @@ func retireFastRetryDelay() time.Duration {
 	return retireFastRetryBase + time.Duration(rand.Int64N(int64(retireFastRetryJitter)))
 }
 
+// staleSession reports whether a failed data-lane attempt was turned away
+// with stale_session: the server holds no ctrl session under the id the hello
+// presented, after the leader waited for one (dataHelloSessionWait).
+func staleSession(err error) bool {
+	var rej *RejectError
+	return errors.As(err, &rej) && rej.Reason == proto.RejectStaleSession
+}
+
 // retireRetryable reports whether a failed redial is one a cluster settling
 // on its leader answers: a 503 from a member (not_the_leader,
 // no_known_leader) or a stale_session from a leader whose session wait ended.
 // The two 503 reasons are not told apart.
 func retireRetryable(err error) bool {
-	var rej *RejectError
-	if errors.As(err, &rej) && rej.Reason == proto.RejectStaleSession {
+	if staleSession(err) {
 		return true
 	}
 	var dial *dataLaneDialError

@@ -67,6 +67,40 @@ test("tokens list their scope, use and expiry", async () => {
   assert.ok(within(ci).getByText("gwp_abcdefgh"));
 });
 
+test("tokens of each scope list it, the recoverable one in a colour of its own", async () => {
+  stub(async () => [token({ id: 1, name: "reader", scope: "read" }), token({ id: 2, name: "operator", scope: "recoverable" }), token({ id: 3, name: "admin", scope: "write" })]);
+  renderCard();
+  const tag = async (name: string, scope: string) => within((await screen.findByText(name)).closest("tr")!).getByText(p.scopes[scope]).closest(".ant-tag")!;
+  const colours = [await tag("reader", "read"), await tag("operator", "recoverable"), await tag("admin", "write")]
+    .map((el) => [...el.classList].find((c) => /^ant-tag-(?!has-color)[a-z]+$/.test(c)));
+  assert.equal(new Set(colours).size, 3, `three scopes, three colours: ${colours.join(", ")}`);
+});
+
+test("the create dialog offers read, recoverable and all operations in that order, and explains them", async () => {
+  const api = stub(async () => []);
+  const user = renderCard();
+  await screen.findByText(p.empty);
+  await user.click(screen.getByRole("button", { name: p.create }));
+  const dialog = await screen.findByRole("dialog");
+  assert.deepEqual(within(dialog).getAllByRole("radio").map((r) => (r as HTMLInputElement).labels?.[0]?.textContent), [p.scopes.read, p.scopes.recoverable, p.scopes.write]);
+  assert.deepEqual([p.scopes.read, p.scopes.recoverable, p.scopes.write], ["Read", "Recoverable changes", "All operations"]);
+  const help = within(dialog).getByText(p.scopeHelp);
+  assert.match(help.textContent ?? "", /evaluate or dry-run/);
+  assert.match(help.textContent ?? "", /start.*stop.*scal.*edit/i);
+  assert.match(help.textContent ?? "", /including deletes/);
+  await user.type(within(dialog).getByRole("textbox"), "operator");
+  within(dialog).getByRole("radio", { name: p.scopes.recoverable }).focus();
+  await user.keyboard(" ");
+  assert.equal((within(dialog).getByRole("radio", { name: p.scopes.recoverable }) as HTMLInputElement).checked, true);
+  await user.click(within(dialog).getByRole("button", { name: k.actions.create }));
+  await waitFor(() => assert.deepEqual(api.created, [{ name: "operator", scope: "recoverable", expires_in_days: undefined }]));
+});
+
+test("the Chinese labels are the three levels of operation", async () => {
+  const { locale: zhLocale } = await createI18n(["apikeys"], "zh");
+  assert.deepEqual(zhLocale.apikeys.platform.scopes, { read: "读操作", recoverable: "可恢复操作", write: "所有操作" });
+});
+
 test("a new token defaults to read and is shown once", async () => {
   const api = stub(async () => []);
   const user = renderCard();

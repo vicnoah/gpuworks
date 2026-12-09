@@ -343,7 +343,7 @@ func (a *apiHandlers) instanceDTOFrom(rows deployment.Rows, in *store.Instance) 
 	d := dto.Instance{
 		UUID: in.UUID, DeploymentID: in.DeploymentID, State: in.State, ImageDigestID: in.ImageDigestID,
 		APIPort: in.APIPort, Image: in.Image, Message: in.Message, ContainerID: in.ContainerID,
-		RuntimeFailure: instanceRuntimeFailure(in),
+		RuntimeFailure: instanceRuntimeFailure(in, func() *store.Deployment { return rows.Deployment(in.DeploymentID) }),
 		Phase:          in.Phase, Progress: in.Progress, BytesDone: in.BytesDone, BytesTotal: in.BytesTotal, RateBPS: in.RateBPS,
 		SleepLevel: in.SleepLevel, DesiredSleep: in.SleepIntent(), Asleep: planning.InstanceAsleep(in), SleepHeld: in.SleepHeld,
 		DistGroup: in.DistGroup, DistRole: instanceDistRole(in), NNodes: in.NNodes, NodeRank: in.NodeRank, Headless: in.Headless, DistAttempt: in.DistAttempt,

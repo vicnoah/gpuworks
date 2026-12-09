@@ -21,6 +21,55 @@ const (
 	// {waited_ms} ms, as long as the storage tier allows, and never ran.
 	// Nothing was written; the request can be sent again.
 	ErrorClusterDatabaseCheckpointBusy = "CLUSTER_DATABASE_CHECKPOINT_BUSY"
+	// ErrorClusterLeadershipHandedOver: member {member} led the database
+	// when it stopped and handed the leadership over to {leader} before its
+	// database process stopped; {duration_ms} the handover took. Logged, not
+	// returned.
+	ErrorClusterLeadershipHandedOver = "CLUSTER_LEADERSHIP_HANDED_OVER"
+	// ErrorClusterLeadershipHandoverSkipped: member {member} had nothing to
+	// hand over when it stopped, for {reason}: not_leader (another member
+	// leads, {leader} when its node knew which, for instance after the
+	// upgrade's lead step) or no_other_voter (a single member). Logged, not
+	// returned.
+	ErrorClusterLeadershipHandoverSkipped = "CLUSTER_LEADERSHIP_HANDOVER_SKIPPED"
+	// ErrorClusterLeadershipNotHandedOver: member {member} led the database
+	// when it stopped and did not hand the leadership over, for {reason}:
+	// node_unreachable (its own database node did not answer), refused (the
+	// node did not start or finish the transfer), timed_out, no_successor
+	// (the node stepped down but no other member was seen leading within the
+	// bound). The other members elect a leader after their election timeout.
+	// Logged, not returned.
+	ErrorClusterLeadershipNotHandedOver = "CLUSTER_LEADERSHIP_NOT_HANDED_OVER"
+	// ErrorClusterLeadershipHandedOverAfterStall: member {member} led the
+	// database while its database stalled for {stall_ms} ms (the longer of
+	// its log write and its main loop's lateness), longer than its
+	// {election_timeout_ms} ms election timeout, and handed the leadership
+	// over to {leader}, a voting member that had not stalled that long
+	// within the handover interval
+	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md,
+	// decision 9). Logged, not returned.
+	ErrorClusterLeadershipHandedOverAfterStall = "CLUSTER_LEADERSHIP_HANDED_OVER_AFTER_STALL"
+	// ErrorClusterLeadershipKeptAfterStall: member {member} led the database
+	// while its database stalled for {stall_ms} ms, longer than its
+	// {election_timeout_ms} ms election timeout, and kept the leadership,
+	// for {reason}: no_clean_member (no other voting member answered that
+	// it had not stalled that long within the handover interval; {members}
+	// gives each one's verdict: clean, stalled, no_answer,
+	// question_unknown, not_asked), handed_over_recently (this member
+	// handed over less than the interval ago; it may again in
+	// {retry_after_ms} ms), node_unreachable (its database node did not
+	// say who votes or who leads) or not_leader (another member, {leader},
+	// leads by now). Logged, not returned.
+	ErrorClusterLeadershipKeptAfterStall = "CLUSTER_LEADERSHIP_KEPT_AFTER_STALL"
+	// ErrorClusterLeadershipStallHandoverRefused: member {member} led the
+	// database while its database stalled for {stall_ms} ms, longer than its
+	// {election_timeout_ms} ms election timeout, chose {target}, a voting
+	// member with a clean record, and asked its database to hand the
+	// leadership to it; the database refused or the request failed, so this
+	// member kept the leadership and the next record tries again
+	// (docs/adr/0125-storage-stalls-against-the-election-timeout.md,
+	// decision 9). Logged, not returned.
+	ErrorClusterLeadershipStallHandoverRefused = "CLUSTER_LEADERSHIP_STALL_HANDOVER_REFUSED"
 )
 
 // A member's database stalled, over the last {window_minutes} minutes, for

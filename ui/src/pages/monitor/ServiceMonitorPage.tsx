@@ -262,7 +262,7 @@ function ServiceMonitorPageContent() {
               </Card>
 
               <Card style={{ marginTop: 16 }} title={t("deployment.logs.title")}>
-                <ServiceLogStream logInstances={layoutData.log_instances ?? []} range={range} />
+                <ServiceLogStream deploymentId={deploymentId} logInstances={layoutData.log_instances ?? []} range={range} />
               </Card>
             </>
           )}

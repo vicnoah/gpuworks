@@ -53,6 +53,13 @@ func (a *aiService) prepare(req aihelper.AskRequest) (preparedAsk, error) {
 	if len(req.History) > 0 {
 		inSeed, after = "", req.Question
 	}
+	if len(req.Confirmed) > 0 {
+		// The question goes after the confirmed changes' results.
+		after = ""
+	}
+	if err := a.subjectInTenant(req); err != nil {
+		return preparedAsk{}, err
+	}
 	system, seed, err := a.seed(req.Task, req.Target, inSeed)
 	if err != nil {
 		return preparedAsk{}, err
@@ -66,16 +73,18 @@ func (a *aiService) prepare(req aihelper.AskRequest) (preparedAsk, error) {
 	if req.Task == aihelper.TaskNodeHealth {
 		prompt += aihelper.NodeHealthClose
 	}
+	prompt = aihelper.WithPermissionMode(prompt, req.Mode)
 	messages := aihelper.Conversation(aihelper.WithResponseLanguage(prompt, req.Locale, req.Task == aihelper.TaskAsk), seed, req.History, after)
 	if len(req.Images) > 0 {
 		// The last message is the user's: the seed on a first turn, which
 		// holds the question, or the question itself on a follow-up.
 		messages[len(messages)-1].Images = req.Images
 	}
-	return preparedAsk{
-		runner:   aihelper.NewRunner(client, askEnv{aiService: a, api: req.API}),
-		messages: messages,
-	}, nil
+	runner := aihelper.NewRunner(client, askEnv{aiService: a, api: req.API}).WithChanges(aihelper.NewChangeGate(req.Mode))
+	if len(req.Confirmed) > 0 {
+		runner.WithConfirmed(req.Confirmed, req.Question)
+	}
+	return preparedAsk{runner: runner, messages: messages}, nil
 }
 
 // carriesImages reports whether an ask sends any image, in the question or
@@ -90,6 +99,25 @@ func carriesImages(req aihelper.AskRequest) bool {
 		}
 	}
 	return false
+}
+
+// subjectInTenant reads the deployment or instance the request names in the
+// asker's tenant, before seed reads it and what hangs off it by id: another
+// tenant's is answered as a missing one is (ADR 0099 decision 6). A model is
+// catalog data and a node platform data, read as before.
+func (a *aiService) subjectInTenant(req aihelper.AskRequest) error {
+	in := a.store.InTenant(store.TenantID(req.Tenant))
+	if uuid := req.Target.InstanceUUID; uuid != "" {
+		if _, err := in.InstanceByUUID(uuid); err != nil {
+			return err
+		}
+	}
+	if id := req.Target.DeploymentID; id != 0 {
+		if _, err := in.Deployment(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seed picks the task's system prompt and gathers its subject's context. A

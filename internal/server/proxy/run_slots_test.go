@@ -85,7 +85,7 @@ func TestCandidatesCarryTheirRunSlots(t *testing.T) {
 	want := map[string]int{"seq": 64, "run": 32, "bare": 0}
 	// From the route snapshot.
 	for name, slots := range want {
-		deps, ok := rig.p.routes.snapshot(name)
+		deps, ok := rig.p.routes.snapshot(store.DefaultTenantID, name)
 		if !ok || len(deps) != 1 || len(deps[0].candidates) != 1 {
 			t.Fatalf("%s is not routed with one candidate: %v", name, deps)
 		}

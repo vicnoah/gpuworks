@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -52,13 +51,6 @@ func addLifecycleScheduleRole(db *gorm.DB) error {
 		return nil
 	}
 	return db.Migrator().AddColumn(&LifecycleSchedule{}, "Role")
-}
-
-// LifecycleSchedules is a deployment's schedule in creation order.
-func (s *Store) LifecycleSchedules(deploymentID uint) ([]LifecycleSchedule, error) {
-	var out []LifecycleSchedule
-	err := acrossTenants(s.reader()).db.Where("deployment_id = ?", deploymentID).Order("id").Find(&out).Error
-	return out, err
 }
 
 // EnabledLifecycleSchedules is every enabled schedule of an active
@@ -132,16 +124,6 @@ func (s *Store) ClaimLifecycleScheduleOccurrence(id uint, at time.Time) (bool, e
 		Where("id = ? AND (last_fired_at IS NULL OR last_fired_at < ?)", id, at.UTC()).
 		Update("last_fired_at", at.UTC())
 	return res.RowsAffected > 0, res.Error
-}
-
-// LifecycleSchedule reads one order of a deployment's schedule.
-func (s *Store) LifecycleSchedule(deploymentID, id uint) (*LifecycleSchedule, error) {
-	var sc LifecycleSchedule
-	err := acrossTenants(s.reader()).db.Where("id = ? AND deployment_id = ?", id, deploymentID).First(&sc).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
-	}
-	return &sc, err
 }
 
 // indexInstanceEventKind lets the scheduling board read the newest events of

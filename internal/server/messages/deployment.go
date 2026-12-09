@@ -9,6 +9,13 @@ import "gpuworks.ai/gpuworks/internal/proto"
 const (
 	// ErrorServedNameInUse: another deployment serves under the name.
 	ErrorServedNameInUse = "SERVED_NAME_IN_USE"
+	// ErrorDeploymentOperationsUndeclared: the deployment's model {model}
+	// declares no inference operation, so there is no request to show for it.
+	ErrorDeploymentOperationsUndeclared = "DEPLOYMENT_OPERATIONS_UNDECLARED"
+	// ErrorDeploymentExampleBaseURLInvalid: the base_url an example was asked
+	// for is not an http or https origin of at most {max_length} characters
+	// (a scheme and a host, no user, path, query or fragment).
+	ErrorDeploymentExampleBaseURLInvalid = "DEPLOYMENT_EXAMPLE_BASE_URL_INVALID"
 	// ErrorDeploymentEditApplyInvalid: the edit asks to reach the instances
 	// in a way ({apply}) its plan does not offer ({options}).
 	ErrorDeploymentEditApplyInvalid = "DEPLOYMENT_EDIT_APPLY_INVALID"

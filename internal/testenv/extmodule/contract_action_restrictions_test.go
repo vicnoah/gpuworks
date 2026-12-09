@@ -122,7 +122,7 @@ func (s *gateSite) boot() *gateServer {
 	}
 	sv.memberID = member.ID
 	sv.member = sv.login(s.t, "mona", memberPassword)
-	if sv.memberKey, err = st.CreateAPIKey("mona-batches", member.ID); err != nil {
+	if sv.memberKey, err = st.InTenant(store.DefaultTenantID).CreateAPIKey("mona-batches", member.ID); err != nil {
 		s.t.Fatal(err)
 	}
 	return sv

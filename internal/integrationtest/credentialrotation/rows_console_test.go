@@ -304,7 +304,7 @@ func (w *world) rowLogs() row {
 	}
 	return row{cell: "O1",
 		before: func(t *testing.T) {
-			serving, err := w.env.Store().DeploymentsByServedName("c1-rotated")
+			serving, err := w.env.Store().DeploymentsByServedName(store.DefaultTenantID, "c1-rotated")
 			if err != nil || len(serving) == 0 {
 				t.Fatalf("no active deployment serves c1-rotated: %v", err)
 			}

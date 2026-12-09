@@ -58,6 +58,7 @@ read GET /api/v1/deployments/{id}
 read GET /api/v1/deployments/{id}/candidates
 read GET /api/v1/deployments/{id}/draft
 read GET /api/v1/deployments/{id}/events
+read GET /api/v1/deployments/{id}/example
 read GET /api/v1/deployments/{id}/schedule
 read GET /api/v1/dgpus
 read GET /api/v1/engines
@@ -91,6 +92,7 @@ read GET /api/v1/instances/{uuid}/logs
 read GET /api/v1/kube/clusters
 read GET /api/v1/kube/clusters/{uuid}/rollout
 read GET /api/v1/kube/defaults
+read GET /api/v1/limits
 read GET /api/v1/logs/context
 read GET /api/v1/logs/histogram
 read GET /api/v1/logs/search

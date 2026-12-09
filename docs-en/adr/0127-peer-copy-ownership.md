@@ -1,6 +1,6 @@
 # ADR 0127: A Peer Copy Is Held by the Process That Coordinates It; When the Coordinator Is Gone, the Server Holding the Target Node's Session Takes It Over, Keeps the Original Transfer, and Judges It Alive by the Receiver's Progress
 
-Date: 2026-12-05 · Status: accepted (by the product owner on 2026-12-07; GWKS-778, GWKS-779), not yet implemented (implementation in patch set C)
+Date: 2026-12-05 · Status: accepted (by the product owner on 2026-12-07; GWKS-778, GWKS-779), implemented (#599)
 
 ## Background
 
@@ -67,7 +67,7 @@ One more fact shapes the takeover: agents handle RPCs on `context.Background()`,
 - If the target node never comes back, an image row ends by the existing 15-minute silence rule; a model row stays `syncing` until the target returns or an operator cancels, as other model states do while the target is offline.
 - New kinds of peer transfer follow the same rule: liveness is whether a coordinator in this process or term holds it, the server holding the target's session takes it over, and it keeps the original receiver and watches its progress.
 
-<!-- translation-source-sha256: 8e27fda9878b2028db336f767034dabf99401ab21d5d428743f1fb8edd90b671 # ADR 0127: A Peer Copy Is Held by the Process That Coordinates It; When the Coordinator Is Gone, the Server Holding the Target Node's Session Takes It Over, Keeps the Original Transfer, and Judges It Alive by the Receiver's Progress -->
+<!-- translation-source-sha256: e4f44847a4ff3e75a430ff99a1771d3edb2ddf8db25a5045074d8bbb8445809b # ADR 0127: A Peer Copy Is Held by the Process That Coordinates It; When the Coordinator Is Gone, the Server Holding the Target Node's Session Takes It Over, Keeps the Original Transfer, and Judges It Alive by the Receiver's Progress -->
 <!-- translation-source-sha256: 22224950db2352068186ff9c5dc9a15dc36a37f626c8e2ac60bb78dd20aa3661 ## Background -->
 <!-- translation-source-sha256: 83bc03f924c1669fc7d7dfaf42eaab8974b0b927ae4ba5a6f6e60bb0c82130ab ## Decision -->
 <!-- translation-source-sha256: cbd004cdd87a898c3f53ba583853926e410c0c8f5643ff96091520aa1cb4fe2f ## Options Not Taken -->

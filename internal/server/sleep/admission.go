@@ -9,15 +9,19 @@ import "slices"
 // refusal can say who is in the way; Sleepers are the instances SleepingBytes
 // is charged for, so a refusal can name the ones keeping memory there besides
 // those being woken. HeldOutside is a card a process outside the platform
-// holds: the ledger cannot see how much it uses.
+// holds: the ledger cannot see how much it uses. Occupants names only the
+// waking deployment's tenant's deployments; OtherTenantOccupants holds the
+// other tenants' awake deployments on the card, which a refusal counts and
+// never names (ADR 0099 decision 7).
 type GPUState struct {
-	Index         int
-	MemoryTotal   int64
-	AwakeBytes    int64
-	SleepingBytes int64
-	Occupants     []string
-	Sleepers      []Sleeper
-	HeldOutside   bool
+	Index                int
+	MemoryTotal          int64
+	AwakeBytes           int64
+	SleepingBytes        int64
+	Occupants            []string
+	OtherTenantOccupants []uint
+	Sleepers             []Sleeper
+	HeldOutside          bool
 }
 
 // Sleeper is one sleeping instance on a card and its deployment. A refusal
@@ -45,15 +49,21 @@ type Claim struct {
 // or (HeldOutside) a process outside the platform holds the card. Occupants
 // are the awake deployments on it; SleeperDeployments the other sleeping
 // deployments whose residue it keeps, listed only when they keep some, and
-// Sleepers their names, which the caller fills in for a refusal.
+// Sleepers their names, which the caller fills in for a refusal. The
+// deployments of other tenants than the waking one are counted, not named:
+// OtherTenantOccupants among the awake (GPUState.OtherTenantOccupants), and
+// OtherTenantSleepers among the sleepers, filled in by the caller along with
+// Sleepers.
 type Shortfall struct {
-	GPUIndex           int      `json:"gpu_index"`
-	NeedBytes          int64    `json:"need_bytes"`
-	FreeBytes          int64    `json:"free_bytes"`
-	Occupants          []string `json:"occupants,omitempty"`
-	SleeperDeployments []uint   `json:"-"`
-	Sleepers           []string `json:"sleepers,omitempty"`
-	HeldOutside        bool     `json:"held_outside,omitempty"`
+	GPUIndex             int      `json:"gpu_index"`
+	NeedBytes            int64    `json:"need_bytes"`
+	FreeBytes            int64    `json:"free_bytes"`
+	Occupants            []string `json:"occupants,omitempty"`
+	OtherTenantOccupants []uint   `json:"-"`
+	SleeperDeployments   []uint   `json:"-"`
+	Sleepers             []string `json:"sleepers,omitempty"`
+	OtherTenantSleepers  []uint   `json:"-"`
+	HeldOutside          bool     `json:"held_outside,omitempty"`
 }
 
 // What keeps the memory a refused wake lacks, as its refusal says: awake
@@ -66,13 +76,14 @@ const (
 	HeldByUnknown   = "unknown"
 )
 
-// HeldBy is what a refusal naming these occupants and sleepers says keeps the
-// memory: occupants first, since stopping or sleeping them is what frees most.
-func HeldBy(occupants, sleepers []string) string {
+// HeldBy is what a refusal with this many occupants and sleepers, named or
+// counted, says keeps the memory: occupants first, since stopping or sleeping
+// them is what frees most.
+func HeldBy(occupants, sleepers int) string {
 	switch {
-	case len(occupants) > 0:
+	case occupants > 0:
 		return HeldByOccupants
-	case len(sleepers) > 0:
+	case sleepers > 0:
 		return HeldBySleepers
 	default:
 		return HeldByUnknown
@@ -136,7 +147,7 @@ func AdmitWake(gpus []GPUState, claims []Claim) Verdict {
 			free = 0
 		}
 		if free < need {
-			shortfall := Shortfall{GPUIndex: g.Index, NeedBytes: need, FreeBytes: free, Occupants: g.Occupants}
+			shortfall := Shortfall{GPUIndex: g.Index, NeedBytes: need, FreeBytes: free, Occupants: g.Occupants, OtherTenantOccupants: g.OtherTenantOccupants}
 			if g.SleepingBytes > own {
 				shortfall.SleeperDeployments = otherSleepers(g.Sleepers, waking)
 			}

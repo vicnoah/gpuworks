@@ -93,7 +93,7 @@ func TestLifecycleScheduleRoleRoundTrip(t *testing.T) {
 	if err := st.CreateLifecycleSchedule(sc); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.LifecycleSchedule(dep.ID, sc.ID)
+	got, err := st.InTenant(DefaultTenantID).LifecycleSchedule(dep.ID, sc.ID)
 	if err != nil || got.Role != "decode" {
 		t.Fatalf("stored = %+v err=%v", got, err)
 	}
@@ -101,7 +101,7 @@ func TestLifecycleScheduleRoleRoundTrip(t *testing.T) {
 	if err := st.UpdateLifecycleSchedule(sc); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = st.LifecycleSchedule(dep.ID, sc.ID); got.Role != "prefill" {
+	if got, _ = st.InTenant(DefaultTenantID).LifecycleSchedule(dep.ID, sc.ID); got.Role != "prefill" {
 		t.Fatalf("edited = %+v", got)
 	}
 	rows, err := st.EnabledLifecycleSchedules()

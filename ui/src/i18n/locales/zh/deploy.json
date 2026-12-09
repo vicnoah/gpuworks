@@ -68,6 +68,7 @@
     "replicasAutomatic": "多个副本使用自动放置时会保留所选节点，由调度器为每个副本选择可用 GPU。",
     "modelRegistrationPending": "正在登记所选模型来源，完成后才能评估。",
     "replicaEstimate": "{{count}} 个副本已逐个通过检查。",
+    "restoreTemplateImage": "恢复模板镜像",
     "replicaEstimateHelp": "检查按单个副本进行；多个副本同时放置时仍可能资源不足。",
     "perReplicaCapacity": "此处显存与 GPU 容量仅针对一个副本。",
     "mountIncomplete": "有一条挂载只填写了一侧路径。请填写宿主机和容器路径，或删除该行。",
@@ -98,6 +99,8 @@
     "cloneFailed": "克隆模板失败：{{detail}}"
   },
   "warning": {
+    "VLLM_OMNI_MISSING": "启动命令使用了 --omni，所选镜像 {{image}} 缺少 vLLM-Omni 扩展，预计启动失败。建议选择支持 Omni 的镜像。",
+    "VLLM_OMNI_UNVERIFIED": "启动命令使用了 --omni，GPUWorks 暂时无法确认镜像 {{image}} 是否包含 vLLM-Omni 扩展。请核实镜像内容。",
     "DGPU_STARTUP_MEMORY": "显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。你可以继续部署，或将利用率降到 {{max_utilization}} 或更低以预留显存。",
     "EXTRA_ARGS_ENGINE_UNVERIFIED": "GPUWorks 暂无法确认 {{flag}} 在所选 {{engine}} 镜像中的兼容性（已知 {{documented_engine}} 参数）。请检查镜像支持情况，参数将原样传递。",
     "W1": "W1：单批 Token 数（{{max_num_batched_tokens}}）超过最大并发与上下文长度乘积（{{max_num_seqs}} × {{max_model_len}}），可能造成显存浪费。",
@@ -114,6 +117,7 @@
     "IMAGE_OVERRIDE_INCOMPATIBLE": "手动指定的镜像 {{image}} 与当前节点的厂商、框架、操作系统或主机架构不兼容，请更换镜像或节点。",
     "IMAGE_ENGINE_DEFAULT_INCOMPATIBLE": "当前引擎默认镜像 {{image}} 仅适用于 NVIDIA CUDA 节点，与所选节点不兼容，请更换镜像或节点。",
     "IMAGE_OVERRIDE_UNVERIFIED": "手动指定的镜像 {{image}} 未收录在镜像目录中，无法自动验证与当前节点的兼容性。",
+    "TEMPLATE_IMAGE_OVERRIDDEN": "模板参数是在 {{image}} 上验证的，换用其他镜像可能因参数不被支持而无法启动。",
     "TEMPLATE_IMAGE_PINNED_BY_RUNTIME_PATCH": "该模板会在容器内修补引擎，补丁按它自己的镜像 {{image}} 编写。{{requested}} 可能启动失败；除非确认补丁适用于另一镜像，否则请用 {{image}}。",
     "MANUAL_DRAFT_UNAVAILABLE": "本部署的各 rank 有平台变量表达不了的差异（例如两个节点的 RDMA 设备名不同），无法用一段脚本启动所有 rank，因此不能编辑命令。下方分别展示各 rank 的实际启动配置。",
     "COMPUTE_NETWORK_FALLBACK": "所选节点中有的在参数网络上，但不全在同一个参数网络上，因此本部署将走管理网。如需避免，请让所有节点加载同一个参数网络，或在这些节点上关闭管理网可承担参数同步。",
@@ -152,6 +156,12 @@
     "PD_UCX_NETLINK_HANG_RDMA": "节点 {{names}} 的内核会让 UCX 卡住。网络 {{network}} 走 RDMA，UCX 可能不触发该问题，部署允许创建；若引擎启动卡住，请在该节点关闭整机 IPv6：{{fix}}",
     "DOCKER_ARG_HOST_ACCESS": "{{arg}} 让容器取得节点本身的访问权限（{{option}}），能触及容器之外的设备、进程或文件。仅在镜像确实需要时保留。",
     "MOUNT_HOST_PATH_HOST_ACCESS": "挂载 {{host_path}} 把节点的 {{protected}} 交给了容器。仅在镜像确实需要时保留。",
+    "ENV_HOST_ACCESS": "{{key}} 会把授予的卡之外的节点设备交给容器。仅在镜像确实需要时保留。",
+    "ENV_PLATFORM_OWNED": "{{key}} 会让容器运行时改变节点或挂载的内容，只有模板或已保存的部署可以保留它。",
+    "ENV_IGNORED": "{{key}} 用于选卡，而选卡由平台决定：这一项会被忽略，容器只看到授予它的卡。",
+    "ENV_VENDOR_RUNTIME_OPTION": "{{key}} 从节点管理员为厂商容器运行时准备的配置里选择，请确认节点上有对应配置。",
+    "ENV_PARTITION_LIMIT_IGNORED": "{{key}} 是 GPU 切片库读取的限额设置，而切片的限额由平台决定：这一项会被忽略，切片按本部署的显存上限运行。",
+    "DOCKER_ARG_ANNOTATION": "{{arg}} 把注解交给容器运行时，运行时可能据此改变容器的行为。仅在镜像确实需要时保留。",
     "IMAGE_DRIVER_TOO_OLD": "节点的 NVIDIA 驱动 {{driver}} 低于平台 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}，镜像在该节点上无法启动。请把节点驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。",
     "CONTAINER_MEMORY_LIMIT_TIGHT": "内存上限 {{limit_gib}} GiB 在引擎整块写入的内存之外余量很少。{{want_gib}} GiB 才能同时容下 NCCL 用的共享内存与引擎进程。",
     "CONTAINER_CPU_LIMIT_BELOW_ENGINE_NEED": "CPU 上限 {{limit_cores}} 核低于 API server、DP 和 GPU 工作线程需要的 {{required_cores}} 核。引擎能启动，但会变慢。"
@@ -234,7 +244,8 @@
     "accelerator_feature_unsupported": "{{vendor}} 不支持{{feature}}。请调整启动选项或选择其他加速卡。",
     "accelerator_device_selection_required": "{{vendor}} 启动前必须明确分配 GPU。",
     "launch_features_unknown": "无法检查 {{vendor}} 的启动命令功能，请提供可识别的引擎入口或结构化启动参数。",
-    "image_driver_too_old": "节点的 NVIDIA 驱动 {{driver}} 低于 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}。请把驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。"
+    "image_driver_too_old": "节点的 NVIDIA 驱动 {{driver}} 低于 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}。请把驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。",
+    "count_limit_reached": "等待中：已达到租户上限，{{dimension}}最多 {{limit}}（已占用 {{used}}，还需 {{asked}}）。用量下降或上限提高后副本才会启动；运行中的不会被停止。"
   },
   "placementReason": {
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
@@ -1268,5 +1279,11 @@
     "template": "推理模板",
     "pd": "含循环层模型的 PD 部署",
     "command": "启动命令"
+  },
+  "countLimitDimension": {
+    "cards": "GPU 卡数",
+    "cards_model": "{{gpu_model}} 卡数",
+    "gpu_memory_mib": "显存（MiB）",
+    "deployments": "部署数"
   }
 }

@@ -60,7 +60,7 @@ func Main(args []string, opt Options) int {
 // builtinCommands are the names Run's switch dispatches itself; an extra
 // Command may not take one of them. Keep the two in step.
 var builtinCommands = []string{
-	"serve", "version", "-v", "--version", "database-migration", selfinstall.EditionCommand, selfinstall.ConsoleUpgradeProtocolCommand,
+	"serve", "version", "-v", "--version", "database-migration", databaseMigrationsCommand, selfinstall.EditionCommand, selfinstall.ConsoleUpgradeProtocolCommand,
 	"install", "upgrade", "uninstall", "restart", "stop", "support-bundle",
 	"reset-password", "migrate", "plugin", "expose", experiencelaunch.Command, pluginexec.Command,
 	"help", "-h", "--help",
@@ -90,7 +90,15 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "version", "-v", "--version":
 		fmt.Println("gpuworks", version.String())
 	case "database-migration":
+		// The highest version only, as earlier releases print it; it does
+		// not change when a build adds a migration numbered below one it
+		// already had. database-migrations tells the schemas apart.
 		fmt.Println(store.LatestMigration())
+	case databaseMigrationsCommand:
+		if err := printSchemaInventory(os.Stdout, opt.Extensions); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 	case selfinstall.EditionCommand:
 		fmt.Println(version.Edition)
 	case selfinstall.ConsoleUpgradeProtocolCommand:

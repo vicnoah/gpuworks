@@ -275,7 +275,7 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	// 0664 and the service group: the server edits its listen addresses here
 	// when the operator changes them in the console.
 	mode := os.FileMode(0o664)
-	if i.layout.inSharedRoot() {
+	if i.layout.InSharedRoot() {
 		if info, err := os.Stat(i.layout.ConfigPath()); err == nil {
 			mode = info.Mode().Perm()
 		}
@@ -438,12 +438,12 @@ func consoleURL(l serverconfig.Listen) string {
 // account and whoever operates on it.
 func (i *Installer) prepareDirs(ctx context.Context) error {
 	dirs := []string{i.layout.Dir, i.layout.DataDir, i.layout.LogsDir, i.layout.BackupsDir, i.layout.TmpDir()}
-	if i.layout.inSharedRoot() {
+	if i.layout.InSharedRoot() {
 		dirs = append(dirs, i.layout.sharedConfigDir())
 	}
 	for _, dir := range dirs {
 		mode := os.FileMode(dirMode)
-		if dir == i.layout.Dir && i.layout.inSharedRoot() {
+		if dir == i.layout.Dir && i.layout.InSharedRoot() {
 			mode = 0o755
 		}
 		err := mkdirAll(dir, mode)

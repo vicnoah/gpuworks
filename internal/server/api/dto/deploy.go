@@ -461,10 +461,16 @@ type InstanceModelFile struct {
 // InstanceUUID names the instance the entry belongs to, so a deployment's
 // timeline, which interleaves every replica's entries, says which one moved;
 // it is empty for an entry recorded for the deployment itself, such as a
-// scheduling outcome before any instance existed.
+// scheduling outcome before any instance existed. NodeUUID and NodeName are
+// the node that instance ran on (NodeName is for display, and is the name it
+// had when deleted for a node deleted since); both are empty on the
+// deployment's own entries and on an older entry whose instance has since
+// been deleted, since nothing recorded where it was.
 type InstanceEvent struct {
 	ID           uint           `json:"id"`
 	InstanceUUID string         `json:"instance_uuid,omitempty"`
+	NodeUUID     string         `json:"node_uuid,omitempty"`
+	NodeName     string         `json:"node_name,omitempty"`
 	Kind         string         `json:"kind"`
 	Code         string         `json:"code,omitempty"`
 	Params       map[string]any `json:"params,omitempty"`

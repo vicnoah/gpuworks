@@ -62,9 +62,17 @@ type ServerBuildInfo struct {
 // Installable says the release has an archive for this server's platform.
 // SelfUpgrade says the console can upgrade this server in place; otherwise
 // SelfUpgradeBlocker names why (no_service_manager, not_installed,
-// not_installed_binary, cluster_member, not_writable) and the CLI is the way. InstallDir is
-// the installation the server runs from (the directory of its server.yaml),
-// for the commands the page offers; empty when it was started without one.
+// not_installed_binary, cluster_member, shared_root, not_writable) and the CLI
+// is the way. InstallDir is the installation the server runs from (the
+// directory of its server.yaml), for the commands the page offers; empty when
+// it was started without one. UpgradeCommand is the command that upgrades
+// this server on its host, for a server that cannot upgrade itself but can
+// with the CLI: `sudo gpuworks upgrade`, or `sudo <InstallDir>/gpuworks
+// upgrade` in the agent's shared root, with `--archive <file>` when there is
+// no online channel. It is empty for a server that upgrades itself, a cluster
+// member, and an installed server with no service manager (supervising it is
+// the fix); the page shows and copies it as is and offers no command without
+// it.
 type ServerUpdate struct {
 	CurrentBuild    ServerBuildInfo `json:"current_build"`
 	Current         string          `json:"current"`
@@ -80,6 +88,7 @@ type ServerUpdate struct {
 	SelfUpgrade        bool   `json:"self_upgrade"`
 	SelfUpgradeBlocker string `json:"self_upgrade_blocker,omitempty"`
 	InstallDir         string `json:"install_dir,omitempty"`
+	UpgradeCommand     string `json:"upgrade_command,omitempty"`
 }
 
 // ServerUpgradeStarted answers a console upgrade: the binary is swapped and

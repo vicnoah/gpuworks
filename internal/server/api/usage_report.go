@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
 
@@ -29,9 +30,13 @@ type UsageReport interface {
 // Notices are the messages for the console's notice bell: the publisher's
 // (security advisories, releases, events) that apply to this installation,
 // and the installation's own.
+//
+// List and MarkRead answer for account userID in tenant, the tenant the
+// request acts in (requestTenant): the read marks are the account's, a
+// tenant child table (ADR 0099 decision 1).
 type Notices interface {
-	List(userID uint) (dto.NoticeList, error)
-	MarkRead(userID uint, ids []string) error
+	List(tenant store.TenantID, userID uint) (dto.NoticeList, error)
+	MarkRead(tenant store.TenantID, userID uint, ids []string) error
 	// Refresh fetches the publisher's notices in the background unless they
 	// were fetched recently; it returns at once. Update checks call it, so
 	// notices are fetched exactly when the channel is.
@@ -100,7 +105,7 @@ func (a *apiHandlers) getNotices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, _ := a.claimsFromRequest(r)
-	list, err := a.d.Notices.List(claims.UserID)
+	list, err := a.d.Notices.List(requestTenant(r), claims.UserID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -134,7 +139,7 @@ func (a *apiHandlers) postNoticesRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, _ := a.claimsFromRequest(r)
-	if err := a.d.Notices.MarkRead(claims.UserID, req.IDs); err != nil {
+	if err := a.d.Notices.MarkRead(requestTenant(r), claims.UserID, req.IDs); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

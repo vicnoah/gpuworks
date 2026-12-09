@@ -23,7 +23,7 @@ func (r *evaluateState) resolveEngineAndModel() bool {
 	if sleepErr := planning.SleepDeclarable(r.req.Sleepable, r.eng.Name(), ""); sleepErr != nil {
 		r.errs.add("sleepable", SleepDeclarationError(sleepErr))
 	}
-	if r.excludeDeployment != 0 {
+	if r.editing {
 		r.errs.add("yield_policy", ValidateEditYieldPolicy(r.req.YieldPolicy, "yield_policy"))
 	}
 	// Whether the form may offer a yield policy other than never: the create's

@@ -183,7 +183,7 @@ func TestAdmitWakeNamesTheSleepersWhoseResidueIsInTheWay(t *testing.T) {
 	if len(s.Occupants) != 0 || len(s.SleeperDeployments) != 1 || s.SleeperDeployments[0] != 2 {
 		t.Fatalf("shortfall names occupants %v and sleepers %v, want none and [2]", s.Occupants, s.SleeperDeployments)
 	}
-	if HeldBy(s.Occupants, []string{"big"}) != HeldBySleepers || CanYield(HeldBySleepers) || !CanYield(HeldByOccupants) || CanYield(HeldByUnknown) {
+	if HeldBy(len(s.Occupants), 1) != HeldBySleepers || CanYield(HeldBySleepers) || !CanYield(HeldByOccupants) || CanYield(HeldByUnknown) {
 		t.Fatal("only awake occupants can be yielded")
 	}
 	// Once nothing else sleeps there, the card has room and nobody is named.

@@ -3,7 +3,7 @@ package store
 import "testing"
 
 func TestCacheLifecyclePinsAllRanksAndReleasesReservations(t *testing.T) {
-	s := &Store{}
+	s := &Store{storeState: &storeState{}}
 	release, ok := s.TryPinNodeCaches([]uint{1, 2, 1})
 	if !ok {
 		t.Fatal("initial pin refused")
@@ -43,7 +43,7 @@ func TestCacheLifecyclePinsAllRanksAndReleasesReservations(t *testing.T) {
 }
 
 func TestCacheLifecycleEvictionRefusesGangWithoutPartialPins(t *testing.T) {
-	s := &Store{}
+	s := &Store{storeState: &storeState{}}
 	release, ok := s.TryEvictNodeCache(2)
 	if !ok {
 		t.Fatal("initial eviction refused")

@@ -69,7 +69,7 @@ func TestCreateDeploymentTokenize(t *testing.T) {
 		t.Fatalf("a non-boolean switch = %d %v", status, out)
 	}
 	// A clone keeps the original's switch.
-	closed, err := st.DeploymentsByServedName("tok-3")
+	closed, err := st.DeploymentsByServedName(store.DefaultTenantID, "tok-3")
 	if err != nil || len(closed) != 1 {
 		t.Fatalf("closed = %+v err=%v", closed, err)
 	}

@@ -45,6 +45,7 @@
     "inferenceTemplateUnverified": "Saved as an unverified inference template because the deployment is not healthy yet",
     "inferenceTemplateFailed": "Failed to save inference template: {{detail}}",
     "curlCopied": "curl copied",
+    "curlFailed": "Could not copy curl: {{detail}}",
     "column": {
       "name": "Name",
       "servedName": "Served name",
@@ -488,6 +489,7 @@
       "SCHEDULE_ACTION_FAILED_preempt": "Failed to {{action}} to give up GPUs: {{reason}}",
       "SCHEDULE_ACTION_SKIPPED": "Scheduled {{action}} skipped: the server's limit refuses it now; the next occurrence is judged again",
       "YIELDED_FOR_WAKE": "Put to sleep (L{{level}}) to make room for waking {{deployment}}",
+      "YIELDED_FOR_WAKE_other_tenant": "Put to sleep (L{{level}}) to make room for waking a deployment of another tenant",
       "NODE_REPLACED": "Reschedule on node loss: node {{from}} stayed offline for over {{after}}, {{what}} {{target}}",
       "NODE_REPLACE_REVERTED": "Node {{to}} came back before {{what}} ran on {{from}}: the rescheduling is undone",
       "NODE_REPLACE_NO_CANDIDATE": "Nodes {{nodes}} stayed offline, but no other node can take their replicas",

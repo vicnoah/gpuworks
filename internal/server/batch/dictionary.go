@@ -20,8 +20,8 @@ type Dictionary struct {
 	Models []ModelEntry
 }
 
-// Dictionary is the service's dictionary, the models read now.
-func (s *Service) Dictionary() (Dictionary, error) {
+// Dictionary is the service's dictionary, the models of tenant read now.
+func (s *Service) Dictionary(tenant uint) (Dictionary, error) {
 	d := Dictionary{
 		Endpoints:      append([]string(nil), Endpoints...),
 		MinWindowHours: MinWindowHours, MaxWindowHours: MaxWindowHours, DefaultWindowHours: DefaultWindowHours,
@@ -33,7 +33,7 @@ func (s *Service) Dictionary() (Dictionary, error) {
 	if s.cfg.Models == nil {
 		return d, nil
 	}
-	models, err := s.cfg.Models.List()
+	models, err := s.cfg.Models.List(tenant)
 	if err != nil {
 		return Dictionary{}, err
 	}

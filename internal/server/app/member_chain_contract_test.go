@@ -46,7 +46,8 @@ var chainClient = &http.Client{Transport: &http.Transport{DisableCompression: tr
 //   - the public listener serves the business gate (material requirement,
 //     refusal record and upgrade progress set, as newWaitingClosedMemberApp
 //     sets them);
-//   - the generation installs withinGeneration(memberHandler(router)), whose
+//   - the generation installs its request set's handler around
+//     memberHandler(router) (withinGeneration here), whose
 //     memberRuntime.handler builds the member forward, its agent relay and
 //     memberServiceHandler on both ends of the member route;
 //   - the router is api.Router on a store of the replicated backend, run by

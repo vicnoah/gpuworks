@@ -179,7 +179,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["warnings"], [])
         self.assertTrue(all(any(row["manifest"] == path for row in result["contracts"]) for path in actual))
         self.assertEqual(len({row["id"] for row in result["contracts"]}), len(result["contracts"]))
-        self.assertEqual(len([row for row in result["contracts"] if row["manifest"].endswith("platform-token-options.json")]), 8)
+        self.assertEqual(len([row for row in result["contracts"] if row["manifest"].endswith("platform-token-options.json")]), 12)
         self.assertEqual(len([row for row in result["contracts"] if row["manifest"].endswith("template-edit.json")]), 3)
         self.assertEqual(len([row for row in result["contracts"] if row["kind"] == "runner"]), 2)
         self.assertFalse(any(row["id"] == "gpuworks/platform-token/options" for row in result["contracts"]))

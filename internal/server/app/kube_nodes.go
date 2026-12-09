@@ -40,14 +40,17 @@ func (a *App) clusterNodeLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			cutoff := time.Now().UTC().Add(-kubeNodeGoneAfter)
-			sweepGoneKubeNodes(ctx, a.log, a.store, a.hub.CallNode, a.hub.Kick, cutoff, strikes, kept)
+			sweepGoneKubeNodes(ctx, a.log, a.termStore, a.hub.CallNode, a.hub.Kick, cutoff, strikes, kept)
 			a.slurmSweep.Sweep(ctx, cutoff)
 		}
 	}
 }
 
 // keptByDeployments is the names of the deployments a refused node deletion
-// names, when err is that refusal.
+// names, when err is that refusal. The sweeps that log them are the
+// platform's own (store.DeleteNode deletes as store.PlatformProcess) and
+// answer no tenant, so every tenant's deployments are named in the server
+// log; only an API answer names the caller's tenant's alone.
 func keptByDeployments(err error) ([]string, bool) {
 	var refused *store.NodeReferenceError
 	if !errors.As(err, &refused) {

@@ -61,7 +61,7 @@ func (s *Service) awaitInput(ctx context.Context, b Batch, h *handle) bool {
 			cancelled = nil // RequestCancel wrote the status; the next read sees it
 		case <-s.cfg.Clock.After(min(b.ExpiresAt.Sub(now), holdRecheck)):
 		}
-		fresh, err := s.repo.GetBatch(b.ID)
+		fresh, err := s.repo.GetBatch(b.TenantID, b.ID)
 		if err != nil || Terminal(fresh.Status) {
 			return false
 		}

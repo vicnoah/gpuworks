@@ -19,7 +19,7 @@ func TestResolveAPIKeyNamesTheOwnersRoleAndTenant(t *testing.T) {
 		owner uint
 		role  string
 	}{{admin.ID, "admin"}, {member.ID, "user"}, {0, ""}} {
-		secret, err := st.CreateAPIKey("k", c.owner)
+		secret, err := st.InTenant(DefaultTenantID).CreateAPIKey("k", c.owner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -30,7 +30,7 @@ func TestResolveAPIKeyNamesTheOwnersRoleAndTenant(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	st.apiKeys.now = func() time.Time { return now }
-	secret, err := st.CreateAPIKey("promoted", member.ID)
+	secret, err := st.InTenant(DefaultTenantID).CreateAPIKey("promoted", member.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

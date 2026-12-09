@@ -107,7 +107,7 @@ func TestMaterialInstallationCompletedFileProgress(t *testing.T) {
 					}
 					return report()
 				}
-				installErr = materializeReceivedManifestWithProgress(ctx, receiver, manifest, nil, nil, progress)
+				installErr = materializeReceivedManifestWithProgress(ctx, receiver, manifest, nil, progress)
 				if installErr != nil {
 					http.Error(w, "installation stopped", http.StatusServiceUnavailable)
 					return

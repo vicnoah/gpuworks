@@ -12,8 +12,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// batchModels tells the batch service which served names the platform has and
-// what each is to a batch. The create check (Lookup) and the list a client
+// batchModels tells the batch service which served names a tenant has and
+// what each is to a batch of the tenant: another tenant's names are unknown
+// to it (ADR 0099 decision 4). The create check (Lookup) and the list a client
 // chooses from (List) both judge a name by nameEntry, so they cannot disagree.
 // A deployment's state is the one the deployment list shows
 // (deployment.EffectiveStates).
@@ -27,14 +28,15 @@ type batchModels struct {
 	lists *deployment.Lists
 }
 
-func (m batchModels) Lookup(name string) (batch.ModelEntry, error) {
-	rows, err := m.st.DeploymentsServingName(name)
+func (m batchModels) Lookup(tenant uint, name string) (batch.ModelEntry, error) {
+	in := m.st.InTenant(batchTenant(tenant))
+	rows, err := in.DeploymentsServingName(name)
 	if err != nil || len(rows) == 0 {
 		return batch.ModelEntry{Name: name}, err
 	}
 	var insts []store.Instance
 	for _, d := range rows {
-		own, err := m.st.InstancesForDeployment(d.ID)
+		own, err := in.InstancesForDeployment(d.ID)
 		if err != nil {
 			return batch.ModelEntry{Name: name}, err
 		}
@@ -51,16 +53,16 @@ func (m batchModels) Lookup(name string) (batch.ModelEntry, error) {
 	return entries[0], nil
 }
 
-// List is every served name of a deployment that is not being deleted, with
-// its state: the deployments, their instances and their models are each read
-// once, as the monitor's inventory reads them.
-func (m batchModels) List() ([]batch.ModelEntry, error) {
+// List is every served name of a deployment of tenant that is not being
+// deleted, with its state: the deployments, their instances and their models
+// are each read once, from the tenant's list snapshot.
+func (m batchModels) List(tenant uint) ([]batch.ModelEntry, error) {
 	var rows *deployment.ListRows
 	var err error
 	if m.lists != nil {
-		rows, err = m.lists.Rows()
+		rows, err = m.lists.TenantRows(batchTenant(tenant))
 	} else {
-		rows, err = deployment.ReadListRows(m.st, m.prep)
+		rows, err = deployment.ReadTenantListRows(m.st, batchTenant(tenant), m.prep, nil)
 	}
 	if err != nil {
 		return nil, err

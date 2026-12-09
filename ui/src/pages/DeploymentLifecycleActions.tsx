@@ -18,6 +18,8 @@ interface DeploymentAction {
   icon?: ReactNode;
   hint?: string;
   disabled?: boolean;
+  /** The action is under way (a copy fetching what it copies). */
+  loading?: boolean;
   onClick: () => void;
 }
 
@@ -50,7 +52,7 @@ export default function DeploymentDetailActions({ dep, actions, onChanged, delet
     <div className="deployment-detail-actions">
       {dep.restart_requested_at && <Tag color="processing">{t("detail.restart.rolling")}</Tag>}
       {actions.primary.map(action => <span key={action.key} title={action.hint}>
-        <Button variant="tertiary" size="sm" disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>
+        <Button variant="tertiary" size="sm" disabled={action.disabled} loading={action.loading} onClick={action.onClick}>{action.label}</Button>
       </span>)}
       {dep.desired_state === "stopped" ? (
         <Button variant="primary" size="sm" loading={busy} onClick={() => void order("start")}>{t("detail.start")}</Button>

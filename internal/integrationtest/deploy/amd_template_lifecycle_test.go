@@ -137,7 +137,7 @@ func TestAMD395TemplateChatAndStop(t *testing.T) {
 	if !reflect.DeepEqual(desired.GPUIndexes, []int{0}) || !reflect.DeepEqual(workload.GPUIndexes, []int{0}) || workload.Image != runnerImage {
 		t.Fatalf("AMD desired/workload mismatch: desired=%+v workload=%+v", desired, workload)
 	}
-	key, err := env.Store().CreateAPIKey("amd395-simulation", 0)
+	key, err := env.Store().InTenant(store.DefaultTenantID).CreateAPIKey("amd395-simulation", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

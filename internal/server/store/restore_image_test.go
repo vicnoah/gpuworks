@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,7 +55,7 @@ func emptyRestoreTarget(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	return &Store{db: db}
+	return &Store{db: db, storeState: &storeState{}}
 }
 
 func alterImage(t *testing.T, image string, statements ...string) {
@@ -131,6 +132,22 @@ func TestRestoreDatabaseImageKeepsAnEarlierReleasesSchema(t *testing.T) {
 	}
 }
 
+// A release without a migration merged out of numbering order records the
+// migrations above it and not that one (GWKS-940); its image is restored as
+// it is, and the cluster upgrade applies the missing migration afterwards.
+func TestRestoreDatabaseImageKeepsASchemaMissingAMigrationBelowItsHighest(t *testing.T) {
+	image := restoreImageFixture(t)
+	below := migrations[len(migrations)-2].Version
+	alterImage(t, image, fmt.Sprintf("DELETE FROM schema_migrations WHERE version = %d", below))
+	target := emptyRestoreTarget(t)
+	if err := target.RestoreDatabaseImage(t.Context(), image); err != nil {
+		t.Fatalf("an image without migration %d was refused: %v", below, err)
+	}
+	if pending, err := pendingSchemaMigrations(target.db); err != nil || pending != 1 {
+		t.Fatalf("restored schema: pending = %d, %v; want the one migration below the highest", pending, err)
+	}
+}
+
 func TestRestoreDatabaseImageRefusals(t *testing.T) {
 	cases := map[string]struct {
 		alter []string
@@ -138,7 +155,7 @@ func TestRestoreDatabaseImageRefusals(t *testing.T) {
 		text  string
 	}{
 		"a marker this executable does not know": {alter: []string{"INSERT INTO schema_migrations(version, name) VALUES (99999, 'from_the_future')"}, want: ErrRestoreImageSchema},
-		"a gap in the markers":                   {alter: []string{"DELETE FROM schema_migrations WHERE version = (SELECT min(version) FROM schema_migrations)"}, want: ErrRestoreImageSchema},
+		"a marker under another name":            {alter: []string{"UPDATE schema_migrations SET name = 'from_another_branch' WHERE version = (SELECT max(version) FROM schema_migrations)"}, want: ErrRestoreImageSchema},
 		"no markers":                             {alter: []string{"DELETE FROM schema_migrations"}, want: ErrRestoreImageSchema},
 		"a view":                                 {alter: []string{"CREATE VIEW sneaky AS SELECT 1"}, text: `unsupported SQLite object "sneaky"`},
 		"a trigger with its own body":            {alter: []string{"CREATE TRIGGER sneaky AFTER INSERT ON nodes BEGIN DELETE FROM users; END"}, text: `unsupported SQLite object "sneaky"`},

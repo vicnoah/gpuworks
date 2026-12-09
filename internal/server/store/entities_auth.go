@@ -127,11 +127,18 @@ func (SignInTicket) TableName() string { return "sign_in_tickets" }
 //
 // Ownership: tenant.
 type APIKey struct {
-	ID         uint   `gorm:"primaryKey"`
-	Name       string `gorm:"size:128"`
-	Prefix     string `gorm:"uniqueIndex;size:16"` // first chars, clear
-	Hash       string `gorm:"size:256"`            // argon2id of full key
-	UserID     uint   `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
+	// TenantID is the tenant the key belongs to (ADR 0099 decision 1),
+	// copied from its owner when it is made (the dynamic check compares
+	// them); the default key, which has no owner, is the default tenant's.
+	// No default, as for User.TenantID (ADR 0094 decision 6).
+	// idx_api_keys_tenant lists one tenant's keys in id order, and
+	// idx_api_keys_tenant_user counts an account's (ADR 0102).
+	TenantID   TenantID `gorm:"not null;check:tenant_id > 0;index:idx_api_keys_tenant;index:idx_api_keys_tenant_user,priority:1"`
+	Name       string   `gorm:"size:128"`
+	Prefix     string   `gorm:"uniqueIndex;size:16"` // first chars, clear
+	Hash       string   `gorm:"size:256"`            // argon2id of full key
+	UserID     uint     `gorm:"index;index:idx_api_keys_tenant_user,priority:2"`
 	CreatedAt  time.Time
 	LastUsed   *time.Time
 	RevokedAt  *time.Time

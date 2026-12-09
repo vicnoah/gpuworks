@@ -1,6 +1,6 @@
 # ADR 0041: Platform API Tokens and the MCP Service Share One Credential
 
-Date: 2026-10-11 · Status: Accepted
+Date: 2026-10-11 · Status: Accepted; token scopes (decision 3) and read-only MCP (decision 6) are revised by [ADR 0133](0133-assistant-and-token-changes-by-effect.md): scopes gain `recoverable`, `read` tokens may run previews, and MCP offers `change_api` by token scope
 
 ## Context
 
@@ -33,7 +33,7 @@ The AI assistant's tools now read platform APIs as the user asking the question 
 - A new table and migration 137; setting key `mcp.enabled`; one more package dependency for `api` (`mcp`, architecture budget `api_fanout` 39→40).
 - Documentation: [Connect Through MCP](../how-to/use-mcp.md), [API Reference: Platform Tokens](../reference/api.md#platform-tokens平台-api-令牌).
 
-<!-- translation-source-sha256: dddffec5ac5fea2108e8931f38247c8f2f7d9842dff30bf72f0fa1d8ef5d6bbf # ADR 0041: Platform API Tokens and the MCP Service Share One Credential -->
+<!-- translation-source-sha256: c01e59383cca80cfbc6d53ab57508293fa7f65d83ec0a61e88665c31fa53cf2d # ADR 0041: Platform API Tokens and the MCP Service Share One Credential -->
 <!-- translation-source-sha256: 03af6a1ba6b43e69dc872d66159dbd8f23aa89e160202fab97c287eb2e2f6739 ## Context -->
 <!-- translation-source-sha256: 522884db17ffaa5569c6d029226ffe92fcd1865b2e7f6a3f6d32e08fb1670b98 ## Decision -->
 <!-- translation-source-sha256: 13755bf68d76cffa8a863ee31d0500b7542520511ef03aca5e3471206bcfd8eb ## Tradeoffs -->

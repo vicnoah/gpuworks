@@ -8,7 +8,7 @@ import (
 )
 
 func TestConfirmedClusterMembershipFollowsSuccessfulGrantsOnly(t *testing.T) {
-	s := &Store{}
+	s := &Store{storeState: &storeState{}}
 	if _, ok := s.ConfirmedClusterMembership(time.Hour); ok {
 		t.Fatal("a store that never took a grant reported a confirmed membership")
 	}

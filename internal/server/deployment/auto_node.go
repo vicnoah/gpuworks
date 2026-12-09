@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // leavesNodeToServer reports whether req is an automatic single-node create
@@ -21,14 +22,14 @@ func leavesNodeToServer(req *dto.DeployRequest) bool {
 // its evaluated node behaves exactly as before. When the evaluation picks no
 // node, a permanently impossible shape keeps the evaluation's admission
 // refusal; temporary unavailability reports each candidate's reason.
-func (s *Service) pickAutomaticNode(ctx context.Context, req *dto.DeployRequest) error {
+func (s *Service) pickAutomaticNode(ctx context.Context, tenant store.TenantID, req *dto.DeployRequest) error {
 	if !leavesNodeToServer(req) {
 		return nil
 	}
 	// The evaluation normalizes the request it previews; it works on a copy
 	// so the create goes on from the request as it was sent.
 	evalReq := dto.EvaluateRequest{DeployRequest: cloneRequest(*req)}
-	out := &evaluation{}
+	out := &evaluation{tenant: tenant}
 	s.evaluate(ctx, out, evalReq)
 	if out.admissionErr != nil {
 		return invalid(out.admissionErr)

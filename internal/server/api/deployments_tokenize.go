@@ -16,7 +16,7 @@ import (
 // setTokenize answers PUT /deployments/{id}/tokenize.
 func (a *apiHandlers) setTokenize(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
-	dep, err := a.d.Store.GetDeployment(id)
+	dep, err := a.inTenant(r).Deployment(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

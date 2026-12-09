@@ -44,7 +44,8 @@ store_entities_without_ownership	0	max
 store_tenant_tables_outside_handles	0	max
 store_deployment_inserts_outside_use_cases	0	max
 store_default_tenant_uses	22	max
-store_credential_owner_reads	6	max
+store_credential_owner_reads	5	max
+tenant_scopes_built_outside_store	0	max
 account_state_reads_outside_refusal	0	max
 controller_struct_fields	34	max
 controller_struct_mutexes	0	max
@@ -67,7 +68,7 @@ app_run_lines	191	max
 app_run_goroutines	20	max
 app_prod_lines	8973	warn
 api_fanout	53	max
-api_opaque_response_fields	44	max
+api_opaque_response_fields	46	max
 api_deps_fields	64	max
 api_goroutines	5	max
 api_handwritten_json_decoders	4	max
@@ -96,4 +97,5 @@ kv_backend_id_literals	0	max
 feature_key_literals_in_core	0	max
 published_tags_outside_grammar	120	max
 pushstate_kind_refs_outside_descriptors	0	max
+count_limit_dimensions_outside_definition	0	max
 role_checks_outside_ceiling	2	max

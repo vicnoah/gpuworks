@@ -24,7 +24,7 @@ func TestNativeRegisteredModelLogoStaysPendingUntilItsSourcePublishes(t *testing
 	defer cancel()
 	f, _, _ := newAliasBootstrapMaterialFixture(t, ctx, []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"})
 	pass := func(i int, installed string) error {
-		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], installed, installed == "", func() {}, enrollmentNativeLog())
+		return replicateRequiredMaterials(ctx, f.bundles[i].dataDir, f.stores[i], f.bundles[i], installed, installed == "", enrollmentNativeLog())
 	}
 	pointer := func(i int) store.MaterialManifestRecord {
 		t.Helper()

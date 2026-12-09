@@ -144,7 +144,7 @@ func TestAskErrorSeedsContextAndRunsToolsOnRealStores(t *testing.T) {
 		t.Fatal("configured endpoint not reported available")
 	}
 
-	res, err := f.ai.Ask(context.Background(), aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "zh", API: api})
+	res, err := f.ai.Ask(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "zh", API: api})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestAskStreamEmitsStepsTextThenDone(t *testing.T) {
 		sseTurn(`{"choices":[{"delta":{"content":"Root "}}]}`, `{"choices":[{"delta":{"content":"cause"},"finish_reason":"stop"}]}`),
 	}}
 	f.configureLLM(t, llm)
-	events, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
+	events, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,16 +294,16 @@ func TestAskStreamEmitsStepsTextThenDone(t *testing.T) {
 
 func TestAskStreamFailsEarlyOrEndsWithErrorEvent(t *testing.T) {
 	f := newAIFixture(t, "app_ai_ask_stream_errors")
-	if _, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: "nope"}, Question: "", Locale: "en"}); !errors.Is(err, errNoAI) {
+	if _, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: "nope"}, Question: "", Locale: "en"}); !errors.Is(err, errNoAI) {
 		t.Fatalf("unconfigured err = %v", err)
 	}
 	llm := &scriptedLLM{turns: []string{"data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n"}}
 	f.configureLLM(t, llm)
-	if _, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: "nope"}, Question: "", Locale: "en"}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: "nope"}, Question: "", Locale: "en"}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unknown instance err = %v", err)
 	}
 	in := f.instance(t, "ai-stream-cut", proto.InstFailed, "x", nil)
-	events, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
+	events, err := f.ai.AskStream(context.Background(), aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestAskStreamStopsWhenTheReaderLeaves(t *testing.T) {
 	f.ai.box = box
 	f.ai.outboundAllowPrivateHosts = []string{"127.0.0.1"}
 	ctx, cancel := context.WithCancel(context.Background())
-	events, err := f.ai.AskStream(ctx, aihelper.AskRequest{Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
+	events, err := f.ai.AskStream(ctx, aihelper.AskRequest{Tenant: uint(store.DefaultTenantID), Task: aihelper.TaskInstanceDiagnose, Target: aihelper.Target{InstanceUUID: in.UUID}, Question: "", Locale: "en"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -26,12 +25,12 @@ import (
 // admitted peers with registered HTTPS origins. A receipt is committed
 // only after the receiver has returned its durable acknowledgement and a
 // separate authenticated read has verified the complete remote bytes.
-func replicateRequiredMaterials(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, onChange func(), log *slog.Logger) error {
-	return replicateRequiredMaterialsWithYield(ctx, dataDir, st, bundle, installedDigest, forceInstall, onChange, log, nil)
+func replicateRequiredMaterials(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger) error {
+	return replicateRequiredMaterialsWithYield(ctx, dataDir, st, bundle, installedDigest, forceInstall, log, nil)
 }
 
-func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, onChange func(), log *slog.Logger, beforeWarmBatch func(context.Context) error) error {
-	return replicateRequiredMaterialsObserving(ctx, dataDir, st, bundle, installedDigest, forceInstall, onChange, log, beforeWarmBatch, nil, nil)
+func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger, beforeWarmBatch func(context.Context) error) error {
+	return replicateRequiredMaterialsObserving(ctx, dataDir, st, bundle, installedDigest, forceInstall, log, beforeWarmBatch, nil, nil)
 }
 
 // replicateRequiredMaterialsObserving is a full pass that also hands its
@@ -40,14 +39,7 @@ func replicateRequiredMaterialsWithYield(ctx context.Context, dataDir string, st
 // onPublished once a new manifest of this member is committed as its
 // publication, before anything is installed on the peers. A pass whose
 // manifest is the one already published does not call it.
-func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, onChange func(), log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory), onPublished func()) error {
-	changed := false
-	markChanged := func() {
-		if !changed {
-			changed = true
-			onChange()
-		}
-	}
+func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, installedDigest string, forceInstall bool, log *slog.Logger, beforeWarmBatch func(context.Context) error, onScan func(MaterialInventory), onPublished func()) error {
 	routeID, localKey, expected, members, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return err
@@ -95,21 +87,18 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 	verifiedPeers := make([]store.ClusterTransportMember, 0, len(members)-1)
 	publishedMajority := false
 	installedPeers := 0
+	// attempted is how many verified peers the last refused publication
+	// attempt had, and attemptErr its refusal.
+	attempted, attemptErr := -1, error(nil)
 	publishAndInstall := func() error {
 		if !publishedMajority {
 			// The planning cache can be empty after a restart or failed repair. Only
 			// the current complete publication decides whether this is a new pointer.
 			published, publicationErr := st.MaterialManifestBySource(ctx, int64(routeID))
 			if publicationErr != nil && !errors.Is(publicationErr, gorm.ErrRecordNotFound) {
-				if !materialCheckpointContention(publicationErr) {
-					markChanged()
-				}
 				return publicationErr
 			}
 			newPublication := publicationErr != nil || published.SourceMemberID != int64(routeID) || published.ClusterID != expected.ClusterID || published.SourceKey != localKey || published.Digest != manifestDigest || published.Bytes != int64(len(manifestBytes))
-			if newPublication {
-				markChanged()
-			}
 			if err := st.PublishMaterialManifest(ctx, expected, routeID, localKey, manifestDigest, int64(len(manifestBytes)), verifiedPeers); err != nil {
 				return err
 			}
@@ -153,11 +142,11 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 			}
 			defer client.CloseIdleConnections()
 			// Early durable bytes are not a receipt, publication, or handoff.
-			manifestTransferred, err := ensureRemoteMaterialReplica(ctx, st, client, member.EnrollmentOrigin, manifestPath, manifestDigest, int64(len(manifestBytes)), member.ID, markChanged)
+			manifestTransferred, err := ensureRemoteMaterialReplica(ctx, st, client, member.EnrollmentOrigin, manifestPath, manifestDigest, int64(len(manifestBytes)), member.ID, nil)
 			if err != nil {
 				return fmt.Errorf("replicate manifest to member %d: %w", member.ID, err)
 			}
-			transferred, err := replicateMaterialInventoryToPeerWithYield(ctx, st, client, member, expected, localKey, files, local, markChanged, beforeWarmBatch)
+			transferred, err := replicateMaterialInventoryToPeerWithYield(ctx, st, client, member, expected, localKey, files, local, nil, beforeWarmBatch)
 			if err != nil {
 				return err
 			}
@@ -203,12 +192,21 @@ func replicateRequiredMaterialsObserving(ctx context.Context, dataDir string, st
 		// Hand the verified majority to consumers before a remaining peer can
 		// stall or refuse replication; its later failure is still returned.
 		if 1+len(verifiedPeers) > len(members)/2 {
-			if err := publishAndInstall(); err != nil {
+			err := publishAndInstall()
+			attempted, attemptErr = len(verifiedPeers), err
+			// A majority without the database leader is not yet enough
+			// (ADR 0095 decision 15); a member still to come may be the
+			// leader.
+			if err != nil && !errors.Is(err, store.ErrMaterialManifestNoMajority) {
 				return err
 			}
 		}
 	}
 	if !publishedMajority {
+		if attempted == len(verifiedPeers) {
+			// Nobody verified since the last refused attempt.
+			return namingSilentMaterialMembers(attemptErr, silent)
+		}
 		return namingSilentMaterialMembers(publishAndInstall(), silent)
 	}
 	return nil
@@ -220,63 +218,6 @@ func shouldMaterializeManifest(force bool, installedDigest, currentDigest string
 
 func materialInstallationDue(now, lastInstall time.Time, interval time.Duration, sameMembers bool) bool {
 	return !sameMembers || lastInstall.IsZero() || now.Before(lastInstall) || now.Sub(lastInstall) >= 15*interval
-}
-
-func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, []store.ClusterTransportMember, error) {
-	var expected store.ClusterIdentity
-	if st == nil || bundle == nil || !bundle.hasCertificate() || bundle.trust == nil {
-		return 0, "", expected, nil, errors.New("material replication requires a local member identity")
-	}
-	route, ok := st.ClusterSessionRoute()
-	if !ok {
-		return 0, "", expected, nil, errors.New("material replication requires the local live member")
-	}
-	leaf := bundle.leaf()
-	if leaf == nil {
-		return 0, "", expected, nil, errors.New("material replication requires a parsed local certificate")
-	}
-	localKey, err := bundle.trust.VerifyMember(leaf, time.Now().UTC())
-	if err != nil {
-		return 0, "", expected, nil, err
-	}
-	expected = store.ClusterIdentity{ClusterID: bundle.info.ClusterID, CAFingerprint: bundle.info.CAFingerprint, Protocol: bundle.info.Protocol}
-	_, members, err := st.GrantClusterMembership(ctx, expected, localKey)
-	if err != nil {
-		return 0, "", expected, nil, err
-	}
-	self := false
-	for _, member := range members {
-		if member.ID == route.ID {
-			self = member.KeyFingerprint == localKey
-			break
-		}
-	}
-	if !self {
-		return 0, "", expected, nil, errors.New("local material sender differs from live membership")
-	}
-	return route.ID, localKey, expected, members, nil
-}
-
-// A source must publish its own HTTPS origin through the authenticated member
-// route before another member can use it for a pinned fresh-byte read.
-func registerOwnMaterialOrigin(ctx context.Context, bundle *enrollmentBundle, localKey string) error {
-	if bundle == nil || bundle.dataDir == "" || bundle.info.PublicURL == "" || localKey == "" {
-		return errors.New("material source has no local HTTPS identity")
-	}
-	client, err := enrollment.NewClient(bundle.info.PublicURL+"/api/v1/cluster/enrollment/certificate", bundle.info.ClusterID, bundle.info.CAFingerprint, bundle.info.Protocol)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	certificate, err := os.ReadFile(filepath.Join(bundle.dataDir, enrollmentDirectory, "server.pem"))
-	if err != nil {
-		return err
-	}
-	key, err := os.ReadFile(filepath.Join(bundle.dataDir, enrollmentDirectory, "server.key"))
-	if err != nil {
-		return err
-	}
-	return client.RegisterClusterEnrollmentOrigin(ctx, certificate, key, bundle.info.PublicURL, localKey)
 }
 
 // ensureRemoteMaterialReplica uses a receipt only as a hint. A fresh pinned
@@ -294,7 +235,7 @@ func ensureRemoteMaterialReplica(ctx context.Context, st *store.Store, client *h
 		}
 		if peerUnreachable(probeErr) {
 			// The peer answered nothing about the bytes it holds. Sending them
-			// again would report a change that did not happen.
+			// again would count as a transfer and force an installation.
 			return false, probeErr
 		}
 	}

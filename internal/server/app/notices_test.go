@@ -72,6 +72,13 @@ type noticeRig struct {
 func newNoticeRig(t *testing.T) *noticeRig {
 	t.Helper()
 	rig := newUsageRig(t)
+	// Accounts 1 and 2 of the default tenant: a read mark is an account's
+	// (ADR 0099 decision 1).
+	for _, name := range []string{"ann", "bob"} {
+		if _, _, err := rig.store.CreateExternalUser(name, "acme", "corp:"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +120,7 @@ func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 	}
 	r.notices.fetch(t.Context())
 
-	list, err := r.notices.List(1)
+	list, err := r.notices.List(store.DefaultTenantID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +135,13 @@ func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 		t.Fatalf("first = %+v", list.Notices[0])
 	}
 
-	if err := r.notices.MarkRead(1, []string{"cve-1"}); err != nil {
+	if err := r.notices.MarkRead(store.DefaultTenantID, 1, []string{"cve-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := r.notices.List(1); list.Unread != 2 || !list.Notices[0].Read {
+	if list, _ := r.notices.List(store.DefaultTenantID, 1); list.Unread != 2 || !list.Notices[0].Read {
 		t.Fatalf("after read = %+v", list)
 	}
-	if list, _ := r.notices.List(2); list.Unread != 3 {
+	if list, _ := r.notices.List(store.DefaultTenantID, 2); list.Unread != 3 {
 		t.Fatalf("another user's bell = %+v", list)
 	}
 
@@ -151,13 +158,13 @@ func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 	if got := strings.Count(r.logs.String(), "security notice"); got != 1 {
 		t.Fatalf("security notice logged %d times:\n%s", got, r.logs.String())
 	}
-	if err := r.notices.MarkRead(1, []string{"cve-1", "event-1"}); err != nil {
+	if err := r.notices.MarkRead(store.DefaultTenantID, 1, []string{"cve-1", "event-1"}); err != nil {
 		t.Fatal(err)
 	}
 	// The publisher withdraws the event: its mark goes, the others stay.
 	r.source.publish(t, r.key, cve)
 	r.notices.fetch(t.Context())
-	reads, _ := r.rig.store.NoticeReads(1)
+	reads, _ := r.rig.store.InTenant(store.DefaultTenantID).NoticeReads(1)
 	if len(reads) != 1 || !reads["cve-1"] {
 		t.Fatalf("reads after the withdrawal = %v", reads)
 	}
@@ -166,10 +173,10 @@ func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 	r.source.status = http.StatusBadGateway
 	r.source.mu.Unlock()
 	r.notices.fetch(t.Context())
-	if list, _ := r.notices.List(1); len(list.Notices) != 1 {
+	if list, _ := r.notices.List(store.DefaultTenantID, 1); len(list.Notices) != 1 {
 		t.Fatalf("notices after a failed fetch = %+v", list.Notices)
 	}
-	if reads, _ := r.rig.store.NoticeReads(1); len(reads) != 1 {
+	if reads, _ := r.rig.store.InTenant(store.DefaultTenantID).NoticeReads(1); len(reads) != 1 {
 		t.Fatalf("reads after a failed fetch = %v", reads)
 	}
 }
@@ -187,7 +194,7 @@ func TestNoticesMatchTheServerBuild(t *testing.T) {
 	r.notices.fetch(t.Context())
 	for build, want := range map[string]int{"2026-09-01T00:00:00Z": 1, "2026-10-15T00:00:00Z": 0, "unknown": 0} {
 		version.BuildDate = build
-		list, _ := r.notices.List(1)
+		list, _ := r.notices.List(store.DefaultTenantID, 1)
 		got := 0
 		for _, x := range list.Notices {
 			if x.ID == "cve-fixed" {
@@ -242,7 +249,7 @@ func TestNoticesOfAnEditionWithoutAChannelAskNobody(t *testing.T) {
 		t.Fatal("a refresh started for an edition without a channel")
 	}
 	r.notices.fetch(context.Background())
-	list, err := r.notices.List(1)
+	list, err := r.notices.List(store.DefaultTenantID, 1)
 	if err != nil || len(list.Notices) != 0 || len(asked) != 0 {
 		t.Fatalf("notices = %+v, %v; asked %q", list, err, asked)
 	}

@@ -251,7 +251,7 @@ func TestEvaluateRefusesAPlacementKeyItDoesNotTake(t *testing.T) {
 	for _, key := range []string{"node_labels", "nnodes", "mode"} {
 		rec := httptest.NewRecorder()
 		h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(fmt.Sprintf(`{"model_id":1,"engine":"vllm","placement":{"%s":{}}}`, key))))
-		want := fmt.Sprintf(`{"code":"REQUEST_FIELD_UNKNOWN","error":"request body field placement.%s is not part of this request","params":{"field":"placement.%s"}}`, key, key)
+		want := fmt.Sprintf(`{"code":"REQUEST_FIELD_UNKNOWN","error":"request body field placement.%s is not part of this request","params":{"accepted":["gpu_indexes","gpus","pd","pp","tp","units"],"field":"placement.%s"}}`, key, key)
 		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != want {
 			t.Errorf("placement.%s = %d %s, want 400 %s", key, rec.Code, rec.Body, want)
 		}

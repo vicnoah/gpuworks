@@ -20,7 +20,7 @@ func TestFailInterruptedLeavesAdmittedPendingAndThisTermsRuns(t *testing.T) {
 	legacy := createRun(t, s, BenchmarkRun{Name: "legacy pending", LoadOrigin: "server", State: "pending"}, BenchmarkConflictStart)
 	admitted := createRun(t, s, BenchmarkRun{Name: "admitted", LoadOrigin: "server"}, BenchmarkConflictStart)
 	agent := createRun(t, s, BenchmarkRun{Name: "agent", LoadOrigin: "node-1", State: "running"}, BenchmarkConflictStart)
-	if err := s.UpsertBenchmarkPoint(&BenchmarkPoint{RunID: left.ID, Seq: 1, OutputTput: 42}); err != nil {
+	if err := s.InTenant(DefaultTenantID).UpsertBenchmarkPoint(&BenchmarkPoint{RunID: left.ID, Seq: 1, OutputTput: 42}); err != nil {
 		t.Fatal(err)
 	}
 	w := s.BenchmarkExecutionWrites(context.Background())
@@ -44,7 +44,7 @@ func TestFailInterruptedLeavesAdmittedPendingAndThisTermsRuns(t *testing.T) {
 			t.Errorf("%s: error %q ended %v", run.Name, run.Error, run.EndedAt)
 		}
 	}
-	if points, _ := s.ListBenchmarkPoints(left.ID); len(points) != 1 {
+	if points, _ := s.InTenant(DefaultTenantID).ListBenchmarkPoints(left.ID); len(points) != 1 {
 		t.Fatalf("the interrupted run lost its points: %+v", points)
 	}
 }
@@ -69,7 +69,7 @@ func TestClaimTakesAPendingRunOnce(t *testing.T) {
 		t.Fatalf("claimed: %q started %v", claimed.State, claimed.StartedAt)
 	}
 	canceled := createRun(t, s, BenchmarkRun{Name: "c", LoadOrigin: "node-2"}, BenchmarkConflictRefuse)
-	if err := s.CancelBenchmarkRun(canceled.ID, "canceled by user"); err != nil {
+	if err := s.InTenant(DefaultTenantID).CancelBenchmarkRun(canceled.ID, "canceled by user"); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := w.Claim(canceled.ID); ok || err != nil {

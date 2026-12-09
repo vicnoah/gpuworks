@@ -68,7 +68,11 @@ func (c *Controller) recordPinnedRefusal(dep *store.Deployment, reason scheduler
 // with the state of its instance there - for a deployment that is starting,
 // running, asleep or on its way out the operator waits differently. Nil when
 // no other deployment holds them: free cards that still do not fit (memory,
-// sharing) keep the scheduler's reason, which says how.
+// sharing) keep the scheduler's reason, which says how. Cards are shared by
+// every tenant, but only the pinned deployment's tenant's holders are named;
+// another tenant's are counted in other_tenants, by deployment, sent only
+// when there are any (ADR 0099 decision 7). The holder's tenant is on its
+// instance row, so no read is added.
 func (c *Controller) pinnedGPUsRefusal(dep *store.Deployment, pin pinnedCards) *scheduler.Reason {
 	insts, err := c.store.InstancesForNode(pin.node.ID)
 	if err != nil {
@@ -78,23 +82,30 @@ func (c *Controller) pinnedGPUsRefusal(dep *store.Deployment, pin pinnedCards) *
 	// The state each holding deployment is in on the pinned cards: its first
 	// instance there.
 	states := map[uint]string{}
-	var ids []uint
+	var ids, elsewhere []uint
 	for _, inst := range insts {
 		if inst.DeploymentID == dep.ID || !holdsCards(inst) {
-			continue
-		}
-		if _, seen := states[inst.DeploymentID]; seen {
 			continue
 		}
 		if !slices.ContainsFunc(parseInts(inst.GPUIndexes), func(index int) bool { return slices.Contains(pin.gpus, index) }) {
 			continue
 		}
+		if !planning.SameTenant(inst.TenantID, dep.TenantID) {
+			if !slices.Contains(elsewhere, inst.DeploymentID) {
+				elsewhere = append(elsewhere, inst.DeploymentID)
+			}
+			continue
+		}
+		if _, seen := states[inst.DeploymentID]; seen {
+			continue
+		}
 		states[inst.DeploymentID] = holderState(inst)
 		ids = append(ids, inst.DeploymentID)
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && len(elsewhere) == 0 {
 		return nil
 	}
+	// No read when every holder is another tenant's.
 	names, err := c.store.DeploymentNames(ids)
 	if err != nil {
 		names = nil
@@ -111,9 +122,11 @@ func (c *Controller) pinnedGPUsRefusal(dep *store.Deployment, pin pinnedCards) *
 	// The cards as a list, as every other reason that names cards states
 	// them; records written before were a joined text, which the console
 	// still reads.
-	return &scheduler.Reason{Code: scheduler.ReasonPinnedGPUsUnavailable, Params: map[string]any{
-		"node": pin.node.DisplayName(), "gpus": slices.Clone(pin.gpus), "holders": holders,
-	}}
+	params := map[string]any{"node": pin.node.DisplayName(), "gpus": slices.Clone(pin.gpus), "holders": holders}
+	if len(elsewhere) > 0 {
+		params["other_tenants"] = len(elsewhere)
+	}
+	return &scheduler.Reason{Code: scheduler.ReasonPinnedGPUsUnavailable, Params: params}
 }
 
 // holdsCards reports whether an instance row still holds its cards in the

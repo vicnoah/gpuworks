@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"gpuworks.ai/gpuworks/pkg/enginelog"
 )
 
 type signatureFixture struct {
@@ -98,6 +100,25 @@ func TestClassifierDoesNotPromoteNondeterministicFailures(t *testing.T) {
 	} {
 		if got := ClassifyFailure(log, ClassifyOptions{IncludeForward: true}); got.Matched {
 			t.Errorf("ClassifyFailure(%q) = %+v, want inconclusive", log, got)
+		}
+	}
+}
+
+// The probe and the platform's engine-log classification recognize a refused
+// argument by the same lines: a launch the probe calls ARGV_REJECTED is one
+// whose failed instance reports enginelog.CodeEngineArgsUnrecognized.
+func TestArgvRejectionIsTheEngineLogClassification(t *testing.T) {
+	for _, line := range []string{
+		"vllm: error: unrecognized arguments: --long-prefill-token-threshold-adaptive",
+		"python3: unrecognized option '--x'",
+		"error: unknown argument: --x",
+	} {
+		got := ClassifyFailure("usage: vllm\n"+line+"\n", ClassifyOptions{})
+		if got.Family != FailureArgv || got.SignatureID != "engine.argv.unrecognized" {
+			t.Errorf("ClassifyFailure(%q) = %+v", line, got)
+		}
+		if causes := enginelog.Match([]string{line}); len(causes) != 1 || causes[0].Code != enginelog.CodeEngineArgsUnrecognized {
+			t.Errorf("enginelog.Match(%q) = %+v", line, causes)
 		}
 	}
 }

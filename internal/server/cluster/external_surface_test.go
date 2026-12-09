@@ -84,6 +84,16 @@ func TestClusterCommandsAndDatabaseProcessReadIdentity(t *testing.T) {
 	}
 }
 
+// The database process tells a server's SQL connection from a Raft one by
+// the protocol name the server offers, and gives only the latter the limit
+// that grows with the storage tier. Shipped processes compare this exact
+// name; a renamed one makes every SQL connection a Raft one to them.
+func TestDatabaseProcessTellsSQLConnectionsByProtocolName(t *testing.T) {
+	if identity.SQLConnectionProtocol != "gpuworks-dqlite-sql" {
+		t.Fatalf("SQLConnectionProtocol = %q; database processes compare gpuworks-dqlite-sql", identity.SQLConnectionProtocol)
+	}
+}
+
 // The commands record a tier by name and the database process is started with
 // that tier's network latency.
 func TestClusterCommandsAndDatabaseProcessShareStorageTiers(t *testing.T) {

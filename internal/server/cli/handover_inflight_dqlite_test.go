@@ -10,10 +10,13 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv"
 	"gpuworks.ai/gpuworks/internal/testenv/apiwire"
 	"gpuworks.ai/gpuworks/test/ocifixture"
@@ -49,15 +52,94 @@ const recentRead = 30 * time.Second
 // inflight is work a scenario starts just before the event and checks after
 // it: begin starts it and returns the check.
 type inflight struct {
-	row   string
-	begin func(t *testing.T) func(t *testing.T) error
+	row string
+	// events are the events the work runs under, by key (the name's first
+	// word); none means every event.
+	events []string
+	begin  func(t *testing.T) func(t *testing.T) error
 }
 
 // inflightWork is the work started before each event.
 func (c *handoverCluster) inflightWork() []inflight {
 	return []inflight{
-		{"C8", c.imageSyncAcrossTheEvent},
-		{"C6", c.downloadAcrossTheEvent},
+		// The scheduled order waits up to two minutes for its minute to
+		// come, so it begins first, and its engine holds the sleep long
+		// enough (scheduledHeld) for the work after it to begin. Every row
+		// whose work can end on its own is checked to be still in flight
+		// just before the event (arm).
+		// An endless evaluation, started first since it waits to run; the
+		// events of its cells only, as its load slows the rest.
+		{row: "K1", events: []string{"E9", "E10", "E10m", "E15"}, begin: c.benchmarkAcrossTheEvent},
+		{row: "C3 schedule", begin: c.scheduledAcrossTheEvent},
+		{row: "C7", begin: c.modelSyncAcrossTheEvent},
+		{row: "C8", begin: c.imageSyncAcrossTheEvent},
+		{row: "C6", begin: c.downloadAcrossTheEvent},
+		{row: "C10", begin: c.storageAcrossTheEvent},
+		// The node file downloads of GWKS-645, after a planned or an
+		// unplanned lead move.
+		{row: "D3", events: []string{"E4t", "E4"}, begin: c.downloadsAfterTheEvent},
+		{row: "C3 in flight", begin: c.sleepAcrossTheEvent},
+		// The rent's answer is held for createHeld only, so it begins
+		// last, and its in-flight check runs first.
+		{row: "C12", begin: c.rentAcrossTheEvent},
+	}
+}
+
+// steady is the fleet between events: the watched deployment at one
+// replica (observe adds the extra deployments).
+func (c *handoverCluster) steady() map[uint]int {
+	if c.watched == 0 {
+		return map[uint]int{}
+	}
+	return map[uint]int{c.watched: 1}
+}
+
+// notStartedGrace is how long after its request was accepted a transfer
+// may have no state of its own yet and still count as in flight.
+const notStartedGrace = 5 * time.Second
+
+// transferInFlight reports whether a transfer whose request was accepted at
+// accepted is still running: its state is one of active, or it has no state
+// yet and the request was accepted moments ago. Every other state (present,
+// failed, canceled, out of disk space, ...) is an end.
+func transferInFlight(state string, accepted time.Time, active ...string) error {
+	switch {
+	case slices.Contains(active, state):
+		return nil
+	case (state == "" || state == store.ImageStateAbsent) && time.Since(accepted) < notStartedGrace:
+		return nil
+	case state == "" || state == store.ImageStateAbsent:
+		return fmt.Errorf("it has not started %s after its request was accepted", time.Since(accepted).Round(time.Second))
+	}
+	return fmt.Errorf("it had already ended (%s)", state)
+}
+
+// arm registers a row's check that its work is still in flight, run just
+// before the event (handover); a row whose work already ended then fails,
+// since the event did not cut it.
+func (c *handoverCluster) arm(row string, inFlight func() (string, error)) {
+	c.armed = append(c.armed, armedRow{row: row, inFlight: inFlight})
+}
+
+// armedRow is one row's check that its work is still in flight.
+type armedRow struct {
+	row string
+	// inFlight reports what it saw of the work, or why it is not in flight.
+	inFlight func() (string, error)
+}
+
+// stillInFlight runs the armed checks just before the event, the row that
+// began last first: its work has the shortest hold.
+func (c *handoverCluster) stillInFlight(t *testing.T) {
+	t.Helper()
+	for i := len(c.armed) - 1; i >= 0; i-- {
+		seen, err := c.armed[i].inFlight()
+		if err != nil {
+			c.notInFlight[c.armed[i].row] = err
+			t.Logf("%s: not in flight just before the event: %v", c.armed[i].row, err)
+			continue
+		}
+		t.Logf("%s: in flight just before the event: %s", c.armed[i].row, seen)
 	}
 }
 
@@ -69,6 +151,9 @@ func inflightRows(c *handoverCluster) []string {
 	}
 	return rows
 }
+
+// copyBytes is the size of the archive the image copy streams between nodes.
+const copyBytes = 240 << 10
 
 // imageSyncAcrossTheEvent seeds an image on the first node from an archive
 // site and starts copying it to the second at a rate that keeps the copy
@@ -109,7 +194,21 @@ func (c *handoverCluster) imageSyncAcrossTheEvent(t *testing.T) func(t *testing.
 		return n
 	}
 	seeded := gets()
+	// The source's saved archive is copyBytes long, so at 2 KiB/s the copy
+	// runs about two minutes: through the work begun after it and the event.
+	src.driver.InjectSavedImageSize(copyBytes)
 	c.api(t, http.MethodPost, path(dst.uuid), map[string]any{"source_node": src.uuid, "rate_limit_kib_s": 2}, http.StatusAccepted, nil)
+	accepted := time.Now()
+	c.arm("C8", func() (string, error) {
+		state, err := c.imageState(ref, dst.uuid)
+		if err != nil {
+			return "", fmt.Errorf("read the image copy to %s: %w", dst.name, err)
+		}
+		if err := transferInFlight(state, accepted, store.ImageStatePulling, store.ImageStateSyncing); err != nil {
+			return "", fmt.Errorf("the image copy to %s: %w", dst.name, err)
+		}
+		return fmt.Sprintf("the image copy to %s is %q", dst.name, state), nil
+	})
 	return func(t *testing.T) error {
 		retries := 0
 		var lastRetry, lastRead time.Time
@@ -297,7 +396,7 @@ func (c *handoverCluster) downloadAcrossTheEvent(t *testing.T) func(t *testing.T
 	// copy is removed first and the download starts from nothing.
 	evict := fmt.Sprintf("/api/v1/models/%d/nodes/%s", model.ID, dst.uuid)
 	// Removing a copy that is not there succeeds too.
-	if err := c.retryUnavailable(http.MethodDelete, evict, nil, 0, nil, time.Minute); err != nil {
+	if err := c.retrySetup(t.Logf, http.MethodDelete, evict, nil, 0, nil, time.Minute); err != nil {
 		t.Fatalf("remove the earlier copy on %s: %v", dst.name, err)
 	}
 	c.eventually(t, "the earlier copy on "+dst.name+" gone", 2*time.Minute, func() bool {
@@ -318,6 +417,27 @@ func (c *handoverCluster) downloadAcrossTheEvent(t *testing.T) func(t *testing.T
 	})
 	c.api(t, http.MethodPost, fmt.Sprintf("/api/v1/models/%d/download", model.ID), map[string]any{"node_uuid": dst.uuid}, http.StatusAccepted, nil)
 	started := time.Now()
+	c.arm("C6", func() (string, error) {
+		var got struct {
+			Nodes []struct {
+				NodeUUID string `json:"node_uuid"`
+				State    string `json:"state"`
+			} `json:"nodes"`
+		}
+		if err := c.try(http.MethodGet, fmt.Sprintf("/api/v1/models/%d", model.ID), nil, http.StatusOK, &got); err != nil {
+			return "", fmt.Errorf("read the download to %s: %w", dst.name, err)
+		}
+		state := ""
+		for _, n := range got.Nodes {
+			if n.NodeUUID == dst.uuid {
+				state = n.State
+			}
+		}
+		if err := transferInFlight(state, started, proto.MFPending, proto.MFDownloading, proto.MFSyncing); err != nil {
+			return "", fmt.Errorf("the download to %s: %w", dst.name, err)
+		}
+		return fmt.Sprintf("the download to %s is %q", dst.name, state), nil
+	})
 	return func(t *testing.T) error {
 		var last string
 		for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {

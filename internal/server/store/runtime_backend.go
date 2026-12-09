@@ -85,7 +85,7 @@ func (s *Store) writerBusy(err error) bool {
 // after the Store is closed. A Store that Open or OpenWith returned is on
 // SQLite.
 func (s *Store) RuntimeBackend() RuntimeBackend {
-	if s == nil {
+	if s == nil || s.storeState == nil {
 		return RuntimeBackend{}
 	}
 	return s.backend

@@ -223,7 +223,7 @@ func gpuMatchesChipPredicate(gpu store.GPU, predicate chipmatch.Predicate, unsup
 func (r *evaluateState) listEligibleNodes() bool {
 	if requestOverrides, overrideErr := RequestContainerOverrides(r.req.ContainerOverrides); overrideErr == nil && r.placement.PD == nil {
 		mount, components := previewComponentMounts(nil, r.selection.Components, nil)
-		draft := evaluationLaunchRequest(evaluatePlanEnv{request: r.req, excludeDeployment: r.excludeDeployment, response: &r.resp, engine: r.eng, model: r.model, selection: r.selection, placement: r.placement, quick: r.quick, userExtraArgs: r.launch.UserResidual, servedName: r.servedName, requestOverrides: requestOverrides, modelMount: mount, componentMounts: components, templateResidual: r.launch.TemplateResidual}, nil)
+		draft := evaluationLaunchRequest(evaluatePlanEnv{tenant: r.out.tenant, request: r.req, excludeDeployment: r.excludeDeployment, response: &r.resp, engine: r.eng, model: r.model, selection: r.selection, placement: r.placement, quick: r.quick, userExtraArgs: r.launch.UserResidual, servedName: r.servedName, requestOverrides: requestOverrides, modelMount: mount, componentMounts: components, templateResidual: r.launch.TemplateResidual}, nil)
 		// Choosing another node also chooses its cards; explicit indexes are
 		// validated by the displayed plan for the selected node, not this dropdown.
 		draft.Placement.GPUIndexes = nil

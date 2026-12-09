@@ -25,3 +25,9 @@ func normalizeRoute(path string) string {
 func RouteDoc(pattern string) string {
 	return routeDocs[normalizeRoute(pattern)]
 }
+
+// WriteRouteDoc is what docs/reference/api.md says a non-GET route does, or
+// "" (writeRouteDocs in apidocs_writes_gen.go, keyed "METHOD normalized path").
+func WriteRouteDoc(method, pattern string) string {
+	return writeRouteDocs[method+" "+normalizeRoute(pattern)]
+}

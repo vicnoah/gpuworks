@@ -14,7 +14,8 @@ import (
 // others joined, and every process of a cluster that still has one member.
 // Other members and the cluster's commands ask each member the same
 // observation questions, so such a store answers them too.
-// singleMemberDatabases holds its database handle.
+// singleMemberDatabases holds its database handle, keyed by the store's
+// state, which its views share.
 var singleMemberDatabases sync.Map
 
 type singleMemberDatabase struct {
@@ -42,7 +43,7 @@ type SingleMemberObservation struct {
 // a database with a cluster identity itself. sets are the executable's
 // extension migration sets, for the upgrade status.
 func (s *Store) SingleMemberObservation(sets []MigrationSet) (*SingleMemberObservation, bool) {
-	value, ok := singleMemberDatabases.Load(s)
+	value, ok := singleMemberDatabases.Load(s.storeState)
 	if !ok {
 		return nil, false
 	}
@@ -89,10 +90,10 @@ func (o *SingleMemberObservation) ClusterUpgrade(ctx context.Context, expected C
 // bindSingleMemberDatabase records the handle of a database this store
 // opened with a cluster identity, until the store closes it.
 func bindSingleMemberDatabase(st *Store, db *cluster.Database, raftDir string) {
-	singleMemberDatabases.Store(st, singleMemberDatabase{db: db, raftDir: raftDir})
+	singleMemberDatabases.Store(st.storeState, singleMemberDatabase{db: db, raftDir: raftDir})
 	closeDatabase := st.closeBackend
 	st.closeBackend = func() error {
-		singleMemberDatabases.Delete(st)
+		singleMemberDatabases.Delete(st.storeState)
 		return closeDatabase()
 	}
 }

@@ -19,7 +19,7 @@ const (
 // setNodeReplacement sets how long a node running one of the deployment's
 // replicas may stay offline before the replica moves to another node.
 func (a *apiHandlers) setNodeReplacement(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

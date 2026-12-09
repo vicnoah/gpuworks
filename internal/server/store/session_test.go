@@ -25,7 +25,7 @@ func sessionTestStore(t *testing.T) (*Store, *User) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	s := &Store{db: db, Bus: bus.New()}
+	s := &Store{db: db, Bus: bus.New(), storeState: &storeState{}}
 	if err := db.AutoMigrate(&User{}, &ManagementSession{}); err != nil {
 		t.Fatal(err)
 	}

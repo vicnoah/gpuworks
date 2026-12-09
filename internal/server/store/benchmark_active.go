@@ -25,7 +25,10 @@ func BenchmarkRunOpen(state string) bool { return slices.Contains(openBenchmarkS
 // ActiveBenchmarkRun is what deciding whether a run contends with a run not
 // yet finished needs of it.
 type ActiveBenchmarkRun struct {
-	ID           uint
+	ID uint
+	// TenantID is the run's tenant: the queue is every tenant's runs, but a
+	// tenant is told only its own runs' names (ADR 0099 decision 6).
+	TenantID     TenantID
 	Name         string
 	State        string
 	LoadOrigin   string
@@ -51,38 +54,76 @@ func (r ActiveBenchmarkRun) QueueRun() benchqueue.Run {
 	return out
 }
 
-// ActiveBenchmarkRuns lists the runs not yet finished, queued ones included,
-// newest first, with the node each one's target runs on. It reads them over
-// the state index and their instances in at most two batched reads, so its
-// cost follows the number of open runs, never the history of finished ones.
+// ActiveBenchmarkRuns lists the runs not yet finished of every tenant,
+// queued ones included, newest first, with the node each one's target runs
+// on: the queue the admission loop applies (ADR 0099 decision 6). It reads
+// them over the state index and their instances in at most two batched
+// reads, so its cost follows the number of open runs, never the history of
+// finished ones.
 func (s *Store) ActiveBenchmarkRuns() ([]ActiveBenchmarkRun, error) {
 	return openBenchmarkRuns(s.reader())
 }
 
 // BenchmarkQueueView is where every queued run stands now and how long a run
 // may wait, read once for a whole list (ADR 0124 decision 9): one read of the
-// open runs, never of the finished ones.
+// open runs, never of the finished ones. A tenant reads it through its
+// handle (TenantStore.BenchmarkQueueView), which names only its own runs.
 type BenchmarkQueueView struct {
 	queue   *benchqueue.Queue
 	MaxWait time.Duration
+	// tenantOf is each open run's tenant, and viewer the tenant the view is
+	// read for: a blocker of another tenant is not named.
+	tenantOf map[uint]TenantID
+	viewer   TenantID
 }
 
-// BenchmarkQueueView reads the queue as it stands now.
-func (s *Store) BenchmarkQueueView() (BenchmarkQueueView, error) {
+// benchmarkQueueView reads the queue of every tenant's runs as it stands
+// now, for a tenant's handle to name its own.
+func (s *Store) benchmarkQueueView() (BenchmarkQueueView, error) {
 	runs, err := s.ActiveBenchmarkRuns()
 	if err != nil {
 		return BenchmarkQueueView{}, err
 	}
-	return BenchmarkQueueView{queue: benchqueue.Evaluate(queueRuns(runs)), MaxWait: s.BenchmarkQueuePolicy().MaxWait()}, nil
+	return BenchmarkQueueView{queue: benchqueue.Evaluate(queueRuns(runs)), MaxWait: s.BenchmarkQueuePolicy().MaxWait(), tenantOf: tenantsOf(runs)}, nil
 }
 
 // Standing is where run id stands in the queue; false when it is not queued,
-// or was not when the view was read.
+// or was not when the view was read. A blocker that is a run of another
+// tenant than the view's has RunID 0 and no RunName (ADR 0099 decision 6).
 func (v BenchmarkQueueView) Standing(id uint) (benchqueue.Standing, bool) {
 	if v.queue == nil {
 		return benchqueue.Standing{}, false
 	}
-	return v.queue.Standing(id)
+	standing, ok := v.queue.Standing(id)
+	if ok {
+		standing.Blockers = blockersSeenBy(standing.Blockers, v.tenantOf, v.viewer)
+	}
+	return standing, ok
+}
+
+// tenantsOf maps each open run to its tenant.
+func tenantsOf(runs []ActiveBenchmarkRun) map[uint]TenantID {
+	out := make(map[uint]TenantID, len(runs))
+	for _, run := range runs {
+		out[run.ID] = run.TenantID
+	}
+	return out
+}
+
+// blockersSeenBy is blockers as tenant viewer is told them: cards, load
+// origins and the server's executor are shared, so a run of another tenant
+// can hold one of its runs back, but that run's id and name are not the
+// viewer's to read (ADR 0099 decision 6). Its kind stays: it says what the
+// two runs contend for, which is the viewer's.
+func blockersSeenBy(blockers []benchqueue.Blocker, tenantOf map[uint]TenantID, viewer TenantID) []benchqueue.Blocker {
+	out := make([]benchqueue.Blocker, len(blockers))
+	for i, b := range blockers {
+		if tenantOf[b.RunID] != viewer {
+			b.RunID, b.RunName = 0, ""
+		}
+		out[i] = b
+	}
+	return out
 }
 
 func queueRuns(runs []ActiveBenchmarkRun) []benchqueue.Run {
@@ -104,13 +145,13 @@ func openBenchmarkRuns(db *gorm.DB) ([]ActiveBenchmarkRun, error) {
 	return resolveBenchmarkTargetNodes(db, rows)
 }
 
-// openBenchmarkRunsQuery reads the runs not yet finished over the state index,
-// never the finished history. No ORDER BY: SQLite would rather walk the whole
-// table by primary key than sort the few rows the index finds; the caller
-// sorts them.
+// openBenchmarkRunsQuery reads the runs not yet finished of every tenant over
+// the state index, never the finished history. No ORDER BY: SQLite would
+// rather walk the whole table by primary key than sort the few rows the
+// index finds; the caller sorts them.
 func openBenchmarkRunsQuery(db *gorm.DB) *gorm.DB {
-	return db.Model(&BenchmarkRun{}).
-		Select("id", "name", "state", "load_origin", "target_kind", "deployment_id", "instance_uuid", "created_at").
+	return acrossTenants(db).db.Model(&BenchmarkRun{}).
+		Select("id", "tenant_id", "name", "state", "load_origin", "target_kind", "deployment_id", "instance_uuid", "created_at").
 		Where("state IN ?", openBenchmarkStates)
 }
 
@@ -120,7 +161,7 @@ func resolveBenchmarkTargetNodes(db *gorm.DB, rows []BenchmarkRun) ([]ActiveBenc
 	out := make([]ActiveBenchmarkRun, len(rows))
 	var pinned []string
 	for i, run := range rows {
-		out[i] = ActiveBenchmarkRun{ID: run.ID, Name: run.Name, State: run.State, LoadOrigin: run.LoadOrigin, TargetKind: run.TargetKind, DeploymentID: run.DeploymentID, InstanceUUID: run.InstanceUUID, CreatedAt: run.CreatedAt}
+		out[i] = ActiveBenchmarkRun{ID: run.ID, TenantID: run.TenantID, Name: run.Name, State: run.State, LoadOrigin: run.LoadOrigin, TargetKind: run.TargetKind, DeploymentID: run.DeploymentID, InstanceUUID: run.InstanceUUID, CreatedAt: run.CreatedAt}
 		if managedBenchmarkTarget(run) && run.InstanceUUID != "" {
 			pinned = append(pinned, run.InstanceUUID)
 		}

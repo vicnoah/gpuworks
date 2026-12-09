@@ -10,6 +10,11 @@ import SecretModal from "./SecretModal";
 
 const { Paragraph, Text } = Typography;
 
+/** The tag colour of each scope, least to most powerful. The create dialog
+ * lists the scopes as a literal options array: the browser coverage inventory
+ * reads the option values from it. */
+const SCOPE_COLOR: Record<PlatformToken["scope"], string> = { read: "blue", recoverable: "gold", write: "orange" };
+
 /** Lifetimes offered when a token is created; 0 is "never expires". */
 const EXPIRY_DAYS = [0, 30, 90, 365];
 
@@ -30,7 +35,7 @@ export default function PlatformTokensCard() {
     { key: "prefix", title: t("table.prefix"), width: 150, render: (_: unknown, k: PlatformToken) => <Text code>{k.prefix}</Text> },
     {
       key: "scope", title: t("platform.scope"), width: 110, sortValue: (k) => k.scope,
-      render: (_: unknown, k: PlatformToken) => <Tag color={k.scope === "write" ? "orange" : "blue"}>{t(`platform.scopes.${k.scope}`)}</Tag>,
+      render: (_: unknown, k: PlatformToken) => <Tag color={SCOPE_COLOR[k.scope] ?? "blue"}>{t(`platform.scopes.${k.scope}`)}</Tag>,
     },
     { key: "last_used_at", title: t("table.lastUsed"), width: 170, sortValue: (k) => k.last_used_at ?? "", render: (_: unknown, k: PlatformToken) => formatTime(k.last_used_at ?? undefined, t("never")) },
     { key: "expires_at", title: t("platform.expiresAt"), width: 170, sortValue: (k) => k.expires_at ?? "", render: (_: unknown, k: PlatformToken) => (k.expires_at ? formatTime(k.expires_at) : t("platform.noExpiry")) },
@@ -151,6 +156,7 @@ function CreateModal({ open, onClose, onCreated }: { open: boolean; onClose: () 
           <Radio.Group
             options={[
               { value: "read", label: t("platform.scopes.read") },
+              { value: "recoverable", label: t("platform.scopes.recoverable") },
               { value: "write", label: t("platform.scopes.write") },
             ]}
           />

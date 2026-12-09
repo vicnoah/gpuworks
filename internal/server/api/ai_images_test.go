@@ -47,18 +47,18 @@ func pngURL(n int) string {
 // limits to keep, from the service in use.
 func TestAIAvailableAnswersImageInputAndLimits(t *testing.T) {
 	h, token, st := aiImageRouter(t, &fakeAI{available: true})
-	if rec := aiDo(t, h, token, "GET", "/api/v1/ai/available", ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"available":true,"image_input":false}` {
+	if rec := aiDo(t, h, token, "GET", "/api/v1/ai/available", ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"available":true,"image_input":false,"permission_modes":["read_only","confirm","auto_recoverable","auto_all"],"default_permission_mode":"confirm"}` {
 		t.Fatalf("no service = %d %s", rec.Code, rec.Body)
 	}
 	if _, err := st.CreateAIConfig(&store.AIConfig{Name: "v", BaseURL: "https://api.deepseek.com", Model: "deepseek-flash", ImageInput: true}); err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf(`{"available":true,"image_input":true,"images":{"per_message":4,"per_request":8,"max_bytes":%d,"max_side":1568}}`, 2<<20)
+	want := fmt.Sprintf(`{"available":true,"image_input":true,"images":{"per_message":4,"per_request":8,"max_bytes":%d,"max_side":1568},"permission_modes":["read_only","confirm","auto_recoverable","auto_all"],"default_permission_mode":"confirm"}`, 2<<20)
 	if rec := aiDo(t, h, token, "GET", "/api/v1/ai/available", ""); strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("vision service = %s", rec.Body)
 	}
 	h, token, _ = aiImageRouter(t, &fakeAI{available: false})
-	if rec := aiDo(t, h, token, "GET", "/api/v1/ai/available", ""); strings.TrimSpace(rec.Body.String()) != `{"available":false,"image_input":false}` {
+	if rec := aiDo(t, h, token, "GET", "/api/v1/ai/available", ""); strings.TrimSpace(rec.Body.String()) != `{"available":false,"image_input":false,"permission_modes":["read_only","confirm","auto_recoverable","auto_all"],"default_permission_mode":"confirm"}` {
 		t.Fatalf("unavailable = %s", rec.Body)
 	}
 }

@@ -68,9 +68,21 @@ func (c *Cloning) Create(name string) (*store.Deployment, error) {
 	if err != nil {
 		return nil, CreateRowError(err)
 	}
-	created, err := c.s.d.Store.InTenant(c.caller.Tenant).CreateDeploymentWithRequirements(&clone, reqs)
+	// A copy is a new deployment of the caller's tenant: its count limits
+	// judge it as a create (ADR 0102 decision 3.1).
+	if c.s.limited(c.caller.Tenant) {
+		ask, err := c.s.intentAsk(&clone, nil, reqs, max(clone.Replicas, 1), true)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.s.refuseCounts(c.caller.Tenant, ask); err != nil {
+			return nil, err
+		}
+	}
+	tenant, rowError := c.s.deploymentInserts(c.caller.Tenant)
+	created, err := tenant.CreateDeploymentWithRequirements(&clone, reqs)
 	if err != nil {
-		return nil, CreateRowError(err)
+		return nil, rowError(err)
 	}
 	return created, nil
 }

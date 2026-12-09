@@ -54,3 +54,25 @@ Beyond the System One protocol, `/v1/systemone` uses these fields for audio and 
 - Model code ships with the weights (`configuration_jev.py`, `audio_jev.py`, `modeling_jev.py`); the runtime verifies each file against the SHA-256 pinned in the template before executing it.
 - License: CC BY-NC-SA 4.0 (non-commercial).
 - Upstream repository: <https://github.com/QwenAudio/Qwen-Audio-Jev>
+
+## GPUWorks benchmark results
+
+### NVIDIA Ampere and newer · BF16 (`bf16-callable-nvidia`) · GeForce RTX 3090 × 1 (24.0 GiB per device)
+
+Measurement recorded on 2026-12-07 (UTC+8). Engine `callable` (framework version unlabelled by the image), image `gpuworks/gpuworks-runner:cuda12.8-systemone1.0-r1`, runtime image ID `sha256:c62cf4f2687100144e0bcf0d57c026441351c7094fdba6b443b5d5803228da7f`. Deployment parallelism was `TP=1`.
+
+Weights came from `FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny` on ModelScope. The recorded weight revision was `8d7102d37fed`. Requests went through the GPUWorks gateway. One warm-up request preceded measurement.
+
+Decisions (one yes/no question per request)
+Audio duration (s) `9.267`.
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 0.266 s | 0.348 req/s | 2.871 s | 13.181 s | 14.371 s |
+| 4 | 8 | 25.966 s | 0.153 req/s | 21.924 s | 35.214 s | 52.434 s |
+
+In the measurement, concurrency 1 submitted 5 and kept 5, concurrency 4 submitted 8 and kept 8. No requests failed or were excluded at these points. Warm-up ran separately. C1 ran first; C4 reused the runtime state left by C1 and had no separate warm-up. P50 summarizes the small samples shown in the table.
+
+Concurrency-1 throughput used the full 14.371 s wall-time window. 2/5 samples exceeded 1.5 times the median by at least a 50 ms difference from the median. The maximum was 13.181 s. A rate estimated from p50 latency does not describe the full window.
+
+End-to-end p50 at concurrency 4 was 97.73× the concurrency-1 value. Overall throughput fell by 56.1%. The data does not isolate queueing, first-batch processing, or generation time.

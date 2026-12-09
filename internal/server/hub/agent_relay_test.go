@@ -411,3 +411,46 @@ func TestAgentRelayDropAllEndsCurrentConnectionsAndKeepsAccepting(t *testing.T) 
 		t.Fatalf("the relay holds %d connections after the agent dialed again, want 1", n)
 	}
 }
+
+// The relay does not open a session for an agent that went. When the agent's
+// connection ends, the relay ends its member session; that end wakes the
+// serving loop at the same time as the agent's end cancels it, and the loop
+// that woke first attached the agent again with its old session identity:
+// the member registered a session for an agent that is gone, replacing the
+// agent's own (whose end then read session_replaced instead of the
+// session_closed that starts the reconnect grace, ADR 0110 decision 12), and
+// wrote the node online and replayed its state for nobody. The race is
+// narrow, so the test drops many agents and fails on any open made for one
+// that went.
+//
+//	go test ./internal/server/hub -count=1 -run '^TestAgentRelayDoesNotAttachAnAgentThatWent$'
+func TestAgentRelayDoesNotAttachAnAgentThatWent(t *testing.T) {
+	f := newRelayFixture(t)
+	f.leader.Store(1)
+	var late atomic.Int32
+	attach := f.relay.attach
+	f.relay.attach = func(ctx context.Context, lane, sessionID, remote string) (net.Conn, uint64, bool, error) {
+		f.relay.mu.Lock()
+		for a := range f.relay.conns {
+			if a.sessionID == sessionID && a.gone() {
+				late.Add(1)
+			}
+		}
+		f.relay.mu.Unlock()
+		return attach(ctx, lane, sessionID, remote)
+	}
+	const agents = 300
+	for i := 0; i < agents; i++ {
+		agent := f.dial(relayHello)
+		agent.expectType(proto.TRegistered)
+		agent.expectType(proto.THello)
+		_ = agent.sess.Close()
+		waitFor(t, 10*time.Second, func() bool { return f.relay.Count() == 0 }, "the relay to let the agent go")
+	}
+	if n := late.Load(); n != 0 {
+		t.Fatalf("the relay opened %d sessions for agents that went (of %d agents)", n, agents)
+	}
+	if n := f.members[1].attachments(); n != agents {
+		t.Fatalf("%d agents were attached %d times", agents, n)
+	}
+}

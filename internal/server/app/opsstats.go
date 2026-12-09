@@ -27,6 +27,9 @@ import (
 type opsStats struct {
 	log   *slog.Logger
 	store *store.Store
+	// term is store as the leader-only loops (runUsageMaintenance,
+	// backfill) use it: the term view (App.termStore).
+	term  *store.Store
 	stats *statsdb.Store
 	obs   *observability
 	now   func() time.Time
@@ -96,13 +99,13 @@ const (
 // configuration on a first start, records when live accumulation began (at
 // since on a first start, or now when since is zero) and hooks the GPU
 // samples of every metrics ingest batch.
-func newOpsStats(dataDir string, metricsRetention time.Duration, since time.Time, st *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
+func newOpsStats(dataDir string, metricsRetention time.Duration, since time.Time, st, term *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
 	stats, err := statsdb.Open(filepath.Join(dataDir, "stats.db"))
 	if err != nil {
 		return nil, err
 	}
 	o := &opsStats{
-		log: log, store: st, stats: stats, obs: obs, now: time.Now,
+		log: log, store: st, term: term, stats: stats, obs: obs, now: time.Now,
 		requests: rollup.NewRequests(), gpus: rollup.NewGPUs(), gpuTimes: rollup.NewGPUTimes(),
 		fallback: store.DefaultDataRetention(metricsRetention, serverTimeZone()),
 		kick:     make(chan struct{}, 1), usageKick: make(chan struct{}, 1),

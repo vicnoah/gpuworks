@@ -104,7 +104,7 @@ func TestGatewayReachesAFlaglessHostProcessEngine(t *testing.T) {
 			if _, err := st.CreateInstance(&store.Instance{UUID: "mac-0", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, Ports: "[30000]", DesiredStateJSON: flaglessHostDesired}); err != nil {
 				t.Fatal(err)
 			}
-			key, err := st.CreateAPIKey("host-engine", 0)
+			key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("host-engine", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,7 +119,7 @@ func TestGatewayReachesAFlaglessHostProcessEngine(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rds := snapshot.byName["qwen"]; len(rds) != 1 || len(rds[0].candidates) != 1 || rds[0].candidates[0].modelName != want {
+			if rds := snapshot.byName[routeKey{tenant: store.DefaultTenantID, name: "qwen"}]; len(rds) != 1 || len(rds[0].candidates) != 1 || rds[0].candidates[0].modelName != want {
 				t.Fatalf("route table candidates = %+v, want model %q", rds, want)
 			}
 			if tgt, rejection, _ := p.selectDeploymentInstances(dep, "qwen", "", admission{}); rejection != nil || tgt.modelName != want {
@@ -175,7 +175,7 @@ func TestPDPrefillCandidateOnAHostProcessNodeCarriesItsHostModelPath(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	pd := snapshot.byName["pd"][0].pd
+	pd := snapshot.byName[routeKey{tenant: store.DefaultTenantID, name: "pd"}][0].pd
 	if pd == nil || len(pd.prefill) != 1 || pd.prefill[0].modelName != hostModelPath {
 		t.Fatalf("prefill candidates = %+v, want model %q", pd, hostModelPath)
 	}

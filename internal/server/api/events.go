@@ -54,6 +54,7 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 	// would take the stream for dead.
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	tenant := requestTenant(r)
 	sub := a.d.Bus.Subscribe(128) // all topics
 	defer sub.Close()
 
@@ -100,6 +101,10 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				lastStatus = time.Now().UTC()
+			}
+			ev, ok := tenantStreamEvent(tenant, ev)
+			if !ok {
+				continue
 			}
 			writeSSE(w, ev.Topic, map[string]string{"key": ev.Key, "reason": ev.Reason})
 			fl.Flush()

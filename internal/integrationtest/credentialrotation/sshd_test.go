@@ -36,6 +36,10 @@ type recordingSSHD struct {
 	// host answers what the agent's host looks like: whether its agent
 	// runs, the token and server its unit carries, and what a restart does.
 	host sshHost
+	// bare is a host with no agent and none of the tools a precheck looks
+	// for: every command fails as not found (exit 127), and none fails the
+	// test. A precheck still logs in and reports each check as failed.
+	bare bool
 }
 
 // sshHost is the agent host behind the sshd.
@@ -180,12 +184,22 @@ func (d *recordingSSHD) accept(config *ssh.ServerConfig) {
 	}
 }
 
+// bareHost makes d a bare host (recordingSSHD.bare).
+func (d *recordingSSHD) bareHost() {
+	d.mu.Lock()
+	d.bare = true
+	d.mu.Unlock()
+}
+
 // run answers one command as the agent's host.
 func (d *recordingSSHD) run(command string) (string, uint32) {
 	d.mu.Lock()
 	d.commands = append(d.commands, command)
-	host := d.host
+	host, bare := d.host, d.bare
 	d.mu.Unlock()
+	if bare {
+		return "sh: 1: not found\n", 127
+	}
 	switch {
 	case strings.HasPrefix(command, "test -x ") && strings.Contains(command, "gpuworks-agent") && strings.HasSuffix(command, "&& echo installed || echo missing"):
 		return "installed\n", 0

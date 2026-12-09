@@ -286,7 +286,7 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	if key, err := memberRouteKey(ctx, confirmed(0), stalled, pick("peer")); err != nil || key != "peer" {
+	if key, err := newMemberRouteGrants(stalled).memberRouteKey(ctx, confirmed(0), pick("peer")); err != nil || key != "peer" {
 		t.Fatalf("confirmed member: key=%q err=%v", key, err)
 	}
 	if waited := time.Since(started); waited > 100*time.Millisecond {
@@ -294,7 +294,7 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 	}
 	// Without any confirmed list the grant decides, and its failure is the
 	// answer.
-	if _, err := memberRouteKey(ctx, confirmed(-1), stalled, pick("peer")); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := newMemberRouteGrants(stalled).memberRouteKey(ctx, confirmed(-1), pick("peer")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("no confirmed list: err=%v", err)
 	}
 	// A list too old to answer by itself stands in for a grant that brought
@@ -322,7 +322,7 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 		{"key the list does not name", memberRouteMembershipAge() + time.Second, "stranger", ""},
 	} {
 		stallCtx, stop := short(t.Context())
-		key, err := memberRouteKey(stallCtx, confirmed(tc.age), stalled, pick(tc.key))
+		key, err := newMemberRouteGrants(stalled).memberRouteKey(stallCtx, confirmed(tc.age), pick(tc.key))
 		stop()
 		if key != tc.want || (tc.want == "") != errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("%s: key=%q err=%v", tc.name, key, err)
@@ -331,7 +331,7 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 	refusedGrant := func(context.Context) ([]store.ClusterTransportMember, error) {
 		return nil, store.ErrClusterAdmissionRejected
 	}
-	if key, err := memberRouteKey(t.Context(), confirmed(memberRouteMembershipAge()+time.Second), refusedGrant, pick("peer")); key != "" || !errors.Is(err, store.ErrClusterAdmissionRejected) {
+	if key, err := newMemberRouteGrants(refusedGrant).memberRouteKey(t.Context(), confirmed(memberRouteMembershipAge()+time.Second), pick("peer")); key != "" || !errors.Is(err, store.ErrClusterAdmissionRejected) {
 		t.Fatalf("an aged list stood in for a refusal: key=%q err=%v", key, err)
 	}
 	var grants atomic.Int32
@@ -340,17 +340,17 @@ func TestMemberRouteKeyAnswersFromConfirmedMembershipWithoutGrant(t *testing.T) 
 		return append([]store.ClusterTransportMember{{ID: 3, KeyFingerprint: "joined"}}, members...), nil
 	}
 	// A member admitted after the last confirmation is found by a grant.
-	if key, err := memberRouteKey(t.Context(), confirmed(0), fresh, pick("joined")); err != nil || key != "joined" || grants.Load() != 1 {
+	if key, err := newMemberRouteGrants(fresh).memberRouteKey(t.Context(), confirmed(0), pick("joined")); err != nil || key != "joined" || grants.Load() != 1 {
 		t.Fatalf("new member: key=%q err=%v grants=%d", key, err, grants.Load())
 	}
 	// A key no list names is refused after that one grant.
-	if key, err := memberRouteKey(t.Context(), confirmed(0), fresh, pick("stranger")); err != nil || key != "" || grants.Load() != 2 {
+	if key, err := newMemberRouteGrants(fresh).memberRouteKey(t.Context(), confirmed(0), pick("stranger")); err != nil || key != "" || grants.Load() != 2 {
 		t.Fatalf("unknown member: key=%q err=%v grants=%d", key, err, grants.Load())
 	}
 	denied := func(context.Context) ([]store.ClusterTransportMember, error) {
 		return nil, store.ErrClusterAdmissionRejected
 	}
-	if _, err := memberRouteKey(t.Context(), confirmed(-1), denied, pick("peer")); !errors.Is(err, store.ErrClusterAdmissionRejected) {
+	if _, err := newMemberRouteGrants(denied).memberRouteKey(t.Context(), confirmed(-1), pick("peer")); !errors.Is(err, store.ErrClusterAdmissionRejected) {
 		t.Fatalf("refused grant: err=%v", err)
 	}
 }

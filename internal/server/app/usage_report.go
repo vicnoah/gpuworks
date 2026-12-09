@@ -231,7 +231,7 @@ func (u *usageReporter) build(ctx context.Context, day, now time.Time, counts ma
 	r.Usage.Routes = counts[usagereport.KindRoute]
 	r.Usage.Logins = counts[usagereport.KindLogin]
 	if u.ux != nil {
-		byDeployment, err := u.ux.RequestsByDeployment(ctx, since.UnixMilli(), until.UnixMilli()-1)
+		byDeployment, err := u.ux.RequestsByDeploymentAcrossTenants(ctx, since.UnixMilli(), until.UnixMilli()-1)
 		if err != nil {
 			return nil, err
 		}

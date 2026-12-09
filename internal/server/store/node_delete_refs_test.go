@@ -57,7 +57,7 @@ func TestDeletingANodeListsTheDeploymentsThatUseIt(t *testing.T) {
 	if _, err := st.CreateInstance(&Instance{UUID: "distributed-1", DeploymentID: distributed.ID, NodeID: other.ID, State: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.DeleteNodeAndDeployments(node.UUID, true)
+	_, err = st.DeleteNodeAndDeployments(node.UUID, true, PlatformProcess)
 	refused = refusal(err)
 	if got := ids(refused.Deployments); len(got) != 3 || refused.AllIdle() {
 		t.Fatalf("refusal = %+v, want three deployments, not all idle", refused.Deployments)
@@ -81,7 +81,7 @@ func TestDeletingANodeListsTheDeploymentsThatUseIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deleted, err := st.DeleteNodeAndDeployments(node.UUID, true)
+	deleted, err := st.DeleteNodeAndDeployments(node.UUID, true, PlatformProcess)
 	if err != nil || len(deleted) != 2 {
 		t.Fatalf("delete with the stopped deployments = %+v, %v", deleted, err)
 	}
@@ -158,13 +158,13 @@ func TestADeadNodesLeavingRowsDoNotKeepItsStoppedDeployment(t *testing.T) {
 	if _, err := st.CreateInstance(&Instance{UUID: "elsewhere-removing", DeploymentID: dep.ID, NodeID: other.ID, State: "removing"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DeleteNodeAndDeployments(dead.UUID, true); err == nil {
+	if _, err := st.DeleteNodeAndDeployments(dead.UUID, true, PlatformProcess); err == nil {
 		t.Fatal("a deployment still tearing down on another node went with the node")
 	}
 	if err := st.DeleteInstance("elsewhere-removing"); err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := st.DeleteNodeAndDeployments(dead.UUID, true)
+	deleted, err := st.DeleteNodeAndDeployments(dead.UUID, true, PlatformProcess)
 	if err != nil || len(deleted) != 1 || deleted[0].ID != dep.ID {
 		t.Fatalf("delete = %+v, %v", deleted, err)
 	}

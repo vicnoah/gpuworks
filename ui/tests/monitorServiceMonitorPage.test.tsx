@@ -78,9 +78,9 @@ const originalMonitorDeployment = api.monitorDeployment;
 // never hit a real fetch(); a test that cares about the log stream's own
 // content overrides one or both before rendering.
 const SAFE_LOGS_SEARCH: typeof api.logsSearch = async () => ({ items: [] });
-const SAFE_INSTANCE_EVENTS: typeof api.instanceEvents = async () => cursorPage([]);
+const SAFE_DEPLOYMENT_EVENTS: typeof api.deploymentEvents = async () => cursorPage([]);
 api.logsSearch = SAFE_LOGS_SEARCH;
-api.instanceEvents = SAFE_INSTANCE_EVENTS;
+api.deploymentEvents = SAFE_DEPLOYMENT_EVENTS;
 // The request view and the distribution cards poll on their own; by default
 // they answer with nothing, and the tests about them override these.
 const SAFE_REQUESTS: typeof api.monitorRequests = async (_id, q) => ({ view: q.view, as_of: 0, counts: q.view === "live" ? { waiting: 0, thinking: 0, answering: 0 } : null, requests: [], next_cursor: "" });
@@ -100,7 +100,7 @@ afterEach(() => {
   cleanup();
   api.monitorDeployment = originalMonitorDeployment;
   api.logsSearch = SAFE_LOGS_SEARCH;
-  api.instanceEvents = SAFE_INSTANCE_EVENTS;
+  api.deploymentEvents = SAFE_DEPLOYMENT_EVENTS;
   api.monitorRequests = SAFE_REQUESTS;
   api.monitorDistributions = SAFE_DISTRIBUTIONS;
   api.monitorLatency = SAFE_LATENCY;

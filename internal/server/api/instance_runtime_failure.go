@@ -5,19 +5,27 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // instanceRuntimeFailure is the instance's structured failure reason as a
 // product message the client renders in its locale; nil for a row without
 // one (an older agent's report or an older row), whose Message is all there
-// is.
-func instanceRuntimeFailure(in *store.Instance) *dto.ProductMessage {
+// is. dep looks up the instance's deployment (nil: none to look up); it is
+// called only for an engine that refused its arguments, whose cause then
+// names the image the template's arguments were validated on when the
+// deployment runs another one (deployment.ArgsRefusedOffTemplateImage).
+func instanceRuntimeFailure(in *store.Instance, dep func() *store.Deployment) *dto.ProductMessage {
 	failure := in.Failure()
 	if failure == nil {
 		return nil
 	}
-	return runtimeFailureMessage(*failure, in.Message, oomLimit(*failure, in.MemoryLimit))
+	out := runtimeFailureMessage(*failure, in.Message, oomLimit(*failure, in.MemoryLimit))
+	if index, image := deployment.ArgsRefusedOffTemplateImage(*failure, dep); image != "" {
+		out.Params["causes"].([]dto.ProductMessage)[index].Params["template_image"] = image
+	}
+	return out
 }
 
 // oomLimit is the memory limit a kill for memory happened at (ADR 0121

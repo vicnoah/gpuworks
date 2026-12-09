@@ -42,6 +42,8 @@ gpuworks restarted (systemd)
 | | `version` | 打印版本 | 任何人 |
 | | `edition` | 打印构建版本类别（社区版为 `community`）；`version` 的输出不含它 | 任何人；排查时确认装的是哪种构建 |
 | | `console-upgrade-protocol` | 打印本版本支持的控制台升级协议号（当前 `2`：第一次启动时会补全单成员副本库的快照）；控制台升级之前的版本没有这个子命令 | 控制台升级前，服务端对待装的新二进制调用 |
+| | `database-migration` | 打印本构建最高的核心迁移版本号 | 发布脚本写进渠道索引；早于 `database-migrations` 的集群升级命令读它 |
+| | `database-migrations` | 打印本构建的全部迁移，一行 JSON：核心与各扩展模块的版本号列表和标记摘要（版本号加名字）。迁移按合入顺序而不是编号顺序进入构建，最高版本号相同的两个构建可能差一个更低编号的迁移，只有这份列表能看出来；之前的版本没有这个子命令 | 集群升级比较已装与新 server 的表结构；发布脚本写进渠道索引 |
 | `gpuworks-agent` | [`configure`](#gpuworks-agent-configure) | 把启动配置写进 `<state>/gpuworks-agent.conf` | 安装脚本调用；手工接入的节点 |
 | | [`run`](#gpuworks-agent-run) | 连接 server 并提供节点能力 | 由安装脚本/单元拉起，通常不手工运行 |
 | | [`smoke`](#gpuworks-agent-smoke) | 只做一次连接握手校验后退出 | agent 自升级前的校验；排查连通性 |

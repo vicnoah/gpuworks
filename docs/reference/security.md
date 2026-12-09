@@ -60,6 +60,7 @@ AI 服务/云厂商凭证（AI/provider）使用 server 的 AES-GCM secretbox �
 - 模板自带的这些参数照常生效，只在评估时警告：模板只有平台管理员能写。
 - 已经带着这些项的部署不受开关影响，照常运行；成员可以编辑时保留它们，但不能新加，克隆也会被拒绝。
 - 挂载只按路径字面判断，节点上指向受保护目录的符号链接拦不住。
+- 部署的环境变量里，厂商运行时读来交出宿主设备的开关（如 `NVIDIA_MOFED=enabled`）跟这些项用同一个开关；改变宿主状态的昇腾选项（`ASCEND_VNPU_SPECS`、`ASCEND_RUNTIME_OPTIONS`）不论开关都拒绝；选卡变量只警告，由 agent 让它不起作用。见[厂商运行时读取的环境变量](deployment-launch-sources.md#厂商运行时读取的环境变量)。
 
 ## udocker/runveil 的目录权限
 

@@ -33,7 +33,8 @@ var modelLocalityNames = map[planning.ModelLocality]string{
 // nothing: whether a candidate that looks like it has room really has is the
 // controller's trial, and its latest answer is in the deployment's status.
 func (a *apiHandlers) deploymentCandidates(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {
@@ -47,7 +48,7 @@ func (a *apiHandlers) deploymentCandidates(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	pool, nodes, err := a.deploymentPool(dep)
+	pool, nodes, err := a.deploymentPool(tenant, dep)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -83,7 +84,7 @@ func (a *apiHandlers) deploymentCandidates(w http.ResponseWriter, r *http.Reques
 // deploymentPool builds a deployment's pool from the reads the controller
 // makes: nodes, held GPUs, the model's files, its own instances, and the
 // networks when a requirement names one.
-func (a *apiHandlers) deploymentPool(dep *store.Deployment) (*planning.Pool, int, error) {
+func (a *apiHandlers) deploymentPool(tenant *store.TenantStore, dep *store.Deployment) (*planning.Pool, int, error) {
 	nodes, err := a.d.Store.FleetNodes()
 	if err != nil {
 		return nil, 0, err
@@ -96,11 +97,11 @@ func (a *apiHandlers) deploymentPool(dep *store.Deployment) (*planning.Pool, int
 	if err != nil {
 		return nil, 0, err
 	}
-	instances, err := a.d.Store.InstancesForDeployment(dep.ID)
+	instances, err := tenant.InstancesForDeployment(dep.ID)
 	if err != nil {
 		return nil, 0, err
 	}
-	reqs, err := a.d.Store.DeploymentRequirements(dep.ID)
+	reqs, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		return nil, 0, err
 	}

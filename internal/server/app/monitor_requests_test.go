@@ -30,10 +30,10 @@ func TestRequestSourceReadsTheRequestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateAPIKey("chat-app", 1); err != nil {
+	if _, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("chat-app", 1); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(store.DefaultTenantID).ListAPIKeys()
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
@@ -92,17 +92,26 @@ func TestRequestSourceReadsTheRequestStore(t *testing.T) {
 		t.Fatalf("coverage = %d %d %d, %v", total, withUsage, withCache, err)
 	}
 
-	// Lookup finds the trace across deployments and a request by id; a
-	// window the store refuses maps to the monitor's bad-query error.
-	found, err := src.Lookup(ctx, monitorapi.LookupQuery{TraceID: trace, FromMS: from, ToMS: to})
+	// Lookup finds the trace across the tenant's deployments and a request
+	// by id; a window the store refuses maps to the monitor's bad-query
+	// error, and another tenant, which has none of the deployments, finds
+	// nothing.
+	if err := st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if found, err := src.Lookup(ctx, monitorapi.LookupQuery{Tenant: 2, TraceID: trace, FromMS: from, ToMS: to}); err != nil || len(found) != 0 {
+		t.Fatalf("lookup in tenant 2 = %+v, %v", found, err)
+	}
+	tenant := uint(store.DefaultTenantID)
+	found, err := src.Lookup(ctx, monitorapi.LookupQuery{Tenant: tenant, TraceID: trace, FromMS: from, ToMS: to})
 	if err != nil || len(found) != 3 || found[0].ID != "r0" || found[0].Trace.Trace != trace {
 		t.Fatalf("lookup = %+v, %v", found, err)
 	}
-	found, err = src.Lookup(ctx, monitorapi.LookupQuery{RequestID: "r2", FromMS: from, ToMS: to})
+	found, err = src.Lookup(ctx, monitorapi.LookupQuery{Tenant: tenant, RequestID: "r2", FromMS: from, ToMS: to})
 	if err != nil || len(found) != 1 || found[0].ID != "r2" {
 		t.Fatalf("lookup by id = %+v, %v", found, err)
 	}
-	if _, err := src.Lookup(ctx, monitorapi.LookupQuery{RequestID: "r2"}); !errors.Is(err, monitorapi.ErrBadHistoryQuery) {
+	if _, err := src.Lookup(ctx, monitorapi.LookupQuery{Tenant: tenant, RequestID: "r2"}); !errors.Is(err, monitorapi.ErrBadHistoryQuery) {
 		t.Fatalf("lookup without a window err = %v", err)
 	}
 	// A live deployment by its served name, a deleted one by the name it
@@ -124,7 +133,7 @@ func TestRequestSourceReadsTheRequestStore(t *testing.T) {
 		t.Fatalf("names = %v", names)
 	}
 	// Names are cached for the TTL: a new key shows up only after it.
-	if _, err := st.CreateAPIKey("batch", 1); err != nil {
+	if _, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("batch", 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(src.KeyNames()) != len(names) {

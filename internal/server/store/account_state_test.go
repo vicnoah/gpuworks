@@ -104,7 +104,7 @@ func TestALockRefusesEveryCheckButTheAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := st.CreateAPIKey("lena-key", u.ID)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("lena-key", u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

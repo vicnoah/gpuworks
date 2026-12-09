@@ -32,7 +32,7 @@ type fakeBatches struct {
 	err        error
 }
 
-func (f *fakeBatches) Dictionary() (dto.BatchDictionary, error) {
+func (f *fakeBatches) Dictionary(BatchCaller) (dto.BatchDictionary, error) {
 	if f.err != nil {
 		return dto.BatchDictionary{}, f.err
 	}

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // NoticeRead records that a user has read a notice of the console's notice
@@ -26,38 +25,15 @@ func createNoticeReads(db *gorm.DB) error {
 	return db.AutoMigrate(&NoticeRead{})
 }
 
-// NoticeReads lists the notices a user has read.
-func (s *Store) NoticeReads(userID uint) (map[string]bool, error) {
-	var ids []string
-	if err := s.reader().Model(&NoticeRead{}).Where("user_id = ?", userID).Pluck("notice_id", &ids).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
-}
-
-// MarkNoticesRead records that a user has read the notices; marking one
-// again keeps the first time.
-func (s *Store) MarkNoticesRead(userID uint, ids []string, at time.Time) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	rows := make([]NoticeRead, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, NoticeRead{UserID: userID, NoticeID: id, ReadAt: at.UTC()})
-	}
-	return s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
-}
-
 // DeleteNoticeReadsExcept removes the read marks of every notice not in
-// keep, once the channel no longer serves it.
+// keep, once the channel no longer serves it. Notices are the
+// installation's, so the marks go in every tenant: retention through the
+// cross-tenant handle (ADR 0099 decision 6). Reading and marking are the
+// tenant handle's (tenant_store_notices.go).
 func (s *Store) DeleteNoticeReadsExcept(keep []string) error {
-	q := s.db.Where("1 = 1")
+	q := acrossTenants(s.db).db.Where("1 = 1")
 	if len(keep) > 0 {
-		q = s.db.Where("notice_id NOT IN ?", keep)
+		q = acrossTenants(s.db).db.Where("notice_id NOT IN ?", keep)
 	}
 	return q.Delete(&NoticeRead{}).Error
 }

@@ -148,10 +148,9 @@ func TestTenantChildTablesAgreeWithTheEntityComments(t *testing.T) {
 	for _, p := range problems {
 		t.Error(p)
 	}
-	// Until step 3 moves a group onto the handles, its children stay out of
-	// the mapping; this list only shrinks.
-	if strings.Join(unmapped, ",") != "api_key_deployments,batch_metadata,benchmark_points,notice_reads" {
-		t.Errorf("children not yet in tenantChildTables = %v; when a group joins, take it off this list", unmapped)
+	// Every child the comments name is in the mapping.
+	if len(unmapped) != 0 {
+		t.Errorf("children not in tenantChildTables = %v; add each with its parent keys", unmapped)
 	}
 
 	// A mapping that disagrees with the comments is caught: a key too few,

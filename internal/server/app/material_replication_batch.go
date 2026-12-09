@@ -116,7 +116,7 @@ func replicateMaterialInventoryToPeerWithYield(ctx context.Context, st *store.St
 			return ctx.Err()
 		}
 		if peerUnreachable(err) {
-			// No verdict on the bytes: an upload here would count as a change.
+			// No verdict on the bytes: an upload here would count as a transfer.
 			return fmt.Errorf("probe material on member %d: %w", member.ID, err)
 		}
 		return upload(file)

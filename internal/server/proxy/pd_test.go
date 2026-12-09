@@ -204,7 +204,7 @@ func newPDHarnessMode(t testing.TB, mode string, prefills int, fallback string) 
 		h.prefills = append(h.prefills, f)
 		serve(f, 32000+i, "prefill", fmt.Sprintf("prefill-%d", i))
 	}
-	key, err := st.CreateAPIKey("pd-harness", 0)
+	key, err := st.InTenant(store.DefaultTenantID).CreateAPIKey("pd-harness", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

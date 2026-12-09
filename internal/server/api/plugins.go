@@ -75,10 +75,10 @@ type PluginAdmin interface {
 // login session (plugins.manage). r binds each route to its action's check
 // right before the handler, so a compressed route compresses inside it.
 func (a *apiHandlers) pluginRoutes(r chi.Router) {
-	r.With(a.managementAuth, readTokensRead).Get("/plugins", compressed(a.listPlugins))
-	r.With(a.managementAuth, readTokensRead).Get("/metrics/plugins", a.pluginMetrics)
+	r.With(a.managementAuth, tokensWithinScope).Get("/plugins", compressed(a.listPlugins))
+	r.With(a.managementAuth, tokensWithinScope).Get("/metrics/plugins", a.pluginMetrics)
 	r.Group(func(r chi.Router) {
-		r.Use(a.managementAuth, readTokensRead)
+		r.Use(a.managementAuth, tokensWithinScope)
 		// The catalog is registered before the {id} routes, so no package
 		// id can shadow it.
 		r.Get("/plugins/catalog", compressed(a.pluginCatalog))

@@ -80,7 +80,7 @@ func buildRecord(f requestFacts, instanceUUID string, status int, duration time.
 	dispatchMS := f.dispatchedAt.UnixMilli() - f.caller.ReceivedMS
 	rec := uxrecord.Request{
 		ID: f.id, Trace: f.trace, Model: f.model, Sampling: f.body.sampling, ReceivedMS: f.caller.ReceivedMS, DeploymentID: f.deploymentID, InstanceUUID: instanceUUID,
-		APIKeyID: f.caller.APIKeyID, UserID: f.caller.UserID, Source: f.caller.Source,
+		APIKeyID: f.caller.APIKeyID, UserID: f.caller.UserID, TenantID: f.caller.TenantID, Source: f.caller.Source,
 		Path: f.path, Stream: f.body.stream || stats.events > 0, BodyBytes: f.body.bytes, Images: f.body.images,
 		DispatchMS: clampMS(dispatchMS), FirstByteMS: uxrecord.Unknown,
 		FirstThinkMS: uxrecord.Unknown, FirstAnswerMS: uxrecord.Unknown, LastChunkMS: uxrecord.Unknown,

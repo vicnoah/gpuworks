@@ -7,7 +7,7 @@ import "gorm.io/gorm"
 // empty name: a batch runs at the batch class as before, and a run asked
 // for no class.
 func addBatchAndBenchmarkPriorityClass(db *gorm.DB) error {
-	for _, table := range []any{&Batch{}, &BenchmarkRun{}} {
+	for _, table := range []any{&batchBeforeTenants{}, &benchmarkRunBeforeTenants{}} {
 		if !db.Migrator().HasTable(table) || db.Migrator().HasColumn(table, "PriorityClass") {
 			continue
 		}

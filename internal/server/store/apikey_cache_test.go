@@ -49,7 +49,7 @@ func lastUsed(t *testing.T, st *Store, prefix string) *time.Time {
 func TestVerifyAPIKeyPaysTheSlowCheckOncePerKey(t *testing.T) {
 	calls := countSlowChecks(t)
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestVerifyAPIKeyPaysTheSlowCheckOncePerKey(t *testing.T) {
 func TestVerifyAPIKeyNeverCachesARejectedSecret(t *testing.T) {
 	calls := countSlowChecks(t)
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestVerifyAPIKeyNeverCachesARejectedSecret(t *testing.T) {
 
 func TestRevokeAPIKeyInvalidatesTheCacheImmediately(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestRevokeAPIKeyInvalidatesTheCacheImmediately(t *testing.T) {
 	}
 	sub := st.Bus.Subscribe(4, "apikey")
 	defer sub.Close()
-	if err := st.RevokeAPIKey(auth.PrefixOf(key)); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key)); err != nil {
 		t.Fatal(err)
 	}
 	if st.VerifyAPIKey(key) {
@@ -119,15 +119,15 @@ func TestRevokeAPIKeyInvalidatesTheCacheImmediately(t *testing.T) {
 	}
 	// The key stays, marked, so its usage keeps a name; revoking it again
 	// changes nothing.
-	keys, err := st.ListAPIKeys()
+	keys, err := st.InTenant(DefaultTenantID).ListAPIKeys()
 	if err != nil || len(keys) != 1 || keys[0].Name != "gateway" || keys[0].RevokedAt == nil {
 		t.Fatalf("keys after revoke = %+v err=%v", keys, err)
 	}
 	revokedAt := *keys[0].RevokedAt
-	if err := st.RevokeAPIKey(auth.PrefixOf(key)); err != nil {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(key)); err != nil {
 		t.Fatal(err)
 	}
-	keys, _ = st.ListAPIKeys()
+	keys, _ = st.InTenant(DefaultTenantID).ListAPIKeys()
 	if !keys[0].RevokedAt.Equal(revokedAt) {
 		t.Fatalf("a second revoke moved revoked_at: %v -> %v", revokedAt, keys[0].RevokedAt)
 	}
@@ -136,11 +136,11 @@ func TestRevokeAPIKeyInvalidatesTheCacheImmediately(t *testing.T) {
 		t.Fatalf("a no-op revoke published %+v", e)
 	default:
 	}
-	if err := st.RevokeAPIKey("gw-unknown000"); !errors.Is(err, ErrNotFound) {
+	if err := st.InTenant(DefaultTenantID).RevokeAPIKey("gw-unknown000"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revoking an unknown prefix: %v, want ErrNotFound", err)
 	}
 	// A new key works beside the revoked one.
-	other, err := st.CreateAPIKey("gateway", 0)
+	other, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil || !st.VerifyAPIKey(other) || st.VerifyAPIKey(key) {
 		t.Fatalf("a new key beside a revoked one: err=%v", err)
 	}
@@ -151,7 +151,7 @@ func TestVerifyAPIKeyCacheExpiresAfterTTL(t *testing.T) {
 	st := openAPIKeyStore(t)
 	now := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 	st.apiKeys.now = func() time.Time { return now }
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestVerifyAPIKeyWritesLastUsedAtMostOncePerInterval(t *testing.T) {
 	st := openAPIKeyStore(t)
 	now := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 	st.apiKeys.now = func() time.Time { return now }
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestVerifyAPIKeyCoalescesConcurrentFirstChecks(t *testing.T) {
 	}
 	t.Cleanup(func() { verifyAPIKeyHash = original })
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestVerifyAPIKeyCoalescesConcurrentFirstChecks(t *testing.T) {
 
 func TestVerifyAPIKeyConcurrentCallersAgree(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 0)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,11 +307,11 @@ func TestVerifyAPIKeyConcurrentCallersAgree(t *testing.T) {
 func TestResolveAPIKeyNamesTheKeyAndOwnerOnBothPaths(t *testing.T) {
 	calls := countSlowChecks(t)
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 7)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := st.CreateAPIKey("other", 9)
+	other, err := st.InTenant(DefaultTenantID).CreateAPIKey("other", 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestResolveAPIKeyNamesTheKeyAndOwnerOnBothPaths(t *testing.T) {
 
 func TestResolveAPIKeyConcurrentWaitersShareTheIdentity(t *testing.T) {
 	st := openAPIKeyStore(t)
-	key, err := st.CreateAPIKey("gateway", 3)
+	key, err := st.InTenant(DefaultTenantID).CreateAPIKey("gateway", 3)
 	if err != nil {
 		t.Fatal(err)
 	}

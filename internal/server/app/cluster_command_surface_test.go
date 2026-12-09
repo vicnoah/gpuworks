@@ -22,7 +22,9 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ app.ClusterCatchUp
 		// A module of that server reads the cluster's state through its Host.
 		_ func(*app.Host, context.Context, time.Duration) (app.ClusterObservation, error) = (*app.Host).ClusterObservation
-		_                                                                                 = app.ClusterObservedMember{}
+		_                                                                                 = app.ClusterObservedMember{RaftProgress: &app.ClusterRaftProgress{State: app.ClusterRaftFollower}, RaftProgressUnknown: &app.ClusterRaftProgressUnknown{Reason: app.ClusterProgressRefused}}
+		_                                                                                 = []app.ClusterProgressReason{app.ClusterProgressNotAsked, app.ClusterProgressNoTransport, app.ClusterProgressTimeout, app.ClusterProgressNoAnswer, app.ClusterProgressRefused, app.ClusterProgressUnusable}
+		_                                                                                 = []app.ClusterRaftState{app.ClusterRaftUnavailable, app.ClusterRaftFollower, app.ClusterRaftCandidate, app.ClusterRaftLeader}
 		_                                                                                 = app.ClusterShortfall{Kind: app.ClusterShortfallFewVoters}
 		_                                                                                 = []app.ClusterShortfallKind{app.ClusterShortfallNone, app.ClusterShortfallVotersMissing}
 		_                                                                                 = []app.ClusterFaultTolerance{app.ClusterTolerant, app.ClusterNotTolerant, app.ClusterToleranceUnverified}

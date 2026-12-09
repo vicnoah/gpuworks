@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/proto"
 )
 
 const testEnginePortRangeSize = 64
@@ -167,4 +169,23 @@ func ReserveEnginePorts(t testing.TB) (int, int) {
 	}
 	t.Cleanup(func() { releasePortRange(start) })
 	return start, end
+}
+
+// WithOwnEnginePorts gives the node an engine port range of its own, as an
+// agent started with --engine-ports reports it: a range reserved for this
+// node alone, so its instances' host ports never meet another node's. The
+// hermetic nodes share the test host's port space, which separate machines
+// do not; without it, two nodes are handed the same port from the server's
+// range and the second launch is refused for a port only the other node
+// holds (ENGINE_PORT_REFUSED). A test that judges which instances a node
+// runs uses it.
+func WithOwnEnginePorts() NodeOption {
+	return func(o *nodeOptions) { o.ownEnginePorts = true }
+}
+
+// ownEnginePorts reserves a range for one node until the test ends
+// (ReserveEnginePorts).
+func (e *Env) ownEnginePorts() *proto.PortRange {
+	start, end := ReserveEnginePorts(e.t)
+	return &proto.PortRange{Start: start, End: end}
 }

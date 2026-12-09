@@ -45,7 +45,7 @@ func (a *aiService) Ask(ctx context.Context, req aihelper.AskRequest) (aihelper.
 		return aihelper.Result{}, err
 	}
 	res, err := q.runner.RunMessagesStream(ctx, q.messages, aihelper.DefaultMaxSteps, aihelper.Observer{})
-	a.logAnswer(req.Task, res, err)
+	a.logAnswer(req, res, err)
 	return res, err
 }
 
@@ -75,8 +75,11 @@ func (a *aiService) AskStream(ctx context.Context, req aihelper.AskRequest) (<-c
 			},
 			Text:      func(d string) { send(aihelper.Event{Kind: aihelper.EventText, Delta: d}) },
 			Reasoning: func(d string) { send(aihelper.Event{Kind: aihelper.EventReasoning, Delta: d}) },
+			Action: func(id int, act aihelper.Action) {
+				send(aihelper.Event{Kind: aihelper.EventAction, StepID: id, Action: act})
+			},
 		})
-		a.logAnswer(req.Task, res, err)
+		a.logAnswer(req, res, err)
 		if err != nil {
 			send(aihelper.Event{Kind: aihelper.EventError, Result: res, Err: err})
 			return
@@ -88,12 +91,12 @@ func (a *aiService) AskStream(ctx context.Context, req aihelper.AskRequest) (<-c
 
 // logAnswer records what one answer cost, in the searchable server log: the
 // figures that say whether the assistant is fast enough, without a new store.
-func (a *aiService) logAnswer(task string, res aihelper.Result, err error) {
+func (a *aiService) logAnswer(req aihelper.AskRequest, res aihelper.Result, err error) {
 	if a.log == nil {
 		return
 	}
-	attrs := []any{"task", task, "first_text_ms", res.FirstTextMS, "total_ms", res.TotalMS, "llm_calls", res.Calls, "tool_calls", len(res.Steps),
-		"prompt_tokens", res.Usage.PromptTokens, "completion_tokens", res.Usage.CompletionTokens}
+	attrs := []any{"task", req.Task, "mode", string(req.Mode), "confirmed_changes", len(req.Confirmed), "first_text_ms", res.FirstTextMS, "total_ms", res.TotalMS, "llm_calls", res.Calls, "tool_calls", len(res.Steps),
+		"prompt_tokens", res.Usage.PromptTokens, "completion_tokens", res.Usage.CompletionTokens, "held_changes", len(res.Pending)}
 	switch {
 	case errors.Is(err, context.Canceled):
 		// The asker stopped it or went away: not a failure of the service.

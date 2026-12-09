@@ -20,7 +20,7 @@ export const aiApi = {
     sendJSON<AIAnswer>("POST", "/api/v1/ai/ask", body, signal),
   /**
    * aiAskStream asks with the answer streamed: onEvent sees each tool call,
-   * text and reasoning delta, then one done or error event. A failure before
+   * text and reasoning delta, each change held for confirmation (action), then one done or error event. A failure before
    * the model is asked (no endpoint, unknown subject) rejects like aiAsk.
    */
   aiAskStream: async (body: AIAskRequest, onEvent: (event: AIStreamEvent) => void, signal?: AbortSignal) => {
@@ -35,7 +35,7 @@ export const aiApi = {
     if (!res.ok) throw await localizedResponseError(res, `${path}: ${res.status}`);
     if (!res.body) throw new Error(`${path}: no response body`);
     await readSSE(res.body, (type, data) => {
-      if (!["step", "text", "reasoning", "done", "error"].includes(type)) return;
+      if (!["step", "action", "text", "reasoning", "done", "error"].includes(type)) return;
       onEvent({ type, ...JSON.parse(data) } as AIStreamEvent);
     });
   },

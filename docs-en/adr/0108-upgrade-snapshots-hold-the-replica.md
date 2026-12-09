@@ -1,6 +1,6 @@
 # ADR 0108: Upgrade Snapshots Take the Single-Member Replicated Database Directory as One Unit, Copied While It Is Stopped and Swapped Back Whole on Restore
 
-Date: 2026-12-02 · Status: Accepted (supplements the console upgrade and `upgrade` snapshots of [ADR 0040](0040-signed-multi-source-distribution.md); amends the snapshot members of [ADR 0093](0093-install-steps-with-the-service-stopped.md) decision 2 step 4; resolves items 2 and 3 of the Consequences of [ADR 0093](0093-install-steps-with-the-service-stopped.md), i.e. GWKS-605 and GWKS-606). Decision 2 amended on 2026-12-04: the helper goes into the snapshot; see "Amendment (2026-12-04)" at the end
+Date: 2026-12-02 · Status: Accepted (supplements the console upgrade and `upgrade` snapshots of [ADR 0040](0040-signed-multi-source-distribution.md); amends the snapshot members of [ADR 0093](0093-install-steps-with-the-service-stopped.md) decision 2 step 4; resolves items 2 and 3 of the Consequences of [ADR 0093](0093-install-steps-with-the-service-stopped.md), i.e. GWKS-605 and GWKS-606). Decision 2 amended on 2026-12-04: the helper goes into the snapshot; see "Amendment (2026-12-04)" at the end; amended on 2026-12-08: the console refuses the shared-root layout as `shared_root`; see "Amendment (2026-12-08)" at the end
 
 ## Background
 
@@ -153,11 +153,16 @@ Status: Accepted (the product owner's decision, GWKS-698). Supersedes the decisi
 - Compatibility: releases before this amendment do not know the snapshot member `bin/gpuworks-dqlite` and refuse the whole restore. So a release before this amendment cannot restore a snapshot written after it that holds the helper (for example an enterprise release from before it installed from the console, whose rollback that older binary runs). The enterprise edition is unreleased; no compatibility shim is added.
 - The snapshot grows by one file (about 8 MiB).
 
-<!-- translation-source-sha256: 58e72b9d3dd6bafb355a69cf2e4621eb3ed3ef9b631734d8974262cee0b8bfdf # ADR 0108: Upgrade Snapshots Take the Single-Member Replicated Database Directory as One Unit, Copied While It Is Stopped and Swapped Back Whole on Restore -->
+## Amendment (2026-12-08): the console refuses the shared root as `shared_root`
+
+GWKS-919. The exception in decision 2 step 8 says "The console path already refuses this layout as `not_writable`." Now the console first asks, before the write probe, whether the install directory is the shared root (`selfinstall.Layout.InSharedRoot`, the same check the installer, upgrade and uninstall use), and if so refuses with the new reason `shared_root`, whether or not the directory is writable at the moment. There are two reasons: the `not_writable` text suggests granting the service account write access, which in the shared root is exactly what would give the service account control of files root runs again; and an unmigrated shared root (owned by the service account, mode `2775`) passes the write probe, so the console used to offer the upgrade, which then failed during execution because the migration needs root. `GET /api/v1/updates` still gives `install_dir`, from which the console offers `sudo <install_dir>/gpuworks upgrade`. Any other install directory the service account cannot write is still `not_writable`. The restore and the handing back of ownership in this decision are unchanged.
+
+<!-- translation-source-sha256: 6cd918340e6022e0c240c0f4c38cb502112820935832b0d9e7cfe177bfc8bd2e # ADR 0108: Upgrade Snapshots Take the Single-Member Replicated Database Directory as One Unit, Copied While It Is Stopped and Swapped Back Whole on Restore -->
 <!-- translation-source-sha256: daaabdeb9ce853893e5f9dcba11c79f3b17cbbd43b9a8c44d4c429c82d768bea ## Background -->
 <!-- translation-source-sha256: 008c1af24ece8cdf1ba064c2cb987a5230b38ebfb3bf7901c68b0b9f54154b42 ## Decision -->
 <!-- translation-source-sha256: d2bbfe42a90075a5c789bbe610b24d74f7d2f53d0aafd4820782015823a01082 ## Tests -->
 <!-- translation-source-sha256: b8efd9d0747d497d2f3bcf6fdcc7935c940ce492741cabbf91e1ebd887b1bcd8 ## Trade-offs -->
 <!-- translation-source-sha256: 98cf96daa73247d9a7928a5da4495afa04aa1e43d6f2d93e50cc14e4066d35e6 ## Consequences -->
 <!-- translation-source-sha256: 28122e21c3e9883fa551960fb8ec38e0052843e8f494fc31360714b88f4ea06f ## Implementation status -->
-<!-- translation-source-sha256: d945e6e36b66cd6dec4b5354e3e54989f2952f2daf148730633dea3b80576f6c ## Amendment (2026-12-04): the helper goes into the snapshot and comes back on a rollback -->
+<!-- translation-source-sha256: 5fe356b400bbeccf0317ef601b04376f8e0963e3bafab16b124d6a6cbaae4024 ## Amendment (2026-12-04): the helper goes into the snapshot and comes back on a rollback -->
+<!-- translation-source-sha256: 390acc440b31da2a6afcf687a3fa0b0cde995eb6035a72e1ba99f34c419235e1 ## Amendment (2026-12-08): the console refuses the shared root as `shared_root` -->

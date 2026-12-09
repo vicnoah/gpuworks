@@ -51,6 +51,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dest any) bool {
 
 // decodeJSONBodyAs is decodeJSONBody with the endpoint's own rule.
 func decodeJSONBodyAs(w http.ResponseWriter, r *http.Request, dest any, rule jsonBody) bool {
+	noteRequestType(r, dest)
 	raw, ok := readJSONBody(w, r, rule)
 	if !ok {
 		return false
@@ -185,6 +186,12 @@ type jsonFieldError struct {
 	Unknown   bool
 	Duplicate bool
 	Expected  string
+	// Accepted are the keys the object holding an unknown key takes, and
+	// Suggest the one the unknown key most likely meant, when one is close:
+	// a caller - a person or the assistant - corrects the request from the
+	// refusal alone.
+	Accepted []string
+	Suggest  string
 }
 
 func writeJSONFieldError(w http.ResponseWriter, field jsonFieldError) {
@@ -195,9 +202,16 @@ func writeJSONFieldError(w http.ResponseWriter, field jsonFieldError) {
 		return
 	}
 	if field.Unknown {
-		writeProductError(w, http.StatusBadRequest, ErrorRequestFieldUnknown,
-			"request body field "+field.Field+" is not part of this request",
-			map[string]any{"field": field.Field})
+		params := map[string]any{"field": field.Field}
+		message := "request body field " + field.Field + " is not part of this request"
+		if len(field.Accepted) > 0 {
+			params["accepted"] = field.Accepted
+		}
+		if field.Suggest != "" {
+			params["did_you_mean"] = field.Suggest
+			message += "; did you mean " + field.Suggest + "?"
+		}
+		writeProductError(w, http.StatusBadRequest, ErrorRequestFieldUnknown, message, params)
 		return
 	}
 	params := map[string]any{"field": field.Field}
@@ -348,7 +362,12 @@ func walkJSONFields(doc any, t reflect.Type, path string, unknown bool) (jsonFie
 				if !unknown {
 					continue
 				}
-				return jsonFieldError{Field: joinFieldPath(path, key), Unknown: true}, true
+				accepted := fields.names()
+				suggest := closestJSONName(key, accepted)
+				if suggest != "" {
+					suggest = joinFieldPath(path, suggest)
+				}
+				return jsonFieldError{Field: joinFieldPath(path, key), Unknown: true, Accepted: accepted, Suggest: suggest}, true
 			}
 			if field.quoted {
 				// A ,string field takes its value as a JSON string (or null).
@@ -373,6 +392,70 @@ type jsonStructField struct {
 }
 
 type jsonStructFields map[string]jsonStructField
+
+// names are the keys the struct takes, sorted.
+func (f jsonStructFields) names() []string {
+	out := make([]string, 0, len(f))
+	for name := range f {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// closestJSONName is the accepted key an unknown one most likely meant: one
+// that ends with it as a whole word (spec_name for template_spec_name) or
+// contains it, else the nearest by edit distance within a third of its
+// length; "" when none is close or two tie.
+func closestJSONName(key string, accepted []string) string {
+	key = strings.ToLower(key)
+	var contains []string
+	for _, name := range accepted {
+		if strings.HasSuffix(name, "_"+key) || strings.HasPrefix(name, key+"_") || strings.Contains(name, "_"+key+"_") {
+			contains = append(contains, name)
+		}
+	}
+	if len(contains) == 1 {
+		return contains[0]
+	}
+	if len(contains) > 1 {
+		return ""
+	}
+	best, bestDist, tie := "", len(key)/3+1, false
+	for _, name := range accepted {
+		d := editDistance(key, name)
+		switch {
+		case d < bestDist:
+			best, bestDist, tie = name, d, false
+		case d == bestDist && best != "":
+			tie = true
+		}
+	}
+	if tie {
+		return ""
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
 
 // lookup matches a key as encoding/json does: the exact name first, then
 // case-insensitively.

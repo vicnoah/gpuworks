@@ -46,7 +46,7 @@
 
 更换更新渠道、使用内网发布站或限制目标版本时，按 [CLI 参数](../reference/cli.md#gpuworks-upgrade)设置，检查与执行使用相同参数。从发布渠道降级或替换本地构建时，需明确使用 `--force`；降级前先核对下文的[版本兼容](#版本不一致时会怎样)。
 
-控制面若由旧版安装器直接装在 `/opt/gpuworks`（目录属主为服务账户、模式 `2775`），命令行升级须以 root 执行（`sudo ./gpuworks upgrade`）：升级会先把这个目录改为 root 所有、组与其他用户不可写，再继续。没有 root 权限时命令拒绝执行并给出要运行的命令。详见[安装布局](../reference/install-layout.md#控制面装在-agent-共享根目录时)。
+控制面若由旧版安装器直接装在 `/opt/gpuworks`（目录属主为服务账户、模式 `2775`），命令行升级须以 root 执行（`sudo ./gpuworks upgrade`）：升级会先把这个目录改为 root 所有、组与其他用户不可写，再继续。没有 root 权限时命令拒绝执行并给出要运行的命令。这类安装不能在控制台升级，不论目录此刻是否可写：设置页的更新卡片显示原因并给出可复制的 `sudo /opt/gpuworks/gpuworks upgrade`。详见[安装布局](../reference/install-layout.md#控制面装在-agent-共享根目录时)。
 
 ### 使用离线包升级
 

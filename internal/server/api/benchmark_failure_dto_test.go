@@ -30,7 +30,7 @@ func TestBenchmarkDTOFailureWire(t *testing.T) {
 	gone, _ := json.Marshal(proto.BenchmarkStatus{State: "failed", Code: store.BenchmarkErrorTargetGone, Params: map[string]any{"what": "deployment", "id": "7"}})
 	lapsed, _ := json.Marshal(proto.BenchmarkStatus{State: "failed", Code: store.BenchmarkErrorCredentialExpired, Params: map[string]any{"reason": "account_locked"}})
 	// Through the store, as a server-origin run's terminal report lands.
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "dataset failure", TargetKind: "external", LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "dataset failure", TargetKind: "external", LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

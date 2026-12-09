@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // requestAs is a request whose identity managementAuth resolved as claims.
@@ -149,7 +150,7 @@ func TestAPIKeysManageAllIsTheAdministratorsSecondAction(t *testing.T) {
 			t.Fatalf("create %s = %d %s", name, rec.Code, rec.Body)
 		}
 	}
-	keys, err := rig.st.ListAPIKeys()
+	keys, err := rig.st.InTenant(store.DefaultTenantID).ListAPIKeys()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestPriorityClassesAssignIsTheAdministratorsSecondAction(t *testing.T) {
 	if code, _ := refusalOf(t, rec); rec.Code != http.StatusForbidden || code != ErrorAdministratorRequired {
 		t.Fatalf("member names a class = %d %s", rec.Code, rec.Body)
 	}
-	if keys, err := rig.st.ListAPIKeys(); err != nil || len(keys) != 0 {
+	if keys, err := rig.st.InTenant(store.DefaultTenantID).ListAPIKeys(); err != nil || len(keys) != 0 {
 		t.Fatalf("keys after the refusal: %v %v", keys, err)
 	}
 	// The administrator passes the check and meets the class's own rule.

@@ -11,7 +11,9 @@ import (
 // stop. Its final partial point can arrive afterward. Live process curves may
 // already have created a running placeholder; replace only that placeholder's
 // result, preserving its curve and identity. Terminal results are immutable.
-func (s *Store) preserveCanceledBenchmarkPoint(runID uint, raw []byte) error {
+// The run is any tenant's, found by id; its point is written through tenant,
+// the run's (ADR 0099 decision 6).
+func (s *Store) preserveCanceledBenchmarkPoint(tenant TenantID, runID uint, raw []byte) error {
 	point, ok := decodeBenchmarkPoint(raw)
 	if !ok || point.Seq <= 0 || point.State != "canceled" {
 		return nil
@@ -22,18 +24,18 @@ func (s *Store) preserveCanceledBenchmarkPoint(runID uint, raw []byte) error {
 		// Acquire the writer lock only while the canceled parent still exists.
 		// A concurrent delete then either wins first or also deletes this point.
 		// UpdateColumn leaves the terminal run's timestamps and facts intact.
-		parent := tx.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", runID, "canceled").
+		parent := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", runID, "canceled").
 			UpdateColumn("state", "canceled")
 		if parent.Error != nil || parent.RowsAffected == 0 {
 			return parent.Error
 		}
-		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&point)
+		result := markTenant(tx, tenant).Clauses(clause.OnConflict{DoNothing: true}).Create(&point)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			result = tx.Model(&BenchmarkPoint{}).
-				Where("run_id = ? AND seq = ? AND state = ?", runID, point.Seq, "running").
+			result = pointsOf(markTenant(tx, tenant), runID).
+				Where("seq = ? AND state = ?", point.Seq, "running").
 				Select("*").Omit("id", "run_id", "seq", "created_at", "curve").Updates(&point)
 			if result.Error != nil {
 				return result.Error

@@ -39,15 +39,15 @@ func TestAKeyChangedThroughAnotherMemberIsFollowedWithinTheRecheck(t *testing.T)
 	owner := insertUser(t, a, "erin", "user", false)
 	first := scopeTestDeployment(t, a, "first")
 	second := scopeTestDeployment(t, a, "second")
-	revoked, err := a.CreateAPIKey("revoked", 0)
+	revoked, err := a.InTenant(DefaultTenantID).CreateAPIKey("revoked", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scoped, err := a.CreateScopedAPIKey("scoped", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{first, second}})
+	scoped, err := a.InTenant(DefaultTenantID).CreateScopedAPIKey("scoped", 0, APIKeyScope{Restricted: true, DeploymentIDs: []uint{first, second}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned, err := a.CreateAPIKey("owned", owner.ID)
+	owned, err := a.InTenant(DefaultTenantID).CreateAPIKey("owned", owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +58,10 @@ func TestAKeyChangedThroughAnotherMemberIsFollowedWithinTheRecheck(t *testing.T)
 	}
 	slow := calls.Load()
 
-	if err := a.RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
+	if err := a.InTenant(DefaultTenantID).RevokeAPIKey(auth.PrefixOf(revoked)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SetAPIKeyScope(auth.PrefixOf(scoped), APIKeyScope{Restricted: true, DeploymentIDs: []uint{first}}); err != nil {
+	if err := a.InTenant(DefaultTenantID).SetAPIKeyScope(auth.PrefixOf(scoped), APIKeyScope{Restricted: true, DeploymentIDs: []uint{first}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.DisableUser(owner.ID); err != nil {

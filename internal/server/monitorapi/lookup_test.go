@@ -33,11 +33,11 @@ func TestLookupNamesTheDeploymentsOfATrace(t *testing.T) {
 		depNames: map[uint]DeploymentName{7: {Name: "qwen"}, 5: {Name: "org/old", Deleted: true}},
 		names:    map[uint]string{},
 	}
-	out, err := requestsService(src).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{TraceID: strings.ToUpper(upstreamTrace), FromMS: 1000, ToMS: 2000, Limit: 20})
+	out, err := requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{TraceID: strings.ToUpper(upstreamTrace), FromMS: 1000, ToMS: 2000, Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []LookupQuery{{TraceID: trace, FromMS: 1000, ToMS: 2000, Limit: 20}}; !reflect.DeepEqual(src.lookupArgs, want) {
+	if want := []LookupQuery{{Tenant: 1, TraceID: trace, FromMS: 1000, ToMS: 2000, Limit: 20}}; !reflect.DeepEqual(src.lookupArgs, want) {
 		t.Fatalf("asked %+v, want %+v", src.lookupArgs, want)
 	}
 	if out.Window != "requested" || out.FromMS != 1000 || out.ToMS != 2000 || out.AsOf != requestsNow.UnixMilli() {
@@ -57,7 +57,7 @@ func TestLookupNamesTheDeploymentsOfATrace(t *testing.T) {
 func TestLookupChoosesTheWindow(t *testing.T) {
 	minted := tracecontext.NewTraceID(requestsNow.Add(-3 * time.Hour))
 	src := &fakeRequests{lookups: [][]uxrecord.Request{{lookupRecord("r", 7, minted)}}}
-	out, err := requestsService(src).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{TraceID: minted.String()})
+	out, err := requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{TraceID: minted.String()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestLookupChoosesTheWindow(t *testing.T) {
 
 	// Nothing around the decoded time: the last hour is searched next.
 	src = &fakeRequests{lookups: [][]uxrecord.Request{nil, {lookupRecord("r", 7, minted)}}}
-	out, err = requestsService(src).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{TraceID: minted.String()})
+	out, err = requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{TraceID: minted.String()})
 	if err != nil || out.Window != "default" || len(src.lookupArgs) != 2 || src.lookupArgs[1].FromMS != requestsNow.Add(-time.Hour).UnixMilli() || len(out.Requests) != 1 {
 		t.Fatalf("fallback = %+v %v, asked %+v", out, err, src.lookupArgs)
 	}
@@ -81,7 +81,7 @@ func TestLookupChoosesTheWindow(t *testing.T) {
 		{RequestID: "  gw-1 "},
 	} {
 		src = &fakeRequests{}
-		out, err = requestsService(src).LookupRequests(context.Background(), q)
+		out, err = requestsService(src).LookupRequests(context.Background(), 1, q)
 		if err != nil || out.Window != "default" || len(src.lookupArgs) != 1 || out.FromMS != requestsNow.Add(-time.Hour).UnixMilli() || out.ToMS != requestsNow.UnixMilli() {
 			t.Fatalf("%+v: out = %+v %v, asked %+v", q, out, err, src.lookupArgs)
 		}
@@ -103,7 +103,7 @@ func TestLookupRefusesBadQueriesAndPassesSourceErrors(t *testing.T) {
 		"window too long": {RequestID: "x", FromMS: 1, ToMS: 2 + uxrecord.MaxLookupWindow.Milliseconds()},
 	} {
 		src := &fakeRequests{}
-		if _, err := requestsService(src).LookupRequests(context.Background(), q); !errors.Is(err, errBadQuery) {
+		if _, err := requestsService(src).LookupRequests(context.Background(), 1, q); !errors.Is(err, errBadQuery) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 		if len(src.lookupArgs) != 0 {
@@ -111,13 +111,13 @@ func TestLookupRefusesBadQueriesAndPassesSourceErrors(t *testing.T) {
 		}
 	}
 	boom := errors.New("disk on fire")
-	if _, err := requestsService(&fakeRequests{lookupErr: boom}).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{RequestID: "x"}); !errors.Is(err, boom) {
+	if _, err := requestsService(&fakeRequests{lookupErr: boom}).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: "x"}); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := requestsService(&fakeRequests{lookupErr: fmt.Errorf("%w: limit", ErrBadHistoryQuery)}).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{RequestID: "x"}); !errors.Is(err, errBadQuery) {
+	if _, err := requestsService(&fakeRequests{lookupErr: fmt.Errorf("%w: limit", ErrBadHistoryQuery)}).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: "x"}); !errors.Is(err, errBadQuery) {
 		t.Fatalf("a query the store refuses: err = %v", err)
 	}
-	out, err := New(Deps{Now: func() time.Time { return requestsNow }}).LookupRequests(context.Background(), dto.MonitorRequestLookupQuery{RequestID: "x"})
+	out, err := New(Deps{Now: func() time.Time { return requestsNow }}).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: "x"})
 	if err != nil || len(out.Requests) != 0 {
 		t.Fatalf("no source: %+v %v", out, err)
 	}

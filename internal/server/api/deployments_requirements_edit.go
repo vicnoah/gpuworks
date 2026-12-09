@@ -19,7 +19,8 @@ import (
 // launched from now on: a running replica on a node the new requirements no
 // longer admit is not moved.
 func (a *apiHandlers) setDeploymentRequirements(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -52,7 +53,7 @@ func (a *apiHandlers) setDeploymentRequirements(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	stored, err := a.d.Store.DeploymentRequirements(dep.ID)
+	stored, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -79,7 +80,7 @@ func (a *apiHandlers) setDeploymentRequirements(w http.ResponseWriter, r *http.R
 		writeErr(w, status, err)
 		return
 	}
-	updated, err := a.d.Store.GetDeployment(dep.ID)
+	updated, err := tenant.Deployment(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

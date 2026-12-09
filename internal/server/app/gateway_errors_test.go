@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 var accessLogRequestID = regexp.MustCompile(`^r[0-9]+$`)
@@ -19,7 +20,7 @@ var accessLogRequestID = regexp.MustCompile(`^r[0-9]+$`)
 // engine carries the access log's X-Request-ID and a coded error body.
 func TestGatewayRefusalsBeforeForwardingNameTheRequest(t *testing.T) {
 	application, _ := newTestApp(t, "gpuworks-test-password-2026")
-	key, err := application.store.CreateAPIKey("gateway-errors", 0)
+	key, err := application.store.InTenant(store.DefaultTenantID).CreateAPIKey("gateway-errors", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

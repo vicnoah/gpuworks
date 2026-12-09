@@ -38,7 +38,7 @@ func seedHistory(ctx context.Context, app *serverapp.App, c *apiClient, members 
 	for _, d := range list {
 		ids[d.Name] = d.ID
 	}
-	stored, err := app.Store().ListAPIKeys()
+	stored, err := app.Store().ListAPIKeysAcrossTenants()
 	if err != nil {
 		log.Warn("history skipped", "err", err)
 		return

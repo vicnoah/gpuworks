@@ -124,7 +124,7 @@ func TestKeyInfoFollowsTheBinding(t *testing.T) {
 // under open access has no binding to report.
 func TestKeyInfoScopeAndAnonymousAccess(t *testing.T) {
 	rig := newKeyRig(t)
-	scoped, err := rig.st.CreateScopedAPIKey("scoped", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.deployments["s"], rig.deployments["off"]}})
+	scoped, err := rig.st.InTenant(store.DefaultTenantID).CreateScopedAPIKey("scoped", 0, store.APIKeyScope{Restricted: true, DeploymentIDs: []uint{rig.deployments["s"], rig.deployments["off"]}})
 	if err != nil {
 		t.Fatal(err)
 	}

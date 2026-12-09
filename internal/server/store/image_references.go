@@ -62,7 +62,7 @@ func (s *Store) ReconcileMissingOfficialImages(seen map[string]struct{}, since s
 	// System rows are bounded by the manifest size, so reading them all and
 	// taking the difference in memory beats a NOT IN over every seen ref.
 	var official []Image
-	if err := s.db.Select("id", "image_ref", "series_id", "deprecated", "deprecated_since", "auto_select", "registry_sources").Where("source = ?", "official").Find(&official).Error; err != nil {
+	if err := s.db.Select("id", "image_ref", "series_id", "deprecated", "deprecated_since", "auto_select", "registry_sources", "vllm_omni", "registry_digest").Where("source = ?", "official").Find(&official).Error; err != nil {
 		return 0, 0, err
 	}
 	missing := make([]Image, 0, len(official))
@@ -107,10 +107,13 @@ func (s *Store) ReconcileMissingOfficialImages(seen map[string]struct{}, since s
 	}
 	var retained []uint
 	var retainedRefs []string
-	var deprecateIDs, deleteIDs []uint
+	var deprecateIDs, deleteIDs, withdrawnEvidence []uint
 	var deprecatedRefs, deletedRefs []string
 	seriesIDs := map[uint]struct{}{}
 	for _, row := range missing {
+		if row.VLLMOmni != nil || row.RegistryDigest != "" {
+			withdrawnEvidence = append(withdrawnEvidence, row.ID)
+		}
 		var mirrors []string
 		if row.RegistrySources != "" {
 			if err := json.Unmarshal([]byte(row.RegistrySources), &mirrors); err != nil {
@@ -173,6 +176,14 @@ func (s *Store) ReconcileMissingOfficialImages(seen map[string]struct{}, since s
 				return err
 			}
 			if err := tx.Where("id IN ?", batch).Delete(&Image{}).Error; err != nil {
+				return err
+			}
+		}
+		// Withdrawn releases may still be resolvable by tag for existing users.
+		// Their Omni evidence belongs to the previous catalog.
+		for start := 0; start < len(withdrawnEvidence); start += imageReferenceBatch {
+			batch := withdrawnEvidence[start:min(start+imageReferenceBatch, len(withdrawnEvidence))]
+			if err := tx.Model(&Image{}).Where("id IN ?", batch).Updates(map[string]any{"vllm_omni": nil, "registry_digest": ""}).Error; err != nil {
 				return err
 			}
 		}

@@ -55,7 +55,8 @@ func (a *apiHandlers) batchDeleteModels(w http.ResponseWriter, r *http.Request) 
 		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, "give ids or filter", map[string]any{"field": "ids", "detail": "ids or filter"})
 		return
 	}
-	outcomes, err := a.d.Store.DeleteModels(ids, req.DeleteStoppedDeployments)
+	by := requestDeleter(r)
+	outcomes, err := a.d.Store.DeleteModels(ids, req.DeleteStoppedDeployments, by)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -67,7 +68,14 @@ func (a *apiHandlers) batchDeleteModels(w http.ResponseWriter, r *http.Request) 
 		case o.Err == nil:
 			item.Status = dto.ModelBatchDeleted
 			result.Deleted++
+			// Like a refusal, the answer names only the caller's tenant's
+			// deployments; a platform administrator's deletion may take
+			// other tenants' with it, which are only counted.
 			for _, dep := range o.Deployments {
+				if dep.TenantID != by.Tenant {
+					item.DeletedOtherTenants++
+					continue
+				}
 				item.DeletedDeployments = append(item.DeletedDeployments, dto.ModelDeploymentRef{ID: dep.ID, Name: dep.Name})
 			}
 			a.releaseDeletedDeploymentDirs(o.Deployments)
@@ -76,7 +84,7 @@ func (a *apiHandlers) batchDeleteModels(w http.ResponseWriter, r *http.Request) 
 			result.NotFound++
 		default:
 			// The code and params DELETE /models/{id} answers this model with.
-			refusal := modelDeleteRefusalOf(o.Err)
+			refusal := modelDeleteRefusalOf(o.Err, by)
 			item.Status, item.ProductMessage = dto.ModelBatchFailed, &refusal.ProductMessage
 			result.Failed++
 		}

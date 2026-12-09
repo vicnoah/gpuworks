@@ -70,7 +70,7 @@ func TestAgentBenchmarkMultiPointRunPersistsMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	points, err := env.Store().ListBenchmarkPoints(created.ID)
+	points, err := env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestServerBenchmarkStoresBoundedDetailArtifact(t *testing.T) {
 		run, _ := env.Store().GetBenchmarkRun(created.ID)
 		return run != nil && run.State == "done"
 	})
-	points, err := env.Store().ListBenchmarkPoints(created.ID)
+	points, err := env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil || len(points) != 2 {
 		t.Fatalf("points=%+v err=%v", points, err)
 	}
@@ -221,7 +221,7 @@ func TestAgentSaturationSearchStopsBeforeMaximumOnPlateau(t *testing.T) {
 		run, _ := env.Store().GetBenchmarkRun(created.ID)
 		return run != nil && run.State == "done"
 	})
-	points, err := env.Store().ListBenchmarkPoints(created.ID)
+	points, err := env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestAgentBenchmarkStatusRecoversAfterServerRestart(t *testing.T) {
 		run, _ := env.Store().GetBenchmarkRun(created.ID)
 		return run != nil && run.State == "done"
 	})
-	points, err := env.Store().ListBenchmarkPoints(created.ID)
+	points, err := env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestAgentBenchmarkCancelStopsDesiredWork(t *testing.T) {
 	}
 	var points []store.BenchmarkPoint
 	env.Eventually(t, 10*time.Second, func() bool {
-		points, err = env.Store().ListBenchmarkPoints(created.ID)
+		points, err = env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 		return err == nil && len(points) == 1 && points[0].State == "canceled"
 	})
 	time.Sleep(1200 * time.Millisecond)
@@ -363,7 +363,7 @@ func TestAgentBenchmarkCancelStopsDesiredWork(t *testing.T) {
 	if run.State != "canceled" {
 		t.Fatalf("state=%q", run.State)
 	}
-	points, err = env.Store().ListBenchmarkPoints(created.ID)
+	points, err = env.Store().InTenant(store.DefaultTenantID).ListBenchmarkPoints(created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

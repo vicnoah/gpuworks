@@ -1,10 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,15 +23,24 @@ import (
 // billed by, so it lives here, backed up and migrated with the platform,
 // rather than in stats.db with the rest of the long-term statistics.
 
-// UsageHourly is one hour of a key's use of a deployment. Counts add up as
-// rollup's deltas arrive; see rollup.Usage for what each one counts.
+// UsageHourly is one hour of a key's use of a deployment in a tenant. Counts
+// add up as rollup's deltas arrive; see rollup.Usage for what each one
+// counts.
 //
 // Ownership: tenant.
 type UsageHourly struct {
-	HourMS       int64 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:2"`
-	APIKeyID     uint  `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:1"`
-	UserID       uint  `gorm:"primaryKey;autoIncrement:false"`
-	DeploymentID uint  `gorm:"primaryKey;autoIncrement:false"`
+	HourMS int64 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:2;index:idx_usage_hourly_tenant_hour,priority:2"`
+	// TenantID is the tenant the requests acted in (ADR 0099 decisions 1
+	// and 4): their key's, the playground account's, the default tenant's
+	// for a request the gateway accepted without a key. It is in the
+	// primary key, which is the upsert's conflict target, so a row never
+	// adds up two tenants' usage, even of a key id a snapshot restore gave
+	// out again (ADR 0099 decision 3). No default (ADR 0094 decision 6).
+	// idx_usage_hourly_tenant_hour reads one tenant's hours in order.
+	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_hourly_tenant_hour,priority:1"`
+	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_hourly_key,priority:1"`
+	UserID       uint     `gorm:"primaryKey;autoIncrement:false"`
+	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false"`
 	// Source is uxrecord.Source: 0 the /v1 gateway, 1 the playground.
 	Source      uint8 `gorm:"primaryKey;autoIncrement:false"`
 	UsageCounts `gorm:"embedded"`
@@ -37,15 +49,18 @@ type UsageHourly struct {
 func (UsageHourly) TableName() string { return "usage_hourly" }
 
 // UsageDaily is one day (YYYYMMDD in the statistics time zone) of a key's use
-// of a deployment, rolled up from its hours.
+// of a deployment in a tenant, rolled up from the tenant's hours.
 //
 // Ownership: tenant.
 type UsageDaily struct {
-	Day          int32 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:2"`
-	APIKeyID     uint  `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:1"`
-	UserID       uint  `gorm:"primaryKey;autoIncrement:false"`
-	DeploymentID uint  `gorm:"primaryKey;autoIncrement:false"`
-	Source       uint8 `gorm:"primaryKey;autoIncrement:false"`
+	Day int32 `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:2;index:idx_usage_daily_tenant_day,priority:2"`
+	// TenantID is its hours' tenant, in the primary key as on UsageHourly.
+	// idx_usage_daily_tenant_day reads one tenant's days in order.
+	TenantID     TenantID `gorm:"primaryKey;autoIncrement:false;not null;check:tenant_id > 0;index:idx_usage_daily_tenant_day,priority:1"`
+	APIKeyID     uint     `gorm:"primaryKey;autoIncrement:false;index:idx_usage_daily_key,priority:1"`
+	UserID       uint     `gorm:"primaryKey;autoIncrement:false"`
+	DeploymentID uint     `gorm:"primaryKey;autoIncrement:false"`
+	Source       uint8    `gorm:"primaryKey;autoIncrement:false"`
 	UsageCounts  `gorm:"embedded"`
 }
 
@@ -101,31 +116,47 @@ type DeletedDeployment struct {
 	// TenantID is the deleted deployment's tenant, copied from it in the
 	// transaction that deletes it (ADR 0099 decision 1): the events, usage
 	// and statistics a deployment leaves behind find their tenant here. It
-	// has no default (ADR 0094 decision 6).
-	TenantID   TenantID `gorm:"not null;check:tenant_id > 0"`
+	// has no default (ADR 0094 decision 6). Its index lets
+	// TenantStore.DeploymentScope, read on every request lookup, touch only
+	// the tenant's rows; the rows are never cleaned up.
+	TenantID   TenantID `gorm:"not null;check:tenant_id > 0;index:idx_deleted_deployments_tenant"`
 	Name       string   `gorm:"size:128"`
 	ServedName string   `gorm:"size:128"`
 	DeletedAt  time.Time
 }
 
+// createOperationsUsage is migration 170. It builds the usage tables in their
+// shapes before migration 273 gave them their tenant (usage_tenants), and
+// deleted_deployments in its shape before migration 265.
 func createOperationsUsage(db *gorm.DB) error {
-	return db.AutoMigrate(&UsageHourly{}, &UsageDaily{}, &UsageRolledDay{}, &UsageRollupState{}, &deletedDeploymentBeforeTenants{})
+	return db.AutoMigrate(&usageHourlyBeforeTenants{}, &usageDailyBeforeTenants{}, &UsageRolledDay{}, &UsageRollupState{}, &deletedDeploymentBeforeTenants{})
 }
 
-// AddUsage adds a delta to the hour rows in one transaction.
+// AddUsage adds a delta to the hour rows in one transaction, each tenant's
+// rows through that tenant's handle (ADR 0099 decision 6). A key that names
+// no tenant is a request the gateway accepted without a key: the default
+// tenant's.
 func (s *Store) AddUsage(ctx context.Context, delta map[rollup.UsageKey]rollup.Usage) error {
 	if len(delta) == 0 {
 		return nil
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return addUsageTx(tx, delta) })
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.addUsageTx(tx, delta, func(rollup.UsageKey) TenantID { return DefaultTenantID })
+	})
 }
 
 // AddUsageBackfill adds a delta filled in from the request log and records,
 // in the same transaction, that the fill now reaches back to throughMS: a
-// fill cut short resumes there and adds nothing twice.
+// fill cut short resumes there and adds nothing twice. The request log keeps
+// no tenant, so a key that names none is given its deployment's tenant
+// (backfillTenants).
 func (s *Store) AddUsageBackfill(ctx context.Context, delta map[rollup.UsageKey]rollup.Usage, throughMS int64, done bool) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := addUsageTx(tx, delta); err != nil {
+		tenantOf, err := backfillTenants(tx, delta)
+		if err != nil {
+			return err
+		}
+		if err := s.addUsageTx(tx, delta, tenantOf); err != nil {
 			return err
 		}
 		return tx.Model(&UsageRollupState{}).Where("id = 1").
@@ -133,46 +164,148 @@ func (s *Store) AddUsageBackfill(ctx context.Context, delta map[rollup.UsageKey]
 	})
 }
 
-func addUsageTx(tx *gorm.DB, delta map[rollup.UsageKey]rollup.Usage) error {
+// addUsageTx groups delta by tenant, the key's own or, for a key that names
+// none, unnamed's answer, and adds each tenant's rows through its handle in
+// tx. Keys that end up naming the same row are summed first: one insert
+// cannot update a row twice.
+func (s *Store) addUsageTx(tx *gorm.DB, delta map[rollup.UsageKey]rollup.Usage, unnamed func(rollup.UsageKey) TenantID) error {
+	byTenant := map[TenantID]map[rollup.UsageKey]rollup.Usage{}
 	for k, u := range delta {
-		if err := tx.Exec(`INSERT INTO usage_hourly (hour_ms, api_key_id, user_id, deployment_id, source,
-			requests, no_usage, prompt_tokens, completion_tokens, reasoning_tokens, reasoning_reported,
-			cached_tokens, cache_reported, cache_reported_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (hour_ms, api_key_id, user_id, deployment_id, source) DO UPDATE SET
-			requests = requests + excluded.requests, no_usage = no_usage + excluded.no_usage,
-			prompt_tokens = prompt_tokens + excluded.prompt_tokens, completion_tokens = completion_tokens + excluded.completion_tokens,
-			reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens, reasoning_reported = reasoning_reported + excluded.reasoning_reported,
-			cached_tokens = cached_tokens + excluded.cached_tokens, cache_reported = cache_reported + excluded.cache_reported,
-			cache_reported_prompt = cache_reported_prompt + excluded.cache_reported_prompt`,
-			k.HourMS, k.APIKeyID, k.UserID, k.DeploymentID, uint8(k.Source),
-			u.Requests, u.NoUsage, u.PromptTokens, u.CompletionTokens, u.ReasoningTokens, u.ReasoningReported,
-			u.CachedTokens, u.CacheReported, u.CacheReportedPrompt).Error; err != nil {
+		tenant := TenantID(k.TenantID)
+		if tenant == 0 {
+			tenant = unnamed(k)
+		}
+		k.TenantID = uint(tenant)
+		rows := byTenant[tenant]
+		if rows == nil {
+			rows = map[rollup.UsageKey]rollup.Usage{}
+			byTenant[tenant] = rows
+		}
+		sum := rows[k]
+		sum.Add(u)
+		rows[k] = sum
+	}
+	tenants := slices.Sorted(maps.Keys(byTenant))
+	for _, tenant := range tenants {
+		keys := slices.SortedFunc(maps.Keys(byTenant[tenant]), compareUsageKeys)
+		rows := make([]UsageHourly, len(keys))
+		for i, k := range keys {
+			rows[i] = UsageHourly{HourMS: k.HourMS, TenantID: tenant, APIKeyID: k.APIKeyID, UserID: k.UserID,
+				DeploymentID: k.DeploymentID, Source: uint8(k.Source), UsageCounts: UsageCounts(byTenant[tenant][k])}
+		}
+		if err := s.InTenant(tenant).addUsageHours(tx, rows); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// compareUsageKeys orders a tenant's rows, so a delta writes them in one
+// order whatever the map's.
+func compareUsageKeys(a, b rollup.UsageKey) int {
+	return cmp.Or(cmp.Compare(a.HourMS, b.HourMS), cmp.Compare(a.APIKeyID, b.APIKeyID), cmp.Compare(a.UserID, b.UserID),
+		cmp.Compare(a.DeploymentID, b.DeploymentID), cmp.Compare(a.Source, b.Source))
+}
+
+// backfillTenants answers, for a key of delta that names no tenant, the
+// tenant of its request read back from the request log, which keeps none
+// (ADR 0099 decision 5): its deployment's, read from deployments or, once
+// deleted, deleted_deployments, which is also its key's (decision 4); when
+// neither has the deployment, its key's; when the key is gone too, or the
+// request named neither, the default tenant's. The reads go across tenants,
+// before the rows are written through each tenant's handle (decision 6).
+func backfillTenants(tx *gorm.DB, delta map[rollup.UsageKey]rollup.Usage) (func(rollup.UsageKey) TenantID, error) {
+	var depIDs, keyIDs []uint
+	for k := range delta {
+		if k.TenantID != 0 {
+			continue
+		}
+		if k.DeploymentID != 0 {
+			depIDs = append(depIDs, k.DeploymentID)
+		}
+		if k.APIKeyID != 0 {
+			keyIDs = append(keyIDs, k.APIKeyID)
+		}
+	}
+	depIDs, keyIDs = uniqueIDs(depIDs), uniqueIDs(keyIDs)
+	deps, err := deploymentTenants(tx, depIDs)
+	if err != nil {
+		return nil, err
+	}
+	var gone []uint
+	for _, id := range depIDs {
+		if _, ok := deps[id]; !ok {
+			gone = append(gone, id)
+		}
+	}
+	keys := map[uint]TenantID{}
+	for _, read := range []struct {
+		model any
+		ids   []uint
+		into  map[uint]TenantID
+	}{{&DeletedDeployment{}, gone, deps}, {&APIKey{}, keyIDs, keys}} {
+		if len(read.ids) == 0 {
+			continue
+		}
+		var rows []struct {
+			ID       uint
+			TenantID TenantID
+		}
+		if err := acrossTenants(tx).db.Model(read.model).Select("id", "tenant_id").Where("id IN ?", read.ids).Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			read.into[row.ID] = row.TenantID
+		}
+	}
+	return func(k rollup.UsageKey) TenantID {
+		if tenant, ok := deps[k.DeploymentID]; ok {
+			return tenant
+		}
+		if tenant, ok := keys[k.APIKeyID]; ok {
+			return tenant
+		}
+		return DefaultTenantID
+	}, nil
+}
+
 // RollupUsageDay writes day's rows from its hours, replacing any written
-// before, and records it as rolled.
+// before, and records it as rolled. Each tenant's day is rolled up from its
+// own hours through its handle (ADR 0099 decision 6), all in one
+// transaction.
 func (s *Store) RollupUsageDay(ctx context.Context, day rollup.Day, loc *time.Location) error {
 	from, to := day.HoursOf(loc)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("day = ?", int32(day)).Delete(&UsageDaily{}).Error; err != nil {
+		tenants, err := usageDayTenants(tx, int32(day), from, to)
+		if err != nil {
 			return err
 		}
-		if err := tx.Exec(`INSERT INTO usage_daily (day, api_key_id, user_id, deployment_id, source,
-			requests, no_usage, prompt_tokens, completion_tokens, reasoning_tokens, reasoning_reported,
-			cached_tokens, cache_reported, cache_reported_prompt)
-			SELECT ?, api_key_id, user_id, deployment_id, source,
-			SUM(requests), SUM(no_usage), SUM(prompt_tokens), SUM(completion_tokens), SUM(reasoning_tokens), SUM(reasoning_reported),
-			SUM(cached_tokens), SUM(cache_reported), SUM(cache_reported_prompt)
-			FROM usage_hourly WHERE hour_ms >= ? AND hour_ms < ?
-			GROUP BY api_key_id, user_id, deployment_id, source`, int32(day), from, to).Error; err != nil {
-			return fmt.Errorf("roll up usage %d: %w", day, err)
+		for _, tenant := range tenants {
+			if err := s.InTenant(tenant).rollupUsageDay(tx, int32(day), from, to); err != nil {
+				return fmt.Errorf("roll up usage %d of tenant %d: %w", day, tenant, err)
+			}
 		}
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&UsageRolledDay{Day: int32(day)}).Error
 	})
+}
+
+// usageDayTenants are the tenants with hour rows from fromMS up to toMS or
+// rows on day, read across tenants by the roll-up, which then rolls each
+// one's day up through its handle: a tenant whose hours are gone has its
+// day rows replaced by none, as before tenants.
+func usageDayTenants(tx *gorm.DB, day int32, fromMS, toMS int64) ([]TenantID, error) {
+	var hours, days []TenantID
+	if err := acrossTenants(tx).db.Model(&UsageHourly{}).Where("hour_ms >= ? AND hour_ms < ?", fromMS, toMS).
+		Distinct().Pluck("tenant_id", &hours).Error; err != nil {
+		return nil, err
+	}
+	if err := acrossTenants(tx).db.Model(&UsageDaily{}).Where("day = ?", day).
+		Distinct().Pluck("tenant_id", &days).Error; err != nil {
+		return nil, err
+	}
+	out := append(hours, days...)
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // UsageDayRolled reports whether day's usage is rolled up.
@@ -187,7 +320,8 @@ func (s *Store) UsageDayRolled(ctx context.Context, day rollup.Day) (bool, error
 const usageRetainBatch = 5000
 
 // RetainUsage deletes hour rows older than hourCutoffMS and day rows before
-// dayCutoff, in batches, and returns how many went.
+// dayCutoff, in batches, and returns how many went. Retention is the
+// installation's, so it deletes every tenant's rows (ADR 0099 decision 6).
 func (s *Store) RetainUsage(ctx context.Context, hourCutoffMS int64, dayCutoff rollup.Day) (int64, error) {
 	var total int64
 	for _, step := range []struct {
@@ -202,7 +336,7 @@ func (s *Store) RetainUsage(ctx context.Context, hourCutoffMS int64, dayCutoff r
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			res := s.db.WithContext(ctx).Exec(`DELETE FROM `+step.table+` WHERE rowid IN (SELECT rowid FROM `+
+			res := acrossTenants(s.db).db.WithContext(ctx).Exec(`DELETE FROM `+step.table+` WHERE rowid IN (SELECT rowid FROM `+
 				step.table+` WHERE `+step.column+` < ? LIMIT ?)`, step.cutoff, usageRetainBatch)
 			if res.Error != nil {
 				return total, fmt.Errorf("retain %s: %w", step.table, res.Error)
@@ -216,9 +350,10 @@ func (s *Store) RetainUsage(ctx context.Context, hourCutoffMS int64, dayCutoff r
 	return total, nil
 }
 
-// UsageRowCounts is how many hour and day rows the usage holds.
+// UsageRowCounts is how many hour and day rows the usage of every tenant
+// holds, for the data retention's status.
 func (s *Store) UsageRowCounts(ctx context.Context) (hourly, daily int64, err error) {
-	db := s.reader().WithContext(ctx)
+	db := acrossTenants(s.reader().WithContext(ctx)).db
 	if err := db.Model(&UsageHourly{}).Count(&hourly).Error; err != nil {
 		return 0, 0, err
 	}

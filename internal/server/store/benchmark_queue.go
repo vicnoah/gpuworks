@@ -9,7 +9,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/benchqueue"
-	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 )
 
 // BenchmarkConflictPolicy is what a create does when the new run conflicts
@@ -36,9 +35,12 @@ func (p BenchmarkConflictPolicy) Valid() bool {
 // BenchmarkConflictError is a refused create: where the run would have
 // queued and the runs that hold it back.
 type BenchmarkConflictError struct {
+	// Standing names the blockers of the new run's tenant only: a blocker
+	// that is another tenant's run has RunID 0 and no RunName (ADR 0099
+	// decision 6).
 	Standing benchqueue.Standing
-	// Conflicts counts every open run the new one conflicts with; the
-	// blockers name only the oldest of each kind.
+	// Conflicts counts every open run the new one conflicts with, of every
+	// tenant; the blockers name only the oldest of each kind.
 	Conflicts int
 }
 
@@ -50,64 +52,10 @@ func (e *BenchmarkConflictError) SameOrigin() bool {
 
 func (e *BenchmarkConflictError) Error() string {
 	first := e.Standing.Blockers[0]
+	if first.RunID == 0 {
+		return fmt.Sprintf("benchmark conflicts with a run of another tenant (%s)", first.Kind)
+	}
 	return fmt.Sprintf("benchmark conflicts with run %d (%s)", first.RunID, first.Kind)
-}
-
-// CreateBenchmarkRun creates a run, deciding in the same write transaction
-// whether it may start (ADR 0124 decision 4): the open runs are read and the
-// queue rule applied there, and the store's writer is taken when the
-// transaction begins, so two creates arriving together cannot both see no
-// conflict. Admitted, the run is pending with AdmittedAt equal to CreatedAt;
-// held back, policy decides: refuse returns *BenchmarkConflictError, queue
-// creates it queued, start creates it pending with the override recorded.
-//
-// A write that finds the writer busy is retried whole, up to
-// benchmarkCreateAttempts times, rather than returned to the user: the
-// transaction changed nothing, and each attempt reads the open runs and
-// decides again from the run as the caller passed it.
-//
-// A run whose State the caller already set is a recorded run (a fixture, a
-// restored row): it is inserted as it is, neither admitted nor queued.
-func (s *Store) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConflictPolicy) (*BenchmarkRun, error) {
-	if !policy.Valid() {
-		return nil, fmt.Errorf("unknown benchmark conflict policy %q", policy)
-	}
-	if run.DetailCapMB <= 0 {
-		run.DetailCapMB = benchmeta.DefaultDetailCapMB
-	}
-	if run.DetailCapMB > benchmeta.MaxDetailCapMB {
-		run.DetailCapMB = benchmeta.MaxDetailCapMB
-	}
-	recorded := run.State != ""
-	given := *run
-	var err error
-	for attempt := 1; attempt <= benchmarkCreateAttempts; attempt++ {
-		// What a transaction that did not commit decided, and the id its
-		// insert took, belong to it.
-		*run = given
-		err = s.db.Transaction(func(tx *gorm.DB) error {
-			if err := requirePriorityClass(tx, run.PriorityClass); err != nil {
-				return err
-			}
-			if !recorded {
-				if err := admitNewBenchmarkRun(tx, run, policy); err != nil {
-					return err
-				}
-			}
-			return tx.Create(run).Error
-		})
-		if err == nil || !s.writerBusy(err) {
-			break
-		}
-	}
-	if err != nil {
-		*run = given
-		return nil, err
-	}
-	if s.Bus != nil {
-		s.Bus.PublishChange("benchmark", fmt.Sprint(run.ID), "created")
-	}
-	return run, nil
 }
 
 // benchmarkCreateAttempts bounds how often a create whose writer was busy is
@@ -115,7 +63,8 @@ func (s *Store) CreateBenchmarkRun(run *BenchmarkRun, policy BenchmarkConflictPo
 const benchmarkCreateAttempts = 3
 
 // admitNewBenchmarkRun sets the state a new run takes, in the create's
-// transaction.
+// transaction. The open runs it weighs the run against are every tenant's
+// (ADR 0099 decision 6); a refusal names only those of the run's tenant.
 func admitNewBenchmarkRun(tx *gorm.DB, run *BenchmarkRun, policy BenchmarkConflictPolicy) error {
 	open, err := openBenchmarkRuns(tx)
 	if err != nil {
@@ -139,6 +88,7 @@ func admitNewBenchmarkRun(tx *gorm.DB, run *BenchmarkRun, policy BenchmarkConfli
 				conflicts++
 			}
 		}
+		standing.Blockers = blockersSeenBy(standing.Blockers, tenantsOf(open), run.TenantID)
 		return &BenchmarkConflictError{Standing: standing, Conflicts: conflicts}
 	case policy == BenchmarkConflictQueue:
 		run.State = "queued"
@@ -163,17 +113,18 @@ func appendWarning(raw, code string) []string {
 	return append(warnings, code)
 }
 
-// CountQueuedBenchmarkRuns counts the queued runs over the state index: the
-// admission loop's check that there is anything to do.
+// CountQueuedBenchmarkRuns counts the queued runs of every tenant over the
+// state index: the admission loop's check that there is anything to do.
 func (s *Store) CountQueuedBenchmarkRuns() (int64, error) {
 	var n int64
 	return n, queuedBenchmarkRunsQuery(s.reader()).Count(&n).Error
 }
 
-// queuedBenchmarkRunsQuery is the queued runs, over the state index: what an
-// admission round with nothing queued reads, and all it reads.
+// queuedBenchmarkRunsQuery is the queued runs of every tenant, over the
+// state index: what an admission round with nothing queued reads, and all
+// it reads.
 func queuedBenchmarkRunsQuery(db *gorm.DB) *gorm.DB {
-	return db.Model(&BenchmarkRun{}).Where("state = ?", "queued")
+	return acrossTenants(db).db.Model(&BenchmarkRun{}).Where("state = ?", "queued")
 }
 
 // BenchmarkAdmission is one queued run the admission loop found admissible,
@@ -233,7 +184,8 @@ type BenchmarkAdmissionOutcome struct {
 // admissible under the rule, re-applied here to what the transaction reads,
 // moves to pending with its snapshot. Every change is conditional on the run
 // still being queued, so two loops writing one database admit a run once. A
-// candidate no longer admissible stays queued; its snapshot is dropped.
+// candidate no longer admissible stays queued; its snapshot is dropped. The
+// queue is every tenant's runs (ADR 0099 decision 6).
 func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmissionOutcome, error) {
 	var out BenchmarkAdmissionOutcome
 	now := round.Now.UTC()
@@ -296,14 +248,14 @@ func (s *Store) AdmitBenchmarkRuns(round BenchmarkAdmissionRound) (BenchmarkAdmi
 			if admission.InstanceUUID != "" {
 				updates["instance_uuid"] = admission.InstanceUUID
 			}
-			result := tx.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", admission.RunID, "queued").Updates(updates)
+			result := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", admission.RunID, "queued").Updates(updates)
 			if result.Error != nil {
 				return result.Error
 			}
 			if result.RowsAffected == 0 {
 				continue
 			}
-			if err := (&Store{db: tx}).mergeBenchmarkWarnings(admission.RunID, admission.Warnings); err != nil {
+			if err := mergeBenchmarkWarnings(tx, admission.RunID, admission.Warnings); err != nil {
 				return err
 			}
 			run := byID[admission.RunID]
@@ -336,6 +288,6 @@ func endQueuedBenchmarkRun(tx *gorm.DB, id uint, state string, now time.Time, co
 	if state == "failed" {
 		updates["verdict"] = string(mustJSON(BenchmarkVerdict{Kind: "failed"}))
 	}
-	result := tx.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "queued").Updates(updates)
+	result := acrossTenants(tx).db.Model(&BenchmarkRun{}).Where("id = ? AND state = ?", id, "queued").Updates(updates)
 	return result.RowsAffected > 0, result.Error
 }

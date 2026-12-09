@@ -173,7 +173,6 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
 		return err
 	}
-	receiver.onChange = func() { a.invalidateCandidateMaterialEligibility(closeMaterialReceived) }
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -319,9 +318,10 @@ func (a *App) stopClosedMaterialEligibility(ctx context.Context) error {
 	return nil
 }
 
-// invalidateCandidateMaterialEligibility is the observation seam for future
-// material or membership change notices. Invalidation closes the current
-// result immediately; the background worker will perform the next full proof.
+// invalidateCandidateMaterialEligibility closes the member on a verdict about
+// its material or membership. Invalidation closes the current result
+// immediately; the background worker will perform the next full proof. New
+// material arriving, installed or published is not a verdict (GWKS-800).
 func (a *App) invalidateCandidateMaterialEligibility(cause admissionCloseCause) {
 	a.materialEligibilityMu.Lock()
 	eligibility := a.materialEligibility

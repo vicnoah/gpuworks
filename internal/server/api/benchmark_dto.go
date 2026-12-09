@@ -72,7 +72,9 @@ type benchmarkDTO struct {
 
 // benchmarkQueueDTO is a queued run's place: Position is 1 when it is next
 // among the runs it contends with; Blockers name, per way it overlaps, the
-// oldest run holding it back; ExpiresAt is when it ends unadmitted.
+// oldest run holding it back; ExpiresAt is when it ends unadmitted. A
+// blocker that is a run of another tenant has run_id 0 and an empty
+// run_name: the queue is shared, its runs are not (ADR 0099 decision 6).
 type benchmarkQueueDTO struct {
 	Position  int                   `json:"position"`
 	Blockers  []benchmarkBlockerDTO `json:"blockers"`
@@ -149,13 +151,14 @@ func benchmarkPointDTOFromEntity(p store.BenchmarkPoint) benchmarkPointDTO {
 	return out
 }
 
-// benchmarkDTOs renders runs. When any of them is queued it reads the queue
-// once, from the open runs, for all of them.
+// benchmarkDTOs renders runs, all of one tenant, which the caller read in
+// it. When any of them is queued it reads the queue once, from the open
+// runs, for all of them, as their tenant sees it.
 func (a *apiHandlers) benchmarkDTOs(runs []store.BenchmarkRun, points bool) ([]benchmarkDTO, error) {
 	var queue store.BenchmarkQueueView
 	for i := range runs {
 		if runs[i].State == "queued" {
-			view, err := a.d.Store.BenchmarkQueueView()
+			view, err := a.d.Store.InTenant(runs[i].TenantID).BenchmarkQueueView()
 			if err != nil {
 				return nil, err
 			}
@@ -197,11 +200,14 @@ func (a *apiHandlers) benchmarkDTO(rn *store.BenchmarkRun, points bool, queue st
 		_ = json.Unmarshal([]byte(rn.Warnings), &d.Warnings)
 	}
 	if rn.TargetKind == "instance" {
-		if _, err := a.d.Store.GetDeployment(rn.DeploymentID); err == store.ErrNotFound {
+		// The run's target is a deployment of the run's tenant: one of
+		// another tenant reads as deleted (ADR 0099 decision 6).
+		tenant := a.d.Store.InTenant(rn.TenantID)
+		if _, err := tenant.Deployment(rn.DeploymentID); err == store.ErrNotFound {
 			d.DeploymentDeleted = true
 		}
 		if rn.InstanceUUID != "" {
-			if _, err := a.d.Store.InstanceByUUID(rn.InstanceUUID); err == store.ErrNotFound {
+			if _, err := tenant.InstanceByUUID(rn.InstanceUUID); err == store.ErrNotFound {
 				d.InstanceDeleted = true
 			}
 		}
@@ -209,13 +215,13 @@ func (a *apiHandlers) benchmarkDTO(rn *store.BenchmarkRun, points bool, queue st
 	d.Failure = benchmarkFailure(rn)
 	var verdict store.BenchmarkVerdict
 	if json.Unmarshal([]byte(rn.Verdict), &verdict) == nil && verdict.BestPointSeq > 0 {
-		if entity, err := a.d.Store.GetBenchmarkPoint(rn.ID, verdict.BestPointSeq); err == nil {
+		if entity, err := a.d.Store.InTenant(rn.TenantID).GetBenchmarkPoint(rn.ID, verdict.BestPointSeq); err == nil {
 			point := benchmarkPointSummaryDTO{Seq: entity.Seq, Concurrency: entity.Concurrency, TargetISL: entity.TargetISL, TargetOSL: entity.TargetOSL, RequestRate: entity.RequestRate, OutputTput: entity.OutputTput, RequestTput: entity.RequestTput, P99TTFT: entity.P99TTFT}
 			d.BestPoint = &point
 		}
 	}
 	if points {
-		entities, _ := a.d.Store.ListBenchmarkPoints(rn.ID)
+		entities, _ := a.d.Store.InTenant(rn.TenantID).ListBenchmarkPoints(rn.ID)
 		d.Points = make([]benchmarkPointDTO, 0, len(entities))
 		for _, p := range entities {
 			if p.State == "running" {

@@ -120,6 +120,67 @@ func TestSelfUpgradeBlockers(t *testing.T) {
 	}
 }
 
+// A server installed straight into the agent's shared root is refused as
+// shared_root before the write probe, writable or not (an older installer
+// left that root to the service account), and names its directory for the
+// sudo command; a dedicated directory the service cannot write stays
+// not_writable. The fixture names its own tree the shared root, as the
+// tests cannot install under /opt/gpuworks.
+func TestSelfUpgradeBlockerInTheSharedRoot(t *testing.T) {
+	settings, dir, restarts := installedTree(t)
+	var asked []string
+	settings.inSharedRoot = func(layout selfinstall.Layout) bool {
+		asked = append(asked, layout.Dir)
+		return layout.Dir == dir
+	}
+	// An unmigrated shared root, as an older installer left it: the service
+	// account's, 2775. The write probe would pass here, and the console used
+	// to offer the upgrade, which then failed when the migration asked for
+	// root; it is refused at the entry instead.
+	if err := os.Chmod(dir, 0o2775); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := os.CreateTemp(dir, ".write-probe-*")
+	if err != nil {
+		t.Fatalf("the unmigrated shared root must be writable for this case: %v", err)
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
+	if got := settings.SelfUpgradeBlocker(); got != "shared_root" {
+		t.Fatalf("a writable, unmigrated shared root: blocker = %q, want shared_root", got)
+	}
+	if got := settings.InstallDir(); got != dir {
+		t.Fatalf("install dir = %q, want %q", got, dir)
+	}
+	if len(asked) != 1 || asked[0] != dir {
+		t.Fatalf("shared-root check asked about %q, want the install directory %q", asked, dir)
+	}
+	_, err = settings.Upgrade(context.Background(), bytes.NewReader(releaseArchive(t, "v2.0.0")), "admin", dto.ServerUpgradeSelection{})
+	var settingsErr *api.ServerSettingsError
+	if !errors.As(err, &settingsErr) || settingsErr.Code != api.ErrorServerUpgradeUnavailable || settingsErr.Params["reason"] != "shared_root" {
+		t.Fatalf("upgrade in the shared root: err = %v", err)
+	}
+	binary, _ := os.ReadFile(filepath.Join(dir, "gpuworks"))
+	if !bytes.Contains(binary, []byte("gpuworks v1.0.0")) || *restarts != 0 {
+		t.Fatalf("a refused upgrade replaced the binary or restarted: %q, restarts = %d", binary, *restarts)
+	}
+	if os.Geteuid() == 0 {
+		t.Log("running as root: the unwritable cases need a non-root account")
+		return
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if got := settings.SelfUpgradeBlocker(); got != "shared_root" {
+		t.Fatalf("a root-owned shared root: blocker = %q, want shared_root", got)
+	}
+	settings.inSharedRoot = func(selfinstall.Layout) bool { return false }
+	if got := settings.SelfUpgradeBlocker(); got != "not_writable" {
+		t.Fatalf("a dedicated directory the service cannot write: blocker = %q, want not_writable", got)
+	}
+}
+
 func TestSelfUpgradeSwapsTheBinaryAndRestarts(t *testing.T) {
 	settings, dir, restarts := installedTree(t)
 	started, err := settings.Upgrade(context.Background(), bytes.NewReader(releaseArchive(t, "v2.0.0")), "admin", dto.ServerUpgradeSelection{})

@@ -23,7 +23,14 @@ import (
 // desired-state replay has arrived.
 func dialCtrlLaneWithCaps(t *testing.T, srv *httptest.Server, token string, caps []string) (ctrlSess *yamux.Session, reg proto.Registered, synced <-chan struct{}) {
 	t.Helper()
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/agent/connect?lane=ctrl"
+	return dialCtrlLaneAt(t, srv.URL, token, caps)
+}
+
+// dialCtrlLaneAt is dialCtrlLaneWithCaps to a base URL, such as a proxy's in
+// front of a test server.
+func dialCtrlLaneAt(t *testing.T, baseURL, token string, caps []string) (ctrlSess *yamux.Session, reg proto.Registered, synced <-chan struct{}) {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/api/v1/agent/connect?lane=ctrl"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, wsURL, nil)

@@ -31,6 +31,16 @@ func claimsTenant(claims auth.Claims) store.TenantID {
 	return store.DefaultTenantID
 }
 
+// requestDeleter is who a request that deletes platform data acts as: the
+// request's tenant, and whether its caller is a platform administrator,
+// which alone may delete another tenant's idle deployments together with a
+// model or a node (ADR 0099 decision 7). A request that names no caller is
+// none.
+func requestDeleter(r *http.Request) store.Deleter {
+	id, ok := r.Context().Value(identityKey{}).(identity)
+	return store.Deleter{Tenant: requestTenant(r), PlatformAdministrator: ok && id.claims.PlatformAdministrator()}
+}
+
 // inTenant is the store's handle on the request's tenant.
 func (a *apiHandlers) inTenant(r *http.Request) *store.TenantStore {
 	return a.d.Store.InTenant(requestTenant(r))

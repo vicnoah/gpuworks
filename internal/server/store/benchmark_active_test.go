@@ -41,17 +41,17 @@ func TestActiveBenchmarkRunsReadOverIndexes(t *testing.T) {
 		}
 	}
 	for i := 0; i < finished; i++ {
-		if err := db.Exec("INSERT INTO benchmark_runs (name, target_kind, deployment_id, instance_uuid, state) VALUES (?, 'instance', ?, ?, 'done')",
+		if err := db.Exec("INSERT INTO benchmark_runs (tenant_id, name, target_kind, deployment_id, instance_uuid, state) VALUES (1, ?, 'instance', ?, ?, 'done')",
 			fmt.Sprintf("old-%d", i), i%deployments+1, fmt.Sprintf("plan-inst-%d", i%instances)).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	// pinned measures plan-inst-0 (node 1); unpinned measures deployment 2,
 	// whose newest rank 0 instance is plan-inst-1201 (node 2).
-	if _, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "pinned", TargetKind: "instance", DeploymentID: 1, InstanceUUID: "plan-inst-0", State: "running"}, BenchmarkConflictStart); err != nil {
+	if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "pinned", TargetKind: "instance", DeploymentID: 1, InstanceUUID: "plan-inst-0", State: "running"}, BenchmarkConflictStart); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateBenchmarkRun(&BenchmarkRun{Name: "unpinned", TargetKind: "instance", DeploymentID: 2, State: "pending"}, BenchmarkConflictStart); err != nil {
+	if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&BenchmarkRun{Name: "unpinned", TargetKind: "instance", DeploymentID: 2, State: "pending"}, BenchmarkConflictStart); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +137,7 @@ func TestActiveBenchmarkRunsResolveTheTargetNode(t *testing.T) {
 		if run.State == "" {
 			run.State = "running"
 		}
-		if _, err := s.CreateBenchmarkRun(&run, BenchmarkConflictStart); err != nil {
+		if _, err := s.InTenant(DefaultTenantID).CreateBenchmarkRun(&run, BenchmarkConflictStart); err != nil {
 			t.Fatal(err)
 		}
 		if run.State == "running" {

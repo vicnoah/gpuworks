@@ -208,7 +208,7 @@ func TestProxyReachesInstancesOverTheServingNetwork(t *testing.T) {
 	if _, err := st.CreateInstance(&store.Instance{UUID: "inst-1", DeploymentID: dep.ID, NodeID: node.ID, State: proto.InstRunning, APIPort: 30000, Ports: "[30000]"}); err != nil {
 		t.Fatal(err)
 	}
-	apiKey, _ := st.CreateAPIKey("k", 0)
+	apiKey, _ := st.InTenant(store.DefaultTenantID).CreateAPIKey("k", 0)
 	upstreamAddr := strings.TrimPrefix(upstream.URL, "http://")
 	fwd := startFakeForwarder(t, token, upstreamAddr, map[string]bool{"inst-1": true})
 	hub := &countingHub{addr: upstreamAddr}

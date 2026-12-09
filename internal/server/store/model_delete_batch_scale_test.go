@@ -142,7 +142,7 @@ func TestDeleteModelsAtTheLimitHoldsTheWriterBriefly(t *testing.T) {
 		stop = make(chan struct{})
 		during, _ := heartbeats(stop)
 		time.Sleep(20 * time.Millisecond) // heartbeats are flowing before the batch starts
-		out, err := s.DeleteModels(ids, true)
+		out, err := s.DeleteModels(ids, true, PlatformProcess)
 		time.Sleep(20 * time.Millisecond) // and keep flowing after it
 		close(stop)
 		slowest, count := during()
@@ -318,7 +318,7 @@ func TestDeleteModelsRunsAsManyStatementsForAnyBatchSize(t *testing.T) {
 	run := func(ids []uint) int64 {
 		t.Helper()
 		statements.Store(0)
-		out, err := s.DeleteModels(ids, true)
+		out, err := s.DeleteModels(ids, true, PlatformProcess)
 		if err != nil {
 			t.Fatal(err)
 		}

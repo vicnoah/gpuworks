@@ -241,6 +241,7 @@ var coreRouteActions = map[string]auth.Action{
 	"GET /api/v1/deployments/{id}":                   auth.ActionDeploymentsRead,
 	"GET /api/v1/deployments/{id}/candidates":        auth.ActionDeploymentsRead,
 	"GET /api/v1/deployments/{id}/draft":             auth.ActionDeploymentsRead,
+	"GET /api/v1/deployments/{id}/example":           auth.ActionDeploymentsRead,
 	"PUT /api/v1/deployments/{id}":                   auth.ActionDeploymentsUpdate,
 	"PUT /api/v1/deployments/{id}/requirements":      auth.ActionDeploymentsUpdate,
 	"PUT /api/v1/deployments/{id}/routing":           auth.ActionDeploymentsUpdate,
@@ -394,6 +395,7 @@ var coreRouteActions = map[string]auth.Action{
 	"GET /api/v1/analytics/quality":   auth.ActionUsageRead,
 	"GET /api/v1/analytics/gpu-time":  auth.ActionUsageRead,
 	"GET /api/v1/analytics/key-usage": auth.ActionUsageReadKeys,
+	"GET /api/v1/limits":              auth.ActionLimitsRead,
 
 	// Server.
 	"GET /api/v1/updates":                       auth.ActionServerUpgrade,

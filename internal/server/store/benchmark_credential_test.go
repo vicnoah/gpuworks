@@ -23,7 +23,7 @@ func TestAdmissionRoundFailsAnExpiredCredential(t *testing.T) {
 	if err := s.db.Model(&BenchmarkRun{}).Where("id = ?", canceled.ID).Updates(map[string]any{"state": "canceled", "admitted_at": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CancelBenchmarkRun(holder.ID, "canceled by user"); err != nil {
+	if err := s.InTenant(DefaultTenantID).CancelBenchmarkRun(holder.ID, "canceled by user"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.AdmitBenchmarkRuns(BenchmarkAdmissionRound{

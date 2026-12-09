@@ -71,7 +71,7 @@ func (w *world) rowBatch() row {
 		}
 		var batch *store.Batch
 		if !w.env.EventuallyNoFail(60*time.Second, func() bool {
-			batch, err = w.env.Store().GetBatch(created.ID)
+			batch, err = w.env.Store().InTenant(store.DefaultTenantID).GetBatch(created.ID)
 			return err == nil && batch.Status == store.BatchCompleted
 		}) {
 			t.Fatalf("batch %s did not complete: %+v %v", created.ID, batch, err)
@@ -343,7 +343,7 @@ func (w *world) rowBenchmark() row {
 			if run := w.benchmarkDone(t, inflight); run.EndedAt == nil || !run.EndedAt.After(r.done) {
 				t.Fatalf("the in-flight benchmark finished before the rotation was over: %+v", run)
 			}
-			serving, err := w.env.Store().DeploymentsByServedName("c1-rotated")
+			serving, err := w.env.Store().DeploymentsByServedName(store.DefaultTenantID, "c1-rotated")
 			if err != nil || len(serving) == 0 {
 				t.Fatalf("no active deployment serves c1-rotated: %v", err)
 			}

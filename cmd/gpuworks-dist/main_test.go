@@ -102,6 +102,13 @@ func TestAssembleWritesASignedTree(t *testing.T) {
 	if index.ImageCatalogV5 == nil || index.ImageCatalogV4 == nil || index.ImageCatalogV5.Path == index.ImageCatalogV4.Path {
 		t.Fatalf("index catalogs = v5 %+v v4 %+v", index.ImageCatalogV5, index.ImageCatalogV4)
 	}
+	if index.ImageCatalogV6 == nil || index.CurrentImageCatalog() != index.ImageCatalogV6 {
+		t.Fatal("new readers must receive the full schema 6 catalog")
+	}
+	v5 := readTree(t, in.OutDir, index.ImageCatalogV5.Path)
+	if old, err := manifest.Parse(v5); err != nil || old.SchemaVersion != 5 || !old.IsLegacyProjection() || bytes.Contains(v5, []byte("\"vllm_omni\"")) || !bytes.Contains(v5, []byte("\"kv_offload\"")) {
+		t.Fatalf("schema 5 projection lost compatibility: %v", err)
+	}
 	selection := readTree(t, in.OutDir, index.ImageCatalogV4.Path)
 	if m, err := manifest.Parse(selection); err != nil || m.SchemaVersion != manifest.SelectionSchema || m.CatalogVersion != index.ImageCatalogV4.Version || !m.IsLegacyProjection() {
 		t.Fatalf("schema 4 catalog %+v: %v", m.CatalogVersion, err)

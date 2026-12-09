@@ -124,3 +124,30 @@ func Lookup(id string) (Backend, bool) {
 	}
 	return nil, false
 }
+
+// DGPUComputeLimited reports whether the platform limits an NVIDIA slice's
+// compute; at 0 or 100 per cent it does not.
+func DGPUComputeLimited(smLimitPct int) bool { return smLimitPct > 0 && smLimitPct < 100 }
+
+// DGPULimitEnvKey reports whether HAMi-core reads key for a limit the
+// platform sets on an NVIDIA slice, so that the workload's own value is
+// dropped rather than lifting it: a per-card key wins over the global one
+// (CUDA_DEVICE_*_LIMIT_<i>), GPU_CORE_UTILIZATION_POLICY=DISABLE turns the
+// compute limiter off, and the shared-region path decides which limits are
+// read; CUDA_REDIRECT names the library HAMi-core resolves the CUDA driver
+// calls from, so a real libcuda there skips every limit. Memory is always
+// the platform's; compute only when it is limited. Checked against the
+// HAMi-core source the embedded library is built from (5496322): it reads
+// no other key that sets or lifts a limit. The agent drops these keys and
+// the server warns that they are ignored, from this one list.
+func DGPULimitEnvKey(key string, computeLimited bool) bool {
+	switch {
+	case key == DGPUEnvMemoryCache, key == DGPUEnvMemoryLimit, key == DGPUEnvRedirect,
+		strings.HasPrefix(key, DGPUEnvMemoryLimitPrefix):
+		return true
+	case key == DGPUEnvSMLimit, strings.HasPrefix(key, DGPUEnvSMLimit+"_"),
+		key == DGPUEnvSMPolicy:
+		return computeLimited
+	}
+	return false
+}

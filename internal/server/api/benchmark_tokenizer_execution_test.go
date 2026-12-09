@@ -68,7 +68,7 @@ func TestServerBenchmarkPersistsTokenizerFailureWithoutMeasurements(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
 		Name: "tokenizer warning", BaseURL: fixture.URL, Model: "m", LoadOrigin: "server",
 		Dataset: `{"kind":"random","input_tokens":2,"output_tokens":1}`,
 		Mode:    "grid", Search: `{"concurrency":[1],"isl":[2],"osl":[1],"requests_per_point_multiplier":1}`,
@@ -86,7 +86,7 @@ func TestServerBenchmarkPersistsTokenizerFailureWithoutMeasurements(t *testing.T
 	if persisted.State != "failed" || !strings.Contains(persisted.Error, "tokenizer") || !strings.Contains(persisted.Verdict, `"kind":"failed"`) || !strings.Contains(persisted.Warnings, proto.BenchmarkWarningTokenizerLoad) {
 		t.Fatalf("run after tokenizer failure = %+v", persisted)
 	}
-	points, err := st.ListBenchmarkPoints(run.ID)
+	points, err := st.InTenant(store.DefaultTenantID).ListBenchmarkPoints(run.ID)
 	if err != nil || len(points) != 0 {
 		t.Fatalf("server-origin curve points=%+v err=%v", points, err)
 	}
@@ -104,7 +104,7 @@ func TestTokenizerTransportFailurePersistsOnlySafeDiagnostic(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	run, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "safe tokenizer failure", Model: "m", LoadOrigin: "server", TokenizerRef: ref, Dataset: `{"kind":"random"}`, Search: `{}`, Mode: "sla"}, store.BenchmarkConflictStart)
+	run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "safe tokenizer failure", Model: "m", LoadOrigin: "server", TokenizerRef: ref, Dataset: `{"kind":"random"}`, Search: `{}`, Mode: "sla"}, store.BenchmarkConflictStart)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -204,8 +205,17 @@ func TestEvaluateForecastsAPullAndOnlyForNamedNodes(t *testing.T) {
 		t.Fatalf("weights forecast = %+v", forecast)
 	}
 
-	automatic := evaluateAcquisition(t, env, map[string]any{"model_id": model.ID, "engine": "vllm"})
-	if len(automatic.Acquisition.Nodes) != 0 {
-		t.Fatalf("an automatic placement got a forecast: %+v", automatic.Acquisition.Nodes)
+	// A single-node request that names no node and states no mode is placed
+	// automatically, as an explicit "auto" is: the forecast follows the node
+	// the evaluation picked. One that says "manual" and names no node gets
+	// no forecast - no node is known.
+	silent := evaluateAcquisition(t, env, map[string]any{"model_id": model.ID, "engine": "vllm"})
+	explicit := evaluateAcquisition(t, env, map[string]any{"model_id": model.ID, "engine": "vllm", "placement_mode": "auto"})
+	if len(explicit.Acquisition.Nodes) != 1 || !reflect.DeepEqual(silent.Acquisition.Nodes, explicit.Acquisition.Nodes) {
+		t.Fatalf("a request without a mode previews %+v, an automatic one %+v", silent.Acquisition.Nodes, explicit.Acquisition.Nodes)
+	}
+	manual := evaluateAcquisition(t, env, map[string]any{"model_id": model.ID, "engine": "vllm", "placement_mode": "manual"})
+	if len(manual.Acquisition.Nodes) != 0 {
+		t.Fatalf("a manual request naming no node got a forecast: %+v", manual.Acquisition.Nodes)
 	}
 }

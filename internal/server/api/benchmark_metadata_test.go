@@ -32,13 +32,13 @@ func TestBenchmarkCorruptMetadataReturnsJSONError(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = st.Close() })
-			healthy, err := st.CreateBenchmarkRun(&store.BenchmarkRun{Name: "healthy", State: "done", Dataset: `{"kind":"random"}`}, store.BenchmarkConflictStart)
+			healthy, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{Name: "healthy", State: "done", Dataset: `{"kind":"random"}`}, store.BenchmarkConflictStart)
 			if err != nil {
 				t.Fatal(err)
 			}
 			broken := &store.BenchmarkRun{Name: "broken", State: "done", Dataset: `{}`, Search: `{}`, TargetSnapshot: `{}`, Progress: `{}`, Verdict: `{}`}
 			tc.corrupt(broken)
-			broken, err = st.CreateBenchmarkRun(broken, store.BenchmarkConflictStart)
+			broken, err = st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(broken, store.BenchmarkConflictStart)
 			if err != nil {
 				t.Fatal(err)
 			}

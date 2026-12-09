@@ -12,19 +12,21 @@ func (s *Store) OfflineImageBlobRows(ctx context.Context) ([]Image, error) {
 	return rows, err
 }
 
-// BenchmarkTokenizerRows returns benchmark runs that name a tokenizer, with
-// where their load comes from: whether the reference is a file the server
-// keeps is for the caller to decide.
+// BenchmarkTokenizerRows returns benchmark runs of every tenant that name a
+// tokenizer, with where their load comes from: whether the reference is a
+// file the server keeps is for the caller to decide. A member holds every
+// tenant's files.
 func (s *Store) BenchmarkTokenizerRows(ctx context.Context) ([]BenchmarkRun, error) {
 	var rows []BenchmarkRun
-	err := s.db.WithContext(ctx).Model(&BenchmarkRun{}).Select("id", "load_origin", "tokenizer_ref").Where("tokenizer_ref <> ''").Find(&rows).Error
+	err := acrossTenants(s.db.WithContext(ctx)).db.Model(&BenchmarkRun{}).Select("id", "load_origin", "tokenizer_ref").Where("tokenizer_ref <> ''").Find(&rows).Error
 	return rows, err
 }
 
-// BenchmarkDetailRows returns benchmark points that name a detail file.
+// BenchmarkDetailRows returns benchmark points of every tenant that name a
+// detail file.
 func (s *Store) BenchmarkDetailRows(ctx context.Context) ([]BenchmarkPoint, error) {
 	var rows []BenchmarkPoint
-	err := s.db.WithContext(ctx).Model(&BenchmarkPoint{}).Select("detail_path").Where("detail_path <> ''").Find(&rows).Error
+	err := acrossTenants(s.db.WithContext(ctx)).db.Model(&BenchmarkPoint{}).Select("detail_path").Where("detail_path <> ''").Find(&rows).Error
 	return rows, err
 }
 

@@ -254,11 +254,26 @@ export default function UpdatesCard() {
             </Space>
           );
         }
-        // A cluster member is not offered the single-server command: it
-        // refuses there too. Without a channel it upgrades from an archive.
-        const offerCommand = status?.server.self_upgrade_blocker !== "cluster_member";
-        // A settings tab that upgrades the cluster takes the package there.
-        const clusterTab = offerCommand ? undefined : clusterUpgradeTab();
+        // The command that upgrades the server on its host, if any, is the
+        // server's: the page shows it as sent and builds none of its own.
+        const hostCommand = status?.server.upgrade_command;
+        // An older install straight in the agent's shared root, which root
+        // keeps: it says why before the command.
+        if (status?.server.self_upgrade_blocker === "shared_root" && hostCommand) {
+          return (
+            <div className="flex flex-col items-start gap-0.5">
+              {browseVersions}
+              <span className="text-muted-foreground">{t("updates.sharedRootUpgrade", { dir })} <HelpTip content={t("updates.sharedRootUpgradeHelp")} /></span>
+              <span className="inline-flex items-center gap-1"><code className="font-mono">{hostCommand}</code>
+                <CopyButton size="small" text={hostCommand} label={tCommon("gpuHealth.copyCommand")} />
+              </span>
+            </div>
+          );
+        }
+        // A cluster member gets no command from the server: the single-server
+        // upgrade refuses there too. A settings tab that upgrades the cluster
+        // takes the package there.
+        const clusterTab = status?.server.self_upgrade_blocker === "cluster_member" ? clusterUpgradeTab() : undefined;
         if (clusterTab) {
           const tab = t(clusterTab.labelKey);
           return (
@@ -268,12 +283,11 @@ export default function UpdatesCard() {
             </div>
           );
         }
-        const command = hasChannel ? "sudo gpuworks upgrade" : "sudo gpuworks upgrade --archive <file>";
         return (
           <Space direction="vertical" size={2}>
             {browseVersions}
-            {offerCommand && <span className="inline-flex items-center gap-1"><Text code>{command}</Text>
-              <CopyButton size="small" text={command} label={tCommon("gpuHealth.copyCommand")} />
+            {hostCommand && <span className="inline-flex items-center gap-1"><Text code>{hostCommand}</Text>
+              <CopyButton size="small" text={hostCommand} label={tCommon("gpuHealth.copyCommand")} />
             </span>}
             {status?.server.self_upgrade_blocker && <Text type="secondary">{t(`updates.blocker.${status.server.self_upgrade_blocker}`, { defaultValue: status.server.self_upgrade_blocker })}</Text>}
           </Space>
@@ -400,7 +414,7 @@ export default function UpdatesCard() {
         </section>
       </div>
       {status && <VersionDrawer open={picker} canInstall={status.server.self_upgrade}
-        blocker={status.server.self_upgrade_blocker ? t(`updates.blocker.${status.server.self_upgrade_blocker}`, { defaultValue: status.server.self_upgrade_blocker }) : undefined}
+        blocker={status.server.self_upgrade_blocker ? t(`updates.blocker.${status.server.self_upgrade_blocker}`, { defaultValue: status.server.self_upgrade_blocker, dir: status.server.install_dir }) : undefined}
         server={status.server} channel={status.channel} initial={choice} problem={problem} onRefresh={() => setProblem("")}
         onClose={() => setPicker(false)} onChoose={release => { setChoice(release.version); setPicker(false); setConfirmed({channel:status.channel, release}); }} />}
       <Dialog open={Boolean(confirmed)} onOpenChange={open => { if (!open) returnToPicker(); }}>

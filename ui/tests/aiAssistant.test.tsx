@@ -386,6 +386,8 @@ test("a long chain of thought shows only its newest part", async () => {
 
 test("stepDetail names what each tool read", () => {
   assert.equal(stepDetail("call_api", '{"path":"/api/v1/nodes","jq":".items[] | {name, state}"}'), "GET /api/v1/nodes · jq: .items[] | {name, state}");
+  // A preview through call_api names its own method.
+  assert.equal(stepDetail("call_api", '{"path":"/api/v1/evaluate","method":"post","body":{"model_id":86}}'), "POST /api/v1/evaluate");
   assert.equal(stepDetail("call_api", '{"path":"/api/v1/metrics/query","query":{"metric":"gpuworks_gpu_utilization","range":"1h"}}'), "GET /api/v1/metrics/query?metric=gpuworks_gpu_utilization&range=1h");
   assert.equal(stepDetail("search_api", '{"query":"node disk"}'), "node disk");
   assert.equal(stepDetail("search_metrics", '{"query":"rdma"}'), "rdma");

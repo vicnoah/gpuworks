@@ -41,7 +41,6 @@ type materialReceiver struct {
 	mu       sync.Mutex
 	syncFile func(*os.File) error
 	syncDir  func(string) error
-	onChange func()
 	log      *slog.Logger
 }
 
@@ -224,9 +223,6 @@ func (receiver *materialReceiver) receive(ctx context.Context, digest string, so
 		if err := verifyMaterialFile(final, digest, count); err != nil {
 			return receipt, err
 		}
-	} else if receiver.onChange != nil {
-		// The final inode is visible now, including when a later fsync fails.
-		receiver.onChange()
 	}
 	// The receipt follows a directory sync that includes only the final name.
 	stage = "temporary_remove"
