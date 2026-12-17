@@ -44,6 +44,10 @@ done
   server=$(gw_line_value "$line" SERVER)
   echo "process ${server:--} $(printf '%s\n' "$line" | gw_arg state)"
 done
+kube_id="/opt/gpuworks/kube-node""-token.json"
+if [ -f "$kube_id" ]; then
+  echo "kube_token /opt/gpuworks"
+fi
 exit 0`
 
 // ExistingAgent is what an install would replace or run beside on a host.
@@ -57,26 +61,31 @@ type ExistingAgent struct {
 	ProcessServers []string
 	// ProcessStates are the distinct --state directories of running agents.
 	ProcessStates []string
+	// KubeTokenStates are state directories holding kube-node-token.json from
+	// a Kubernetes DaemonSet agent already managing this host.
+	KubeTokenStates []string
 }
 
 // Found reports whether the host already has a gpuworks agent.
 func (e ExistingAgent) Found() bool {
-	return e.Unit || len(e.ProcessServers) > 0 || len(e.ProcessStates) > 0
+	return e.Unit || len(e.ProcessServers) > 0 || len(e.ProcessStates) > 0 || len(e.KubeTokenStates) > 0
 }
 
 // Replaces reports whether installing for serverURL replaces an agent: the
 // shared unit, or (without one) an agent for this server started by hand,
 // which the rootless start stops. Agents for other servers outside the unit
-// keep running.
+// keep running. A host holding kube-node-token.json is also treated as
+// occupied so manual SSH installation does not overwrite a Kubernetes node.
 func (e ExistingAgent) Replaces(serverURL string) bool {
-	return e.Unit || slices.Contains(e.outsideUnit(), trimServer(serverURL))
+	return e.Unit || len(e.KubeTokenStates) > 0 || slices.Contains(e.outsideUnit(), trimServer(serverURL))
 }
 
 // ReplacesNohup reports whether a nohup install into stateDir replaces an
 // agent: only one running from that directory, which the start stops. The
 // unit and agents in other directories keep running beside it.
 func (e ExistingAgent) ReplacesNohup(stateDir string) bool {
-	return slices.Contains(e.ProcessStates, strings.TrimRight(strings.TrimSpace(stateDir), "/"))
+	dir := strings.TrimRight(strings.TrimSpace(stateDir), "/")
+	return slices.Contains(e.ProcessStates, dir) || slices.Contains(e.KubeTokenStates, dir)
 }
 
 // outsideUnit are the servers of running agents the unit does not account for.
@@ -111,10 +120,15 @@ func parseExistingAgent(out string) ExistingAgent {
 			if state = strings.TrimRight(strings.TrimSpace(state), "/"); state != "" && !slices.Contains(found.ProcessStates, state) {
 				found.ProcessStates = append(found.ProcessStates, state)
 			}
+		case "kube_token":
+			if state := strings.TrimRight(strings.TrimSpace(server), "/"); state != "" && !slices.Contains(found.KubeTokenStates, state) {
+				found.KubeTokenStates = append(found.KubeTokenStates, state)
+			}
 		}
 	}
 	sort.Strings(found.ProcessServers)
 	sort.Strings(found.ProcessStates)
+	sort.Strings(found.KubeTokenStates)
 	return found
 }
 
@@ -197,6 +211,9 @@ func existingAgentDetail(found ExistingAgent, serverURL string) string {
 	}
 	if len(others) > 0 {
 		parts = append(parts, "agents for other servers ("+strings.Join(others, ", ")+") run outside the gpuworks-agent service; installing leaves them running")
+	}
+	if len(found.KubeTokenStates) > 0 {
+		parts = append(parts, "a Kubernetes DaemonSet agent identity file (kube-node-token.json) exists in "+strings.Join(found.KubeTokenStates, ", ")+"; remove the node from Kubernetes before installing a standalone host agent")
 	}
 	return strings.Join(parts, "; ")
 }

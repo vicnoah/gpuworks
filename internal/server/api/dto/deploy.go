@@ -232,6 +232,8 @@ type Deployment struct {
 	// replaces. Both are omitted when there is nothing to report.
 	LaunchConfigChangedAt *time.Time `json:"launch_config_changed_at,omitempty"`
 	OutdatedInstances     int        `json:"outdated_instances,omitempty"`
+	// ImageSourcesOutdated: its template now lists other image sources (ADR 0038, 2026-12-09 amendment).
+	ImageSourcesOutdated bool `json:"image_sources_outdated,omitempty"`
 	// PlacementStatus is set while replicas of an ordinary single-node
 	// deployment have no instance.
 	PlacementStatus *DeploymentPlacementStatus `json:"placement_status,omitempty"`
@@ -530,8 +532,7 @@ type DeployRequest struct {
 	// CPU and memory limits (ADR 0121). Absent on create inherits both; absent
 	// on an edit keeps what the deployment states.
 	ContainerResources *ContainerResourcesRequest `json:"container_resources,omitempty"`
-	// HealthCheck turns the server's health check of the deployment on or
-	// off; absent, it is on when the model serves chat or embeddings.
+	// HealthCheck defaults to on when the deployment has a supported operation.
 	HealthCheck *bool `json:"health_check,omitempty"`
 	// HealthCheckThresholdSec is how long a check waits for its reply,
 	// 1–600 seconds; 0 (or absent) is 60.

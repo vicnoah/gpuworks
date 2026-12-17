@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -62,6 +63,36 @@ type ContainerMount struct {
 	SizeHint      string `json:"size_hint,omitempty"`
 	ReadOnly      bool   `json:"read_only,omitempty"`
 	Purpose       string `json:"purpose,omitempty"`
+}
+
+// RequestContainerOverrides projects a stored container_overrides object onto
+// what a request may state, for draft responses and edit comparisons: the
+// fields ContainerOverrides declares, as it encodes them (ADR 0114, decision
+// 6 and the 2026-12-04 amendment). A key a row holds but the type does not
+// declare (an earlier mounts, storage, readonly or volumes) never took effect
+// and is left out, so a draft written back unchanged is a valid request that
+// changes nothing. An object the type cannot read is given back as it is.
+func RequestContainerOverrides(stored map[string]any) map[string]any {
+	if stored == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return maps.Clone(stored)
+	}
+	var overrides ContainerOverrides
+	if err := json.Unmarshal(encoded, &overrides); err != nil {
+		return maps.Clone(stored)
+	}
+	encoded, err = json.Marshal(overrides)
+	if err != nil {
+		return maps.Clone(stored)
+	}
+	var request map[string]any
+	if err := json.Unmarshal(encoded, &request); err != nil {
+		return maps.Clone(stored)
+	}
+	return request
 }
 
 // DecodeContainerOverrides reads the container_overrides object of a request

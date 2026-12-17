@@ -79,6 +79,10 @@ func (c *handoverCluster) inflightWork() []inflight {
 		// unplanned lead move.
 		{row: "D3", events: []string{"E4t", "E4"}, begin: c.downloadsAfterTheEvent},
 		{row: "C3 in flight", begin: c.sleepAcrossTheEvent},
+		// The minute's card time sample the leader's term takes (metering).
+		{row: "M1", begin: c.meteringAcrossTheEvent},
+		// The debug session the leader's term holds (debug_session).
+		{row: "T1", begin: c.debugSessionAcrossTheEvent},
 		// The rent's answer is held for createHeld only, so it begins
 		// last, and its in-flight check runs first.
 		{row: "C12", begin: c.rentAcrossTheEvent},

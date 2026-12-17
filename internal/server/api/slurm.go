@@ -13,7 +13,6 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
-	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 	"gpuworks.ai/gpuworks/internal/server/slurmboot"
@@ -218,10 +217,9 @@ func (a *apiHandlers) listSlurmClusters(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	claims, _ := a.claimsFromRequest(r)
-	// The assistant reads this list as the asking administrator but never
-	// gets the commands: they carry the enrollment token.
-	admin := claims.May(auth.ActionClustersManage) && !isAssistantRead(r)
+	// The commands carry the enrollment token: they go only to whoever is
+	// offered it (enrollmentOffered), never to the assistant.
+	admin := a.enrollmentOffered(r)
 	views, err := a.slurmViews(r.Context(), rows)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -289,7 +287,7 @@ func (a *apiHandlers) createSlurmCluster(w http.ResponseWriter, r *http.Request)
 	if a.d.Log != nil {
 		a.d.Log.Info("slurm cluster created", "cluster", created.Name, "uuid", created.UUID)
 	}
-	view, err := a.slurmClusterView(r.Context(), *created, true)
+	view, err := a.slurmClusterView(r.Context(), *created, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -312,7 +310,7 @@ func (a *apiHandlers) revokeSlurmCluster(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	view, err := a.slurmClusterView(r.Context(), *c, true)
+	view, err := a.slurmClusterView(r.Context(), *c, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

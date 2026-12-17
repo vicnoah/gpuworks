@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -33,6 +34,32 @@ func HashPassword(pw string) (string, error) {
 	), nil
 }
 
+// noAccountHash is a hash with the parameters HashPassword uses, of an
+// all-zero salt and key, so no password matches it: checking a password
+// against it costs what checking one against an account does.
+var noAccountHash = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+	argon2.Version, argonMemory, argonTime, argonThreads,
+	base64.RawStdEncoding.EncodeToString(make([]byte, argonSaltLen)),
+	base64.RawStdEncoding.EncodeToString(make([]byte, argonKeyLen)))
+
+// RefusePassword does the work of checking pw against an account and
+// refuses it. A sign-in whose account does not exist (an unknown username,
+// or a tenant slug no tenant has) calls it, so it answers no sooner than a
+// wrong password does and the time taken tells nobody which accounts or
+// tenants exist.
+func RefusePassword(pw string) bool {
+	VerifyPassword(pw, noAccountHash)
+	return false
+}
+
+// passwordChecks counts the passwords this process has hashed to check
+// them, against an account or noAccountHash (PasswordChecks).
+var passwordChecks atomic.Uint64
+
+// PasswordChecks is how many passwords this process has hashed to check
+// them. Tests read it to show a refusal did the work of a check.
+func PasswordChecks() uint64 { return passwordChecks.Load() }
+
 // VerifyPassword checks a password against an encoded argon2id hash.
 func VerifyPassword(pw, encoded string) bool {
 	parts := strings.Split(encoded, "$")
@@ -54,6 +81,7 @@ func VerifyPassword(pw, encoded string) bool {
 	if err != nil {
 		return false
 	}
+	passwordChecks.Add(1)
 	got := argon2.IDKey([]byte(pw), salt, uint32(time), uint32(memory), uint8(threads), uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }

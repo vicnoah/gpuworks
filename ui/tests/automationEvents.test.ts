@@ -55,6 +55,31 @@ test("waiting, giving up and yielding entries name the instances, the wait and w
   assert.equal(text("SCHEDULE_ACTION_FAILED", { trigger: "schedule", action: "sleep", reason: "deployment cannot sleep", reason_code: "SLEEP_NOT_ENABLED", schedule_id: 3 }), "Scheduled sleep failed: deployment cannot sleep");
 });
 
+test("an overlap on a card names the other deployment and the card, in both languages", async () => {
+  const en = await texts("en");
+  assert.equal(
+    en("RESIDENCY_OVERLAP", { for_deployment: 7, node_id: 2, gpu: 0, instances: [uuid] }),
+    "Awake on GPU 0 together with deployment #7, though the card cannot hold both: it gives way by its yield policy",
+  );
+  // Another tenant's deployment is not named (the API drops for_deployment).
+  assert.equal(
+    en("RESIDENCY_OVERLAP", { for_other_tenant: true, node_id: 2, gpu: 1, instances: [uuid] }),
+    "Awake on GPU 1 together with another deployment, though the card cannot hold both: it gives way by its yield policy",
+  );
+  const zh = await texts("zh");
+  assert.equal(zh("RESIDENCY_OVERLAP", { for_deployment: 7, node_id: 2, gpu: 0, instances: [uuid] }), "与 部署 #7 同时醒在 GPU 0 上，这张卡放不下两者：按出让策略让卡");
+});
+
+test("a wake that did not land within the limit names the instances and the limit, in both languages", async () => {
+  const en = await texts("en");
+  assert.equal(
+    en("WAKE_NOT_LANDED", { instances: [uuid], limit_sec: 600, waited_sec: 660 }),
+    "The wake of instance 01234567 did not finish within 10 min: it counts as failed, and the sleep ordered since went ahead",
+  );
+  const zh = await texts("zh");
+  assert.equal(zh("WAKE_NOT_LANDED", { instances: [uuid], limit_sec: 600 }), "实例 01234567 的唤醒在 10 分钟内没有完成：按失败处理，之后下达的休眠照常执行");
+});
+
 test("the same entries read in Chinese, and a payload without params still renders", async () => {
   const text = await texts("zh");
   assert.equal(text("AUTO_SLEEP", { trigger: "idle", level: 2, idle_sec: 900 }), "已休眠（L2），无抢占时自动休眠（15 分钟内没有请求）");
@@ -90,4 +115,14 @@ test("a failed sleep that was ordered to give GPUs up is not worded as a schedul
   assert.equal(en("SCHEDULE_ACTION_FAILED", { trigger: "preempt", action: "sleep", reason: "engine busy" }), "Failed to sleep to give up GPUs: engine busy");
   const zh = await texts("zh");
   assert.equal(zh("SCHEDULE_ACTION_FAILED", { trigger: "preempt", action: "sleep", reason: "引擎忙" }), "让出 GPU 时休眠失败：引擎忙");
+});
+
+test("a scheduled sleep a wake in flight outlasted says why it was given up, in both languages", async () => {
+  const params = { trigger: "schedule", action: "sleep", level: 2, schedule_id: 3, scheduled_at: "2026-10-25T22:00:00Z", reason_code: "SLEEP_WAKE_IN_FLIGHT" };
+  const en = await texts("en");
+  assert.equal(en("SCHEDULE_ACTION_SKIPPED", params), "Scheduled sleep skipped: the deployment was still waking when its time came, and stayed so past the catch-up window");
+  const zh = await texts("zh");
+  assert.equal(zh("SCHEDULE_ACTION_SKIPPED", params), "定时休眠已跳过：到点时部署还在唤醒，直到超出补执行的时间窗口仍未醒来");
+  // Another reason keeps the platform-limit wording.
+  assert.notEqual(en("SCHEDULE_ACTION_SKIPPED", { ...params, reason_code: "PLATFORM_LOCKED" }), en("SCHEDULE_ACTION_SKIPPED", params));
 });

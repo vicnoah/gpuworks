@@ -5,6 +5,8 @@
 package deploy
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +20,34 @@ import (
 func ReverseArgs(engine string, args []string) (map[string]any, []string, error) {
 	params, _, residual, _, err := reverseArgs(engine, args)
 	return params, residual, err
+}
+
+// SharedFlagParamKeys lists every dictionary key of a flag kept whole in
+// the given argv. For example, vLLM's --speculative-config also owns the draft
+// model key when its JSON omits the model. Single-key flags are excluded.
+func SharedFlagParamKeys(engine string, args []string) ([]string, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	adapter, err := SelectEngine(engine)
+	if err != nil {
+		return nil, err
+	}
+	_, _, residual, _, err := reverseArgs(adapter.Name(), args)
+	if err != nil {
+		return nil, err
+	}
+	byFlag := flagIndex(adapter.Name())
+	keys := map[string]struct{}{}
+	for _, token := range residual {
+		flag, _, _ := splitInlineFlag(token)
+		if entries := byFlag[flag]; len(entries) > 1 {
+			for _, entry := range entries {
+				keys[entry.spec.Key] = struct{}{}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(keys)), nil
 }
 
 // reverseArgs additionally reports which flag carried each key, which is what

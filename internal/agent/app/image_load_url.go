@@ -278,11 +278,11 @@ func imageDownloadRetryable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	var status *download.StatusError
-	if errors.As(err, &status) {
-		// 408, 429 and 5xx are a server in trouble; any other answer is its
-		// word on the file.
-		return status.Code == http.StatusRequestTimeout || status.Code == http.StatusTooManyRequests || status.Code >= 500
+	// A transient answer (download.Answer.Transient) is a server in
+	// trouble; any other answer is its word on the file. Any other failure
+	// may pass: the attempts are bounded.
+	if answer, ok := download.AnswerOf(err); ok {
+		return answer.Transient()
 	}
 	return true
 }

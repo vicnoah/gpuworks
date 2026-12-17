@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/extpkg"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/pluginbridge"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 )
@@ -45,6 +46,9 @@ func (o Options) pluginInstall(log *slog.Logger, args []string, stdout io.Writer
 		return err
 	}
 	defer st.Close()
+	if err := refuseOnCluster(st, pluginbridge.ClusterActionInstall); err != nil {
+		return err
+	}
 	owners, err := installedFeatureOwners(h)
 	if err != nil {
 		return err
@@ -151,6 +155,22 @@ func onePackageID(fs *flag.FlagSet, name string, args []string) (string, error) 
 		return "", fmt.Errorf("plugin %s needs exactly one package id", name)
 	}
 	return ids[0], nil
+}
+
+// refuseOnCluster refuses action (pluginbridge.ClusterActionInstall or
+// ClusterActionUpgrade) when the database belongs to a control-plane
+// cluster, before the package is read: the package would be on this member
+// only (pluginbridge.RefuseOnCluster). A database with no cluster identity
+// is a single server's.
+func refuseOnCluster(st *store.Store, action string) error {
+	_, err := st.ClusterIdentity(context.Background())
+	if errors.Is(err, store.ErrClusterNotInitialized) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read whether this database belongs to a cluster: %w", err)
+	}
+	return pluginbridge.RefuseOnCluster(action, "")
 }
 
 // openStoppedHost is openHost for a command that needs the server stopped:

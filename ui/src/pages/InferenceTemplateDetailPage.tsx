@@ -1,24 +1,38 @@
-import { playgroundRoute } from "./playground/route";
+import { DetailList } from "../components/ui/detail-list";
+import { Fact } from "./inferenceTemplates/SpecFacts";
+import TemplateSpecDetails from "./inferenceTemplates/TemplateSpecDetails";
+import TemplateExportButton from "./inferenceTemplates/TemplateExportButton";
 import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Button, Descriptions, Drawer, Empty, Input, Modal, Popconfirm, Segmented, Space, Spin, Tabs, Tag, Typography, message } from "antd";
-import type { TextAreaRef } from "antd/es/input/TextArea";
-import { ArrowLeftOutlined, CloseCircleOutlined, CopyOutlined, DeleteOutlined, EditOutlined, RocketOutlined, SaveOutlined, UndoOutlined } from "@ant-design/icons";
+import SaveIcon from "@hugeicons/core-free-icons/FloppyDiskIcon";
+import { createHugeIcon } from "../lib/huge-icon";
+import { useIcon } from "../lib/icon-context";
+import CopyButton from "../components/CopyButton";
+import { Textarea } from "../components/ui/textarea";
+import { Notice } from "../ui-kit/Notice";
+import { Segmented } from "../ui-kit/Segmented";
+import { SideDrawer } from "../ui-kit/SideDrawer";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { api, type EvaluateResponse, type InferenceSpec, type InferenceTemplate, type InferenceTemplateDetail, type InferenceTemplateIssue } from "../api";
 import { APIError, apiErrorText } from "../apiError";
-import { Button as ActionButton } from "../components/ui/button";
+import { Badge } from "../components/ui/badge";
+import { Tooltip } from "../components/ui/tooltip";
+import { ConfirmPopover } from "../ui-kit/ConfirmPopover";
+import { Button } from "../components/ui/button";
+import { DropdownContent, DropdownMenu, DropdownTrigger } from "../components/ui/dropdown";
+import { MenuItem } from "../components/ui/menu-item";
 import { ConsoleIcon } from "../ui-kit/consoleIcons";
 import { Result } from "../ui-kit/Result";
-import { confirm, message as feedback } from "../ui-kit/feedback";
+import { confirm, message } from "../ui-kit/feedback";
+import EmptyState from "../components/EmptyState";
 import TemplateWarnings from "../components/TemplateWarnings";
 import PageHeader from "../components/PageHeader";
-import MarkdownContent from "../components/MarkdownContent";
 import VendorLogo from "../components/VendorLogo";
 import { useVendorDictionary } from "../hooks/useVendorDictionary";
-import { compareVendors, vendorFallbackName } from "../vendors";
-import { compactModelMetadata, editErrorOf, predicateLabel, specDisplayName, yamlModelID } from "./inferenceTemplateFlat.ts";
+import { compareVendors } from "../vendors";
+import { vendorName } from "../vendorName";
+import { compactModelMetadata, editErrorOf, specChoiceLabel, specDisplayName, yamlModelID } from "./inferenceTemplateFlat.ts";
 import { engineOptionLabel } from "../engineLabels";
 import { inputModalityLabelKey, inputModalitiesOf, operationLabelKey, operationTypesOf } from "../modelInference";
 
@@ -39,6 +53,7 @@ class EditorBoundary extends Component<{ children: ReactNode; fallback: ReactNod
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
+const Save = createHugeIcon(SaveIcon);
 const GIB = 1024 ** 3;
 
 interface EditError { message: string; line?: number }
@@ -46,6 +61,8 @@ interface EditError { message: string; line?: number }
 export default function InferenceTemplateDetailPage() {
   const { t, i18n } = useTranslation("inferenceTemplates");
   const { t: tCommon } = useTranslation("common");
+  const Back = useIcon("arrow-left");
+  const Loading = useIcon("loader");
   const navigate = useNavigate();
   const params = useParams();
   const [search, setSearch] = useSearchParams();
@@ -150,10 +167,10 @@ export default function InferenceTemplateDetailPage() {
     finally { if (request === previewRequest.current) setPreviewLoading(false); }
   };
 
-  const clone = async () => {
+  const clone = async (spec?: InferenceSpec) => {
     if (!model) return;
     try {
-      const copy = await api.cloneInferenceTemplate(model.model_id);
+      const copy = await api.cloneInferenceTemplate(model.model_id, undefined, undefined, spec);
       const next = new URLSearchParams({ edit: "1" });
       if (search.get("from")) next.set("from", search.get("from")!);
       navigate(`/inference-templates/${copy.model_id}?${next}`);
@@ -165,7 +182,7 @@ export default function InferenceTemplateDetailPage() {
   };
   const closeEditor = () => {
     if (yaml === savedYAML) { setEditing(false); setEditError(undefined); syncEditParam(); return; }
-    Modal.confirm({
+    confirm({
       title: t("editor.discardTitle"),
       content: t("editor.discardBody"),
       okText: t("editor.discard"),
@@ -183,7 +200,7 @@ export default function InferenceTemplateDetailPage() {
     // rename always needs an explicit confirmation first.
     const target = yamlModelID(yaml);
     if (model && target && target !== model.model_id) {
-      Modal.confirm({
+      confirm({
         title: t("editor.modelChangedTitle"),
         content: t("editor.modelChangedBody", { from: model.model_id, to: target }),
         okText: t("editor.overwriteSave"),
@@ -226,7 +243,7 @@ export default function InferenceTemplateDetailPage() {
       } catch (reason) {
         throw new Error(apiErrorText(tCommon, reason));
       }
-      feedback.success(t("editor.templateDeleted", { name: target.model_id }));
+      message.success(t("editor.templateDeleted", { name: target.model_id }));
       navigate(listURL);
     },
   });
@@ -243,37 +260,90 @@ export default function InferenceTemplateDetailPage() {
     } catch (reason) { message.error((reason as Error).message); }
   };
 
-  if (loading) return <div className="template-detail-loading"><Spin size="large" /></div>;
-  if (error) return <Alert type="error" showIcon message={t("detail.loadFailed", { detail: error })} action={<Button onClick={() => void load()}>{t("flat.retry")}</Button>} />;
-  if (!model) return <Result title={t("detail.notFound")} actions={<ActionButton variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</ActionButton>} />;
+  if (loading) return <div className="template-detail-loading" role="status" aria-label={t("page.loading")}><Loading size={32} className="motion-safe:animate-spin text-fg-brand" /></div>;
+  if (error) return <Notice tone="danger" role="alert" title={t("detail.loadFailed", { detail: error })} action={<Button variant="secondary" onClick={() => void load()}>{t("flat.retry")}</Button>} />;
+  if (!model) return <Result title={t("detail.notFound")} actions={<Button variant="secondary" onClick={() => navigate(listURL)}>{t("detail.back")}</Button>} />;
 
+  const operations = operationTypesOf(model.specs.flatMap((spec) => spec.api?.operations ?? []));
+  const modalities = inputModalitiesOf(model.input_modalities);
   return <div className="resource-page inference-template-detail-page">
-    <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL}>{t("breadcrumb.templates")}</Link>]} extra={<Space wrap><Button icon={<ArrowLeftOutlined />} onClick={() => navigate(listURL)}>{t("detail.back")}</Button><Button icon={<CopyOutlined />} onClick={() => void clone()}>{t("detail.clone")}</Button>{model.specs.some((spec) => spec.source === "user") && <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
+    <PageHeader title={model.display_title || model.model_id} description={compactModelMetadata(model)} parents={[<Link key="list" to={listURL}>{t("breadcrumb.templates")}</Link>]} extra={<div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" leadingIcon={Back} onClick={() => navigate(listURL)}>{t("detail.back")}</Button>
+      {model.can_export && <TemplateExportButton model={model} />}
+      {model.export_single_only ? <DropdownMenu>
+        <DropdownTrigger render={<Button variant="secondary" leadingIcon={ConsoleIcon.copy} trailingIcon={ConsoleIcon.chevronDown}>{t("detail.clone")}</Button>} />
+        <DropdownContent align="end">
+          {model.specs.map((item, index) => <MenuItem key={item.id} index={index}
+            label={specChoiceLabel(item, t)}
+            onSelect={() => void clone(item)} />)}
+        </DropdownContent>
+      </DropdownMenu> : <Button variant="secondary" leadingIcon={ConsoleIcon.copy} onClick={() => void clone()}>{t("detail.clone")}</Button>}
+      {model.specs.some((spec) => spec.source === "user") && <Button variant="secondary" leadingIcon={ConsoleIcon.edit} onClick={() => setEditing(true)}>{t("flat.edit")}</Button>}
       {model.can_delete && (
-        <ActionButton variant="tertiary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete} onClick={() => confirmTemplateDeletion(model)}>
+        <Button variant="tertiary" className="text-fg-danger" leadingIcon={ConsoleIcon.delete} onClick={() => confirmTemplateDeletion(model)}>
           {t("editor.deleteTemplate")}
-        </ActionButton>
+        </Button>
       )}
-    </Space>} />
+    </div>} />
     <TemplateWarnings warnings={saveWarnings} onClose={() => setSaveWarnings([])} />
-    <Descriptions bordered size="small" column={{ xs: 1, md: 4 }}><Descriptions.Item label={t("detail.modelID")}><Typography.Text copyable>{model.model_id}</Typography.Text></Descriptions.Item><Descriptions.Item label={t("detail.source")}><Tag color={model.source === "user" ? "purple" : "blue"}>{t(model.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Tag></Descriptions.Item><Descriptions.Item label={t("flat.context")}>{model.context_length || "-"}</Descriptions.Item><Descriptions.Item label={t("flat.specCount")}>{model.specs.length}</Descriptions.Item><Descriptions.Item label={t("detail.operations")} span={2}>{operationTypesOf(model.specs.flatMap((spec) => spec.api?.operations ?? [])).map((value) => <Tag color="blue" key={value}>{t(operationLabelKey[value])}</Tag>)}</Descriptions.Item><Descriptions.Item label={t("detail.inputModalities")} span={2}>{inputModalitiesOf(model.input_modalities).map((value) => <Tag key={value}>{t(inputModalityLabelKey[value])}</Tag>)}</Descriptions.Item></Descriptions>
-    {engines.length >= 2 && <Segmented className="template-engine-switch" value={engine} options={engines.map((value) => ({ value, label: engineOptionLabel(value) }))} onChange={(value) => setEngine(String(value))} />}
-    {model.detected_support?.warnings.map((item, index) => <Alert key={`${item.reason}:${index}`} type="warning" showIcon message={item.reason} description={item.alternative_available ? t("flat.alternativeAvailable") : undefined} />)}
+    <DetailList className="template-model-facts grid gap-0 p-0 sm:[--fact-columns:2] xl:[--fact-columns:3]">
+      <Fact label={t("detail.modelID")}><span>{model.model_id}<CopyButton size="xs" className="-my-1 ml-1 align-middle text-fg-brand" text={model.model_id} label={t("runtime.copy", { field: t("detail.modelID") })} /></span></Fact>
+      <Fact label={t("detail.source")}><Badge size="sm" color={model.source === "user" ? "purple" : "blue"}>{t(model.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Badge></Fact>
+      <Fact label={t("flat.context")}>{model.context_length ? model.context_length.toLocaleString(i18n.language) : "—"}</Fact>
+      <Fact label={t("flat.specCount")}>{model.specs.length}</Fact>
+      <Fact label={t("detail.operations")} className="sm:col-span-full xl:col-span-4">
+        {operations.length ? operations.map(value => <Badge key={value} size="sm" color="blue">{t(operationLabelKey[value])}</Badge>) : "—"}
+      </Fact>
+      {model.parameter_count && <Fact label={t("facts.parameters")}>{model.parameter_count}</Fact>}
+      {model.architecture && <Fact label={t("facts.architecture")}>{model.architecture}</Fact>}
+      {model.release_date && <Fact label={t("facts.released")}>{model.release_date}</Fact>}
+      <Fact label={t("detail.inputModalities")} className="col-span-full">
+        {modalities.length ? modalities.map(value => <Badge key={value} size="sm">{t(inputModalityLabelKey[value])}</Badge>) : "—"}
+      </Fact>
+    </DetailList>
+    {engines.length >= 2 && <div className="template-engine-switch w-fit max-w-full"><Segmented label={t("detail.engine")} value={engine} options={engines.map((value) => ({ value, label: engineOptionLabel(value) }))} onChange={setEngine} /></div>}
+    {model.detected_support?.warnings.map((item, index) => <Notice key={`${item.reason}:${index}`} tone="warning" title={item.reason}>{item.alternative_available && t("flat.alternativeAvailable")}</Notice>)}
     <div className="template-spec-groups">{specGroups.map(([vendor, vendorSpecs]) => <section className="template-spec-vendor-group" key={vendor}>
-      <header><VendorLogo vendor={vendor} size={22} /><Typography.Text strong>{t("detail.vendorGroup", { vendor: t(`vendor.${vendor}`, { defaultValue: vendorFallbackName(vendor) }), count: vendorSpecs.length })}</Typography.Text></header>
-      <div className="template-spec-list">{vendorSpecs.map((spec) => <article className="template-detail-table-row" key={`${spec.source}:${spec.name}`}><div><Typography.Text strong>{specDisplayName(spec, i18n.language)}</Typography.Text><Space wrap><Tag color={spec.source === "user" ? "purple" : "blue"}>{t(spec.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Tag><Tag>{spec.scenario || t("scenario.general")}</Tag><Tag color="geekblue">{spec.quantization}</Tag><Typography.Text type="secondary">{spec.weight_bytes ? `${(spec.weight_bytes / GIB).toFixed(1)} GiB` : t("detail.sizePending")}</Typography.Text></Space></div><Typography.Text type="secondary" code>{spec.name}</Typography.Text><Typography.Text ellipsis={{ tooltip: spec.image }}>{spec.image}</Typography.Text><Space><Button onClick={() => void openSpec(spec)}>{t("flat.details")}</Button><Button type="primary" icon={<RocketOutlined />} onClick={() => navigate(`/deploy?template=${model.id}&spec_source=${encodeURIComponent(spec.source)}&spec=${encodeURIComponent(spec.name)}`)}>{t("detail.deploy")}</Button>{spec.source === "user" && <Popconfirm title={t("editor.deleteSpecTitle")} description={t("editor.deleteSpecBody", { name: spec.name })} okText={t("editor.deleteSpecOk")} okButtonProps={{ danger: true }} cancelText={t("flat.cancel")} onConfirm={() => void deleteSpec(spec)}><Button danger icon={<DeleteOutlined />} aria-label={t("editor.deleteSpec", { name: spec.name })} /></Popconfirm>}</Space></article>)}</div>
-    </section>)}{!specs.length && <Empty description={t("flat.emptySpecs")} />}</div>
-    <Drawer open={Boolean(drawerSpec)} width={760} title={drawerSpec ? specDisplayName(drawerSpec, i18n.language) : undefined} onClose={() => { previewRequest.current += 1; setDrawerSpec(undefined); }}>{drawerSpec && <Tabs items={[
-      { key: "details", label: t("detail.configuration"), children: <Space direction="vertical" size="middle" style={{ width: "100%" }}><Descriptions bordered size="small" column={1}><Descriptions.Item label={t("flat.specID")}><Typography.Text copyable>{drawerSpec.name}</Typography.Text></Descriptions.Item><Descriptions.Item label={t("flat.gpus")}><Typography.Text code>{predicateLabel(drawerSpec)}</Typography.Text></Descriptions.Item>{drawerSpec.image_sources?.length ? <Descriptions.Item label={t("flat.imageSources")}><Space direction="vertical" size={4} style={{ width: "100%" }}>{drawerSpec.image_sources.map((source) => <Typography.Text key={source} copyable>{source}</Typography.Text>)}</Space></Descriptions.Item> : null}<Descriptions.Item label={t("weightSources.title")}><Space direction="vertical" size={6} style={{ width: "100%" }}>{drawerSpec.weight_sources.map((source, index) => <Space key={`${source.provider}:${source.repo_id}:${index}`} wrap><Tag color={source.provider.toLowerCase() === "modelscope" ? "green" : "blue"}>{t(`weightSources.${source.provider.toLowerCase()}`, { defaultValue: source.provider })}</Tag><Typography.Text copyable>{source.repo_id}</Typography.Text>{source.revision && <Typography.Text type="secondary">@{source.revision}</Typography.Text>}{source.subfolder && <Typography.Text type="secondary">/{source.subfolder}</Typography.Text>}</Space>)}</Space></Descriptions.Item><Descriptions.Item label="env"><pre>{JSON.stringify(drawerSpec.env || {}, null, 2)}</pre></Descriptions.Item><Descriptions.Item label="pre_start"><pre>{drawerSpec.pre_start_script || JSON.stringify(drawerSpec.pre_start_argv || [], null, 2)}</pre></Descriptions.Item></Descriptions><Typography.Title level={5}>{t("flat.commandPreview")}</Typography.Title>{previewLoading ? <Spin /> : preview ? <pre className="template-command-preview">{JSON.stringify(preview.command || [...(preview.entrypoint || []), ...(preview.argv || [])], null, 2)}</pre> : null}</Space> },
-      { key: "usage", label: t("detail.usage"), children: <SpecUsage spec={drawerSpec} templateID={model.id} navigate={navigate} t={t} /> },
-      { key: "readme", label: t("detail.instructions"), children: (i18n.language.startsWith("zh") ? model.readme_zh_cn_content : model.readme_en_content) ? <MarkdownContent content={(i18n.language.startsWith("zh") ? model.readme_zh_cn_content : model.readme_en_content) || ""} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("detail.noInstructions")} /> },
-    ]} />}</Drawer>
-    <Drawer open={editing} width={860} title={t("flat.editYAML")} onClose={closeEditor} styles={{ body: { display: "flex", flexDirection: "column", paddingBottom: 16 } }} extra={<Space>
-      <Button icon={<UndoOutlined />} disabled={yamlState !== "ready" || yaml === savedYAML} onClick={resetEditor}>{t("editor.reset")}</Button>
-      <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={yamlState !== "ready"} onClick={save}>{t("flat.save")}</Button>
-    </Space>}>
-      {yamlState === "loading" && <div className="template-detail-loading"><Spin /></div>}
-      {yamlState === "failed" && <Alert type="error" showIcon message={t("editor.loadFailed", { detail: yamlFailure })} action={<Button onClick={() => setYAMLState("idle")}>{t("flat.retry")}</Button>} />}
+      <header>
+        <VendorLogo vendor={vendor} size={22} />
+        <strong className="font-semibold text-fg-default">{t("detail.vendorGroup", { vendor: vendorName(vendor, t), count: vendorSpecs.length })}</strong>
+      </header>
+      <div className="template-spec-list">{vendorSpecs.map((spec) => <article className="template-detail-table-row" key={`${spec.source}:${spec.name}`}>
+        <div>
+          <strong className="font-semibold text-fg-default">{specDisplayName(spec, i18n.language)}</strong>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Badge size="sm" color={spec.source === "user" ? "purple" : "blue"}>{t(spec.source === "user" ? "flat.userSource" : "flat.builtInSource")}</Badge>
+            <Badge size="sm">{spec.scenario || t("scenario.general")}</Badge>
+            <Badge size="sm" color="indigo">{spec.quantization}</Badge>
+            <span className="text-fg-muted">{spec.weight_bytes ? `${(spec.weight_bytes / GIB).toFixed(1)} GiB` : t("detail.sizePending")}</span>
+          </div>
+        </div>
+        <Badge size="sm" className="h-auto! min-h-badge-sm max-w-full justify-self-start whitespace-normal [overflow-wrap:anywhere]"><code>{spec.name}</code></Badge>
+        <Tooltip content={spec.image} className="max-w-sm [overflow-wrap:anywhere]"><span className="min-w-0 truncate text-fg-default">{spec.image}</span></Tooltip>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => void openSpec(spec)}>{t("flat.details")}</Button>
+          <Button variant="primary" leadingIcon={ConsoleIcon.deployments}
+            onClick={() => navigate(`/deploy?template=${model.id}&spec_source=${encodeURIComponent(spec.source)}&spec=${encodeURIComponent(spec.name)}`)}>{t("detail.deploy")}</Button>
+          {spec.source === "user" && <ConfirmPopover destructive
+            trigger={<Button variant="tertiary" iconOnly className="text-fg-danger [&_[data-slot=button-background]]:border-danger-border"
+              aria-label={t("editor.deleteSpec", { name: spec.name })} title={t("editor.deleteSpec", { name: spec.name })}><ConsoleIcon.delete aria-hidden /></Button>}
+            title={t("editor.deleteSpecTitle")} confirmText={t("editor.deleteSpecOk")} cancelText={t("flat.cancel")} onConfirm={() => deleteSpec(spec)}>
+            {t("editor.deleteSpecBody", { name: spec.name })}
+          </ConfirmPopover>}
+        </div>
+      </article>)}</div>
+    </section>)}{!specs.length && <EmptyState compact description={t("flat.emptySpecs")} />}</div>
+    <SideDrawer open={Boolean(drawerSpec)} width={760} title={drawerSpec && specDisplayName(drawerSpec, i18n.language)}
+      extra={model.can_export && drawerSpec && <TemplateExportButton model={model} spec={drawerSpec} />} onClose={() => { previewRequest.current += 1; setDrawerSpec(undefined); }}>
+      {drawerSpec && <TemplateSpecDetails model={model} spec={drawerSpec} preview={preview} loading={previewLoading} />}
+    </SideDrawer>
+    <SideDrawer open={editing} width={860} title={t("flat.editYAML")} onClose={closeEditor}
+      className="[&_.detail-body]:flex [&_.detail-body]:flex-col [&_.detail-body]:pb-4" extra={<>
+        <Button variant="secondary" leadingIcon={ConsoleIcon.refresh} disabled={yamlState !== "ready" || yaml === savedYAML} onClick={resetEditor}>{t("editor.reset")}</Button>
+        <Button variant="primary" leadingIcon={Save} loading={saving} disabled={yamlState !== "ready"} onClick={save}>{t("flat.save")}</Button>
+      </>}>
+      {yamlState === "loading" && <div className="template-detail-loading" role="status" aria-label={t("page.loading")}><Loading size={16} className="motion-safe:animate-spin text-fg-brand" /></div>}
+      {yamlState === "failed" && <Notice tone="danger" role="alert" title={t("editor.loadFailed", { detail: yamlFailure })} action={<Button variant="secondary" onClick={() => setYAMLState("idle")}>{t("flat.retry")}</Button>} />}
       {yamlState === "ready" && <EditorBoundary fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}>
         <Suspense fallback={<EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} />}>
           {codeMirrorSupported
@@ -281,14 +351,13 @@ export default function InferenceTemplateDetailPage() {
             : <EditorTextArea ariaLabel={t("flat.editYAML")} value={yaml} onChange={setYAML} errorFocus={errorFocus} />}
         </Suspense>
       </EditorBoundary>}
-      {editError && <div className="template-yaml-error" role="alert">
-        <div className="template-yaml-error-title"><CloseCircleOutlined />{t("editor.saveFailed")}</div>
-        <div className="template-yaml-error-line">
-          {editError.line ? <button type="button" className="template-yaml-error-jump" onClick={() => focusErrorLine(editError.line!)}>{t("editor.line", { line: editError.line })}</button> : null}
-          <span className="template-yaml-error-text">{editError.message}</span>
+      {editError && <Notice className="mt-3 shrink-0" tone="danger" role="alert" title={t("editor.saveFailed")}>
+        <div className="flex items-baseline gap-2">
+          {editError.line && <Button variant="link" onClick={() => focusErrorLine(editError.line!)}>{t("editor.line", { line: editError.line })}</Button>}
+          <span className="break-words">{editError.message}</span>
         </div>
-      </div>}
-    </Drawer>
+      </Notice>}
+    </SideDrawer>
   </div>;
 }
 
@@ -297,10 +366,10 @@ export default function InferenceTemplateDetailPage() {
 // path. Behavior parity matters - Tab indenting and error-line focus are part
 // of the quick-win editor contract.
 function EditorTextArea({ ariaLabel, value, onChange, errorFocus }: { ariaLabel: string; value: string; onChange: (value: string) => void; errorFocus?: { line: number; nonce: number } }) {
-  const editorRef = useRef<TextAreaRef>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!errorFocus) return;
-    const element = editorRef.current?.resizableTextArea?.textArea;
+    const element = editorRef.current;
     if (!element) return;
     const lines = element.value.split("\n");
     let start = 0;
@@ -311,7 +380,7 @@ function EditorTextArea({ ariaLabel, value, onChange, errorFocus }: { ariaLabel:
     const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight) || 20;
     element.scrollTop = Math.max(0, (errorFocus.line - 3) * lineHeight);
   }, [errorFocus]);
-  return <Input.TextArea
+  return <Textarea
     ref={editorRef}
     className="template-yaml-editor"
     aria-label={ariaLabel}
@@ -330,12 +399,4 @@ function EditorTextArea({ ariaLabel, value, onChange, errorFocus }: { ariaLabel:
     }}
     spellCheck={false}
   />;
-}
-
-function SpecUsage({ spec, templateID, navigate, t }: { spec: InferenceSpec; templateID: number; navigate: ReturnType<typeof useNavigate>; t: ReturnType<typeof useTranslation>["t"] }) {  const operations = spec.api?.operations || [];
-  if (!operations.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("detail.noOperations")} />;
-  return <Space direction="vertical" size="large" style={{ width: "100%" }}>{operations.map((operation) => {
-    const route = playgroundRoute(operation, undefined, { template_id: String(templateID), spec_source: spec.source, spec: spec.name });
-    return <section key={operation.type} className="template-operation-usage"><Space wrap><Typography.Title level={5}>{t(operationLabelKey[operation.type], { defaultValue: operation.type })}</Typography.Title><Tag>{operation.mode}</Tag><Tag color="blue">{operation.endpoint}</Tag><Button type="primary" onClick={() => navigate(route)}>{t("detail.openPlayground")}</Button></Space>{operation.example && <Tabs size="small" items={[{ key: "curl", label: "curl", children: <pre>{operation.example.curl}</pre> }, { key: "python", label: "Python", children: <pre>{operation.example.python}</pre> }]} />}</section>;
-  })}</Space>;
 }

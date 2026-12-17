@@ -8,14 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 )
 
 // A server started with a relative data directory (the default "./data", and
 // `serve --data ./data` in the getting-started guide) has a relative artifact
-// directory. Upload and node fetch must still answer an absolute path, so the
-// default console flow, an uploaded or automatically fetched tokenizer
-// measured from the server, passes the create check (ADR 0095, addendum of
-// 2026-12-05, decision 11).
+// directory. Upload and node fetch answer artifact://<content name>, the
+// same on every member (ADR 0120 decision 2.1), the file lands directly in
+// that directory, and the default console flow, an uploaded or automatically
+// fetched tokenizer measured from the server, passes the create check.
 func TestBenchmarkTokenizerFromARelativeArtifactDirectoryIsAccepted(t *testing.T) {
 	f := newTokenizerFixture(t, "benchmark_tokenizer_relative_dir")
 	a := f.admission
@@ -27,25 +29,31 @@ func TestBenchmarkTokenizerFromARelativeArtifactDirectoryIsAccepted(t *testing.T
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/benchmarks/tokenizers/import", strings.NewReader(`{"model":{"vocab":{"a":0}}}`))
+	body := `{"model":{"vocab":{"a":0}}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/benchmarks/tokenizers/import", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	a.handlers.importBenchmarkTokenizer(rec, req)
 	var imported struct {
 		TokenizerRef string `json:"tokenizer_ref"`
+		Name         string `json:"name"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &imported) != nil {
 		t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if filepath.Dir(imported.TokenizerRef) != wantDir {
-		t.Fatalf("uploaded tokenizer_ref = %q, want a file directly in %q", imported.TokenizerRef, wantDir)
+	if want := benchexec.TokenizerName([]byte(body), ".json"); imported.Name != want || imported.TokenizerRef != "artifact://"+want {
+		t.Fatalf("uploaded = %+v, want artifact://%s", imported, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(wantDir, imported.Name)); err != nil || string(got) != body {
+		t.Fatalf("uploaded file in %q = %q, %v", wantDir, got, err)
 	}
 
-	remote := f.placeTokenizer(t, t.TempDir())
+	f.placeTokenizer(t, t.TempDir())
 	fetched := f.resolve(t, f.autoRequest("server"))
-	if fetched == remote || filepath.Dir(fetched) != wantDir {
-		t.Fatalf("fetched tokenizer = %q, want a copy directly in %q", fetched, wantDir)
+	name, ok := strings.CutPrefix(fetched, "artifact://")
+	if !ok {
+		t.Fatalf("fetched tokenizer = %q, want an artifact:// reference", fetched)
 	}
-	if _, err := os.Stat(fetched); err != nil {
+	if _, err := os.Stat(filepath.Join(wantDir, name)); err != nil {
 		t.Fatal(err)
 	}
 

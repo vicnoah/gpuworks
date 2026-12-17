@@ -19,6 +19,12 @@ const (
 	CertFormat        = 1
 	TrustUpdateFormat = 1
 	CRLFormat         = 1
+	// ManifestSchema2 is the manifest schema that adds what schema 1 cannot
+	// say without changing what the server enforces: a route's scope
+	// (RouteDecl.Scope) and the access level RouteRole. A reader at schema 1
+	// refuses such a manifest (ErrorManifestTooNew) instead of serving its
+	// routes without the scope; this package reads both.
+	ManifestSchema2 = 2
 )
 
 // Table kinds whose rows this package defines.

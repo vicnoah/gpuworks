@@ -6,6 +6,7 @@ import { type MetricSeries } from "../api";
 import { firstWindow, rateSeries, useInstanceMetricSeries } from "../instanceMetricSeries";
 import type { TimeRangeSelection } from "../timeRange";
 import TimeSeriesChart, { defaultSeriesName } from "./TimeSeriesChart";
+import { MemberCoverageNotice } from "./MemberCoverageNotice";
 
 export function useInstanceStages(instanceUuid: string, selection: TimeRangeSelection) {
   const queue = useInstanceMetricSeries("gpuworks_infer_queue_time_seconds", instanceUuid, selection);
@@ -40,6 +41,7 @@ export function StageCharts({ queue, prefill, decode, preemptions }: ReturnType<
     <>
       <StageCard title={t("instanceStages.stageTitle")} description={t("instanceStages.stageDescription")}>
         {(queue.error || prefill.error || decode.error) && <Notice tone="danger" title={t("metrics.loadFailed")}>{(queue.error || prefill.error || decode.error)?.message}</Notice>}
+        <MemberCoverageNotice className="mb-2" coverages={[queue.data, prefill.data, decode.data, preemptions.data]} />
         {hasPoints(stageSeries) ? (
           <TimeSeriesChart height={190} series={stageSeries} xRange={stageWindow} seriesName={seriesName} unit="ms" valueFmt={(v) => v.toFixed(0)} />
         ) : (

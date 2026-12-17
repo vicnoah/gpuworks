@@ -81,6 +81,8 @@ type LayoutChange struct {
 // legacySharedRootError is a shared application root in the older installer's
 // shape: a real directory, not writable by others, but owned by an account
 // other than root (or this operator) and/or writable by its group.
+//
+// compat: until v26.11 installations whose shared root an older installer handed to the service account
 type legacySharedRootError struct {
 	Dir    string
 	UID    uint32
@@ -95,6 +97,10 @@ func (e *legacySharedRootError) Error() string {
 		e.Dir, e.UID, e.GID, octalMode(e.Mode), e.Binary, e.Dir, sharedRootChmod, e.Dir)
 }
 
+// isLegacySharedRoot reports whether err is a shared root in the older
+// installer's shape (legacySharedRootError).
+//
+// compat: until v26.11 installations whose shared root an older installer handed to the service account
 func isLegacySharedRoot(err error) bool {
 	var legacy *legacySharedRootError
 	return errors.As(err, &legacy)
@@ -103,6 +109,8 @@ func isLegacySharedRoot(err error) bool {
 // legacySharedRoot classifies an untrusted shared root. Only the older
 // installer's shape qualifies: a world-writable directory, a non-directory or a
 // symlink stays a plain refusal.
+//
+// compat: until v26.11 installations whose shared root an older installer handed to the service account
 func legacySharedRoot(dir string, info os.FileInfo) *legacySharedRootError {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o002 != 0 {
@@ -136,6 +144,8 @@ func octalMode(mode os.FileMode) string {
 //
 // It runs only on mutating paths, before the strict layout checks; any other
 // layout problem is left to those checks to report.
+//
+// compat: until v26.11 installations whose shared root an older installer handed to the service account
 func (i *Installer) migrateLegacySharedRoot(ctx context.Context, serviceUsers ...string) error {
 	_, err := i.layout.sharedConfig()
 	var legacy *legacySharedRootError
@@ -279,6 +289,8 @@ func sameInode(a, b os.FileInfo) bool {
 // root, this operator, or a service account the installation names. The
 // operator is the real uid: under sudo that is root, and a service account
 // that runs this with sudo already has root.
+//
+// compat: until v26.11 installations whose shared root an older installer handed to the service account
 func (i *Installer) legacyRootOwner(uid uint32, serviceUsers []string) bool {
 	if uid == 0 || int(uid) == os.Getuid() {
 		return true

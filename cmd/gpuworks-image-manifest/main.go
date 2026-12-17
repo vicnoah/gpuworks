@@ -33,9 +33,9 @@ const DefaultRegistry = "gpuworks/gpuworks-runner"
 // vllm-omni must precede vllm in the alternation, or the omni ids would split
 // into engine=vllm with an engine version of "-omni…". llama.cpp numbers its
 // releases b<build> and is written llama.cpp-b<build>.
-var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|metal|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151))?-(?:(?P<engine>` +
+var idGrammar = `(?P<backend>cuda|cann|dtk|hggc|metal|musa|rocm|xre)(?P<fwver>[0-9]+(\.[0-9]+)*)(-(?P<model>910b|a3|310p|950|v100|gfx1151|s4000|s5000))?-(?:(?P<engine>` +
 	regexp.QuoteMeta(engines.VLLMOmni) + `|` + regexp.QuoteMeta(engines.VLLM) + `|` + regexp.QuoteMeta(engines.SGLang) +
-	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
+	`|mlx-vlm|mlx-audio|systemone|strata|flare|basalt|qwen4fast)(?P<engver>[0-9][0-9A-Za-z.]*)|(?P<llamacpp>llama\.cpp)-(?P<llamabuild>b[0-9]+))`
 
 var (
 	tagPattern = regexp.MustCompile(`^` + idGrammar + `$`)
@@ -48,7 +48,7 @@ var (
 // callableServers are the runner tags whose engine is a server the inference
 // templates start through the callable engine (with the gpuworks adapter in
 // the package), named the way their projects write them.
-var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt"}
+var callableServers = map[string]string{"mlx-vlm": "MLX-VLM", "mlx-audio": "MLX Audio", "llama.cpp": "llama.cpp", "systemone": "System One", "strata": "Strata", "flare": "Hyperflare", "basalt": "Basalt", "qwen4fast": "qwen4_fast"}
 
 // catalogEngine is the image catalog's engine for a tag's engine.
 func catalogEngine(tagEngine string) string {
@@ -123,6 +123,12 @@ type matrixFile struct {
 	} `yaml:"legacy_tags"`
 }
 
+// matrixItem declares every key a matrix item may carry, including the ones
+// only the build scripts or human readers use, so that decodeMatrix can
+// refuse any other key. A new key is a change to this type, its comment and
+// the key list in build/runner-images/README.md, never a free-form addition
+// to matrix.yaml; what an image can or cannot do goes under capabilities
+// (ADR 0098, see build/runner-images/CLAUDE.md).
 type matrixItem struct {
 	RegistrySources []string          `yaml:"registry_sources"`
 	Builder         string            `yaml:"builder"`
@@ -136,18 +142,39 @@ type matrixItem struct {
 	Args            map[string]string `yaml:"args"`
 	Requires        []string          `yaml:"requires"`
 	Note            string            `yaml:"note"`
+	// Engine and BaseRequiresCleanHistory are build inputs that build.sh
+	// reads; the generator takes the engine from the id instead. BaseNote
+	// explains the choice of base to the reader and no script reads it.
+	Engine                   string `yaml:"engine"`
+	BaseNote                 string `yaml:"base_note"`
+	BaseRequiresCleanHistory bool   `yaml:"base_requires_clean_history"`
 	// Catalog false keeps a built image out of the system image catalog: the
 	// recipe is built, verified and published like any other, but the product
 	// does not offer it (and the automatic image pick never sees it) until it
 	// has run on real hardware and an inference template names it. Absent
 	// means listed. The id is still validated either way.
 	Catalog *bool `yaml:"catalog"`
-	// KVOffload is what the item's engine build does with the engine's
-	// native KV offload (ADR 0098). Each declaration is backed by a run on
-	// real hardware the item's note names.
-	KVOffload *matrixKVOffload `yaml:"kv_offload"`
+	// Capabilities is what the image version can and cannot do (ADR 0098).
+	// Each declaration is backed by a run on real hardware or a check of
+	// the finished image that the item's note names.
+	Capabilities matrixCapabilities `yaml:"capabilities"`
+}
 
+// matrixCapabilities is the one place an item declares what its image can
+// do. The generator copies each declaration to the field the catalog has
+// carried it in since its schema version: vllm_omni and kv_offload on the
+// version, dgpu and mooncake under the version's capabilities.
+type matrixCapabilities struct {
+	// DGPU false: the image cannot enforce a dGPU memory quota. Absent
+	// leaves admission to the node's capabilities.
+	DGPU     *bool `yaml:"dgpu"`
+	Mooncake *bool `yaml:"mooncake"`
+	// VLLMOmni says whether the finished image contains vLLM-Omni. Absent
+	// means unknown; an item that requires omni is declared true.
 	VLLMOmni *bool `yaml:"vllm_omni"`
+	// KVOffload is what the engine build does with the engine's native KV
+	// offload.
+	KVOffload *matrixKVOffload `yaml:"kv_offload"`
 }
 
 type matrixKVOffload struct {
@@ -177,6 +204,19 @@ func parseTag(id string) (parsedTag, error) {
 	return tag, nil
 }
 
+// decodeMatrix refuses keys matrixFile does not declare. A misspelt or
+// invented key would otherwise be dropped without a word, and the image would
+// ship without the declaration its author meant to make.
+func decodeMatrix(data []byte) (matrixFile, error) {
+	var matrix matrixFile
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&matrix); err != nil {
+		return matrixFile{}, fmt.Errorf("parse matrix (keys are declared in matrixItem; see build/runner-images/CLAUDE.md): %w", err)
+	}
+	return matrix, nil
+}
+
 func generate(data []byte, opt options) ([]byte, error) {
 	if _, err := time.Parse("2006-01-02", opt.Date); err != nil {
 		// The catalog version is <date>.<hash>: publication reads the date
@@ -184,9 +224,9 @@ func generate(data []byte, opt options) ([]byte, error) {
 		// -schema3 marker on its compatibility projection.
 		return nil, fmt.Errorf("catalog date %q must be YYYY-MM-DD", opt.Date)
 	}
-	var matrix matrixFile
-	if err := yaml.Unmarshal(data, &matrix); err != nil {
-		return nil, fmt.Errorf("parse matrix: %w", err)
+	matrix, err := decodeMatrix(data)
+	if err != nil {
+		return nil, err
 	}
 	for _, entry := range matrix.LegacyTags {
 		if entry.Tag == "" || strings.TrimSpace(entry.Reason) == "" || releaseTagPattern.MatchString(entry.Tag) {
@@ -210,17 +250,19 @@ func generate(data []byte, opt options) ([]byte, error) {
 			continue
 		}
 		requiresOmni := slices.Contains(item.Requires, "omni")
-		if requiresOmni && item.VLLMOmni != nil && !*item.VLLMOmni {
-			return nil, fmt.Errorf("%s declares vllm_omni false but requires omni", item.ID)
+		capabilities := item.Capabilities
+		if requiresOmni && capabilities.VLLMOmni != nil && !*capabilities.VLLMOmni {
+			return nil, fmt.Errorf("%s declares capabilities.vllm_omni false but requires omni", item.ID)
 		}
-		version.VLLMOmni = item.VLLMOmni
+		version.Capabilities = manifest.ImageCapabilities{DGPU: capabilities.DGPU, Mooncake: capabilities.Mooncake}
+		version.VLLMOmni = capabilities.VLLMOmni
 		if requiresOmni {
 			version.VLLMOmni = new(true)
 		}
 		if item.ManualOnly {
 			version.AutoSelect = "manual"
 		}
-		if kv := item.KVOffload; kv != nil {
+		if kv := capabilities.KVOffload; kv != nil {
 			version.KVOffload = &manifest.KVOffload{MemoryTier: kv.MemoryTier, DiskTier: kv.DiskTier, NeedsHMAOff: kv.NeedsHMAOff, DiskMinKernel: kv.DiskMinKernel}
 		}
 		name := seriesName(tag.Engine, tag.Backend)
@@ -447,8 +489,8 @@ func publicationPins(matrix, body []byte) (map[string]string, error) {
 	if !bytes.Equal(generated, body) {
 		return nil, fmt.Errorf("image catalog differs from the runner matrix; run make image-manifest")
 	}
-	var m matrixFile
-	if err := yaml.Unmarshal(matrix, &m); err != nil {
+	m, err := decodeMatrix(matrix)
+	if err != nil {
 		return nil, err
 	}
 	pins := map[string]string{}

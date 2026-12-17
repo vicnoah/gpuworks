@@ -14,7 +14,7 @@
 2. **登录路由：`RouteSpec.SignIn`。** 只有 `AccessPublic` 的路由能设，否则挂载时 panic。它标明这条路由属于登录流程：身份连接器的起始路由与回调路由，包括 SAML 回传结果用的 POST。路由清单在行末写 `[sign-in]`。
 3. **受限时，公开路由按方法分类。** 编译模块的公开路由与插件包的 `public` 路由，都与 `/api/v1` 下的其他路由一样：GET、HEAD、OPTIONS 是读，照常放行；其他方法是改动，只读和锁定时都拒绝。编译模块声明了 `SignIn` 的路由是恢复面，在任何限制下放行，不论方法。
 4. **被拒绝的公开路由直接回平台拒绝。** 403，带限制的码（`PLATFORM_READ_ONLY`、`PLATFORM_LOCKED`，或设限模块给的说明），不先要求认证。其他 `/api/v1` 路由先鉴权再拒绝，是为了不让未登录的调用方看出有哪些路由、服务端是否受限；公开路由本来就对所有人公开，没有可隐藏的东西。
-5. **插件包暂不能声明登录路由。** 它要靠清单路由上的一个新字段，而这个字段改变执行结果；按 [ADR 0071](0071-installable-extensions.md) 决策 7 须升清单 schema（今天是 1），所以与 [ADR 0085](0085-external-identity-connectors.md) 第 3 步（清单的 `sign_in`）和 [ADR 0081](0081-role-gated-plugin-routes.md) 计划的 schema 2 一起做。在那之前，插件包的公开 POST 在受限时被拒绝。
+5. **插件包暂不能声明登录路由。** 它要靠清单路由上的一个新字段，而这个字段改变执行结果；按 [ADR 0071](0071-installable-extensions.md) 决策 7 须升清单 schema（当时是 1），所以与 [ADR 0085](0085-external-identity-connectors.md) 第 3 步（清单的 `sign_in`）和 [ADR 0081](0081-role-gated-plugin-routes.md) 计划的 schema 2 一起做。在那之前，插件包的公开 POST 在受限时被拒绝。
 
 ## 扩展等级
 

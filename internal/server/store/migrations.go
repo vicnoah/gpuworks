@@ -1048,7 +1048,8 @@ var migrations = []migration{
 		return db.AutoMigrate(&cloudstore.CloudResourceLease{})
 	}},
 	{Version: 137, Name: "platform_tokens", Apply: func(db *gorm.DB) error {
-		return db.AutoMigrate(&PlatformToken{})
+		// The frozen shape: migration 310 gives the table its tenant.
+		return db.AutoMigrate(&platformTokensV137{})
 	}},
 	{Version: 138, Name: "deployment_health_check", Apply: func(db *gorm.DB) error {
 		// The health check is opt-in: existing deployments are not checked
@@ -1075,7 +1076,8 @@ var migrations = []migration{
 		}
 		return db.Where("key = ?", "monitor.rules").Delete(&Setting{}).Error
 	}},
-	{Version: 140, Name: "management_sessions", Apply: func(db *gorm.DB) error { return db.AutoMigrate(&ManagementSession{}) }},
+	// The frozen shape: migration 310 gives the table its tenant.
+	{Version: 140, Name: "management_sessions", Apply: func(db *gorm.DB) error { return db.AutoMigrate(&managementSessionsV140{}) }},
 	{Version: 141, Name: "node_gpu_init_failures", Apply: func(db *gorm.DB) error {
 		// Added here and dropped again by 145, which gave those cards rows
 		// of their own. The shape is declared locally because Node no
@@ -1417,8 +1419,35 @@ var migrations = []migration{
 	{Version: 273, Name: "usage_tenants", Apply: addUsageTenants},
 	{Version: 274, Name: "deleted_deployment_tenant_index", Apply: addDeletedDeploymentTenantIndex},
 	{Version: 290, Name: "image_vllm_omni", Apply: migrateImageVLLMOmni},
+	{Version: 295, Name: "user_display_name", Apply: addUserDisplayName},
 	{Version: 300, Name: "pushed_state_count_limits", Apply: createCountLimitTable},
 	{Version: 301, Name: "instance_replaces", Apply: addInstanceReplaces},
+	{Version: 302, Name: "image_dgpu_memory_quota", Apply: migrateImageDGPUMemoryQuota},
+	{Version: 310, Name: "credential_tenants", Apply: addCredentialTenants},
+	{Version: 311, Name: "cluster_generation", Apply: addClusterGeneration},
+	{Version: 312, Name: "batch_file_sha256", Apply: addBatchFileSHA256},
+	{Version: 313, Name: "debug_session_records", Apply: createDebugSessionRecords},
+	{Version: 314, Name: "model_files_node_index", Apply: createModelFileNodeIndex},
+	{Version: 315, Name: "image_nodes_node_index", Apply: createImageNodeNodeIndex},
+	{Version: 316, Name: "node_host_system_uuid_index", Apply: addNodeHostSystemUUIDIndex},
+	{Version: 317, Name: "pushed_state_tenant_capacity", Apply: createTenantCapacityTable},
+	{Version: 318, Name: "tenant_state", Apply: addTenantState},
+	{Version: 319, Name: "mfa", Apply: addMFA},
+	{Version: 320, Name: "inference_spec_multi_node", Apply: func(db *gorm.DB) error {
+		if !db.Migrator().HasTable(&InferenceSpecRow{}) || db.Migrator().HasColumn(&InferenceSpecRow{}, "MultiNode") {
+			return nil
+		}
+		return db.Migrator().AddColumn(&InferenceSpecRow{}, "MultiNode")
+	}},
+	{Version: 321, Name: "inference_spec_pd_policy", Apply: func(db *gorm.DB) error {
+		if !db.Migrator().HasTable(&InferenceSpecRow{}) || db.Migrator().HasColumn(&InferenceSpecRow{}, "PDPolicy") {
+			return nil
+		}
+		return db.Migrator().AddColumn(&InferenceSpecRow{}, "PDPolicy")
+	}},
+	{Version: 322, Name: "inference_spec_catalog_origin", Apply: addInferenceSpecCatalogOrigin},
+	{Version: 323, Name: "image_mooncake", Apply: migrateImageMooncake},
+	{Version: 324, Name: "metering_facts", Apply: addMeteringFacts},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

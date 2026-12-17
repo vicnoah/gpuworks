@@ -217,8 +217,11 @@ type Exporter struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	exported, dropped, failed atomic.Uint64
+	dropped atomic.Uint64
+
+	// Publish the result of each batch together, including partial rejections.
 	mu                        sync.Mutex
+	exported, failed          uint64
 	lastError                 string
 	lastErrorAt, lastExportAt time.Time
 }
@@ -295,11 +298,12 @@ type Status struct {
 
 // Status reports the export's state and counters.
 func (e *Exporter) Status() Status {
-	st := Status{Exported: e.exported.Load(), Dropped: e.dropped.Load(), Failed: e.failed.Load(), Queued: len(e.queue)}
+	st := Status{Dropped: e.dropped.Load(), Queued: len(e.queue)}
 	if a := e.cfg.Load(); a != nil {
 		st.Enabled, st.Endpoint, st.SampleRatio = true, a.url, a.cfg.SampleRatio
 	}
 	e.mu.Lock()
+	st.Exported, st.Failed = e.exported, e.failed
 	st.LastError, st.LastErrorAt, st.LastExportAt = e.lastError, e.lastErrorAt, e.lastExportAt
 	e.mu.Unlock()
 	return st
@@ -372,14 +376,28 @@ func (e *Exporter) run() {
 	}
 }
 
-func (e *Exporter) noteError(msg string) {
+func (e *Exporter) noteFailure(n uint64, msg string) {
+	now := e.opts.Now()
 	e.mu.Lock()
-	e.lastError, e.lastErrorAt = msg, e.opts.Now()
+	e.failed += n
+	e.lastError, e.lastErrorAt = msg, now
 	e.mu.Unlock()
 }
 
-func (e *Exporter) noteExport() {
+func (e *Exporter) noteExport(n uint64, partial partialSuccess) {
+	now := e.opts.Now()
+	rejected := min(partial.rejected, n)
+	var msg string
+	if partial.rejected > 0 || partial.message != "" {
+		msg = fmt.Sprintf("collector rejected %d spans: %s", partial.rejected, partial.message)
+	}
+
 	e.mu.Lock()
-	e.lastExportAt = e.opts.Now()
+	e.exported += n - rejected
+	e.failed += rejected
+	e.lastExportAt = now
+	if msg != "" {
+		e.lastError, e.lastErrorAt = msg, now
+	}
 	e.mu.Unlock()
 }

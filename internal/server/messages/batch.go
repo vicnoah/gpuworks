@@ -21,3 +21,19 @@ const (
 	// {more} more) of the input file do not serve the batch's {endpoint}.
 	ErrorBatchFileModelsEndpoint = "BATCH_FILE_MODELS_ENDPOINT"
 )
+
+// Batch file codes on a control-plane cluster, whose files' bytes are copied
+// between the members by content (ADR 0120 decision 1).
+const (
+	// ErrorBatchFileNotReplicated: an uploaded file could not be copied to a
+	// majority of the members in time; nothing was committed and the upload
+	// may be sent again.
+	ErrorBatchFileNotReplicated = "BATCH_FILE_NOT_REPLICATED"
+	// ErrorBatchFileLost: no member is known to hold the content of
+	// {file_id}, a file written before its digest was recorded.
+	ErrorBatchFileLost = "BATCH_FILE_LOST"
+	// ErrorBatchFileMemberUnavailable: the members that hold the content of
+	// {file_id} do not answer now, after {members_tried} of them were tried;
+	// the bytes are not lost and the request may be sent again.
+	ErrorBatchFileMemberUnavailable = "BATCH_FILE_MEMBER_UNAVAILABLE"
+)

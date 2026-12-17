@@ -472,10 +472,12 @@ const helperParentEnv = "GPUWORKS_TEST_HELPER_PARENT"
 
 // TestHelperParentProcess is the re-executed parent of the test below. It
 // starts the child the way a server does, reports the child's pid and waits to
-// be killed.
+// be killed. Run any other way it returns at once, as os/exec's helper
+// process does: it is no check of its own, and a skip would read as a
+// clustered-build test that did not run (make test-ha-guards fails on one).
 func TestHelperParentProcess(t *testing.T) {
 	if os.Getenv(helperParentEnv) != "1" {
-		t.Skip("runs only as the re-executed parent of TestHelperDiesWithAKilledServer")
+		return
 	}
 	process, _, err := startHelperUntilReady(context.Background(), nil)
 	if err != nil {

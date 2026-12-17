@@ -287,7 +287,9 @@ func TestModelPeerSyncDirect(t *testing.T) {
 	}
 
 	// Failure: the selected source goes offline. The explicit sync records the
-	// source and stops; the body-less retry the UI sends keeps that source.
+	// source and stops with PEER_SOURCE_UNAVAILABLE (it never sent, so not
+	// PEER_SOURCE_DISCONNECTED); the body-less retry the UI sends keeps that
+	// source.
 	stopProcess(c.agents["model-src"])
 	waitNode(t, c.base, c.token, func(n processNode) bool { return n.UUID == src && n.State != "online" })
 	for _, body := range []any{map[string]any{"source_node": src, "rate_limit_kib_s": 2048}, map[string]any{}} {
@@ -295,8 +297,8 @@ func TestModelPeerSyncDirect(t *testing.T) {
 			t.Fatalf("sync %v with offline source status=%d body=%s", body, status, raw)
 		}
 		got := c.modelPresence(t, model.ID, dst2)
-		if got.State != "download_required" || got.Acquisition != "peer" {
-			t.Fatalf("offline source presence = %+v, want download_required via peer", got)
+		if got.State != "download_required" || got.Acquisition != "peer" || got.TransferErrorCode != "PEER_SOURCE_UNAVAILABLE" {
+			t.Fatalf("offline source presence = %+v, want download_required via peer with PEER_SOURCE_UNAVAILABLE", got)
 		}
 	}
 }
@@ -307,6 +309,8 @@ type peerModelPresence struct {
 	Path        string `json:"path"`
 	Acquisition string `json:"acquisition"`
 	Message     string `json:"message"`
+	// TransferErrorCode is why the last peer copy ended.
+	TransferErrorCode string `json:"transfer_error_code"`
 }
 
 func (c *peerSyncCluster) modelPresence(t *testing.T, modelID uint, nodeUUID string) peerModelPresence {

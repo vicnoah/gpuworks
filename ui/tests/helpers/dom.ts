@@ -6,6 +6,7 @@ import { afterEach } from "node:test";
 import { JSDOM } from "jsdom";
 import { createInstance } from "i18next";
 import { initReactI18next } from "react-i18next";
+import "./consoleManifestCleanup.ts";
 
 export const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const names = [
@@ -93,9 +94,9 @@ afterEach(() => {
   frameGeneration += 1;
 });
 
-/** Loads the real English locale files of the given namespaces (common is always included). */
+/** Loads the real locale files of the given namespaces (common and vendor are always included). */
 export async function createI18n(namespaces: string[], lng: "en" | "zh" = "en") {
-  const all = [...new Set(["common", ...namespaces])];
+  const all = [...new Set(["common", "vendor", ...namespaces])];
   const resources: Record<string, Record<string, unknown>> = { [lng]: {} };
   for (const ns of all) {
     resources[lng][ns] = JSON.parse(fs.readFileSync(new URL(`../../src/i18n/locales/${lng}/${ns}.json`, import.meta.url), "utf8"));

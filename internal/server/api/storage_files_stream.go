@@ -24,7 +24,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query()
 	rel, err := writableStorageFilePath(q.Get("path"))
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	extract := strings.TrimSpace(q.Get("extract"))
@@ -42,7 +42,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{write: true, stream: true})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	size := int64(-1)
@@ -63,7 +63,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 		if r.Context().Err() != nil {
 			return // the client is gone; nobody reads an answer
 		}
-		writeStorageFilesErr(w, a.storageFilesTransferErr(target, err))
+		writeStorageFilesErr(w, r, a.storageFilesTransferErr(target, err))
 		return
 	}
 	if status.State != proto.StorageFilesDone {
@@ -71,7 +71,7 @@ func (a *apiHandlers) uploadStorageFile(w http.ResponseWriter, r *http.Request) 
 		if code == "" {
 			code = proto.StorageFilesErrFailed
 		}
-		writeStorageFilesErr(w, storageFilesAgentErr(target, proto.NewStorageFilesError(code, "%s", status.Error)))
+		writeStorageFilesErr(w, r, storageFilesAgentErr(target, proto.NewStorageFilesError(code, "%s", status.Error)))
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.StorageFileUploadResult{Path: rel, Bytes: status.Bytes, Files: status.Files})
@@ -97,7 +97,7 @@ func (a *apiHandlers) downloadStorageFile(w http.ResponseWriter, r *http.Request
 	q := r.URL.Query()
 	rel, err := cleanStorageFilePath(q.Get("path"))
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	format := strings.TrimSpace(q.Get("format"))
@@ -110,7 +110,7 @@ func (a *apiHandlers) downloadStorageFile(w http.ResponseWriter, r *http.Request
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{stream: true})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	head, body, err := a.d.NodeStreams.OpenStorageDownload(r.Context(), target.node.UUID, proto.StreamHeader{StorageID: target.storage.ID, Rel: rel, Format: format})
@@ -118,11 +118,11 @@ func (a *apiHandlers) downloadStorageFile(w http.ResponseWriter, r *http.Request
 		if r.Context().Err() != nil {
 			return
 		}
-		writeStorageFilesErr(w, a.storageFilesTransferErr(target, err))
+		writeStorageFilesErr(w, r, a.storageFilesTransferErr(target, err))
 		return
 	}
 	if body == nil {
-		writeStorageFilesErr(w, storageFilesAgentErr(target, proto.NewStorageFilesError(head.Code, "%s", head.Error)))
+		writeStorageFilesErr(w, r, storageFilesAgentErr(target, proto.NewStorageFilesError(head.Code, "%s", head.Error)))
 		return
 	}
 	defer body.Close()

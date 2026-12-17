@@ -12,6 +12,17 @@ type SleepOrder struct {
 	Instances []string `json:"instances,omitempty"`
 	// WakeOnRequest: a request wakes what the order put to sleep.
 	WakeOnRequest bool `json:"wake_on_request"`
+	// HeldBack are the instances the order did not put to sleep because
+	// their wake has not landed, each with the code and params a sleep of it
+	// alone is refused with (SLEEP_WAKE_IN_FLIGHT); Instances then lists
+	// those it did.
+	HeldBack []SleepHeldBack `json:"held_back,omitempty"`
+}
+
+// SleepHeldBack is one instance a sleep order held back, and why.
+type SleepHeldBack struct {
+	Instance string `json:"instance"`
+	ProductMessage
 }
 
 // WakeResult is the answer to a wake order. An order for one replica names

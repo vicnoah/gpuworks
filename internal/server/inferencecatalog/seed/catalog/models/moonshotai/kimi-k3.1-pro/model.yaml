@@ -147,166 +147,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: mxfp4-sglang-amd-mi355x-tp8
-  display_name_zh_cn: MI350X / MI355X · MXFP4 · 8 卡 · 低延迟
-  display_name_en: MI350X / MI355X · MXFP4 · 8 GPUs · Low latency
-  scenario: latency
-  engine: sglang
-  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x
-  weights:
-    quantization: mxfp4
-    sources:
-    - huggingface:
-        repo_id: moonshotai/Kimi-K3.1-Pro
-        revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
-  weight_bytes: 1561355966963
-  gpus:
-    vendor: amd
-    name: (^|[^A-Za-z0-9])(?:MI350X|MI355X)([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --enable-metrics
-  - --mem-fraction-static
-  - '0.85'
-  - --chunked-prefill-size
-  - '16384'
-  - --max-running-requests
-  - '4'
-  - --cuda-graph-max-bs-decode
-  - '4'
-  - --schedule-policy
-  - lpm
-  - --prefill-decode-interval
-  - '16'
-  - --max-mamba-cache-size
-  - '60'
-  - --mamba-radix-cache-strategy
-  - extra_buffer_lazy
-  - --cuda-graph-backend-prefill
-  - breakable
-  - --cuda-graph-bs-prefill
-  - '256'
-  - '512'
-  - '768'
-  - '1024'
-  - '1536'
-  - '2048'
-  - '3072'
-  - '4096'
-  - --enable-amd-monokernel
-  - --weight-loader-prefetch-checkpoints
-  - --model-loader-extra-config
-  - '{"enable_multithread_load": true}'
-  - --reasoning-parser
-  - kimi_k3
-  - --tool-call-parser
-  - kimi_k3
-  env:
-    SGLANG_USE_AITER: '1'
-    SGLANG_AITER_K3_OPT: '1'
-    AITER_FLYDSL_FORCE: '1'
-    AITER_SITUV2_A8W4: '1'
-    SGLANG_AMD_MONO_K31_WIDE: '1'
-    PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
-    SGLANG_ROCM_RUNTIME_RESERVE_GB: '6'
-    SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
-    HSA_USERPTR_FOR_PAGED_MEM: '0'
-  placement:
-    language: starlark
-    resolver: |-
-      def resolve(gpu):
-          # The SGLang cookbook's MI350X / MI355X low-latency command: TP8 on the
-          # AMD monokernel, tuned for one 8-GPU node and up to 4 requests.
-          if gpu.count != 8:
-              return reject("this recipe runs TP8 on exactly 8 GPUs")
-          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: mxfp4-sglang-amd-mi355x-tp8-dcp8
-  display_name_zh_cn: MI350X / MI355X · MXFP4 · 8 卡 · DCP8
-  display_name_en: MI350X / MI355X · MXFP4 · 8 GPUs · DCP8
-  scenario: throughput
-  engine: sglang
-  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x
-  weights:
-    quantization: mxfp4
-    sources:
-    - huggingface:
-        repo_id: moonshotai/Kimi-K3.1-Pro
-        revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
-  weight_bytes: 1561355966963
-  gpus:
-    vendor: amd
-    name: (^|[^A-Za-z0-9])(?:MI350X|MI355X)([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --enable-metrics
-  - --dcp-size
-  - '8'
-  - --dcp-comm-backend
-  - a2a
-  - --mem-fraction-static
-  - '0.85'
-  - --chunked-prefill-size
-  - '16384'
-  - --max-running-requests
-  - '48'
-  - --cuda-graph-max-bs-decode
-  - '48'
-  - --schedule-policy
-  - lpm
-  - --prefill-decode-interval
-  - '16'
-  - --mamba-full-memory-ratio
-  - '0.65'
-  - --mamba-radix-cache-strategy
-  - extra_buffer_lazy
-  - --cuda-graph-backend-prefill
-  - breakable
-  - --cuda-graph-bs-prefill
-  - '256'
-  - '512'
-  - '768'
-  - '1024'
-  - '1536'
-  - '2048'
-  - '3072'
-  - '4096'
-  - --weight-loader-prefetch-checkpoints
-  - --model-loader-extra-config
-  - '{"enable_multithread_load": true}'
-  - --reasoning-parser
-  - kimi_k3
-  - --tool-call-parser
-  - kimi_k3
-  env:
-    SGLANG_USE_AITER: '1'
-    SGLANG_AITER_K3_OPT: '1'
-    AITER_FLYDSL_FORCE: '1'
-    AITER_SITUV2_A8W4: '1'
-    PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
-    SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-    SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
-    HSA_USERPTR_FOR_PAGED_MEM: '0'
-  placement:
-    language: starlark
-    resolver: |-
-      def resolve(gpu):
-          # The SGLang cookbook's MI350X / MI355X high-throughput command: TP8
-          # with DCP8 on one 8-GPU node, up to 48 requests.
-          if gpu.count != 8:
-              return reject("this recipe runs TP8 with DCP8 on exactly 8 GPUs")
-          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: mxfp4-vllm-nvidia-b300-tp8
   display_name_zh_cn: B300 · MXFP4
   display_name_en: B300 · MXFP4
@@ -488,6 +328,166 @@ specs:
   - kimi_k3
   env:
     VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: mxfp4-sglang-amd-mi355x-tp8
+  display_name_zh_cn: MI350X / MI355X · MXFP4 · 8 卡 · 低延迟
+  display_name_en: MI350X / MI355X · MXFP4 · 8 GPUs · Low latency
+  scenario: latency
+  engine: sglang
+  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x
+  weights:
+    quantization: mxfp4
+    sources:
+    - huggingface:
+        repo_id: moonshotai/Kimi-K3.1-Pro
+        revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
+  weight_bytes: 1561355966963
+  gpus:
+    vendor: amd
+    name: (^|[^A-Za-z0-9])(?:MI350X|MI355X)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --enable-metrics
+  - --mem-fraction-static
+  - '0.85'
+  - --chunked-prefill-size
+  - '16384'
+  - --max-running-requests
+  - '4'
+  - --cuda-graph-max-bs-decode
+  - '4'
+  - --schedule-policy
+  - lpm
+  - --prefill-decode-interval
+  - '16'
+  - --max-mamba-cache-size
+  - '60'
+  - --mamba-radix-cache-strategy
+  - extra_buffer_lazy
+  - --cuda-graph-backend-prefill
+  - breakable
+  - --cuda-graph-bs-prefill
+  - '256'
+  - '512'
+  - '768'
+  - '1024'
+  - '1536'
+  - '2048'
+  - '3072'
+  - '4096'
+  - --enable-amd-monokernel
+  - --weight-loader-prefetch-checkpoints
+  - --model-loader-extra-config
+  - '{"enable_multithread_load": true}'
+  - --reasoning-parser
+  - kimi_k3
+  - --tool-call-parser
+  - kimi_k3
+  env:
+    SGLANG_USE_AITER: '1'
+    SGLANG_AITER_K3_OPT: '1'
+    AITER_FLYDSL_FORCE: '1'
+    AITER_SITUV2_A8W4: '1'
+    SGLANG_AMD_MONO_K31_WIDE: '1'
+    PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
+    SGLANG_ROCM_RUNTIME_RESERVE_GB: '6'
+    SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  placement:
+    language: starlark
+    resolver: |-
+      def resolve(gpu):
+          # The SGLang cookbook's MI350X / MI355X low-latency command: TP8 on the
+          # AMD monokernel, tuned for one 8-GPU node and up to 4 requests.
+          if gpu.count != 8:
+              return reject("this recipe runs TP8 on exactly 8 GPUs")
+          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: mxfp4-sglang-amd-mi355x-tp8-dcp8
+  display_name_zh_cn: MI350X / MI355X · MXFP4 · 8 卡 · DCP8
+  display_name_en: MI350X / MI355X · MXFP4 · 8 GPUs · DCP8
+  scenario: throughput
+  engine: sglang
+  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x
+  weights:
+    quantization: mxfp4
+    sources:
+    - huggingface:
+        repo_id: moonshotai/Kimi-K3.1-Pro
+        revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
+  weight_bytes: 1561355966963
+  gpus:
+    vendor: amd
+    name: (^|[^A-Za-z0-9])(?:MI350X|MI355X)([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --enable-metrics
+  - --dcp-size
+  - '8'
+  - --dcp-comm-backend
+  - a2a
+  - --mem-fraction-static
+  - '0.85'
+  - --chunked-prefill-size
+  - '16384'
+  - --max-running-requests
+  - '48'
+  - --cuda-graph-max-bs-decode
+  - '48'
+  - --schedule-policy
+  - lpm
+  - --prefill-decode-interval
+  - '16'
+  - --mamba-full-memory-ratio
+  - '0.65'
+  - --mamba-radix-cache-strategy
+  - extra_buffer_lazy
+  - --cuda-graph-backend-prefill
+  - breakable
+  - --cuda-graph-bs-prefill
+  - '256'
+  - '512'
+  - '768'
+  - '1024'
+  - '1536'
+  - '2048'
+  - '3072'
+  - '4096'
+  - --weight-loader-prefetch-checkpoints
+  - --model-loader-extra-config
+  - '{"enable_multithread_load": true}'
+  - --reasoning-parser
+  - kimi_k3
+  - --tool-call-parser
+  - kimi_k3
+  env:
+    SGLANG_USE_AITER: '1'
+    SGLANG_AITER_K3_OPT: '1'
+    AITER_FLYDSL_FORCE: '1'
+    AITER_SITUV2_A8W4: '1'
+    PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
+    SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
+    SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+  placement:
+    language: starlark
+    resolver: |-
+      def resolve(gpu):
+          # The SGLang cookbook's MI350X / MI355X high-throughput command: TP8
+          # with DCP8 on one 8-GPU node, up to 48 requests.
+          if gpu.count != 8:
+              return reject("this recipe runs TP8 with DCP8 on exactly 8 GPUs")
+          return {"GPU_COUNT": 8, "TP_SIZE": 8, "SP_DEGREE": 1}
   api:
     health_endpoint: /health
     operations:

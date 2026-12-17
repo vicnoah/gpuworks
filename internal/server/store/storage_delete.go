@@ -31,7 +31,7 @@ func (s *Store) DeleteStorage(id uint, modelIDs ...uint) error {
 				return err
 			}
 			if len(users) > 0 {
-				return &StorageInUseError{DeploymentIDs: users}
+				return storageInUse(tx, StorageUserIDs{DeploymentIDs: users})
 			}
 			if err := checkNoCacheDeletion(acrossTenants(tx).db.Where("model_id IN ?", modelIDs)); err != nil {
 				return err

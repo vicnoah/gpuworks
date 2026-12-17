@@ -50,6 +50,21 @@ func ReportedSleepLevelAmong(insts []store.Instance, in *store.Instance) int {
 	return 0
 }
 
+// WakeInFlight says in is ordered awake while its engine still reports a
+// sleep level (ReportedSleepLevelAmong over its deployment's insts): a wake
+// that has not landed. The ledger charges it its whole claim, which is right
+// while it wakes. A sleep ordered over it now would not be: its intent would
+// be a sleep level again while the level it last reported, from before the
+// wake, still stands, so the ledger would read a sleep that has landed
+// (chargesResidue) and hand its cards to another wake while its engine wakes
+// on them. Once it reports awake, that sleep reads as one that has not
+// landed, a wake of which takes no room (NeedsRoomToWake), and both are
+// awake on the card. So it is put to sleep only once its wake has landed
+// (YieldTarget.Waking).
+func WakeInFlight(insts []store.Instance, in *store.Instance) bool {
+	return store.HoldsSleepIntent(in) && InstanceSleepIntent(in) == 0 && ReportedSleepLevelAmong(insts, in) > 0
+}
+
 // ReplicaWakesOnRequest says in is a replica the gateway refuses for sleep
 // (running, its leader if multi-node, asleep) and a request wakes it
 // (store.Deployment.WakesOnRequest: dep can sleep and in's sleep is not

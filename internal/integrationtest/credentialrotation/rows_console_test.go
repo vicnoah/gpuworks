@@ -125,15 +125,22 @@ func (w *world) rowCatalog() row {
 }
 
 // M5: a benchmark tokenizer is imported, before and after; the one imported
-// before is still the one a run loads afterwards. The run loads from the
-// peer node: K1's run holds the steady node as its load origin until it
-// finishes, after this row.
+// before is still the one a run loads afterwards. The server sends the load:
+// only a server reads a tokenizer it keeps (artifact://), and a node-origin
+// run with one is refused at creation (BENCHMARK_TOKENIZER_NOT_ON_NODE).
+// Imports are named by their content (ADR 0120 decision 2.1): the import
+// after sends other bytes and gets another reference, and the bytes from
+// before, sent again, still name the same one.
 func (w *world) rowMaterial() row {
-	importTokenizer := func(t *testing.T) string {
+	const (
+		beforeBytes = `{"model":{"vocab":{"a":0,"b":1,"c":2}}}`
+		afterBytes  = `{"model":{"vocab":{"a":0,"b":1,"c":2,"d":3}}}`
+	)
+	importTokenizer := func(t *testing.T, body string) string {
 		var out struct {
 			Ref string `json:"tokenizer_ref"`
 		}
-		decode(t, w.call(t, w.admin, http.MethodPost, "/api/v1/benchmarks/tokenizers/import", `{"model":{"vocab":{"a":0,"b":1,"c":2}}}`, http.StatusOK), &out)
+		decode(t, w.call(t, w.admin, http.MethodPost, "/api/v1/benchmarks/tokenizers/import", body, http.StatusOK), &out)
 		if out.Ref == "" {
 			t.Fatal("tokenizer import gave no reference")
 		}
@@ -142,17 +149,20 @@ func (w *world) rowMaterial() row {
 	engine := newHTTPServer(w.t, fakehandler.New(fakehandler.Options{Model: "material-model", ResponseText: "ab", PromptTokens: 4, CompletionTokens: 2}))
 	var before string
 	return row{cell: "M5",
-		before: func(t *testing.T) { before = importTokenizer(t) },
+		before: func(t *testing.T) { before = importTokenizer(t, beforeBytes) },
 		after: func(t *testing.T, _ rotation) {
-			if after := importTokenizer(t); after == "" || after == before {
-				t.Fatalf("tokenizer references %q before, %q after", before, after)
+			if after := importTokenizer(t, afterBytes); after == before {
+				t.Fatalf("tokenizer references %q before, %q after for other bytes", before, after)
+			}
+			if again := importTokenizer(t, beforeBytes); again != before {
+				t.Fatalf("the bytes imported before named %q then, %q after the rotation", before, again)
 			}
 			var created struct {
 				ID uint `json:"id"`
 			}
 			decode(t, w.call(t, w.admin, http.MethodPost, "/api/v1/benchmarks", map[string]any{
 				"name": "material from before", "target_kind": "external", "base_url": engine.URL, "model": "material-model",
-				"load_origin": w.node(peerNode).UUID, "tokenizer_source": "upload", "tokenizer_ref": before,
+				"load_origin": "server", "tokenizer_source": "upload", "tokenizer_ref": before,
 				"dataset": map[string]any{"kind": "random", "input_tokens": 4, "output_tokens": 2}, "mode": "grid",
 				"search": map[string]any{"concurrency": []int{1}, "isl": []int{4}, "osl": []int{2}, "requests_per_point_multiplier": 2},
 			}, http.StatusAccepted), &created)
@@ -479,6 +489,11 @@ func (w *world) rowReadiness() row {
 	return row{cell: "P2", before: ready, after: func(t *testing.T, _ rotation) { ready(t) }}
 }
 
+const (
+	pluginBeforeID = "acme_before"
+	pluginAfterID  = "acme_after"
+)
+
 // M6: a signed plugin package is installed before the rotation and is still
 // installed after it; another is installed afterwards, and the first is
 // uninstalled with the impact the server shows.
@@ -499,29 +514,34 @@ func (w *world) rowPlugins() row {
 	listed := func(t *testing.T) map[string]bool {
 		var page struct {
 			Items []struct {
-				ID string `json:"id"`
+				ID      string `json:"id"`
+				Enabled bool   `json:"enabled"`
 			} `json:"items"`
 		}
 		decode(t, w.call(t, w.admin, http.MethodGet, "/api/v1/plugins", nil, http.StatusOK), &page)
 		ids := map[string]bool{}
 		for _, item := range page.Items {
+			if (item.ID == pluginBeforeID || item.ID == pluginAfterID) && item.Enabled {
+				t.Fatalf("plugin %s was installed with enable=false but is enabled", item.ID)
+			}
 			ids[item.ID] = true
 		}
 		return ids
 	}
 	return row{cell: "M6",
 		before: func(t *testing.T) {
-			install(t, "acme_before")
-			if !listed(t)["acme_before"] {
+			install(t, pluginBeforeID)
+			if !listed(t)[pluginBeforeID] {
 				t.Fatal("the plugin installed before the rotation is not listed")
 			}
 		},
 		after: func(t *testing.T, _ rotation) {
-			if !listed(t)["acme_before"] {
+			if !listed(t)[pluginBeforeID] {
 				t.Fatal("the plugin installed before the rotation is gone")
 			}
-			install(t, "acme_after")
-			status, body := send(t, w.admin, http.MethodDelete, "/api/v1/plugins/acme_before", nil)
+			install(t, pluginAfterID)
+			path := "/api/v1/plugins/" + pluginBeforeID
+			status, body := send(t, w.admin, http.MethodDelete, path, nil)
 			var refusal struct {
 				Impact struct {
 					Confirm string `json:"confirm"`
@@ -530,8 +550,8 @@ func (w *world) rowPlugins() row {
 			if status != http.StatusConflict || json.Unmarshal(body, &refusal) != nil || refusal.Impact.Confirm == "" {
 				t.Fatalf("uninstall without confirmation = %d %s", status, body)
 			}
-			w.call(t, w.admin, http.MethodDelete, "/api/v1/plugins/acme_before?"+url.Values{"confirm": {refusal.Impact.Confirm}}.Encode(), nil, http.StatusNoContent)
-			if ids := listed(t); ids["acme_before"] || !ids["acme_after"] {
+			w.call(t, w.admin, http.MethodDelete, path+"?"+url.Values{"confirm": {refusal.Impact.Confirm}}.Encode(), nil, http.StatusNoContent)
+			if ids := listed(t); ids[pluginBeforeID] || !ids[pluginAfterID] {
 				t.Fatalf("plugins after uninstall = %v", ids)
 			}
 		},

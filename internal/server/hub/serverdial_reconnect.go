@@ -98,14 +98,19 @@ func (h *Hub) reconnectServerDialNode(ctx context.Context, node *store.Node, for
 // stored per-node token. It runs for one leadership term and starts each with
 // no backoff: what an earlier term, or this member's dials while another
 // led, built up is not this term's, so a new leader dials every node at once.
-func (h *Hub) RunServerDialReconnect(ctx context.Context, interval time.Duration) {
+//
+// nodes lists the nodes to redial: the leadership term's view of the store
+// (store.WithTermContext), so the term's reads end with it. A session a
+// redial opens is this member's, as one an agent opens is, and records
+// itself through the hub's store.
+func (h *Hub) RunServerDialReconnect(ctx context.Context, interval time.Duration, nodes ServerDialNodes) {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
 	h.reconnectMu.Lock()
 	h.reconnect = map[string]reconnectState{}
 	h.reconnectMu.Unlock()
-	h.reconnectServerDial(ctx)
+	h.reconnectServerDialFrom(ctx, nodes)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -113,15 +118,24 @@ func (h *Hub) RunServerDialReconnect(ctx context.Context, interval time.Duration
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.reconnectServerDial(ctx)
+			h.reconnectServerDialFrom(ctx, nodes)
 		}
 	}
 }
 
+// ServerDialNodes lists the registered nodes that listen for server_dial
+// (store.Store.ServerDialNodesContext).
+type ServerDialNodes func(ctx context.Context) ([]store.Node, error)
+
+// reconnectServerDial is one pass over the nodes the hub's store lists.
 func (h *Hub) reconnectServerDial(ctx context.Context) {
+	h.reconnectServerDialFrom(ctx, h.store.ServerDialNodesContext)
+}
+
+func (h *Hub) reconnectServerDialFrom(ctx context.Context, list ServerDialNodes) {
 	// The owner's context bounds discovery: a member that lost database
 	// quorum must still stop this loop when its business generation ends.
-	nodes, err := h.store.ServerDialNodesContext(ctx)
+	nodes, err := list(ctx)
 	if err != nil {
 		h.log.Warn("list server_dial nodes failed", "err", err)
 		return

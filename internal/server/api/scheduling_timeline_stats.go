@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"sort"
 	"time"
 
@@ -57,7 +58,7 @@ func fleetFigures(acts map[uint]store.DeploymentActivity, from, now time.Time) f
 // sharingRows are the stats of the deployments among ids that share cards
 // over [from, now] (store.ListedInSharing) and whose instances held cards
 // then, with the figures figuresOf gives (ok false: none held cards).
-func (a *apiHandlers) sharingRows(ids []uint, figuresOf func(uint, store.ResidencyDeployment) (sharingFigures, bool), from, now time.Time) ([]dto.TimelineDeployment, error) {
+func (a *apiHandlers) sharingRows(ctx context.Context, ids []uint, figuresOf func(uint, store.ResidencyDeployment) (sharingFigures, bool), from, now time.Time) ([]dto.TimelineDeployment, error) {
 	out := []dto.TimelineDeployment{}
 	infos, err := a.d.Store.ResidencyDeployments(ids)
 	if err != nil {
@@ -87,7 +88,7 @@ func (a *apiHandlers) sharingRows(ids []uint, figuresOf func(uint, store.Residen
 	if err != nil {
 		return nil, err
 	}
-	waits := a.holdWaits(listed, from, now)
+	waits := a.holdWaits(ctx, listed, from, now)
 	for _, id := range listed {
 		info, fig, wait := infos[id], figures[id], waits[id]
 		awake, present := roundedSeconds(fig.awakeMS), roundedSeconds(fig.presentMS)

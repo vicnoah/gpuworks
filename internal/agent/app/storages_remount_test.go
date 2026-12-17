@@ -182,7 +182,7 @@ func TestADownloadIntoARemountingStorageParks(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	task := proto.ModelFileTask{Key: "k", DesiredState: "present", StorageID: 7, RelPath: "org/m", TargetPath: "org/m",
+	task := proto.ModelFileTask{Key: "k", DesiredState: "present", StorageID: 7, RelPath: "org/m",
 		Acquisition: proto.ModelAcquireDownload, Source: "huggingface", SourceID: "org/m"}
 	done := make(chan struct{})
 	go func() {

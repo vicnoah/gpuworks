@@ -75,7 +75,7 @@ function instanceHref(deploymentId: number, uuid: string): string {
  * control, and refetches only when the deployment, the replica set or the
  * range changes.
  */
-export default function ServiceLogStream({ deploymentId, logInstances, range }: { deploymentId: number; logInstances: string[]; range: MonitorRange }) {
+export default function ServiceLogStream({ deploymentId, logInstances, liveInstances, range }: { deploymentId: number; logInstances: string[]; liveInstances: string[]; range: MonitorRange }) {
   const { t } = useTranslation("monitoring");
   const { t: tDeploy } = useTranslation("deployments");
   const { t: tCommon } = useTranslation("common");
@@ -134,26 +134,34 @@ export default function ServiceLogStream({ deploymentId, logInstances, range }: 
   }, [key, range, reloadKey]);
 
   // The timeline is secondary to the logs: a failed read leaves the stream
-  // with log lines only, as a failed per-replica read used to.
+  // with log lines only, as a failed per-replica read used to. It is read in
+  // the window the logs were read in, so a past range shows the events of
+  // that range; the server cuts it to the window.
   useEffect(() => {
-    if (!key) {
+    if (!key || !fetchWindow) {
       setTimeline([]);
       return;
     }
     let alive = true;
     // One page at the server's own default size: the page size is the
     // server's rule, not this view's.
-    api.deploymentEvents(deploymentId)
+    api.deploymentEvents(deploymentId, { since: new Date(fetchWindow.from).toISOString(), until: new Date(fetchWindow.to).toISOString() })
       .then((page) => { if (alive) setTimeline(page.items); })
       .catch(() => { if (alive) setTimeline([]); });
     return () => { alive = false; };
-  }, [deploymentId, key, reloadKey]);
+  }, [deploymentId, key, fetchWindow]);
 
   const replicaByShort = useMemo(() => {
     const map = new Map<string, ReplicaInfo>();
     logInstances.forEach((uuid, index) => map.set(shortId(uuid), { uuid, color: PALETTE[index % PALETTE.length], logColor: logReplicaColors[index % logReplicaColors.length] }));
     return map;
   }, [key]);
+
+  // The instances that exist now, as the server lists them: only these open
+  // on the deployments page. log_instances also names replicas since
+  // removed, whose logs are in the range.
+  const liveKey = liveInstances.join(",");
+  const live = useMemo(() => new Set(liveInstances), [liveKey]);
 
   const lines = useMemo<TimelineLogInput[]>(
     () => entries
@@ -256,6 +264,7 @@ export default function ServiceLogStream({ deploymentId, logInstances, range }: 
                   event={entry.event}
                   deploymentId={deploymentId}
                   replicaByShort={replicaByShort}
+                  live={live}
                   timeMS={entry.timeMS}
                   t={tDeploy}
                   tCommon={tCommon}
@@ -357,11 +366,12 @@ function LogLine({
 }
 
 function SystemLine({
-  event, deploymentId, replicaByShort, timeMS, t, tCommon, fetchWindow, linkLabel,
+  event, deploymentId, replicaByShort, live, timeMS, t, tCommon, fetchWindow, linkLabel,
 }: {
   event: InstanceEvent;
   deploymentId: number;
   replicaByShort: Map<string, ReplicaInfo>;
+  live: Set<string>;
   timeMS: number;
   t: TFunction<"deployments">;
   tCommon: TFunction<"common">;
@@ -380,33 +390,35 @@ function SystemLine({
       linkLabel={linkLabel}
     >
       [{formatTimeShort(timeMS)}]{" "}
-      {instance && <InstanceLabel uuid={instance} node={event.node_name} deploymentId={deploymentId} replicaByShort={replicaByShort} />}
+      {instance && <InstanceLabel uuid={instance} node={event.node_name} deploymentId={deploymentId} replicaByShort={replicaByShort} live={live} />}
       {body}
     </LineRow>
   );
 }
 
 // InstanceLabel names the instance an entry belongs to, by its short id and
-// the node it ran on when the server knows it. A current replica - one the
-// server lists for this stream - keeps its own tint and opens its instance.
-// A replica since replaced has no instance to open (the deployments page
-// would quietly select a current one instead), so its label is plain text in
-// the line's own color; the line's own link still opens its logs.
+// the node it ran on when the server knows it. An instance that exists now -
+// one the server lists in live_instances - keeps its replica's tint and opens
+// its instance. A replica since removed has no instance to open (the
+// deployments page would quietly select a current one instead), even while
+// its logs keep it in log_instances, so its label is plain text in the line's
+// own color; the line's own link still opens its logs.
 function InstanceLabel({
-  uuid, node, deploymentId, replicaByShort,
+  uuid, node, deploymentId, replicaByShort, live,
 }: {
   uuid: string;
   node: string | undefined;
   deploymentId: number;
   replicaByShort: Map<string, ReplicaInfo>;
+  live: Set<string>;
 }) {
   const id = shortId(uuid);
   const label = `[${node ? `${id} · ${node}` : id}]`;
   const replica = replicaByShort.get(id);
   return (
     <>
-      {replica?.uuid === uuid
-        ? <Link to={instanceHref(deploymentId, uuid)} style={{ color: replica.logColor }}>{label}</Link>
+      {live.has(uuid)
+        ? <Link to={instanceHref(deploymentId, uuid)} style={replica?.uuid === uuid ? { color: replica.logColor } : undefined}>{label}</Link>
         : <span>{label}</span>}{" "}
     </>
   );

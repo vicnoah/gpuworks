@@ -51,6 +51,99 @@ if violations:
         print("  %s:%d: %s" % (ci_file, number, text), file=sys.stderr)
     raise SystemExit(1)
 
+# The HA guards (make test-ha-guards) run in GitHub's merge queue only, on
+# self-hosted runners with the helper fetched by protocol version
+# (.github/workflows/ha-guards.yml). Nothing else runs them, so the job must
+# keep its trigger, runner label, both parts, the fetch and the target, and
+# may not be made optional.
+def ha_guard_errors(path):
+    if not path.exists():
+        return ["missing: the HA guards run nowhere else"]
+    text = path.read_text()
+    errors = []
+    on = re.search(r"(?ms)^on:\n(.*?)(?=^\S)", text)
+    if not on or not re.search(r"(?m)^  merge_group:", on.group(1)):
+        errors.append("must run on merge_group")
+    job = re.search(r"(?ms)^  ha-guards:\n(.*?)(?=^  \S|\Z)", text)
+    if not job:
+        return errors + ["has no ha-guards job"]
+    body = job.group(1)
+    runs_on = re.search(r"(?m)^    runs-on:\s*\[([^\]]*)\]", body)
+    labels = [label.strip() for label in runs_on.group(1).split(",")] if runs_on else []
+    if "self-hosted" not in labels or "ha-helper" not in labels:
+        errors.append("ha-guards must run on runs-on [self-hosted, ..., ha-helper]")
+    parts = re.search(r"(?m)^        part:\s*\[([^\]]*)\]", body)
+    if not parts or sorted(x.strip() for x in parts.group(1).split(",")) != ["matrix", "rest"]:
+        errors.append("ha-guards must run the parts matrix and rest")
+    if "python3 -B scripts/ha_guards.py fetch " not in body:
+        errors.append("ha-guards must fetch the helper with scripts/ha_guards.py fetch")
+    if not re.search(r"(?m)^        run: make test-ha-guards HA_GUARDS_PART=\$\{\{ matrix\.part \}\}$", body):
+        errors.append("ha-guards must run make test-ha-guards HA_GUARDS_PART=${{ matrix.part }}")
+    if re.search(r"(?m)^    if:", body) or "continue-on-error" in body:
+        errors.append("ha-guards may not be conditional or allowed to fail")
+    return errors
+
+# ci.yml's gates must also run in the merge queue: a check the queue
+# requires that no workflow runs on merge_group never reports, and the
+# queue waits on it until it times out. A required job the queue skips
+# counts as passed, so no condition may single out an event, and the change
+# scope gets a base (which can skip suites) on pull requests only.
+CHANGE_BASE = ('          if [ "$EVENT" = pull_request ]; then\n'
+               '            base=$(git merge-base HEAD "origin/$BASE_REF")\n')
+CHANGE_SCOPE_CALL = 'python3 -B scripts/ci_change_scope.py "$base" | tee -a "$GITHUB_OUTPUT"'
+# What a condition reads to tell a queue run from a pull request's.
+EVENT_MARKERS = ("github.event", "event_name", "github.ref", "head_ref", "base_ref")
+SKIPPED_BY_EVENT = "a job or step may not be skipped by event"
+QUEUE_BASE = 'the change scope may get a base only under [ "$EVENT" = pull_request ]'
+SCOPE_CALL = 'the change scope must be called once, as ci_change_scope.py "$base"'
+
+def conditions(lines):
+    """Each if: of a workflow, a folded or literal block joined onto it."""
+    found = []
+    for i, line in enumerate(lines):
+        match = re.match(r"(\s*)(- )?if:\s*(.*)$", line)
+        if not match:
+            continue
+        indent = len(match.group(1)) + len(match.group(2) or "")
+        parts = [match.group(3)]
+        for later in lines[i + 1:]:
+            if later.strip() and len(later) - len(later.lstrip()) <= indent:
+                break
+            parts.append(later.strip())
+        found.append(" ".join(parts))
+    return found
+
+def ci_merge_queue_errors(path):
+    if not path.exists():
+        return ["missing"]
+    text = path.read_text()
+    errors = []
+    on = re.search(r"(?ms)^on:\n(.*?)(?=^\S)", text)
+    if not on or not re.search(r"(?m)^  merge_group:", on.group(1)):
+        errors.append("must run on merge_group")
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    if any("merge_group" in line for line in code if line != "  merge_group:"):
+        errors.append("may not single out merge_group outside the trigger")
+    if any(marker in condition for condition in conditions(code) for marker in EVENT_MARKERS):
+        errors.append(SKIPPED_BY_EVENT)
+    if CHANGE_BASE not in text or len(re.findall(r"(?m)^\s*base=", text)) != 2:
+        errors.append(QUEUE_BASE)
+    calls = [line.strip() for line in code if "ci_change_scope.py" in line]
+    if calls != [CHANGE_SCOPE_CALL]:
+        errors.append(SCOPE_CALL)
+    return errors
+
+import re
+guards = pathlib.Path(".github/workflows/ha-guards.yml")
+ci = pathlib.Path(".github/workflows/ci.yml")
+if pathlib.Path(".github/workflows").is_dir():
+    failed = [(ci, error) for error in ci_merge_queue_errors(ci)]
+    failed += [(guards, error) for error in ha_guard_errors(guards)]
+    for workflow, error in failed:
+        print("%s: %s" % (workflow, error), file=sys.stderr)
+    if failed:
+        raise SystemExit(1)
+
 if not path.exists():
     print("ci yaml check passed (%d workflows, no .gitlab-ci.yml)" % len(workflows))
     raise SystemExit(0)

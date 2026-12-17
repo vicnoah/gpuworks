@@ -101,17 +101,24 @@ func (a *apiHandlers) listProviders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	entries, err := a.platformClusterEntries(time.Now().UTC())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	if filter.usesEnrollmentState() {
-		if filter.entries, err = a.platformClusterEntries(time.Now().UTC()); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
+		filter.entries = entries
 	}
 	ps := make([]store.Provider, 0, len(all))
 	for i := range all {
 		if filter.matches(&all[i]) {
 			ps = append(ps, all[i])
 		}
+	}
+	type providerAlertDTO struct {
+		Code     string `json:"code"`
+		Severity string `json:"severity"`
+		Count    int    `json:"count,omitempty"`
 	}
 	type providerDTO struct {
 		ID   uint   `json:"id"`
@@ -126,6 +133,10 @@ func (a *apiHandlers) listProviders(w http.ResponseWriter, r *http.Request) {
 		// NodeCount is the compute nodes that joined through the account, on
 		// its instances or through its clusters.
 		NodeCount int `json:"node_count"`
+		// Alerts summarizes issues inside this account's clusters or cloud
+		// reads so collapsed account rows surface them without frontend
+		// cross-list aggregation.
+		Alerts []providerAlertDTO `json:"alerts,omitempty"`
 		// SyncedAt is when the account's instances were last listed; absent before the first sync.
 		SyncedAt  string `json:"synced_at,omitempty"`
 		CreatedAt string `json:"created_at"`
@@ -143,8 +154,32 @@ func (a *apiHandlers) listProviders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	conflictCounts := a.mergedKubeConflictCounts()
 	out := make([]providerDTO, 0, len(ps))
 	for _, p := range ps {
+		var alerts []providerAlertDTO
+		conflictNodes, stalledClusters := 0, 0
+		for _, entry := range entriesOfAccount(entries, p.ID) {
+			if entry.Kind == platformEntryKube {
+				conflictNodes += conflictCounts[entry.ID]
+			}
+			if entry.State == provider.EnrollmentStalled {
+				stalledClusters++
+			}
+		}
+		if conflictNodes > 0 {
+			alerts = append(alerts, providerAlertDTO{Code: "node_conflict", Severity: "warning", Count: conflictNodes})
+		}
+		if stalledClusters > 0 {
+			alerts = append(alerts, providerAlertDTO{Code: "cluster_stalled", Severity: "warning", Count: stalledClusters})
+		}
+		readFailed, permMissing := a.d.Providers.ObservedAccountIssues(p.ID)
+		if readFailed && p.State == provider.AccountValid {
+			alerts = append(alerts, providerAlertDTO{Code: "cluster_read_failed", Severity: "warning"})
+		}
+		if permMissing {
+			alerts = append(alerts, providerAlertDTO{Code: "permission_missing", Severity: "warning"})
+		}
 		out = append(out, providerDTO{
 			ID:            p.ID,
 			Name:          p.Name,
@@ -154,6 +189,7 @@ func (a *apiHandlers) listProviders(w http.ResponseWriter, r *http.Request) {
 			InstanceCount: instances[p.ID],
 			Resources:     provider.ResourcesOf(p.Kind),
 			NodeCount:     nodes[p.ID],
+			Alerts:        alerts,
 			SyncedAt:      syncedAt(p.SyncedAt),
 			CreatedAt:     p.CreatedAt.UTC().Format(time.RFC3339),
 			UpdatedAt:     p.UpdatedAt.UTC().Format(time.RFC3339),

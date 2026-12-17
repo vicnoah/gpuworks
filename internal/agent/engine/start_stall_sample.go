@@ -304,7 +304,7 @@ func (e *Engine) startAborted(ctx context.Context, spec proto.InstanceDesiredSta
 	}
 	failure := proto.RuntimeFailure{Code: proto.ErrorEngineStartAborted, Phase: proto.PhaseHealthCheck}
 	out.attach(&failure)
-	return failure, out.message("engine reported a failed process during start and did not exit"), true
+	return failure, out.message("engine reported a failed process during start and did not exit", spec), true
 }
 
 // startMakesNoProgress is the once-a-sample check of a newly created

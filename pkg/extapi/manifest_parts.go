@@ -19,13 +19,20 @@ var unlistedMembers = []string{"manifest.json", "manifest.sig", "publisher.crt"}
 
 func (m *Manifest) validateRoutes() *fieldError {
 	seen := map[string]bool{}
+	access := []string{RouteAdmin, RouteAdminSession, RouteMember, RoutePublic}
+	if m.Schema >= ManifestSchema2 {
+		access = append(access, RouteRole)
+	}
 	for i, r := range m.Routes {
 		at := joinPath("routes", strconv.Itoa(i))
+		if f := m.checkRouteScope(at, r); f != nil {
+			return f
+		}
 		if f := first(
 			oneOf(joinPath(at, "method"), r.Method, "GET", "POST", "PUT", "PATCH", "DELETE"),
 			matches(joinPath(at, "pattern"), r.Pattern, routePatternPattern),
 			matches(joinPath(at, "action"), r.Action, verbPattern),
-			oneOf(joinPath(at, "access"), r.Access, RouteAdmin, RouteAdminSession, RouteMember, RoutePublic),
+			oneOf(joinPath(at, "access"), r.Access, access...),
 			optionalMatches(joinPath(at, "feature"), r.Feature, featureKeyPattern),
 			inRange(joinPath(at, "max_body"), r.MaxBody, 0, MaxRouteMaxBody),
 			inRange(joinPath(at, "timeout_s"), int64(r.TimeoutS), 0, MaxRouteTimeoutS),
@@ -54,7 +61,9 @@ func (m *Manifest) validateRoutes() *fieldError {
 		if r.WebSocket && (r.Method != "GET" || r.Stream) {
 			return &fieldError{field: joinPath(at, "websocket"), rule: RuleRelation}
 		}
-		if r.HTML && r.Access == RouteMember {
+		// A role route will answer members a role is granted to (ADR
+		// 0081), so it may not serve HTML any more than a member's route.
+		if r.HTML && (r.Access == RouteMember || r.Access == RouteRole) {
 			return &fieldError{field: joinPath(at, "html"), rule: RuleRelation}
 		}
 		if r.Cookies && r.Access != RoutePublic {
@@ -161,6 +170,35 @@ func (m *Manifest) validateParts() *fieldError {
 		}
 	}
 	return nil
+}
+
+// laterSchemaFields refuses, in a schema 1 manifest, a field schema 1 does
+// not define (a route's scope) as a schema 1 reader refuses it: an unknown
+// field, the first in key order. Manifest.Validate reports it as
+// ErrorWireUnknownField.
+func (m *Manifest) laterSchemaFields() *fieldError {
+	if m.Schema >= ManifestSchema2 {
+		return nil
+	}
+	for i, r := range m.Routes {
+		if r.Scope != "" {
+			return &fieldError{field: joinPath(joinPath("routes", strconv.Itoa(i)), "scope")}
+		}
+	}
+	return nil
+}
+
+// checkRouteScope checks route r's scope at path at, at schema 2: tenant or
+// platform, or none; a public route, which has no caller, has none.
+func (m *Manifest) checkRouteScope(at string, r RouteDecl) *fieldError {
+	field := joinPath(at, "scope")
+	switch {
+	case r.Scope == "":
+		return nil
+	case r.Access == RoutePublic:
+		return &fieldError{field: field, rule: RuleRelation}
+	}
+	return oneOf(field, r.Scope, RouteScopeTenant, RouteScopePlatform)
 }
 
 // validateRequiredParts makes every part name the capability it needs, so a

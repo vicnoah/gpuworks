@@ -72,50 +72,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-vllm-hygon-00334fb0
-  display_name_zh_cn: K100 / BW · BF16
-  display_name_en: K100 / BW · BF16
-  scenario: balanced
-  engine: vllm
-  image: harbor.sourcefind.cn:5443/dcu/admin/base/custom:vllm023-ubuntu22.04-dtk26.04-py3.10-20260629-gemma4
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: google/gemma-4-31B-it
-        revision: 842da3794eaa0b77d5f08bae87a17459d91ff475
-    - modelscope:
-        repo_id: google/gemma-4-31B-it
-        revision: c7a493cd69771548e767c0273cc19fe1c15d7513
-  weight_bytes: 62578686256
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - bfloat16
-  - --attention-backend
-  - TRITON_ATTN
-  - --trust-remote-code
-  - --reasoning-parser
-  - gemma4
-  - --tool-call-parser
-  - gemma4
-  - --enable-auto-tool-choice
-  - --disable-custom-all-reduce
-  - --chat-template
-  - examples/tool_chat_template_gemma4.jinja
-  pre_start_script: vllm-hcu-apply-patches
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16
   display_name_en: Ampere+ · BF16
@@ -398,6 +354,50 @@ specs:
           revision: 77d2944fcf227d3c709350562e0a092701503d6a
     weight_bytes: 971246783
     mount_path: /models/draft
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-hygon-00334fb0
+  display_name_zh_cn: K100 / BW · BF16
+  display_name_en: K100 / BW · BF16
+  scenario: balanced
+  engine: vllm
+  image: harbor.sourcefind.cn:5443/dcu/admin/base/custom:vllm023-ubuntu22.04-dtk26.04-py3.10-20260629-gemma4
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: google/gemma-4-31B-it
+        revision: 842da3794eaa0b77d5f08bae87a17459d91ff475
+    - modelscope:
+        repo_id: google/gemma-4-31B-it
+        revision: c7a493cd69771548e767c0273cc19fe1c15d7513
+  weight_bytes: 62578686256
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - bfloat16
+  - --attention-backend
+  - TRITON_ATTN
+  - --trust-remote-code
+  - --reasoning-parser
+  - gemma4
+  - --tool-call-parser
+  - gemma4
+  - --enable-auto-tool-choice
+  - --disable-custom-all-reduce
+  - --chat-template
+  - examples/tool_chat_template_gemma4.jinja
+  pre_start_script: vllm-hcu-apply-patches
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

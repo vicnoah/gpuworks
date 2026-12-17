@@ -10,8 +10,14 @@ import (
 // lockRow writes a lock straight to the table, as another process sharing
 // the database, or a lock written before this one started, leaves it: this
 // store's caches are not told.
+//
+// The store keeps UTC times (utcTime): SQLite holds a datetime as text with
+// its offset, and chk_users_locked_until compares that text, so a row written
+// with a local-zone time only passes the CHECK in a zone whose offset sorts
+// the same way. The helper writes the way the store does.
 func lockRow(t *testing.T, st *Store, id uint, at time.Time, until *time.Time, reason string) {
 	t.Helper()
+	at, until = at.UTC(), utcTime(until)
 	if err := st.DB().Exec("UPDATE users SET locked_at = ?, locked_until = ?, lock_reason = ? WHERE id = ?", at, until, reason, id).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +114,7 @@ func TestALockRefusesEveryCheckButTheAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(u.ID, "lena-token", PlatformTokenWrite, nil)
+	token, _, err := st.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "lena-token", PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +123,7 @@ func TestALockRefusesEveryCheckButTheAPIKey(t *testing.T) {
 		t.Fatalf("links = %v %v", link, err)
 	}
 	handle := fmt.Sprintf("%064x", 7)
-	ticket, err := st.IssueSignInTicket(u.ID, link[0].ID, "acme", handle, time.Minute)
+	ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link[0].ID, "acme", handle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

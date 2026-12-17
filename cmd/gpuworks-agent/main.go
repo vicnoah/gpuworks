@@ -186,12 +186,12 @@ func run(log *slog.Logger, args []string) error {
 		_ = os.Setenv(udockernative.MaxConnectionsEnv, strconv.Itoa(*imagePullMaxConns))
 	}
 
-	conf, stateDir, _, err := launch.resolve(os.Getenv)
+	conf, stateDir, explicitToken, err := resolveRunConfig(log, launch, os.Getenv)
 	if err != nil {
-		return safeAgentConfigurationError(err)
+		return err
 	}
 	if strings.EqualFold(conf.RuntimeDriver, kube.DriverName) {
-		stoodBy, err := kubeAcquireTokenOrStandBy(log, &conf, &cfg, stateDir)
+		stoodBy, err := kubeAcquireTokenOrStandBy(log, &conf, &cfg, stateDir, explicitToken)
 		if stoodBy || err != nil {
 			return err
 		}
@@ -263,6 +263,25 @@ func run(log *slog.Logger, args []string) error {
 	defer stop()
 	log.Info("agent starting", "connect_mode", cfg.ConnectMode, "server", cfg.ServerURL, "listen", cfg.ListenAddr, "state", cfg.StateDir)
 	return a.Run(ctx)
+}
+
+// resolveRunConfig resolves the agent's launch configuration for `run`. When a
+// Kubernetes DaemonSet agent is enrolling without an explicit token, it checks
+// for a host-installed gpuworks-agent.conf before reading that file so a
+// standalone node's TOKEN (or broken/unrelated host config) is never silently
+// inherited.
+func resolveRunConfig(log *slog.Logger, launch *launchFlags, getenv func(string) string) (agentconf.Config, string, bool, error) {
+	explicitToken := launch.explicitToken(getenv)
+	if strings.EqualFold(launch.explicitDriver(getenv), kube.DriverName) {
+		if err := checkKubeHostAgentConfig(log, launch.stateDir(), launch.explicitServer(getenv), explicitToken, getenv); err != nil {
+			return agentconf.Config{}, "", false, err
+		}
+	}
+	conf, stateDir, _, err := launch.resolve(getenv)
+	if err != nil {
+		return agentconf.Config{}, "", false, safeAgentConfigurationError(err)
+	}
+	return conf, stateDir, explicitToken, nil
 }
 
 type exitCodeError struct {

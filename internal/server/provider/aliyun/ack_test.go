@@ -3,11 +3,13 @@ package aliyun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provider"
 )
 
@@ -167,7 +169,9 @@ func TestListClustersReportsAPIRefusals(t *testing.T) {
 		return 403, map[string]any{"code": "Forbidden.RAM", "message": "User not authorized to operate on the specified resource, or this API doesn't support RAM.", "requestId": "req-ram", "status": 403}
 	})
 	_, err := d.ListClusters(context.Background(), userCreds)
-	if err == nil || !strings.Contains(err.Error(), "Forbidden.RAM") || !strings.Contains(err.Error(), "list ACK clusters") {
+	var pe *messages.ProductError
+	var apiErr *apiError
+	if err == nil || !strings.Contains(err.Error(), "list ACK clusters") || !errors.As(err, &pe) || pe.Code() != messages.ErrorAliyunPermissionDenied || !errors.As(err, &apiErr) || apiErr.Code != "Forbidden.RAM" {
 		t.Fatalf("err = %v", err)
 	}
 	d2, _ := ackFake(t, [][]map[string]any{{ackClusterJSON("c-gone", "gone", "cn-shanghai", "running", "Default", "")}}, map[string][]map[string]any{})

@@ -12,10 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-
-	"gpuworks.ai/gpuworks/internal/server/api/dto"
 
 	"github.com/go-chi/chi/v5"
 
@@ -36,19 +35,6 @@ func (a *apiHandlers) getBenchmarkMeta(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, benchmarkMetaDTO{Meta: benchmeta.Dictionary(), QueueMaxWaitS: a.d.Store.BenchmarkQueuePolicy().MaxWaitSeconds})
 }
 
-func (a *apiHandlers) listBenchmarks(w http.ResponseWriter, r *http.Request) {
-	runs, err := a.inTenant(r).ListBenchmarkRuns()
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	out, err := a.benchmarkDTOs(runs, false)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, dto.NewList(out))
-}
 func (a *apiHandlers) getBenchmark(w http.ResponseWriter, r *http.Request) {
 	run, err := a.inTenant(r).GetBenchmarkRun(parseUint(chi.URLParam(r, "id")))
 	if errors.Is(err, store.ErrNotFound) {
@@ -77,9 +63,12 @@ func (a *apiHandlers) downloadBenchmarkDetail(w http.ResponseWriter, r *http.Req
 	}
 	for _, p := range points {
 		if uint(p.Seq) == seq && p.DetailPath != "" {
-			clean := filepath.Clean(p.DetailPath)
+			// The reference resolves to a name in this member's artifact
+			// directory whichever member wrote it; one that does not resolve
+			// is no detail (ADR 0118 decisions 13 and 14).
 			root := filepath.Clean(a.d.Benchmarks.ArtifactDir)
-			if root == "." || clean == "." || !strings.HasPrefix(clean, root+string(os.PathSeparator)) {
+			clean, ok := benchexec.ResolveDetail(root, p.DetailPath, runID, p.Seq)
+			if root == "." || !ok {
 				writeErr(w, 404, store.ErrNotFound)
 				return
 			}
@@ -188,6 +177,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	req.Search = benchmarkSearchLengths(req.Search, datasetConfig)
 	if req.TargetKind == "external" && strings.TrimSpace(req.Model) == "" {
 		writeErr(w, 400, benchmarkParameterError("model", "external target model required"))
 		return
@@ -265,7 +255,7 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	// The stored reference is the one checked: no surrounding space for a
 	// reader to strip differently.
 	req.TokenizerRef = strings.TrimSpace(req.TokenizerRef)
-	if err := a.checkBenchmarkTokenizerFile(req.TokenizerRef, req.LoadOrigin); err != nil {
+	if err := a.checkBenchmarkTokenizerFile(r.Context(), req.TokenizerRef, req.LoadOrigin); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -303,6 +293,9 @@ func (a *apiHandlers) createBenchmark(w http.ResponseWriter, r *http.Request) {
 	var conflict *store.BenchmarkConflictError
 	if errors.As(err, &conflict) {
 		writeBenchmarkConflict(w, req.LoadOrigin, conflict)
+		return
+	}
+	if writeTenantDisabled(w, err) {
 		return
 	}
 	if errors.Is(err, store.ErrPriorityClassGone) {
@@ -565,22 +558,12 @@ func (a *apiHandlers) importBenchmarkTokenizer(w http.ResponseWriter, r *http.Re
 		writeProductError(w, http.StatusBadRequest, ErrorBenchmarkTokenizerUnsupported, "file is not a supported tokenizer.json or tiktoken vocabulary", nil)
 		return
 	}
-	dir, err := a.benchmarkTokenizerDir()
+	name, err := a.storeBenchmarkTokenizer(r.Context(), raw, ext)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	name := fmt.Sprintf("tokenizer-%d%s", time.Now().UTC().UnixNano(), ext)
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, raw, 0o640); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"tokenizer_ref": path, "name": name})
+	writeJSON(w, http.StatusOK, map[string]string{"tokenizer_ref": benchrun.ArtifactTokenizerRef(name), "name": name})
 }
 
 // tokenizerRefForModel names the repository a benchmark can download this

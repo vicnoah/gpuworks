@@ -228,7 +228,7 @@ func TestModelSyncValidationFailureWithoutCancelIsReported(t *testing.T) {
 		t.Fatal("fixture unexpectedly contains a valid model")
 	}
 	node.waitModelSync(active, proto.ModelSyncListenParams{Key: active.key, TransferID: active.transferID}, target)
-	if len(statuses) != 1 || statuses[0].State != proto.MFFailed || statuses[0].Message != boundedModelSyncMessage(validationErr) {
+	if len(statuses) != 1 || statuses[0].State != proto.MFFailed || statuses[0].Message != boundedModelSyncMessage(validationErr) || statuses[0].TransferErrorCode != proto.ErrorPeerCopyInvalid {
 		t.Fatalf("real validation failure was hidden: %+v", statuses)
 	}
 }

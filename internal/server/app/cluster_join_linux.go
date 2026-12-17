@@ -109,6 +109,9 @@ func PrepareClusterJoin(ctx context.Context, cfg Config, target ClusterJoinTarge
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
+	if err := refuseInstalledPlugins(root); err != nil {
+		return result, err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return result, err

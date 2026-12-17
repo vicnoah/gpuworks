@@ -52,6 +52,9 @@ type world struct {
 	// cgroupRoot, when set, is the cgroup mount the bridges' plugin host
 	// places plugins under (parent "svc").
 	cgroupRoot string
+	// cluster makes the bridges opened by openRunning members of a
+	// control-plane cluster (Config.ClusterMember).
+	cluster bool
 	// records are the applied host setup records bridges read; zero is
 	// the host's own.
 	records hostsetup.Records
@@ -118,6 +121,25 @@ func (w *world) open() *Bridge {
 
 func (w *world) openRunning() (*Bridge, *refusingSpawner) {
 	w.t.Helper()
+	sp := &refusingSpawner{}
+	b := w.openStopped(sp)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.Run(ctx) }()
+	w.t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			w.t.Errorf("run: %v", err)
+		}
+	})
+	waitBridgeRunning(w.t, b)
+	return b, sp
+}
+
+// openStopped opens a bridge over the world whose plugin host starts processes
+// with sp, and does not run it.
+func (w *world) openStopped(sp pluginhost.Spawner) *Bridge {
+	w.t.Helper()
 	// The refusing spawner starts no process. Permit only these fixture
 	// packages when Landlock is unavailable, retaining their signed grants.
 	pkgs, err := extpkg.NewHost(extpkg.Setup{
@@ -130,7 +152,6 @@ func (w *world) openRunning() (*Bridge, *refusingSpawner) {
 	if w.offered != nil {
 		pkgs.Verifier.Offered = w.offered
 	}
-	sp := &refusingSpawner{}
 	dyn := featuregate.NewDynamicSet(w.static)
 	owners := map[featuregate.Key]string{}
 	for _, f := range w.static {
@@ -142,7 +163,7 @@ func (w *world) openRunning() (*Bridge, *refusingSpawner) {
 	b, err := Open(context.Background(), Config{Packages: pkgs,
 		State: pushstate.Config{Store: w.st, Effects: pushstate.Effects{FeaturesChanged: func() { w.announced.Add(1) },
 			ClockCorrected: func(time.Time, time.Time, string, string) { w.corrected.Add(1) }}},
-		Features: dyn, StaticFeatures: owners, CompiledModules: w.compiled, HostSetup: w.records,
+		Features: dyn, StaticFeatures: owners, CompiledModules: w.compiled, HostSetup: w.records, ClusterMember: w.cluster,
 		Host: pluginhost.Config{Spawner: sp, Timing: pluginhost.Timing{BackoffMin: time.Hour},
 			CgroupRoot: w.cgroupRoot, CgroupParent: "svc"},
 		Core: extapi.CoreInfo{Version: "dev", InstallID: "inst_bridge_test", OS: "linux", Arch: "amd64", HARole: extapi.HARoleSingle},
@@ -150,17 +171,7 @@ func (w *world) openRunning() (*Bridge, *refusingSpawner) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- b.Run(ctx) }()
-	w.t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			w.t.Errorf("run: %v", err)
-		}
-	})
-	waitBridgeRunning(w.t, b)
-	return b, sp
+	return b
 }
 
 // Fixtures that promise a running bridge must wait until Run is active before

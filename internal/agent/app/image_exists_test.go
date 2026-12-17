@@ -111,3 +111,53 @@ func TestStatusSnapshotReportsRuntimeSizeWithoutDuplicateProbe(t *testing.T) {
 		t.Fatalf("failed probe invented fact: %+v", images)
 	}
 }
+
+type batchPresenceDriver struct {
+	presenceDriver
+	answers []runtime.ImagePresenceAnswer
+	err     error
+	batches [][]string
+}
+
+func (d *batchPresenceDriver) ImagesPresent(_ context.Context, refs []string) ([]runtime.ImagePresenceAnswer, error) {
+	d.batches = append(d.batches, append([]string(nil), refs...))
+	return d.answers, d.err
+}
+
+// A runtime that answers the whole catalog in one look is asked once per
+// snapshot, never image by image; what it could not answer stays unreported
+// rather than becoming an absence.
+func TestStatusSnapshotAsksABatchRuntimeOncePerCatalog(t *testing.T) {
+	refs := []string{"a:v1", "b:v1", "c:v1"}
+	d := &batchPresenceDriver{answers: []runtime.ImagePresenceAnswer{
+		{Present: true}, {Present: false}, {Err: errors.New("unreadable marker")},
+	}}
+	n := NewNodeRuntime(slog.Default(), d, t.TempDir())
+	n.imageWork().replaceCatalog(refs)
+	images, paths := n.StatusSnapshot(context.Background(), nil)
+	if len(paths) == 0 {
+		t.Fatal("non-image status lost")
+	}
+	if len(d.batches) != 1 || len(d.batches[0]) != 3 || d.ref != "" {
+		t.Fatalf("batches=%v single=%q, want the whole catalog in one batch", d.batches, d.ref)
+	}
+	if len(images) != 2 || images[0] != (proto.ImagePresence{ImageRef: "a:v1", Present: true}) || images[1] != (proto.ImagePresence{ImageRef: "b:v1"}) {
+		t.Fatalf("images = %+v", images)
+	}
+	for name, mutate := range map[string]func(){
+		"failed look": func() { d.answers, d.err = nil, errors.New("listing broke") },
+		"short answer": func() {
+			d.answers, d.err = []runtime.ImagePresenceAnswer{{Present: false}}, nil
+		},
+	} {
+		mutate()
+		if images, _ := n.StatusSnapshot(context.Background(), nil); len(images) != 0 {
+			t.Fatalf("%s became facts: %+v", name, images)
+		}
+	}
+	n.imageWork().replaceCatalog(nil)
+	calls := len(d.batches)
+	if images, _ := n.StatusSnapshot(context.Background(), nil); len(images) != 0 || len(d.batches) != calls {
+		t.Fatalf("empty catalog asked the runtime: images=%+v batches=%d", images, len(d.batches)-calls)
+	}
+}

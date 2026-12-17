@@ -281,7 +281,9 @@ func upsertReason(st *gorm.Statement, table string, child tenantChildTable, isCh
 //   - a benchmark run is in its creator's tenant, which it copies; a run
 //     no account created (created_by 0) is let through;
 //   - a batch or a batch file is in the tenant of its account (user_id)
-//     and of its key (api_key_id), each 0 when it has none.
+//     and of its key (api_key_id), each 0 when it has none;
+//   - a management session, platform token or sign-in ticket is in its
+//     account's tenant (ADR 0094 decision 6), which it copies.
 //
 // An owner with no account row is let through: accounts are never deleted,
 // and the tests' fixtures name owner 1 without making the account.
@@ -372,6 +374,24 @@ func rowOwnerReason(tx *gorm.DB, table string, row reflect.Value, want TenantID)
 		}
 		if !found || tenant != want {
 			return fmt.Sprintf("an insert into instances in tenant %d of deployment %v, which is not a deployment of that tenant", want, dep)
+		}
+	case "mfa_totp_factors":
+		factor, _ := rowValue(tx.Statement, row, "FactorID", "factor_id")
+		tenant, found, err := read("SELECT tenant_id FROM mfa_factors WHERE id = ?", factor)
+		if err != nil {
+			return "reading a new TOTP factor's factor: " + err.Error()
+		}
+		if !found || tenant != want {
+			return fmt.Sprintf("an insert into mfa_totp_factors in tenant %d for factor %v, which is not a factor of that tenant", want, factor)
+		}
+	case "management_sessions", "platform_tokens", "sign_in_tickets", "mfa_factors", "mfa_challenges":
+		account, _ := rowValue(tx.Statement, row, "UserID", "user_id")
+		tenant, found, err := read("SELECT tenant_id FROM users WHERE id = ?", account)
+		if err != nil {
+			return "reading a new credential's account: " + err.Error()
+		}
+		if found && tenant != want {
+			return fmt.Sprintf("an insert into %s in tenant %d for account %v of tenant %d", table, want, account, tenant)
 		}
 	}
 	return ""

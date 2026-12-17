@@ -21,12 +21,14 @@ func TestMaterializeReceivedManifestCleansKnownStagesWithoutOldManifestParent(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := []byte("new logo")
+	body := []byte("new agent binary")
 	digest := materialTestDigest(body)
 	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
-	manifest := materialManifest{SourceMemberID: 1, Files: []materialManifestFile{{Class: MaterialModelLogo, Path: "model-logos/new.png", SHA256: digest, Bytes: int64(len(body))}}}
+	// A manifest lists the trust roots only (ADR 0148 decision 2); an agent
+	// override is one installed file by file.
+	manifest := materialManifest{SourceMemberID: 1, Files: []materialManifestFile{{Class: MaterialAgentOverride, Path: "dl/new-agent", SHA256: digest, Bytes: int64(len(body))}}}
 	stage := ".material-" + strings.Repeat("a", 32)
 	write := func(name, contents string) string {
 		t.Helper()
@@ -41,7 +43,7 @@ func TestMaterializeReceivedManifestCleansKnownStagesWithoutOldManifestParent(t 
 	}
 	orphans := []string{
 		materialStageDirectory + "/" + stage,
-		"model-logos/" + stage, // Legacy stage in the current manifest's parent.
+		"dl/" + stage, // Legacy stage in the current manifest's parent.
 	}
 	for _, name := range orphans {
 		write(name, "interrupted")
@@ -97,7 +99,7 @@ func TestMaterializeReceivedManifestCleansKnownStagesWithoutOldManifestParent(t 
 	if got, err := os.ReadFile(outsideStage); err != nil || string(got) != "outside" {
 		t.Fatalf("symlink target changed: %q %v", got, err)
 	}
-	if got, err := os.ReadFile(filepath.Join(dataDir, "model-logos", "new.png")); err != nil || !bytes.Equal(got, body) {
+	if got, err := os.ReadFile(filepath.Join(dataDir, "dl", "new-agent")); err != nil || !bytes.Equal(got, body) {
 		t.Fatalf("new material not installed: %q %v", got, err)
 	}
 	stageEntries, err := os.ReadDir(filepath.Join(dataDir, materialStageDirectory))

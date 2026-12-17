@@ -27,6 +27,8 @@
 
 ## 调度看板
 
+![调度分析看板：集群 GPU 热力图、调度活动与共卡部署](../assets/screenshots/readme/scheduling.zh.webp)
+
 从左侧菜单「概览」组的**调度分析**（`/scheduling`，在「用量分析」下面）进入，上半部分看整个集群，下半部分看队列和历史：
 
 - **概览条**：整个集群的卡总数；提供服务、休眠、空闲、被平台外进程占用、故障、所在节点离线各有多少张（六类互斥，加起来等于总数）；争用情况——等位中的唤醒、此刻挂起等唤醒的请求、最近一小时的让位次数，以及待放置的部署和未来 24 小时的计划数。这些数是服务端对整个集群算的，不随下面的筛选变化。
@@ -227,6 +229,7 @@ curl --fail-with-body -sS -X POST \
 - **时区 server 不认识的计划不会执行，也没有下一次执行时间**：新建和修改时 server 不认识的时区会被拒绝（`SCHEDULE_TIMEZONE_UNKNOWN`），所以只会发生在 server 之后丢了这个时区数据的情况；这样的计划接口里不给 `next_at`，评估器也不执行，两边一致，不会悄悄改按 server 时区跑。
 - 动作失败（部署不可休眠、放不下等）时，时间线记 `SCHEDULE_ACTION_FAILED`，该时间点也算已处理，不会每个 tick 重复尝试。
 - **定时唤醒放不下**时，放得下的先醒，其余进入唤醒等位（时间线 `WAKE_WAITING`），不会直接失败。
+- **定时休眠遇上一次还没落地的唤醒**（部署的某个实例已下令醒来、引擎还没醒）时也不算失败：这时给它下的休眠会按唤醒之前的上报被当作已落地（`SLEEP_WAKE_IN_FLIGHT`），所以只留下这个副本，其余副本照常休眠，时间线记 `AUTO_SLEEP`（带 `instances`）。留下的副本之后每个 tick 再试一次，唤醒一落地就按这个时间点休眠，再记一条 `AUTO_SLEEP`。唤醒超过 10 分钟还没落地按失败处理，休眠照常执行，时间线记 `WAKE_NOT_LANDED`。这份跟进只在本任期内：换主时留下的副本保持醒着，等下一次到点的休眠。到补执行窗口（12 小时）结束还没完成才放弃，记 `SCHEDULE_ACTION_SKIPPED`（`reason_code` 为 `SLEEP_WAKE_IN_FLIGHT`）。
 
 ### 创建时的校验
 
@@ -433,6 +436,8 @@ curl --fail-with-body -sS "$API_URL/api/v1/scheduling/yield-policies" \
 | `WAKE_WAIT_TIMEOUT` | 等位满 30 分钟放弃 | `trigger`、`instances`、`waited_sec` |
 | `SCHEDULE_ACTION_FAILED` | 自动动作没成功，不自动重试 | `trigger`、`action`、`reason`、`reason_code`、`schedule_id`、`level`、`replicas`、`role`（PD）；让卡的休眠失败时另有 `for_deployment`（让给别的租户的部署时同 `AUTO_SLEEP`，换成 `for_other_tenant`） |
 | `YIELDED_FOR_WAKE` | 记在被让位休眠的部署上：为谁让位、休眠到几级；调度记录据 `for_deployment` 链接到被让位的部署；让位给别的租户的部署时，本租户的时间线不点名它（没有 `deployment`、`for_deployment`，带 `for_other_tenant`） | `deployment`、`for_deployment`、`for_other_tenant`、`instances`、`level` |
+| `RESIDENCY_OVERLAP` | 驻留仲裁发现两个可休眠的共卡部署同时醒在一张放不下两者的卡上（没有人在等这张卡）；记在较早开始这一轮服务、按出让策略让卡的一方上，重叠持续期间只记一次，消失后再出现或换了任期再记。随后的让卡休眠记 `AUTO_SLEEP`（`trigger: preempt`，带 `overlap: true`），以 `mode=wait` 休眠，不中断进行中的请求（[ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订） | `for_deployment`（同在卡上的另一方；别的租户的部署不点名，带 `for_other_tenant`）、`node_id`、`gpu`、`instances` |
+| `WAKE_NOT_LANDED` | 一次唤醒超过 10 分钟（agent 执行一条唤醒命令的上限，从唤醒下达算起；时间线说不出、server 也没读到过下达时间时从 server 第一次见到它在唤醒算起）还没落地，按失败处理：之后下达的休眠照常执行，不再等它（[ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md) 2026-12-09 修订决策 8）。归入调度记录的「失败」类；查实例的引擎为什么没醒 | `instances`、`limit_sec`、`waited_sec`（时间线或 server 记下的下达时间说得出唤醒何时下达时） |
 
 运维通过接口下的指令也写进部署时间线（事件类型 `schedule`），并带 `actor`（用户名）：
 

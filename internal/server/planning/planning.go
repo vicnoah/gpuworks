@@ -308,7 +308,10 @@ func (in Input) Evaluate(st *store.Store) Output {
 		dgpuStartupBudget = int64(float64(in.VRAMLimitBytes) * util)
 		reserve = estimate.ReserveBytes(reserveBase, arch, graphs, 0)
 	}
+	maxUtil := deploy.MaxGPUMemUtil(in.Engine)
 	req := scheduler.Request{
+		MaxGPUMemUtil:          maxUtil,
+		ReserveAtMax:           estimate.ReserveBytes(reserveBase, arch, graphs, maxUtil),
 		ReserveBytes:           reserve,
 		ReserveBase:            reserveBase,
 		WeightBytes:            residentBytes,

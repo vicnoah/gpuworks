@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -38,10 +39,17 @@ type materialReceipt struct {
 type materialReceiver struct {
 	root     string
 	memberID uint64
+	// holders decides the reads of these copies on the holder routes (ADR
+	// 0148 decision 1); it serves nothing until the member's first
+	// derivation and cleanup open it.
+	holders  *materialHolders
 	mu       sync.Mutex
 	syncFile func(*os.File) error
 	syncDir  func(string) error
 	log      *slog.Logger
+	// digests is the data directory's digest cache when this is the
+	// member's long-lived receiver; nil otherwise, and every probe reads.
+	digests *materialdigest.Cache
 }
 
 type materialContextReader struct {
@@ -68,7 +76,7 @@ func newMaterialReceiver(root string, memberID uint64) (*materialReceiver, error
 	if err != nil || !info.IsDir() {
 		return nil, errors.New("material receiver root must already be a directory")
 	}
-	return &materialReceiver{root: root, memberID: memberID, syncFile: (*os.File).Sync, syncDir: syncMaterialDir}, nil
+	return &materialReceiver{root: root, memberID: memberID, holders: new(materialHolders), syncFile: (*os.File).Sync, syncDir: syncMaterialDir}, nil
 }
 
 // recoverOrphanedMaterialTransfers runs before a receiver starts accepting
@@ -251,54 +259,6 @@ func verifyMaterialFile(path, digest string, size int64) error {
 	return nil
 }
 
-// probeMaterialFile hashes the current inode without returning its bytes over
-// the network. A size or digest from a prior receipt is not enough here.
-func probeMaterialFile(ctx context.Context, path, digest string) (int64, error) {
-	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > maxMaterialReplicaBytes {
-		return 0, errors.New("material probe source is unavailable")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return 0, err
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(before, opened) {
-		return 0, errors.New("material probe source changed before reading")
-	}
-	hash := sha256.New()
-	buffer := make([]byte, 128<<10)
-	var count int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		n, readErr := file.Read(buffer)
-		if n > 0 {
-			count += int64(n)
-			if count > before.Size() {
-				return 0, errors.New("material probe source grew while reading")
-			}
-			_, _ = hash.Write(buffer[:n])
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-	}
-	after, err := os.Lstat(path)
-	if err != nil || !os.SameFile(opened, after) || count != before.Size() || hex.EncodeToString(hash.Sum(nil)) != digest {
-		return 0, errors.New("material probe source differs")
-	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 func syncMaterialDir(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {
@@ -316,7 +276,8 @@ func validMaterialDigest(digest string) bool {
 // it could not commit its own material grant in time.
 // materialRefusalNotStarted: the member is still closed and has no receiver
 // yet, as after a restart. materialRefusalInterrupted: its check was
-// interrupted before it concluded, as by a database leadership change.
+// interrupted before it concluded, as by a database leadership change, or
+// it stopped taking the request, as when it withdraws its material requests.
 const (
 	materialRefusalHeader        = "X-Gpuworks-Material-Refusal"
 	materialRefusalAuthorization = "authorization-unavailable"
@@ -331,9 +292,10 @@ const (
 // that its database is partitioned from this member.
 //
 // code is the manifest receiver's refusal code (ADR 0095 decision 6): read
-// from its header, MATERIAL_MANIFEST_INTERRUPTED whenever the refusal is
-// labelled as reaching no verdict, and empty for an answer without one (an
-// older receiver, or another route).
+// from its header; for a refusal labelled as reaching no verdict,
+// MATERIAL_TRANSFER_INTERRUPTED when a push receiver says so (ADR 0148
+// decision 9) and MATERIAL_MANIFEST_INTERRUPTED otherwise; empty for an
+// answer without one (an older receiver, or another route).
 type materialReceiverStatus struct {
 	status       int
 	text         string
@@ -348,8 +310,23 @@ func newMaterialReceiverStatus(response *http.Response, text string) *materialRe
 	status := &materialReceiverStatus{status: response.StatusCode, text: text,
 		unauthorized: response.StatusCode == http.StatusServiceUnavailable && uninspectedMaterialRefusal(response.Header.Get(materialRefusalHeader))}
 	status.awaitingUpgrade = status.unauthorized && response.Header.Get(materialAwaitingHeader) == materialAwaitingClusterUpgrade
+	if response.StatusCode == http.StatusInsufficientStorage && response.Header.Get(materialManifestRefusalHeader) == messages.ErrorMaterialReceiverFull {
+		status.code = messages.ErrorMaterialReceiverFull
+	}
+	if response.StatusCode == http.StatusForbidden {
+		switch code := response.Header.Get(materialManifestRefusalHeader); code {
+		case messages.ErrorMaterialReadForbidden, messages.ErrorMaterialTransferForbidden:
+			status.code = code
+		}
+	}
+	// A holder over its limit of reads under way inspected nothing: no
+	// verdict (ADR 0148 decision 1).
+	status.unauthorized = status.unauthorized || response.StatusCode == http.StatusTooManyRequests
 	if response.StatusCode == http.StatusServiceUnavailable {
 		switch code := response.Header.Get(materialManifestRefusalHeader); {
+		case status.unauthorized && code == messages.ErrorMaterialTransferInterrupted:
+			// A push the receiver stopped taking (ADR 0148 decision 9).
+			status.code = code
 		case status.unauthorized:
 			status.code = messages.ErrorMaterialManifestInterrupted
 		case knownMaterialManifestRefusal(code):
@@ -365,8 +342,7 @@ func newMaterialReceiverStatus(response *http.Response, text string) *materialRe
 func knownMaterialManifestRefusal(code string) bool {
 	switch code {
 	case messages.ErrorMaterialManifestNotReceived, messages.ErrorMaterialManifestNotCurrent,
-		messages.ErrorMaterialManifestInterrupted, messages.ErrorMaterialManifestReferencesNotPortable,
-		messages.ErrorMaterialManifestInstallFailed, messages.ErrorMaterialManifestNotInstalled,
+		messages.ErrorMaterialManifestInterrupted, messages.ErrorMaterialManifestInstallFailed, messages.ErrorMaterialManifestNotInstalled,
 		messages.ErrorMaterialManifestChangedDuringCheck:
 		return true
 	}
@@ -405,6 +381,13 @@ func materialStatusError(response *http.Response, body []byte) error {
 // target member. The caller supplies an mTLS HTTP client bound to that peer.
 // It returns only a durable-receiver receipt; no replicated DB row is written.
 func sendMaterialReplica(ctx context.Context, client *http.Client, endpoint, source, digest string, expectedMemberID uint64) (materialReceipt, error) {
+	return sendMaterialReplicaChecked(ctx, client, endpoint, source, digest, expectedMemberID, false)
+}
+
+// sendMaterialReplicaChecked is sendMaterialReplica that, with headroom,
+// asks the receiver to refuse the copy when it would leave less than its
+// free-space reserve (materialHeadroomHeader).
+func sendMaterialReplicaChecked(ctx context.Context, client *http.Client, endpoint, source, digest string, expectedMemberID uint64, headroom bool) (materialReceipt, error) {
 	var receipt materialReceipt
 	if client == nil || source == "" || !validMaterialDigest(digest) || expectedMemberID == 0 {
 		return receipt, errors.New("material transfer requires a pinned HTTPS member and source")
@@ -439,6 +422,12 @@ func sendMaterialReplica(ctx context.Context, client *http.Client, endpoint, sou
 	}
 	request.ContentLength = info.Size()
 	request.Header.Set("Content-Type", "application/octet-stream")
+	if headroom {
+		// Only a majority write asks for headroom; its copy is held for
+		// a row not committed yet (ADR 0148 decision 1).
+		request.Header.Set(materialHeadroomHeader, materialHeadroomReserve)
+		request.Header.Set(materialHoldHeader, materialHoldMajority)
+	}
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := noRedirect.Do(request)
@@ -496,10 +485,13 @@ func verifyRemoteMaterialReplica(ctx context.Context, client *http.Client, endpo
 	if response.TLS == nil || len(response.TLS.PeerCertificates) == 0 || (len(response.TLS.VerifiedChains) == 0 && !transport.TLSClientConfig.InsecureSkipVerify) {
 		return errors.New("remote material peer identity was not verified")
 	}
+	if response.StatusCode == http.StatusNotFound {
+		return materialNotFound(response)
+	}
 	if response.StatusCode != http.StatusOK {
 		// As in the HEAD probe: a refusal the receiver labels as made before
 		// reading any byte is an unavailable peer, not a replica that differs.
-		return newMaterialReceiverStatus(response, fmt.Sprintf("remote material read did not return current bytes: HTTP %d", response.StatusCode))
+		return newMaterialHolderStatus(response, fmt.Sprintf("remote material read did not return current bytes: HTTP %d", response.StatusCode))
 	}
 	if response.Header.Get("X-Gpuworks-Material-Member") != fmt.Sprint(expectedMemberID) || response.ContentLength != size {
 		return errors.New("remote material member or length does not match")
@@ -547,7 +539,7 @@ func probeRemoteMaterialReplica(ctx context.Context, client *http.Client, endpoi
 	if response.StatusCode != http.StatusOK {
 		// Keep the receiver's own account of a refusal: one it labels as made
 		// before reading any byte is an unavailable peer, not missing bytes.
-		return newMaterialReceiverStatus(response, fmt.Sprintf("remote material probe did not confirm current bytes: HTTP %d", response.StatusCode))
+		return newMaterialHolderStatus(response, fmt.Sprintf("remote material probe did not confirm current bytes: HTTP %d", response.StatusCode))
 	}
 	if response.Header.Get("X-Gpuworks-Material-Member") != fmt.Sprint(expectedMemberID) || response.Header.Get("X-Gpuworks-Material-Digest") != digest || response.Header.Get("Cache-Control") != "no-store" || response.ContentLength != size {
 		return errors.New("remote material probe did not confirm current bytes")

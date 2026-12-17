@@ -30,7 +30,13 @@ type Run struct {
 	Dataset      json.RawMessage
 	Search       json.RawMessage
 	TokenizerRef string
-	Client       loadgen.Client
+	// TokenizerFile, when set, answers the path to open for a reference that
+	// names a file (TokenizerFileRef): a server resolves the tokenizers it
+	// keeps in its own artifact directory, and fetches one it lacks from a
+	// member that holds it. TokenizerRef itself stays the run's recorded
+	// source. Without it a file reference is opened as written.
+	TokenizerFile func(ctx context.Context, file string) (string, error)
+	Client        loadgen.Client
 	// NoStream sends non-streaming requests, which have no TTFT or TPOT. Only
 	// the command-line bench offers it.
 	NoStream bool
@@ -84,11 +90,14 @@ func failureCode(err error) (string, map[string]any) {
 }
 
 type execution struct {
-	run             Run
-	hooks           Hooks
-	doc             search.Document
-	dc              dataset.Config
-	tok             *tokenizer.Tokenizer
+	run   Run
+	hooks Hooks
+	doc   search.Document
+	dc    dataset.Config
+	tok   *tokenizer.Tokenizer
+	// tokLoaded is what loadTokenizer loaded, as the evidence names it
+	// (metrics.EvidenceExecution.TokenizerLoaded); empty until it has run.
+	tokLoaded       string
 	warmupSucceeded int
 	warmupRecords   []loadgen.DetailRecord
 }
@@ -103,6 +112,9 @@ func (e *execution) execute(ctx context.Context) error {
 	doc, err := search.ParseDocument(e.run.Search)
 	if err != nil {
 		return fmt.Errorf("invalid search config: %w", err)
+	}
+	if e.dc.Kind != "agentic" {
+		doc = doc.WithLengthDefaults(e.dc.InputTokens, e.dc.OutputTokens)
 	}
 	e.doc = doc
 	if err := e.loadTokenizer(ctx); err != nil {

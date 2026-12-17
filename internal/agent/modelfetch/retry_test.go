@@ -1,42 +1,12 @@
 package modelfetch
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"syscall"
 	"testing"
 )
-
-func TestTransientErrorClassification(t *testing.T) {
-	timeout := &net.OpError{Op: "read", Net: "tcp", Err: timeoutError{}}
-	reset := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
-	for _, err := range []error{
-		io.EOF,
-		fmt.Errorf("read response: %w", io.ErrUnexpectedEOF),
-		context.DeadlineExceeded,
-		timeout,
-		reset,
-		errors.New("net/http: TLS handshake timeout"),
-	} {
-		if !IsTransient(err) {
-			t.Errorf("transient error was rejected: %T %v", err, err)
-		}
-	}
-	for _, err := range []error{
-		context.Canceled,
-		errors.New("download: unexpected probe status 401"),
-		errors.New("checksum mismatch"),
-		os.ErrPermission,
-	} {
-		if IsTransient(err) {
-			t.Errorf("permanent/caller error was classified transient: %T %v", err, err)
-		}
-	}
-}
 
 func TestLocalFailuresAreTheNodes(t *testing.T) {
 	for _, err := range []error{

@@ -33,27 +33,29 @@ type SeriesInput struct {
 }
 
 type ImageInput struct {
-	SeriesName       string
-	Name             string
-	Purpose          string
-	Engine           string
-	EngineVersion    string
-	Framework        string
-	FrameworkVersion string
-	Variant          string
-	Arch             string
-	ImageRef         string
-	RegistrySources  []string
-	AutoSelect       string
-	RollingTag       bool
-	BlobSHA256       string
-	SizeBytes        int64
-	Deprecated       bool
-	DeprecatedSince  string
-	Notes            string
-	KVOffload        *KVOffload
-	VLLMOmni         *bool
-	RegistryDigest   string
+	SeriesName        string
+	Name              string
+	Purpose           string
+	Engine            string
+	EngineVersion     string
+	Framework         string
+	FrameworkVersion  string
+	Variant           string
+	Arch              string
+	ImageRef          string
+	RegistrySources   []string
+	AutoSelect        string
+	RollingTag        bool
+	BlobSHA256        string
+	SizeBytes         int64
+	Deprecated        bool
+	DeprecatedSince   string
+	Notes             string
+	KVOffload         *KVOffload
+	VLLMOmni          *bool
+	RegistryDigest    string
+	DGPUSupported     *bool
+	MooncakeSupported *bool
 }
 
 // Sink is the small persistence adapter shared by every manifest source.
@@ -183,6 +185,8 @@ func ImportOfficial(m Manifest, sink Sink, opt ImportOptions) (Result, error) {
 				Deprecated: version.Deprecated, DeprecatedSince: deprecatedSince,
 				Notes: version.Notes, KVOffload: version.KVOffload,
 				VLLMOmni: version.VLLMOmni, RegistryDigest: version.RegistryDigest,
+				DGPUSupported:     version.Capabilities.DGPU,
+				MooncakeSupported: version.Capabilities.Mooncake,
 			}); err != nil {
 				return result, err
 			}

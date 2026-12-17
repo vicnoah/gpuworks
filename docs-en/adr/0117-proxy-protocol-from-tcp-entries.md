@@ -53,6 +53,10 @@ Which addresses are layer-4 entries cannot be derived from the existing configur
 
    The leader puts them in the request's context, `ClientAddr`, `PeerAddr` and `Origin` take them as they are, and `Peer` is false for such a request: no forwarded header is judged again under the leader's own list. The forwarded `X-Forwarded-*` headers are removed by `Rewrite` anyway, and the leader no longer depends on them. Like the existing ones, these six member-route headers are removed from what a client sends on the public end (a client cannot forge them) and removed again before the leader serves the request; when the computed origin is not a plain `http(s)://host` (an HTTP/1.0 request without Host, a trusted proxy's `X-Forwarded-Host` that is a comma-separated list), the member sends no origin header and the leader computes it from the request's Host and TLS mark, as when the request lands on the leader directly; an origin header the leader receives that is not plain is likewise ignored, not answered with a 400. An agent session relay carries only the agent's address, which the leader takes as the client, again without judging it under its own list.
 
+   **Amendment for console management requests.** At the public entry, the accepting member strips the member-route headers supplied by the client and sets `X-Gpuworks-Member-Remote-Addr` itself. The first value remains the request's `RemoteAddr`. It appends a second value, `trusted-http-proxy`, only when the direct peer is a trusted HTTP proxy, including the same-host connector from ADR 0049. During a rolling upgrade, older members also replace this header, and older leaders read only the first value. A separate header could pass from the client through an older member that does not recognize it. The leader reads the marker only on the authenticated member route and uses it for the management origin check. Calling `Peer` on a member-forwarded request still returns false.
+
+   Management writes marked `Sec-Fetch-Site: same-site` or `cross-site` are always refused, even when the two origins match. When the browser supplies a valid `Origin`, the server compares its scheme, host and effective port with the observed origin. If a proxy rewrites the address and the comparison fails, only a request through a trusted HTTP proxy can use either fallback. The browser must mark it `same-origin`, or omit `Sec-Fetch-Site` and supply an origin that exactly matches an entry in `trusted_origins`. A connection relayed by a layer-4 entry has no such proxy identity.
+
 8. **Amends [ADR 0049](0049-expose-trusts-same-host-connector.md) decision 3.** "Only one trust decision" becomes two layers, one decision each:
    - layer 4: `proxy_protocol_from` decides whose PROXY header names the client, judged once on the connection;
    - layer 7: `auth.ProxyTrust` (`trusted_proxies` and same-host trust while exposure is enabled) decides whose forwarded headers are believed, shared by the console's origin and Secure cookie, the throttle, the access log and the hub (the hub's agent source now uses `ClientAddr` directly instead of walking `X-Forwarded-For` on its own);
@@ -89,7 +93,11 @@ Which addresses are layer-4 entries cannot be derived from the existing configur
 - An L3 case (`-tags=docker`): an HAProxy container pinned by digest runs `mode tcp`, `send-proxy-v2` and `check-send-proxy` in front of an in-process server, and two clients log in through it from different loopback addresses. It asserts that HAProxy's own health checks mark only the backend with both ends switched on UP, and the backends with one end switched on (either way) DOWN, with requests not served; that the two clients' login throttles are independent; that `client_addr` in the access log is the client and `peer_addr` is HAProxy; and that an agent connecting through it has its own address as `last_remote_addr`. A missing image is pulled, and failing to pull it fails the case under `GPUWORKS_TEST_STRICT=1`.
 
 <!-- translation-source-sha256: b74a376d0b91cee8bf9d0928224a4e231848cbf39cbde830408a72258069c0f7 # ADR 0117: A TCP-Mode Entry Names the Client with the PROXY Protocol, and a Member Forward Carries the Client It Resolved -->
+
 <!-- translation-source-sha256: a842c873877beee83e4e9f3f4e51c14c416fbbaee4b4325408985df09a7ea765 ## Background -->
-<!-- translation-source-sha256: 5bf8968ec8f709da40d5f8fdcf08cace404f1c70743479c97cf111135645a87c ## Decision -->
+
+<!-- translation-source-sha256: cc0bde4501928d7d1b4a673bfb7ca908d0dc0f0dd35c3152c4d89f0856ea96ce ## Decision -->
+
 <!-- translation-source-sha256: 04aace18392074af2e041c853c7f56ceaab700dae617b186687fb042b8182f5c ## Trade-offs -->
+
 <!-- translation-source-sha256: 6f52ce3212b5d3930bde077de57a3d29d391f5dc3e790d885d805f324b54b7de ## Consequences -->

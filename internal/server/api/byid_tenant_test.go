@@ -31,6 +31,7 @@ type byIDRoute struct {
 var byIDRoutes = []byIDRoute{
 	{"GET /deployments/{id}", func(h *apiHandlers) http.HandlerFunc { return h.getDeployment }, ""},
 	{"GET /deployments/{id}/draft", func(h *apiHandlers) http.HandlerFunc { return h.getDeploymentDraft }, ""},
+	{"GET /deployments/{id}/example", func(h *apiHandlers) http.HandlerFunc { return h.getDeploymentExample }, ""},
 	{"GET /deployments/{id}/candidates", func(h *apiHandlers) http.HandlerFunc { return h.deploymentCandidates }, ""},
 	{"GET /deployments/{id}/schedule", func(h *apiHandlers) http.HandlerFunc { return h.listSchedule }, ""},
 	{"GET /instances/{uuid}", func(h *apiHandlers) http.HandlerFunc { return h.getInstance }, ""},
@@ -39,6 +40,7 @@ var byIDRoutes = []byIDRoute{
 	{"POST /deployments/{id}/stop", func(h *apiHandlers) http.HandlerFunc { return h.stopDeployment }, ""},
 	{"POST /deployments/{id}/start", func(h *apiHandlers) http.HandlerFunc { return h.startDeployment }, ""},
 	{"POST /deployments/{id}/restart", func(h *apiHandlers) http.HandlerFunc { return h.restartDeployment }, `{"strategy":"all"}`},
+	{"POST /deployments/{id}/image-sources/refresh", func(h *apiHandlers) http.HandlerFunc { return h.refreshDeploymentImageSources }, ``},
 	{"PUT /deployments/{id}", func(h *apiHandlers) http.HandlerFunc { return h.editDeployment }, `{"base_revision":"stale"}`},
 	{"PUT /deployments/{id}/replicas", func(h *apiHandlers) http.HandlerFunc { return h.scaleReplicas }, `{"replicas":3}`},
 	{"PUT /deployments/{id}/requirements", func(h *apiHandlers) http.HandlerFunc { return h.setDeploymentRequirements }, `{"node_requirements":{"zone":["z"]}}`},
@@ -148,6 +150,17 @@ func TestTenantByIDRoutesAnswerAnotherTenantsDeploymentAsMissing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A model that declares an operation, so each deployment's own request
+	// example answers 200.
+	model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "org/byid", Revision: "main", Name: "byid", Operations: `[{"type":"openai.chat"}]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dep := range []*store.Deployment{mine, theirs} {
+		if err := st.DB().Model(&store.Deployment{}).Where("id = ?", dep.ID).Update("model_id", model.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	exporter := &fakeCatalogTemplates{}
 	h.d.CatalogTemplates = exporter
 	schedules := map[uint]uint{}
@@ -200,7 +213,7 @@ func TestTenantByIDRoutesAnswerAnotherTenantsDeploymentAsMissing(t *testing.T) {
 		if other := byIDCall(t, h, bench, caller.claims, nil); other != missing {
 			t.Errorf("tenant %d: a benchmark of the other tenant's deployment = %+v, want %+v as for a missing one", caller.claims.TenantID, other, missing)
 		}
-		if runs, err := st.InTenant(store.TenantID(caller.claims.TenantID)).ListBenchmarkRuns(); err != nil || len(runs) != 0 {
+		if runs, _, err := st.InTenant(store.TenantID(caller.claims.TenantID)).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200); err != nil || len(runs) != 0 {
 			t.Fatalf("tenant %d: runs after the refused benchmark = %+v (%v)", caller.claims.TenantID, runs, err)
 		}
 	}

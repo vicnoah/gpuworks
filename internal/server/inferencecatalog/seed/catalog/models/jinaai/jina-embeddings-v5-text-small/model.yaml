@@ -219,6 +219,37 @@ specs:
     - type: openai.embeddings
       endpoint: /v1/embeddings
       mode: sync
+- name: bf16-vllm-nvidia-turing
+  display_name_zh_cn: Turing · BF16 · 检索
+  display_name_en: Turing · BF16 · Retrieval
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: jinaai/jina-embeddings-v5-text-small-retrieval
+        revision: 6856e76bb72982e58de0620458a4e8b3614da340
+    - modelscope:
+        repo_id: jinaai/jina-embeddings-v5-text-small-retrieval
+        revision: 48dec26731191e6da58497f125d3f60188dce04d
+  weight_bytes: 9515125352
+  gpus:
+    vendor: nvidia
+    cc: 7.5..7.9
+  args:
+  - --trust-remote-code
+  - --runner
+  - pooling
+  - --dtype
+  - half
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.embeddings
+      endpoint: /v1/embeddings
+      mode: sync
 - name: bf16-vllm-ascend-d5dadb85
   display_name_zh_cn: 910B (A2) · BF16
   display_name_en: 910B (A2) · BF16
@@ -293,37 +324,6 @@ specs:
     resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
       each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
       \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.embeddings
-      endpoint: /v1/embeddings
-      mode: sync
-- name: bf16-vllm-nvidia-turing
-  display_name_zh_cn: Turing · BF16 · 检索
-  display_name_en: Turing · BF16 · Retrieval
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: jinaai/jina-embeddings-v5-text-small-retrieval
-        revision: 6856e76bb72982e58de0620458a4e8b3614da340
-    - modelscope:
-        repo_id: jinaai/jina-embeddings-v5-text-small-retrieval
-        revision: 48dec26731191e6da58497f125d3f60188dce04d
-  weight_bytes: 9515125352
-  gpus:
-    vendor: nvidia
-    cc: 7.5..7.9
-  args:
-  - --trust-remote-code
-  - --runner
-  - pooling
-  - --dtype
-  - half
   api:
     health_endpoint: /health
     operations:

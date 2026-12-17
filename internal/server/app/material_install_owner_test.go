@@ -23,12 +23,13 @@ func TestMaterialOwnerCancellationBeforeConsumerInstallReturnsNoReceipt(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := []byte("logo received from a joined member")
+	body := []byte("agent binary received from a joined member")
 	digest := materialTestDigest(body)
 	if _, err := receiver.receive(t.Context(), digest, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
-	manifest := materialManifest{SourceMemberID: 1, Files: []materialManifestFile{{Class: MaterialModelLogo, Path: "model-logos/joined.png", SHA256: digest, Bytes: int64(len(body))}}}
+	// A manifest lists the trust roots only (ADR 0148 decision 2).
+	manifest := materialManifest{SourceMemberID: 1, Files: []materialManifestFile{{Class: MaterialAgentOverride, Path: "dl/joined-agent", SHA256: digest, Bytes: int64(len(body))}}}
 	requests := newMaterialRequestTracker()
 	entered := make(chan struct{})
 	handler := requests.wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +75,7 @@ func TestMaterialOwnerCancellationBeforeConsumerInstallReturnsNoReceipt(t *testi
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("cancelled materialization acknowledged installation: HTTP %d", response.Code)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "model-logos", "joined.png")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dataDir, "dl", "joined-agent")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cancelled installation published a consumer path: %v", err)
 	}
 }

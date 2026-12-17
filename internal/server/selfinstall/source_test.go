@@ -33,12 +33,20 @@ func (h *harness) writeArchive(releaseID string, binary []byte) string {
 
 // stagedReports sets what the binary unpacked from an archive prints for
 // `version`. It also answers the console upgrade protocol, as every release
-// since console upgrades does; stagedPredatesConsoleUpgrades undoes that.
+// since console upgrades does, and gets to its start guard when started as a
+// preflight; stagedPredatesConsoleUpgrades undoes that.
 func (h *harness) stagedReports(out string) {
 	h.run.mu.Lock()
 	defer h.run.mu.Unlock()
 	h.run.output[h.installer.stagedBinary()+" version"] = out
 	h.run.output[h.installer.stagedBinary()+" "+ConsoleUpgradeProtocolCommand] = strconv.Itoa(ConsoleUpgradeProtocol) + "\n"
+	h.run.output[h.preflightKey()] = "starting\n" + StartPreflightOK + "\n"
+}
+
+// preflightKey is the start preflight of the staged binary as the fake runner
+// records it.
+func (h *harness) preflightKey() string {
+	return Command{Path: h.installer.stagedBinary(), Args: h.deps.ServeArgs}.String()
 }
 
 // stagedPredatesConsoleUpgrades makes the staged binary a release from before

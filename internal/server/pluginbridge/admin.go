@@ -38,7 +38,7 @@ const (
 	ActionUninstall = "uninstall"
 	ActionPurge     = "purge"
 	// ActionUpgrade (POST /plugins/{id}/upgrade) is offered for every
-	// installed package, ActionRollback (POST /plugins/{id}/rollback) for
+	// installed package except on a cluster member, ActionRollback (POST /plugins/{id}/rollback) for
 	// one with a previous version.
 	ActionUpgrade  = "upgrade"
 	ActionRollback = "rollback"
@@ -111,7 +111,11 @@ func (b *Bridge) List() []View {
 
 func (b *Bridge) viewOf(e extpkg.Entry) View {
 	v := b.stateOf(e)
-	v.Actions = append(v.Actions, ActionUpgrade)
+	if !b.cfg.ClusterMember {
+		// A cluster member refuses upgrades (RefuseOnCluster), so it does
+		// not offer one.
+		v.Actions = append(v.Actions, ActionUpgrade)
+	}
 	if v.Previous != "" {
 		v.Actions = append(v.Actions, ActionRollback)
 	}

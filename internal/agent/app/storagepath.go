@@ -17,23 +17,16 @@ type storageTarget struct {
 	Rel string
 }
 
-// taskTarget reads where a model file task's model lives: the explicit Path
-// and RelPath, or, from a server that predates them, the old TargetPath.
+// taskTarget reads where a model file task's model lives: Path or RelPath.
+// Every server since v26.11.0 sends them; the single TargetPath of the
+// servers before was removed with the support window (ADR 0122).
 func taskTarget(task proto.ModelFileTask) storageTarget {
-	if task.Path != "" || task.RelPath != "" {
-		return storageTarget{Abs: task.Path, Rel: task.RelPath}
-	}
-	return legacyTaskTarget(task.TargetPath)
+	return storageTarget{Abs: task.Path, Rel: task.RelPath}
 }
 
-// legacyTaskTarget is the compatibility reading of a path in the form that
-// predates the Path/RelPath split, where one field held either kind and the
-// agent told them apart by filepath.IsAbs. It serves a task from an older
-// server (ModelFileTask.TargetPath) and the model.write stream header, which
-// still carries one path. Remove it, with ModelFileTask.TargetPath, once no
-// server older than the release that introduced Path/RelPath is supported;
-// the stream header should then name its kind the same way.
-func legacyTaskTarget(target string) storageTarget {
+// headerTarget reads the one path the model.write stream header carries,
+// which holds either kind: the agent tells them apart by filepath.IsAbs.
+func headerTarget(target string) storageTarget {
 	if filepath.IsAbs(target) {
 		return storageTarget{Abs: target}
 	}

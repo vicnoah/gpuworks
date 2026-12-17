@@ -227,7 +227,7 @@ func (a *apiHandlers) applySlurmCluster(w http.ResponseWriter, r *http.Request) 
 	if !*req.DryRun {
 		a.slurm.SetupRan(c.ID)
 	}
-	view, err := a.slurmClusterView(r.Context(), *c, true)
+	view, err := a.slurmClusterView(r.Context(), *c, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -278,7 +278,7 @@ func (a *apiHandlers) removeSlurmCluster(w http.ResponseWriter, r *http.Request)
 		a.writeSlurmApplyError(w, err)
 		return
 	}
-	view, err := a.slurmClusterView(r.Context(), *c, true)
+	view, err := a.slurmClusterView(r.Context(), *c, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

@@ -44,6 +44,10 @@ type Rows interface {
 	// up (proto.RuntimeUnavailable), by id: one read for all of them
 	// (InstanceNotes).
 	NodesWithoutRuntime(nodeIDs []uint) map[uint]store.Node
+	// TemplateSpecImage is the image and image sources the deployment's
+	// template spec declares now; ok is false for a deployment not created
+	// from a template, or whose spec is gone (ImageSourcesOutdated).
+	TemplateSpecImage(dep *store.Deployment) (image store.TemplateSpecImage, ok bool)
 }
 
 // StoreRows asks the store for each row as it is needed. It suits a single
@@ -82,6 +86,21 @@ func (l StoreRows) Node(id uint) *store.Node {
 		n.State = n.ConnectionStateForSession(l.online(n.UUID))
 	}
 	return n
+}
+
+// TemplateSpecImage reads the deployment's template spec's image in one
+// query.
+func (l StoreRows) TemplateSpecImage(dep *store.Deployment) (store.TemplateSpecImage, bool) {
+	key, ok := TemplateSpecKeyOf(dep)
+	if !ok {
+		return store.TemplateSpecImage{}, false
+	}
+	images, err := l.st.TemplateSpecImages([]store.TemplateSpecKey{key})
+	if err != nil {
+		return store.TemplateSpecImage{}, false
+	}
+	image, ok := images[key]
+	return image, ok
 }
 
 // NodesWithoutRuntime reads which of the nodes have no runtime in one
@@ -237,6 +256,10 @@ type ListRows struct {
 	byUUID  map[string]*store.Node
 	latest  map[uint]store.InstanceEvent
 	timeout time.Duration
+	// templateImages are the listed deployments' template specs' images,
+	// read once for the whole list (TemplateSpecImage); an absent key is a
+	// spec that is gone.
+	templateImages map[store.TemplateSpecKey]store.TemplateSpecImage
 	// st is the store the list was read from; tenant, when it is not nil,
 	// the tenant handle its deployments and instances were read through,
 	// which Fresh reads them again through.
@@ -267,6 +290,9 @@ type freshRows struct {
 	models    map[uint]bool
 	nodes     map[uint]bool
 	sources   *store.ModelSourceSnapshot
+	// templateImages are the page's deployments' template specs' images,
+	// read again with the page (an absent key is a spec that is gone).
+	templateImages map[store.TemplateSpecKey]store.TemplateSpecImage
 }
 
 // NewListRows reads everything a list of deployments and instances joins
@@ -365,7 +391,43 @@ func newListRows(st *store.Store, prep ModelPreparation, deployments []store.Dep
 	if err := l.loadPreparationSources(deployments, modelFiles, everyNode); err != nil {
 		return nil, err
 	}
+	listed := make([]*store.Deployment, len(deployments))
+	for i := range deployments {
+		listed[i] = &deployments[i]
+	}
+	if l.templateImages, err = templateSpecImagesOf(st, listed); err != nil {
+		return nil, err
+	}
 	return l, nil
+}
+
+// templateSpecImagesOf reads the template specs' images of the deployments
+// in one query.
+func templateSpecImagesOf(st *store.Store, deployments []*store.Deployment) (map[store.TemplateSpecKey]store.TemplateSpecImage, error) {
+	var keys []store.TemplateSpecKey
+	for _, dep := range deployments {
+		if key, ok := TemplateSpecKeyOf(dep); ok {
+			keys = append(keys, key)
+		}
+	}
+	return st.TemplateSpecImages(keys)
+}
+
+// TemplateSpecImage is the deployment's template spec's image as the list
+// read it, or as its page read it again (Fresh).
+func (l *ListRows) TemplateSpecImage(dep *store.Deployment) (store.TemplateSpecImage, bool) {
+	key, ok := TemplateSpecKeyOf(dep)
+	if !ok {
+		return store.TemplateSpecImage{}, false
+	}
+	images := l.templateImages
+	if l.fresh != nil && l.fresh.templateImages != nil && l.fresh.instances != nil {
+		if _, onPage := l.fresh.instances[dep.ID]; onPage {
+			images = l.fresh.templateImages
+		}
+	}
+	image, ok := images[key]
+	return image, ok
 }
 
 // loadReads reads every listed instance's model files once.

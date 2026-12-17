@@ -108,7 +108,7 @@ func TestAFailedRelayIsNotRetriedThroughTheNextHolder(t *testing.T) {
 	if err != nil || running.TransferID == "" || running.SourceNodeID != relayedFrom.ID {
 		t.Fatalf("row of the relayed copy = %+v, err = %v", running, err)
 	}
-	if err := st.FailImageSyncIfActive(image.ID, target.ID, running.TransferID, "relay peer connection: no_progress_timeout"); err != nil {
+	if err := st.FailImageSyncIfActiveCode(image.ID, target.ID, running.TransferID, "relay peer connection: no_progress_timeout", messages.ErrorPeerTransferFailed); err != nil {
 		t.Fatal(err)
 	}
 	if failed, err := st.ImageNode(image.ID, target.ID); err != nil || failed.State != store.ImageStateFailed {

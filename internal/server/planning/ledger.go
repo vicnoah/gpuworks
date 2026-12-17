@@ -313,13 +313,19 @@ func runtimeDiskAvailable(node *store.Node) int64 {
 
 // GPUAllocation is the derived scheduler ledger for one physical GPU.
 // AllocatedBytes is what awake instances claim; SleepingBytes is the residue
-// sleeping instances keep. Both kinds are listed in Instances.
+// sleeping instances keep. Both kinds are listed in Instances. The two are
+// capped at the card's memory; Overcommitted says what the instances are
+// charged, uncapped, is more than that.
 type GPUAllocation struct {
 	WholeGPUAllocated bool
 
 	AllocatedBytes int64
 	SleepingBytes  int64
 	Instances      []store.Instance
+	// Overcommitted says the card is charged more than its memory: placement
+	// and wake admission keep it from happening, so it is a fault the
+	// residency arbiter corrects (ADR 0059, 2026-12-09 amendment).
+	Overcommitted bool
 }
 
 // GPUAllocations derives per-GPU claims from non-terminal instances. It is the
@@ -349,6 +355,8 @@ func allocateInstances(st *store.Store, node *store.Node, instances []store.Inst
 	for _, gpu := range node.OwnedGPUs() {
 		capacity[gpu.Index] = gpu.MemoryTotal
 	}
+	// charged is what each card is charged before the caps below.
+	charged := map[int]int64{}
 	// The node is homogeneous, so one architecture describes every claim on it.
 	_, _, archFamily, _ := nodeGPUProfile(node)
 	for _, instance := range instances {
@@ -367,13 +375,18 @@ func allocateInstances(st *store.Store, node *store.Node, instances []store.Inst
 			case asleep:
 				// A sleeper has given the card up down to its residue, whether it
 				// held the whole GPU or a memory-limited slice of it.
-				allocation.SleepingBytes += residue.of(&instance)
+				left := residue.of(&instance)
+				allocation.SleepingBytes += left
+				charged[gpuIndex] += left
 			case claim > 0:
 				allocation.AllocatedBytes += claim
+				charged[gpuIndex] += claim
 			default:
 				allocation.AllocatedBytes = capacity[gpuIndex]
 				allocation.WholeGPUAllocated = true
+				charged[gpuIndex] += capacity[gpuIndex]
 			}
+			allocation.Overcommitted = capacity[gpuIndex] > 0 && charged[gpuIndex] > capacity[gpuIndex]
 			if allocation.AllocatedBytes > capacity[gpuIndex] {
 				allocation.AllocatedBytes = capacity[gpuIndex]
 			}

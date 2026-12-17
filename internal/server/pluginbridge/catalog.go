@@ -19,8 +19,13 @@ type CatalogEntry struct {
 	// indexes list none it can (or the package is only installed).
 	Best *extapi.IndexEntry
 	// Installable reports that Best is not installed yet: the package is
-	// not installed, or Best is newer than the installed version.
+	// not installed, or Best is newer than the installed version. It is
+	// false on a cluster member, which installs nothing (Unavailable).
 	Installable bool
+	// Unavailable is why this server installs no build of the package at
+	// all: PLUGIN_CLUSTER_UNSUPPORTED on a cluster member; nil otherwise.
+	// Its Version is empty.
+	Unavailable *CatalogRefusal
 	// Refused are the builds newer than Best this server will not install,
 	// newest first, each with its coded reason.
 	Refused []CatalogRefusal
@@ -96,6 +101,9 @@ func (b *Bridge) Catalog() (Catalog, error) {
 	pending := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(byID)) {
 		e := byID[id]
+		if b.cfg.ClusterMember {
+			e.Installable, e.Unavailable = false, clusterRefusal(e)
+		}
 		out.Entries = append(out.Entries, e)
 		if e.Installable && e.Installed != "" {
 			pending[id] = e.Best.Version

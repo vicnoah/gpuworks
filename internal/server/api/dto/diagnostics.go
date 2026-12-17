@@ -38,7 +38,8 @@ type DebugSession struct {
 	DeploymentIDs []uint             `json:"deployment_ids"`
 	Nodes         []DebugSessionNode `json:"nodes"`
 	Open          bool               `json:"open"`
-	// Ended is why a closed session ended: deadline, size_limit or stopped.
+	// Ended is why a closed session ended: deadline, size_limit, stopped,
+	// leader_change (its leadership term ended) or server_stopped.
 	Ended          string `json:"ended,omitempty"`
 	EndedAt        string `json:"ended_at,omitempty"`
 	ServerLogBytes int64  `json:"server_log_bytes"`
@@ -69,10 +70,15 @@ type DiagnosticsBundleStart struct {
 }
 
 // DiagnosticsBundles lists the kept collections, newest first, with the
-// bounds a new one may take.
+// bounds a new one may take. On a control-plane cluster each member keeps
+// the collections it made and the list asks every member (ADR 0120
+// decision 3); Coverage names the members that did not answer, whose
+// collections are not listed. It is absent when every member answered,
+// and on a single server.
 type DiagnosticsBundles struct {
 	Bundles []DiagnosticsBundle      `json:"bundles"`
 	Limits  DiagnosticsBundlesLimits `json:"limits"`
+	Coverage
 }
 
 // DiagnosticsBundlesLimits are the server's collection bounds.
@@ -85,7 +91,9 @@ type DiagnosticsBundlesLimits struct {
 }
 
 // DiagnosticsBundle is a collection: running, ready (downloadable) or
-// failed.
+// failed. Code says why a failed one failed when the server knows
+// (DIAGNOSTICS_COLLECTION_TERM_ENDED, DIAGNOSTICS_COLLECTION_INTERRUPTED);
+// Error is its English fallback, or the failure's own text without a code.
 type DiagnosticsBundle struct {
 	ID            string                  `json:"id"`
 	RequestedBy   string                  `json:"requested_by"`
@@ -98,9 +106,17 @@ type DiagnosticsBundle struct {
 	NodeUUIDs     []string                `json:"node_uuids"`
 	Doctor        bool                    `json:"doctor"`
 	State         string                  `json:"state"`
+	Code          string                  `json:"code,omitempty"`
 	Error         string                  `json:"error,omitempty"`
 	SizeBytes     int64                   `json:"size_bytes"`
 	Items         []DiagnosticsBundleItem `json:"items"`
+	// Member names the control-plane cluster member that keeps the
+	// collection, by its database address; absent on a single server.
+	Member string `json:"member,omitempty"`
+	// ItemsOmitted says the member keeping the collection left its items
+	// out of the list to fit the bound of the members' route; the archive
+	// holds them all. Items is then empty.
+	ItemsOmitted bool `json:"items_omitted,omitempty"`
 }
 
 // DiagnosticsBundleItem is one part of a collection, as a check (ADR 0067).

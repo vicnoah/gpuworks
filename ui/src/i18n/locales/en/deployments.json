@@ -59,6 +59,7 @@
       "createdAt": "Created"
     },
     "autoImage": "Resolved automatically",
+    "imageSourcesOutdated": "Image sources outdated",
     "openPlayground": "Open Playground",
     "copyCurl": "Copy curl",
     "runtimeUnavailable": "Unavailable until the runtime is running",
@@ -84,6 +85,7 @@
     "deep": "Deep / L2",
     "quickStarted": "Memory sleep (L1) started",
     "deepStarted": "Deep sleep (L2) started",
+    "heldBack": "Put {{slept}} to sleep; {{held}} still waking were held back. {{reason}}",
     "failed": "Failed to sleep: {{detail}}",
     "lastFailure": "Last sleep/wake attempt failed",
     "wakeStarted": "Wake started",
@@ -158,7 +160,67 @@
     "forceWarning": "Compute nodes and cloud platforms will not be contacted",
     "forceDescription": "Confirm that remote instances are already shut down. Running containers or cloud resources must be cleaned up separately."
   },
+  "batch": {
+    "aria": "Batch actions",
+    "selectDeployment": "Select {{name}}",
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "progress": "{{done}} of {{total}} processed",
+    "summary": "{{done}} succeeded, {{skipped}} skipped, {{notFound}} already gone, {{failed}} failed",
+    "failedList": "Deployments that failed",
+    "targets": "Deployments to act on",
+    "none": "None of the selected deployments can take this action",
+    "skipped": "{{count}} skipped",
+    "skip": {
+      "notOnPage": "No longer on this page",
+      "notStopped": "Not stopped",
+      "stopped": "Already stopped",
+      "deleting": "Being deleted"
+    },
+    "start": {
+      "button": "Start",
+      "confirm_one": "Start {{count}} deployment?",
+      "confirm_other": "Start {{count}} deployments?",
+      "action_one": "Start {{count}} deployment",
+      "action_other": "Start {{count}} deployments",
+      "result": "Batch start results"
+    },
+    "stop": {
+      "button": "Stop",
+      "confirm_one": "Stop {{count}} deployment?",
+      "confirm_other": "Stop {{count}} deployments?",
+      "body": "They stop serving and release their GPUs.",
+      "action_one": "Stop {{count}} deployment",
+      "action_other": "Stop {{count}} deployments",
+      "result": "Batch stop results"
+    },
+    "restart": {
+      "button": "Restart",
+      "strategy": "Restart strategy",
+      "confirm_one": "Restart {{count}} deployment?",
+      "confirm_other": "Restart {{count}} deployments?",
+      "action_one": "Restart {{count}} deployment",
+      "action_other": "Restart {{count}} deployments",
+      "result": "Batch restart results"
+    },
+    "delete": {
+      "button": "Delete",
+      "confirm_one": "Delete {{count}} deployment?",
+      "confirm_other": "Delete {{count}} deployments?",
+      "action_one": "Delete {{count}} deployment",
+      "action_other": "Delete {{count}} deployments",
+      "forceAction_one": "Force delete {{count}} deployment",
+      "forceAction_other": "Force delete {{count}} deployments",
+      "result": "Batch delete results",
+      "inUse_one": "{{count}} deployment is still in use. Deleting it interrupts its service.",
+      "inUse_other": "{{count}} of these deployments are still in use; deleting them interrupts their service.",
+      "typeToConfirm": "Type {{word}} to confirm"
+    }
+  },
   "detail": {
+    "builtinTemplateSource": "Built-in template",
+    "savedTemplateSource": "User template",
+    "onlineOrigin": "{{model}} / {{spec}} · {{channel}} · {{version}}",
     "serviceOverview": "Service overview",
     "modelAndEngine": "Model and engine",
     "configuredRuntime": "Engine / configured image",
@@ -197,6 +259,13 @@
     "start": "Start",
     "started": "Start requested",
     "startFailed": "Failed to start: {{detail}}",
+    "imageSources": {
+      "outdated": "Still pulls its image from the sources the template listed when this deployment was created",
+      "outdatedFix": "The template's sources changed. Refresh to use its current ones from the next pull on; nothing restarts.",
+      "refresh": "Refresh sources",
+      "refreshed": "Image sources refreshed; the next pull uses them",
+      "refreshFailed": "Could not refresh the image sources: {{detail}}"
+    },
     "restart": {
       "strategyRolling": "One replica at a time (the others keep serving)",
       "strategyAll": "All at once",
@@ -214,6 +283,7 @@
     },
     "retry": {
       "exhausted": "A replica stopped being rebuilt after {{attempts}} failed attempts: {{reason}}",
+      "exhausted_one": "A replica stopped being rebuilt after {{attempts}} failed attempt: {{reason}}",
       "action": "Retry",
       "editAndRetry": "Edit parameters and retry",
       "failed": "Retry failed: {{detail}}"
@@ -333,7 +403,8 @@
         "failed": "Failed to update PD roles: {{detail}}"
       },
       "retry": {
-        "exhausted": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} times and is no longer retried: {{reason}}"
+        "exhausted": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} times and is no longer retried: {{reason}}",
+        "exhausted_one": "{{role}} instance {{index}} ({{node}}) failed {{attempts}} time and is no longer retried: {{reason}}"
       },
       "readyUnits": "Role units ready {{ready}} / {{desired}}"
     },
@@ -466,13 +537,17 @@
       "DEPLOYMENT_RESTARTED": "Restart requested for {{instances}} instances",
       "DEPLOYMENT_ROLLING_RESTARTED": "Rolling restart requested for {{replicas}} replicas",
       "DEPLOYMENT_ROLLING_STALLED": "Rolling restart waits: replica {{replica}} gave up after {{attempts}} failed attempts; retry it to continue",
+      "DEPLOYMENT_ROLLING_STALLED_one": "Rolling restart waits: replica {{replica}} gave up after {{attempts}} failed attempt; retry it to continue",
       "DEPLOYMENT_DGPU_QUOTA_CHANGED": "dGPU memory limit {{from}} → {{to}}: {{live}} instances took it at once, {{pending}} take it at restart",
       "DEPLOYMENT_COMPONENT_DOWNLOAD": "Started downloading component {{component}} ({{model}}, {{bytes}}) into the shared storage \"{{storage}}\", written once by {{node}} and shared by the nodes",
       "DEPLOYMENT_EDITED": "Configuration edited ({{count}}: {{fields}}); applied: {{apply}}",
+      "DEPLOYMENT_UNSCHEDULABLE": "Cannot be placed: {{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "Priority scheduling stored off: this deployment's launch never ran with it. {{priorityReason}}",
       "REPLICA_RESTARTED": "Restart requested for the replica of instance {{instance}}",
       "UNIT_RETRY_EXHAUSTED": "Gave up after {{attempts}} failed attempts ({{reason}})",
+      "UNIT_RETRY_EXHAUSTED_one": "Gave up after {{attempts}} failed attempt ({{reason}})",
       "UNIT_RETRIED": "Retry requested: {{attempts}} failed attempts cleared",
+      "UNIT_RETRIED_one": "Retry requested: {{attempts}} failed attempt cleared",
       "REPLICA_REBUILT": "Replica {{replica}} failed and was rebuilt automatically (attempt {{attempt}}, on {{node}}){{reasonNote}}",
       "REPLICAS_CHANGED": "Replicas {{from}} → {{to}}{{roleNote}}",
       "SLEEP_ORDERED": "Sleep ordered (L{{level}}): {{scope}}{{modeNote}}{{wakeNote}}",
@@ -488,16 +563,21 @@
       "SCHEDULE_ACTION_FAILED": "Scheduled {{action}} failed: {{reason}}",
       "SCHEDULE_ACTION_FAILED_preempt": "Failed to {{action}} to give up GPUs: {{reason}}",
       "SCHEDULE_ACTION_SKIPPED": "Scheduled {{action}} skipped: the server's limit refuses it now; the next occurrence is judged again",
+      "SCHEDULE_ACTION_SKIPPED_wake_in_flight": "Scheduled {{action}} skipped: the deployment was still waking when its time came, and stayed so past the catch-up window",
       "YIELDED_FOR_WAKE": "Put to sleep (L{{level}}) to make room for waking {{deployment}}",
       "YIELDED_FOR_WAKE_other_tenant": "Put to sleep (L{{level}}) to make room for waking a deployment of another tenant",
+      "RESIDENCY_OVERLAP": "Awake on GPU {{gpu}} together with {{other}}, though the card cannot hold both: it gives way by its yield policy",
+      "WAKE_NOT_LANDED": "The wake of instance {{instances}} did not finish within {{limit}}: it counts as failed, and the sleep ordered since went ahead",
       "NODE_REPLACED": "Reschedule on node loss: node {{from}} stayed offline for over {{after}}, {{what}} {{target}}",
       "NODE_REPLACE_REVERTED": "Node {{to}} came back before {{what}} ran on {{from}}: the rescheduling is undone",
       "NODE_REPLACE_NO_CANDIDATE": "Nodes {{nodes}} stayed offline, but no other node can take their replicas",
       "NODE_DRAIN_MOVED": "{{what}} moved off a draining node",
       "UNIT_PLACED": "Automatic placement: {{what}} placed on {{to}}{{from}}{{cause}}",
-      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "No node meets the driver image {{image}} needs (≥ {{minimum_driver}}); a replica was placed on {{node}}, driver {{driver}}"
+      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "No node meets the driver image {{image}} needs (≥ {{minimum_driver}}); a replica was placed on {{node}}, driver {{driver}}",
+      "DEPLOYMENT_IMAGE_SOURCES_REFRESHED": "Image sources taken from the template: {{before}} → {{after}}; the next pull uses them"
     },
     "actorNote": " (by {{actor}})",
+    "imageSourcesNone": "none",
     "reasonNote": "; it failed with: {{reason}}",
     "pdTransport": {
       "rdma": "RDMA",
@@ -614,7 +694,9 @@
       "retry": "Retry",
       "earlierEventsHidden": "Earlier events are not shown",
       "streamFailed": "Live logs stopped: the server refused the stream",
-      "streamRetrying": "Live logs reconnecting"
+      "streamRetrying": "Live logs reconnecting",
+      "streamEnded": "Live logs stopped: {{reason}}",
+      "streamRetryingBecause": "Live logs reconnecting: {{reason}}"
     },
     "noLogs": "The instance is not running; no log stream is available",
     "noMetrics": "The instance is not running; no inference metrics are available",
@@ -1123,10 +1205,12 @@
     },
     "reason": {
       "not_running": "The deployment is not running, or none of its instances is running. Start it, then save it as a template.",
+      "topology_incomplete": "Wait until all ranks and both PD roles are running before saving.",
+      "role_shape_mismatch": "The units of a PD role must span the same number of nodes to save this layout.",
       "distributed": "Multi-node deployments cannot be saved as a template yet.",
       "pd": "PD disaggregated deployments cannot be saved as a template yet.",
       "no_gpu_facts": "The running instance is not bound to specific cards, so the cards it was tested on are unknown.",
-      "template_assets": "The source template carries packaged files, which one YAML document cannot hold. Edit the template in the template editor instead.",
+      "template_assets": "The original deployment assets could not be read or verified. Check the source package and its files.",
       "components": "The source template uses component models, which one YAML document cannot resolve. Edit the template in the template editor instead.",
       "weights_not_public": "The current weight source cannot be saved as a template. Use a registered local model or a Hugging Face or ModelScope repository.",
       "revision_unpinned": "The weight revision is a branch name, not a commit. Pin the model to a commit and deploy again.",
@@ -1147,6 +1231,8 @@
     "rebuild": "Rebuild",
     "yaml": "Template YAML",
     "download": "Download YAML",
+    "downloadPackage": "Download template package",
+    "packaged": "This deployment uses packaged assets. Both download and save include them. The YAML preview is read-only.",
     "copyEvidence": "Copy test record",
     "evidenceCopied": "Test record copied",
     "save": "Save to catalog",
@@ -1175,12 +1261,19 @@
     "transferred": "Transferred {{size}}",
     "reload": "Reload"
   },
+  "sleepWakeInFlight": {
+    "waited": "The instances to be put to sleep are still waking from sleep (the wake was ordered {{waited}} ago). Try again in a moment, once they are awake.",
+    "waitedLimit": "The instances are still waking (ordered {{waited}} ago). Try again once they are awake; past {{limit}} the sleep goes ahead anyway.",
+    "limit": "The instances are still waking. Try again once they are awake; past {{limit}} the sleep goes ahead anyway."
+  },
   "wakeRefusalError": {
     "listSeparator": ", ",
     "sleepers": "GPU {{gpu_indexes}} on {{node}} cannot take the sleeping instance back: {{shortfall_gib}} GiB short. The sleeping deployments {{sleepers}} keep part of its memory; stopping them frees it.",
     "unknown": "GPU {{gpu_indexes}} on {{node}} cannot take the sleeping instance back: {{shortfall_gib}} GiB short."
   },
   "runtimeFailure": {
-    "oomKilledAtLimitError": "The container was killed at its memory limit of {{limit}} (code {{exit_code}}). Raise the deployment's memory limit."
+    "oomKilledAtLimitError": "The container was killed at its memory limit of {{limit}} (code {{exit_code}}). Raise the deployment's memory limit.",
+    "oomKilledAtLimitRunningError": "The container was killed at its memory limit of {{limit}}. Raise the deployment's memory limit.",
+    "oomKilledRunningError": "The container was killed for running out of memory."
   }
 }

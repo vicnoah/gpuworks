@@ -35,14 +35,19 @@ func (s slurmSweepStore) OfflineCloudNodes(cutoff time.Time) ([]slurmsweep.Node,
 	return out, err
 }
 
-// DeleteNode deletes a node no deployment uses; one that deployments name is
-// kept with the sweep's *slurmsweep.KeptError naming them.
-func (s slurmSweepStore) DeleteNode(uuid string) error {
-	err := s.Store.DeleteNode(uuid)
-	if names, ok := keptByDeployments(err); ok {
-		return &slurmsweep.KeptError{Deployments: names}
+// DeleteNodes deletes the nodes no deployment uses (store.Store.DeleteNodes);
+// one that deployments name is kept with the sweep's *slurmsweep.KeptError
+// naming them.
+func (s slurmSweepStore) DeleteNodes(uuids []string) (map[string]error, error) {
+	results, err := s.Store.DeleteNodes(uuids)
+	out := make(map[string]error, len(results))
+	for _, res := range results {
+		out[res.UUID] = res.Err
+		if names, ok := keptByDeployments(res.Err); ok {
+			out[res.UUID] = &slurmsweep.KeptError{Deployments: names}
+		}
 	}
-	return err
+	return out, err
 }
 
 // slurmSweepListingAge is how old the account's listing of its clusters may
@@ -73,8 +78,8 @@ func (c slurmSweepCloud) NodeNames(ctx context.Context, clusterID uint) ([]strin
 }
 
 // newSlurmSweep is the sweep of the Slurm nodes that left their cluster.
-func newSlurmSweep(log *slog.Logger, st *store.Store, providers *provider.Service, kick func(string)) *slurmsweep.Sweeper {
-	return slurmsweep.New(log, slurmSweepStore{st}, slurmSweepCloud{store: st, providers: providers}, kick)
+func newSlurmSweep(log *slog.Logger, st *store.Store, providers *provider.Service) *slurmsweep.Sweeper {
+	return slurmsweep.New(log, slurmSweepStore{st}, slurmSweepCloud{store: st, providers: providers})
 }
 
 func (s slurmSweepStore) HasInstances(nodeID uint) (bool, error) {

@@ -60,8 +60,8 @@ var projectRefPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // matched the request. The plugin trusts it only after VerifyPrincipal.
 type Principal struct {
 	// Kind is session, token or public. A public principal carries no
-	// user: UserID, Username, Roles, ScopeProjects, APIKeyID and both admin
-	// flags are empty.
+	// user: UserID, Username, Roles, ScopeProjects, APIKeyID, TenantID and
+	// both admin flags are empty.
 	Kind     string `json:"kind"`
 	UserID   uint64 `json:"user_id,omitempty"`
 	Username string `json:"username,omitempty"`
@@ -77,6 +77,12 @@ type Principal struct {
 	ScopeProjects []string `json:"scope_projects,omitempty"`
 	// APIKeyID is the platform token's id; set exactly for kind token.
 	APIKeyID uint64 `json:"api_key_id,omitempty"`
+	// TenantID is the tenant of the caller's account. The server sends it
+	// to a package whose manifest is at schema 2 or later, on every route
+	// but a public one; it is absent for a package at schema 1, whose
+	// routes only accounts of the default tenant reach, and for a public
+	// principal. A route of tenant scope serves this tenant's data only.
+	TenantID uint64 `json:"tenant_id,omitempty"`
 	// RequestID is the server's id of the request, for correlating logs.
 	RequestID string `json:"request_id"`
 	// RouteAction is the action of the route the server matched,
@@ -140,11 +146,14 @@ func (p *Principal) validate() *fieldError {
 			return relation("scope_projects")
 		case p.APIKeyID != 0:
 			return relation("api_key_id")
+		case p.TenantID != 0:
+			return relation("tenant_id")
 		}
 		return nil
 	}
 	if f := first(
 		inRange("user_id", int64(min(p.UserID, maxSafeInteger+1)), 1, maxSafeInteger),
+		inRange("tenant_id", int64(min(p.TenantID, maxSafeInteger+1)), 0, maxSafeInteger),
 		text("username", p.Username, maxUsername),
 		checkSortedSet("scope_projects", p.ScopeProjects, projectRefPattern),
 	); f != nil {

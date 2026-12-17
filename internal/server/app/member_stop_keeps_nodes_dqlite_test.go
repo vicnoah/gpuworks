@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -241,7 +242,7 @@ func TestAMemberStoppedByItsCallerMarksBeforeItsGenerationDrains(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run = %v", err)
 		}
-	case <-time.After(memberBusinessStopTimeout + 10*time.Second):
+	case <-time.After(memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()) + 10*time.Second):
 		t.Fatal("Run did not return")
 	}
 	if !g.began.Load() {

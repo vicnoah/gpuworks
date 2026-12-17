@@ -17,6 +17,7 @@ import RequestLookup from "./RequestLookup";
 import { DistributionState, InputOutputHeatmap } from "./RequestShapeCards";
 import { useMonitorDistributions, useMonitorOverview } from "./useMonitor";
 import { rangeWindow } from "../../monitorRange";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 
 const DISTRIBUTION_HEIGHT = 260;
 
@@ -127,6 +128,7 @@ function MonitorPageContent() {
         }
       />
 
+      <MemberCoverageNotice coverages={[data, distributions.data]} className="monitor-coverage-notice" />
       {error && (
         <Alert
           type="error"

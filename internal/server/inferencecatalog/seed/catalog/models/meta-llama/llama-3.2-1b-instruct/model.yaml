@@ -35,72 +35,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-sglang-ascend-e98c5654
-  display_name_zh_cn: 910B (A2) · BF16
-  display_name_en: 910B (A2) · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cann9.0-910b-sglang0.5.18-r2
-  weights:
-    quantization: bf16
-    sources:
-    - modelscope:
-        repo_id: LLM-Research/Llama-3.2-1B-Instruct
-        revision: d3e551343d4d81508a0d226656b826c217e463cd
-  weight_bytes: 2480844270
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --enable-metrics
-  - --device
-  - npu
-  - --dtype
-  - bfloat16
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-sglang-ascend-a3-e98c5654
-  display_name_zh_cn: 910C (A3) · BF16
-  display_name_en: 910C (A3) · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cann9.0-a3-sglang0.5.18-r2
-  weights:
-    quantization: bf16
-    sources:
-    - modelscope:
-        repo_id: LLM-Research/Llama-3.2-1B-Instruct
-        revision: d3e551343d4d81508a0d226656b826c217e463cd
-  weight_bytes: 2480844270
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --enable-metrics
-  - --device
-  - npu
-  - --dtype
-  - bfloat16
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-nvidia-turing
   display_name_zh_cn: Turing · BF16
   display_name_en: Turing · BF16
@@ -173,6 +107,72 @@ specs:
   gpus:
     vendor: nvidia
     cc: '>=8.0'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-ascend-e98c5654
+  display_name_zh_cn: 910B (A2) · BF16
+  display_name_en: 910B (A2) · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cann9.0-910b-sglang0.5.18-r2
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: LLM-Research/Llama-3.2-1B-Instruct
+        revision: d3e551343d4d81508a0d226656b826c217e463cd
+  weight_bytes: 2480844270
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --enable-metrics
+  - --device
+  - npu
+  - --dtype
+  - bfloat16
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-ascend-a3-e98c5654
+  display_name_zh_cn: 910C (A3) · BF16
+  display_name_en: 910C (A3) · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cann9.0-a3-sglang0.5.18-r2
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: LLM-Research/Llama-3.2-1B-Instruct
+        revision: d3e551343d4d81508a0d226656b826c217e463cd
+  weight_bytes: 2480844270
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --enable-metrics
+  - --device
+  - npu
+  - --dtype
+  - bfloat16
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

@@ -12,6 +12,13 @@ import (
 // the address.
 func (e *StatusError) Throttled() bool { return Throttles(e.Code) }
 
+// HTTPStatus is the status the hub answered (an agent's fetch classifies
+// it with every other HTTP answer, internal/agent/download.Retryable).
+func (e *StatusError) HTTPStatus() int { return e.Code }
+
+// NamedWait is the wait a throttled answer named.
+func (e *StatusError) NamedWait() time.Duration { return e.RetryAfter }
+
 // Throttles reports whether an HTTP status asks the client to slow down.
 func Throttles(code int) bool {
 	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable

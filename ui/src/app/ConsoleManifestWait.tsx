@@ -7,9 +7,12 @@ import { useConsolePlatform } from "../extensions/featureAccess";
 /**
  * ConsoleManifestWait holds the pages back until the console manifest has
  * answered, when the console has extensions: the manifest says whether the
- * server is limited as a whole, and a limited server's page never shows
+ * server is limited as a whole, and a limited server's page does not show
  * without its notice. The community console, which nothing limits, never
- * waits.
+ * waits. It waits at most MANIFEST_FIRST_READ_DEADLINE_MS (10 s): a first
+ * read that has not answered by then is taken as failed, and the pages show
+ * without the notice until the late answer brings it. The server refuses
+ * every change a limit refuses either way.
  */
 export default function ConsoleManifestWait({ children }: { children: ReactNode }) {
   const { t } = useTranslation();

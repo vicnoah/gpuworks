@@ -22,6 +22,7 @@ func (s *Store) SetNodeHostSystemUUID(uuid, value string) (bool, error) {
 	if res.RowsAffected == 0 {
 		return false, nil
 	}
+	s.bumpCrossSourceTopology()
 	s.publishNode(uuid, "host_system_uuid")
 	return true, nil
 }

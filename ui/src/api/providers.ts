@@ -6,6 +6,13 @@ import type { KubeVendor } from "./kube";
 
 export type ProviderCategory = "public_cloud" | "private_cloud";
 
+/** Server-computed summary alert for a collapsed cloud account row (GET /providers). */
+export interface ProviderAlert {
+  code: "node_conflict" | "cluster_stalled" | "cluster_read_failed" | "permission_missing" | string;
+  severity: "warning" | "danger" | string;
+  count?: number;
+}
+
 export interface CloudProvider {
   id: number;
   name: string;
@@ -18,6 +25,8 @@ export interface CloudProvider {
   resources: KindResource[];
   /** Compute nodes that joined through the account, on its instances or through its clusters. */
   node_count: number;
+  /** Server-aggregated warnings for child clusters or recent cloud read errors. */
+  alerts?: ProviderAlert[];
   /** When the account's instances were last listed; absent before its first sync. */
   synced_at?: string;
   created_at: string;

@@ -18,14 +18,14 @@ The golden corpus `pkg/extapi/testdata/golden/` is the authority on the formats.
 
 | Object | Where its version comes from | Current version | When a reader meets a newer one |
 |---|---|---|---|
-| Package manifest | `schema` | 1 | `PLUGIN_MANIFEST_TOO_NEW`, with the manifest's `min_core_hint` among its parameters |
+| Package manifest | `schema` | 2 | `PLUGIN_MANIFEST_TOO_NEW`, with the manifest's `min_core_hint` among its parameters |
 | Publisher certificate, trust update, revocation list | `format` | 1 | `PLUGIN_SCHEMA_TOO_NEW` |
 | Envelope, handshake, health, error, push and acknowledgement | Protocol major | 1 | `PLUGIN_PROTOCOL_UNSUPPORTED` at the handshake |
 | Rows of a pushed table | The push's `schema`, the negotiated capability version `table.<kind>@<n>` | 1 | `PLUGIN_SCHEMA_TOO_NEW` |
 
 - Protocol major 1 is frozen: the shapes of the envelope, handshake, error and push envelope never change.
 - Capabilities (`routes`, `table.availability` and so on) carry their own versions; a capability version released within major 1 is never removed.
-- A field that changes what the core enforces can only arrive as a new version of its object (in Go, a new type beside the old one), so an older reader refuses it instead of silently dropping a restriction.
+- A field that changes what the core enforces can only arrive as a new version of its object, so an older reader refuses it instead of silently dropping a restriction. In Go the new version may be new fields on the same type: decoding looks at the version first, and an object of the old version that carries a field of the new one is refused as the old version's reader refuses it (an unknown field, or a value outside its enum).
 - A released golden file is never edited or removed (see [Golden files](#黄金文件)).
 
 ## Canonical JSON and digests
@@ -77,11 +77,11 @@ A key id matches `^[a-z0-9][a-z0-9._-]{1,63}$` and names one key forever; it is 
 {"created":"2026-11-17T00:00:00Z","files":[{"exec":true,"path":"bin/linux_amd64/acme-backup","sha256":"51a1f05af85e342e3c849b47d387086476282d5f50dc240c19216d6edfb1eb5a","size":4096}],"id":"acme_backup","protocol":{"max":1,"min":1},"publisher":"acme","schema":1,"version":"1.0.0"}
 ```
 
-An example that uses every field is `manifest/v1/valid/full.json` in the corpus.
+An example that uses every field is `manifest/v1/valid/full.json` in the corpus. Schema 2 is schema 1 plus a route's `scope` and the access level `role`, with the example `manifest/v2/valid/tenant_routes.json`; a schema 1 manifest that carries either is refused, as a server that reads only schema 1 refuses it.
 
 | Field | Rules |
 |---|---|
-| `schema` | 1 |
+| `schema` | 1 or 2 |
 | `id` | The package id, `^[a-z][a-z0-9_]{1,31}$`; also the route segment `/api/v1/x/<id>/` and a directory name. It must belong to `publisher`: a third party's ids start with `<publisher>_`, and the project publisher's have no `_` or start with `gpuworks_`, so a project id never equals a third party's; which prefixes it may use is a grant of its certificate |
 | `publisher` | `^[a-z][a-z0-9]{1,15}$` (no underscore, so `<publisher>_` splits a package id unambiguously; `gwroot` is reserved for the root keys); must equal the subject of the signing certificate |
 | `version` | A semantic version without a leading `v` |
@@ -97,7 +97,7 @@ An example that uses every field is `manifest/v1/valid/full.json` in the corpus.
 | `ui` | The console bundle: `mode` is `module` (a same-origin ES module, which needs the certificate grant) or `iframe`; `entry` is a member under `ui/`; `sdk` is the range of console SDK majors; `nav` are menu entries |
 | `node` | The node part: `app` is the application description under `node/`, `images` are image archives for offline sites under `node/images/` |
 | `runtime` | The server part: `lifecycle` is `resident` (started with the server) or `on_demand` (started on use, stopped when idle; the server's policy lets it hold no `push:` permission and declare no feature, see [The server's install policy](#server-的安装策略)); `mem_mib`, `cpu_milli` and `max_concurrency` (≤1024) take defaults at 0; `devices` are device nodes under `/dev`, sorted |
-| `storage` | The data directory: `kind` is `sqlite` or `files`; `ha` is `shipped` (replicated with the server database) or `leader_local` (a rebuildable cache); `state_version` is the data format version this build writes (≥1); `cold_copy_safe` means the directory may be copied while the plugin is stopped |
+| `storage` | The data directory: `kind` is `sqlite` or `files`; `ha` is `shipped` or `leader_local` (a rebuildable cache): `shipped` declares that the data is to be replicated with the server database, which is not implemented yet; today the data directory stays on the local machine of a single server; control-plane clusters do not support plugins yet, and installs and upgrades on a member are refused with `PLUGIN_CLUSTER_UNSUPPORTED` ([ADR 0071](../adr/0071-installable-extensions.md)'s amendment (2026-12-09), [ADR 0120](../adr/0120-member-local-data-in-a-cluster.md)'s amendment (2026-12-09)); `state_version` is the data format version this build writes (≥1); `cold_copy_safe` means the directory may be copied while the plugin is stopped |
 | `settings` | Values an administrator configures for the package, see [Settings](#设置) |
 | `host_setup` | Host steps from a closed vocabulary, never a script; today only `usb_device` (`vendor_id` and `product_id`, four lowercase hex digits each) |
 | `codes` | Every code the package can emit, sorted; each has en and zh text in the package's locales |
@@ -120,7 +120,8 @@ Routes are served at `/api/v1/x/<id><pattern>`:
 | `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; `method` plus `pattern` is unique |
 | `pattern` | Starts with `/` and has only literal segments (lowercase letters, digits, `_`, `.` and `-`) and parameters `{name}` without a regular expression; `/` alone is the package's root. Regular-expression parameters (such as `{id:[0-9]+}`), empty segments, `.` and `..` segments, percent-escapes and a parameter named twice are refused; two patterns of one `method` that differ only in parameter names (such as `/jobs/{id}` and `/jobs/{name}`) match the same paths and count as duplicates. So the server and the plugin's own router never match a path differently |
 | `action` | `<package id>.<verb>`, the action name an authorizer grants |
-| `access` | `admin` (administrators, by session or platform token), `admin_session` (administrator sessions only), `member` (any signed-in user or platform token), `public` (no authentication) |
+| `access` | `admin` (administrators, by session or platform token), `admin_session` (administrator sessions only), `member` (any signed-in user or platform token), `public` (no authentication); schema 2 adds `role` (any signed-in user or platform token, a read token only reading, that holds a role granted the route's `action`, and platform administrators; no package grants roles yet, so only platform administrators may call it and everyone else gets 403 `ACTION_NOT_ALLOWED` after the feature gate, [ADR 0081](../adr/0081-role-gated-plugin-routes.md) decision 1, ADR 0101 decision 7), which may not set `html` |
+| `scope` | Schema 2, optional: `platform` (the default) or `tenant`. A route of platform scope is open only to accounts of the default tenant; a route of tenant scope is open to the accounts of every tenant at the same level, and the plugin gives only the caller's own tenant's data (the principal's `tenant_id`). A `public` route may not set it. A caller who lacks only the scope gets 403 `ACTION_NOT_ALLOWED` after the feature gate, so a hidden feature still answers 404 first (ADR 0101 decision 7) |
 | `feature` / `ungated` | Exactly one is set; `feature` must be a key this manifest declares |
 | `write_when_read_only` | Lets this non-GET write through while the feature is read-only (a write that only removes or relaxes); needs `feature` |
 | `max_body` | Request body limit; 0 means 1 MiB, at most 1 GiB; above 1 MiB the package needs the permission `http:uploads` |
@@ -380,6 +381,7 @@ The principal:
 | `roles` | The user's roles, sorted, at least one; currently the single core role |
 | `scope_projects` | Optional: the projects the user's readable data is limited to, sorted; empty means no limit |
 | `api_key_id` | The platform token's id; required when `kind` is `token`, absent otherwise |
+| `tenant_id` | The tenant of the user's account. The server sends it only to a package whose manifest is at schema 2 or later, on every route but a `public` one. A schema 1 package's principal never carries it and stays byte for byte as before: its routes are all platform scope, which only the default tenant's accounts reach. A route of tenant scope serves this tenant's data only ([ADR 0101](../adr/0101-action-authorization.md) decision 7). The server never sends a schema 2 package a non-`public` principal without a tenant; a plugin that reads one without `tenant_id` should refuse it, never treat it as "no tenant filter" |
 | `request_id` | The server's request id, for correlating logs, at most 128 bytes |
 | `route_action` | The `action` of the route the server matched (`<package id>.<verb>`) |
 | `route` | The manifest `pattern` of the route the server matched |
@@ -724,43 +726,75 @@ Values of `rule`: `required` (missing or empty), `grammar` (does not match its g
 
 ## Golden files
 
-`pkg/extapi/testdata/golden/<kind>/v1/` is the frozen wire corpus:
+`pkg/extapi/testdata/golden/<kind>/v<N>/` is the frozen wire corpus, one directory per version:
 
 - every file under `valid/` decodes, validates and re-encodes to the same bytes;
 - every file under `invalid/<CODE>/` fails with exactly that code; a name `<field>--<rule>[--note].json` also gives the failing field and rule, and `_root` means the object itself;
+- a golden states what the reader of its version does; later readers keep accepting what it accepted and keep refusing what it refused. So every file is read by the reader of its version and by every later one: a valid file still round-trips byte for byte, and an invalid one still fails with the same code at the same field;
+- the one exception is a `*_TOO_NEW` file whose version a later reader can read, so that it fails on its content instead. Each such file is listed in the test's table (`goldenLaterReadings`) with the exact code and field that reader gives, for example `PLUGIN_WIRE_UNKNOWN_FIELD` at `policies` for `manifest/v1/invalid/PLUGIN_MANIFEST_TOO_NEW/schema2.json` read by the schema 2 reader; an entry the table does not need fails the test too. A reader of an earlier version refuses a later version's valid files by version;
 - `principal/v1/signed/<name>.txt` holds the three headers `valid/<name>.json` signs to under the key of bytes 0 to 31, and `SignPrincipal` must give the same values byte for byte;
 - `testdata/golden/SHA256SUMS` may only grow: a released golden file is never edited or removed, which `make check-architecture` enforces against its baseline; a new version of an object gets its own `v2/` directory.
 
 From the repository root, `make test-extapi` runs the format check, vet and tests of this module; `make test` includes it.
 
 <!-- translation-source-sha256: 80b29d1d2dc89880de610a200e6dc0ea7e80342edc835a0e1ecc4567a70318ac # Plugin Protocol and Wire Formats (gwx/1) -->
+
 <!-- translation-source-sha256: e9b5a7bf20292b136e80cf55be445d96c675de7e4b6148ff7281dc52645b86f7 ## General rules -->
-<!-- translation-source-sha256: 8b136dc0debcdfbbdca9200785c639fa215682a293534e151bd8e07a460462bf ### Versions and compatibility -->
+
+<!-- translation-source-sha256: 3646e210c5bb83ae0b99063be7d5df557f101049d277ee395938d548be52fbef ### Versions and compatibility -->
+
 <!-- translation-source-sha256: a5f9b8f0d6a6953f9c61c29c9e4580b68a3514f9258d084b5d3bf2ede552cb6f ## Canonical JSON and digests -->
+
 <!-- translation-source-sha256: 6a1c40c3d1a7c4be25ea4270c3dad3578f8bd3151b9c3f039ae98e76756b9799 ## Signature envelope -->
-<!-- translation-source-sha256: dfa574d853e0a9108c680b9b77a6de3b9c14ac34fd7ffbda54f21c0e0472c2f4 ## Package manifest -->
+
+<!-- translation-source-sha256: c8c1b793009c1520bf7263103c744e5e7a70a5c0b582ae899f35f73b66e1cace ## Package manifest -->
+
 <!-- translation-source-sha256: b4623ce7398e720066aaeedddf5b810e745b126eb11943f5c7ef791d44027b4d ### Permissions -->
+
 <!-- translation-source-sha256: 8cf3c55887fe1b1ede51fd944b8811f314fadc35724c0b7eda2a7aace8fdc87b ### Settings -->
+
 <!-- translation-source-sha256: 3bc06d9fe6534bba808559a8262cff3b5136f1fbfa2c33acc48d69dbc0aa40bc ### The server's install policy -->
+
 <!-- translation-source-sha256: 5109bed984ba15e4de0fa6195573f81d54118c85fe9a8431615f04a2522aac31 ### Host setup (`host.setup@1`) -->
+
 <!-- translation-source-sha256: b6198a8f5efb9d9cc63ac6ff8aa9da9778589f4084169a2a0ce21a4f2e21b3bc ## Publisher certificate -->
+
 <!-- translation-source-sha256: 50ab7af1d05ed35f14f5c6704971222b5b3f5915dcc27417c08d58aaf80e0ac7 ## Trust updates and revocation lists -->
+
 <!-- translation-source-sha256: 49757da2cc185aff721a27affee3e747f6bd5346e17dbd49dcf9a61eabeca813 ## Package index -->
+
 <!-- translation-source-sha256: 432b2239d6f3b263ba53321eb780dc7ca55238dc95cb17e9d8a15f35104ebe30 ## gwx/1 transport and handshake -->
-<!-- translation-source-sha256: b493f0efb30b06cdf37b0caea876c4f017b8181cbc29c66cdaf3f3d932eced88 ## Route requests and the principal -->
+
+<!-- translation-source-sha256: eabd0bccfa1774a64d2317ce2dd8499c6d2fbd18f686f7745f6245acd6dd5b5b ## Route requests and the principal -->
+
 <!-- translation-source-sha256: 2b3ff811a753947e0540897fb65172f852c291cb8a7d04b13b3de943f2e8eac9 ## Health and errors -->
+
 <!-- translation-source-sha256: 93722f818870ffa714f7dec647d64496ed65658396e76f6bbf47203c624e0e17 ## Pushes and acknowledgements -->
+
 <!-- translation-source-sha256: d7b6821f5b00b3040c4b975ed8ff0add5597a1406a8170dc647d35e1a91d88b2 ## Node reads -->
+
 <!-- translation-source-sha256: bd39d657a8ef284e4596ffe2a7bab7be1974ddb4dabfa10a76f6831a9aaf048b ### Node identity -->
+
 <!-- translation-source-sha256: 103602c378efc7c335540ccd8b8c8fba292d876e971b737d4fc140164b4baeca ### Node inventory -->
+
 <!-- translation-source-sha256: 98db0211de8eb6f45236dfd31b9e26993d6e55c223abf18fc2ad6eabd108a74f ### Rate limits and refusals -->
+
 <!-- translation-source-sha256: 83356c25f5d761f027aec9917af762be420d6a362eebd18061488da85d745b9a ## Host API clock, readiness, own state and derived keys -->
+
 <!-- translation-source-sha256: 193a836380f2ccf0eb7fc91a723fa04d2fed524446899e560e8315e979fc9863 ## Host identity -->
+
 <!-- translation-source-sha256: 02d76dd9df6371ee363fc260804f8ffa741a5634920eb5c57f285604acfa30d7 ## Pushed tables -->
+
 <!-- translation-source-sha256: 1466103f63782beca86ef7918d600ba97f34253e3cd161e0ebd833cb6f390095 ### `table.availability@1` -->
+
 <!-- translation-source-sha256: 1cde251b8c098bcf0b6afb9fb39562182551cf96070f681bdcf78be560c3420a ### `table.fleet_capacity@1` -->
+
 <!-- translation-source-sha256: ae222980d1484fd48651f759138a38299f82696259eb016cb4cbfb2b35a909a6 ### `table.node_holds@1` -->
+
 <!-- translation-source-sha256: 2c45617cb89d7f690b18f0a7675241d6eb05741fc04706de7468fe02a4b4e226 ### `table.banners@1` -->
+
 <!-- translation-source-sha256: 7aa0b67f4f6a1ff8ef74fef6166b463aa8d01a8ebe206ee20813d34f96f6391a ### `table.attestations@1` -->
+
 <!-- translation-source-sha256: d96c495b834dadf07218106deb5d56f05c1ea07cd68bd3a807e62e4d36228b7f ## Error codes -->
-<!-- translation-source-sha256: 9a7cddd7f8fda7aa69021189a02513fed46d5acbdde7bd96eab859eee7248d4e ## Golden files -->
+
+<!-- translation-source-sha256: 50e0fe50eb8cf98c55f514f9aedf0b3152143c821b149a3ca4724677ab261c25 ## Golden files -->

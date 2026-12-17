@@ -200,15 +200,20 @@ func (d *agentBenchmarkDetailSink) settleStaged(node string, onlyRun uint, sweep
 
 // pointHasDetail reports a point whose reference this member must keep: a
 // published name (it carries its digest; another member may hold the bytes)
-// or a file here that is a whole stream. A fixed name an older member
-// registered for a fragment it held is not detail (ADR 0118, trade-offs).
+// or a name whose file here is a whole stream. A fixed name an older member
+// registered for a fragment it held is not detail (ADR 0118, trade-offs), and
+// neither is a reference that does not resolve (ADR 0118 decision 14).
 func (d *agentBenchmarkDetailSink) pointHasDetail(runID uint, seq int) bool {
 	point, err := d.store.GetBenchmarkPoint(runID, seq)
-	if err != nil || point.DetailPath == "" {
+	if err != nil {
 		return false
 	}
-	return benchexec.IsPublishedDetailName(filepath.Base(point.DetailPath)) ||
-		benchexec.DetailValid(point.DetailPath, int64(benchmeta.MaxDetailCapMB)*1024*1024)
+	path, ok := benchexec.ResolveDetail(d.root, point.DetailPath, runID, seq)
+	if !ok {
+		return false
+	}
+	return benchexec.IsPublishedDetailName(filepath.Base(path)) ||
+		benchexec.DetailValid(path, int64(benchmeta.MaxDetailCapMB)*1024*1024)
 }
 
 // settleLocked publishes point seq's staged detail: as it is when it is a
@@ -265,7 +270,9 @@ func (d *agentBenchmarkDetailSink) settleLocked(run *store.BenchmarkRun, seq int
 func (d *agentBenchmarkDetailSink) publish(runID uint, seq int, file string) bool {
 	path, err := benchexec.PublishDetail(d.root, runID, seq, file)
 	if err == nil {
-		err = d.store.SetBenchmarkPointDetail(runID, seq, path)
+		// The name alone: every member resolves it in its own artifact
+		// directory (ADR 0118 decision 12).
+		err = d.store.SetBenchmarkPointDetail(runID, seq, filepath.Base(path))
 	}
 	if err != nil {
 		d.log.Warn("benchmark detail was not published", "run", runID, "point", seq, "err", err)

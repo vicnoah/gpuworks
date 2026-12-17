@@ -135,29 +135,48 @@ func TestADeadRankEndsTheGroupAtOnce(t *testing.T) {
 // cutProxy forwards between a worker and its leader until cut, after which
 // it holds both connections open and passes nothing: a network partition,
 // not a dead process.
+//
+// It listens only once its target does, so a worker that dials before the
+// leader listens is refused and retries, as it is when it dials the leader
+// itself. A proxy that accepted at once and dropped the worker when the
+// leader refused turned "connection refused" into "connected, then closed",
+// which a worker rightly treats as the leader closing the rendezvous
+// (GWKS-977).
 type cutProxy struct {
-	ln    net.Listener
-	mu    sync.Mutex
-	cut   bool
-	conns []net.Conn
+	addr   string
+	mu     sync.Mutex
+	ln     net.Listener
+	closed bool
+	cut    bool
+	conns  []net.Conn
 }
 
 func newCutProxy(t *testing.T, target string) *cutProxy {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &cutProxy{ln: ln}
+	p := &cutProxy{addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(freePort(t)))}
+	listening := make(chan struct{})
 	t.Cleanup(func() {
-		_ = ln.Close()
+		p.mu.Lock()
+		p.closed = true
+		p.mu.Unlock()
+		// The goroutine reports through t only until it listens, so the
+		// test outlives every report.
+		<-listening
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if p.ln != nil {
+			_ = p.ln.Close()
+		}
 		for _, c := range p.conns {
 			_ = c.Close()
 		}
 	})
 	go func() {
+		ln := p.listenAfter(t, target)
+		close(listening)
+		if ln == nil {
+			return
+		}
 		for {
 			client, err := ln.Accept()
 			if err != nil {
@@ -176,6 +195,33 @@ func newCutProxy(t *testing.T, target string) *cutProxy {
 		}
 	}()
 	return p
+}
+
+// listenAfter waits for target to accept a connection, then listens on the
+// proxy's address; nil when the test ended first or either step failed.
+func (p *cutProxy) listenAfter(t *testing.T, target string) net.Listener {
+	_, port, _ := net.SplitHostPort(target)
+	n, _ := strconv.Atoi(port)
+	// The probe is closed before it says anything; the leader drops a
+	// connection that sends no join.
+	probe, err := dialUntil(n, 5*time.Second)
+	if err != nil {
+		t.Errorf("cut proxy: the leader at %s never listened: %v", target, err)
+		return nil
+	}
+	_ = probe.Close()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	ln, err := net.Listen("tcp", p.addr)
+	if err != nil {
+		t.Errorf("cut proxy: listen on %s: %v", p.addr, err)
+		return nil
+	}
+	p.ln = ln
+	return ln
 }
 
 func (p *cutProxy) pipe(from, to net.Conn) {
@@ -197,7 +243,11 @@ func (p *cutProxy) pipe(from, to net.Conn) {
 	}
 }
 
-func (p *cutProxy) port() int { return p.ln.Addr().(*net.TCPAddr).Port }
+func (p *cutProxy) port() int {
+	_, port, _ := net.SplitHostPort(p.addr)
+	n, _ := strconv.Atoi(port)
+	return n
+}
 
 func (p *cutProxy) sever() {
 	p.mu.Lock()
@@ -207,13 +257,16 @@ func (p *cutProxy) sever() {
 
 // A cut between nodes leaves both processes running and every connection
 // open; each side loses the group once the other has been silent for the
-// loss wait, and not before.
+// loss wait, and not before. The worker starts first, so it dials before
+// the leader listens and joins once it does, as ranks start in any order.
 func TestACutBetweenNodesEndsTheGroupAfterTheLossWait(t *testing.T) {
 	port := freePort(t)
 	opts := testOptions()
-	head := joinAsync(vllmRank(port, 2, 0, 2), opts)
 	proxy := newCutProxy(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	worker := wait(t, joinAsync(vllmRank(proxy.port(), 2, 1, 2), opts), "worker")
+	joining := joinAsync(vllmRank(proxy.port(), 2, 1, 2), opts)
+	time.Sleep(150 * time.Millisecond)
+	head := joinAsync(vllmRank(port, 2, 0, 2), opts)
+	worker := wait(t, joining, "worker")
 	leader := wait(t, head, "leader")
 	notLost(t, leader, 2*opts.LossTimeout)
 	proxy.sever()

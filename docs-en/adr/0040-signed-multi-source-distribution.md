@@ -1,6 +1,6 @@
 # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect
 
-Date: 2026-10-11 · Status: Accepted
+Date: 2026-10-11 · Status: Accepted; who replays under decision 5 in a control-plane cluster is in [ADR 0151](0151-start-steps-in-a-cluster.md)
 
 ## Context
 
@@ -54,7 +54,7 @@ The publisher needs to know the number of installations, their scale, and hardwa
 
 ## Supplement (2026-10-28): Version Tags Order by Version Number, and the Image Catalog's Fixed Address Moves into the Channel
 
-Releases now use calendar versions `vYY.M.PATCH` ([Release Guide](../dev/release.md#版本号)), and long-term support release lines will follow. Ordering by build time alone would treat a patch to an older release line that was built later (`v26.11.2` after `v26.12.0`) as an update.
+Releases are now numbered `vYY.M.PATCH` by year and by the line's sequence in that year ([Release Guide](../dev/release.md#版本号)), and long-term support release lines will follow. Ordering by build time alone would treat a patch to an older release line that was built later (`v26.11.2` after `v26.12.0`) as an update.
 
 - **Ordering**: when both sides are `vYY.M.PATCH`, they are compared by version number; otherwise (a nightly's short commit hash, a local build with a suffix) they are still compared by build time. Both "only a version built later than the current build counts as an update" in decision 4 and "the build time of the release the catalogs belong to" in decision 5 order by this rule. Nightly and release are still compared by build time, so switching channels still never offers a downgrade.
 - **Publishing side**: the `release` channel follows only the newest release line, and `publish_dist.sh` refuses to publish a tag below the channel's current version. Long-term support release lines will get channels of their own rather than going into `release`.
@@ -83,12 +83,69 @@ Decision (a design change):
 
 Consequences: the community edition is unchanged (its profile is the zero value). A separately built edition that wants an online channel must name its sources and keys in its own profile; naming only the edition declares "updated from files only".
 
-<!-- translation-source-sha256: 5605f8c28ea5595b3d98cedfda1e49c76b36bc3b692a93067f1d715de9839a8f # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect -->
+## Supplement (2026-12-09): A Console Upgrade Preflights the New Release's Start Before It Stops the Service
+
+Context: the new release's own start guard rolls back a failed console upgrade: the guard counts starts against the upgrade marker and restores the previous release and its database on the fourth start (Consequences above). A new release that exits before its guard never counts a start. Examples: it does not know an argument in the unit, it refuses the existing `server.yaml` (the configuration is decoded strictly, by known keys), or a package panics while it initialises. systemd then restarts it every 3 seconds (`Restart=always`), the previous release never comes back, and the console cannot be reached (GWKS-1003). The problem is who decides the rollback: the very code being upgraded, which nothing has checked.
+
+Decision (design change):
+
+- **The rollback no longer relies on the new release's start guard alone.** The previous release is known to start, so it preflights the new release's start while staging it. The new release counts its starts at the very top of its start, as a fallback after the preflight.
+- **Preflight (at stage time, by the previous release).** Before it replaces the binary and stops the service, the running server runs the staged binary once with its own start arguments (the same as the unit's `ExecStart`: `serve` and the arguments the server was started with), with the environment variable `GPUWORKS_START_PREFLIGHT=1`.
+  - The new release parses its arguments, reads its configuration and sets up its logging as usual (to stderr only; it does not touch the log file).
+  - At the place of the old start guard, before it takes the server lock, it prints `gpuworks start preflight: ok` and exits 0. It does not take the lock, count a start or open the database.
+  - The preflight passes only when that line is the last one printed. A non-zero exit, a timeout (1 minute), or a missing line refuses the upgrade with `SERVER_UPGRADE_START_PREFLIGHT_FAILED` (params `release`, `detail`). Nothing is changed and the service keeps running. `detail` carries the first and the last 1 KiB of stderr.
+  - The upgrade is refused the same way when the running server does not know its start arguments (it was not started by `serve`).
+- **Negotiated by protocol.** The console upgrade protocol goes up to 3, meaning the release knows the preflight. When the new release answers a protocol below 3, the previous release skips the preflight and behaves as before: such a release does not know the variable, so running it would be a real start. A protocol-3 server still accepts protocol-1 and protocol-2 targets.
+- **A cluster upgrade does not preflight, and its protocol floor for targets does not change.** A build with the cluster runtime does not take this staging path when it upgrades a cluster: it replaces the release on each member with its own start arguments, and runs no preflight. Its precheck requires the target to answer a protocol no lower than a floor. That floor is protocol 2, which the replicated database needs, exported as `selfinstall.ConsoleProtocolReplica`; protocol 3 only adds a step to the single-node console upgrade, which a cluster upgrade does not use. So an older target behaves as today on both paths: the single-node console upgrade skips the preflight, and a cluster upgrade never preflights. The cluster side has so far used `ConsoleUpgradeProtocol` (the protocol this build answers) as the floor; when its open-source dependency moves to this release, it must switch the floor to `ConsoleProtocolReplica` at the same time, or a target answering 2 is refused as speaking too old a protocol.
+- **Early start count (the fallback, by the new release).** The first thing `serve` does is count the start:
+  - it takes `--config` from the raw arguments (without parsing the others) and reads the upgrade marker beside it;
+  - when the marker is for this release and names a data directory, it takes that directory's server lock and adds 1 to the count;
+  - past the limit, it restores the previous release and its database, as the start guard's rollback does;
+  - the guard does not count a start this step already counted;
+  - a preflight is not counted;
+  - the supervisor without systemd (`serve --supervise`) is not counted either: each `serve` it starts without the flag counts once, and counting the supervisor as well would roll back one start early.
+
+  For this, the marker gains `data_dir`, written by the server that stages it. A marker written by an earlier release has no such field; the early count skips it and leaves it to the guard.
+
+Tradeoffs:
+
+- Having the previous release run the new binary once adds one run of the start's preamble before the upgrade: a few hundred milliseconds, in exchange for finding out before the service stops that the new release will not come up.
+- Letting systemd roll back after repeated failures (`StartLimitBurst` plus `OnFailure=`) was considered. A console upgrade does not rewrite the unit, and the service account cannot write systemd configuration, so it would only take effect after a command-line install. Not adopted.
+
+Residual risks (recorded as they are):
+
+- **Failures that depend on the systemd environment are not preflighted.** The preflight runs as a child of the running server: user, environment variables, working directory and resource limits are the server's, not ones systemd sets up afresh for the service. The unit's `ExecStartPre`, mount dependencies and the like do not run. A failure that only appears when systemd starts the service is left to the early count at the real start.
+- **The preflight stops before the lock.** Taking the lock and everything after the guard (opening the database, migrations, binding ports) are outside the preflight. The early count covers the part up to the lock; the guard and the health confirmation cover the part after the guard, as before.
+- **Only the preflight catches a panic while packages initialise.** The early count is in `serve`, which such a release never reaches.
+- **A supervisor that does not come up is not counted.** When the new release, as the supervisor (for example after a container restarts once the binary is replaced), exits before it starts supervising, the early count does not see it. Apart from that flag, its arguments and configuration were already checked by the preflight, which uses the running server's arguments: the ones the supervisor passed on without the flag.
+- **Each line of defence has a precondition.** The preflight needs the staging server to be this release or later, and the target to answer protocol 3. The early count needs the target to be this release or later, and the marker to be written by this release or later (with `data_dir`). Upgrading from an earlier release, or to an earlier release, behaves as before this amendment: only the target's own start guard.
+
+Consequences: console upgrades have one more refusal (`SERVER_UPGRADE_START_PREFLIGHT_FAILED`, 400). Its text says the upgrade was not run and the server keeps running, and gives the cause the new release printed. `gpuworks console-upgrade-protocol` answers 3.
+
+## Proposed amendment (2026-12-14) for importing one inference spec across channels
+
+- **Channels and permissions (decisions 4 and 5)** Members with `templates.read` can explicitly browse any known channel. Importing requires `templates.manage`. It saves the user spec, its dependencies and origin while preserving the installation channel and the official catalog.
+- **Checks (decision 6)** `auto_check_updates` controls automatic checks only. Explicit browsing is throttled independently per channel, sends no fleet report and leaves system update times and results unchanged. Import verifies the signature again. A changed digest requires renewed confirmation.
+- **Channel selection (decision 6)** Listing channels and the default selection uses only local information. An offline server cannot confirm that a saved link still points to the latest compatible package. The channels API therefore omits download links, and builds no longer embed them.
+
+<!-- translation-source-sha256: 1827061fd3271075167106d6567a1c31aa37391add7f85f03a57c014c8753157 # ADR 0040: Server Upgrades and Official Catalogs Use a Signed-Index, Multi-Source Distribution Channel; the Last Official Catalog Import Takes Effect -->
+
 <!-- translation-source-sha256: 4c311a14c6fc75216b276b75d161202938f8b6d5fc2244f1d8d200f272d6c489 ## Context -->
+
 <!-- translation-source-sha256: e5fdb1e3f43031c942bc4789077ba7d425d1b39c467d2b8f6177e3fa01282ae3 ## Decision -->
+
 <!-- translation-source-sha256: dd2e3386a69bb799385fbeb2366f7d37ae20266755ee6c09209865916b099ba4 ## Tradeoffs -->
+
 <!-- translation-source-sha256: 109c4c50595cb2c42fb23a77e7d94859ae7e7a17abcec73ae125ff5e7216f80f ## Consequences -->
+
 <!-- translation-source-sha256: 72fd7194e6f8d2f8848da6e3eacf8c46c97afc9d18141e1800fe80fc33ed2e78 ## Addendum (2026-10-17): Update Checks Report Installation Scale With the Request -->
-<!-- translation-source-sha256: 651d60d8d41636ef266d4e573fb83654e84770a66170a435f922137da492ef1b ## Supplement (2026-10-28): Version Tags Order by Version Number, and the Image Catalog's Fixed Address Moves into the Channel -->
+
+<!-- translation-source-sha256: 119c7514cbf29306b193084a7851b9618a78e063f41632dcbec6cc5dae847feb ## Supplement (2026-10-28): Version Tags Order by Version Number, and the Image Catalog's Fixed Address Moves into the Channel -->
+
 <!-- translation-source-sha256: f4060a5e1c646d76d49d757e6074469b237423214f2c879e52d70ebdcced04c5 ## Supplement (2026-11-16): Indexes Are Scoped to an Edition -->
-<!-- translation-source-sha256: 1d0f6de83cb44e852650d33b976ba530eac12aa3902b6e235b7e54a6856b8ad4 ## Supplement (2026-12-02): A Profile Without Sources Has No Online Channel -->
+
+<!-- translation-source-sha256: 009d3431f96d5ecb82fde3c107d546a573de5bcb2c5fcfa1fc1ff7294c76a8c2 ## Supplement (2026-12-02): A Profile Without Sources Has No Online Channel -->
+
+<!-- translation-source-sha256: d1f8cefd78039cc572062cff960f04af0968e43a4e82a918164f467307eab2e7 ## Supplement (2026-12-09): A Console Upgrade Preflights the New Release's Start Before It Stops the Service -->
+
+<!-- translation-source-sha256: 7c84b718938fd733264b60c61a3aa7907978c1c8d072d53b62fcb9f6a56e67ae ## Proposed amendment (2026-12-14) for importing one inference spec across channels -->

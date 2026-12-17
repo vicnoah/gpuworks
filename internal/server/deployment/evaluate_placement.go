@@ -14,6 +14,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/yieldpolicy"
 )
 
+// reasonPlanFailed is a candidate whose launch could not be planned; its
+// message is the planning error's own text.
+const reasonPlanFailed = "plan_failed"
+
 // evaluateAutomaticPlacement answers placement_mode=auto for a single-node,
 // single-replica draft the way the controller will place it: the eligible
 // nodes are ranked from bulk reads (planning.RankPool, the deployment's
@@ -83,7 +87,7 @@ func (s *Service) evaluateAutomaticPlacement(ctx context.Context, tenant store.T
 			ModelMount: modelMount, ComponentMounts: componentMounts,
 			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy), ExplainHolders: true, Tenant: tenant,
 			MasterAddr: req.MasterAddr, MasterPort: req.MasterPort,
-			VRAMLimitBytes: int64(req.VRAMLimitGiB * (1 << 30)), PartitionBackend: backend,
+			VRAMLimitBytes: requestVRAMLimitBytes(req), PartitionBackend: backend,
 			APIContract: previewSelection.APIContract,
 			ModelRules:  store.SourceRules{Pinned: store.StoragePins(req.NodeRequirements), SaveTo: s.previewSaveToStorageID(req.ModelSource, model, node)},
 		})
@@ -93,7 +97,7 @@ func (s *Service) evaluateAutomaticPlacement(ctx context.Context, tenant store.T
 			continue
 		}
 		if planErr != nil {
-			entry.Reason = dto.ScheduleReason{Code: "plan_failed", Message: planErr.Error()}
+			entry.Reason = dto.ScheduleReason{Code: reasonPlanFailed, Message: planErr.Error()}
 			candidates = append(candidates, entry)
 			continue
 		}
@@ -200,7 +204,7 @@ func (s *Service) revalidateAutomaticPlacement(ctx context.Context, req *dto.Dep
 		ModelMount: modelMount, ComponentMounts: componentMounts,
 		ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy),
 		MasterAddr: req.MasterAddr, MasterPort: req.MasterPort,
-		VRAMLimitBytes: int64(req.VRAMLimitGiB * (1 << 30)), PartitionBackend: req.PartitionBackend,
+		VRAMLimitBytes: requestVRAMLimitBytes(req), PartitionBackend: req.PartitionBackend,
 		APIContract: previewSelection.APIContract,
 		ModelRules:  store.SourceRules{Pinned: store.StoragePins(req.NodeRequirements), SaveTo: weightStorageID},
 	})

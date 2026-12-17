@@ -67,7 +67,7 @@ func (o *opsStats) rollupUsageDay(ctx context.Context, day rollup.Day, loc *time
 	if rolled, err := o.term.UsageDayRolled(ctx, day); err != nil {
 		return err
 	} else if usageKept && (force || !rolled) {
-		if err := o.flushUsage(ctx); err != nil {
+		if err := o.flushUsage(ctx, false); err != nil {
 			return err
 		}
 		return o.term.RollupUsageDay(ctx, day, loc)

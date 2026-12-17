@@ -23,7 +23,7 @@ const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "zh",
   fallbackLng: "zh",
-  resources: { zh: { nodes: locale("nodes"), common: locale("common"), networks: locale("networks") } },
+  resources: { zh: { nodes: locale("nodes"), common: locale("common"), networks: locale("networks"), vendor: locale("vendor") } },
   defaultNS: "nodes",
   interpolation: { escapeValue: false },
 });
@@ -47,7 +47,7 @@ function show(labels?: SystemLabel[], limit?: number) {
 // code, so the Chinese name is shown rather than the stored value.
 test("a generated label is shown by name, translated where the server says so", () => {
   show([
-    { key: "gpuworks.ai/vendor", value: "ascend", display: "Ascend", display_code: "common:vendor.ascend" },
+    { key: "gpuworks.ai/vendor", value: "ascend", display: "Ascend", display_code: "vendor:ascend" },
     { key: "gpuworks.ai/gpu-model", value: "910C", display: "910C" },
   ]);
   assert.ok(screen.getByText("厂商: 昇腾"));
@@ -65,7 +65,7 @@ test("a network label shows the network name, not its id", () => {
 // The server sends a code for values the client may not know; an untranslated
 // one still shows the text the server sent rather than the raw code.
 test("an untranslated code falls back to the text the server sent", () => {
-  show([{ key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "common:vendor.nvidia" }]);
+  show([{ key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "vendor:nvidia" }]);
   assert.ok(screen.getByText("厂商: NVIDIA"));
 });
 

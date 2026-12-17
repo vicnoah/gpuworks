@@ -199,7 +199,8 @@ func (o Options) Installer(layout selfinstall.Layout, deps selfinstall.Deps, str
 // installerWith is installer over deps.
 func (o Options) installerWith(layout selfinstall.Layout, deps selfinstall.Deps, streams *selfinstall.IO) *selfinstall.Installer {
 	return selfinstall.New(layout, deps, streams).WithHooks(o.installHooks(layout)...).
-		WithServiceStoppedSteps(o.ServiceStoppedSteps...).WithErrorCodes(o.ErrorCodes)
+		WithServiceStoppedSteps(o.ServiceStoppedSteps...).WithErrorCodes(o.ErrorCodes).
+		WithReleaseGuard(o.releaseGuard)
 }
 
 // command is the extra command named name, or nil.

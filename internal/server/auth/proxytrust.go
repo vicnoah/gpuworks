@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"context"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -69,6 +73,21 @@ func (p *ProxyTrust) Peer(r *http.Request) bool {
 		return true
 	}
 	return p.sameHost != nil && fromThisHost(r, ip) && p.sameHost()
+}
+
+type forwardedManagementProxyKey struct{}
+
+// WithForwardedManagementProxy records the accepting member's verified HTTP
+// proxy for the console's origin check. Other proxy decisions use the socket.
+func WithForwardedManagementProxy(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forwardedManagementProxyKey{}, true)
+}
+
+func (p *ProxyTrust) browserBehindProxy(r *http.Request) bool {
+	if a, ok := arrivalOf(r); ok {
+		return a.forwarded && r.Context().Value(forwardedManagementProxyKey{}) == true
+	}
+	return p.Peer(r)
 }
 
 // Listed reports whether addr, an IP or host:port, is one of the listed
@@ -182,6 +201,44 @@ func (p *ProxyTrust) Origin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
+// Browser origins use ASCII hostnames (international names are sent as punycode).
+var originHostname = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*\.?$`)
+
+// WebOrigin returns a comparable HTTP(S) origin, or an empty string for a
+// malformed value. A root slash and an explicit default port in server.yaml
+// name the same origin a browser serializes without them.
+func WebOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || strings.ContainsAny(raw, "?#%") {
+		return ""
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() {
+			return ""
+		}
+		host = "[" + ip.String() + "]"
+	} else if !originHostname.MatchString(host) {
+		return ""
+	}
+	port := u.Port()
+	if strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return ""
+		}
+		if !defaultWebPort(u.Scheme, int(n)) {
+			host += ":" + strconv.FormatUint(n, 10)
+		}
+	}
+	return u.Scheme + "://" + strings.ToLower(host)
+}
+
 // withForwardedPort restores the port a proxy dropped from the host: nginx's
 // $host carries no port, so behind "listen 8808" the browser's Origin has
 // :8808 while the forwarded host does not. A host that names a port keeps it,
@@ -194,10 +251,14 @@ func withForwardedPort(host, scheme, forwardedPort string) string {
 	if _, _, err := net.SplitHostPort(host); err == nil {
 		return host
 	}
-	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
+	if defaultWebPort(scheme, port) {
 		return host
 	}
 	return net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), strconv.Itoa(port))
+}
+
+func defaultWebPort(scheme string, port int) bool {
+	return (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
 }
 
 func hostIP(addr string) net.IP {

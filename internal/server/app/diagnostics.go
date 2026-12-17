@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/debuglog"
 	"gpuworks.ai/gpuworks/internal/server/api"
@@ -23,18 +24,53 @@ import (
 // sessions' requests, and collections read the stores and the log file. A
 // server built without a debug tee (tests, embedding) runs without them: the
 // result is then a nil interface, which the API reads as "off".
-func newDiagnostics(cfg Config, st *store.Store, h *hub.Hub, obs *observability, px *proxy.Proxy, log *slog.Logger) api.Diagnostics {
+//
+// term is the leadership term's view of st (App.termStore): the sessions'
+// records, which the debug_session worker of the leader's terms ends and
+// shows, follow the term that wrote them, and a collection, which runs
+// within the term that leads when it is asked for, reads its records through
+// it, so its reads end with the term (GWKS-1024). The checks of a request
+// made before anything starts read st.
+func newDiagnostics(cfg Config, st, term *store.Store, h *hub.Hub, obs *observability, px *proxy.Proxy, peers *memberBundles, log *slog.Logger) api.Diagnostics {
 	if cfg.DebugLog == nil {
 		return nil
 	}
 	m := diagnostics.NewManager(filepath.Join(cfg.DataDir, "diagnostics"), cfg.DebugLog, h, diagnosticsScope{st}, log)
+	m.SetRecords(debugSessionRecords{term})
 	px.SetRequestRecorder(m)
-	m.SetSources(diagnosticsSources{st: st, hub: h, logs: obs.Logs(), ux: obs.UX(), logFile: cfg.LogFile, dataDir: cfg.DataDir, backupsDir: installBackupsDir(cfg)})
+	m.SetSources(diagnosticsSources{st: term, hub: h, logs: obs.Logs(), ux: obs.UX(), logFile: cfg.LogFile, dataDir: cfg.DataDir, backupsDir: installBackupsDir(cfg)})
 	if members := newClusterDiagnostics(cfg); members != nil {
-		// A control-plane cluster member's collection covers every member.
+		// A control-plane cluster member's collection covers every member,
+		// and its list and downloads the collections every member keeps.
 		m.SetCluster(members)
+		peers.local = m
+		m.SetBundlePeers(peers)
 	}
 	return m
+}
+
+// debugSessionRecords keeps the debug sessions' records in the replicated
+// store (store.DebugSessionRecord).
+type debugSessionRecords struct{ st *store.Store }
+
+func (r debugSessionRecords) OpenDebugSession(ctx context.Context, rec diagnostics.SessionRecord) error {
+	return r.st.OpenDebugSession(ctx, store.DebugSessionRecord{ID: rec.ID, StartedBy: rec.StartedBy, StartedAt: rec.StartedAt, Until: rec.Until})
+}
+
+func (r debugSessionRecords) EndDebugSession(ctx context.Context, id string, reason diagnostics.EndReason, at time.Time) error {
+	return r.st.EndDebugSession(ctx, id, string(reason), at)
+}
+
+func (r debugSessionRecords) EndOpenDebugSessions(ctx context.Context, keep string, reason diagnostics.EndReason, at time.Time) ([]string, error) {
+	return r.st.EndOpenDebugSessions(ctx, keep, string(reason), at)
+}
+
+func (r debugSessionRecords) LastDebugSession(ctx context.Context) (diagnostics.SessionRecord, bool, error) {
+	rec, ok, err := r.st.LastDebugSession(ctx)
+	if !ok || err != nil {
+		return diagnostics.SessionRecord{}, ok, err
+	}
+	return diagnostics.SessionRecord{ID: rec.ID, StartedBy: rec.StartedBy, StartedAt: rec.StartedAt, Until: rec.Until, Ended: diagnostics.EndReason(rec.Ended), EndedAt: rec.EndedAt}, true, nil
 }
 
 // installBackupsDir is the upgrade backups directory of the installation

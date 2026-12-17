@@ -28,10 +28,17 @@ var errInjected = errors.New("injected failure")
 type faultyStore struct {
 	*store.Store
 	failWrites atomic.Int32
-	failLoad   atomic.Bool
-	writes     atomic.Int32
-	mu         sync.Mutex
-	batches    []*pstate.Batch
+	// failWith is the error of the writes failWrites fails; errInjected
+	// when unset.
+	failWith atomic.Pointer[error]
+	// failTable fails the next write whose batch writes this table, and
+	// only that one: a tick's own records (the term's first version
+	// markers, down records) do not take it.
+	failTable atomic.Pointer[pstate.OwnerKind]
+	failLoad  atomic.Bool
+	writes    atomic.Int32
+	mu        sync.Mutex
+	batches   []*pstate.Batch
 }
 
 func (f *faultyStore) WritePushedState(ctx context.Context, b *pstate.Batch) (pstate.Result, error) {
@@ -39,11 +46,26 @@ func (f *faultyStore) WritePushedState(ctx context.Context, b *pstate.Batch) (ps
 	f.mu.Lock()
 	f.batches = append(f.batches, b)
 	f.mu.Unlock()
+	if k := f.failTable.Load(); k != nil && writesTable(b, *k) && f.failTable.CompareAndSwap(k, nil) {
+		return pstate.Result{}, errInjected
+	}
 	if f.failWrites.Load() > 0 {
 		f.failWrites.Add(-1)
+		if err := f.failWith.Load(); err != nil {
+			return pstate.Result{}, *err
+		}
 		return pstate.Result{}, errInjected
 	}
 	return f.Store.WritePushedState(ctx, b)
+}
+
+func writesTable(b *pstate.Batch, k pstate.OwnerKind) bool {
+	for _, tw := range b.Tables {
+		if tw.Record.Owner == k.Owner && tw.Record.Kind == k.Kind {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *faultyStore) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
@@ -220,15 +242,24 @@ func (h *harness) load() *harness {
 	return h
 }
 
-// run starts the writer tick; stop (also at cleanup) ends it.
+// run starts a term of the writer and returns once it has read pushed
+// state back, as the plugin bridge waits before it starts any plugin; stop
+// (also at cleanup) ends it.
 func (h *harness) run() *harness {
+	h.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel, h.done = cancel, make(chan struct{})
+	resumed := make(chan struct{})
 	go func() {
 		defer close(h.done)
-		_ = h.s.Run(ctx)
+		_ = h.s.Run(ctx, func() { close(resumed) })
 	}()
 	h.t.Cleanup(h.stop)
+	select {
+	case <-resumed:
+	case <-time.After(10 * time.Second):
+		h.t.Fatal("the term did not read pushed state back")
+	}
 	return h
 }
 

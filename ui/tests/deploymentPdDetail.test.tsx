@@ -244,7 +244,7 @@ test("an ordinary deployment renders exactly as before: no PD summary, no role g
   assert.equal(screen.queryByText("Prefill"), null);
 });
 
-function exhaustedDeployment(exhausted: boolean): unknown {
+function exhaustedDeployment(exhausted: boolean, attempts = 3): unknown {
   return {
     ...pdDeploymentBase,
     instances: [pdInstance("inst-decode", "decode", "node-decode")],
@@ -255,12 +255,20 @@ function exhaustedDeployment(exhausted: boolean): unknown {
         { role: "decode", tp: 1, desired: 1, ready: 1, units: [{ node_uuid: "node-decode" }] },
         { role: "prefill", tp: 1, desired: 1, ready: 0, units: [{
           node_uuid: "node-prefill", node_name: "Prefill Node", gpus: [0],
-          ...(exhausted ? { failed_attempts: 3, last_failure: "image pull timed out", retry_exhausted: true } : {}),
+          ...(exhausted ? { failed_attempts: attempts, last_failure: "image pull timed out", retry_exhausted: true } : {}),
         }] },
       ],
     },
   };
 }
+
+test("a unit that gave up after one failure says so in the singular", async () => {
+  stub("deploymentsPage", async () => listPage([pdDeploymentBase]));
+  stub("deployment", async () => exhaustedDeployment(true, 1));
+  await openDetail();
+  await waitFor(() => assert.ok(screen.getByText("Prefill instance 1 (Prefill Node) failed 1 time and is no longer retried: image pull timed out")));
+  assert.equal(screen.queryByText(/failed 1 times/), null);
+});
 
 test("a unit that gave up shows its failures and a Retry that sends that unit", async () => {
   let exhausted = true;

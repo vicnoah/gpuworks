@@ -29,7 +29,7 @@ function Editor({ logout }: { logout: () => Promise<void> }) {
   const [draft, setDraft] = useState("");
   return <><input aria-label="Deployment name" value={draft} onChange={(event) => setDraft(event.target.value)} /><button onClick={() => void logout()}>Log out</button></>;
 }
-function mount(onLogout?: () => void) {
+function mount(onLogout?: (signInPath?: string) => void) {
   return render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><SessionBoundary onLogout={onLogout}>{(logout) => <Editor logout={logout} />}</SessionBoundary></ConfigProvider></I18nextProvider>);
 }
 
@@ -188,4 +188,116 @@ test("signing out and in as someone else never shows the previous user", async (
   releaseMe();
   assert.ok(await screen.findByText("bob"));
   assert.ok(!seen.includes("alice"), `rendered ${seen.join(", ")}`);
+});
+
+test("signing out and in as someone else never shows the previous user's actions", async () => {
+  const { useConsoleActions, resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  resetConsoleManifestForTest();
+  let current = { id: 1, username: "alice", role: "admin" };
+  const actionsOf: Record<string, string[]> = { alice: ["tenants.manage"], bob: [] };
+  let releaseManifest: () => void = () => {};
+  let holdManifest = false;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/logout")) return new Response(null, { status: 200 });
+    if (path.endsWith("/login")) { current = { id: 2, username: "bob", role: "admin" }; return Response.json({ ok: true }); }
+    if (path.endsWith("/console/manifest")) {
+      const who = current.username;
+      if (holdManifest) await new Promise<void>((resolve) => { releaseManifest = resolve; });
+      return Response.json({ edition: "community", features: [], nav: [], banners: [], actions: actionsOf[who] });
+    }
+    return Response.json(current);
+  };
+  const seen: string[] = [];
+  function Actions({ logout }: { logout: () => Promise<void> }) {
+    const { actions, settled } = useConsoleActions();
+    const shown = settled ? [...actions].join(",") || "none" : "waiting";
+    seen.push(shown);
+    return <><p>{`actions: ${shown}`}</p><button onClick={() => void logout()}>Log out</button></>;
+  }
+  try {
+    render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><SessionBoundary>{(logout) => <Actions logout={logout} />}</SessionBoundary></ConfigProvider></I18nextProvider>);
+    assert.ok(await screen.findByText("actions: tenants.manage"));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const username = await screen.findByRole("textbox", { name: "Username" });
+    holdManifest = true;
+    seen.length = 0;
+    fireEvent.change(username, { target: { value: "bob" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret-password" } });
+    fireEvent.click(screen.getByRole("button", { name: auth.submit }));
+    // Until the server answers for bob, nothing alice was granted shows.
+    assert.ok(await screen.findByText("actions: waiting"));
+    holdManifest = false;
+    releaseManifest();
+    assert.ok(await screen.findByText("actions: none"));
+    assert.ok(!seen.includes("tenants.manage"), `rendered ${seen.join(" | ")}`);
+  } finally {
+    resetConsoleManifestForTest();
+  }
+});
+
+test("someone else signing in through the expired-session modal never keeps the previous user's Tenants entry, even when their manifest read fails", async () => {
+  const { useConsoleActions, resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  resetConsoleManifestForTest();
+  let current = { id: 1, username: "alice", role: "admin", tenant: { id: 1, slug: "default", name: "Default", sign_in_path: "/login" } };
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/login")) {
+      current = { id: 1, username: "bob", role: "admin", tenant: { id: 2, slug: "acme", name: "Acme", sign_in_path: "/t/acme/login" } };
+      return Response.json({ ok: true });
+    }
+    if (path.endsWith("/console/manifest")) {
+      if (current.username === "bob") return Response.json({ code: "SERVICE_UNAVAILABLE", error: "busy" }, { status: 503 });
+      return Response.json({ edition: "community", features: [], nav: [], banners: [], actions: ["tenants.manage"] });
+    }
+    return Response.json(current);
+  };
+  function Menu() {
+    const { actions } = useConsoleActions();
+    return <nav aria-label="Menu">{actions.has("tenants.manage") && <a href="/tenants">Tenants</a>}<span>menu</span></nav>;
+  }
+  try {
+    render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><SessionBoundary>{() => <Menu />}</SessionBoundary></ConfigProvider></I18nextProvider>);
+    assert.ok(await screen.findByRole("link", { name: "Tenants" }));
+    notifySessionExpired();
+    const dialog = await screen.findByRole("dialog");
+    // Bob is user 1 too, of another tenant: the tenant alone tells them apart.
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Username" }), { target: { value: "bob" } });
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "secret-password" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: auth.submit }));
+    await waitFor(() => assert.ok(screen.queryByRole("dialog") === null, "the modal closes"));
+    await waitFor(() => assert.ok(screen.queryByRole("link", { name: "Tenants" }) === null, "alice's Tenants entry is gone"));
+    assert.ok(screen.getByText("menu"));
+  } finally {
+    resetConsoleManifestForTest();
+  }
+});
+
+const acmeChief = { id: 7, username: "chief", role: "admin", tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } };
+
+test("a confirmed sign-out hands on the sign-in page of the account's tenant, as /auth/me gave it", async () => {
+  globalThis.fetch = async (url) => String(url).endsWith("/logout") ? new Response(null, { status: 200 }) : Response.json(acmeChief);
+  const paths: (string | undefined)[] = [];
+  mount((path?: string) => { paths.push(path); });
+  await screen.findByRole("textbox", { name: "Deployment name" });
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await screen.findByRole("textbox", { name: "Username" });
+  assert.deepEqual(paths, ["/t/acme/login"]);
+});
+
+test("a session that expired signs back in to its own tenant", async () => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/auth/login")) { bodies.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); }
+    return Response.json(acmeChief);
+  };
+  mount();
+  await screen.findByRole("textbox", { name: "Deployment name" });
+  notifySessionExpired();
+  const dialog = await screen.findByRole("dialog");
+  const user = userEvent.setup();
+  await user.type(within(dialog).getByRole("textbox", { name: "Username" }), "chief");
+  await user.type(within(dialog).getByLabelText("Password"), "acme-chief-password{Enter}");
+  await waitFor(() => assert.equal(bodies.length, 1));
+  assert.deepEqual(bodies, [{ username: "chief", password: "acme-chief-password", tenant: "acme" }]);
 });

@@ -357,7 +357,7 @@ func TestRunServerDialReconnectUsesRegisteredNodeSecret(t *testing.T) {
 		}, nil, noopHandlers{}, emptyProber{}, slog.Default())
 		errC <- c.RunAccepted(ctx, raw)
 	}()
-	go h.RunServerDialReconnect(ctx, 10*time.Millisecond)
+	go h.RunServerDialReconnect(ctx, 10*time.Millisecond, st.ServerDialNodesContext)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for !h.Online(node.UUID) && time.Now().Before(deadline) {
@@ -389,7 +389,7 @@ func TestEachServerDialRedialTermStartsWithoutBackoff(t *testing.T) {
 	h.reconnectMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.RunServerDialReconnect(ctx, time.Hour)
+	h.RunServerDialReconnect(ctx, time.Hour, st.ServerDialNodesContext)
 	h.reconnectMu.Lock()
 	left := len(h.reconnect)
 	h.reconnectMu.Unlock()

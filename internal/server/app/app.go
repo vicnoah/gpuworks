@@ -35,11 +35,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/countlimit"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/expose"
 	"gpuworks.ai/gpuworks/internal/server/healthcheck"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/leaderterm"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
@@ -48,6 +50,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
 	"gpuworks.ai/gpuworks/internal/server/recovery"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/slurmsweep"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/webterm"
@@ -66,7 +69,11 @@ type App struct {
 	agentUpgrades *agentupgrade.Service
 	obs           *observability
 	ops           *opsStats // usage analytics' long-term statistics
-	recovery      *recovery.Recoverer
+	// dataFileTenancy raises the tenancy records of this member's ux.db and
+	// stats.db (readyDataFiles); the server settings raise them for the
+	// tenant routes (ADR 0136 decision 11.6).
+	dataFileTenancy func(version int) error
+	recovery        *recovery.Recoverer
 	// benchmarks admits queued benchmark runs and executes the server-origin
 	// ones in the leader's terms (ADR 0124).
 	benchmarks *benchexec.Executor
@@ -89,7 +96,13 @@ type App struct {
 	cards     *cardHealth          // each card's checks and their failure records
 	batches   *batch.Service       // the Batch API's executor and files
 	telemetry *telemetryService    // the request trace export
-	http      *http.Server
+	// bundles reaches the diagnostics collections the other members of a
+	// control-plane cluster keep (diagnostics_members.go).
+	bundles *memberBundles
+	// replicated is the replicated settings this process keeps in memory,
+	// followed together (package replicated).
+	replicated *replicated.Group
+	http       *http.Server
 	// ln is created by Run instead of http.Server.ListenAndServe so tests can
 	// bind an ephemeral port and discover the actual address through Addr.
 	// trackingListener also lets shutdown close hijacked agent websocket
@@ -108,6 +121,9 @@ type App struct {
 	// notices the console's notice bell.
 	usage   *usageReporter
 	notices *noticeService
+	// debugSessions runs the debug sessions; nil when the server has no
+	// debug tee. Its debug_session worker ends a session with the term.
+	debugSessions *diagnostics.Manager
 	// scaleReplicas sets a deployment's replica count as the API does
 	// (planning.Scaling, which the handlers share), for the scheduling
 	// automation's replica schedules.
@@ -173,6 +189,9 @@ func New(cfg Config, log *slog.Logger) (*App, error) {
 // and ha from the call on: a failure closes both.
 func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store, master string, ha haRuntime) (a *App, err error) {
 	a = &App{cfg: cfg, log: log, store: st, bus: b, selfLog: cfg.SelfLog, ha: ha}
+	// The replicated settings this process keeps in memory, followed
+	// together by every member (replicated_settings_follow).
+	a.replicated = replicated.NewGroup(log)
 	// The leader-only workers' calls made without a context end with their
 	// term, after the term's final-write limit (ADR 0109 decision 2).
 	a.terms.Grace = termFinalWriteFor(cluster.ProcessStorageTier())
@@ -202,6 +221,12 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	// the same catalog: every network declared in the store.
 	networks := network.New(st, network.StoreCatalog{Store: st})
 	readPrivateHosts := privateHostPermissions(cfg, log)
+	// A cluster member takes the business settings of server.yaml from the
+	// replicated database, the outbound policy included (ADR 0120 decision 6).
+	memberSettings := clusterServerSettings(cfg, a.replicated, st, ha, log)
+	if memberSettings != nil {
+		readPrivateHosts = memberSettings.PrivateHosts
+	}
 	h, err := newPolicyHub(st, log, cfg.PeerRelay, networks, readPrivateHosts)
 	if err != nil {
 		return nil, err
@@ -281,8 +306,12 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		return nil, err
 	}
 	a.obs = obs
+	obs.reachMembers(a)
 	ctrl.SetInstanceViews(px, obs)
-	diag := newDiagnostics(cfg, st, h, obs, px, log)
+	diag := newDiagnostics(cfg, st, a.termStore, h, obs, px, a.memberBundles(), log)
+	if m, ok := diag.(*diagnostics.Manager); ok {
+		a.debugSessions = m
+	}
 	obs.SetDeploymentResolver(obsingest.WrapDeploymentLookup(func(instanceUUID string) (uint, error) {
 		inst, err := st.InstanceByUUID(instanceUUID)
 		if err != nil {
@@ -316,8 +345,8 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
 	batches := batch.New(batchRepo{a.termStore}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log,
 		// A cluster member holds a batch whose upload landed on another member.
-		FilesElsewhere: ha != nil, FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
-	monSvc := newMonitorAPIServiceOn(lists, st, obs.TSDB(), nil, newRequestSource(st, px.LiveRequests, obs.UX()), health.Health, modelPreparation{h, ctrl}, h.Online)
+		FilesElsewhere: ha != nil, Materials: memberdata.NewMaterials(a.materialHolder(ha != nil)), FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
+	monSvc := newMonitorAPIServiceOn(lists, st, nil, obs.fan, nil, newRequestSource(st, px.LiveRequests, obs.fan), health.Health, modelPreparation{h, ctrl}, h.Online)
 
 	a.hub, a.ctrl, a.proxyAcct, a.health, a.batches = h, ctrl, acct, health, batches
 	// The gateway holds requests for sleeping deployments for the whole
@@ -325,17 +354,21 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.wake = &termWake{}
 	px.SetWakeDemand(a.wake.demand)
 	ctrl.PlacementWaits().OnWait(a.wake.demand)
-	a.slurmSweep = newSlurmSweep(log, a.termStore, provSvc, h.Kick)
+	a.slurmSweep = newSlurmSweep(log, a.termStore, provSvc)
 	var restart func()
 	if cfg.SelfRestart {
 		restart = a.requestRestart
 	}
 	a.settings = newServerSettings(cfg, restart, st.SnapshotTo)
 	a.settings.replicated = st.RuntimeBackend().Replicated()
+	a.settings.clusterMember = ha != nil && ha.clusterMember()
+	a.settings.cluster = memberSettings
+	a.settings.markers = st.PluginMarkers
+	a.settings.dataFileTenancy = a.dataFileTenancy
 	a.settings.readPrivateHosts = readPrivateHosts
 	a.settings.installID = installIDOf(master)
-	outside := outsideSources(st, readPrivateHosts, cfg.Distribution)
-	a.usage, a.notices = newImprovementProgram(a.termStore, obs.UX(), a.settings, outside.Channel, log, h.SessionCount)
+	outside := outsideSources(st, readPrivateHosts, cfg.Distribution, cfg.OutsideTransport)
+	a.usage, a.notices = newImprovementProgram(a.termStore, obs.fan, a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())
 	if a.cards, err = newCardHealth(log, a.termStore, h); err != nil {
 		return nil, err
@@ -370,7 +403,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.recovery = recoverer
 
 	artifactDir := filepath.Join(cfg.DataDir, "benchmark-artifacts")
-	a.benchmarks = newBenchmarkExecutor(a.termStore, b, h, box, artifactDir, obs.IngestMetrics, readPrivateHosts, a.settings.LoopbackURL, api.GatewayCredentialCheck(st, jwtSigner), log)
+	a.benchmarks = newBenchmarkExecutor(a.termStore, b, h, box, a.benchmarkTokenizers(artifactDir), obs.IngestMetrics, readPrivateHosts, a.settings.LoopbackURL, api.GatewayCredentialCheck(st, jwtSigner), log)
 	metadataClient := &http.Client{Transport: outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)}
 	apiDeps := api.Deps{
 		NodeDoctor: newNodeDoctor(st, h, nodeInstaller),
@@ -438,15 +471,15 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		Analytics:          newAnalyticsAPI(ops, st, obs, cfg.DataDir),
 		SchedulingActivity: ops.sched,
 		CardHealth:         a.cards,
-		Experience:         experienceLauncher(cfg, log),
+		Experience:         memberExperience(cfg, ha, log),
 		UsageReport:        a.usage,
 		Notices:            a.notices,
 		AI:                 ai,
-		CatalogTemplates:   catalogTemplates{store: st, probe: templateProbe(px)},
+		CatalogTemplates:   catalogTemplates{store: st, probe: templateProbe(px), packages: catalogPackages, log: log},
 		AuthSigner:         jwtSigner,
 		AISecretbox:        box,
-		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Executions: a.benchmarks},
-		Recovery:           recoverer,
+		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Tokenizers: a.benchmarkTokenizers(artifactDir), Executions: a.benchmarks},
+		Recovery:           recoveryProbe{recoverer},
 		Diagnostics:        diag,
 	}
 	if err := startExtensions(cfg, a, master, &apiDeps); err != nil {

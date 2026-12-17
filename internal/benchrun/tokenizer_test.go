@@ -23,6 +23,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
 	"gpuworks.ai/gpuworks/pkg/bench/tokenizer"
+	fakehandler "gpuworks.ai/gpuworks/test/fake-engine/handler"
 )
 
 func testTokenizerRef(t *testing.T) string {
@@ -194,9 +195,9 @@ func TestTokenizerWrappedTransportFailuresKeepDownloadClassification(t *testing.
 }
 
 // A run whose reference names the target's tokenizer builds its prompts from
-// the target's /v1/detokenize; when the target does not serve it, the
-// fallback the reference names is loaded, and without a fallback the run
-// stops before any inference. The target is the gateway: it serves the two
+// the target's /v1/detokenize (the fake engine's vLLM behind the gateway);
+// when the target does not serve it, the fallback the reference names is
+// loaded, and without a fallback the run stops before any inference. The target is the gateway: it serves the two
 // endpoints under /v1 when the deployment has them on, and never at the root,
 // where only a vLLM reached directly serves them; so a target with them off
 // is asked at both places and answers 404 at both.
@@ -214,6 +215,7 @@ func TestEngineTokenizerReferenceUsesTheTargetThenItsFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var tokenize, inference atomic.Int32
 			var asked sync.Map
+			engine := fakehandler.New(fakehandler.Options{Model: "m", Vocabulary: 4000})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/tokenize", "/detokenize":
@@ -226,27 +228,11 @@ func TestEngineTokenizerReferenceUsesTheTargetThenItsFallback(t *testing.T) {
 						http.Error(w, "tokenize is turned off", http.StatusNotFound)
 						return
 					}
-					var body struct {
-						Tokens []int `json:"tokens"`
-					}
-					_ = json.NewDecoder(r.Body).Decode(&body)
-					if r.URL.Path == "/v1/tokenize" {
-						_, _ = w.Write([]byte(`{"count":1,"max_model_len":4096,"tokens":[3],"token_strs":null}`))
-						return
-					}
-					var b strings.Builder
-					for _, id := range body.Tokens {
-						if id >= 4000 {
-							http.Error(w, `{"object":"error","message":"out of vocabulary"}`, http.StatusBadRequest)
-							return
-						}
-						if id == 3 {
-							b.WriteString("\n")
-						} else {
-							fmt.Fprintf(&b, " t%d", id)
-						}
-					}
-					_ = json.NewEncoder(w).Encode(map[string]string{"prompt": b.String()})
+					// The gateway forwards both to the engine's root, where
+					// vLLM serves them.
+					forwarded := r.Clone(r.Context())
+					forwarded.URL.Path = strings.TrimPrefix(r.URL.Path, "/v1")
+					engine.ServeHTTP(w, forwarded)
 				default:
 					inference.Add(1)
 					http.Error(w, "stop after setup", http.StatusServiceUnavailable)

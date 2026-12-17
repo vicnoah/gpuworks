@@ -41,6 +41,53 @@ func validatedMarker(dir string, task proto.ModelFileTask) (modelCompletion, int
 	return marker, total, true
 }
 
+// sameCompletedCopy reports whether existing is a completed copy of exactly
+// what staged holds: both carry a completion marker naming the same source,
+// source ID, revision, subfolder and file list, and every file of that list
+// is in existing at its recorded size. A peer sync receiver has no task to
+// check a marker against (validatedMarker); the marker the sender's archive
+// carries is what it was sent. A completed directory that is not that copy,
+// say one a deleted model left behind at a path a new model reuses, is not
+// kept in place of what arrived.
+//
+// The marker records paths and sizes, not contents: two copies of one
+// version whose files differ only in content compare equal, as they do for
+// validatedMarker.
+func sameCompletedCopy(existing, staged string) bool {
+	want, ok := readCompletionMarker(staged)
+	if !ok {
+		return false
+	}
+	have, ok := readCompletionMarker(existing)
+	if !ok || have.Source != want.Source || have.SourceID != want.SourceID ||
+		have.Revision != want.Revision || have.Subfolder != want.Subfolder || !sameManifest(have.Files, want.Files) {
+		return false
+	}
+	total, err := validateRepoManifest(have.Files)
+	if err != nil || total != have.Bytes {
+		return false
+	}
+	present, _ := repoFilesPresent(existing, have.Files, false)
+	return present
+}
+
+func sameManifest(a, b []modelrepo.File) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sizes := make(map[string]int64, len(a))
+	for _, file := range a {
+		sizes[filepath.Clean(file.Path)] = file.Size
+	}
+	for _, file := range b {
+		size, ok := sizes[filepath.Clean(file.Path)]
+		if !ok || size != file.Size {
+			return false
+		}
+	}
+	return true
+}
+
 func readCompletionMarker(dir string) (modelCompletion, bool) {
 	b, err := os.ReadFile(filepath.Join(dir, modelCompleteMarker))
 	if err != nil {

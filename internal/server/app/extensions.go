@@ -63,13 +63,36 @@ type Service interface {
 	// cluster (ADR 0109 decision 2): OnLeader, or OnEveryMember with the
 	// reason it must run on every member. A single server runs it either way.
 	// A service whose actions change the replicated store or the world
-	// outside the server belongs OnLeader.
+	// outside the server belongs OnLeader, and then implements
+	// LeaderHandover too.
 	Placement() (where ServicePlacement, reason string)
 }
 
 // ServicePlacement is where a module's Service runs among cluster members.
 // Its zero value is refused.
 type ServicePlacement = leaderterm.Placement
+
+// LeaderHandover is required of a Service placed OnLeader: Handover says what
+// the next leadership term, which may run on another member, makes of the
+// work a term of the service had in flight when it ended (ADR 0109
+// decision 2, the term handover amendment). New refuses a service OnLeader
+// without it, and one OnEveryMember with it.
+type LeaderHandover interface {
+	Handover() ServiceHandover
+}
+
+// ServiceHandover is a leader-only service's handover: Resumes or Forgets.
+// Its zero value is refused.
+type ServiceHandover = leaderterm.Handover
+
+// Resumes says the next term picks up what an earlier term left in flight,
+// and from where it reads that back (the replicated store, never this
+// member's memory).
+func Resumes(from string) ServiceHandover { return leaderterm.Resumes(from) }
+
+// Forgets says what a term had in flight is lost when it ends, and why that
+// is acceptable.
+func Forgets(why string) ServiceHandover { return leaderterm.Forgets(why) }
 
 const (
 	// OnLeader runs the service only while this member leads scheduling.

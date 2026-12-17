@@ -78,8 +78,8 @@ func intentOf(t *testing.T, st *store.Store, uuid string) int {
 // The adapter's sleep is the platform's unless held, a schedule's.
 func TestAutomationAdapterSleeps(t *testing.T) {
 	adapter, st, dep := automationFixture(t)
-	if level, err := adapter.Sleep(dep.ID, 1, false); err != nil || level != 1 {
-		t.Fatalf("sleep: %d %v", level, err)
+	if result, err := adapter.Sleep(dep.ID, 1, false, nil); err != nil || result.Level != 1 {
+		t.Fatalf("sleep: %+v %v", result, err)
 	}
 	if got := intentOf(t, st, "auto-1"); got != 1 {
 		t.Fatalf("intent after the automation's sleep = %d, want 1", got)
@@ -87,7 +87,7 @@ func TestAutomationAdapterSleeps(t *testing.T) {
 	if mustInstance(t, st, "auto-1").SleepHeld {
 		t.Fatal("a platform sleep is held: a request would not wake it")
 	}
-	if _, err := adapter.Sleep(dep.ID, 2, true); err != nil {
+	if _, err := adapter.Sleep(dep.ID, 2, true, nil); err != nil {
 		t.Fatalf("held sleep: %v", err)
 	}
 	if !mustInstance(t, st, "auto-1").SleepHeld {
@@ -113,8 +113,8 @@ func TestAutomationAdapterRefusesL1WhenTheHostCannotHoldTheWeights(t *testing.T)
 		t.Fatal(err)
 	}
 	// The reader the app wires: the metrics store through planning's host memory.
-	adapter.host = (&observability{obsingest.New(obsingest.Stores{TSDB: metrics})}).hostMemory()
-	_, err = adapter.Sleep(dep.ID, 1, true)
+	adapter.host = newObservability(obsingest.New(obsingest.Stores{TSDB: metrics})).hostMemory()
+	_, err = adapter.Sleep(dep.ID, 1, true, nil)
 	coded, ok := err.(interface{ Code() string })
 	if !ok || coded.Code() != "SLEEP_HOST_MEMORY_INSUFFICIENT" {
 		t.Fatalf("L1 onto a full host = %v, want SLEEP_HOST_MEMORY_INSUFFICIENT", err)
@@ -122,7 +122,7 @@ func TestAutomationAdapterRefusesL1WhenTheHostCannotHoldTheWeights(t *testing.T)
 	if got := intentOf(t, st, "auto-1"); got != 0 {
 		t.Fatalf("a refused sleep changed the intent to %d", got)
 	}
-	if _, err := adapter.Sleep(dep.ID, 2, true); err != nil || intentOf(t, st, "auto-1") != 2 {
+	if _, err := adapter.Sleep(dep.ID, 2, true, nil); err != nil || intentOf(t, st, "auto-1") != 2 {
 		t.Fatalf("L2 onto a full host: err=%v intent=%d", err, intentOf(t, st, "auto-1"))
 	}
 	// The auto level is L1 where the host holds the weights and L2 where it
@@ -130,15 +130,15 @@ func TestAutomationAdapterRefusesL1WhenTheHostCannotHoldTheWeights(t *testing.T)
 	if err := st.SetDeploymentSleep(dep.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	if level, err := adapter.Sleep(dep.ID, automation.LevelAuto, false); err != nil || level != proto.SleepLevelL2 || intentOf(t, st, "auto-1") != 2 {
-		t.Fatalf("auto onto a full host = %d err=%v intent=%d, want L2", level, err, intentOf(t, st, "auto-1"))
+	if result, err := adapter.Sleep(dep.ID, automation.LevelAuto, false, nil); err != nil || result.Level != proto.SleepLevelL2 || intentOf(t, st, "auto-1") != 2 {
+		t.Fatalf("auto onto a full host = %d err=%v intent=%d, want L2", result.Level, err, intentOf(t, st, "auto-1"))
 	}
 }
 
 func TestAutomationAdapterAutoLevelSleepsAtL1WhenTheHostHasRoom(t *testing.T) {
 	adapter, st, dep := automationFixture(t)
-	if level, err := adapter.Sleep(dep.ID, automation.LevelAuto, false); err != nil || level != proto.SleepLevelL1 || intentOf(t, st, "auto-1") != 1 {
-		t.Fatalf("auto = %d err=%v intent=%d, want L1", level, err, intentOf(t, st, "auto-1"))
+	if result, err := adapter.Sleep(dep.ID, automation.LevelAuto, false, nil); err != nil || result.Level != proto.SleepLevelL1 || intentOf(t, st, "auto-1") != 1 {
+		t.Fatalf("auto = %d err=%v intent=%d, want L1", result.Level, err, intentOf(t, st, "auto-1"))
 	}
 }
 
@@ -161,7 +161,7 @@ func TestAutomationAdapterWakeWaitsAndWakesWhenItFits(t *testing.T) {
 	if _, err := st.CreateInstance(&store.Instance{UUID: "other-1", DeploymentID: other.ID, NodeID: dep.NodeID, State: proto.InstRunning, GPUIndexes: "[0]", NNodes: 1, DesiredStateJSON: string(spec)}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := adapter.Wake(dep.ID, true)
+	result, err := adapter.Wake(dep.ID, true, nil)
 	if err != nil || len(result.Woken) != 0 || len(result.Waiting) != 1 || result.Waiting[0] != "auto-1" {
 		t.Fatalf("wake onto a taken card = %+v err=%v", result, err)
 	}
@@ -169,13 +169,13 @@ func TestAutomationAdapterWakeWaitsAndWakesWhenItFits(t *testing.T) {
 	if err != nil || len(waits) != 1 || waits[0].DeploymentID != dep.ID {
 		t.Fatalf("waiting wakes = %+v err=%v", waits, err)
 	}
-	if woken, err := adapter.WakeWaiting(dep.ID, waits[0].Instances); err != nil || len(woken) != 0 {
+	if woken, err := adapter.WakeWaiting(dep.ID, waits[0].Instances, nil); err != nil || len(woken) != 0 {
 		t.Fatalf("woke while the card is taken: %v err=%v", woken, err)
 	}
 	if err := st.SetInstanceState("other-1", proto.InstStopped, "stopped"); err != nil {
 		t.Fatal(err)
 	}
-	woken, err := adapter.WakeWaiting(dep.ID, waits[0].Instances)
+	woken, err := adapter.WakeWaiting(dep.ID, waits[0].Instances, nil)
 	if err != nil || len(woken) != 1 || intentOf(t, st, "auto-1") != 0 {
 		t.Fatalf("waiting wake after the card freed = %v err=%v intent=%d", woken, err, intentOf(t, st, "auto-1"))
 	}
@@ -377,7 +377,7 @@ func TestAWakeLeavesTheCardsAPlacementWaitsFor(t *testing.T) {
 	// newcomer waits for no holder, only for that sleep to land. The card is
 	// still the newcomer's.
 	waits.Wait(newcomer.ID, card, nil, time.Now())
-	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || len(woken) != 0 {
+	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}, nil); err != nil || len(woken) != 0 {
 		t.Fatalf("waiting wake onto a card whose holder's sleep was ordered for a placement = %v err=%v", woken, err)
 	}
 	// A wait for other cards leaves the sleeper be.
@@ -388,11 +388,11 @@ func TestAWakeLeavesTheCardsAPlacementWaitsFor(t *testing.T) {
 	waits.Wait(newcomer.ID, card, []string{"auto-1"}, time.Now())
 
 	// The newcomer is idle and ranks higher: the card is its.
-	result, err := adapter.Wake(dep.ID, true)
+	result, err := adapter.Wake(dep.ID, true, nil)
 	if err != nil || len(result.Woken) != 0 || len(result.Waiting) != 1 || intentOf(t, st, "auto-1") != 1 {
 		t.Fatalf("wake onto a placement's card = %+v err=%v intent=%d, want it left waiting", result, err, intentOf(t, st, "auto-1"))
 	}
-	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || len(woken) != 0 {
+	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}, nil); err != nil || len(woken) != 0 {
 		t.Fatalf("waiting wake onto a placement's card = %v err=%v", woken, err)
 	}
 	// A newcomer that ranks lower does not hold the card.
@@ -402,7 +402,7 @@ func TestAWakeLeavesTheCardsAPlacementWaitsFor(t *testing.T) {
 	if err := st.SetDeploymentYieldPolicy(dep.ID, idle); err != nil {
 		t.Fatal(err)
 	}
-	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || len(woken) != 1 {
+	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}, nil); err != nil || len(woken) != 1 {
 		t.Fatalf("waiting wake past a lower placement = %v err=%v", woken, err)
 	}
 }

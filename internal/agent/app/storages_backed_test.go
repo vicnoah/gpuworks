@@ -59,7 +59,7 @@ func TestWriteTaskDoesNotFollowADroppedMountOntoTheLocalDisk(t *testing.T) {
 			tc.drop(r, shared)
 			source := filepath.Join(t.TempDir(), "source")
 			writeModel(t, source, "weights")
-			task := proto.ModelFileTask{Key: "f7", StorageID: 2, TargetPath: "Qwen/a", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
+			task := proto.ModelFileTask{Key: "f7", StorageID: 2, RelPath: "Qwen/a", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
 				SourcePath: source, Staging: proto.StagingRelPath("cp", "Qwen/a"), Source: "local", SourceID: "Qwen/a"}
 			r.reconcileModelFile(context.Background(), task)
 			if entries := writtenUnder(t, shared); len(entries) != 0 {
@@ -130,6 +130,9 @@ func TestPeerReceiverRefusesADroppedMount(t *testing.T) {
 	}))
 	if err == nil || !strings.Contains(err.Error(), "not mounted on this node any more") {
 		t.Fatalf("listen err = %v, want the dropped-mount refusal", err)
+	}
+	if code := refusalCode(t, err); code != proto.ErrorPeerTargetStorageUnavailable {
+		t.Fatalf("dropped-mount refusal code = %q, want %s", code, proto.ErrorPeerTargetStorageUnavailable)
 	}
 	r.syncMu.Lock()
 	syncs := len(r.modelSyncs)

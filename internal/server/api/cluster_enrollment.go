@@ -29,6 +29,9 @@ type ClusterEnrollmentDeps struct {
 	// StorageTier is the cluster's recorded timing profile (empty for the
 	// standard one), told to every member that is issued a certificate.
 	StorageTier string
+	// Membership serves the member list, removal and replacement; nil on a
+	// member without a database node of its own, which serves none of them.
+	Membership ClusterMembership
 }
 
 // ClusterCertificateIssuer owns signing policy and private material. The
@@ -92,6 +95,15 @@ func ClusterEnrollmentRouter(ctx context.Context, d ClusterEnrollmentDeps) (http
 	})
 	// Inviting a member configures the server (ADR 0101 decision 4).
 	r.With(enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)).Post("/api/v1/cluster/invitations", a.invite)
+	if d.Membership != nil {
+		// Changing the membership configures the server, as inviting a
+		// member does (docs/adr/0137 decision 6).
+		members := &clusterMembers{membership: d.Membership}
+		configure := enrollmentAction(d.Store, d.Signer, auth.ActionServerConfigure)
+		r.With(configure).Get("/api/v1/cluster/members", members.list)
+		r.With(configure).Post("/api/v1/cluster/members/remove", members.remove)
+		r.With(configure).Post("/api/v1/cluster/members/replace", members.replace)
+	}
 	r.Post("/api/v1/cluster/enrollment/certificate", a.enroll)
 	r.Post("/api/v1/cluster/enrollment/certificate/recover", a.recoverCertificate)
 	return r, nil

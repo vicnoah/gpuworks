@@ -93,10 +93,10 @@ func TestTenantGuardRefusesStatementsThatLeaveTheirTenant(t *testing.T) {
 	// Joins, subqueries and raw SQL reach a tenant-owned table the outer
 	// predicate does not scope.
 	refused(t, "a join onto users", first.identities(h).Joins("JOIN users ON users.id = user_identities.user_id").Find(&[]UserIdentity{}).Error)
-	refused(t, "a subquery on users", h.Model(&ManagementSession{}).Where("user_id IN (?)", h.Model(&User{}).Select("id")).Find(&[]ManagementSession{}).Error)
-	refused(t, "a WHERE naming users", h.Model(&ManagementSession{}).Where("user_id IN (SELECT id FROM users WHERE role = 'admin')").Find(&[]ManagementSession{}).Error)
+	refused(t, "a subquery on users", h.Model(&APIKey{}).Where("user_id IN (?)", h.Model(&User{}).Select("id")).Find(&[]APIKey{}).Error)
+	refused(t, "a WHERE naming users", h.Model(&APIKey{}).Where("user_id IN (SELECT id FROM users WHERE role = 'admin')").Find(&[]APIKey{}).Error)
 	refused(t, "a raw read", h.Raw("SELECT count(*) FROM users").Scan(&n).Error)
-	refused(t, "a raw comma join", h.Raw("SELECT * FROM sign_in_tickets, users WHERE users.id = 1").Scan(&[]User{}).Error)
+	refused(t, "a raw comma join", h.Raw("SELECT * FROM api_keys, users WHERE users.id = 1").Scan(&[]User{}).Error)
 	refused(t, "a raw INSERT ... SELECT", h.Exec("INSERT INTO users (tenant_id, username) SELECT 1, username || '2' FROM users").Error)
 	if err := st.DB().Exec("CREATE TABLE guard_notes (id integer PRIMARY KEY, user_id integer)").Error; err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestTenantGuardRefusesStatementsThatLeaveTheirTenant(t *testing.T) {
 	refused(t, "a join of a nested association on users", h.Joins("Note.User").Find(&[]guardHolder{}).Error)
 	refused(t, "an inner join of a nested association on users", h.InnerJoins("Note.User").Find(&[]guardHolder{}).Error)
 	passed(t, "a join of an association on a platform table", h.Joins("Note").Find(&[]guardHolder{}).Error)
-	refused(t, "a join onto a subquery on users", h.Model(&ManagementSession{}).Joins("JOIN (?) AS u ON u.id = management_sessions.user_id", h.Model(&User{}).Select("id")).Find(&[]ManagementSession{}).Error)
+	refused(t, "a join onto a subquery on users", h.Model(&APIKey{}).Joins("JOIN (?) AS u ON u.id = api_keys.user_id", h.Model(&User{}).Select("id")).Find(&[]APIKey{}).Error)
 
 	// A table expression: GORM takes the alias for the table, or leaves the
 	// table empty for a quoted name it cannot parse, so neither escapes the

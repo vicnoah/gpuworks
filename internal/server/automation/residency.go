@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"errors"
 	"sort"
 	"time"
 
@@ -58,13 +59,30 @@ type residencyState struct {
 	// none is landing (yieldPoll): that look is at the waiting wakes the
 	// yields made room for alone (Evaluator.yieldLanding).
 	poll time.Time
-	// starting are holders last seen still starting: once one serves, its
-	// turn and idle time count from then.
+	// starting are holders last seen still starting, or still waking:
+	// once one serves, its turn and idle time count from then.
 	starting map[uint]bool
 	// restored says the resume list was read back from the event log, which
 	// the first look does (restorePreempted); a failed read is tried again
 	// on the next.
 	restored bool
+	// looked are the deployments the last look at the waiters judged or
+	// acted on: the cards they hold are that look's, not the overlap
+	// correction's (residency_overlap.go). nil when that look could not
+	// read the waiters.
+	looked map[uint]bool
+	// overlapping are the pairs of deployments the last overlap look found
+	// awake together on a card charged more than it holds: each is recorded
+	// once while it stays so.
+	overlapping map[overlapPair]bool
+	// overlaps are the cards the last overlap look found, which a look
+	// between ticks looks at again; overlapDue is when the next falls due
+	// (zero: none), which a look at the waiters leaves as it is.
+	overlaps   []Overlap
+	overlapDue time.Time
+	// overlapWarned is when a failed overlap read was last logged (zero:
+	// the last read did not fail): one line per wait before the retry.
+	overlapWarned time.Time
 }
 
 type yielded struct {
@@ -115,6 +133,7 @@ func (e *Evaluator) WithResidency(source ResidencySource, actions ResidencyActio
 		source: source, actions: actions, demand: make(chan struct{}, 1),
 		awakeAt: map[uint]time.Time{}, preempted: map[uint]time.Time{}, draining: map[uint]drain{}, wokeAt: map[uint]time.Time{},
 		yieldedFor: map[uint]yielded{}, wakeTrigger: map[uint]string{}, starting: map[uint]bool{}, awakeSeen: map[uint]seenAwake{},
+		looked: map[uint]bool{}, overlapping: map[overlapPair]bool{},
 	}
 	return e
 }
@@ -147,17 +166,22 @@ func (e *Evaluator) residency(now time.Time) {
 		return
 	}
 	r.next = time.Time{}
+	r.looked = map[uint]bool{}
 	e.restorePreempted()
 	e.finishDrains(now)
 	waiters, err := r.source.Waiters()
 	if err != nil {
 		e.log.Warn("automation: read waiting requests", "err", err)
+		// Which cards the waiters want is unknown: the overlap correction
+		// waits for a look that knows.
+		r.looked = nil
 		return
 	}
 	var queue []waiting
 	listed := map[uint]bool{}
 	for _, w := range waiters {
 		listed[w.DeploymentID] = true
+		r.looked[w.DeploymentID] = true
 		queue = append(queue, waiting{id: w.DeploymentID, policy: w.Policy, since: w.Since, place: w.Place})
 	}
 	for id, since := range r.preempted {
@@ -244,7 +268,7 @@ func (e *Evaluator) pollLanding(now time.Time, landing map[uint]bool) {
 // (yieldLanding); any other is a full look - the waiting wakes, then the
 // arbiter.
 func (e *Evaluator) due(now time.Time) {
-	if r := e.res; r != nil && !r.poll.IsZero() && !now.Before(r.poll) && (r.next.IsZero() || now.Before(r.next)) {
+	if r := e.res; r != nil && !r.poll.IsZero() && !now.Before(r.poll) && notDue(now, r.next) && notDue(now, r.overlapDue) {
 		e.yieldLanding(now)
 		return
 	}
@@ -252,7 +276,11 @@ func (e *Evaluator) due(now time.Time) {
 	// first, as on a nudge, without the nudge's settle.
 	e.waitingWakes(now)
 	e.residency(now)
+	e.settleOverlaps(now, false)
 }
+
+// notDue says a look due at at (zero: none) is not due by now.
+func notDue(now, at time.Time) bool { return at.IsZero() || now.Before(at) }
 
 // yieldLanding looks at the waiting wakes of the deployments yields were
 // ordered for, and only those: on a fleet with many waiting wakes, a look at
@@ -285,14 +313,13 @@ func (e *Evaluator) orderWake(now time.Time, w waiting) bool {
 	if w.resume {
 		trigger = TriggerResume
 	}
-	result, err := e.actions.Wake(w.id, false)
+	result, err := e.actions.Wake(w.id, false, map[string]any{"trigger": trigger})
 	if err != nil {
 		e.log.Warn("automation: wake a deployment a request waits for", "deployment", w.id, "err", err)
 		return false
 	}
 	r.wokeAt[w.id] = now
 	if len(result.Woken) > 0 {
-		e.actions.Record(w.id, EventAutoWake, map[string]any{"trigger": trigger, "instances": result.Woken})
 		r.awakeAt[w.id] = now
 		delete(r.preempted, w.id)
 		return false
@@ -313,6 +340,10 @@ func (e *Evaluator) makeRoom(now time.Time, w waiting, yielding map[uint]bool) {
 		e.log.Warn("automation: read what keeps a deployment asleep", "deployment", w.id, "err", err)
 		return
 	}
+	r.looked[w.id] = true
+	for _, h := range blocking.Holders {
+		r.looked[h.DeploymentID] = true
+	}
 	if blocking.Blocked || len(blocking.Holders) == 0 {
 		return
 	}
@@ -327,9 +358,10 @@ func (e *Evaluator) makeRoom(now time.Time, w waiting, yielding map[uint]bool) {
 		if y, ok := r.yieldedFor[h.DeploymentID]; ok && now.Sub(y.at) < yieldGuard {
 			return
 		}
-		// A holder still starting has served nothing and is asked nothing:
-		// look again once it may have started.
-		if h.Starting {
+		// A holder still starting, or whose own wake has not landed, has
+		// served nothing (since it slept) and is asked nothing: look again
+		// once it may serve. Its turn and idle time count from then.
+		if h.Starting || h.Waking {
 			r.starting[h.DeploymentID] = true
 			r.dueAt(now.Add(startingPoll))
 			return
@@ -382,14 +414,22 @@ func (e *Evaluator) holderState(now time.Time, h Holder) yieldpolicy.Holder {
 // noteDue moves the next look up to when holder must give way to waiter, or
 // to the next busy poll when it gives way once idle and is busy now.
 func (e *Evaluator) noteDue(now time.Time, holder yieldpolicy.Holder, waiter yieldpolicy.Waiter) {
+	if after, ok := e.dueAfter(holder, waiter); ok {
+		e.res.dueAt(now.Add(after))
+	}
+}
+
+// dueAfter is how long until holder must give way to waiter, or the busy
+// poll when it gives way once idle and is busy now; ok false when neither.
+func (e *Evaluator) dueAfter(holder yieldpolicy.Holder, waiter yieldpolicy.Waiter) (time.Duration, bool) {
 	after, ok := yieldpolicy.Due(holder, waiter)
 	if !ok {
 		if !holder.Busy || holder.Policy.IdleRelease() == 0 {
-			return
+			return 0, false
 		}
 		after = busyPoll
 	}
-	e.res.dueAt(now.Add(after))
+	return after, true
 }
 
 // dueAt moves the next look up to at.
@@ -406,8 +446,10 @@ func (e *Evaluator) residencyDue() (time.Duration, bool) {
 		return 0, false
 	}
 	next := e.res.next
-	if poll := e.res.poll; !poll.IsZero() && (next.IsZero() || poll.Before(next)) {
-		next = poll
+	for _, at := range []time.Time{e.res.poll, e.res.overlapDue} {
+		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
 	}
 	if next.IsZero() {
 		return 0, false
@@ -445,6 +487,12 @@ func (e *Evaluator) sleepHolder(id uint, instances []string, abort bool, params 
 	r := e.res
 	params["abort"] = abort
 	level, err := r.actions.Yield(id, instances, abort)
+	if errors.Is(err, ErrWakeLanding) {
+		// Its wake had not landed after all (ordered since the look): no
+		// failure; the next look, once it serves, judges it again.
+		r.dueAt(e.now().Add(startingPoll))
+		return
+	}
 	if err != nil {
 		failed := copyParams(params)
 		failed["action"] = "sleep"
@@ -482,6 +530,26 @@ func (e *Evaluator) finishDrains(now time.Time) {
 		delete(r.draining, id)
 		e.sleepHolder(id, d.instances, inFlight > 0, d.params)
 		r.actions.Drain(id, d.instances, false)
+	}
+}
+
+// endTerm undoes what the arbiter set on this member's gateway when its
+// leadership term ends: the drains it started. A drain lives in the gateway
+// of the member that started it, and only the term that started it ends it
+// (finishDrains). The next term, on whichever member, starts with none and
+// knows nothing of this one's: a drain left on would keep this gateway
+// routing nothing to a replica that is awake, holding its requests as if
+// it slept, for as long as this member serves. The holder was not put to
+// sleep yet, so it serves on; the next term makes it give way again if it
+// still must.
+func (e *Evaluator) endTerm() {
+	r := e.res
+	if r == nil {
+		return
+	}
+	for id, d := range r.draining {
+		r.actions.Drain(id, d.instances, false)
+		delete(r.draining, id)
 	}
 }
 

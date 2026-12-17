@@ -30,6 +30,9 @@ func TestLaunchConfigOutdated(t *testing.T) {
 		{"draining", dep, before, proto.InstDraining, false},
 		{"pending removal", dep, before, proto.InstPendingRemoval, false},
 		{"removing", dep, before, proto.InstRemoving, false},
+		// A retired row the agent confirmed stopped, before the controller
+		// deletes it: still on its way out (GWKS-881).
+		{"stopped, its removal confirmed", dep, before, proto.InstStopped, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inst := &store.Instance{CreatedAt: tc.created, State: tc.state}
@@ -43,6 +46,7 @@ func TestLaunchConfigOutdated(t *testing.T) {
 		{CreatedAt: before, State: proto.InstRemoving},
 		{CreatedAt: after, State: proto.InstRunning},
 		{CreatedAt: before, State: proto.InstFailed},
+		{CreatedAt: before, State: proto.InstStopped},
 	}
 	if n := OutdatedInstances(dep, insts); n != 2 {
 		t.Fatalf("outdated instances = %d, want 2", n)

@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
@@ -717,8 +718,9 @@ func TestDeleteNodeRejectsNodeWithInstances(t *testing.T) {
 	// Every instance belongs to a deployment (ADR 0099 decision 1), so the
 	// node is refused for the deployment its instance serves.
 	err = s.DeleteNode("uuid-busy")
-	if err == nil || !strings.Contains(err.Error(), "used by 1 deployment") {
-		t.Fatalf("DeleteNode err = %v", err)
+	var inUse *InUseError
+	if !errors.As(err, &inUse) || inUse.Code != messages.ErrorNodeInUse || len(inUse.Referrers) != 1 || inUse.Referrers[0].Count != 1 {
+		t.Fatalf("DeleteNode err = %v, want NODE_IN_USE naming the one deployment", err)
 	}
 	if _, err := s.NodeByUUID("uuid-busy"); err != nil {
 		t.Fatalf("node should remain after rejected delete: %v", err)

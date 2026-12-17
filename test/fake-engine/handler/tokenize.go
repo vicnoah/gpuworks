@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -13,8 +14,12 @@ import (
 // prompt or chat messages and /detokenize with token ids; the model may be
 // left out and, when given, must be the served one. The fixture's tokenizer is
 // byte-level: each byte of the text is one token whose id is the byte value,
-// so detokenize inverts tokenize exactly and an id past 255 decodes to
-// nothing, as an id the vocabulary lacks does in vLLM.
+// so detokenize inverts tokenize exactly. Options.Vocabulary extends the
+// vocabulary detokenize knows past the bytes (Options.decode). An id the
+// vocabulary lacks decodes to nothing and the answer is still 200, as in
+// vLLM 0.30 and 0.34: their detokenize does not check ids against the
+// vocabulary, and a fast tokenizer drops an id it does not know. The sglang
+// dialect's endpoints are in tokenize_sglang.go.
 
 // defaultMaxModelLen is the max_model_len tokenize reports.
 const defaultMaxModelLen = 40960
@@ -54,6 +59,10 @@ func (opts Options) serves(model string) bool {
 }
 
 func registerTokenize(mux *http.ServeMux, opts Options) {
+	if opts.Dialect == "sglang" {
+		registerSGLangTokenize(mux, opts)
+		return
+	}
 	served := opts.serves
 	mux.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePOSTLikeFastAPI(w, r) {
@@ -120,9 +129,8 @@ func registerTokenize(mux *http.ServeMux, opts Options) {
 				writeVLLMValidation(w, fmt.Sprintf("body.tokens.%d", i), "int_parsing", "Input should be a valid integer")
 				return
 			}
-			if id >= 0 && id < 256 {
-				text.WriteByte(byte(id))
-			}
+			piece, _ := opts.decode(id)
+			text.WriteString(piece)
 		}
 		if !served(request.Model) {
 			writeModelNotFound(w, request.Model)
@@ -132,6 +140,23 @@ func registerTokenize(mux *http.ServeMux, opts Options) {
 			Prompt string `json:"prompt"`
 		}{text.String()})
 	})
+}
+
+// decode is the text of token id: its byte below 256; within
+// Options.Vocabulary past that, a word of its own (" w<id>"); nothing for one
+// of Options.EmptyTokens. known is false for an id the vocabulary lacks,
+// which decodes to nothing.
+func (opts Options) decode(id int) (text string, known bool) {
+	if id < 0 || id >= max(256, opts.Vocabulary) {
+		return "", false
+	}
+	switch {
+	case slices.Contains(opts.EmptyTokens, id):
+		return "", true
+	case id < 256:
+		return string([]byte{byte(id)}), true
+	}
+	return fmt.Sprintf(" w%d", id), true
 }
 
 // tokenizeResponse is vLLM's /tokenize reply, its keys in vLLM's order.

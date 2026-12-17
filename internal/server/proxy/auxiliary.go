@@ -8,7 +8,8 @@ import (
 )
 
 // An auxiliary route (inferenceapi.AuxiliaryRoute: /v1/tokenize and
-// /v1/detokenize) is chosen by the request's model and goes the way any /v1
+// /v1/detokenize) is chosen by the request's model (or, on a deployment's
+// own address, the served name its path names: addressed) and goes the way any /v1
 // request does — the same replica pick, sleep and 503 answers, model rewrite
 // and retries — but to the engine path the table names, and, like a probe
 // (probe.go), it is not traffic: nothing accounts it, it is not in the
@@ -18,11 +19,14 @@ import (
 // the check costs no store read. The playground serves the same routes
 // (servePlaygroundAuxiliary).
 
-func (p *Proxy) serveAuxiliary(w http.ResponseWriter, r *http.Request, route inferenceapi.AuxiliaryRoute) {
+func (p *Proxy) serveAuxiliary(w http.ResponseWriter, r *http.Request, route inferenceapi.AuxiliaryRoute, addressed string) {
 	if !auxiliaryMethodAllowed(w, r, route) {
 		return
 	}
-	modelName, cleanup, err := extractModel(r, p.maxBodyBytes)
+	modelName, cleanup, err := addressed, func() {}, error(nil)
+	if addressed == "" {
+		modelName, cleanup, err = extractModel(r, p.maxBodyBytes)
+	}
 	defer cleanup()
 	if err != nil {
 		writeRefusal(w, r, requestRefusal(err))

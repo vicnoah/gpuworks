@@ -241,6 +241,14 @@ func (c *opsCluster) role(id, follower uint64) string {
 // every member's.
 func newOpsCluster(t *testing.T, ctx context.Context, databases []*cluster.Database, stores map[uint64]*store.Store, signer *auth.TokenSigner, log *slog.Logger) *opsCluster {
 	t.Helper()
+	return newOpsClusterWith(t, ctx, databases, stores, signer, log, nil)
+}
+
+// newOpsClusterWith is newOpsCluster with extend given each member's
+// business App and router dependencies before its router and member
+// handler are built; nil extends nothing.
+func newOpsClusterWith(t *testing.T, ctx context.Context, databases []*cluster.Database, stores map[uint64]*store.Store, signer *auth.TokenSigner, log *slog.Logger, extend func(id uint64, business *App, deps *api.Deps)) *opsCluster {
+	t.Helper()
 	authority := newForwardCluster(t)
 	c := &opsCluster{members: map[uint64]*opsMember{}}
 	generation, stop := context.WithCancel(context.Background())
@@ -255,11 +263,15 @@ func newOpsCluster(t *testing.T, ctx context.Context, databases []*cluster.Datab
 		business := &App{store: st, hub: h, log: log}
 		m := &opsMember{hub: h, runtime: &memberRuntime{business: business, borrowed: true, refusals: refusals}}
 		business.ha = m.runtime
-		router := api.Router(api.Deps{
+		deps := api.Deps{
 			Store: st, Bus: st.Bus, AuthSigner: signer, AgentConnect: h.ServeWS,
 			Online: h.Online, CallNode: h.CallNode, OpenTerminal: h.OpenTerminal, NodeCaps: h.NodeCaps,
 			Terminal: webterm.New(st), NodeStreams: peerTransferStreams{h}, ProxyV1: px.Handler(),
-		})
+		}
+		if extend != nil {
+			extend(id, business, &deps)
+		}
+		router := api.Router(deps)
 		handler := business.memberHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(chainServedByHeader, fmt.Sprint(id))
 			router.ServeHTTP(w, r)

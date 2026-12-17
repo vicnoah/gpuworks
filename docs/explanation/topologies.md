@@ -100,8 +100,7 @@ flowchart LR
 固定 IP、NAT 端口映射或 TCP 隧道。默认的 `agent_dial` 能用时不要选它。
 
 **与 agent_dial 的区别**：方向反过来了。agent 以 `server_dial` 模式运行时监听一个端口，server 主动建立 TCP 连接
-拨入并做基于节点 token 的 HMAC challenge 认证，之后在这条连接上复用 yamux。这种连接走**单通道**（不拆
-ctrl / data 两条）。SSH 只用于安装、预检查和带外恢复，不承载业务流量。
+拨入并做基于节点 token 的 HMAC challenge 认证，之后在这条连接上复用 yamux。agent 开启数据通道（默认）时，server 同样会建立第二条数据通道（ctrl / data 双通道，与[架构总览](architecture.md#连接与流)一致）；仅在老版本 agent 或显式关闭数据通道（`--data-lane=false`）时走单通道。SSH 只用于安装、预检查和带外恢复，不承载业务流量。
 
 **端口与方向**：
 
@@ -193,7 +192,7 @@ flowchart LR
 **适用场景**：节点有多张网卡或 RDMA 网卡，想把不同类流量隔离开——模型与镜像大文件同步不挤占业务网络、
 多机推理的集合通信走 RDMA、网关直连实例。只有一张网卡的小集群不需要。
 
-**概念**：网络是一等对象，带**角色**（存储同步、参数、服务，可多选）和**类型**（主机以太网、主机 RDMA 或加速器 RDMA），加载到节点或
+**概念**：网络是一等对象，带**角色**（存储同步、参数、服务，可多选）和**类型**（主机以太网、主机 RDMA、加速器 RDMA 或加速器 HCCS），加载到节点或
 节点标签。每个节点每个角色最终只用一个网络；互通以"是不是同一个网络对象"为准。每个节点还在内置的**管理网**上
 ——节点连 server 所用的本机地址，自动上报，不能删改；某个角色没有独立网络时由管理网承担（服务走 agent 隧道）。
 设计取舍见 [ADR 0030](../adr/0030-network-objects.md)（网络对象）、[ADR 0026](../adr/0026-network-module-boundary.md)
@@ -205,16 +204,14 @@ flowchart LR
 |---|---|---|---|
 | 管理网 | 节点 → server | `listen.agent` 的地址 | 同 b；管理网地址是 agent 连 server 所用的本机地址 |
 | 存储同步网 | 源节点 → 目标节点 | 目标节点上的临时端口 | 目标只在所选网络的 IP 上监听，源节点从本端在该网络的 IP 发起；两端没有共同网络且不允许管理网承担时，自动选源会跳过该节点，手动指定则报 `NO_STORAGE_PATH` |
-| 服务网 | server（网关）→ 节点 | 服务 IP 上的 `19443/tcp`（TLS） | agent 在服务 IP 起转发，网关按实例令牌连过去。**服务网上的节点只走服务网，不回退隧道**：实例启动前 server 会拨一次该端口并完成 TLS 握手，不通就让实例失败 |
-| 参数网 | 节点 ↔ 节点 | 节点间 TCP 双向（bootstrap、NCCL / Gloo，master 端口默认 `29500`）；RDMA 网络另需 fabric 互通 | 详见 f |
+| 服务网 | server（网关）→ 节点 | 服务 IP 上的 `19443/tcp`（TLS） | agent 在服务 IP 起转发，网关按实例令牌连过去；实例启动前 server 会先完成一次 TLS 握手校验 |
+| 参数网 | 节点 ↔ 节点 | 节点间 TCP 双向（bootstrap、NCCL / Gloo，master 端口默认 `29500`）；RDMA / HCCS 网络另需 fabric 互通 | 详见 f |
 
-服务网转发端口固定为 `19443`，防火墙要放行 server 到节点服务 IP 的 `19443/tcp`。管理网承担服务时走 agent 隧道，
-不启用这个转发。
+> [!WARNING]
+> **服务网上的节点只走服务网，不回退隧道**：实例启动前 server 会拨一次节点服务 IP 的 `19443/tcp` 并完成 TLS 握手，不通就直接让实例失败。请确保防火墙放行 server 到节点服务 IP 的 `19443/tcp`。管理网承担服务时走 agent 隧道，不启用这个转发。
 
-**RDMA 网络**：每个节点的 HCA（rail）与 bootstrap 地址按 agent 上报的网卡清单自动推断，可在节点上手动增删；
-RDMA 参数网络强制走 IB 传输，容器里没有 verbs 设备时启动直接失败，不会静默退回 TCP。主机 RDMA 参数网络面向
-NVIDIA，不能用在 runveil 节点上。昇腾节点的卡间通信走加速卡自带的 RoCE 口，对应第三种类型“加速器 RDMA”：
-网络只声明这些节点的加速卡网口连在一起，握手用的 bootstrap 地址仍是主机网卡上的地址，昇腾多机必须使用它。
+**RDMA 与加速器网络**：每个节点的 HCA（rail）与 bootstrap 地址按 agent 上报的网卡清单自动推断，可在节点上手动增删；
+RDMA 参数网络强制走 IB 传输，容器里没有 verbs 设备时启动直接失败，不会静默退回 TCP。主机 RDMA 参数网络面向主机侧 RDMA 网卡（如 NVIDIA、AMD、PPU、海光与昆仑芯），不能用在 runveil 节点上。昇腾节点的卡间通信走加速卡自带的网口，对应两种加速器网络类型——**加速器 RDMA**（910B/910 自带 RoCE 口）与**加速器 HCCS**（A3/910C 灵衢 HCCS/HIXL 链路）：网络只声明这些节点的加速卡网口连在一起，握手用的 bootstrap 地址仍是主机网卡上的地址，昇腾多机必须使用这两类之一。
 
 **怎么配置**：[配置节点网络](../how-to/configure-networks.md)（网络与加载、各角色怎么生效、网络监控、内部测试）。
 
@@ -279,7 +276,7 @@ flowchart LR
   S -.->|"server_dial 可选"| V
 ```
 
-**适用场景**：没有现成的 GPU 机器，或只要短期算力。在"外部平台"页配置 provider 凭证（RunPod、CompShare、AutoDL、Vast、
+**适用场景**：没有现成的 GPU 机器，或只要短期算力。在"外部平台"页配置 provider 凭证（阿里云、DigitalOcean、RunPod、CompShare、AutoDL、Vast、
 ZStack），列出实例并确认型号、卡数、区域、价格后，创建、SSH 预检查并安装 agent。
 
 **端口与方向**：

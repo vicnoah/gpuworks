@@ -40,7 +40,7 @@ func ProfileForTarget(engine, vendor string) (Profile, error) {
 		p.PDModes = modes
 	}
 	p.KVBackends = kvBackendProfiles(p.Name, vendor)
-	return p, nil
+	return kvParamsForTarget(p, vendor), nil
 }
 
 // ResolveRequestedFeatures runs after all command overrides and engine hooks.

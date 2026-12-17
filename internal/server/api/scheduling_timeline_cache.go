@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,10 +83,10 @@ func (r timelineRange) ttl(now time.Time) time.Duration {
 // cachedResidencyTimeline is residencyTimeline, kept for the range's ttl; a
 // custom range that ended a moment ago is read every time. Askers of one key
 // that arrive while it is being read wait for that read.
-func (a *apiHandlers) cachedResidencyTimeline(uuids []string, rng timelineRange, now time.Time) (dto.SchedulingTimeline, error) {
+func (a *apiHandlers) cachedResidencyTimeline(ctx context.Context, uuids []string, rng timelineRange, now time.Time) (dto.SchedulingTimeline, error) {
 	ttl := rng.ttl(now)
 	if ttl == 0 {
-		return a.residencyTimeline(uuids, rng, now)
+		return a.residencyTimeline(ctx, uuids, rng, now)
 	}
 	c := &a.overview.timeline
 	key := rng.cacheKey(uuids)
@@ -106,7 +107,7 @@ func (a *apiHandlers) cachedResidencyTimeline(uuids []string, rng timelineRange,
 	c.inflight[key] = flight
 	c.mu.Unlock()
 
-	flight.out, flight.err = a.residencyTimeline(uuids, rng, now)
+	flight.out, flight.err = a.residencyTimeline(ctx, uuids, rng, now)
 	c.reads.Add(1)
 	c.mu.Lock()
 	delete(c.inflight, key)

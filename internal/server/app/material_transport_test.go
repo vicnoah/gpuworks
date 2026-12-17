@@ -319,6 +319,9 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The receiver's first derivation and cleanup have run, and the sender
+	// is a database member (ADR 0148 decision 1).
+	openMaterialHoldersForTest(receiver, materialWanted{}, store.ClusterTransportMember{ID: 11, KeyFingerprint: senderKey})
 	var uploadedBytes atomic.Int64
 	handler := enrollmentMaterialHandlerWithReceiver(bundle, st, http.NotFoundHandler(), nil, receiver)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +355,16 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMaterialHandshakeBlackhole(t, client, digest, int64(len(body)))
+	// The sender pushes its manifest before its files, which it lists as
+	// agent overrides; the receiver takes only those files from it and
+	// serves them back (ADR 0148 decision 1).
+	corruptExpected := []byte("expected wire body")
+	retryBody := []byte("durable bytes outlive an indexing failure")
+	var listed []materialBatchItem
+	for _, file := range [][]byte{body, corruptExpected, retryBody} {
+		listed = append(listed, materialBatchItem{Digest: materialTestDigest(file), Bytes: int64(len(file))})
+	}
+	manifestDigest := pushMaterialManifestForTest(t, client, server.URL, clusterID, 11, senderKey, listed, 7)
 	wrongPeer, err := memberMaterialClient(&senderBundle, server.URL, senderKey)
 	if err != nil {
 		t.Fatal(err)
@@ -377,8 +390,8 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := verifyCandidateRemoteReplica(proofCtx, client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated remote read failed: %v", err)
 	}
-	if got := recorder.snapshot().RemoteGet; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
-		t.Fatalf("remote GET metrics=%+v", got)
+	if got := recorder.snapshot().RemoteProbe; got.Calls != 1 || got.VerifiedBytes != int64(len(body)) || got.Duration <= 0 {
+		t.Fatalf("remote probe metrics=%+v", got)
 	}
 	if err := probeRemoteMaterialReplica(t.Context(), client, server.URL, digest, int64(len(body)), 7); err != nil {
 		t.Fatalf("authenticated current-byte probe failed: %v", err)
@@ -418,7 +431,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatal("wrong receiving member identity was accepted")
 	}
 	corrupt := []byte("wire body differs")
-	corruptDigest := materialTestDigest([]byte("expected wire body"))
+	corruptDigest := materialTestDigest(corruptExpected)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+materialReplicaPath+"/"+corruptDigest, bytes.NewReader(corrupt))
 	if err != nil {
 		t.Fatal(err)
@@ -436,8 +449,11 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatalf("corrupt wire body was published: %v", err)
 	}
 	var rows int64
-	if err := st.DB().Model(&store.MaterialReplica{}).Count(&rows).Error; err != nil || rows != 1 {
-		t.Fatalf("receiver did not index exactly one durable local replica: %d %v", rows, err)
+	if err := st.DB().Model(&store.MaterialReplica{}).Count(&rows).Error; err != nil || rows != 2 {
+		t.Fatalf("receiver did not index exactly the manifest and the file: %d %v", rows, err)
+	}
+	if err := st.DB().Model(&store.MaterialReplica{}).Where("digest = ? AND member_id = ?", manifestDigest, int64(7)).Count(&rows).Error; err != nil || rows != 1 {
+		t.Fatalf("receiver did not index the sender's manifest: %d %v", rows, err)
 	}
 	var local store.MaterialReplica
 	if err := st.DB().Where("digest = ? AND member_id = ?", digest, int64(7)).First(&local).Error; err != nil || local.Path != target {
@@ -472,10 +488,13 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if transferred, err := ensureRemoteMaterialReplica(t.Context(), st, client, server.URL, source, digest, int64(len(body)), 7, func() { rejectedTransfers++ }); err == nil || transferred || rejectedTransfers != 0 {
 		t.Fatalf("rejected remote transfer counted as a transfer: transferred=%t notices=%d err=%v", transferred, rejectedTransfers, err)
 	}
+	// The failed receives above ended the sender's transit; its next pass
+	// pushes the manifest again before the files it lists (ADR 0148
+	// decision 4).
+	pushMaterialManifestForTest(t, client, server.URL, clusterID, 11, senderKey, listed, 7)
 	if err := st.DB().Migrator().DropTable(&store.MaterialReplica{}); err != nil {
 		t.Fatal(err)
 	}
-	retryBody := []byte("durable bytes outlive an indexing failure")
 	retryDigest := materialTestDigest(retryBody)
 	retrySource := filepath.Join(sourceDir, "retry")
 	if err := os.WriteFile(retrySource, retryBody, 0600); err != nil {
@@ -509,7 +528,8 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 		t.Fatalf("authenticated batch read failed: %v", err)
 	}
 	afterGrant, err := st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, senderKey)
-	if err != nil || afterGrant.MaterialGrantSequence != beforeGrant.MaterialGrantSequence+1 {
+	// The holder routes take no material grant (ADR 0148 decision 1).
+	if err != nil || afterGrant.MaterialGrantSequence != beforeGrant.MaterialGrantSequence {
 		t.Fatalf("two-file batch used %d grants: %v", afterGrant.MaterialGrantSequence-beforeGrant.MaterialGrantSequence, err)
 	}
 	if err := os.WriteFile(target, bytes.Repeat([]byte("x"), len(body)), 0600); err != nil {
@@ -538,7 +558,7 @@ func TestMaterialTransferUsesRealMemberTLSAndPersistsOnReceiver(t *testing.T) {
 	if err := verifyRemoteMaterialBatch(canceled, client, server.URL, batch, 7); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled batch returned %v", err)
 	}
-	assertLargeMaterialStreamProgress(t, &senderBundle, bundle, st, serverKey)
+	assertLargeMaterialStreamProgress(t, &senderBundle, bundle, st, senderKey, serverKey)
 	if _, err := st.RevokeClusterAdmission(t.Context(), clusterID, senderKey); err != nil {
 		t.Fatal(err)
 	}

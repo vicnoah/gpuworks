@@ -100,12 +100,6 @@
     "unusable": "Unavailable for allocation",
     "unknown": "Unknown"
   },
-  "vendor": {
-    "nvidia": "NVIDIA",
-    "ascend": "Ascend",
-    "ppu": "T-Head",
-    "kunlunxin": "Kunlunxin"
-  },
   "empty": {
     "physical": "No GPU devices",
     "dgpu": "No dGPU slices"
@@ -130,7 +124,7 @@
     "foreign": "Held by processes outside the platform",
     "foreignUnknown": "Held by processes outside the platform (amount unknown)",
     "headroom": "Headroom kept beside outside processes",
-    "headroomHelp": "Memory used by processes outside the platform can grow, so the platform leaves this much beside them unallocated.\nChange the amount in Settings › Nodes & deployments › Deployment.",
+    "headroomHelp": "Memory used by processes outside the platform can grow, so the platform leaves this much beside them unallocated.\nChange the amount in Settings › Inference services › Deployment.",
     "helpLabel": "About {{name}}",
     "withheld": "Not allocatable",
     "free": "Allocatable",

@@ -16,7 +16,7 @@ func (a *apiHandlers) patchStorageNodeOverrides(w http.ResponseWriter, r *http.R
 	id := parseUint(chi.URLParam(r, "id"))
 	storage, err := a.d.Store.StorageByID(id)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if storage.Type != proto.StorageNFSCache {
@@ -77,7 +77,7 @@ func (a *apiHandlers) patchStorageNodeOverrides(w http.ResponseWriter, r *http.R
 	}
 	updated, err := a.d.Store.PatchStorageNodeOverrides(id, nodeIDs, patch)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	a.syncNodesIfOnline(nodeUUIDs...)

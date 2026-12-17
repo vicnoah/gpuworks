@@ -84,12 +84,12 @@ func namingSilentMaterialMembers(err error, silent []string) error {
 // one proof window old, or the unconfirmed limit when the proof itself gets
 // no answer (material_proof_timing.go).
 func (a *App) materialReplicationPassFailed(err error) {
-	closes := materialReplicationFailureInvalidates(err)
-	if closes {
+	outcome := materialPassOutcomeOf(err)
+	if outcome.closes() {
 		a.invalidateCandidateMaterialEligibility(closeMaterialPass)
 		a.materialPending.ended()
 		if a.log != nil {
-			a.log.Warn("cluster material replication pending", append([]any{"err", err, "closes_member", true}, materialLocalDigestMismatchFields(err)...)...)
+			a.log.Warn("cluster material replication pending", append([]any{"err", err, "outcome", outcome, "closes_member", true}, materialLocalDigestMismatchFields(err)...)...)
 		}
 		return
 	}
@@ -99,10 +99,10 @@ func (a *App) materialReplicationPassFailed(err error) {
 	}
 	if report {
 		a.log.Warn("cluster material replication has not completed; this member keeps serving on its last confirmation",
-			"pending_for", time.Since(since).Round(time.Second).String(), "passes", passes, "err", err)
+			"pending_for", time.Since(since).Round(time.Second).String(), "passes", passes, "err", err, "outcome", outcome)
 		return
 	}
-	a.log.Debug("cluster material replication pending", "err", err, "closes_member", false)
+	a.log.Debug("cluster material replication pending", "err", err, "outcome", outcome, "closes_member", false)
 }
 
 // materialReplicationPassCompleted ends a run of pending passes.

@@ -23,6 +23,7 @@ type Service struct {
 	drivers         map[string]Driver
 	clusterLists    listCache[[]Cluster]
 	hpcLists        listCache[HPCClusterList]
+	clusterIssues   accountIssueTracker
 	// sshPrecheck replaces the SSH precheck an install precheck runs; nil is
 	// the real one (provision.NewSSHPrechecker).
 	sshPrecheck provision.Prechecker

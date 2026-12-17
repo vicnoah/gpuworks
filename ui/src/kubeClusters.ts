@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { api, type KubeDefaults, type KubeVendorNodes } from "./api";
-import { vendorName } from "./vendorName";
+import { vendorName, type VendorTranslate } from "./vendorName";
 
 /**
  * The cluster form's defaults and limits, which the server owns
@@ -46,9 +46,9 @@ export function cardReturnText(t: TFunction<"kubernetes">, idleReturnSeconds: nu
  * "NVIDIA ×3 · Ascend ×1". A vendor the server leaves empty is nodes that
  * reported no cards; no entry at all (no node yet) is a dash.
  */
-export function vendorsText(t: TFunction<"kubernetes">, tCommon: (key: string) => string, vendors: readonly KubeVendorNodes[] | undefined): string {
+export function vendorsText(t: TFunction<"kubernetes">, tVendor: VendorTranslate, vendors: readonly KubeVendorNodes[] | undefined): string {
   if (!vendors || vendors.length === 0) return "—";
   return vendors
-    .map((v) => t("vendors.entry", { vendor: v.vendor ? vendorName(v.vendor, tCommon) : t("vendors.none"), count: v.nodes }))
+    .map((v) => t("vendors.entry", { vendor: v.vendor ? vendorName(v.vendor, tVendor) : t("vendors.none"), count: v.nodes }))
     .join(t("vendors.separator"));
 }

@@ -45,7 +45,7 @@
       "key": "gpuworks.ai/vendor",
       "value": "nvidia",
       "display": "NVIDIA",
-      "display_code": "common:vendor.nvidia",
+      "display_code": "vendor:nvidia",
       "nodes": 1
     }
   ],

@@ -12,7 +12,7 @@ type StorageModelReferences struct {
 	ModelIDs      []uint
 	OtherModelIDs []uint
 	ModelUsers    []Deployment
-	DirectUsers   StorageInUseError
+	DirectUsers   StorageUserIDs
 }
 
 func (s *Store) StorageModelReferences(storageID uint, excludedStates []string) (StorageModelReferences, error) {
@@ -38,7 +38,7 @@ func (s *Store) StorageModelReferences(storageID uint, excludedStates []string) 
 
 // StorageUsers reads only service references, without collecting every model
 // on the storage. The caller supplies the same source-state policy as deletion.
-func (s *Store) StorageUsers(storageID uint, excludedStates []string) (StorageInUseError, error) {
+func (s *Store) StorageUsers(storageID uint, excludedStates []string) (StorageUserIDs, error) {
 	db := s.reader()
 	users, err := storageDirectUsers(db, storageID)
 	if err != nil {
@@ -66,8 +66,8 @@ func storageModelsWithOtherSources(db *gorm.DB, storageID uint, excludedStates [
 		other.Where("storage_id < ?", storageID), other.Where("storage_id > ?", storageID))
 }
 
-func storageDirectUsers(db *gorm.DB, storageID uint) (StorageInUseError, error) {
-	var users StorageInUseError
+func storageDirectUsers(db *gorm.DB, storageID uint) (StorageUserIDs, error) {
+	var users StorageUserIDs
 	var readers []struct {
 		DeploymentID uint
 		UUID         string

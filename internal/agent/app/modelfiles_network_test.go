@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/agent/modelfetch"
+	"gpuworks.ai/gpuworks/internal/agent/download"
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
@@ -226,8 +226,8 @@ func TestRoutedTimeoutStillReadsAsATimeout(t *testing.T) {
 	if !errors.As(err, &netErr) || !netErr.Timeout() {
 		t.Fatalf("error %q is not a timeout", err)
 	}
-	if !modelfetch.IsTransient(err) || !strings.Contains(err.Error(), "(direct)") {
-		t.Fatalf("error %q: transient %v; want a transient error naming the direct route", err, modelfetch.IsTransient(err))
+	if _, retry := download.Retryable(err); !retry || !strings.Contains(err.Error(), "(direct)") {
+		t.Fatalf("error %q: retryable %v; want a retryable error naming the direct route", err, retry)
 	}
 }
 

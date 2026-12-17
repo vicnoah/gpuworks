@@ -105,7 +105,7 @@ func (s *Session) CallOnDataStream(ctx context.Context, kind, method string, par
 		case env := <-ch:
 			return peerRelayRPCResult(method, env)
 		default:
-			return nil, errors.New("node session closed: " + s.NodeUUID)
+			return nil, sessionClosed(s.NodeUUID)
 		}
 	}
 }

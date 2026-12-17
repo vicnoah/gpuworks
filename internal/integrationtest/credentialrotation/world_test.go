@@ -129,6 +129,9 @@ func newWorld(t *testing.T) *world {
 		// which an ephemeral ":0" would leave without a port.
 		cfg.Addr = testport.Address(t)
 		cfg.PluginRoots = []extapi.PublicKey{pluginRoot.Public}
+		// M6 installs these two signed fixtures disabled. Keep the approval
+		// and rotation checks runnable on hosts without Landlock.
+		cfg.Plugins.AllowUnsandboxed = []string{pluginBeforeID, pluginAfterID}
 		// A served server has a debug tee (the CLI makes one); without it
 		// diagnostics are off.
 		cfg.DebugLog = debuglog.New(slog.DiscardHandler)
@@ -193,8 +196,9 @@ func (w *world) addNodes() {
 }
 
 // fixtureModel is a model every node holds a copy of. The steady and rotated
-// nodes' copies carry a tokenizer, which a server-sent benchmark fetches over
-// the data lane (file.large_read).
+// nodes' copies carry a tokenizer: a run from the steady node reads it there,
+// and a server-sent benchmark fetches the rotated node's over the data lane
+// (file.large_read).
 func (w *world) fixtureModel() *store.Model {
 	t := w.t
 	model, err := w.env.Store().UpsertModel(&store.Model{

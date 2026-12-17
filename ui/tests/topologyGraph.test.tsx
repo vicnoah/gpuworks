@@ -26,10 +26,10 @@ afterEach(() => cleanup());
 // A node's topology as GET /api/v1/nodes/{uuid} serves it (dto.NodeTopology):
 // snake_case keys, numa_groups keyed by the NUMA node as a JSON string. Two
 // NVLink pairs on two NUMA nodes, SYS across them.
-const link = (raw: string, cls: number, bonds = 0) => ({ raw, class: cls, nvlink_bonds: bonds });
-const self = link("X", 0);
-const nv = link("NV12", 5, 12);
-const sys = link("SYS", 1);
+const link = (raw: string, cls: number, tier: string, bonds = 0) => ({ raw, class: cls, nvlink_bonds: bonds, tier });
+const self = link("X", 7, "self");
+const nv = link("NV12", 6, "fast", 12);
+const sys = link("SYS", 1, "cross_cpu");
 const wire = JSON.parse(JSON.stringify({
 	gpus: [
 		{ index: 0, cpu_affinity: "0-23", numa_node: 0 },
@@ -62,4 +62,41 @@ test("a topology with no GPUs, or none at all, says nothing was collected", () =
 	unmount();
 	render(<I18nextProvider i18n={i18n}><TopologyGraph /></I18nextProvider>);
 	assert.ok(screen.getByText(en.topology.empty));
+});
+
+test("a link the server classes fast is drawn fast under its own name, whatever the vendor calls it", () => {
+	const xl = link("XL", 6, "fast");
+	const node = link("NODE", 3, "host");
+	const kunlun = JSON.parse(JSON.stringify({
+		gpus: [
+			{ index: 0, cpu_affinity: "0-15", numa_node: 0 },
+			{ index: 1, cpu_affinity: "0-15", numa_node: 0 },
+			{ index: 2, cpu_affinity: "0-15", numa_node: 0 },
+		],
+		matrix: [
+			[self, xl, node],
+			[xl, self, node],
+			[node, node, self],
+		],
+		fast_cliques: [[0, 1]],
+		numa_groups: { 0: [0, 1, 2] },
+	})) as Topology;
+	render(<I18nextProvider i18n={i18n}><TopologyGraph topology={kunlun} /></I18nextProvider>);
+	assert.ok(screen.getByText("High-speed links 1"));
+	assert.ok(screen.getByText("XL"));
+});
+
+test("a topology of NUMA nodes alone still groups the cards by NUMA node", () => {
+	const numaOnly = JSON.parse(JSON.stringify({
+		gpus: [
+			{ index: 0, cpu_affinity: "", numa_node: 0 },
+			{ index: 1, cpu_affinity: "", numa_node: 1 },
+		],
+		matrix: [],
+		numa_groups: { 0: [0], 1: [1] },
+	})) as Topology;
+	render(<I18nextProvider i18n={i18n}><TopologyGraph topology={numaOnly} /></I18nextProvider>);
+	assert.ok(screen.getByText("NUMA 0"));
+	assert.ok(screen.getByText("NUMA 1"));
+	assert.ok(screen.getByText("High-speed links 0"));
 });

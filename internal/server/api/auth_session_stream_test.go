@@ -81,7 +81,7 @@ func TestPlatformTokenRevocationClosesSSEBeforeNextEvent(t *testing.T) {
 	if err := st.DB().Raw("SELECT id FROM users WHERE username = ?", "admin").Scan(&admin).Error; err != nil || admin.ID == 0 {
 		t.Fatalf("admin id=%d err=%v", admin.ID, err)
 	}
-	full, row, err := st.CreatePlatformToken(admin.ID, "stream", store.PlatformTokenRead, nil)
+	full, row, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(admin.ID, "stream", store.PlatformTokenRead, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestPlatformTokenRevocationClosesSSEBeforeNextEvent(t *testing.T) {
 		t.Fatalf("initial SSE data=%q err=%v", line, err)
 	}
 
-	if _, err := st.DeletePlatformToken(admin.ID, row.ID); err != nil {
+	if _, err := st.InTenant(store.DefaultTenantID).DeletePlatformToken(admin.ID, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	st.Bus.PublishChange("node", "after-revoke", "registered")

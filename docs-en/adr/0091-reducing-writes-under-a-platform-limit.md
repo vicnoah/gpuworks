@@ -114,14 +114,25 @@ The availability authority that sets the limit has decided: while read-only, wak
 Implemented: `platformUpkeepWrites` and the `platformUpkeep` class, the classification in `classifyPlatformRoute` and `platformClass.allows`, the core and contract tests, and the descriptions in [Extension Points](../dev/extensions.md#整台-server-的可用性), the [API reference](../reference/api.md) and `CONTEXT.md`.
 
 <!-- translation-source-sha256: 110852954b3b43c715bc9f6ca0f16fc3f3aec7d4c639026eda6c8cfacb4c03ec # ADR 0091: While the Whole Server Is Limited, Writes That Only Reduce Usage Are Served: a Closed List of Routes, Judged From the Body Where the Effect Depends on It -->
+
 <!-- translation-source-sha256: acf87c06212c1ba7b9138ca013c4209273c6322df96a6cac4c31535e5b823b43 ## Background -->
+
 <!-- translation-source-sha256: 0493acfbfbe1fd7c8548ac457e3154cfdd54c252b87bf88c60d55bbf1198f156 ## Decision -->
+
 <!-- translation-source-sha256: 6ac93a13297a02d6fe1e48663f23f30ba9ffcf32b941b28403cea8158980835a ## Extension level -->
+
 <!-- translation-source-sha256: 38afa0bee317c90bdbc7b0b63879ad4ed1a2e691b893a35675fc52196e7dc450 ## Trade-offs -->
+
 <!-- translation-source-sha256: a96cd2170675df7f9f878459915f2ea75805724e47293c91856d8c78e6c1f35a ## Consequences -->
+
 <!-- translation-source-sha256: f9d8f99dda5c356a76fb32e6baba7568a3fb0f01a43f45af1f0f8d05cc3585dc ## Implementation status -->
+
 <!-- translation-source-sha256: 681fd9d658fa6b4e9065c0eacc0177c982f5d2380007f33809ec581507a4b607 ## Amendment (2026-12-04): While Read-Only, Upkeep Writes Are Served Too: Settings, API Keys and Waking -->
+
 <!-- translation-source-sha256: 820d04f45dae86046c7ec926ceb7e67996cba3dc830ad122c1e705067ccc4f4a ### Background -->
+
 <!-- translation-source-sha256: 8346a567e847fc768ec61010979dbed90abc73ce3a69a8f4841a849f6eef7510 ### Decision -->
+
 <!-- translation-source-sha256: 910621b8d9a856ff22d6c822b50924c567ba85e99efff8e11630c6dbac14ff27 ### Trade-offs -->
+
 <!-- translation-source-sha256: e0a8156873c3a6d8aa8faa1b308d2cb6adaaf9a9862f8dfd659bdb2bfb930c7f ### Implementation status -->

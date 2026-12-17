@@ -67,6 +67,8 @@ func seedEveryMaterial(t *testing.T, dataDir string, st *store.Store) clusterRes
 	write("benchmark-artifacts/tokenizer-restore.json", []byte(`{"model":{}}`))
 	write("model-logos/logo.png", []byte("logo bytes"))
 	write("dl/gpuworks-agent-linux-amd64", []byte("operator agent override"))
+	batchInput := []byte(`{"custom_id":"r","method":"POST","url":"/v1/embeddings","body":{}}` + "\n")
+	write("batch-files/file-000000000000000000000736", batchInput)
 	pins, err := provision.NewFileHostKeyStore(filepath.Join(dataDir, "ssh-hostkeys.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +82,7 @@ func seedEveryMaterial(t *testing.T, dataDir string, st *store.Store) clusterRes
 		&store.InferenceModel{ModelID: "restore-catalog", PackageDigest: digest},
 		&store.Image{ImageRef: "restore:offline", OfflineBlobPath: "offline.tar", OfflineBlobSHA256: materialTestDigest(offline), OfflineBlobBytes: int64(len(offline))},
 		&store.Model{Source: "local", SourceID: "restore-logo", LogoPath: "logo.png"},
+		&store.BatchFile{TenantID: store.DefaultTenantID, ID: "file-000000000000000000000736", Purpose: store.BatchFilePurposeInput, Filename: "in.jsonl", Bytes: int64(len(batchInput)), Lines: 1, SHA256: materialTestDigest(batchInput)},
 		run,
 	} {
 		if err := st.DB().Create(row).Error; err != nil {
@@ -187,7 +190,7 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 	}
 	closed = true
 	// The operator moves the old data directory aside and restores into the
-	// same path: the database names benchmark files by their full path.
+	// same path.
 	if err := os.Rename(cfg.DataDir, cfg.DataDir+".before-restore"); err != nil {
 		t.Fatal(err)
 	}
@@ -214,15 +217,24 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 			nothingLeft(t)
 		})
 	}
+	// A benchmark detail reference resolves by name in the staged directory
+	// (ADR 0095 decision 18) and the tokenizer is artifact://, so no benchmark
+	// row ties the archive to the backed-up data directory any more.
 	t.Run("another data directory than the backed-up one", func(t *testing.T) {
 		elsewhere := filepath.Join(t.TempDir(), "data")
-		_, err := RestoreClusterMember(ctx, Config{DataDir: elsewhere}, backup.Path, options)
-		if !errors.Is(err, ErrClusterRestoreRefused) || !strings.Contains(err.Error(), "benchmark") {
-			t.Fatalf("restore elsewhere = %v, want it refused for the benchmark files the database names by path", err)
+		if _, err := RestoreClusterMember(ctx, Config{DataDir: elsewhere}, backup.Path, options); err != nil {
+			t.Fatalf("restore elsewhere = %v, want the benchmark files found by name", err)
 		}
-		if _, err := os.Lstat(elsewhere); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("a refused restore left %s: %v", elsewhere, err)
+		restored, err := store.OpenRuntime(ctx, filepath.Join(elsewhere, "gpuworks.db"), bus.New(), store.ReplicatedBackend())
+		if err != nil {
+			t.Fatalf("the member restored elsewhere does not open: %v", err)
 		}
+		defer func() { _ = restored.Close() }()
+		inventory, err := InspectRequiredMaterials(ctx, elsewhere, restored)
+		if err != nil || len(inventory.Pending) != 0 || len(inventory.RowFaults) != 0 {
+			t.Fatalf("the member restored elsewhere: inventory pending=%v faults=%v err=%v", inventory.Pending, inventory.RowFaults, err)
+		}
+		requireRestoredEnrollment(ctx, t, cfg.DataDir+".before-restore", elsewhere, restored)
 	})
 
 	if _, err := RestoreClusterMember(ctx, Config{DataDir: cfg.DataDir}, backup.Path, options); err != nil {
@@ -244,7 +256,19 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 	if len(after.Pending) != 0 {
 		t.Fatalf("the restored member waits for %v", after.Pending)
 	}
+	// The restore writes a new cluster generation into the enrollment
+	// configuration (ADR 0137 decision 11), so that file is checked field by
+	// field below rather than by the backed-up digest.
+	enrollmentConfig := filepath.Join(cfg.DataDir, enrollmentDirectory, "config.json")
 	for _, file := range before.Files {
+		if file.Path == enrollmentConfig {
+			if !slices.ContainsFunc(after.Files, func(restored MaterialFile) bool {
+				return restored.Class == file.Class && restored.Path == file.Path
+			}) {
+				t.Errorf("after the restore %s material %s is not there", file.Class, file.Path)
+			}
+			continue
+		}
 		rebuilt := slices.ContainsFunc(clusterBackupMaterialCases[MaterialMemberIdentity], func(c clusterBackupMaterialCase) bool {
 			return c.restoreRebuilds && strings.HasPrefix(file.Path, filepath.Join(cfg.DataDir, filepath.Dir(filepath.FromSlash(c.path)))+string(filepath.Separator))
 		})
@@ -265,6 +289,8 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 		}
 	}
 
+	requireRestoredEnrollment(ctx, t, cfg.DataDir+".before-restore", cfg.DataDir, reopened)
+
 	signer, token := adminSession(t, reopened)
 	router := api.Router(api.Deps{Store: reopened, AuthSigner: signer, Benchmarks: api.BenchmarkHooks{ArtifactDir: filepath.Join(cfg.DataDir, "benchmark-artifacts")}})
 	request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/benchmarks/%d/points/1/detail", seeded.runID), nil)
@@ -280,5 +306,33 @@ func TestClusterRestorePutsEveryMaterialAtItsPath(t *testing.T) {
 	}
 	if pin, ok := pins.Get(seeded.sshEndpoint); !ok || pin != seeded.sshPin {
 		t.Fatalf("SSH host pin after the restore = %q, %v", pin, ok)
+	}
+}
+
+// requireRestoredEnrollment checks the one member-identity file a restore
+// rewrites on purpose: the enrollment configuration carries the new cluster
+// generation the restore wrote into the database (ADR 0137 decision 11), and
+// every other field is the backed-up member's, whichever data directory the
+// restore went into.
+func requireRestoredEnrollment(ctx context.Context, t *testing.T, backedUpDir, restoredDir string, restored *store.Store) {
+	t.Helper()
+	want, ok, err := readStatusEnrollment(backedUpDir)
+	if err != nil || !ok {
+		t.Fatalf("the backed-up enrollment configuration = %v, %v", ok, err)
+	}
+	got, ok, err := readStatusEnrollment(restoredDir)
+	if err != nil || !ok {
+		t.Fatalf("the restored enrollment configuration = %v, %v", ok, err)
+	}
+	generation, err := restored.ClusterGeneration(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Generation <= want.Generation || got.Generation != generation {
+		t.Fatalf("restored enrollment generation = %d, want above the backed-up %d and equal to the database's %d", got.Generation, want.Generation, generation)
+	}
+	got.Generation = want.Generation
+	if got != want {
+		t.Fatalf("restored enrollment configuration = %+v, want the backed-up %+v apart from the generation", got, want)
 	}
 }

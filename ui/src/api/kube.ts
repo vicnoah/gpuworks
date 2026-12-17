@@ -10,6 +10,24 @@ export interface KubeVendorNodes {
   nodes: number;
 }
 
+/** Closed enum reasons a Kubernetes node was blocked from joining an entry (dto.KubeNodeConflict). */
+export type KubeConflictReason =
+  | "host_agent_conf"
+  | "state_dir_locked"
+  | "node_taken"
+  | "other_cluster"
+  | "gpu_serial_conflict"
+  | string;
+
+/** One Kubernetes node blocked from joining an entry (dto.KubeNodeConflict). */
+export interface KubeNodeConflict {
+  node_name: string;
+  reason: KubeConflictReason;
+  conflicting_entry?: string;
+  remediation_command?: string;
+  reported_at: string;
+}
+
 /** A Kubernetes cluster whose GPU nodes join through one DaemonSet (dto.KubeCluster). */
 export interface KubeCluster {
   id: number;
@@ -59,6 +77,10 @@ export interface KubeCluster {
   remove_commands?: string[];
   /** No node joined for longer than the dictionary's stalled_after_seconds: worth troubleshooting. */
   stalled: boolean;
+  /** Specific server-reported cause when stalled (for example "node_conflict"). */
+  stalled_reason?: string;
+  /** Nodes currently blocked from joining this cluster entry (in-memory with TTL). */
+  conflicts?: KubeNodeConflict[];
   /** Where the entry stands, the one value the console shows and filters by. */
   state: KubeClusterState;
   /** The platform type the entry is listed under when connected on its own, and what it connects. */
@@ -113,6 +135,7 @@ export interface KubePrecheckRequest {
   agent_image_source?: string;
   node_selector?: string;
   image_pull_secret?: string;
+  state_dir?: string;
 }
 
 /** How the agents of an entry made from a cloud cluster stand, node by node (dto.KubeRollout); ask again after poll_after_seconds while not done. */

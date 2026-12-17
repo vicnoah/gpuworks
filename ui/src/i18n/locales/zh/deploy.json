@@ -6,6 +6,15 @@
     "json_array_invalid": "以 [ 开头的文本要写成由字符串组成的 JSON 数组",
     "empty": "命令不能为空"
   },
+  "utilizationBudgetCause": {
+    "true": "权重可容纳但启动预留不足",
+    "false": "权重超预算"
+  },
+  "apiError": {
+    "GPU_MEMORY_UTILIZATION_TOO_LOW": "每卡 {{card_gib}} GiB，比例 {{gpu_memory_utilization}} 可用 {{available_gib}} GiB，权重需 {{weights_gib}} GiB，启动共需 {{required_gib}} GiB。$t(deploy:utilizationBudgetCause.{{weights_fit}})，请提高显存利用率。",
+    "PD_MOONCAKE_IMAGE_UNSUPPORTED": "镜像 {{image}} 缺少 {{mode}} 所需的 Mooncake 传输引擎，请更换支持 Mooncake 的镜像或关闭 PD 分离。",
+    "DGPU_QUOTA_IMAGE_UNSUPPORTED": "镜像 {{image}} 不支持 dGPU 显存限额，请更换镜像或关闭限额。"
+  },
   "noOperations": {
     "title": "这个部署不会暴露任何推理 API",
     "description": "这个模型没有声明任何推理接口（对话、文本补全、Embedding 等）：部署后不会出现在试验场里，也无法开启健康检查。请先在「模型」页设置它的接口，再部署。"
@@ -176,7 +185,10 @@
     "storage_not_found": "部署限定的存储 {{storage}} 已不存在；请修改部署的“存储”节点条件。"
   },
   "schedule": {
+    "gpu_memory_utilization_too_low": "$t(deploy:apiError.GPU_MEMORY_UTILIZATION_TOO_LOW)",
     "dgpu_startup_budget_exceeded": "预计每卡启动需要 {{required_gib}} GiB，当前 {{quota_gib}} GiB 的 dGPU 切片提供 {{budget_gib}} GiB 启动预算。请增加有效显存预算或选择显存需求更低的模型。",
+    "pd_mooncake_image_unsupported": "$t(deploy:apiError.PD_MOONCAKE_IMAGE_UNSUPPORTED)",
+    "dgpu_quota_image_unsupported": "$t(deploy:apiError.DGPU_QUOTA_IMAGE_UNSUPPORTED)",
     "dgpu_startup_memory": "当时已拒绝部署：显存利用率为 {{utilization}} 时，{{quota_gib}} GiB 的 dGPU 配额可能不足以完成 Decode 计算图捕获。建议使用 {{max_utilization}} 或更低。",
     "runtime_unavailable": "节点没有可用的容器运行时；请安装并启动 Docker（NVIDIA GPU 还需 NVIDIA Container Toolkit），内置 runveil 只支持 x86_64 或 arm64 的 Linux 节点。",
     "serving_unavailable": "该节点没有可承担服务流量的网络：它不在任何服务网络上，管理网也不允许承担服务。请在节点上允许管理网承担服务、加载服务网络，或选择其他节点。",
@@ -218,8 +230,8 @@
     "model_unavailable": "模型 {{model}} 在节点 {{node}} 上获取失败或在等待选择来源，副本不会在这台节点上启动；请在模型页为该节点重试同步或改用公网下载。",
     "image_delivery_waiting": "正在等待镜像 {{image}} 到达节点 {{node}}。",
     "image_delivery_failed": "镜像 {{image}} 在节点 {{node}} 上预拉取失败，多机部署因此无法启动；平台会继续重试，也可在镜像页查看原因或检查拉取设置。",
-    "image_source_forbidden": "节点 {{node}} 适用的来源规则禁止了镜像 {{image}} 的所有来源（没有替代地址又关闭了回源），副本无法启动；请在设置 → 拉取设置 → 来源规则里调整。",
-    "weights_fetch_forbidden": "来源规则禁止了节点 {{node}} 下载模型 {{model}} 的所有地址，也没有可复制的节点或共享存储；请在设置 → 拉取设置 → 来源规则里调整，或在已有该模型的节点上登记路径、放进共享存储。",
+    "image_source_forbidden": "节点 {{node}} 适用的来源规则禁止了镜像 {{image}} 的所有来源（没有替代地址又关闭了回源），副本无法启动；请在设置 → 在线拉取 → 来源规则里调整。",
+    "weights_fetch_forbidden": "来源规则禁止了节点 {{node}} 下载模型 {{model}} 的所有地址，也没有可复制的节点或共享存储；请在设置 → 在线拉取 → 来源规则里调整，或在已有该模型的节点上登记路径、放进共享存储。",
     "filters_passed": "节点运行时、精度兼容性和磁盘检查均已通过。",
     "no_fit": "启动固定需求不足：需 {{gpus}} 张卡（TP {{tp}}×PP {{pp}}），候选 {{gpu_count}} 张；每卡需 {{required_gib}} GiB，按当前利用率可用 {{available_gib}} GiB。",
     "sleep_residue_blocks_startup": "休眠残留显存阻止引擎启动：启动需要 {{startup_gib}} GiB，但保留 {{sleeping_gib}} GiB 残留后实际只有 {{available_gib}} GiB 空闲。",
@@ -245,7 +257,8 @@
     "accelerator_device_selection_required": "{{vendor}} 启动前必须明确分配 GPU。",
     "launch_features_unknown": "无法检查 {{vendor}} 的启动命令功能，请提供可识别的引擎入口或结构化启动参数。",
     "image_driver_too_old": "节点的 NVIDIA 驱动 {{driver}} 低于 {{framework}} {{framework_version}} 镜像 {{image}} 要求的 {{minimum_driver}}。请把驱动升级到 {{minimum_driver}} 或更高版本，或更换节点。",
-    "count_limit_reached": "等待中：已达到租户上限，{{dimension}}最多 {{limit}}（已占用 {{used}}，还需 {{asked}}）。用量下降或上限提高后副本才会启动；运行中的不会被停止。"
+    "count_limit_reached": "等待中：已达到租户上限，{{dimension}}最多 {{limit}}（已占用 {{used}}，还需 {{asked}}）。用量下降或上限提高后副本才会启动；运行中的不会被停止。",
+    "tenant_disabled": "等待中：租户已停用。平台管理员启用租户后副本才会启动，运行中的不会被停止。"
   },
   "placementReason": {
     "node_cordoned": "该节点已停止调度。请恢复它的调度或选择其他节点。",
@@ -367,6 +380,7 @@
     "inferenceTemplateGpuUnverified": "当前节点 GPU 未在推理模板中验证，将使用同场景档位",
     "modelRegistered": "模型已登记",
     "modelLookupFailed": "查询已登记模型失败：{{detail}}",
+    "templateModelNotRegistered": "没有已登记的模型对应此模板规格，请选择已登记的模型，或请平台管理员登记。",
     "modelRegisterFailed": "模型登记失败：{{detail}}",
     "selectWeightSource": "选择模型来源",
     "selectWeightSourceDescription": "选择用于登记模型权重的来源。",
@@ -387,14 +401,6 @@
     "targetVendor": "目标芯片",
     "targetVendorRequired": "请选择目标芯片",
     "targetVendorPlaceholder": "选择目标芯片厂商",
-    "vendor": {
-      "amd": "AMD",
-      "nvidia": "NVIDIA",
-      "ascend": "昇腾",
-      "hygon": "海光",
-      "ppu": "平头哥 PPU",
-      "kunlunxin": "昆仑芯"
-    },
     "recommendedInferenceTemplate": "推荐推理模板",
     "selected": "已选择",
     "name": "部署名称",

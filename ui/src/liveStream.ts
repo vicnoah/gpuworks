@@ -1,13 +1,31 @@
 import { readSSE } from "./sse";
 
-/** What a live stream is doing now: delivering, waiting to reconnect, or given up. */
-export type LiveStreamState = "open" | "retrying" | "failed";
+/**
+ * What a live stream is doing now: delivering, waiting to reconnect, given up
+ * after a refusal, or ended by the server, which said not to follow again.
+ */
+export type LiveStreamState = "open" | "retrying" | "failed" | "ended";
+
+/**
+ * Why the server ended a stream (the data of its end event): a code with its
+ * parameters and English fallback, and whether to follow again, which the
+ * server decides.
+ */
+export interface LiveStreamEnd {
+  code: string;
+  error: string;
+  params?: Record<string, unknown>;
+  retry: boolean;
+}
 
 export interface LiveStreamOptions {
   url: string;
   onEvent: (event: string, data: string) => void;
-  /** Every change of state. A refusal that ends the stream comes with its response. */
-  onState: (state: LiveStreamState, refusal?: Response) => void;
+  /**
+   * Every change of state. A refusal that ends the stream comes with its
+   * response; a stream the server ended with an end event comes with it.
+   */
+  onState: (state: LiveStreamState, refusal?: Response, end?: LiveStreamEnd) => void;
   /** Each time the stream (re)opens, before its first event. */
   onOpen?: () => void;
   /**
@@ -23,6 +41,13 @@ export interface LiveStreamOptions {
    * is not watched.
    */
   keepalive?: { event: string; idleMs: number };
+  /**
+   * The name of the event the server ends the stream with (its data a
+   * LiveStreamEnd). It is not passed to onEvent: when the body ends, the
+   * stream follows again if the end says so ("retrying" with the end), and
+   * otherwise stops ("ended").
+   */
+  endEvent?: string;
 }
 
 export interface LiveStream {
@@ -59,6 +84,18 @@ const jitter = (ms: number) => ms * (0.8 + 0.2 * Math.random());
 // Never earlier than the server said: spread later, not sooner.
 const notBefore = (ms: number) => ms * (1 + 0.2 * Math.random());
 
+// parseEnd reads an end event's data; one it cannot read is followed again,
+// like a stream that ended without one.
+function parseEnd(data: string): LiveStreamEnd | undefined {
+  try {
+    const raw = JSON.parse(data) as Partial<LiveStreamEnd>;
+    if (typeof raw.code !== "string" || !raw.code) return undefined;
+    return { code: raw.code, error: typeof raw.error === "string" ? raw.error : "", params: raw.params, retry: raw.retry !== false };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * openLiveStream reads a GET text/event-stream like an EventSource, but sees
  * the server's answer: a 503 or 429 with Retry-After means "ask again then",
@@ -76,18 +113,18 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
   // The silence watchdog of the current connection.
   let idle: ReturnType<typeof setTimeout> | undefined;
 
-  const set = (next: LiveStreamState, refusal?: Response) => {
-    if (next === state && !refusal) return;
+  const set = (next: LiveStreamState, refusal?: Response, end?: LiveStreamEnd) => {
+    if (next === state && !refusal && !end) return;
     state = next;
-    options.onState(next, refusal);
+    options.onState(next, refusal, end);
   };
   const schedule = (ms: number) => {
     clearTimeout(timer);
     timer = setTimeout(() => { timer = undefined; void connect(); }, ms);
   };
-  const again = () => {
+  const again = (end?: LiveStreamEnd) => {
     if (closed) return;
-    set("retrying");
+    set("retrying", undefined, end);
     schedule(jitter(LIVE_STREAM_NETWORK_RETRY_MS));
   };
 
@@ -128,6 +165,7 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
     options.onOpen?.();
     const keepalive = options.keepalive;
     let watched = false;
+    let end: LiveStreamEnd | undefined;
     // Silence after a keepalive: drop this connection and open the next at
     // once (connect aborts this read, so it schedules nothing more).
     const stale = () => {
@@ -145,6 +183,10 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
             idle = setTimeout(stale, keepalive.idleMs);
           }
         }
+        if (options.endEvent && event === options.endEvent) {
+          end = parseEnd(data);
+          return;
+        }
         options.onEvent(event, data);
       });
     } catch {
@@ -153,7 +195,8 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
     if (controller === current) {
       clearTimeout(idle);
       idle = undefined;
-      again();
+      if (end && !end.retry) set("ended", undefined, end);
+      else again(end);
     }
   }
 

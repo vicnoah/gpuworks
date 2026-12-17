@@ -3,10 +3,25 @@
 package app
 
 import (
-	"errors"
+	"slices"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// sameMembersAsideFromRoles reports two observations of the same members,
+// in the same order, with the same IDs, addresses, keys and source
+// addresses, whatever database role each holds. The database chooses roles
+// itself (dqlite promotes a member that joins or a spare and demotes a voter
+// that stops answering), and the material majority is counted over members,
+// never by role (ADR 0095 decision 16).
+func sameMembersAsideFromRoles(previous, current []store.ClusterTransportMember) bool {
+	return slices.EqualFunc(previous, current, sameMemberAsideFromRole)
+}
+
+func sameMemberAsideFromRole(previous, current store.ClusterTransportMember) bool {
+	previous.Role, current.Role = "", ""
+	return previous == current
+}
 
 // observedMembersOnlyShrink reports a loss of previously observed members.
 // A shorter set whose IDs all came from the previous observation is not a new
@@ -27,29 +42,33 @@ func observedMembersOnlyShrink(previous, current []store.ClusterTransportMember)
 	return true
 }
 
-// Background contention is not evidence that material changed. The failed
-// repair remains pending; this classification grants no authority and does not
+// observedMembersOnlyGrow reports members that joined around an unchanged
+// observation: every previously observed member is still there with the same
+// record, and there are more. A member that joins holds no material yet and
+// publishes none that the proof read; it is no verdict on the proof
+// (ADR 0095 decision 16). A changed record of a known member is not growth;
+// a changed role alone is no change of the record.
+func observedMembersOnlyGrow(previous, current []store.ClusterTransportMember) bool {
+	if len(previous) == 0 || len(current) <= len(previous) {
+		return false
+	}
+	now := make(map[uint64]store.ClusterTransportMember, len(current))
+	for _, member := range current {
+		now[member.ID] = member
+	}
+	for _, member := range previous {
+		if seen, ok := now[member.ID]; !ok || !sameMemberAsideFromRole(member, seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// materialReplicationFailureInvalidates reports whether a failed pass, probe
+// or check closes the member: its outcome is not pending
+// (materialPassOutcomeOf). Background contention is not evidence that
+// material changed; a pending failure grants no authority and does not
 // change the finite lifetime of the last complete proof.
 func materialReplicationFailureInvalidates(err error) bool {
-	if err == nil {
-		return false
-	}
-	// A second cause may describe changed bytes or an uncertain commit. Do not
-	// let an unavailable peer or checkpoint hide that failure: a joined cause
-	// closes unless every branch on its own would not.
-	if harmless, joined := store.EveryBranch(err, func(branch error) bool { return !materialReplicationFailureInvalidates(branch) }); joined {
-		return !harmless
-	}
-	// References newer than this member's publication are the next pass's
-	// work (ADR 0095); the self-check still checked every published byte.
-	if errors.Is(err, errMaterialInventoryUnpublished) {
-		return false
-	}
-	// A member skipped while this source published is the next pass's work
-	// as well, like an unreachable one (ADR 0095 decision 7).
-	var pending *materialMemberPending
-	if errors.As(err, &pending) {
-		return false
-	}
-	return !materialCheckpointContention(err) && !peerUnreachable(err) && !store.ReplicationUndecided.Unanswered(err)
+	return err != nil && materialPassOutcomeOf(err).closes()
 }

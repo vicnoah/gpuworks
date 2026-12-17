@@ -18,6 +18,8 @@ const (
 	// absent) says the refusal is the weight-derived memory estimate alone,
 	// which a template's placement contract could replace.
 	ErrorDeploymentNeverFits = "DEPLOYMENT_NEVER_FITS"
+	// ErrorGPUUtilizationTooLow: the engine share of a whole GPU is below its estimated startup requirement.
+	ErrorGPUUtilizationTooLow = "GPU_MEMORY_UTILIZATION_TOO_LOW"
 	// ErrorNodeRequirementsNotEditable: the deployment's replicas are not
 	// placed from a pool ({shape}: multi_node or pd), so it has no node
 	// requirements to edit.

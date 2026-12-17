@@ -162,7 +162,7 @@ function FileDetails({ row }: { row: ModelFile }) {
   const node = "node_uuid" in row;
   const tagTextColors: Record<string, string> = { red: "var(--fg-danger)", orange: "var(--fg-warning)" };
   const code = row.transfer_error_code;
-  const codedMessage = code ? productMessageText(common, { code, message: row.message ?? "" }) : undefined;
+  const codedMessage = code ? productMessageText(common, { code, params: { reason: row.message ?? "" }, message: row.message ?? "" }) : undefined;
   // Listing categories guide recovery; the provider's address/revision/status
   // still explains which request failed. Unknown codes already return raw text.
   const listingMessage = code?.startsWith("MODEL_DOWNLOAD_") && row.message && codedMessage && codedMessage !== row.message
@@ -231,7 +231,7 @@ export function ModelFilesSection({ model, onChanged }: { model: Model; onChange
     { key: "location", title: tStorage("files.column.place"), width: 132, render: (_, row) => <FileLocation row={row} /> },
     { key: "state", title: t("detail.status"), width: 88, ellipsis: false, render: (_, row) => <StateTag state={row.state} /> },
     { key: "progress", title: t("detail.progress"), width: 344, minWidth: 344, ellipsis: false, render: (_, row) => <TransferProgress row={row} /> },
-    { key: "size", title: t("detail.size"), width: 78, align: "right", render: (_, row) => row.size_bytes ? formatBytes(row.size_bytes) : "—" },
+    { key: "size", title: t("detail.size"), width: 78, render: (_, row) => row.size_bytes ? formatBytes(row.size_bytes) : "—" },
     { key: "actions", role: "actions", title: t("column.actions"), width: 100, render: (_, row) => (
       <div onClick={(event) => event.stopPropagation()}>
         {"node_uuid" in row ? <NodeFileActions model={model} row={row} isAdmin={isAdmin} onChanged={onChanged} /> : <Space size={4} wrap>

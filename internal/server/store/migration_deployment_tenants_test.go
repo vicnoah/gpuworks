@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -26,10 +25,7 @@ var resourceTables = []string{"deployments", "deleted_deployments", "instances"}
 func databaseThrough(t *testing.T, last int) (string, *gorm.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
 	for _, m := range migrations {
 		if m.Version <= last {
@@ -261,10 +257,7 @@ func TestDeploymentTenantsMigrationRollsBackItsStepAndMarker(t *testing.T) {
 func legacyV1ResourceDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	for _, stmt := range []string{
 		"CREATE TABLE `deployments` (`id` integer PRIMARY KEY AUTOINCREMENT,`name` text,`model_id` integer,`node_id` integer,`served_name` text,`engine` text,`state` text,`created_at` datetime,`updated_at` datetime)",
 		"CREATE TABLE `instances` (`id` integer PRIMARY KEY AUTOINCREMENT,`uuid` text,`deployment_id` integer,`node_id` integer,`state` text,`created_at` datetime,`updated_at` datetime)",

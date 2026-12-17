@@ -21,6 +21,32 @@ type priorityStoreFake struct {
 	reads                             int
 }
 
+func (f *priorityStoreFake) NodeByUUID(uuid string) (*store.Node, error) {
+	if uuid == "pinned" {
+		return &store.Node{GPUVendor: "ascend"}, nil
+	}
+	return nil, store.ErrNotFound
+}
+func (f *priorityStoreFake) NodeByID(id uint) (*store.Node, error) {
+	if id == 8 {
+		return &store.Node{GPUVendor: "ascend"}, nil
+	}
+	return nil, store.ErrNotFound
+}
+
+func TestLegacyPriorityStepResolvesTargetWithoutVendor(t *testing.T) {
+	fake := &priorityStoreFake{deps: []store.Deployment{
+		{ID: 1, Engine: "vllm", NodeID: 2, PriorityScheduling: true},
+		{ID: 2, Engine: "vllm", NodeID: 8, PriorityScheduling: true},
+		{ID: 3, Engine: "vllm", NNodes: 2, NodeIDs: "[0,8,5]", PriorityScheduling: true},
+		{ID: 4, Engine: "vllm", NodeID: 8, PriorityScheduling: true},
+	}, reqs: map[uint]nodelabel.Requirements{1: {nodelabel.KeyNode: {"pinned"}}, 4: {nodelabel.KeyVendor: {"nvidia"}}}}
+	off, skip, err := TurnOffUnrunPriorityScheduling(fake)
+	if err != nil || off != 3 || len(skip) != 0 || !maps.Equal(reasonCodes(fake.turnedOff), map[uint]string{1: messages.ErrorPrioritySchedulingTargetUnverified, 2: messages.ErrorPrioritySchedulingTargetUnverified, 3: messages.ErrorPrioritySchedulingTargetUnverified}) {
+		t.Fatalf("off=%d, skipped=%v, reasons=%v, err=%v", off, skip, fake.turnedOff, err)
+	}
+}
+
 func (f *priorityStoreFake) DataStepDone(name string) (bool, error) {
 	if name != store.DataStepPriorityScheduling {
 		return false, errors.New("unexpected step " + name)

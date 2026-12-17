@@ -47,6 +47,57 @@ type Nodes interface {
 	Online(uuid string) bool
 }
 
+// Records keeps the installation's debug sessions where every member reads
+// them (store.DebugSessionRecord): a session is recorded before it starts
+// collecting and when it ends, so the term after one that was cut off, on
+// whichever member, finds it open and ends it. Nil records nothing (a
+// collection made with the server stopped).
+type Records interface {
+	OpenDebugSession(ctx context.Context, rec SessionRecord) error
+	EndDebugSession(ctx context.Context, id string, reason EndReason, at time.Time) error
+	// EndOpenDebugSessions ends every session recorded open but keep, and
+	// says which.
+	EndOpenDebugSessions(ctx context.Context, keep string, reason EndReason, at time.Time) ([]string, error)
+	LastDebugSession(ctx context.Context) (SessionRecord, bool, error)
+}
+
+// SessionRecord is what Records keeps of a session.
+type SessionRecord struct {
+	ID        string
+	StartedBy string
+	StartedAt time.Time
+	Until     time.Time
+	// Ended is empty while the session is open.
+	Ended   EndReason
+	EndedAt *time.Time
+}
+
+// EndReason is why a debug session ended (DebugSession.Ended). Each value
+// is a wire value of the debug session API and has a console text in both
+// languages (diagnostics.debug.ended.<value>, TestEveryEndReasonReadsInBothLanguages).
+type EndReason string
+
+// The reasons a debug session ends; EndReasons lists them all.
+const (
+	EndedDeadline  EndReason = "deadline"
+	EndedSizeLimit EndReason = "size_limit"
+	EndedStopped   EndReason = "stopped"
+	// EndedLeaderChange: the leadership term the session ran in ended (a
+	// cluster member stopped leading). Its files stay on the member that
+	// ran it.
+	EndedLeaderChange EndReason = "leader_change"
+	// EndedServerStopped: the server that ran it stopped (a single server,
+	// whose whole run is one term).
+	EndedServerStopped EndReason = "server_stopped"
+)
+
+// EndReasons are every EndReason.
+var EndReasons = []EndReason{EndedDeadline, EndedSizeLimit, EndedStopped, EndedLeaderChange, EndedServerStopped}
+
+// recordWait bounds a write or read of the records outside a term's own
+// limit.
+const recordWait = 10 * time.Second
+
 // Scope resolves a session's scope against the store: the nodes running the
 // deployments, and whether every named deployment and node exists.
 type Scope interface {
@@ -77,8 +128,9 @@ type DebugSession struct {
 	NodeUUIDs     []string    `json:"node_uuids"`
 	Nodes         []NodeDebug `json:"nodes"`
 	Open          bool        `json:"open"`
-	// Ended is why a closed session ended: deadline, size_limit or stopped.
-	Ended          string     `json:"ended,omitempty"`
+	// Ended is why a closed session ended: deadline, size_limit, stopped,
+	// leader_change or server_stopped.
+	Ended          EndReason  `json:"ended,omitempty"`
 	EndedAt        *time.Time `json:"ended_at,omitempty"`
 	ServerLogBytes int64      `json:"server_log_bytes"`
 	RequestBytes   int64      `json:"request_bytes"`
@@ -104,9 +156,19 @@ type Manager struct {
 	now   func() time.Time
 
 	sources Sources
+	// records keeps the sessions where every member reads them; nil
+	// records nothing.
+	records Records
+	// recordsMu orders a session's opening record after the sweep a term
+	// makes as it begins, or the sweep after the record: a sweep that read
+	// no session here must not end the record of one that opened since.
+	recordsMu sync.Mutex
 	// cluster is the control-plane cluster a collection covers; nil on a
 	// single server.
 	cluster Cluster
+	// peers reaches the collections the other members keep; nil on a
+	// single server (bundle_peers.go).
+	peers BundlePeers
 	// hostFacts is this machine's host identity, salted into
 	// server/host-identity.json (hostidentity.Local).
 	hostFacts func() hostidentity.Facts
@@ -116,8 +178,19 @@ type Manager struct {
 	mu      sync.Mutex
 	current *runningSession
 	last    *DebugSession
-	// bundleRunning is the collection being built, "" when none.
-	bundleRunning string
+	// bundle is the collection being built, nil when none.
+	bundle *runningBundle
+	// finishing are the collections whose outcome is decided and not yet
+	// written: no longer in the slot, still owned here (finishBundle), and
+	// waited for as the term ends (RunTerm).
+	finishing map[string]*runningBundle
+	// outcomeHook, set only by same-package tests, is told each outcome
+	// finishBundle writes, after the slot is free and before the manifest
+	// says how the collection ended.
+	outcomeHook func(Bundle)
+	// term is the leadership term RunTerm holds, nil between terms: a
+	// collection runs within it (bundle_term.go).
+	term context.Context
 	// unsaved are collections whose manifest could not be written (a full
 	// disk): kept here so the list still shows them, and why they failed,
 	// until a later write of the manifest succeeds.
@@ -138,6 +211,9 @@ type runningSession struct {
 func NewManager(dir string, tee *debuglog.Tee, nodes Nodes, scope Scope, log *slog.Logger) *Manager {
 	return &Manager{dir: dir, tee: tee, nodes: nodes, scope: scope, log: log, now: time.Now, hostFacts: hostidentity.Local}
 }
+
+// SetRecords keeps the sessions in r as well as in this member's files.
+func (m *Manager) SetRecords(r Records) { m.records = r }
 
 // DebugDir is where the sessions' files live.
 func (m *Manager) DebugDir() string { return filepath.Join(m.dir, "debug") }
@@ -203,13 +279,33 @@ func (m *Manager) StartDebug(ctx context.Context, req DebugRequest) (DebugSessio
 	}
 	m.current = rs
 	m.mu.Unlock()
+	// Recorded before it collects anything on a node, so a term that is cut
+	// off leaves a record the next term ends (RunTerm).
+	if m.records != nil {
+		recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWait)
+		m.recordsMu.Lock()
+		err := m.records.OpenDebugSession(recCtx, SessionRecord{ID: id, StartedBy: req.StartedBy, StartedAt: now, Until: rs.session.Until})
+		m.recordsMu.Unlock()
+		cancel()
+		if err != nil {
+			rs.closed.Store(true)
+			m.tee.Stop(id)
+			m.mu.Lock()
+			if m.current == rs {
+				m.current = nil
+			}
+			m.mu.Unlock()
+			_ = os.RemoveAll(rs.dir)
+			return DebugSession{}, fmt.Errorf("record the debug session: %w", err)
+		}
+	}
 
 	rs.session.Nodes = m.startNodes(ctx, id, rs.session.Until, nodes)
 	m.log.Warn("debug session started", "session", id, "by", req.StartedBy, "until", rs.session.Until.UTC().Format(time.RFC3339),
 		"max_bytes", req.MaxBytes, "deployments", fmt.Sprint(req.DeploymentIDs), "nodes", strings.Join(nodes, ","))
 	go m.watchBudget(rs)
 	m.mu.Lock()
-	rs.timer = time.AfterFunc(req.Duration, func() { m.end(rs, "deadline") })
+	rs.timer = time.AfterFunc(req.Duration, func() { m.endWithin(rs, EndedDeadline) })
 	out := m.snapshotLocked(rs)
 	m.mu.Unlock()
 	m.writeManifest(rs.dir, out)
@@ -257,20 +353,40 @@ func (m *Manager) StopDebug() (DebugSession, bool) {
 	if rs == nil {
 		return DebugSession{}, false
 	}
-	m.end(rs, "stopped")
+	m.endWithin(rs, EndedStopped)
 	out, _ := m.DebugStatus()
 	return out, true
 }
 
-// DebugStatus is the open session, or the last one.
+// DebugStatus is the open session, or the last one: this member's own, or
+// the record of a later one another member ran (its files stay there), such
+// as one that ended with the leadership term it ran in.
 func (m *Manager) DebugStatus() (DebugSession, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.current != nil {
+		defer m.mu.Unlock()
 		return m.snapshotLocked(m.current), true
 	}
+	var last *DebugSession
 	if m.last != nil {
-		return *m.last, true
+		l := *m.last
+		last = &l
+	}
+	m.mu.Unlock()
+	if m.records != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), recordWait)
+		rec, ok, err := m.records.LastDebugSession(ctx)
+		cancel()
+		if err != nil {
+			m.log.Warn("debug session record not read", "err", err)
+		}
+		if ok && (last == nil || (rec.ID != last.ID && rec.StartedAt.After(last.StartedAt))) {
+			return DebugSession{ID: rec.ID, StartedBy: rec.StartedBy, StartedAt: rec.StartedAt, Until: rec.Until,
+				Open: rec.Ended == "", Ended: rec.Ended, EndedAt: rec.EndedAt, Nodes: []NodeDebug{}}, true
+		}
+	}
+	if last != nil {
+		return *last, true
 	}
 	return DebugSession{}, false
 }
@@ -285,8 +401,17 @@ func (m *Manager) snapshotLocked(rs *runningSession) DebugSession {
 	return out
 }
 
-// end closes rs once, whatever ended it.
-func (m *Manager) end(rs *runningSession, reason string) {
+// endWithin ends rs, with its nodes' stop calls and its record's write
+// bounded by recordWait.
+func (m *Manager) endWithin(rs *runningSession, reason EndReason) {
+	ctx, cancel := context.WithTimeout(context.Background(), recordWait)
+	defer cancel()
+	m.end(ctx, rs, reason)
+}
+
+// end closes rs once, whatever ended it; ctx bounds the nodes' stop calls
+// and the record's write.
+func (m *Manager) end(ctx context.Context, rs *runningSession, reason EndReason) {
 	if !rs.closed.CompareAndSwap(false, true) {
 		return
 	}
@@ -294,6 +419,16 @@ func (m *Manager) end(rs *runningSession, reason string) {
 		rs.timer.Stop()
 	}
 	m.tee.Stop(rs.session.ID)
+	ended := m.now()
+	// The record first: the nodes' stop calls are a courtesy (a node ends
+	// its side at the deadline anyway), the record is what another member
+	// reads.
+	if m.records != nil {
+		if err := m.records.EndDebugSession(ctx, rs.session.ID, reason, ended); err != nil {
+			// The next term ends it, recorded open.
+			m.log.Warn("debug session end not recorded", "session", rs.session.ID, "err", err)
+		}
+	}
 	var wg sync.WaitGroup
 	for _, node := range rs.session.Nodes {
 		if node.State != "collecting" {
@@ -302,16 +437,15 @@ func (m *Manager) end(rs *runningSession, reason string) {
 		wg.Add(1)
 		go func(uuid string) {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			// A node that cannot be reached ends its side at the deadline.
-			_, _ = m.nodes.CallNode(ctx, uuid, proto.RPCDebugStop, proto.DebugStopParams{SessionID: rs.session.ID})
+			_, _ = m.nodes.CallNode(callCtx, uuid, proto.RPCDebugStop, proto.DebugStopParams{SessionID: rs.session.ID})
 		}(node.UUID)
 	}
 	wg.Wait()
 	m.mu.Lock()
 	out := m.snapshotLocked(rs)
-	ended := m.now()
 	out.Open, out.Ended, out.EndedAt = false, reason, &ended
 	if m.current == rs {
 		m.current = nil
@@ -340,7 +474,7 @@ func (m *Manager) overBudget(rs *runningSession) bool {
 	used := rs.requestBytes.Load()
 	if st, ok := m.tee.Status(); ok && st.ID == rs.session.ID {
 		used += st.Written
-		if !st.Open && st.Ended == "size_limit" {
+		if !st.Open && st.Ended == string(EndedSizeLimit) {
 			return true
 		}
 	}
@@ -357,7 +491,7 @@ func (m *Manager) watchBudget(rs *runningSession) {
 			return
 		}
 		if m.overBudget(rs) {
-			m.end(rs, "size_limit")
+			m.endWithin(rs, EndedSizeLimit)
 			return
 		}
 	}
@@ -418,7 +552,7 @@ func (w *requestFile) Write(p []byte) (int, error) {
 	w.left -= int64(n)
 	w.rs.requestBytes.Add(int64(n))
 	if w.m.overBudget(w.rs) {
-		go w.m.end(w.rs, "size_limit")
+		go w.m.endWithin(w.rs, EndedSizeLimit)
 	}
 	return n, err
 }

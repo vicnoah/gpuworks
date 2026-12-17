@@ -67,6 +67,23 @@ case "$channel" in
         echo "release $release_id is not listed in docs/releases/README.md" >&2
         exit 2
       fi
+      # The tag's release line was registered when its branch was cut, and
+      # is the line this tree builds (docs/adr/0122-compat-code-support-window.md,
+      # decision 1). A branch cut before the registry existed has none.
+      release_line=${release_id%.*}
+      if [ -f scripts/release-lines.txt ]; then
+        if ! sed 's/^[[:space:]]*//; s/[[:space:]]*$//' scripts/release-lines.txt | grep -Fxq "$release_line"; then
+          echo "release $release_id: release line $release_line is not registered in scripts/release-lines.txt; register it in the pull request that cuts release/${release_line#v}" >&2
+          exit 2
+        fi
+        building=$(sed -n 's/^[[:space:]]*building:[[:space:]]*//p' scripts/release-lines.txt | sed 's/[[:space:]]*$//')
+        if [ "$building" != "$release_line" ]; then
+          echo "release $release_id: scripts/release-lines.txt says this tree builds '$building', not $release_line; release/${release_line#v} sets building: $release_line in its first commit" >&2
+          exit 2
+        fi
+      else
+        echo "release $release_id: scripts/release-lines.txt does not exist in this tree; the release-line check is skipped" >&2
+      fi
     elif ! printf '%s\n' "$release_id" | grep -Eq '^[0-9a-f]{7,40}$'; then
       echo "release channel build needs a vYY.M.PATCH release id or, for a release branch build, a short commit, got: $release_id" >&2
       exit 2

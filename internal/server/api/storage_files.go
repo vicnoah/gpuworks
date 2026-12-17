@@ -52,13 +52,13 @@ func storageFilesRefusal(status int, code, fallback string, params map[string]an
 }
 
 // writeStorageFilesErr answers err with its own status when it carries one.
-func writeStorageFilesErr(w http.ResponseWriter, err error) {
+func writeStorageFilesErr(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *storageFilesError
 	if errors.As(err, &refusal) {
 		writeErr(w, refusal.status, refusal.err)
 		return
 	}
-	writeStoreErr(w, err)
+	writeStoreErr(w, r, err)
 }
 
 // storageFilesNeed is what an operation needs from the node.
@@ -264,7 +264,7 @@ func (a *apiHandlers) listStorageFiles(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	rel, err := cleanStorageFilePath(q.Get("path"))
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	limit := 0
@@ -277,19 +277,19 @@ func (a *apiHandlers) listStorageFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	raw, err := a.callStorageFiles(r.Context(), target, proto.RPCStorageFilesList, proto.StorageFilesListParams{
 		StorageID: target.storage.ID, Path: rel, Cursor: q.Get("cursor"), Limit: limit,
 	})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	var page proto.StorageFilesListResult
 	if err := json.Unmarshal(raw, &page); err != nil {
-		writeStorageFilesErr(w, storageFilesAgentErr(target, fmt.Errorf("bad list answer: %w", err)))
+		writeStorageFilesErr(w, r, storageFilesAgentErr(target, fmt.Errorf("bad list answer: %w", err)))
 		return
 	}
 	writeJSON(w, http.StatusOK, storageFileListDTO(target, rel, page))
@@ -319,16 +319,16 @@ func (a *apiHandlers) mkdirStorageFile(w http.ResponseWriter, r *http.Request) {
 	}
 	rel, err := writableStorageFilePath(req.Path)
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	target, err := a.storageFilesTargetFor(r, req.NodeUUID, storageFilesNeed{write: true})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	if _, err := a.callStorageFiles(r.Context(), target, proto.RPCStorageFilesMkdir, proto.StorageFilesMkdirParams{StorageID: target.storage.ID, Path: rel}); err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.StorageFilePath{Path: rel})
@@ -341,25 +341,25 @@ func (a *apiHandlers) renameStorageFile(w http.ResponseWriter, r *http.Request) 
 	}
 	from, err := writableStorageFilePath(req.From)
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	to, err := writableStorageFilePath(req.To)
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	if from == to || strings.HasPrefix(to, from+"/") {
-		writeStorageFilesErr(w, storageFilesRefusal(http.StatusBadRequest, ErrorStorageFilePathInvalid, "an entry cannot be moved onto itself or into itself", nil))
+		writeStorageFilesErr(w, r, storageFilesRefusal(http.StatusBadRequest, ErrorStorageFilePathInvalid, "an entry cannot be moved onto itself or into itself", nil))
 		return
 	}
 	target, err := a.storageFilesTargetFor(r, req.NodeUUID, storageFilesNeed{write: true})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	if _, err := a.callStorageFiles(r.Context(), target, proto.RPCStorageFilesRename, proto.StorageFilesRenameParams{StorageID: target.storage.ID, From: from, To: to}); err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.StorageFilePath{Path: to})
@@ -369,16 +369,16 @@ func (a *apiHandlers) deleteStorageFile(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query()
 	rel, err := writableStorageFilePath(q.Get("path"))
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	target, err := a.storageFilesTargetFor(r, q.Get("node_uuid"), storageFilesNeed{write: true})
 	if err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	if _, err := a.callStorageFiles(r.Context(), target, proto.RPCStorageFilesDelete, proto.StorageFilesDeleteParams{StorageID: target.storage.ID, Path: rel}); err != nil {
-		writeStorageFilesErr(w, err)
+		writeStorageFilesErr(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

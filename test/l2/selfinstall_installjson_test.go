@@ -3,23 +3,26 @@
 package l2
 
 import (
+	"context"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
 )
 
-// An installation made before server.yaml kept its settings in install.json
-// and passed them to the server on its command line. The older release's
-// upgrade replaced its binary with one that reads server.yaml but left that
-// layout alone, so the next upgrade, run by the new binary, finds no
-// server.yaml. It must still upgrade — moving the settings over on the way —
-// instead of asking the operator to adopt the installation by hand.
-func TestUpgradeMovesAnInstallJSONInstallationOntoServerYAML(t *testing.T) {
+// An installation made before server.yaml (by a release before v26.11.0)
+// kept its settings in install.json and passed them to the server on its
+// command line or in its unit's environment. This release no longer converts
+// that layout: every command that acts on the installation, and serve started
+// the way such a unit starts it, refuses with a message that names the
+// directory and the release to upgrade with first, and leaves every byte of
+// the installation as it was.
+func TestCommandsRefuseAnInstallJSONInstallation(t *testing.T) {
 	site := newReleaseSite(t)
 	site.publish(t, "v1.2.4", buildServerRelease(t, "v1.2.4"))
 	fx := installControlPlane(t, "v1.2.3")
@@ -27,13 +30,13 @@ func TestUpgradeMovesAnInstallJSONInstallationOntoServerYAML(t *testing.T) {
 	logFile := filepath.Join(fx.dir, "logs", "gpuworks-server.log")
 
 	// Put the installation back into the layout the older release's install
-	// and upgrade left: install.json instead of server.yaml, and the server
-	// started the way that release's nohup fallback started it.
+	// and upgrade left: install.json instead of server.yaml.
 	stopInstalledControlPlane(t, fx.dir)
 	if err := os.Remove(filepath.Join(fx.dir, "server.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	installJSON := fmt.Sprintf(`{
+	installJSON := filepath.Join(fx.dir, "install.json")
+	if err := os.WriteFile(installJSON, fmt.Appendf(nil, `{
   "version": 1,
   "release_id": "v1.2.3",
   "dir": %q,
@@ -47,55 +50,112 @@ func TestUpgradeMovesAnInstallJSONInstallationOntoServerYAML(t *testing.T) {
   "log_keep": 20,
   "installed_at": "2026-09-10T14:45:40Z"
 }
-`, fx.dir, fx.dataDir, filepath.Dir(logFile), addr)
-	if err := os.WriteFile(filepath.Join(fx.dir, "install.json"), []byte(installJSON), 0o644); err != nil {
+`, fx.dir, fx.dataDir, filepath.Dir(logFile), addr), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	startLegacyServer(t, fx, "serve", "--addr", addr, "--data", fx.dataDir, "--log-file", logFile,
-		"--trusted-proxies", "127.0.0.1/32,::1/128", "--log-max-size", "10MB", "--log-keep", "20")
-	assertHealthVersion(t, fx.base, "v1.2.3")
+	before := installTree(t, fx.dir)
+	if before[installJSON] == "" || before[filepath.Join(fx.dataDir, "gpuworks.db")] == "" {
+		t.Fatalf("fixture tree = %v", slices.Sorted(maps.Keys(before)))
+	}
 
-	out := runTool(t, fx.bin, "upgrade", "--dir", fx.dir, "--base-url", site.URL)
-	if !strings.Contains(out, "moving the settings in "+filepath.Join(fx.dir, "install.json")) ||
-		!strings.Contains(out, "upgraded v1.2.3 -> v1.2.4") {
-		t.Fatalf("upgrade output:\n%s", out)
+	for _, args := range [][]string{
+		{"upgrade", "--dir", fx.dir, "--base-url", site.URL},
+		{"upgrade", "--dir", fx.dir, "--base-url", site.URL, "--check"},
+		{"install", "--dir", fx.dir, "--addr", addr, "--no-systemd", "--service-user", "root", "--quiet", "--password", controlPlanePassword},
+		{"restart", "--dir", fx.dir},
+		{"stop", "--dir", fx.dir},
+		{"uninstall", "--dir", fx.dir, "--yes"},
+		{"uninstall", "--dir", fx.dir, "--yes", "--purge"},
+	} {
+		out, err := runToolErr(t, fx.bin, args...)
+		if err == nil {
+			t.Fatalf("%s succeeded:\n%s", strings.Join(args, " "), out)
+		}
+		assertPreServerYAMLRefusal(t, strings.Join(args, " "), out, fx.dir)
+		assertTreeUnchanged(t, strings.Join(args, " "), before, installTree(t, fx.dir))
 	}
-	assertHealthVersion(t, fx.base, "v1.2.4")
 
-	cfg := readInstalledConfig(t, fx.dir)
-	if len(cfg.Listen.Console) != 1 || cfg.Listen.Console[0] != addr || cfg.DataDir != fx.dataDir || cfg.Log.File != logFile {
-		t.Fatalf("server.yaml = %+v", cfg)
+	// serve as such a unit starts it: no --config, the settings in the
+	// environment, the installation directory as the working directory.
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, fx.bin, "serve", "--log-file", logFile)
+	cmd.Dir = fx.dir
+	cmd.Env = append(os.Environ(), "GPUWORKS_ADDR="+addr, "GPUWORKS_DATA_DIR="+fx.dataDir,
+		"GPUWORKS_TRUSTED_PROXIES=127.0.0.1/32,::1/128")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("serve succeeded:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(fx.dir, "install.json")); !os.IsNotExist(err) {
-		t.Fatalf("install.json was left behind: %v", err)
+	if !strings.Contains(string(out), "INSTALLATION_PREDATES_SERVER_YAML") {
+		t.Fatalf("serve output:\n%s", out)
 	}
-	entries := readInstalledHistory(t, fx.dir)
-	if last := entries[len(entries)-1]; last.Action != "upgrade" || last.Result != "ok" ||
-		last.ReleaseID != "v1.2.4" || last.PreviousReleaseID != "v1.2.3" {
-		t.Fatalf("the upgrade was not recorded: %+v", last)
-	}
-	// The new release runs from server.yaml behind the supervisor, not from the
-	// old command line.
-	pid := readPidFile(t, filepath.Join(fx.dir, "gpuworks.pid"))
-	if argv := cmdlineOf(t, pid); strings.Join(argv[1:], " ") != "serve --supervise --config "+filepath.Join(fx.dir, "server.yaml") {
-		t.Fatalf("pid %d runs %q", pid, argv)
+	assertTreeUnchanged(t, "serve", before, installTree(t, fx.dir))
+}
+
+func assertPreServerYAMLRefusal(t *testing.T, command, out, dir string) {
+	t.Helper()
+	for _, want := range []string{dir + " was installed by a release before v26.11.0", "v26.11 or v26.12",
+		"`gpuworks install --dir " + dir + "`", "nothing was changed"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("%s output lacks %q:\n%s", command, want, out)
+		}
 	}
 }
 
-// startLegacyServer starts the installed binary detached, with the pid file
-// the nohup fallback keeps, so the upgrade stops it as it would its own.
-func startLegacyServer(t *testing.T, fx controlPlane, args ...string) {
+// installTree is every path under dir with its mode, and its content or
+// symlink target.
+func installTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	cmd := exec.Command(fx.bin, args...)
-	cmd.Dir = fx.dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start %s: %v", fx.bin, err)
-	}
-	// Reap it, so that once the upgrade stops it the pid is gone rather than
-	// a zombie the upgrade would wait on.
-	go func() { _ = cmd.Wait() }()
-	if err := os.WriteFile(filepath.Join(fx.dir, "gpuworks.pid"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o664); err != nil {
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		value := info.Mode().String()
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			value += " -> " + target
+		case !d.IsDir():
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			value += " " + string(raw)
+		}
+		tree[path] = value
+		return nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	return tree
+}
+
+func assertTreeUnchanged(t *testing.T, command string, before, after map[string]string) {
+	t.Helper()
+	if maps.Equal(before, after) {
+		return
+	}
+	paths := map[string]bool{}
+	for path := range before {
+		paths[path] = true
+	}
+	for path := range after {
+		paths[path] = true
+	}
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		if b, a := before[path], after[path]; b != a {
+			t.Errorf("%s: %s changed (before %d bytes, after %d bytes)", command, path, len(b), len(a))
+		}
+	}
+	t.Fatalf("%s changed the installation", command)
 }

@@ -4,6 +4,8 @@ Date: 2026-10-08 · Status: Accepted (supplements the image candidate sources in
 
 > 2026-10-16: Decision 5, "System rewrite rules apply only to system images," is superseded by [ADR 0048](0048-pull-settings.md): source rules apply by repository or prefix to all images, including template-declared sources. Template `image_sources` remain equivalent image copies and precede catalog sources.
 
+> 2026-12-09: When a template's sources change, existing deployments are marked "sources outdated", and the operator can refresh the sources in the snapshot explicitly; see the 2026-12-09 amendment at the end.
+
 ## Context
 
 The platform has a "system image" mechanism: `registry_sources` on image catalog rows, the quay / SWR / registry.zstack.ai
@@ -55,8 +57,24 @@ digest, the node rejects it before pulling.
   with `reason` set to `image source declared by the inference template`.
 - Sources are retained with the spec when exporting or cloning a template; the deployment page requires no new controls.
 
-<!-- translation-source-sha256: 8e21c096c0b0fa3de5562bb56809c858f9de1c5d80e8c92673a36b22e42758fa # ADR 0038: Inference Templates Declare Image Sources; System Rewrite Rules Apply Only to System Images -->
+## Amendment (2026-12-09): When a Template's Sources Change, Existing Deployments Are Marked "Sources Outdated" and Can Be Refreshed
+
+GWKS-926: decision 8 has a deployment record the template's sources in its snapshot when it is created, and a restart rebuilds the candidates from that snapshot. When the template's sources change later (for example, a wrong source is corrected), existing deployments still pull from the old sources, and neither the deployment page nor the template page shows it. The snapshot is a historical record (ADR 0022) and is not rewritten behind the operator's back; but the operator needs to see the difference and decide whether to follow it.
+
+1. **"Sources outdated" is derived on read, not stored.** A deployment is outdated when all of these hold: it was created from a template (it has a `template_id` and a spec name), the snapshot's image is the deployment's current image and is still the spec's `image` now (compared as `pullref.SameRef` does), and the `image_sources` the snapshot records differ from the ones the spec declares now (item by item as `pullref.RefKey`, order included, because the order is the pull order). When the spec is gone, the deployment runs another image (the snapshot records no sources then, decision 4), or the deployment is being deleted, nothing is compared or marked. The deployment object of the detail and the list carries `image_sources_outdated: true`, omitted when `false`.
+2. **The read cost is bounded.** The specs' `image` and `image_sources` are read in one query by template id (as `TemplateSpecAPIContracts` does). The deployment list's snapshot reads them once for every deployment, and the page the list shows reads them again with `Fresh`, because a template's sources changing announces nothing the deployment list watches. There is no read per deployment and no new column.
+3. **Refreshing is an explicit action.** `POST /api/v1/deployments/{id}/image-sources/refresh` (permission `deployments.update`) replaces the snapshot's `image_sources` with the spec's current ones and keeps the rest of the snapshot's bytes (`CatalogSelection.SetImageSources`, written the way `SetTemplateArgs` is); the write is conditional on the snapshot it read and on the deployment not being deleted, and is read again once when another write changed the snapshot or a deletion began meanwhile; changed again, it returns 409 `DEPLOYMENT_CHANGED`. Only the sources change, not the image, arguments or other template fields, and no instance restarts: the next pull (a new replica, a restart, a rebuild) uses them. With nothing to refresh it returns 409 `DEPLOYMENT_IMAGE_SOURCES_CURRENT`, and for a deployment being deleted 409 `DEPLOYMENT_DELETING`. The timeline records `DEPLOYMENT_IMAGE_SOURCES_REFRESHED{before,after}`.
+4. **The console only shows and calls.** The deployment detail shows a notice while `image_sources_outdated` is true, stating the problem (it still pulls from the old sources), how to fix it (take the template's current sources; the next pull uses them) and the action (a refresh button); the console compares no sources.
+5. **Not done.** Snapshots are not rewritten automatically, a template change does not refresh deployments in bulk, and a template a user copied is not changed (its sources are that template's own data).
+
+<!-- translation-source-sha256: 06cd60ccda2094da1ea6d6b8e08a766d2fce7283a0faad370ac9da5feb2c01c5 # ADR 0038: Inference Templates Declare Image Sources; System Rewrite Rules Apply Only to System Images -->
+
 <!-- translation-source-sha256: 80a8dd3072c1ededbf4059cf0ef535637c4796cb03883fb9908332f41e243255 ## Context -->
+
 <!-- translation-source-sha256: 86c0ba88784203f4243b16e8e2b97436db30c586cb31e62e5346e7708cdcd80a ## Decision -->
+
 <!-- translation-source-sha256: ff8fdddd5143147dac28651077dca2c49f660ea3653a09f1aa0af133a21182cb ## Tradeoffs -->
-<!-- translation-source-sha256: 6aceb07b775c27f0e57848dfa992e10d41ba52670b5ca72b5bff2f5da675dab2 ## Consequences -->
+
+<!-- translation-source-sha256: 34f6806a394ced59279cc8a1e421b37ccd8fbe5251b30315b2a13f5b39a17856 ## Consequences -->
+
+<!-- translation-source-sha256: 860ff3b8503bacdcd1aa30628c6a1c1a59ad47275156c6f5950fe0336b7eb5b7 ## Amendment (2026-12-09): When a Template's Sources Change, Existing Deployments Are Marked "Sources Outdated" and Can Be Refreshed -->

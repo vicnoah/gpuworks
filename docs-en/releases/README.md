@@ -3,20 +3,37 @@
 This section records what each GPUWorks release adds, changes, fixes, and secures, newest first.
 For upgrade steps, see [Upgrades and Version Compatibility](../how-to/upgrade-and-compatibility.md).
 
+```infographic {height="300px"}
+infographic sequence-timeline-simple
+data
+  title GPUWorks Release Timeline
+  items
+    - label v26.11.0
+      desc First GA release (2026-11-03), start of the 26.11 line
+    - label v26.11.1–4
+      desc Patch updates: r4 runners, Hygon multi-GPU, SGLang long prefill fix
+    - label v26.12.0
+      desc Kubernetes & Slurm clusters, AMD & Kunlunxin, request priority, /v1 auth default
+    - label v26.13.0
+      desc AI assistant & tokens change by effect, container CPU/memory caps, benchmark queue, Ascend 950DT
+```
+
 ## Versions
 
 | Version | Release date | Type | Highlights |
 |---|---|---|---|
+| [v26.13.0](v26.13.0.md) | TBD | First release of the line | The AI assistant and platform tokens change the platform by effect, host access written by a deployment refused by default, container CPU and memory limits, benchmark queueing, Ascend 950DT recognition |
 | [v26.12.0](v26.12.0.md) | 2026-11-26 | First release of the line | Kubernetes and Slurm clusters connect as a whole, AMD and Kunlunxin accelerators, request priority, `/v1` requires an API key by default, save a deployment as an inference template |
 | [v26.11.4](v26.11.4.md) | 2026-11-18 | Patch release | SGLang instances no longer retired as unresponsive during long prefills (decode no longer loses its prefill under PD disaggregation), official inference template catalog read tolerantly, template platform variables accept the `GPUWORKS_` prefix |
 | [v26.11.3](v26.11.3.md) | 2026-11-12 | Patch release | Hygon cards reporting only `BW` match built-in templates, Hygon cards other than card 0 work under Docker/nerdctl, deployments no longer refused when the selected model and weight source disagree |
 | [v26.11.2](v26.11.2.md) | 2026-11-08 | Patch release | Private-network sources work by default, storage paths no longer limited to default directories, local models deploy with inference templates, benchmark metrics corrected for reasoning models, Go 1.26.10 |
 | [v26.11.1](v26.11.1.md) | 2026-11-04 | Patch release | Default vLLM and vLLM-Omni runners move to r4, Qwen3-0.6B deploys on V100, about 20 templates fixed from A100 runs, archives ship third-party license texts |
 | [v26.11.0](v26.11.0.md) | 2026-11-03 | First release | First version of the 26.11 release line |
+{.full-width}
 
 ## Version Numbers
 
-Releases use calendar versions `vYY.M.PATCH`: `YY.M` is the year and month the release line was cut from master, and `PATCH` starts at 0.
+Release versions are written `vYY.M.PATCH`: `YY.M` is the release line, where `YY` is the year it was cut from master and `M` is its sequence number in that year (the first takes the month of the cut, each later one adds one and may exceed 12), and `PATCH` starts at 0.
 Patch releases on a line are mostly bug fixes; a fix is merged into master first and then backported to the release branch.
 The "Upgrade notes" section of each version page lists behavior changes to check. For the full rules on version numbers and publishing, see [Release and Embedded Assets](../dev/release.md#版本号).
 
@@ -26,7 +43,12 @@ The one-line installer `get.sh` picks the fastest of `dl.gpuworks.ai`, Alibaba C
 upgrades from the console read the ed25519-signed release index. For a manual download, archives live under `https://dl.gpuworks.ai/releases/<version>/`,
 and `SHA256SUMS` in the same directory lists the checksum of each platform's archive. The download sources keep every release's archives permanently and the most recent 30 nightly builds.
 
-<!-- translation-source-sha256: b15b632d1fffd668837bd63ef40a5fd5ac1ab4fb1443bb7fa67ef515cdbb4a1a # Release Notes -->
-<!-- translation-source-sha256: ef87bae392660aab21cc179396405b6d1a17c2c073495963e1e982478524760d ## Versions -->
-<!-- translation-source-sha256: 2356c69d50f2318a392ac496d2d7448ced9eb77e41975461dccd775a5a0a6b5b ## Version Numbers -->
+<!-- translation-source-sha256: f4c1f8427aed27fb9cd917daad263d7b98d81573c2e445a98296b67a2758928c # Release Notes -->
+
+<!-- translation-source-sha256: 815c78f2f5f1d418edafa801ff4d3950e1d604d523f50b7d371d92377a46676d ## Versions -->
+
+<!-- translation-source-sha256: aa7e3b044e7b8e647dbd381f34c26a845cfda4df594ed9941c686a6a5cd85436 ## Version Numbers -->
+
 <!-- translation-source-sha256: eb06c57bf2a46137de22dad65edbdb35256e954664e8a5bedd6944afa74b35b1 ## Downloading and Verifying -->
+
+<!-- translation-localized-code-block: 0b1dcfb3c386e6caae8347d5f900edac65f9540ab0d475c127e59731c757efed 174ff2a9cd9bba2a364eb89fe254f93793e1f1c3c04808857cb4a3dc8ce958f6 -->

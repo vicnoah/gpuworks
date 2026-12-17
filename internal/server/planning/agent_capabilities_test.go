@@ -42,3 +42,21 @@ func TestALaunchUsingAnAgentFacilityNeedsTheAgentsCapability(t *testing.T) {
 		}
 	}
 }
+
+// A launch whose readiness takes any answer goes only to an agent that reads
+// the probe; an older one would hold the engine to 200 and never see it
+// ready.
+func TestAResponsiveHealthProbeNeedsTheAgentsCapability(t *testing.T) {
+	node := &store.Node{Name: "ascend-1", UUID: "node-1"}
+	responds := deploy.ResolvedLaunch{HealthProbe: proto.HealthProbeResponds}
+	refusal := agentCapabilityRefusal([]string{proto.CapNetworkUpdate}, "", node, responds)
+	if refusal == nil || refusal.Code != scheduler.ReasonAgentCapabilityMissing || refusal.Params["capability"] != proto.CapHealthProbeResponds {
+		t.Fatalf("refusal = %+v", refusal)
+	}
+	if refusal := agentCapabilityRefusal([]string{proto.CapHealthProbeResponds}, "", node, responds); refusal != nil {
+		t.Fatalf("current agent refused: %+v", refusal)
+	}
+	if refusal := agentCapabilityRefusal([]string{proto.CapNetworkUpdate}, "", node, deploy.ResolvedLaunch{}); refusal != nil {
+		t.Fatalf("default probe refused: %+v", refusal)
+	}
+}

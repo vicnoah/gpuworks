@@ -18,9 +18,6 @@ import (
 // requirements, including when resources are explicitly retained.
 func (i *Installer) uninstallLocalChecklist(ctx context.Context, inst installation) []uninstallcheck.Item {
 	configPath := i.layout.ConfigPath()
-	if inst.FromInstallJSON {
-		configPath = i.layout.installJSONPath()
-	}
 	_, binaryErr := os.Lstat(i.layout.Binary())
 	binaryPresence, installationStatus := "present", uninstallcheck.Pass
 	if errors.Is(binaryErr, os.ErrNotExist) {

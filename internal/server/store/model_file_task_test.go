@@ -10,8 +10,10 @@ import (
 // taskPathFields is what a task says about where its model lives, as the
 // agent receives it.
 type taskPathFields struct {
-	Path       string `json:"path"`
-	RelPath    string `json:"rel_path"`
+	Path    string `json:"path"`
+	RelPath string `json:"rel_path"`
+	// TargetPath is the single path the servers before v26.11.0 sent; no
+	// task carries it any more (ADR 0122).
 	TargetPath string `json:"target_path"`
 }
 
@@ -29,8 +31,7 @@ func wirePathFields(t *testing.T, task proto.ModelFileTask) taskPathFields {
 }
 
 // A task names its target in Path (an absolute host directory) or in RelPath
-// (below the storage root), never both, and still fills TargetPath for agents
-// that predate the two.
+// (below the storage root), never both, and no longer the single TargetPath.
 func TestModelFileTaskNamesTheKindOfItsPath(t *testing.T) {
 	f := newStorageFixture(t)
 	st := f.st
@@ -65,10 +66,10 @@ func TestModelFileTaskNamesTheKindOfItsPath(t *testing.T) {
 		row  *ModelFile
 		want taskPathFields
 	}{
-		{"local row", local, taskPathFields{Path: "/data/models/x", TargetPath: "/data/models/x"}},
-		{"node cache row", cache, taskPathFields{Path: "/var/lib/gpuworks/cache/archive-cache/m", TargetPath: "/var/lib/gpuworks/cache/archive-cache/m"}},
-		{"shared row", shared, taskPathFields{RelPath: "Qwen/Qwen3-8B", TargetPath: "Qwen/Qwen3-8B"}},
-		{"row not written yet", pending, taskPathFields{RelPath: "Qwen/Qwen3-8B", TargetPath: "Qwen/Qwen3-8B"}},
+		{"local row", local, taskPathFields{Path: "/data/models/x"}},
+		{"node cache row", cache, taskPathFields{Path: "/var/lib/gpuworks/cache/archive-cache/m"}},
+		{"shared row", shared, taskPathFields{RelPath: "Qwen/Qwen3-8B"}},
+		{"row not written yet", pending, taskPathFields{RelPath: "Qwen/Qwen3-8B"}},
 	} {
 		row, err := st.ModelFileByID(tc.row.ID)
 		if err != nil {

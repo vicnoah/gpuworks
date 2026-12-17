@@ -99,60 +99,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-sglang-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct
-        revision: 9c4b90e1e4ba969fd3b5378b57d966d725f1b86c
-    - modelscope:
-        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct
-        revision: 0639f696c2d063cca6c5b0c7b0dc94cb76d47cd2
-  weight_bytes: 62153207155
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
-        revision: d9748a51ae66354c4dad665aab2c71f26cf2c8cd
-    - modelscope:
-        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
-        revision: 66db14f1f49ff62a6d525dc6e9309d165fad8b68
-  weight_bytes: 32268919202
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 # Only sglang served this model on Ascend. Upstream publishes a vLLM recipe
 # shared between A2 and A3: two devices, tensor parallel with expert
 # parallelism, BF16. Upstream writes the multimodal limits as
@@ -266,6 +212,60 @@ specs:
   placement:
     language: starlark
     resolver: "def resolve(gpu):\n    if gpu.count != 2: return reject(\"the published recipe runs exactly 2 devices\")\n    if gpu.min_memory_gib < 32: return reject(\"each device requires at least 32 GiB\")\n    return {\"GPU_COUNT\": 2, \"TP_SIZE\": 2, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct
+        revision: 9c4b90e1e4ba969fd3b5378b57d966d725f1b86c
+    - modelscope:
+        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct
+        revision: 0639f696c2d063cca6c5b0c7b0dc94cb76d47cd2
+  weight_bytes: 62153207155
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
+        revision: d9748a51ae66354c4dad665aab2c71f26cf2c8cd
+    - modelscope:
+        repo_id: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
+        revision: 66db14f1f49ff62a6d525dc6e9309d165fad8b68
+  weight_bytes: 32268919202
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
   api:
     health_endpoint: /health
     operations:

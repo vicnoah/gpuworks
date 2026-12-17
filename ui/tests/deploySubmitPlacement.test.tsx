@@ -86,11 +86,12 @@ const commonLocale = JSON.parse(
     "utf8",
   ),
 );
+const vendorLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/vendor.json", import.meta.url), "utf8"));
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deploy: deployLocale, deployments: deploymentsLocale, common: commonLocale } },
+  resources: { en: { deploy: deployLocale, deployments: deploymentsLocale, common: commonLocale, vendor: vendorLocale } },
   defaultNS: "common",
   interpolation: { escapeValue: false },
 });
@@ -297,7 +298,7 @@ async function pickVendorAndName(
     .closest(".ant-select")!
     .querySelector("input")!;
   await user.click(vendorInput);
-  await user.click(await screen.findByText(deployLocale.basic.vendor.nvidia));
+  await user.click(await screen.findByText(vendorLocale.nvidia));
   await user.type(screen.getByPlaceholderText("my-qwen"), name);
 }
 
@@ -460,7 +461,7 @@ test("switching target to AMD requests ROCm capability and clears sleep selectio
   const vendorInput = document.querySelector('.ant-select-selection-item[title="NVIDIA"]')!
     .closest(".ant-select")!.querySelector("input")!;
   await user.click(vendorInput);
-  await user.click(await screen.findByText(deployLocale.basic.vendor.amd));
+  await user.click(await screen.findByText(vendorLocale.amd));
   await waitFor(() => assert.ok(requested.includes("amd")));
   // The old NVIDIA profile must not remain actionable while the new answer is in flight.
   await waitFor(() => assert.equal(card.hasAttribute("disabled"), true));

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -256,7 +257,7 @@ func (a *aiService) nodeContext(uuid string) (aihelper.NodeContext, error) {
 	if a.obs != nil {
 		var lines []aihelper.LogLine
 		for _, source := range []string{logstore.SourceNode, logstore.SourceAgent} {
-			res, err := a.obs.Logs().Search(logstore.Filter{Node: uuid, Source: source, Level: logstore.LevelWarn, Limit: seedNodeLogs})
+			res, err := a.obs.fan.SearchLogs(context.Background(), logstore.Filter{Node: uuid, Source: source, Level: logstore.LevelWarn, Limit: seedNodeLogs}, "")
 			if err != nil {
 				return aihelper.NodeContext{}, err
 			}

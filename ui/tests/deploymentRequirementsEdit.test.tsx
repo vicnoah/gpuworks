@@ -29,7 +29,7 @@ const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deployments: read("deployments"), deploy: read("deploy"), nodes: read("nodes"), common: read("common") } },
+  resources: { en: { deployments: read("deployments"), deploy: read("deploy"), nodes: read("nodes"), common: read("common"), vendor: read("vendor") } },
   defaultNS: "deployments",
   interpolation: { escapeValue: false },
 });
@@ -63,7 +63,7 @@ function deployment(overrides: Record<string, unknown> = {}) {
     node_requirements: { "gpuworks.ai/node": ["u-a"], "gpuworks.ai/vendor": ["nvidia"], pool: ["inference"] },
     node_requirement_labels: [
       { key: "gpuworks.ai/node", value: "u-a", display: "gpu-a", nodes: 1 },
-      { key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "common:vendor.nvidia", nodes: 3 },
+      { key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "vendor:nvidia", nodes: 3 },
       { key: "pool", value: "inference", display: "inference", nodes: 2 },
     ],
     ...overrides,
@@ -153,7 +153,7 @@ test("the drawer shows requirements as the node pages do and flags a value no no
     node_requirement_labels: [
       { key: "gpuworks.ai/node", value: "gone", display: "gone", nodes: 0 },
       { key: "gpuworks.ai/node", value: "u-a", display: "gpu-a", nodes: 1 },
-      { key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "common:vendor.nvidia", nodes: 3 },
+      { key: "gpuworks.ai/vendor", value: "nvidia", display: "NVIDIA", display_code: "vendor:nvidia", nodes: 3 },
     ],
   })} /></I18nextProvider>);
   const pinned = screen.getByText(`Node: gpu-a | gone (${i18n.t("detail.placement.noNode")})`);

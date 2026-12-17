@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/priority"
 )
 
@@ -279,24 +280,25 @@ func (s *Store) DeletePriorityClass(name string) error {
 		if c.Builtin {
 			return ErrPriorityClassBuiltin
 		}
-		if c.IsDefault {
-			return ErrPriorityClassInUse
-		}
-		var bound int64
+		// Every user is counted, so the refusal says how many of each
+		// (ADR 0138 decision 4): three counts on indexed or small tables.
 		// Classes are platform data, and a key of any tenant may name one.
-		if err := acrossTenants(tx).db.Model(&APIKey{}).Where("revoked_at IS NULL AND (priority_class_id = ? OR priority_ceiling_class_id = ?)", c.ID, c.ID).Count(&bound).Error; err != nil {
+		var keys, batches, benchmarks int64
+		if err := acrossTenants(tx).db.Model(&APIKey{}).Where("revoked_at IS NULL AND (priority_class_id = ? OR priority_ceiling_class_id = ?)", c.ID, c.ID).Count(&keys).Error; err != nil {
 			return err
 		}
-		if bound > 0 {
-			return ErrPriorityClassInUse
-		}
-		for _, users := range []*gorm.DB{unfinishedBatchClasses(tx), activeBenchmarkClasses(tx)} {
-			if err := users.Where("priority_class = ?", c.Name).Count(&bound).Error; err != nil {
+		for _, users := range []struct {
+			q *gorm.DB
+			n *int64
+		}{{unfinishedBatchClasses(tx), &batches}, {activeBenchmarkClasses(tx), &benchmarks}} {
+			if err := users.q.Where("priority_class = ?", c.Name).Count(users.n).Error; err != nil {
 				return err
 			}
-			if bound > 0 {
-				return ErrPriorityClassInUse
-			}
+		}
+		if c.IsDefault || keys+batches+benchmarks > 0 {
+			return &InUseError{Code: messages.ErrorPriorityClassInUse, IsDefault: c.IsDefault, Referrers: []ReferrerGroup{
+				{Kind: "api_key", Count: int(keys)}, {Kind: "batch", Count: int(batches)}, {Kind: "benchmark", Count: int(benchmarks)},
+			}, Fallback: ErrPriorityClassInUse.Error(), Err: ErrPriorityClassInUse}
 		}
 		for _, col := range []string{"priority_class_id", "priority_ceiling_class_id"} {
 			if err := acrossTenants(tx).db.Model(&APIKey{}).Where(col+" = ?", c.ID).Update(col, nil).Error; err != nil {

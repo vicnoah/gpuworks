@@ -43,20 +43,36 @@ type EventRef struct {
 	CreatedAtMS  int64
 }
 
+// DeploymentEventsReader pages one deployment's folded event timeline in
+// the window Deps.DeploymentEvents opened, newest first - the contract of
+// store.DeploymentTimelineIn: before is an exclusive id cursor within the
+// window (0 starts at the newest entry) and limit bounds the page. The read
+// is a bounded range of the timeline, so it costs the window's entries, not
+// the deployment's history.
+type DeploymentEventsReader func(ctx context.Context, deploymentID uint, before uint, limit int) ([]EventRef, error)
+
 // Deps are the collaborators Service needs. The app layer builds all of
 // these by adapting the store; this package never reaches into store
 // itself.
 type Deps struct {
+	// TSDB is the metric samples Metrics reads when it is nil.
 	TSDB tsdb.Store
+	// Metrics opens one answer's read of the metric samples: the store its
+	// queries go through, and afterwards which members of a control-plane
+	// cluster did not answer them (ADR 0120 decision 4.2). Nil reads TSDB,
+	// whole.
+	Metrics func(ctx context.Context) (tsdb.Store, func() dto.Coverage)
 
 	// Inventory returns the current deployments/instances/nodes/GPUs.
 	Inventory func(ctx context.Context) (monitor.Inventory, error)
 
-	// DeploymentEvents pages one deployment's folded event timeline,
-	// newest first - the same contract as store.DeploymentTimeline: before
-	// is an exclusive id cursor (0 starts at the newest entry), limit
-	// bounds the page.
-	DeploymentEvents func(ctx context.Context, deploymentID uint, before uint, limit int) ([]EventRef, error)
+	// DeploymentEvents opens the deployments' folded event timelines in
+	// the window of entries written at or after sinceMS (Unix
+	// milliseconds) and returns the read of one deployment's page in it.
+	// Opening the window looks up the ids it can hold, which depend on the
+	// window alone, so a request opens it once and reads every deployment
+	// it needs through the same reader.
+	DeploymentEvents func(ctx context.Context, sinceMS int64) (DeploymentEventsReader, error)
 
 	// Now returns the current time; overridable so tests get a fixed
 	// clock. A nil Now means time.Now().
@@ -105,7 +121,25 @@ type Service struct {
 
 	overview   *monitor.Cached[dto.MonitorOverview]
 	deployment *monitor.Cached[dto.MonitorDeployment]
-	series     *monitor.Cached[[]dto.MonitorSeries]
+	series     *monitor.Cached[seriesAnswer]
+}
+
+// seriesAnswer is a cached /monitor/series answer.
+type seriesAnswer struct {
+	series []dto.MonitorSeries
+	cover  dto.Coverage
+}
+
+// readMetrics opens one answer's read of the metric samples (Deps.Metrics)
+// and returns the service reading through it.
+func (s *Service) readMetrics(ctx context.Context) (*Service, func() dto.Coverage) {
+	if s.deps.Metrics == nil {
+		return s, func() dto.Coverage { return dto.Coverage{} }
+	}
+	store, cover := s.deps.Metrics(ctx)
+	view := *s
+	view.deps.TSDB = store
+	return &view, cover
 }
 
 // New constructs a Service. deps.Now defaults to time.Now when nil.
@@ -118,7 +152,7 @@ func New(deps Deps) *Service {
 		deps:       deps,
 		overview:   monitor.NewCached[dto.MonitorOverview](now, monitor.CacheTTL),
 		deployment: monitor.NewCached[dto.MonitorDeployment](now, monitor.CacheTTL),
-		series:     monitor.NewCached[[]dto.MonitorSeries](now, monitor.CacheTTL),
+		series:     monitor.NewCached[seriesAnswer](now, monitor.CacheTTL),
 	}
 }
 
@@ -164,7 +198,10 @@ func (s *Service) Overview(ctx context.Context, rng time.Duration) (dto.MonitorO
 	out, err := s.overview.Get(ctx, "cluster", "", rng.String(), func(computeCtx context.Context) (dto.MonitorOverview, error) {
 		detached, cancel := detachedContext(computeCtx)
 		defer cancel()
-		return s.buildOverview(detached, rng)
+		read, cover := s.readMetrics(detached)
+		out, err := read.buildOverview(detached, rng)
+		out.Coverage = cover()
+		return out, err
 	})
 	if err == nil {
 		out.Stale = out.Stale || staleAtServe(out.AsOf, s.deps.now())
@@ -189,7 +226,10 @@ func (s *Service) Deployment(ctx context.Context, id uint, rng time.Duration) (d
 	out, err := s.deployment.Get(ctx, "service", strconv.FormatUint(uint64(id), 10), rng.String(), func(computeCtx context.Context) (dto.MonitorDeployment, error) {
 		detached, cancel := detachedContext(computeCtx)
 		defer cancel()
-		return s.buildDeployment(detached, id, rng)
+		read, cover := s.readMetrics(detached)
+		out, err := read.buildDeployment(detached, id, rng)
+		out.Coverage = out.Coverage.Join(cover())
+		return out, err
 	})
 	if err == nil {
 		out.Stale = out.Stale || staleAtServe(out.AsOf, s.deps.now())
@@ -199,13 +239,16 @@ func (s *Service) Deployment(ctx context.Context, id uint, rng time.Duration) (d
 
 // Series serves the /monitor/series metric browser. See Overview's doc
 // comment for why compute runs under a detached, timeout-bounded context.
-func (s *Service) Series(ctx context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, error) {
+func (s *Service) Series(ctx context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, dto.Coverage, error) {
 	key := metric + "|" + by + "|" + fn
-	return s.series.Get(ctx, "series", key, rng.String()+"|"+step.String(), func(computeCtx context.Context) ([]dto.MonitorSeries, error) {
+	out, err := s.series.Get(ctx, "series", key, rng.String()+"|"+step.String(), func(computeCtx context.Context) (seriesAnswer, error) {
 		detached, cancel := detachedContext(computeCtx)
 		defer cancel()
-		return s.buildSeries(detached, metric, by, fn, rng, step)
+		read, cover := s.readMetrics(detached)
+		series, err := read.buildSeries(detached, metric, by, fn, rng, step)
+		return seriesAnswer{series: series, cover: cover()}, err
 	})
+	return out.series, out.cover, err
 }
 
 // depsFor builds monitor.Deps around an already-loaded inventory and a
@@ -228,7 +271,7 @@ func (s *Service) At(end time.Time) *Service {
 	// single-flight still collapses duplicates.
 	view.overview = monitor.NewCached[dto.MonitorOverview](now, 0)
 	view.deployment = monitor.NewCached[dto.MonitorDeployment](now, 0)
-	view.series = monitor.NewCached[[]dto.MonitorSeries](now, 0)
+	view.series = monitor.NewCached[seriesAnswer](now, 0)
 	return &view
 }
 

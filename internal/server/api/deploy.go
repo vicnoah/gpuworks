@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -185,7 +186,8 @@ func (a *apiHandlers) instanceEvents(w http.ResponseWriter, r *http.Request) {
 
 // deploymentEvents returns a deployment's whole timeline, including entries
 // recorded before any instance existed. This is where a deployment that could
-// never be scheduled explains itself.
+// never be scheduled explains itself. since and until cut it to the entries
+// written in a time window, for a view of a past time range.
 //
 // The deployment row is deliberately NOT loaded first: the history outlives the
 // deployment, and requiring the row to exist would make the timeline of a
@@ -201,8 +203,13 @@ func (a *apiHandlers) deploymentEvents(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, code, detail, nil)
 		return
 	}
+	window, field, reason := eventWindow(r)
+	if field != "" {
+		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, field+" "+reason, map[string]any{"field": field})
+		return
+	}
 	tenant := a.inTenant(r)
-	evs, err := tenant.DeploymentTimeline(id, before, limit)
+	evs, err := tenant.DeploymentTimelineIn(id, window, before, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -213,6 +220,30 @@ func (a *apiHandlers) deploymentEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.NewCursorPage(items))
+}
+
+// eventWindow reads a timeline's optional time window: since and until,
+// RFC 3339 times (fractional seconds allowed), both ends included. It names
+// the field and why when a bound is not a time or until is before since.
+func eventWindow(r *http.Request) (window store.EventWindow, field, reason string) {
+	for _, bound := range []struct {
+		field string
+		into  *time.Time
+	}{{"since", &window.Since}, {"until", &window.Until}} {
+		raw := strings.TrimSpace(r.URL.Query().Get(bound.field))
+		if raw == "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return store.EventWindow{}, bound.field, "is an RFC 3339 time"
+		}
+		*bound.into = at
+	}
+	if !window.Since.IsZero() && !window.Until.IsZero() && window.Until.Before(window.Since) {
+		return store.EventWindow{}, "until", "is not before since"
+	}
+	return window, "", ""
 }
 
 func (a *apiHandlers) instanceEventDTOs(t *store.TenantStore, evs []store.InstanceEvent) ([]dto.InstanceEvent, error) {

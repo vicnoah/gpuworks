@@ -68,9 +68,11 @@ func (s *Service) buildDeployment(ctx context.Context, id uint, rng time.Duratio
 	}
 
 	ready := monitor.ReadyReplicas(dep, instances)
+	pd, pdCover := s.withPrefillStageP95(ctx, id, now, pdDTO(snap.Window.PD))
 	return dto.MonitorDeployment{
-		AsOf:  timeMillis(snap.AsOf),
-		Stale: snap.Stale,
+		Coverage: pdCover,
+		AsOf:     timeMillis(snap.AsOf),
+		Stale:    snap.Stale,
 		Deployment: dto.MonitorDeploymentSummary{
 			ID: dep.ID, Name: dep.Name, Engine: dep.Engine, Placement: deploymentPlacement(dep, instances, nodeNames),
 			Replicas:       dto.MonitorReplicaCount{Ready: ready, Desired: dep.ReplicasDesired},
@@ -81,7 +83,8 @@ func (s *Service) buildDeployment(ctx context.Context, id uint, rng time.Duratio
 		Charts:        chartsDTO(snap.Charts),
 		Replicas:      replicaRowsDTO(snap.Replicas, instanceState),
 		LogInstances:  logInstances,
-		PD:            s.withPrefillStageP95(ctx, id, now, pdDTO(snap.Window.PD)),
+		LiveInstances: liveInstanceUUIDs(instances),
+		PD:            pd,
 		Sources:       sourcesDTO(snap.Sources),
 		Health:        s.Health(id, dep.HealthCheck, dep.HealthCheckThresholdSec, &ready),
 	}, nil
@@ -138,6 +141,22 @@ func pdDTO(pd monitor.PDWindow) *dto.MonitorPD {
 // package's own doc comment).
 const maxLogInstances = 64
 
+// liveInstanceUUIDs is MonitorDeployment.LiveInstances: the deployment's
+// instances in the inventory now, deduplicated, without the empty UUID of a
+// row that has none; always a list.
+func liveInstanceUUIDs(live []monitor.InstanceRef) []string {
+	seen := make(map[string]bool, len(live))
+	out := make([]string, 0, len(live))
+	for _, inst := range live {
+		if inst.UUID == "" || seen[inst.UUID] {
+			continue
+		}
+		seen[inst.UUID] = true
+		out = append(out, inst.UUID)
+	}
+	return out
+}
+
 // logInstances collects the deployment's live instance UUIDs, then - up to
 // maxLogInstances - any instance UUID that appears in its event timeline
 // within the requested window. store.DeleteInstance removes the Instance
@@ -166,8 +185,11 @@ func (s *Service) logInstances(ctx context.Context, deploymentID uint, live []mo
 	if s.deps.DeploymentEvents == nil {
 		return out, nil
 	}
-	sinceMS := now.Add(-rng).UnixMilli()
-	evs, err := s.deploymentEventsInRange(ctx, deploymentID, sinceMS)
+	read, err := s.deps.DeploymentEvents(ctx, now.Add(-rng).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	evs, err := deploymentEventsInRange(ctx, read, deploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -429,14 +451,14 @@ func replicaRowsDTO(rows []monitor.ReplicaRow, instanceState map[string]string) 
 // withPrefillStageP95 adds the prefill stage's p95 over the PD window to a PD
 // summary, from the request store's latency histograms (the gateway's own
 // prefill stage counter has a mean only). A store that cannot answer leaves
-// it null.
-func (s *Service) withPrefillStageP95(ctx context.Context, id uint, now time.Time, pd *dto.MonitorPD) *dto.MonitorPD {
+// it null. The coverage is the members whose histograms it lacks.
+func (s *Service) withPrefillStageP95(ctx context.Context, id uint, now time.Time, pd *dto.MonitorPD) (*dto.MonitorPD, dto.Coverage) {
 	if pd == nil || s.deps.Requests == nil {
-		return pd
+		return pd, dto.Coverage{}
 	}
-	cells, err := s.deps.Requests.Grid(ctx, id, uxrecord.GridSegments, now.Add(-monitor.DiagnosisWindow).UnixMilli(), now.UnixMilli())
+	cells, cover, err := s.deps.Requests.Grid(ctx, id, uxrecord.GridSegments, now.Add(-monitor.DiagnosisWindow).UnixMilli(), now.UnixMilli())
 	if err != nil {
-		return pd
+		return pd, dto.Coverage{}
 	}
 	var row []uxrecord.Cell
 	for _, c := range cells {
@@ -448,5 +470,5 @@ func (s *Service) withPrefillStageP95(ctx context.Context, id uint, now time.Tim
 		v := round1(p95)
 		pd.PrefillStageP95Ms = &v
 	}
-	return pd
+	return pd, cover
 }

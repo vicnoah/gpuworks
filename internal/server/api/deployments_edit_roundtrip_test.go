@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
@@ -164,6 +167,127 @@ func TestEditStoresThePrioritySwitchItStates(t *testing.T) {
 	}
 	if after, err := st.GetDeployment(id); err != nil || after.PriorityScheduling {
 		t.Fatalf("priority after an edit stating it off = %v err=%v", after.PriorityScheduling, err)
+	}
+}
+
+func TestLegacyPriorityDraftFollowsChangedNodeRequirement(t *testing.T) {
+	h, st := automaticPlacementFixture(t)
+	dep := editableDeployment(t, h, automaticPlacementModel(t, st))
+	vendorNode(t, st, "new-ascend", "ascend", "cann", "910B4", 1, "192.0.2.73")
+	// Restore the old deployment's requirements, which did not record a vendor.
+	reqs := nodelabel.Requirements{nodelabel.KeyNode: {"auto-big"}}
+	if err := st.SetDeploymentRequirements(dep.ID, reqs, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	status, answer := putRequirements(t, h, dep.ID, `{"node_requirements":{"gpuworks.ai/node":["new-ascend"]}}`)
+	if status != http.StatusOK {
+		t.Fatalf("changing the node requirement = %d %s", status, answer)
+	}
+	draft, _ := getDraft(t, h, dep.ID)
+	if draft.Deployment.NodeUUID != "new-ascend" || draft.Deployment.PriorityScheduling == nil || *draft.Deployment.PriorityScheduling {
+		t.Fatal("the draft must show priority off for the newly pinned Ascend node")
+	}
+	status, answer = putEdit(t, h, dep.ID, map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision}, true)
+	if status != http.StatusOK {
+		t.Fatalf("preview of the unchanged draft = %d %s", status, answer)
+	}
+	explicit := draft.Deployment
+	on := true
+	explicit.PriorityScheduling = &on
+	status, answer = putEdit(t, h, dep.ID, map[string]any{"deployment": explicit, "base_revision": draft.Revision, "apply": "none"}, false)
+	if status != http.StatusBadRequest || !strings.Contains(answer, "PRIORITY_SCHEDULING_TARGET_UNVERIFIED") {
+		t.Fatalf("explicit priority = %d %s", status, answer)
+	}
+	explicit.PriorityScheduling = nil
+	status, answer = putEdit(t, h, dep.ID, map[string]any{"deployment": explicit, "base_revision": draft.Revision, "apply": "none"}, false)
+	if status != http.StatusOK {
+		t.Fatalf("omitted priority = %d %s", status, answer)
+	}
+	if after, err := st.GetDeployment(dep.ID); err != nil || after.PriorityScheduling {
+		t.Fatalf("stored priority should be off: err=%v", err)
+	}
+}
+
+func TestLegacyAscendPriorityCorrectionIsLive(t *testing.T) {
+	h, st, id := ascendSleepingFixture(t, "legacy_priority_live")
+	if err := st.SetDeploymentSleep(id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDeploymentRequirements(id, nodelabel.Requirements{nodelabel.KeyNode: {"npu-node"}}, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Update("priority_scheduling", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, id)
+	status, answer := putEdit(t, h, id, map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision}, true)
+	if status != http.StatusOK || decodePlan(t, answer).Restart {
+		t.Fatalf("stale switch changed launch: %d %s", status, answer)
+	}
+}
+
+func TestLegacyAscendDraftUsesItsNodesPriorityEligibility(t *testing.T) {
+	h, st, id := ascendSleepingFixture(t, "legacy_priority_vendor")
+	reqs, err := st.DeploymentRequirements(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(reqs, nodelabel.KeyVendor)
+	if err := st.SetDeploymentRequirements(id, reqs, store.PlacementSpread); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", id).Update("priority_scheduling", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := getDraft(t, h, id)
+	if draft.Deployment.PriorityScheduling == nil || *draft.Deployment.PriorityScheduling {
+		t.Fatal("the draft must show priority off on its Ascend node even without a stored vendor")
+	}
+	edit := map[string]any{"deployment": draft.Deployment, "base_revision": draft.Revision, "apply": "none"}
+	on := true
+	explicit := draft.Deployment
+	explicit.PriorityScheduling = &on
+	preview, err := json.Marshal(struct {
+		dto.DeployRequest
+		DeploymentID uint `json:"deployment_id"`
+	}{explicit, id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.evaluate(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", bytes.NewReader(preview))))
+	var evaluated dto.EvaluateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &evaluated); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || evaluated.PriorityScheduling == nil || evaluated.PriorityScheduling.OK ||
+		evaluated.PriorityScheduling.Refusal == nil || evaluated.PriorityScheduling.Refusal.Code != "PRIORITY_SCHEDULING_TARGET_UNVERIFIED" {
+		t.Fatalf("previewing priority on = %d %s", rec.Code, rec.Body)
+	}
+	status, answer := putEdit(t, h, id, map[string]any{"deployment": explicit, "base_revision": draft.Revision, "apply": "none"}, false)
+	if status != http.StatusBadRequest || !strings.Contains(answer, "PRIORITY_SCHEDULING_TARGET_UNVERIFIED") {
+		t.Fatalf("explicitly enabling priority = %d %s", status, answer)
+	}
+	status, answer = putEdit(t, h, id, edit, false)
+	if status != http.StatusOK {
+		t.Fatalf("resubmitting the draft = %d %s", status, answer)
+	}
+	after, err := st.GetDeployment(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PriorityScheduling {
+		t.Fatal("saving the draft left the unsupported switch on")
+	}
+	explicit.Name, explicit.ServedName = "npu-priority-new", "npu-priority-new"
+	create, err := json.Marshal(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", bytes.NewReader(create))))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "PRIORITY_SCHEDULING_TARGET_UNVERIFIED") {
+		t.Fatalf("creating with priority on = %d %s", rec.Code, rec.Body)
 	}
 }
 

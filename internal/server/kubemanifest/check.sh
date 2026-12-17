@@ -27,6 +27,7 @@ say() { printf '%-32s %-20s %s\n' "$1" "$2" "${3:-}"; }
 POD_TEMPLATE='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\x1f"}}{{with .spec.nodeName}}{{.}}{{else}}{{with .spec.affinity}}{{with .nodeAffinity}}{{with .requiredDuringSchedulingIgnoredDuringExecution}}{{range .nodeSelectorTerms}}{{range .matchFields}}{{range .values}}{{.}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}{{"\x1f"}}{{range .status.containerStatuses}}{{if .ready}}ready{{end}}{{end}}{{"\x1f"}}{{range .status.containerStatuses}}{{with .state}}{{with .waiting}}{{with .reason}}{{.}}{{end}}{{end}}{{end}}{{end}}{{"\x1f"}}{{range .status.containerStatuses}}{{with .state.terminated}}{{.exitCode}}{{else}}{{with .lastState}}{{with .terminated}}{{.exitCode}}{{end}}{{end}}{{end}}{{end}}{{"\x1f"}}{{range .status.conditions}}{{if eq .type "PodScheduled"}}{{if eq .status "False"}}{{with .message}}{{.}}{{end}}{{end}}{{end}}{{end}}{{"\x1f"}}{{range .status.containerStatuses}}{{with .state}}{{with .waiting}}{{with .message}}{{.}}{{end}}{{end}}{{end}}{{end}}{{"\n"}}{{end}}{{end}}'
 DESIRED_TEMPLATE='{{with .status}}{{if .observedGeneration}}{{.desiredNumberScheduled}}{{end}}{{end}}'
 MESSAGES_TEMPLATE='{{range .items}}{{.message}}{{"\n"}}{{end}}'
+TERM_MSG_TEMPLATE='{{range .status.containerStatuses}}{{with .state.terminated}}{{.message}}{{else}}{{with .lastState}}{{with .terminated}}{{.message}}{{end}}{{end}}{{end}}{{end}}'
 
 k() { kubectl "$@"; }
 pods() { k -n "$NS" get pods -l "app.kubernetes.io/name=$DS" --allow-missing-template-keys=true -o go-template="$POD_TEMPLATE" 2>/dev/null; }
@@ -36,6 +37,9 @@ desired() { k -n "$NS" get daemonset "$DS" --allow-missing-template-keys=true -o
 events() {
 	k -n "$NS" get events --field-selector "involvedObject.kind=$1,involvedObject.name=$2,reason=$3" \
 		--allow-missing-template-keys=true -o go-template="$MESSAGES_TEMPLATE" 2>/dev/null
+}
+term_msg() {
+	k -n "$NS" get pod "$1" --allow-missing-template-keys=true -o go-template="$TERM_MSG_TEMPLATE" 2>/dev/null | tr '\n' ' '
 }
 
 # longest prints the longest line of its input, the last of equal ones.
@@ -90,7 +94,7 @@ wait_pods() {
 }
 
 report() {
-	local want have=0 ok=0 name node ready reason code sched msg detail
+	local want have=0 ok=0 name node ready reason code sched msg detail tmsg
 	want=$(desired)
 	if [ "$want" = 0 ]; then
 		say - NO_NODE_SELECTED "the DaemonSet's node selection matches no node"
@@ -107,7 +111,9 @@ report() {
 			continue
 		fi
 		fail=1
-		if [ -n "$UNREACHABLE_EXIT" ] && [ "$code" = "$UNREACHABLE_EXIT" ]; then
+		if [ -n "$CONFLICT_EXIT" ] && [ "$code" = "$CONFLICT_EXIT" ]; then
+			say "$node" HOST_AGENT_CONFLICT "host-installed agent config found at ${STATE_DIR}/gpuworks-agent.conf; run gpuworks-agent uninstall and remove the standalone node, or delete the cluster entry and recreate it with a separate state directory"
+		elif [ -n "$UNREACHABLE_EXIT" ] && [ "$code" = "$UNREACHABLE_EXIT" ]; then
 			say "$node" SERVER_UNREACHABLE "$SERVER"
 		elif pull_failed "$reason"; then
 			# The waiting message only says it backs off; the kubelet's event
@@ -118,7 +124,25 @@ report() {
 		elif [ -n "$sched" ]; then
 			say "$node" NOT_SCHEDULED "$sched"
 		elif [ -n "$code" ] || [ "$reason" = CrashLoopBackOff ]; then
-			say "$node" CONTAINER_FAILED "exit code ${code:-?}; kubectl -n $NS logs $name --previous"
+			detail=$(events Pod "$name" GpuworksHostAgentConflict | longest)
+			if [ -z "$detail" ]; then
+				detail=$(events Pod "$name" GpuworksStateDirLocked | longest)
+			fi
+			if [ -z "$detail" ]; then
+				tmsg=$(term_msg "$name")
+				case "$tmsg" in
+					"HOST_AGENT_CONFLICT "* | "HOST_AGENT_CONFLICT")
+						detail=${tmsg#HOST_AGENT_CONFLICT}
+						detail=${detail# }
+						detail=${detail:-HOST_AGENT_CONFLICT}
+						;;
+				esac
+			fi
+			if [ -n "$detail" ]; then
+				say "$node" HOST_AGENT_CONFLICT "$detail"
+			else
+				say "$node" CONTAINER_FAILED "exit code ${code:-?}; kubectl -n $NS logs $name --previous"
+			fi
 		elif [ -n "$reason" ] && [ "$reason" != ContainerCreating ] && [ "$reason" != PodInitializing ]; then
 			say "$node" CONTAINER_FAILED "$reason: $msg"
 		else

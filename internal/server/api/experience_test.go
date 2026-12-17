@@ -182,6 +182,38 @@ func TestExperienceRoutesWithoutTheLauncher(t *testing.T) {
 	}
 }
 
+// A member of a control plane cluster offers no experience environment:
+// every route answers 409 EXPERIENCE_CLUSTER_MEMBER before reading the body,
+// after the administrator check (ADR 0120 decision 6.5).
+func TestExperienceRoutesOnAClusterMember(t *testing.T) {
+	run := experienceRun(t, ClusterMemberExperience{})
+	const want = `{"code":"EXPERIENCE_CLUSTER_MEMBER","error":"the experience environment is not offered on a control plane cluster; run it on a single server","params":{"reason":"cluster_member"}}`
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/experience", ""},
+		{http.MethodPut, "/api/v1/experience/enabled", `{"enabled":true}`},
+		{http.MethodPut, "/api/v1/experience/enabled", `{"enabled":false}`},
+		{http.MethodPut, "/api/v1/experience/enabled", `nope`},
+		{http.MethodPost, "/api/v1/experience/reset", ""},
+		{http.MethodPost, "/api/v1/experience/password", ""},
+	} {
+		rec := run.do(req.method, req.path, "application/json", req.body)
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("%s %s %s = %d %s", req.method, req.path, req.body, rec.Code, rec.Body.String())
+		}
+	}
+
+	signer, viewer := roleTestToken(t, run.store, "viewer")
+	run.deps.AuthSigner = signer
+	run.router = Router(run.deps)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/experience", nil)
+	req.Header.Set("Authorization", "Bearer "+viewer)
+	rec := httptest.NewRecorder()
+	run.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer GET = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A console beside another on the same host names its own session cookie,
 // so logging into one never logs the other out.
 func TestSessionPolicyCookieNamesTheSessionCookie(t *testing.T) {

@@ -1,10 +1,8 @@
 // Package healthcheck is the server's health check of deployments: once a
 // minute, each deployment that has it turned on gets one minimal request
-// through the gateway (a chat message "1" with max_tokens 1, an embedding of
-// "1", or a one-question decision about "1"), and the reply's time and
-// outcome say whether the service answers. A deployment whose check found no
-// replica ready is checked again as soon as one is (Checker.Recover), so a
-// replica coming back does not wait out the minute.
+// through the gateway. The reply's time and outcome say whether the
+// service answers. If no replica is ready, Checker.Recover checks again
+// as soon as one is ready, without waiting for the next round.
 // It only reports: nothing is restarted or taken out of routing because of
 // it. The gateway does not account a check as traffic (proxy.Proxy.Probe),
 // and the results live in memory: a restarted server checks again within a
@@ -43,6 +41,7 @@ type Kind string
 const (
 	KindChat       Kind = "chat"
 	KindEmbeddings Kind = "embeddings"
+	KindRerank     Kind = "rerank"
 	// KindCompletions asks a deployment that serves text completion only.
 	KindCompletions Kind = "completions"
 	// KindDecision asks a deployment that serves System One decisions only.
@@ -52,6 +51,9 @@ const (
 // Payload is the request body a check of kind sends, without its model,
 // which the gateway fills in.
 func Payload(kind Kind) map[string]any {
+	if kind == KindRerank {
+		return map[string]any{"query": "1", "documents": []string{"1"}}
+	}
 	if kind == KindEmbeddings {
 		return map[string]any{"input": "1"}
 	}

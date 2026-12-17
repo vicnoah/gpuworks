@@ -111,7 +111,7 @@ func TestSignInTicketsAreBoundOneTimeAndShortLived(t *testing.T) {
 	st := openUserIdentitiesStore(t)
 	u, link := linkedUser(t, st, "alice", "acme", "corp:42")
 
-	ticket, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil || len(ticket) < 40 {
 		t.Fatalf("ticket=%q err=%v", ticket, err)
 	}
@@ -138,7 +138,7 @@ func TestSignInTicketsAreBoundOneTimeAndShortLived(t *testing.T) {
 		t.Fatalf("a second redemption = %v, want ErrSignInTicketInvalid", err)
 	}
 
-	stolen, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	stolen, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSignInTicketsAreBoundOneTimeAndShortLived(t *testing.T) {
 
 	// A browser that started a sign-in through another source does not
 	// redeem this source's ticket, even with the right handle.
-	crossed, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	crossed, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestSignInTicketsAreBoundOneTimeAndShortLived(t *testing.T) {
 		t.Fatalf("redemption for another source = %v", err)
 	}
 
-	expired, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	expired, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestSignInTicketsAreBoundOneTimeAndShortLived(t *testing.T) {
 func TestSignInTicketsRefuseDisabledAccountsAndAreSwept(t *testing.T) {
 	st := openUserIdentitiesStore(t)
 	u, link := linkedUser(t, st, "bob", "acme", "corp:7")
-	ticket, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,14 +194,14 @@ func TestSignInTicketsRefuseDisabledAccountsAndAreSwept(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute); err != nil {
+		if _, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := st.DB().Model(&SignInTicket{}).Where("1 = 1").Update("expires_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute); err != nil {
+	if _, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	var n int64
@@ -394,7 +394,7 @@ func openSignInFileStore(t *testing.T) (*Store, *User, *UserIdentity) {
 func TestConcurrentRedemptionsOfOneTicketSignInOnce(t *testing.T) {
 	st, u, link := openSignInFileStore(t)
 	for round := 0; round < 20; round++ {
-		ticket, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+		ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -468,7 +468,7 @@ func TestAnUnknownTicketDoesNotWaitForTheWriter(t *testing.T) {
 // is refused: only the delete that removed the row signs in.
 func TestARedemptionWhoseTicketWasDeletedMeanwhileIsRefused(t *testing.T) {
 	st, u, link := openSignInFileStore(t)
-	ticket, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,11 +491,11 @@ func TestARedemptionWhoseTicketWasDeletedMeanwhileIsRefused(t *testing.T) {
 // error and reaches no row.
 func TestADiscardedTicketCannotBeRedeemed(t *testing.T) {
 	st, u, link := openSignInFileStore(t)
-	ticket, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	ticket, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := st.IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
+	other, err := st.InTenant(DefaultTenantID).IssueSignInTicket(u.ID, link.ID, "acme", testHandle, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

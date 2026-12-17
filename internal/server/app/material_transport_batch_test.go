@@ -15,6 +15,10 @@ import (
 	"testing"
 )
 
+// servesEveryDigest is the holder gate's digest check for tests of the batch
+// stream itself; the gate is tested on its own (material_holders_test.go).
+func servesEveryDigest([]string) bool { return true }
+
 func TestMaterialBatchFramesRejectIncompleteAndChangedBytes(t *testing.T) {
 	root := t.TempDir()
 	receiver, err := newMaterialReceiver(root, 7)
@@ -40,7 +44,7 @@ func TestMaterialBatchFramesRejectIncompleteAndChangedBytes(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, materialBatchPath, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
-	serveMaterialBatch(response, request, receiver)
+	serveMaterialBatch(response, request, receiver, servesEveryDigest)
 	if response.Code != http.StatusOK || response.Header().Get("X-Gpuworks-Material-Member") != "7" {
 		t.Fatalf("batch response: code=%d member=%q", response.Code, response.Header().Get("X-Gpuworks-Material-Member"))
 	}
@@ -79,7 +83,7 @@ func TestMaterialBatchFramesRejectIncompleteAndChangedBytes(t *testing.T) {
 	request = httptest.NewRequest(http.MethodPost, materialBatchPath, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	response = httptest.NewRecorder()
-	serveMaterialBatch(response, request, receiver)
+	serveMaterialBatch(response, request, receiver, servesEveryDigest)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("duplicate request returned HTTP %d", response.Code)
 	}
@@ -88,7 +92,7 @@ func TestMaterialBatchFramesRejectIncompleteAndChangedBytes(t *testing.T) {
 	request = httptest.NewRequest(http.MethodPost, materialBatchPath, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	response = httptest.NewRecorder()
-	serveMaterialBatch(response, request, receiver)
+	serveMaterialBatch(response, request, receiver, servesEveryDigest)
 	if response.Code != http.StatusNotFound || response.Body.Len() == len(framed) {
 		t.Fatalf("missing source returned HTTP %d", response.Code)
 	}

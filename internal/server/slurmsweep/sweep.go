@@ -44,9 +44,16 @@ type Store interface {
 	OfflineCloudNodes(cutoff time.Time) ([]Node, error)
 	// HasInstances: instances still belong to the node.
 	HasInstances(nodeID uint) (bool, error)
-	// DeleteNode removes the node, and takes it off its entry's list. A node
-	// deployments name is kept with a *KeptError.
-	DeleteNode(uuid string) error
+	// DeleteNodes removes the nodes, a chunk of them per transaction, and
+	// takes them off their entries' lists. It answers each node it settled
+	// by UUID: nil when it was removed, a *KeptError for one deployments
+	// name, another error when its removal failed; and an error when one
+	// failed. A node it does not answer is left untried and keeps its
+	// strike (the store answers every node; the sweep does not rely on
+	// it). What the server keeps of a removed node in memory, its agent's
+	// session included, is forgotten by the deletion's subscribers, not by
+	// the sweep.
+	DeleteNodes(uuids []string) (map[string]error, error)
 }
 
 // KeptError is a node deletion refused because deployments name the node:
@@ -69,7 +76,6 @@ type Sweeper struct {
 	log     *slog.Logger
 	store   Store
 	cloud   Cloud // nil asks no cloud
-	kick    func(nodeUUID string)
 	strikes map[string]bool
 	// kept holds the gone nodes deployments keep, so that each is logged
 	// once while it stays so.
@@ -77,16 +83,15 @@ type Sweeper struct {
 }
 
 // New is a Sweeper that asks cloud about the nodes of entries made from a
-// cloud cluster (nil asks none) and disconnects a removed node's agent with
-// kick.
-func New(log *slog.Logger, st Store, cloud Cloud, kick func(nodeUUID string)) *Sweeper {
-	return &Sweeper{log: log, store: st, cloud: cloud, kick: kick, strikes: map[string]bool{}, kept: map[string]bool{}}
+// cloud cluster (nil asks none).
+func New(log *slog.Logger, st Store, cloud Cloud) *Sweeper {
+	return &Sweeper{log: log, store: st, cloud: cloud, strikes: map[string]bool{}, kept: map[string]bool{}}
 }
 
 // Sweep removes the nodes that have been offline since before cutoff, are no
 // longer among their cluster's GPU nodes or no longer in the cloud's cluster,
-// and were found gone by the sweep before too. It is called from one
-// goroutine.
+// and were found gone by the sweep before too, all of them in one call of
+// Store.DeleteNodes. It is called from one goroutine.
 func (s *Sweeper) Sweep(ctx context.Context, cutoff time.Time) {
 	nodes, err := s.store.OfflineNodes(cutoff)
 	if err != nil {
@@ -107,6 +112,7 @@ func (s *Sweeper) Sweep(ctx context.Context, cutoff time.Time) {
 			}
 		}
 	}()
+	var due []Node
 	for _, node := range nodes {
 		if has, err := s.store.HasInstances(node.ID); err != nil || has {
 			continue
@@ -117,21 +123,37 @@ func (s *Sweeper) Sweep(ctx context.Context, cutoff time.Time) {
 			continue
 		}
 		delete(s.strikes, node.UUID)
-		if err := s.store.DeleteNode(node.UUID); err != nil {
-			var kept *KeptError
-			switch {
-			case errors.As(err, &kept):
-				if !s.kept[node.UUID] {
-					s.kept[node.UUID] = true
-					s.log.Info("kept a node that left its Slurm cluster: deployments name it", "node", node.UUID, "slurm_node", node.SlurmNode, "deployments", kept.Deployments)
-				}
-			default:
-				s.log.Warn("removing a node that left its Slurm cluster failed", "node", node.UUID, "err", err)
+		due = append(due, node)
+	}
+	if len(due) == 0 {
+		return
+	}
+	uuids := make([]string, len(due))
+	for i, node := range due {
+		uuids[i] = node.UUID
+	}
+	outcomes, err := s.store.DeleteNodes(uuids)
+	if err != nil {
+		s.log.Warn("removing some of the nodes that left their Slurm cluster failed", "nodes", len(due), "settled", len(outcomes), "err", err)
+	}
+	for _, node := range due {
+		err, settled := outcomes[node.UUID]
+		var kept *KeptError
+		switch {
+		case !settled:
+			// Not tried: it keeps its mark, so the next sweep that finds it
+			// gone tries again.
+			s.strikes[node.UUID] = true
+		case errors.As(err, &kept):
+			if !s.kept[node.UUID] {
+				s.kept[node.UUID] = true
+				s.log.Info("kept a node that left its Slurm cluster: deployments name it", "node", node.UUID, "slurm_node", node.SlurmNode, "deployments", kept.Deployments)
 			}
-			continue
+		case err != nil:
+			s.log.Warn("removing a node that left its Slurm cluster failed", "node", node.UUID, "err", err)
+		default:
+			s.log.Info("removed a node that left its Slurm cluster", "node", node.UUID, "slurm_node", node.SlurmNode)
 		}
-		s.kick(node.UUID)
-		s.log.Info("removed a node that left its Slurm cluster", "node", node.UUID, "slurm_node", node.SlurmNode)
 	}
 }
 

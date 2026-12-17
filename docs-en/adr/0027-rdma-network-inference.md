@@ -29,6 +29,9 @@ Tests on the same day establish the basis for inference: bootstrap need not use 
 - Deployments do not set NCCL's GID index: the RoCE v2 IPv4 GID automatically selected by NCCL 2.21+ matches the tests. Custom images with earlier versions must set `NCCL_IB_GID_INDEX` themselves.
 
 <!-- translation-source-sha256: 346974f4a356c443a076de1ee42904a7d7f6dd532d5ca5776aa156daa3ae63d6 # ADR 0027: Replace RDMA Network Selectors With Inference and Node Overrides; Prefer Host Test Tools, Then Built-In Tools -->
+
 <!-- translation-source-sha256: 75ed1329508651796699ccdc7eb812aae6f108769c2c887bc434c0dc32a456b2 ## Context -->
+
 <!-- translation-source-sha256: 18d7ec70cb8fb381bf696d8369a6b9cee902f510f0f7f816f83a058b18c1311f ## Decision -->
+
 <!-- translation-source-sha256: 110e671271a0d48e76f04ccfba0502a4863a27836743a19dcd9cab4cff26ad34 ## Consequences -->

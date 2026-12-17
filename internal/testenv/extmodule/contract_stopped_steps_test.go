@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cli"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
@@ -200,12 +202,44 @@ func runCLI(t *testing.T, opt cli.Options, args ...string) (int, string, string)
 	return code, string(out), stderr.String()
 }
 
+// communityDatabase is a SQLite database as the community build writes it,
+// created once for the test binary: an upgrade reads its version markers
+// before it switches the binary, so the installations below hold a real
+// one, not bytes SQLite cannot read.
+var communityDatabase = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "extmodule-community-db-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	db := filepath.Join(dir, "gpuworks.db")
+	st, err := store.Open(db, bus.New())
+	if err != nil {
+		return "", err
+	}
+	if err := st.Close(); err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(db)
+	return string(raw), err
+})
+
+// sqliteDatabase is communityDatabase's bytes.
+func sqliteDatabase(t *testing.T) string {
+	t.Helper()
+	raw, err := communityDatabase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 // An installation as the core's install leaves it, without a service user:
 // server.yaml, a SQLite database and its master key.
 func acmeInstallation(t *testing.T) selfinstall.Layout {
 	t.Helper()
 	layout, _ := systemdInstallation(t)
-	for name, body := range map[string]string{"gpuworks.db": "sqlite database", "master.key": "key"} {
+	for name, body := range map[string]string{"gpuworks.db": sqliteDatabase(t), "master.key": "key"} {
 		if err := os.WriteFile(filepath.Join(layout.DataDir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

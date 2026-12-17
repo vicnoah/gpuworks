@@ -11,16 +11,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
-	"gpuworks.ai/gpuworks/internal/server/recovery"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
 )
 
 type recoveryTriggerStub struct {
 	uuid    string
-	outcome recovery.Outcome
+	outcome dto.NodeRecoveryOutcome
 	err     error
 }
 
@@ -50,7 +50,7 @@ func TestNodeSSHProbeUsesPersistedNodeIdentity(t *testing.T) {
 	assertSanitizedSSHResponse(t, rec.Body.String(), node.Token)
 }
 
-func (s *recoveryTriggerStub) Trigger(_ context.Context, uuid string) (recovery.Outcome, error) {
+func (s *recoveryTriggerStub) Trigger(_ context.Context, uuid string) (dto.NodeRecoveryOutcome, error) {
 	s.uuid = uuid
 	return s.outcome, s.err
 }
@@ -114,7 +114,7 @@ func TestNodeSSHAPIIsWriteOnlyForSecretMaterial(t *testing.T) {
 }
 
 func TestManualNodeRecoveryProbeReturnsTriggerOutcome(t *testing.T) {
-	trigger := &recoveryTriggerStub{outcome: recovery.Outcome{
+	trigger := &recoveryTriggerStub{outcome: dto.NodeRecoveryOutcome{
 		NodeUUID: "node-1", Action: "restart", Phase: store.RecoveryPhaseRestarting, Recovered: true,
 	}}
 	h := apiHandlers{d: Deps{Recovery: trigger}}
@@ -128,7 +128,7 @@ func TestManualNodeRecoveryProbeReturnsTriggerOutcome(t *testing.T) {
 	if trigger.uuid != "node-1" {
 		t.Fatalf("trigger UUID=%q", trigger.uuid)
 	}
-	var got recovery.Outcome
+	var got dto.NodeRecoveryOutcome
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}

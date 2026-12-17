@@ -95,7 +95,7 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 	var records []uxrecord.Request
 	used := windows[0]
 	for _, w := range windows {
-		found, err := src.Lookup(ctx, LookupQuery{Tenant: tenant, TraceID: trace, RequestID: requestID, FromMS: w.from, ToMS: w.to, Limit: q.Limit})
+		found, cover, err := src.Lookup(ctx, LookupQuery{Tenant: tenant, TraceID: trace, RequestID: requestID, FromMS: w.from, ToMS: w.to, Limit: q.Limit})
 		if errors.Is(err, ErrBadHistoryQuery) {
 			return dto.MonitorRequestLookup{}, fmt.Errorf("%w: %w", s.badQuery(), err)
 		}
@@ -103,6 +103,7 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 			return dto.MonitorRequestLookup{}, err
 		}
 		used, records = w, found
+		out.Coverage = cover
 		if len(found) > 0 {
 			break
 		}

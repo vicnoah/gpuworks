@@ -2,6 +2,7 @@ package pushstate
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"sync"
@@ -28,6 +29,9 @@ type op struct {
 	after   func(res pstate.Result, err error)
 	done    chan error
 	refused error
+	// kind is the kind of the table the op changes, when it changes one:
+	// the parameter of its refusal.
+	kind string
 }
 
 // enqueue queues o for the next tick and waits for its commit. A ctx done
@@ -55,11 +59,24 @@ func (s *State) enqueue(ctx context.Context, o *op) error {
 	return <-o.done
 }
 
-// Run runs the writer tick, the step timer and the capacity selection until
-// ctx is done, then persists extclock's high-water mark. Every change of one
-// tick, from every owner, commits in one writer transaction, and ticks are
-// at least TickInterval apart.
-func (s *State) Run(ctx context.Context) error {
+// Run runs one leadership term of pushed state's writer: it reads pushed
+// state from the store again (resume), calls resumed, then runs the writer
+// tick, the step timer and the capacity selection until ctx is done, and
+// persists extclock's high-water mark. Every change of one tick, from every
+// owner, commits in one writer transaction, and ticks are at least
+// TickInterval apart. The caller starts the plugins once resumed was called,
+// so none pushes onto the state an earlier term on another member left
+// behind. Run may run again, for the member's next term.
+func (s *State) Run(ctx context.Context, resumed func()) error {
+	s.readBack.Store(false)
+	defer s.readBack.Store(false)
+	if !s.resume(ctx) {
+		s.refuseQueued(context.Canceled)
+		return nil
+	}
+	if resumed != nil {
+		resumed()
+	}
 	var wg sync.WaitGroup
 	if s.cfg.Bus != nil {
 		// Subscribe before reading the fleet again, so no change between
@@ -90,6 +107,58 @@ func (s *State) Run(ctx context.Context) error {
 	s.tickLoop(ctx)
 	wg.Wait()
 	return nil
+}
+
+// failedCommitRetry is how long after a failed commit the writer tries
+// again what it records itself.
+const failedCommitRetry = time.Second
+
+// Waits between two reads of pushed state that failed as a term begins.
+const (
+	resumeFirstWait = time.Second
+	resumeMaxWait   = 30 * time.Second
+)
+
+// resume reads pushed state from the store as a term begins (GWKS-1005): the
+// state this member loaded when its business started, or kept from its last
+// term, misses what the leaders since then committed, the overrides made and
+// withdrawn, the newer tables, the down records. A read that fails is tried
+// again until it succeeds or ctx ends (false). The down records and version
+// markers the read decided are written by the term's first tick.
+func (s *State) resume(ctx context.Context) bool {
+	for wait := resumeFirstWait; ; wait = min(2*wait, resumeMaxWait) {
+		l, err := s.read(ctx)
+		if err == nil {
+			s.mu.Lock()
+			holds, features := s.installLocked(l)
+			s.mu.Unlock()
+			s.readBack.Store(true)
+			s.effects(holds, false, features)
+			s.poke()
+			return true
+		}
+		s.log.Error("pushed state not read as the term begins; plugins wait for it", "err", err, "retry_in", wait)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+	}
+}
+
+// refuseQueued answers every push and operation waiting for a tick with
+// err's refusal, committing nothing.
+func (s *State) refuseQueued(err error) {
+	s.mu.Lock()
+	pending, ops := s.pending, s.ops
+	s.pending, s.ops = map[ownerKind]*pendingPush{}, nil
+	s.mu.Unlock()
+	for _, pp := range pending {
+		pp.done <- notSaved(pp.part.kind)
+	}
+	for _, o := range ops {
+		o.done <- err
+	}
 }
 
 func (s *State) tickLoop(ctx context.Context) {
@@ -159,16 +228,32 @@ func (s *State) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.FinalWrite)
 	defer cancel()
 	s.commit(ctx)
-	s.mu.Lock()
-	pending, ops := s.pending, s.ops
-	s.pending, s.ops = map[ownerKind]*pendingPush{}, nil
-	s.mu.Unlock()
-	for _, pp := range pending {
-		pp.done <- notSaved(pp.part.kind)
+	s.refuseQueued(context.Canceled)
+}
+
+// termEnded is the refusal of a push whose commit the scheduling
+// generation's fence refused: this member's leadership term has ended, and
+// the leader's term holds pushed state now (pstate.ErrTermEnded).
+func termEnded(kind string) pushResult {
+	w := wireError(messages.ErrorPluginStateTermEnded, extapi.ReasonUnavailable, map[string]any{"kind": kind},
+		"the %s push was not saved: this server's leadership term ended", kind)
+	w.RetryAfterMS = 1000
+	return pushResult{err: w}
+}
+
+// opRefusal is what an operation's caller is answered when its commit
+// failed with err: the coded PLUGIN_STATE_TERM_ENDED when the term had
+// ended, err as it is otherwise.
+func opRefusal(o *op, err error) error {
+	if !errors.Is(err, pstate.ErrTermEnded) {
+		return err
 	}
-	for _, o := range ops {
-		o.done <- context.Canceled
+	params := map[string]any{}
+	if o.kind != "" {
+		params["kind"] = o.kind
 	}
+	return messages.WrapProductError(messages.ErrorPluginStateTermEnded,
+		"the change was not saved: this server's leadership term ended; send it again", params, err)
 }
 
 func notSaved(kind string) pushResult {
@@ -198,6 +283,12 @@ func (s *State) commit(ctx context.Context) {
 		return
 	}
 	res, err := s.cfg.Store.WritePushedState(ctx, b)
+	if err != nil && !errors.Is(err, pstate.ErrTermEnded) && (len(w.down) > 0 || len(b.Markers) > 0) {
+		// What the writer records itself (down records, markers) is
+		// queued again below and has no caller to send it again: the
+		// next tick comes after the retry wait, not with the next push.
+		time.AfterFunc(failedCommitRetry, s.poke)
+	}
 
 	s.mu.Lock()
 	results := s.applyLocked(b, w, res, err)
@@ -227,7 +318,7 @@ func (s *State) commit(ctx context.Context) {
 			o.done <- o.refused
 			continue
 		}
-		o.done <- err
+		o.done <- opRefusal(o, err)
 	}
 }
 
@@ -309,14 +400,24 @@ func (s *State) applyLocked(b *pstate.Batch, w *tickWork, res pstate.Result, err
 		}
 	}
 	if err != nil {
-		s.log.Error("commit pushed state", "err", err, "pushes", len(w.pushes))
+		refuse := notSaved
+		if errors.Is(err, pstate.ErrTermEnded) {
+			refuse = termEnded
+			s.log.Warn("pushed state not written: this server's leadership term ended", "code", messages.ErrorPluginStateTermEnded, "err", err, "pushes", len(w.pushes), "ops", len(w.ops))
+		} else if errors.Is(err, pstate.ErrMemberStopping) {
+			// What a stop without a majority is expected to do to its last
+			// writes (ADR 0112 decision 9); the store logged which write.
+			s.log.Warn("pushed state not written: this member is stopping and gave the write up", "code", messages.ErrorPluginStateNotSaved, "err", err, "pushes", len(w.pushes), "ops", len(w.ops))
+		} else {
+			s.log.Error("commit pushed state", "err", err, "pushes", len(w.pushes))
+		}
 		for owner := range w.down {
 			s.downDirty[owner] = true
 		}
 		s.hwmDirty = s.hwmDirty || b.Clock != nil
 		s.markers = append(s.markers, b.Markers...)
 		for _, pp := range w.pushes {
-			results[pp] = notSaved(pp.part.kind)
+			results[pp] = refuse(pp.part.kind)
 		}
 		return results
 	}

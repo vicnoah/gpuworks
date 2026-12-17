@@ -38,7 +38,7 @@ export default function DeploySubmitBar({
           {t("edit.changeCount", { count: edit.changes })}
         </Typography.Text>
       )}
-      {selectedTemplate && !edit && (
+      {selectedTemplate && !selectedTemplate.export_single_only && !edit && (
         <Button onClick={clone}>{t("template.clone")}</Button>
       )}
       <Button

@@ -17,7 +17,7 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 		StorageID uint   `json:"storage_id"`
 		NodeUUID  string `json:"node_uuid"`
 	}
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyAs(w, r, &req, jsonBody{Optional: true}) {
 		return
 	}
 	modelID := parseUint(chi.URLParam(r, "id"))
@@ -26,7 +26,7 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if _, err := a.d.Store.GetModel(modelID); err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	var storage *store.Storage
@@ -34,7 +34,7 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 	if req.StorageID == 0 && strings.TrimSpace(req.NodeUUID) != "" {
 		node, nodeErr := a.d.Store.NodeByUUID(req.NodeUUID)
 		if nodeErr != nil {
-			writeStoreErr(w, nodeErr)
+			writeStoreErr(w, r, nodeErr)
 			return
 		}
 		storage, err = a.localStorageForNode(modelID, node, 0)
@@ -42,7 +42,7 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 		storage, err = a.targetStorage(req.StorageID)
 	}
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	ref := store.FileRef{ModelID: modelID, StorageID: storage.ID}
@@ -53,14 +53,14 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 		}
 		node, err := a.d.Store.NodeByUUID(req.NodeUUID)
 		if err != nil {
-			writeStoreErr(w, err)
+			writeStoreErr(w, r, err)
 			return
 		}
 		ref.NodeID = node.ID
 	}
 	row, err := a.d.Store.ModelFileAt(ref)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	canceled, err := a.d.Store.CancelModelDownload(row.ID, row.TransferID, "Download canceled by user")

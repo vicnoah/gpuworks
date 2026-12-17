@@ -107,3 +107,45 @@ func TestResolveReportsAnUnreadableFile(t *testing.T) {
 		t.Fatalf("resolve = %v, want an error naming the file", err)
 	}
 }
+
+func TestExplicitTokenAndDriverFollowFlagOverEnvPrecedence(t *testing.T) {
+	state := t.TempDir()
+	if err := agentconf.Write(state, agentconf.Config{Server: "http://file:8800", Token: "file-token", RuntimeDriver: "docker"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Token only in gpuworks-agent.conf is not explicit.
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	l := newLaunchFlags(fs)
+	_ = fs.Parse([]string{"--state", state, "--driver", "kube"})
+	if l.explicitToken(func(string) string { return "" }) {
+		t.Fatal("token read only from gpuworks-agent.conf was reported as explicit")
+	}
+	if got := l.explicitDriver(func(string) string { return "" }); got != "kube" {
+		t.Fatalf("explicitDriver = %q, want kube", got)
+	}
+
+	// GPUWORKS_TOKEN makes the token explicit unless overridden by an empty --token flag.
+	env := func(k string) string {
+		if k == "GPUWORKS_TOKEN" {
+			return "env-token"
+		}
+		if k == "GPUWORKS_RUNTIME_DRIVER" {
+			return "kube"
+		}
+		return ""
+	}
+	fs = flag.NewFlagSet("run", flag.ContinueOnError)
+	l = newLaunchFlags(fs)
+	_ = fs.Parse([]string{"--state", state})
+	if !l.explicitToken(env) || l.explicitDriver(env) != "kube" {
+		t.Fatalf("env explicitToken=%v explicitDriver=%q, want true/kube", l.explicitToken(env), l.explicitDriver(env))
+	}
+
+	fs = flag.NewFlagSet("run", flag.ContinueOnError)
+	l = newLaunchFlags(fs)
+	_ = fs.Parse([]string{"--state", state, "--token", ""})
+	if l.explicitToken(env) {
+		t.Fatal("explicit empty --token flag must override GPUWORKS_TOKEN")
+	}
+}

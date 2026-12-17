@@ -68,6 +68,11 @@ type MaterializeInput struct {
 	// dictionary default is added to an edit: a stored row never gains one
 	// it did not have (applyDictionaryDefaults).
 	Base *LaunchConfig
+	// FieldRoot is where the request body holds the deployment: "" for a
+	// create or an evaluation, "deployment." for an edit, whose body wraps
+	// it. A key refused as unknown is named by its path from the body's
+	// root (ADR 0114 decision 2).
+	FieldRoot string
 }
 
 // MovedFlag records a dictionary flag that was written in extra_args and now
@@ -126,6 +131,9 @@ func materialize(in MaterializeInput, legacy bool) (Materialized, error) {
 	// normalization reads it, and nothing launches from a degree key.
 	if !legacy {
 		if err := refuseFieldOwnedParams(in.Raw); err != nil {
+			return Materialized{}, err
+		}
+		if err := refuseUnknownQuickParams(in.Raw, in.FieldRoot); err != nil {
 			return Materialized{}, err
 		}
 	}

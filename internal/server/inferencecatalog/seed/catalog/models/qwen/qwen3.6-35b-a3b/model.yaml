@@ -122,173 +122,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-sglang-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.6-35B-A3B
-        revision: 995ad96eacd98c81ed38be0c5b274b04031597b0
-    - modelscope:
-        repo_id: Qwen/Qwen3.6-35B-A3B
-        revision: 913c459c5c83fa016a0e54a52e5b95f6c894e0fe
-  weight_bytes: 71926865825
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  args:
-  - --enable-metrics
-  - --reasoning-parser
-  - qwen3
-  - --tool-call-parser
-  - qwen3_coder
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.6-35B-A3B
-        revision: 995ad96eacd98c81ed38be0c5b274b04031597b0
-    - modelscope:
-        repo_id: Qwen/Qwen3.6-35B-A3B
-        revision: 913c459c5c83fa016a0e54a52e5b95f6c894e0fe
-  weight_bytes: 71926865825
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  args:
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 95a723d08a9490559dae23d0cff1d9466213d989
-    - modelscope:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
-  weight_bytes: 37493015668
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
-  args:
-  - --enable-metrics
-  - --reasoning-parser
-  - qwen3
-  - --tool-call-parser
-  - qwen3_coder
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-vllm-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 95a723d08a9490559dae23d0cff1d9466213d989
-    - modelscope:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
-  weight_bytes: 37493015668
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
-  args:
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-vllm-nvidia-rtx-pro-6000
-  display_name_zh_cn: RTX PRO 6000 · FP8
-  display_name_en: RTX PRO 6000 · FP8
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 95a723d08a9490559dae23d0cff1d9466213d989
-    - modelscope:
-        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
-        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
-  weight_bytes: 37493015668
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-    name: RTX[ _-]?PRO[ _-]?6000
-  args:
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  env:
-    VLLM_USE_DEEP_GEMM: '0'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: int8-sglang-ascend-3b04014d
   display_name_zh_cn: 910B (A2) · INT8 W8A8
   display_name_en: 910B (A2) · INT8 W8A8
@@ -403,124 +236,6 @@ specs:
               return reject("the weights and a minimal KV pool need 42 GiB; these cards offer less")
           if gpu.min_memory_gib < 32: return reject("each GPU requires at least 32 GiB")
           return {"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: int8-vllm-hygon-aa71c4eb
-  display_name_zh_cn: K100 / BW · INT8 W8A8
-  display_name_en: K100 / BW · INT8 W8A8
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: hygon/Qwen3.6-35B-A3B-Channel-INT8-w8a8
-        revision: 8c40a14bec9e92dd1d97cee3ef5da7ff774d1f96
-  weight_bytes: 37602143657
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - auto
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  env:
-    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
-  pre_start_argv:
-  - vllm-hcu-apply-patches
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: nvfp4-vllm-nvidia-cc100
-  display_name_zh_cn: Blackwell · NVFP4
-  display_name_en: Blackwell · NVFP4
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: nvfp4
-    sources:
-    - huggingface:
-        repo_id: nvidia/Qwen3.6-35B-A3B-NVFP4
-        revision: 1355db6a052410cfd62085d94b58866fd0f2c3c5
-    - modelscope:
-        repo_id: nv-community/Qwen3.6-35B-A3B-NVFP4
-        revision: e0a4746d02931db4df3426b05996ab3972ff17d5
-  weight_bytes: 23462477857
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-  args:
-  - --trust-remote-code
-  - --moe-backend
-  - marlin
-  - --enable-prefix-caching
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: nvfp4-vllm-nvidia-dgx-station-gb300
-  display_name_zh_cn: DGX Station (GB300) · NVFP4
-  display_name_en: DGX Station (GB300) · NVFP4
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: nvfp4
-    sources:
-    - huggingface:
-        repo_id: nvidia/Qwen3.6-35B-A3B-NVFP4
-        revision: 1355db6a052410cfd62085d94b58866fd0f2c3c5
-    - modelscope:
-        repo_id: nv-community/Qwen3.6-35B-A3B-NVFP4
-        revision: e0a4746d02931db4df3426b05996ab3972ff17d5
-  weight_bytes: 23462477857
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-    name: (?:DGX[ _-]?Station|GB300)
-  args:
-  - --trust-remote-code
-  - --moe-backend
-  - marlin
-  - --load-format
-  - fastsafetensors
-  - --enable-prefix-caching
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
   api:
     health_endpoint: /health
     operations:
@@ -734,6 +449,291 @@ specs:
   placement:
     language: starlark
     resolver: "def resolve(gpu):\n    if gpu.count != 2: return reject(\"the published recipe runs exactly 2 devices\")\n    if gpu.min_memory_gib < 32: return reject(\"each device requires at least 32 GiB\")\n    return {\"GPU_COUNT\": 2, \"TP_SIZE\": 2, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.6-35B-A3B
+        revision: 995ad96eacd98c81ed38be0c5b274b04031597b0
+    - modelscope:
+        repo_id: Qwen/Qwen3.6-35B-A3B
+        revision: 913c459c5c83fa016a0e54a52e5b95f6c894e0fe
+  weight_bytes: 71926865825
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --enable-metrics
+  - --reasoning-parser
+  - qwen3
+  - --tool-call-parser
+  - qwen3_coder
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.6-35B-A3B
+        revision: 995ad96eacd98c81ed38be0c5b274b04031597b0
+    - modelscope:
+        repo_id: Qwen/Qwen3.6-35B-A3B
+        revision: 913c459c5c83fa016a0e54a52e5b95f6c894e0fe
+  weight_bytes: 71926865825
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 95a723d08a9490559dae23d0cff1d9466213d989
+    - modelscope:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
+  weight_bytes: 37493015668
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  args:
+  - --enable-metrics
+  - --reasoning-parser
+  - qwen3
+  - --tool-call-parser
+  - qwen3_coder
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-vllm-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 95a723d08a9490559dae23d0cff1d9466213d989
+    - modelscope:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
+  weight_bytes: 37493015668
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  args:
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-vllm-nvidia-rtx-pro-6000
+  display_name_zh_cn: RTX PRO 6000 · FP8
+  display_name_en: RTX PRO 6000 · FP8
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 95a723d08a9490559dae23d0cff1d9466213d989
+    - modelscope:
+        repo_id: Qwen/Qwen3.6-35B-A3B-FP8
+        revision: 62836cf634afbb2a90f3e0558ded9112afbf4660
+  weight_bytes: 37493015668
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+    name: RTX[ _-]?PRO[ _-]?6000
+  args:
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  env:
+    VLLM_USE_DEEP_GEMM: '0'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: nvfp4-vllm-nvidia-cc100
+  display_name_zh_cn: Blackwell · NVFP4
+  display_name_en: Blackwell · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: nvidia/Qwen3.6-35B-A3B-NVFP4
+        revision: 1355db6a052410cfd62085d94b58866fd0f2c3c5
+    - modelscope:
+        repo_id: nv-community/Qwen3.6-35B-A3B-NVFP4
+        revision: e0a4746d02931db4df3426b05996ab3972ff17d5
+  weight_bytes: 23462477857
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+  args:
+  - --trust-remote-code
+  - --moe-backend
+  - marlin
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: nvfp4-vllm-nvidia-dgx-station-gb300
+  display_name_zh_cn: DGX Station (GB300) · NVFP4
+  display_name_en: DGX Station (GB300) · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: nvidia/Qwen3.6-35B-A3B-NVFP4
+        revision: 1355db6a052410cfd62085d94b58866fd0f2c3c5
+    - modelscope:
+        repo_id: nv-community/Qwen3.6-35B-A3B-NVFP4
+        revision: e0a4746d02931db4df3426b05996ab3972ff17d5
+  weight_bytes: 23462477857
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+    name: (?:DGX[ _-]?Station|GB300)
+  args:
+  - --trust-remote-code
+  - --moe-backend
+  - marlin
+  - --load-format
+  - fastsafetensors
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: int8-vllm-hygon-aa71c4eb
+  display_name_zh_cn: K100 / BW · INT8 W8A8
+  display_name_en: K100 / BW · INT8 W8A8
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3.6-35B-A3B-Channel-INT8-w8a8
+        revision: 8c40a14bec9e92dd1d97cee3ef5da7ff774d1f96
+  weight_bytes: 37602143657
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - auto
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  env:
+    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
+  pre_start_argv:
+  - vllm-hcu-apply-patches
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

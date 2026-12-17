@@ -104,7 +104,9 @@ func (s *Service) Clusters(ctx context.Context, providerID uint) ([]Cluster, err
 	if !ok {
 		return nil, ErrNoClusters
 	}
-	return cp.ListClusters(ctx, creds)
+	clusters, err := cp.ListClusters(ctx, creds)
+	s.clusterIssues.record(providerID, err)
+	return clusters, err
 }
 
 // ClusterKubeconfig issues a short-lived kubeconfig for one of a provider

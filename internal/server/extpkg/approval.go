@@ -44,7 +44,8 @@ type ApprovalDiff struct {
 	CapabilitiesAdded, CapabilitiesRemoved []string
 	// Features are feature keys.
 	FeaturesAdded, FeaturesRemoved []string
-	// Routes are "METHOD pattern access".
+	// Routes are "METHOD pattern access", with " tenant" after a route of
+	// tenant scope.
 	RoutesAdded, RoutesRemoved []string
 	// HostSetup are "type vendor_id:product_id".
 	HostSetupAdded, HostSetupRemoved []string
@@ -98,7 +99,13 @@ func approvalFacts(v *Verified) facts {
 		f.features = append(f.features, d.Key)
 	}
 	for _, r := range m.Routes {
-		f.routes = append(f.routes, r.Method+" "+r.Pattern+" "+r.Access)
+		route := r.Method + " " + r.Pattern + " " + r.Access
+		if r.Scope == extapi.RouteScopeTenant {
+			// Reached by every tenant's accounts: an upgrade that widens a
+			// route to them shows it as a changed route.
+			route += " tenant"
+		}
+		f.routes = append(f.routes, route)
 	}
 	for _, s := range m.HostSetup {
 		f.hostSetup = append(f.hostSetup, s.Type+" "+s.VendorID+":"+s.ProductID)

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Space, Typography, message } from "antd";
 import { Alert, Tag } from "../pages/DeploymentControls";
 import { Button } from "../components/ui/button";
+import { message as feedback } from "../ui-kit/feedback";
 import { useTranslation } from "react-i18next";
-import { api, type Deployment, type SleepHold, type WakeOptions, type WakeResult } from "../api";
+import { api, type Deployment, type SleepHold, type SleepOrderResult, type WakeOptions, type WakeResult } from "../api";
 import { APIError, apiErrorText } from "../apiError";
 import SleepModeDialog, { type SleepMode } from "../components/SleepModeDialog";
 import { latestSleepFailure } from "./instanceEvents";
@@ -72,8 +73,21 @@ export default function SleepControls({ dep, onDone }: { dep: Deployment; onDone
   };
 
   const doSleep = async (level: 1 | 2, mode: SleepMode, wakeOnRequest?: boolean) => {
-    if (!(await ordered(() => api.sleepDeployment(dep.id, level, mode, undefined, wakeOnRequest), "sleep.failed"))) return;
-    message.success(level === 1 ? t("sleep.quickStarted") : t("sleep.deepStarted"));
+    let result: SleepOrderResult | undefined;
+    if (!(await ordered(async () => { result = await api.sleepDeployment(dep.id, level, mode, undefined, wakeOnRequest); }, "sleep.failed"))) return;
+    const heldBack = result?.held_back ?? [];
+    if (heldBack.length > 0) {
+      // The replicas still waking were held back and the rest sleep: say
+      // how many of each, and why, in the words of a sleep of one of them.
+      const first = heldBack[0];
+      feedback.warning(t("sleep.heldBack", {
+        slept: replicaCount(instances, result?.instances ?? []),
+        held: replicaCount(instances, heldBack.map((h) => h.instance)),
+        reason: apiErrorText(tCommon, new APIError(first.code, first.params, first.message, 200)),
+      }));
+    } else {
+      message.success(level === 1 ? t("sleep.quickStarted") : t("sleep.deepStarted"));
+    }
     setPendingLevel(null);
     setWakeRefused(false);
     setRefusal(null);

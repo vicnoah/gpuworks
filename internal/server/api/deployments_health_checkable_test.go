@@ -45,7 +45,8 @@ func TestEvaluateHealthCheckableFollowsTheTemplateContract(t *testing.T) {
 		{"decision", `{"type":"systemone.decide","endpoint":"/v1/systemone"}`, true},
 		{"embeddings", `{"type":"openai.embeddings","endpoint":"/v1/embeddings"}`, true},
 		{"chat", `{"type":"openai.chat","endpoint":"/v1/chat/completions"}`, true},
-		{"rerank_only", `{"type":"openai.rerank","endpoint":"/v1/rerank"}`, false},
+		{"rerank_only", `{"type":"openai.rerank","endpoint":"/v1/rerank"}`, true},
+		{"image_only", `{"type":"openai.image.generate","endpoint":"/v1/images/generations"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := "health_checkable_" + tc.name
@@ -102,7 +103,7 @@ func TestEvaluateHealthCheckableFollowsTheTemplateContract(t *testing.T) {
 // override them, so the answer follows the model.
 func TestEvaluateHealthCheckableKeepsOperationsSetOnTheModel(t *testing.T) {
 	st, h, templateID := templateOperationsFixture(t, "health_checkable_kept")
-	model, err := st.UpsertModel(&store.Model{Source: "modelscope", SourceID: "Acme/Embed", Revision: "0123456789abcdef0123456789abcdef01234567", Name: "Acme/Embed", Operations: `[{"type":"openai.rerank","endpoint":"/v1/rerank"}]`})
+	model, err := st.UpsertModel(&store.Model{Source: "modelscope", SourceID: "Acme/Embed", Revision: "0123456789abcdef0123456789abcdef01234567", Name: "Acme/Embed", Operations: `[{"type":"openai.image.generate","endpoint":"/v1/images/generations"}]`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,8 @@ func TestDeploymentWireCarriesHealthCheckable(t *testing.T) {
 	for i, tc := range []struct{ operations, want string }{
 		{`[{"type":"openai.chat","endpoint":"/v1/chat/completions"}]`, `"health_checkable":true`},
 		{`[{"type":"systemone.decide","endpoint":"/v1/systemone"}]`, `"health_checkable":true`},
-		{`[{"type":"openai.rerank","endpoint":"/v1/rerank"}]`, `"health_checkable":false`},
+		{`[{"type":"openai.rerank","endpoint":"/v1/rerank"}]`, `"health_checkable":true`},
+		{`[{"type":"openai.image.generate","endpoint":"/v1/images/generations"}]`, `"health_checkable":false`},
 		{`[]`, `"health_checkable":false`},
 	} {
 		setModelOperations(t, st, modelID, tc.operations)

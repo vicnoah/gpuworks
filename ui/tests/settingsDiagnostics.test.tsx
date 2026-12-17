@@ -111,6 +111,22 @@ test("an open collection shows its nodes and stops", async () => {
   await waitFor(() => assert.equal(api.stops(), 1));
 });
 
+test("a collection that ended with the leader change says so, and a new one can start", async () => {
+  // The record a new leader shows for a session that ran on the member that
+  // led before: no nodes and no bytes of its own.
+  const session = {
+    id: "s0", started_by: "admin", started_at: "2026-11-02T10:00:00Z", until: "2026-11-02T10:10:00Z", max_bytes: 0,
+    deployment_ids: [], open: false, ended: "leader_change", ended_at: "2026-11-02T10:03:00Z",
+    server_log_bytes: 0, request_bytes: 0, requests: 0, nodes: [],
+  };
+  stub({ debug: () => ({ session, limits }) });
+  renderWith(<DebugSessionCard />);
+  assert.ok(await screen.findByText(new RegExp(d.debug.ended.leader_change)));
+  assert.ok(screen.getByText(d.debug.last));
+  assert.equal(screen.queryByRole("button", { name: d.debug.stop }), null);
+  await waitFor(() => assert.equal((screen.getByRole("button", { name: d.debug.start }) as HTMLButtonElement).disabled, false));
+});
+
 test("a member sees the collection but cannot start one; a load failure is said", async () => {
   stub({ role: "member" });
   renderWith(<DebugSessionCard />);
@@ -188,6 +204,39 @@ test("the collection's items read in Chinese from their codes", async () => {
   assert.ok(within(offline).getByText(zc.apiError.DIAGNOSTICS_NODE_OFFLINE));
 });
 
+test("on a control-plane cluster each collection names the member that keeps it, and a silent member is named", async () => {
+  const kept = (id: string, member: string, extra: Partial<import("../src/diagnosticsApi.ts").DiagnosticsBundle> = {}) => ({
+    id, requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
+    deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: false, state: "ready", size_bytes: 10, member,
+    items: [{ id: "server_log", path: "server/gpuworks-server.log", status: "pass", bytes: 10 }], ...extra,
+  });
+  stub({ bundles: () => ({
+    bundles: [kept("b-1", "member-a:9001"), kept("b-2", "member-b:9001", { items: [], items_omitted: true })],
+    unavailable_members: ["member-c:9001"], limits: bundleLimits,
+  }) });
+  const user = renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByText(d.bundle.unavailableMembers.replace("{{members}}", "member-c:9001")));
+  assert.ok(screen.getByRole("columnheader", { name: d.bundle.member }));
+  assert.ok(screen.getByRole("cell", { name: "member-a:9001" }));
+  // Each collection downloads through this member, whichever member keeps it.
+  const links = screen.getAllByRole("link", { name: new RegExp(d.bundle.download) });
+  assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/api/v1/diagnostics/bundles/b-1/download", "/api/v1/diagnostics/bundles/b-2/download"]);
+  const expand = screen.getAllByRole("button", { name: /expand row/i });
+  await user.click(expand[1]);
+  assert.ok(await screen.findByText(d.bundle.itemsOmitted.replace("{{member}}", "member-b:9001")));
+});
+
+test("a single server's list has no member column and no notice", async () => {
+  stub({ bundles: () => ({ bundles: [{
+    id: "b-1", requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
+    deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: false, state: "ready", size_bytes: 10, items: [],
+  }], limits: bundleLimits }) });
+  renderWith(<DiagnosticsBundleCard />);
+  assert.ok(await screen.findByRole("link", { name: new RegExp(d.bundle.download) }));
+  assert.equal(screen.queryByRole("columnheader", { name: d.bundle.member }), null);
+  assert.equal(screen.queryByText(new RegExp(d.bundle.unavailableMembers.split("{{members}}")[1].trim())), null);
+});
+
 test("a running collection blocks another; a failed one says why", async () => {
   const failed = {
     id: "b2", requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
@@ -198,6 +247,23 @@ test("a running collection blocks another; a failed one says why", async () => {
   assert.ok(await screen.findByText("disk full"));
   const busy = screen.getByRole("button", { name: new RegExp(d.bundle.running) }) as HTMLButtonElement;
   assert.ok(busy.className.includes("loading"));
+});
+
+test("a collection the leader change stopped, or one a stopped server left, says so in the reader's language", async () => {
+  const zh = await createI18n(["settings", "common"], "zh");
+  const zc = zh.locale.common as { apiError: Record<string, string> };
+  const failed = {
+    requested_by: "admin", created_at: "2026-11-02T10:00:00Z", from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z",
+    deployment_ids: [], instance_uuids: [], node_uuids: [], doctor: false, state: "failed", size_bytes: 0, items: [],
+  };
+  stub({ bundles: () => ({ bundles: [
+    { ...failed, id: "b4", code: "DIAGNOSTICS_COLLECTION_TERM_ENDED", error: "this server stopped leading before the diagnostics collection finished; start a new collection" },
+    { ...failed, id: "b5", code: "DIAGNOSTICS_COLLECTION_INTERRUPTED", error: "the server that ran this diagnostics collection stopped before it finished; start a new collection" },
+  ], limits: bundleLimits }) });
+  render(<I18nextProvider i18n={zh.i18n}><DiagnosticsBundleCard /></I18nextProvider>);
+  assert.ok(await screen.findByText(zc.apiError.DIAGNOSTICS_COLLECTION_TERM_ENDED));
+  assert.ok(screen.getByText(zc.apiError.DIAGNOSTICS_COLLECTION_INTERRUPTED));
+  assert.equal(screen.queryByText(/stopped leading/), null);
 });
 
 test("each card states what it does in one line and keeps the details behind the help mark", async () => {

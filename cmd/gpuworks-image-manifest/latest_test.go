@@ -57,3 +57,13 @@ func TestManualReleaseDoesNotDisplaceAutomaticWinner(t *testing.T) {
 		t.Fatalf("selection %+v: %v", got, err)
 	}
 }
+
+func TestSupersededReleaseKeepsItsDGPUQuotaDeclaration(t *testing.T) {
+	old := manifest.ManifestVersion{Name: "cann9.2-910b-vllm0.32.0-r1", Arch: "multi", Capabilities: manifest.ImageCapabilities{DGPU: new(false)}}
+	current := manifest.ManifestVersion{Name: "cann9.2-910b-vllm0.32.0-r2", Arch: "multi"}
+	got, err := latestPlatformVersions([]manifest.ManifestVersion{old, current}, nil)
+	if err != nil || len(got) != 2 || got[0].Name != old.Name || got[0].AutoSelect != "manual" ||
+		got[0].Capabilities.DGPU == nil || *got[0].Capabilities.DGPU || got[1].AutoSelect != "" {
+		t.Fatalf("catalog = %+v, err=%v", got, err)
+	}
+}

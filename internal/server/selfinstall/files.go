@@ -11,10 +11,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/securefile"
+	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
 // writeFileAtomic replaces path in one step: readers either see the old file or
@@ -154,6 +155,15 @@ const privilegedScriptDone = "gpuworks-privileged-done"
 // its closing line: it did not run as given, and wrote nothing.
 var ErrPrivilegedStepUnconfirmed = errors.New("a privileged step exited without confirming its work: its script did not run as given")
 
+// UnconfirmedPrivilegedStep is the failure of the privileged step named step
+// that exited 0 without its closing line: the coded form a command ends
+// with, wrapping ErrPrivilegedStepUnconfirmed for errors.Is.
+func UnconfirmedPrivilegedStep(step string) error {
+	return messages.WrapProductError(messages.ErrorPrivilegedStepUnconfirmed,
+		fmt.Sprintf("%s: %s", step, ErrPrivilegedStepUnconfirmed),
+		map[string]any{"step": step}, ErrPrivilegedStepUnconfirmed)
+}
+
 // runConfirmed runs a privileged `sh -c SCRIPT NAME ...` whose script ends by
 // printing privilegedScriptDone, and fails when it exits 0 without it.
 func (i *Installer) runConfirmed(ctx context.Context, cmd Command) error {
@@ -163,7 +173,7 @@ func (i *Installer) runConfirmed(ctx context.Context, cmd Command) error {
 		return err
 	}
 	if strings.TrimSpace(out.String()) != privilegedScriptDone {
-		return fmt.Errorf("%s: %w", cmd.Args[2], ErrPrivilegedStepUnconfirmed)
+		return UnconfirmedPrivilegedStep(cmd.Args[2])
 	}
 	return nil
 }
@@ -255,22 +265,26 @@ func (i *Installer) withPrivilegedStage(ctx context.Context, path string, publis
 	return publish(stage, target, rename)
 }
 
+// writeTrust is whom the installer trusts with a directory it writes a
+// privileged path into: root or the account running it, and group write
+// for root's group or group, the service group (-1 for none).
+func writeTrust(group int) pathtrust.Trust {
+	return pathtrust.Trust{Owners: []int{0, os.Getuid()}, Groups: []int{0, group}}
+}
+
 func trustedWriteOwner(info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && (stat.Uid == 0 || int(stat.Uid) == os.Getuid())
+	return writeTrust(-1).Owns(info)
 }
 
 func trustedWriteParent(parent string, group int) (os.FileInfo, error) {
+	trust := writeTrust(group)
 	var first os.FileInfo
 	for current := parent; ; current = filepath.Dir(current) {
 		info, err := os.Lstat(current)
 		if err != nil {
 			return nil, fmt.Errorf("inspect privileged write parent; run the whole install or upgrade with sudo: %w", err)
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || !trustedWriteOwner(info) ||
-			(info.Mode().Perm()&0o020 != 0 && stat.Gid != 0 && int(stat.Gid) != group) ||
-			(info.Mode().Perm()&0o002 != 0 && (current == parent || info.Mode()&os.ModeSticky == 0)) {
+		if trust.Directory(info, current == parent) != pathtrust.Trusted {
 			return nil, fmt.Errorf("untrusted writer can replace privileged path %s; run the whole install or upgrade with sudo", current)
 		}
 		dir, err := os.Open(current)

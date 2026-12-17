@@ -100,7 +100,8 @@ func NewLayout(dir, dataDir, logsDir string) Layout {
 // DirOf is the installation directory the commands that act on an existing
 // installation (upgrade, restart) use when --dir is not given: the directory
 // of exe when exe is the binary installed there (it holds server.yaml, or the
-// install.json of an installation made before it), DefaultDir otherwise. A
+// install.json of an installation made before it, which the command then
+// refuses: refusePreServerYAML), DefaultDir otherwise. A
 // host can carry more than one installation, and `/opt/b/gpuworks upgrade`
 // silently upgrading the default installation instead is the surprise this avoids.
 func DirOf(exe string) string {

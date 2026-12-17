@@ -265,6 +265,7 @@ func TestZStackCloudOnboardingRegistersGPUHostsWithoutReservingResources(t *test
 			t.Errorf("wrong SSH target, credential or missing node identity")
 		}
 		ag := agentapp.New(agentapp.Config{
+			NodeLogs:  agentapp.NoNodeLogs,
 			ServerURL: req.ServerURL, Token: req.Token, StateDir: stateDir,
 			Driver: driver, ForceDriver: "docker",
 			Prober: testenv.NewFakeProber([]proto.GPUInfo{{Index: 0, UUID: "GPU-a", Name: "A100", Vendor: "nvidia", MemoryTotalBytes: 80 << 30, Healthy: true}}),
@@ -365,6 +366,7 @@ func TestZStackCloudOnboardingPreservesUsedGPUState(t *testing.T) {
 			t.Errorf("wrong SSH target, credential or missing node identity")
 		}
 		ag := agentapp.New(agentapp.Config{
+			NodeLogs:  agentapp.NoNodeLogs,
 			ServerURL: req.ServerURL, Token: req.Token, StateDir: stateDir,
 			Driver: driver, ForceDriver: "docker",
 			Prober: testenv.NewFakeProber([]proto.GPUInfo{

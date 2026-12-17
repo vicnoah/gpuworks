@@ -86,6 +86,7 @@ function PdExhaustedUnits({ dep, onChanged }: { dep: Deployment; onChanged: () =
             index: index + 1,
             node: unit.node_name || unit.node_uuid,
             attempts: unit.failed_attempts ?? 0,
+            count: unit.failed_attempts ?? 0,
             reason: attemptFailureText(tCommon, unit.last_runtime_failure, unit.last_failure),
           })}
           retry={() => api.retryDeploymentUnit(dep.id, { role, index })}

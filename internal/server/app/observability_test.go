@@ -25,13 +25,13 @@ func TestSearchLogsPipesFilterAndFullPages(t *testing.T) {
 	if err := ls.Append(entries); err != nil {
 		t.Fatal(err)
 	}
-	o := &observability{obsingest.New(obsingest.Stores{Logs: ls})}
+	o := newObservability(obsingest.New(obsingest.Stores{Logs: ls}))
 
 	// The store now does its own limit+1 truncation probing (logstore.Result
 	// .Truncated): a page smaller than the full match set comes back exactly
 	// at the requested size, with Truncated set - searchLogs just has to
 	// pipe that flag through to the wire.
-	page, err := o.searchLogs(api.LogsFilter{Instance: "inst-1", Limit: 3})
+	page, err := o.searchLogs(t.Context(), api.LogsFilter{Instance: "inst-1", Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSearchLogsPipesFilterAndFullPages(t *testing.T) {
 		t.Fatalf("newest-first page = %+v", page.Items)
 	}
 
-	page, err = o.searchLogs(api.LogsFilter{Instance: "inst-1", Limit: 10})
+	page, err = o.searchLogs(t.Context(), api.LogsFilter{Instance: "inst-1", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestLatestMetricsPassesSnapshotBoundsToSQLite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	o := &observability{obsingest.New(obsingest.Stores{TSDB: db})}
+	o := newObservability(obsingest.New(obsingest.Stores{TSDB: db}))
 	got, err := o.latestMetrics("util", map[string]string{"node": "n"}, 1000, 2000)
 	if err != nil || len(got) != 1 || got[0].Value != 20 || got[0].TimeMS != 1000 || got[0].Labels["node"] != "n" {
 		t.Fatalf("bounded metrics=%+v error=%v", got, err)

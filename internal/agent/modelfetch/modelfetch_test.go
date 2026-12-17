@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"gpuworks.ai/gpuworks/internal/agent/download"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
@@ -288,12 +287,13 @@ func TestAMirrorWithoutTheRepositoryIsSkipped(t *testing.T) {
 	}
 }
 
-// A file the mirror answers with an error status is fetched from the next
-// address at once, without retrying the mirror.
+// A file the mirror answers with a status that is its word on the file (here
+// that it has no such file) is fetched from the next address at once,
+// without retrying the mirror.
 func TestAnErrorStatusMovesToTheNextAddressWithoutRetrying(t *testing.T) {
 	files := modelFiles()
 	mirror, upstream := newHub(t, files), newHub(t, files)
-	mirror.fileStatus = http.StatusBadGateway
+	mirror.fileStatus = http.StatusNotFound
 	cool, r, dir := &cooler{}, &run{}, t.TempDir()
 	if err := fetchAll(t, newFetcher(t, cool, r, mirror.URL, upstream.URL), commit, dir); err != nil {
 		t.Fatal(err)
@@ -304,6 +304,25 @@ func TestAnErrorStatusMovesToTheNextAddressWithoutRetrying(t *testing.T) {
 	}
 	if !cool.Cooled(mirror.host()) {
 		t.Fatal("the failing mirror was not cooled")
+	}
+}
+
+// A mirror whose gateway answers 502 is asked again, like one that refuses
+// connections, and only then given up for the next address.
+func TestABadGatewayMirrorIsAskedAgainBeforeSwitching(t *testing.T) {
+	files := modelFiles()
+	mirror, upstream := newHub(t, files), newHub(t, files)
+	mirror.fileStatus = http.StatusBadGateway
+	cool, r, dir := &cooler{}, &run{}, t.TempDir()
+	if err := fetchAll(t, newFetcher(t, cool, r, mirror.URL, upstream.URL), commit, dir); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, dir, files)
+	if mirror.resolves != 3 {
+		t.Fatalf("mirror asked %d times, want the 3 attempts an address has", mirror.resolves)
+	}
+	if !cool.Cooled(mirror.host()) || len(r.switches) != 1 {
+		t.Fatalf("cooled = %v, switches = %+v; want the mirror cooled and left once", cool.cooled, r.switches)
 	}
 }
 
@@ -459,15 +478,6 @@ func TestIsCommit(t *testing.T) {
 		if isCommit(revision) != want {
 			t.Errorf("isCommit(%q) = %v", revision, !want)
 		}
-	}
-}
-
-func TestIsTransientKeepsStatusesOut(t *testing.T) {
-	if IsTransient(&download.StatusError{Code: 503, Detail: "download: unexpected probe status 503"}) {
-		t.Fatal("an error status is the address's answer, not a transport blip")
-	}
-	if !IsTransient(fmt.Errorf("read: %w", context.DeadlineExceeded)) {
-		t.Fatal("a client timeout is transient")
 	}
 }
 

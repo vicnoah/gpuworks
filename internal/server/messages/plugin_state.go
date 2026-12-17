@@ -24,6 +24,11 @@ const (
 	// ErrorPluginStateNotSaved: the server could not persist the push, so it
 	// did not apply it; the plugin pushes again ({kind}).
 	ErrorPluginStateNotSaved = "PLUGIN_STATE_NOT_SAVED"
+	// ErrorPluginStateTermEnded: this server's leadership term ended before
+	// the push or change was saved, so nothing of it was written; the
+	// leader's term holds pushed state now, and the plugin or administrator
+	// sends it again ({kind}, when the change is to one table).
+	ErrorPluginStateTermEnded = "PLUGIN_STATE_TERM_ENDED"
 	// ErrorPluginDown: an administrator banner while a plugin is down; what
 	// it pushed stays enforced ({plugin}, {since}).
 	ErrorPluginDown = "PLUGIN_DOWN"

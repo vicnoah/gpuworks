@@ -13,9 +13,11 @@ import (
 // it is one of the routes that take none (route_actions.go). An extension
 // route adds its access, action and feature:
 // "METHOD /path [access=admin] [action=x.y] [feature=k]", or "[community]"
-// in place of the feature, and "[sign-in]" last on a SignIn route. A plugin route, installed now, reads
+// in place of the feature, "[scope=tenant]" after the access on a route of
+// tenant scope, and "[sign-in]" last on a SignIn route. A plugin route, installed now, reads
 // "METHOD /api/v1/x/<id><pattern> [access=..] [action=..] [feature=k]
-// [x=<id>@<version>]", with "[ungated]" in place of an absent feature; the
+// [x=<id>@<version>]", with "[ungated]" in place of an absent feature and
+// "[scope=tenant]" after the access as above; the
 // mount serving them adds no line. A route set's inventory is its registration
 // contract; a server's tests compare it with a golden list. It fails for an
 // extension route that names neither a feature nor Community.
@@ -40,6 +42,9 @@ func RouteInventory(h http.Handler) ([]string, error) {
 				return fmt.Errorf("route inventory: extension route %s names neither a feature nor Community, or both", line)
 			}
 			line += " [access=" + s.Access.String() + "]"
+			if s.Scope == RouteScopeTenant {
+				line += " [scope=tenant]"
+			}
 			if s.Action != "" {
 				line += " [action=" + s.Action + "]"
 			}

@@ -69,6 +69,11 @@ type Config struct {
 	// SimulatedHost makes the agent stand in for another machine (the
 	// experience environment's simulated node); nil is a real node.
 	SimulatedHost *hostsim.Host
+	// NodeLogs is where the agent reads the node's infrastructure logs.
+	// Nil follows the host's journal (journalctl); an agent that does not
+	// stand for the machine it runs on (every test harness) sets NoNodeLogs
+	// or its own fake.
+	NodeLogs NodeLogSource
 	// SelfLog captures the agent's own warn+ slog records so they ship to the
 	// log center under source=agent. Nil disables that follower.
 	SelfLog *selflog.Collector
@@ -174,6 +179,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	node := newNodeRuntime(a.log, a.cfg.Driver, modelsDir, a.cfg.ForceDriver, prober, a.cfg.RegistryProbe, engineOptions...)
 	node.host = a.cfg.SimulatedHost
+	node.journal = a.cfg.NodeLogs
 	node.selfLog = a.cfg.SelfLog
 	node.debugLog = a.cfg.DebugLog
 	node.logDir = a.cfg.StateDir
@@ -231,6 +237,20 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	// Start metrics/log background loops once the node identity is known.
 	var bgOnce sync.Once
+	// Run returns only once the background work that writes the state
+	// directory as the agent stops has finished (StartBackground), so that
+	// a stopped agent writes nothing more there. A Run that ends for another
+	// reason than its context leaves that work running, as before.
+	var bgMu sync.Mutex
+	var bgStopped <-chan struct{}
+	defer func() {
+		bgMu.Lock()
+		stopped := bgStopped
+		bgMu.Unlock()
+		if ctx.Err() != nil && !waitStopped(stopped, backgroundStopWait) {
+			a.log.Warn("agent stopped before its node log follower did; the node log position may not be saved", "waited", backgroundStopWait)
+		}
+	}()
 	ownerStateDir := a.cfg.StateDir
 	if abs, err := filepath.Abs(ownerStateDir); err == nil {
 		ownerStateDir = abs
@@ -246,7 +266,12 @@ func (a *Agent) Run(ctx context.Context) error {
 	startBG := func(uuid string) {
 		setOwner(uuid)
 		if uuid != "" {
-			bgOnce.Do(func() { node.StartBackground(ctx, uuid) })
+			bgOnce.Do(func() {
+				stopped := node.StartBackground(ctx, uuid)
+				bgMu.Lock()
+				bgStopped = stopped
+				bgMu.Unlock()
+			})
 		}
 	}
 	var nodeUUID string
@@ -302,7 +327,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if err != nil {
 			var reject *conn.RejectError
 			if errors.As(err, &reject) {
-				logConnectionFailure(a.log, c, true)
+				logConnectionFailure(a.log, c, reject)
 				if token, ok := a.reenrollAfterReject(ctx, reject, nodeToken); ok {
 					nodeToken = token
 					node.SetNodeToken(token)
@@ -423,9 +448,11 @@ func (a *Agent) runServerDial(ctx context.Context, serverURL, nodeToken string, 
 		}
 		return conn.New(creds, onReg, a.handlers(node), prober, connectionLog)
 	}
-	return conn.ServeServerDial(ctx, ln, factory, func(c *conn.Conn, _ error) {
+	return conn.ServeServerDial(ctx, ln, factory, func(c *conn.Conn, err error) {
 		if ctx.Err() == nil {
-			logConnectionFailure(a.log, c, false)
+			var reject *conn.RejectError
+			errors.As(err, &reject)
+			logConnectionFailure(a.log, c, reject)
 		}
 	})
 }

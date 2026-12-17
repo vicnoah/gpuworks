@@ -89,25 +89,35 @@ func (p pluginAdmin) Catalog(context.Context) (dto.PluginCatalog, error) {
 	}
 	out := dto.PluginCatalog{Items: make([]dto.PluginCatalogEntry, len(c.Entries)), Errors: make([]dto.PluginCatalogError, len(c.Errors))}
 	for i, e := range c.Entries {
-		item := dto.PluginCatalogEntry{ID: e.ID, Publisher: e.Publisher, Installed: e.Installed, Installable: e.Installable,
-			Refused: make([]dto.PluginCatalogRefusal, len(e.Refused))}
-		if e.Best != nil {
-			item.BestVersion, item.MinCoreHint = e.Best.Version, e.Best.MinCoreHint
-		}
-		for j, r := range e.Refused {
-			item.Refused[j] = dto.PluginCatalogRefusal{Version: r.Version, MinCoreHint: r.MinCoreHint,
-				Message: dto.ProductMessage{Code: r.Code, Params: r.Params, Message: r.Message}}
-		}
-		if !e.Installable && len(e.Refused) > 0 {
-			first := item.Refused[0].Message
-			item.Reason = &first
-		}
-		out.Items[i] = item
+		out.Items[i] = pluginCatalogEntryDTO(e)
 	}
 	for i, x := range c.Errors {
 		out.Errors[i] = dto.PluginCatalogError{Publisher: x.Publisher, Message: dto.ProductMessage{Code: x.Code, Params: x.Params, Message: x.Message}}
 	}
 	return out, nil
+}
+
+// pluginCatalogEntryDTO is e on the wire; its reason is why this server
+// installs nothing (e.Unavailable) or, failing that, the refusal of the
+// newest build refused when nothing newer is installable.
+func pluginCatalogEntryDTO(e pluginbridge.CatalogEntry) dto.PluginCatalogEntry {
+	item := dto.PluginCatalogEntry{ID: e.ID, Publisher: e.Publisher, Installed: e.Installed, Installable: e.Installable,
+		Refused: make([]dto.PluginCatalogRefusal, len(e.Refused))}
+	if e.Best != nil {
+		item.BestVersion, item.MinCoreHint = e.Best.Version, e.Best.MinCoreHint
+	}
+	for j, r := range e.Refused {
+		item.Refused[j] = dto.PluginCatalogRefusal{Version: r.Version, MinCoreHint: r.MinCoreHint,
+			Message: dto.ProductMessage{Code: r.Code, Params: r.Params, Message: r.Message}}
+	}
+	switch {
+	case e.Unavailable != nil:
+		item.Reason = &dto.ProductMessage{Code: e.Unavailable.Code, Params: e.Unavailable.Params, Message: e.Unavailable.Message}
+	case !e.Installable && len(e.Refused) > 0:
+		first := item.Refused[0].Message
+		item.Reason = &first
+	}
+	return item
 }
 
 func (p pluginAdmin) Logs(_ context.Context, id string, from api.PluginLogCursor) (api.PluginLogs, <-chan struct{}, error) {

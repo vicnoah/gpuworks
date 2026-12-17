@@ -67,6 +67,13 @@ func sameOutboundConfigSnapshot(a, b os.FileInfo) bool {
 	return a != nil && b != nil && os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size() && a.Mode() == b.Mode()
 }
 
+// EffectiveOutboundPrivateHosts is the exception list the outbound transport
+// enforces for a policy (see effectiveOutboundPrivateHosts), for a policy
+// that is not read from server.yaml: a cluster member's replicated one.
+func EffectiveOutboundPrivateHosts(restrict bool, hosts []string) []string {
+	return effectiveOutboundPrivateHosts(restrict, hosts)
+}
+
 // Broad IP exceptions express the default mode through the existing transport
 // policy. Its permanent special-address checks run before these exceptions.
 func effectiveOutboundPrivateHosts(restrict bool, hosts []string) []string {

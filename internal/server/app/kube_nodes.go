@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -40,24 +41,26 @@ func (a *App) clusterNodeLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			cutoff := time.Now().UTC().Add(-kubeNodeGoneAfter)
-			sweepGoneKubeNodes(ctx, a.log, a.termStore, a.hub.CallNode, a.hub.Kick, cutoff, strikes, kept)
+			sweepGoneKubeNodes(ctx, a.log, a.termStore, a.hub.CallNode, cutoff, strikes, kept)
 			a.slurmSweep.Sweep(ctx, cutoff)
 		}
 	}
 }
 
 // keptByDeployments is the names of the deployments a refused node deletion
-// names, when err is that refusal. The sweeps that log them are the
-// platform's own (store.DeleteNode deletes as store.PlatformProcess) and
-// answer no tenant, so every tenant's deployments are named in the server
-// log; only an API answer names the caller's tenant's alone.
+// names (NODE_IN_USE), when err is that refusal. The sweeps that log them
+// are the platform's own (store.DeleteNode deletes as
+// store.PlatformProcess) and answer no tenant, so every tenant's
+// deployments are named in the server log; only an API answer names the
+// caller's tenant's alone.
 func keptByDeployments(err error) ([]string, bool) {
-	var refused *store.NodeReferenceError
-	if !errors.As(err, &refused) {
+	var refused *store.InUseError
+	if !errors.As(err, &refused) || refused.Code != messages.ErrorNodeInUse {
 		return nil, false
 	}
-	names := make([]string, len(refused.Deployments))
-	for i, dep := range refused.Deployments {
+	group, _ := refused.Group("deployment")
+	names := make([]string, len(group.Items))
+	for i, dep := range group.Items {
 		names[i] = fmt.Sprintf("%s (#%d)", dep.Name, dep.ID)
 	}
 	return names, true
@@ -70,8 +73,11 @@ type nodeCaller func(ctx context.Context, uuid, method string, params any) (json
 // gone: one answer can catch an agent pod between the deletion and the
 // re-creation of a rolling update. strikes holds the nodes the last sweep
 // found gone, and kept the gone nodes deployments keep, so that each is logged
-// once while it stays so.
-func sweepGoneKubeNodes(ctx context.Context, log *slog.Logger, st *store.Store, call nodeCaller, kick func(string), cutoff time.Time, strikes, kept map[string]bool) {
+// once while it stays so. The nodes due go in one Store.DeleteNodes, a chunk
+// per transaction; what the server keeps of a removed node in memory, its
+// agent's session included, is forgotten by the deletion's subscribers
+// (node_forget.go).
+func sweepGoneKubeNodes(ctx context.Context, log *slog.Logger, st *store.Store, call nodeCaller, cutoff time.Time, strikes, kept map[string]bool) {
 	nodes, err := st.OfflineKubeNodes(cutoff)
 	if err != nil {
 		log.Warn("kubernetes node sweep failed", "err", err)
@@ -87,6 +93,7 @@ func sweepGoneKubeNodes(ctx context.Context, log *slog.Logger, st *store.Store, 
 			}
 		}
 	}()
+	var due []store.Node
 	for _, node := range nodes {
 		if instances, err := st.InstancesForNode(node.ID); err != nil || len(instances) > 0 {
 			continue // its instances are the controller's to settle first
@@ -116,20 +123,39 @@ func sweepGoneKubeNodes(ctx context.Context, log *slog.Logger, st *store.Store, 
 			continue
 		}
 		delete(strikes, node.UUID)
-		if err := st.DeleteNode(node.UUID); err != nil {
+		due = append(due, node)
+	}
+	if len(due) == 0 {
+		return
+	}
+	uuids := make([]string, len(due))
+	for i, node := range due {
+		uuids[i] = node.UUID
+	}
+	results, err := st.DeleteNodes(uuids)
+	if err != nil {
+		log.Warn("removing some of the nodes that left their Kubernetes cluster failed", "nodes", len(due), "settled", len(results), "err", err)
+	}
+	// A node not tried keeps its mark, so the next sweep that finds it gone
+	// tries again.
+	for _, node := range due[min(len(results), len(due)):] {
+		strikes[node.UUID] = true
+	}
+	for i, res := range results {
+		node := due[i]
+		if res.Err != nil {
 			// A deployment that names the node keeps it, as its instances
 			// do: the operator decides what becomes of that deployment.
-			if names, ok := keptByDeployments(err); ok {
+			if names, ok := keptByDeployments(res.Err); ok {
 				if !kept[node.UUID] {
 					kept[node.UUID] = true
 					log.Info("kept a node that left its Kubernetes cluster: deployments name it", "node", node.UUID, "kube_node", node.KubeNodeName, "deployments", names)
 				}
 			} else {
-				log.Warn("removing a node that left its Kubernetes cluster failed", "node", node.UUID, "err", err)
+				log.Warn("removing a node that left its Kubernetes cluster failed", "node", node.UUID, "err", res.Err)
 			}
 			continue
 		}
-		kick(node.UUID)
 		log.Info("removed a node that left its Kubernetes cluster", "node", node.UUID, "kube_node", node.KubeNodeName)
 	}
 }

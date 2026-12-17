@@ -332,10 +332,28 @@ func ReadPluginMarkers(dsn string) ([]extapi.Marker, error) {
 		return nil, err
 	}
 	defer pool.Close()
-	if !gdb.Migrator().HasTable(&PluginMarker{}) {
+	markers, err := readStoredPluginMarkers(gdb)
+	if err != nil {
+		return nil, fmt.Errorf("read the version markers of %s: %w", path, err)
+	}
+	return markers, nil
+}
+
+// readStoredPluginMarkers reads the markers of a database that was neither
+// migrated nor checked: one without the marker table (written before markers
+// existed) has none. The table is looked up with a query whose error is
+// returned, not with Migrator().HasTable, which drops it: a database that
+// cannot be read would otherwise read as having no markers, and a check
+// that refuses unreadable markers would pass.
+func readStoredPluginMarkers(db *gorm.DB) ([]extapi.Marker, error) {
+	var tables int64
+	if err := db.Raw(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, (PluginMarker{}).TableName()).Scan(&tables).Error; err != nil {
+		return nil, err
+	}
+	if tables == 0 {
 		return nil, nil
 	}
-	return readPluginMarkers(gdb)
+	return readPluginMarkers(db)
 }
 
 // ReadPluginMarkersWith is ReadPluginMarkers on o.Backend. A replicated
@@ -351,11 +369,8 @@ func ReadPluginMarkersWith(ctx context.Context, dsn string, o OpenOptions) ([]ex
 	}
 	var markers []extapi.Marker
 	err := readMaintenanceWith(ctx, dsn, o, func(_ context.Context, db *gorm.DB) error {
-		if !db.Migrator().HasTable(&PluginMarker{}) {
-			return nil
-		}
 		var err error
-		markers, err = readPluginMarkers(db)
+		markers, err = readStoredPluginMarkers(db)
 		return err
 	})
 	return markers, err

@@ -74,6 +74,38 @@ func TestAnEmptyInMemoryStoreMatchesTheRealMigrationChain(t *testing.T) {
 	}
 }
 
+// The record is made once per process, so a test run that crosses an hour
+// boundary replays it after the hour its metering anchor was picked in. The
+// replayed anchor is the hour a migration running now would pick, not the
+// record's.
+func TestAReplayAfterAnHourBoundaryAnchorsMeteringAtTheNextHour(t *testing.T) {
+	recorded := time.Date(2026, 12, 16, 7, 59, 59, 0, time.UTC)
+	stale := openRawMemory(t, "snapshot_anchor_record")
+	if err := migrateDB(stale, migrations); err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Exec(`UPDATE metering_periods SET hour_ms = ?`, meteringAnchorMS(recorded)).Error; err != nil {
+		t.Fatal(err)
+	}
+	stmts, err := dumpDatabase(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed := openRawMemory(t, "snapshot_anchor_replay")
+	now := recorded.Add(2 * time.Second) // 08:00:01, past the boundary
+	if err := uncheckedDB(replayed).Transaction(func(tx *gorm.DB) error { return replayMigratedSchema(tx, stmts, now) }); err != nil {
+		t.Fatal(err)
+	}
+	var hours []int64
+	if err := replayed.Raw(`SELECT hour_ms FROM metering_periods`).Scan(&hours).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli()
+	if len(hours) != 1 || hours[0] != want {
+		t.Fatalf("replayed metering periods = %v, want the one anchor %d (09:00 UTC)", hours, want)
+	}
+}
+
 func TestReplayedSchemaKeepsAutoincrementAndUniqueness(t *testing.T) {
 	s := newTestStore(t)
 	t.Cleanup(func() { _ = s.Close() })

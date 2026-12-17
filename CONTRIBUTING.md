@@ -55,7 +55,7 @@ evidence cannot go into [docs/reference/support-matrix.md](docs/reference/suppor
 
 Requirements:
 
-- **Go** — the version in `go.mod` (currently Go 1.26.11, matching the CI image `golang:1.26.11`).
+- **Go** — the version in `go.mod` (currently Go 1.26.12, matching the CI image `golang:1.26.12`).
 - **Node.js and npm** — versions follow `ui/package.json` and the lockfile.
 - **GNU Make**.
 - **Docker**, SSH, and vendor CLIs are needed only for the container-level and cloud test
@@ -171,9 +171,10 @@ fields and CLI output stay verbatim in both editions.
 section of a `docs-en/` page (the text from a level 1–3 heading to the next one) must match the
 *reviewed* SHA-256 of the same section of its `docs/` source, recorded at the end of the English
 page itself, one `<!-- translation-source-sha256: <hash> <heading> -->` comment per section in
-page order, and the page must carry the same headings and code blocks. Merge requests that edit
-different sections of a page rewrite different lines of that block, so they only conflict over it
-when they edit the same or neighbouring sections. The marker block never reaches the published
+page order with a blank line between every two comments, and the page must carry the same headings
+and code blocks. Merge requests that edit different sections of a page rewrite different lines of
+that block, and the blank lines keep those lines apart, so they only conflict over it when both edit
+the same section, or when one adds a section next to one the other edited. The marker block never reaches the published
 site or the release notes. Editing a paired page therefore takes three steps, not two:
 
 1. edit the Chinese page under `docs/`;

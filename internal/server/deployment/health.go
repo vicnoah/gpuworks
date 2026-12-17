@@ -19,9 +19,9 @@ func HealthThresholdError(seconds int) error {
 }
 
 func HealthUncheckableError() error {
-	return productError(messages.ErrorFieldInvalid, "the model serves neither chat nor embeddings", map[string]any{
+	return productError(messages.ErrorFieldInvalid, "the model has no operation supported by health checks", map[string]any{
 		"field":  "health_check",
-		"detail": "the health check sends a chat or an embedding request; this model serves neither",
+		"detail": "health checks require chat, text completion, embeddings, reranking or System One decisions",
 	})
 }
 
@@ -34,8 +34,7 @@ func ValidateHealthCheckThreshold(req *dto.DeployRequest) error {
 	return HealthThresholdError(req.HealthCheckThresholdSec)
 }
 
-// HealthCheckable reports whether a deployment of model can be checked: it
-// serves chat or embeddings.
+// HealthCheckable reports whether the checker can probe this model.
 func HealthCheckable(model *store.Model) bool {
 	if model == nil {
 		return false
@@ -44,9 +43,7 @@ func HealthCheckable(model *store.Model) bool {
 	return ok
 }
 
-// CreateHealthCheck is the health check a new deployment starts with: as
-// the request says, and on when it says nothing and the model serves chat
-// or embeddings.
+// CreateHealthCheck defaults the check to on for a model the checker can probe.
 func CreateHealthCheck(req *dto.DeployRequest, model *store.Model) (bool, int, error) {
 	threshold := req.HealthCheckThresholdSec
 	if threshold == 0 {

@@ -8,6 +8,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/bench/dataset"
@@ -141,13 +142,16 @@ type benchmarkPointSummaryDTO struct {
 }
 
 func benchmarkPointDTOFromEntity(p store.BenchmarkPoint) benchmarkPointDTO {
-	out := benchmarkPointDTO{ID: p.ID, Seq: p.Seq, Concurrency: p.Concurrency, TargetISL: p.TargetISL, TargetOSL: p.TargetOSL, RequestRate: p.RequestRate, State: p.State, ActualISL: p.ActualISL, ActualOSL: p.ActualOSL, InputTokens: p.InputTokens, OutputTokens: p.OutputTokens, Success: p.Success, Errors: p.Errors, OutputTput: p.OutputTput, TotalTput: p.TotalTput, MaxOutputTput: p.MaxOutputTput, MaxTotalTput: p.MaxTotalTput, RequestTput: p.RequestTput, AvgTTFT: p.AvgTTFT, P50TTFT: p.P50TTFT, P99TTFT: p.P99TTFT, AvgTPOT: p.AvgTPOT, P50TPOT: p.P50TPOT, P99TPOT: p.P99TPOT, AvgLatency: p.AvgLatency, P50Latency: p.P50Latency, P99Latency: p.P99Latency, LongTail: benchmarkLongTailDTO(p.LongTail), DetailPath: p.DetailPath, StartedAt: utcTimePtr(p.StartedAt), EndedAt: utcTimePtr(p.EndedAt)}
+	out := benchmarkPointDTO{ID: p.ID, Seq: p.Seq, Concurrency: p.Concurrency, TargetISL: p.TargetISL, TargetOSL: p.TargetOSL, RequestRate: p.RequestRate, State: p.State, ActualISL: p.ActualISL, ActualOSL: p.ActualOSL, InputTokens: p.InputTokens, OutputTokens: p.OutputTokens, Success: p.Success, Errors: p.Errors, OutputTput: p.OutputTput, TotalTput: p.TotalTput, MaxOutputTput: p.MaxOutputTput, MaxTotalTput: p.MaxTotalTput, RequestTput: p.RequestTput, AvgTTFT: p.AvgTTFT, P50TTFT: p.P50TTFT, P99TTFT: p.P99TTFT, AvgTPOT: p.AvgTPOT, P50TPOT: p.P50TPOT, P99TPOT: p.P99TPOT, AvgLatency: p.AvgLatency, P50Latency: p.P50Latency, P99Latency: p.P99Latency, LongTail: benchmarkLongTailDTO(p.LongTail), StartedAt: utcTimePtr(p.StartedAt), EndedAt: utcTimePtr(p.EndedAt)}
 	if out.LongTail != nil && out.LongTail.Evidence != nil && out.LongTail.Evidence.Version == 1 {
 		all := out.LongTail.Evidence.All
 		out.AvgTTFT, out.P50TTFT, out.P99TTFT = all.TTFT.MeanMs, all.TTFT.P50Ms, all.TTFT.P99Ms
 		out.AvgTPOT, out.P50TPOT, out.P99TPOT = all.TPOT.MeanMs, all.TPOT.P50Ms, all.TPOT.P99Ms
 		out.AvgLatency, out.P50Latency, out.P99Latency = all.LastOutputLatency.MeanMs, all.LastOutputLatency.P50Ms, all.LastOutputLatency.P99Ms
 	}
+	// The name, never a member's path; omitted when the reference does not
+	// resolve, as when there is none (ADR 0118 decision 15).
+	out.DetailPath, _ = benchexec.DetailReferenceName(p.DetailPath, p.RunID, p.Seq)
 	return out
 }
 

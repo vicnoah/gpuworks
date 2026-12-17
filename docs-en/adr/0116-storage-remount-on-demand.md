@@ -1,6 +1,6 @@
 # ADR 0116: Outdated Mount Options of a Mounted Storage Are a Fact the Node Reports and a Check the Server Derives; a Remount Is Only Started by an Administrator, per Node
 
-Date: 2026-12-03 · Status: proposed (GWKS-695; on 2026-12-03 the product owner chose option B: report that options are outdated, the server computes whether a remount is possible, and a manual one-shot remount follows, with no automatic remount)
+Date: 2026-12-03 · Status: proposed (GWKS-695; on 2026-12-03 the product owner chose option B: report that options are outdated, the server computes whether a remount is possible, and a manual one-shot remount follows, with no automatic remount); 2026-12-10 addition (decision 5: a peer model copy refused for a remount retries once, GWKS-1048), implemented with the fix
 
 ## Background
 
@@ -83,6 +83,7 @@ Unmounting and remounting automatically would cut off instances that are reading
      - While the gate is closed, a new user waits for at most the remount's bound: once the gate is closed, steps 2 to 5 are each limited by one mount timeout (the trial mount and its unmount, the unmount of the original mount, the new mount), four mount timeouts in all (80 seconds when the agent passes 20), derived from the same `MountTimeout`. If it still can't pass, it fails at its entry point with the code `STORAGE_REMOUNTING` (`internal/proto`), which is retryable:
        - instance creation uses it as the `RuntimeFailure` code, and deployment reconciliation retries;
        - downloads, copies and receives use it as the transfer error code, and their own retries handle it. (Revised 2026-12-04: downloads and storage copies don't wait at the gate; see the `STORAGE_REMOUNTING` row in decision 7.)
+       - The retry of a peer model copy (added 2026-12-10, GWKS-1048): when the source node's send or the target node's receive cannot pass the gate and refuses with `STORAGE_REMOUNTING`, the row stays `syncing` with the code `STORAGE_REMOUNTING`, and the copy tries once more from the same source, in the same retry loop as a busy relay. If the very next attempt is refused for a remount too, the row ends (`download_required`): `PEER_SOURCE_UNAVAILABLE` when the source refused, `PEER_TARGET_STORAGE_UNAVAILABLE` when the target did, with the reason parameter `reason=remounting`. Each attempt has already waited the remount's bound at the gate, so the total is bounded, and there is no setting for it. "In a row" is a count inside that loop: an attempt that ends any other way (a busy relay, for example) starts it again. Only model copies meet this refusal: a peer image copy reads and writes the runtime's local storage, which has no storage gate.
    - **Serialised with reconciliation and stuck recovery.** The remount is a method of `storagemount.Manager`, `Remount`, which holds `recMu` like `Reconcile` does, and then `forceMu` (the same order stuck recovery inside reconciliation uses: `recMu` before `forceMu`). Stuck recovery runs only inside `Reconcile`, so these two locks guarantee that between the unmount and the new mount, the 30-second reconciliation cannot mount the share itself and so stack a second mount or mark the storage failed.
      - Cost: during a remount, reconciliation of every storage on this node waits for it to finish, for at most the remount's bound (below). A remount is a rare manual action, so that is acceptable.
      - A lock per mount point is not used: reconciliation runs storages concurrently, so the lock would have to be threaded through `reconcileOne`, stuck recovery and the unmount of storages no longer listed, a large change whose only gain is not blocking other storages' reconciliation.
@@ -127,8 +128,12 @@ Unmounting and remounting automatically would cut off instances that are reading
 - Migration: `storage_node_states.mount_options` is added as a column, with migration tests for idempotence and rollback. Existing rows are empty and read as `skip`.
 - Older agents don't report `mount_options` and don't declare `storage.remount`: their check result is `skip`, and they cannot be remounted, with the reason `STORAGE_REMOUNT_AGENT_TOO_OLD`.
 
-<!-- translation-source-sha256: 5c21e1f1044d4aa5cdfe8fac74d579bd1f6ed573fdaf4b59ccdf36edc6537ca3 # ADR 0116: Outdated Mount Options of a Mounted Storage Are a Fact the Node Reports and a Check the Server Derives; a Remount Is Only Started by an Administrator, per Node -->
+<!-- translation-source-sha256: fb826eb7ff5be68cd446e2ad0229517888924fd1adba51e6d22f3710457bace7 # ADR 0116: Outdated Mount Options of a Mounted Storage Are a Fact the Node Reports and a Check the Server Derives; a Remount Is Only Started by an Administrator, per Node -->
+
 <!-- translation-source-sha256: c4732ec7d5b4de62f4cecb1f7bb013b793527331a47e68857d14b1255267b0b4 ## Background -->
-<!-- translation-source-sha256: 3e6f1237860c1ecdf62dd4ff1c4b678046a180d8152cfb0c7d876207195e79d3 ## Decision -->
+
+<!-- translation-source-sha256: 2e68e91d7cf5a1d9f90089eece3fcc1ed605dc6664f00de99946847b30237f36 ## Decision -->
+
 <!-- translation-source-sha256: fec9f6396e197fe0406f8214f7059af2a90f9909e7ce55d240f958c72fb4ebdc ## Trade-offs -->
+
 <!-- translation-source-sha256: e7b05c358ab5be8e2b7dc3714edefe68ec56a9807325ac4336d72093e62fe421 ## Consequences -->

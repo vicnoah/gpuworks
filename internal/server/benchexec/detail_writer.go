@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
@@ -12,7 +13,8 @@ import (
 )
 
 // DetailWriter writes a server-origin point's detail to its staging file
-// and publishes it on Close (ADR 0118 decision 4).
+// and publishes it on Close (ADR 0118 decision 4). Close answers the
+// published name, which is what the point references.
 type DetailWriter struct {
 	mu        sync.Mutex
 	file      *os.File
@@ -113,7 +115,13 @@ func (d *DetailWriter) Close() (string, error) {
 		_ = os.Remove(d.staged)
 		return "", err
 	}
-	d.published, err = PublishDetail(d.root, d.runID, d.seq, d.staged)
+	published, err := PublishDetail(d.root, d.runID, d.seq, d.staged)
 	_ = os.Remove(d.staged)
-	return d.published, err
+	if err != nil {
+		return "", err
+	}
+	// The point references the name alone: every member resolves it in its
+	// own artifact directory (ADR 0118 decision 12).
+	d.published = filepath.Base(published)
+	return d.published, nil
 }

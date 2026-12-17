@@ -28,6 +28,7 @@
     },
     "DGPU_MEMORY_LIMIT_EXCEEDED": {
       "title": "达到 dGPU 显存上限",
+      "title_allocation": "dGPU 显存申请失败：本次申请 {{request}}，总配额 {{quota}}，剩余 {{available}}，超出 {{shortfall}}",
       "fix": "提高 dGPU 显存上限，或降低显存利用率或 --max-model-len。"
     },
     "KV_CACHE_INSUFFICIENT": {

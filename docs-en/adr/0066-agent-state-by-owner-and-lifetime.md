@@ -48,8 +48,13 @@ The server's controller was already reorganized this way: one self-locking type 
 Decision 7 gave the reason for a loosening as a `# raised:` comment; it now points at the `- 放宽` record (ticket, reason, fall-back condition) in the key's section of `scripts/arch-constraints.md`: `check_architecture.sh` rejects a budget line with a fourth field, so that is the only place for the reason. The ratchet itself is unchanged.
 
 <!-- translation-source-sha256: 1fefc51a6628030b5e283545fcda984978ac051edba9d12e925141f051fa955c # ADR 0066: Agent state is grouped by owner and lifetime, and the composition root only wires -->
+
 <!-- translation-source-sha256: 6bb0799216194e6e87d97f266210745adc8a5610710d37433df43625963c9281 ## Context -->
+
 <!-- translation-source-sha256: 3b19edd8126904df4fc8db55ee31e49d69bd9af0e747d320f6d5140d06455701 ## Decision -->
+
 <!-- translation-source-sha256: 4bf7a04aa7387ee0d741bbd122b35fde7945585651e51b4dcff2c38099be8530 ## Consequences -->
+
 <!-- translation-source-sha256: 5e371d069b737c634f7103aceb1ecc8bd1b15bc9744acfe45bffd53620846a85 ## Costs and what is not done -->
+
 <!-- translation-source-sha256: 017afd4b7d2336706afae123de4eb5ec879fb635cada743e43906988cbe4dbb1 ## Amendment (2026-12-04) -->

@@ -660,7 +660,7 @@ func TestBatchStartedAfterItsDeadlineSendsNothing(t *testing.T) {
 func TestMissingInputFileFailsTheBatch(t *testing.T) {
 	r := newRig(t, Config{}, echo)
 	r.start()
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(2)))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(2)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +688,7 @@ func TestAMemberWithoutTheInputFileHoldsTheBatch(t *testing.T) {
 	r := newRig(t, Config{FilesElsewhere: true}, echo)
 	stop := r.start()
 	content := inputLines(2)
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +764,7 @@ func TestAHoldIsWrittenOnceAndNeverOnAFinishedBatch(t *testing.T) {
 // the executor that holds it waiting for its next look.
 func heldBatch(t *testing.T, r *rig) Batch {
 	t.Helper()
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(2)))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(2)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +908,7 @@ func TestOpenPartialDropsATornTailAndAShortFileStartsOver(t *testing.T) {
 // A batch whose results are being assembled cannot be cancelled any more.
 func TestCancelOfAFinalizingBatchIsRefused(t *testing.T) {
 	r := newRig(t, Config{}, echo)
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
 	if err != nil {
 		t.Fatal(err)
 	}

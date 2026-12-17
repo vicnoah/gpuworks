@@ -35,7 +35,7 @@ func TestRequirementLabels(t *testing.T) {
 		{Key: nodelabel.KeyComputeNetwork, Value: "40", Display: "40", Nodes: 0},
 		{Key: nodelabel.KeyNode, Value: "#9", Display: "#9", Nodes: 0},
 		{Key: nodelabel.KeyNode, Value: "u-a", Display: "gpu-a", Nodes: 1},
-		{Key: nodelabel.KeyVendor, Value: "nvidia", Display: "NVIDIA", DisplayCode: "common:vendor.nvidia", Nodes: 3},
+		{Key: nodelabel.KeyVendor, Value: "nvidia", Display: "NVIDIA", DisplayCode: "vendor:nvidia", Nodes: 3},
 		{Key: "pool", Value: "inference", Display: "inference", Nodes: 1},
 		{Key: "pool", Value: "nowhere", Display: "nowhere", Nodes: 0},
 	}

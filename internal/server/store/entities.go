@@ -46,7 +46,7 @@ type Node struct {
 	// normalized), and "" until one does. It names the machine, not the
 	// node: logical nodes on one host share it. It is never shown or handed
 	// to an extension raw; NodeIdentity hands out salted digests of it.
-	HostSystemUUID string `gorm:"size:64;not null;default:''"`
+	HostSystemUUID string `gorm:"size:64;not null;default:'';index:idx_nodes_host_system_uuid"`
 	Labels         string `gorm:"type:text"` // JSON map[string]string, user-defined (decoded by NodeLabels)
 	// Scheduling is an operator's say over new replicas on the node
 	// (NodeScheduling): empty while it takes them, cordoned or draining

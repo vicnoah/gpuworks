@@ -143,7 +143,7 @@ func (w *imageOrphanWatch) check(ctx context.Context, h *Hub, row *store.ImageNo
 		}
 		return true
 	}
-	if err := h.store.FailImageSyncIfActive(row.ImageID, row.NodeID, row.TransferID, imageTakeoverRetriesFailed); err == nil {
+	if err := h.store.FailImageSyncIfActiveCode(row.ImageID, row.NodeID, row.TransferID, imageTakeoverRetriesFailed, messages.ErrorPeerTakeoverFailed); err == nil {
 		h.log.Warn("peer image copy without a coordinator failed: it could not be taken over within the grace", "image_id", row.ImageID, "node_id", row.NodeID, "source_node_id", row.SourceNodeID, "transfer", row.TransferID)
 	}
 	return true

@@ -40,6 +40,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 		"clusterMember":             "configuration",
 		"runtimeAssetLoader":        "a dependency",
 		"enginePorts":               "a dependency",
+		"joinRefusal":               "a dependency",
 		"onMetrics":                 "a sink",
 		"onLogs":                    "a sink",
 		"onLogsWait":                "a sink",
@@ -86,7 +87,7 @@ func TestEveryHubFieldIsClassified(t *testing.T) {
 //	go test ./internal/server/hub -count=1 -run '^TestStopSessionsLeavesNoOfflineRecord$'
 func TestStopSessionsLeavesNoOfflineRecord(t *testing.T) {
 	h := newTestHub(t)
-	h.SetReconnectGrace(ReconnectGraceConfig{Grace: time.Minute, ObserveWithin: time.Second, Observations: &fakeObservations{}})
+	h.SetReconnectGrace(ReconnectGraceConfig{Grace: time.Minute, Observations: &fakeObservations{}})
 	for _, uuid := range []string{"a", "b"} {
 		h.mu.Lock()
 		rec := h.offline.placeLocked(&Session{NodeUUID: uuid}, time.Now(), time.Minute)

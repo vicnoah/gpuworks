@@ -27,6 +27,15 @@ const (
 	// cluster, which leads later) drops nothing here, so it is refused this
 	// late at most. The same interval as the members' settings follow.
 	apiKeyRecheckEvery = 5 * time.Second
+	// apiKeyUnconfirmedLimit is how long a cached key is served without a
+	// read of its row that succeeded. A re-read that fails (the database does
+	// not answer, as during an election) keeps the key this long, so a short
+	// outage does not stop the gateway; past it the key is refused as
+	// unavailable, not invalid, until a re-read succeeds again, which
+	// restores it without the slow check. A key revoked through another
+	// member while this one cannot read is therefore refused this late at
+	// most.
+	apiKeyUnconfirmedLimit = 30 * time.Second
 	// apiKeyCacheMaxEntries bounds memory. Only keys that verified are
 	// cached, so the set is at most the number of live keys in use; the cap
 	// guards against a pathological key churn rather than normal traffic.
@@ -46,10 +55,37 @@ type verifiedAPIKey struct {
 	expires  time.Time
 	// recheck is when the key's row is next read again (apiKeyRecheckEvery).
 	recheck time.Time
+	// confirmed is when the key's row, owner and scope were last read
+	// successfully: by the slow check or a re-read.
+	confirmed time.Time
+	// rereading is the re-read in progress, which callers of a key that is
+	// unconfirmed for apiKeyUnconfirmedLimit wait for.
+	rereading *verifyCall
 }
 
-// verifyCall is one slow check in progress; concurrent requests presenting
-// the same secret wait for it instead of each running their own. Without this
+// cachedKeyUse is what lookup tells a caller to do with a cached key.
+type cachedKeyUse int
+
+const (
+	// cachedKeyMissing: no fresh entry; run the slow check.
+	cachedKeyMissing cachedKeyUse = iota
+	// cachedKeyServe: use the entry as it is.
+	cachedKeyServe
+	// cachedKeyReread: this caller reads the key's row again; the entry's
+	// rereading is its call, which it finishes (finishReread).
+	cachedKeyReread
+	// cachedKeyWait: the key is unconfirmed for apiKeyUnconfirmedLimit and a
+	// re-read is in progress; use its answer.
+	cachedKeyWait
+	// cachedKeyRefuse: the key is unconfirmed for apiKeyUnconfirmedLimit, the
+	// last re-read failed and the next is not due yet; refuse it as
+	// unavailable until then.
+	cachedKeyRefuse
+)
+
+// verifyCall is one slow check in progress, or one re-read of a cached key
+// (verifiedAPIKey.rereading); concurrent requests presenting the same secret
+// wait for it instead of each running their own. Without this
 // a restart in front of a busy client population would run one 64 MiB
 // argon2id per in-flight request at once.
 //
@@ -90,41 +126,67 @@ func (c *apiKeyCache) clock() time.Time {
 	return time.Now().UTC()
 }
 
-// lookup returns the cached key for a presented secret, if still fresh, and
-// whether this caller reads its row again (due). The first caller past the
-// recheck time claims the next one; callers meanwhile use the entry.
-func (c *apiKeyCache) lookup(digest [sha256.Size]byte) (entry verifiedAPIKey, ok, due bool) {
+// lookup returns the cached key for a presented secret and what the caller
+// does with it. The first caller past the recheck time reads the row again
+// and claims the next recheck; callers meanwhile use the entry, unless it has
+// not been read successfully for apiKeyUnconfirmedLimit: then they wait for
+// the re-read in progress, or are refused while there is none.
+func (c *apiKeyCache) lookup(digest [sha256.Size]byte) (verifiedAPIKey, cachedKeyUse) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok = c.verified[digest]
+	entry, ok := c.verified[digest]
 	if !ok {
-		return verifiedAPIKey{}, false, false
+		return verifiedAPIKey{}, cachedKeyMissing
 	}
 	now := c.clock()
 	if !now.Before(entry.expires) {
 		delete(c.verified, digest)
-		return verifiedAPIKey{}, false, false
+		return verifiedAPIKey{}, cachedKeyMissing
 	}
 	if !now.Before(entry.recheck) {
 		entry.recheck = now.Add(apiKeyRecheckEvery)
+		entry.rereading = &verifyCall{done: make(chan struct{})}
 		c.verified[digest] = entry
-		return entry, true, true
+		return entry, cachedKeyReread
 	}
-	return entry, true, false
+	if now.Sub(entry.confirmed) < apiKeyUnconfirmedLimit {
+		return entry, cachedKeyServe
+	}
+	if entry.rereading != nil {
+		return entry, cachedKeyWait
+	}
+	return entry, cachedKeyRefuse
 }
 
-// refresh replaces a cached key's identity with what its row read again,
-// unless a change through this store came in between.
+// finishReread ends a re-read lookup handed out: later callers no longer wait
+// for it, and those waiting take its answer.
+func (c *apiKeyCache) finishReread(digest [sha256.Size]byte, call *verifyCall) {
+	c.mu.Lock()
+	if entry, ok := c.verified[digest]; ok && entry.rereading == call {
+		entry.rereading = nil
+		c.verified[digest] = entry
+	}
+	c.mu.Unlock()
+	close(call.done)
+}
+
+// refresh records a re-read of a cached key that succeeded: it confirms the
+// entry, and replaces its identity with what the row read, unless a change
+// through this store came in between. Such a change dropped this key's
+// entries (forget, forgetUser) or did not touch them (a create), so an entry
+// still cached is confirmed either way: the database answered for it now.
 func (c *apiKeyCache) refresh(generation uint64, digest [sha256.Size]byte, identity APIKeyIdentity) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if generation != c.generation {
+	entry, ok := c.verified[digest]
+	if !ok {
 		return
 	}
-	if entry, ok := c.verified[digest]; ok {
+	entry.confirmed = c.clock()
+	if generation == c.generation {
 		entry.identity = identity
-		c.verified[digest] = entry
 	}
+	c.verified[digest] = entry
 }
 
 func (c *apiKeyCache) remember(generation uint64, digest [sha256.Size]byte, identity APIKeyIdentity, prefix string) {
@@ -150,7 +212,7 @@ func (c *apiKeyCache) remember(generation uint64, digest [sha256.Size]byte, iden
 		}
 	}
 	now := c.clock()
-	c.verified[digest] = verifiedAPIKey{identity: identity, prefix: prefix, expires: now.Add(apiKeyCacheTTL), recheck: now.Add(apiKeyRecheckEvery)}
+	c.verified[digest] = verifiedAPIKey{identity: identity, prefix: prefix, expires: now.Add(apiKeyCacheTTL), recheck: now.Add(apiKeyRecheckEvery), confirmed: now}
 }
 
 // join returns the in-progress check for digest, and whether the caller is

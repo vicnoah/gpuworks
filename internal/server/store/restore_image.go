@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -194,7 +195,8 @@ func (s *Store) RestoreDatabaseImage(ctx context.Context, imagePath string) erro
 // the unique slot: it does not record which invitation that member used, so
 // nothing may read it as an audit fact.
 func (s *Store) RevokeOtherClusterAdmissions(ctx context.Context, clusterID, key string) (addresses, revokedKeys []string, err error) {
-	return s.takeRestoredImage(ctx, clusterID, key, nil)
+	addresses, revokedKeys, _, err = s.takeRestoredImage(ctx, clusterID, key, nil, 0)
+	return addresses, revokedKeys, err
 }
 
 // TakeRestoredImage makes a restored database the database of the one member
@@ -204,24 +206,36 @@ func (s *Store) RevokeOtherClusterAdmissions(ctx context.Context, clusterID, key
 // member holds. It is for the private database of an offline restore only:
 // the material write shares the membership transaction, which the writer
 // guard does not check, because no member serves from that database yet.
-func (s *Store) TakeRestoredImage(ctx context.Context, clusterID, key string, material RestoredMaterialIndex) (addresses, revokedKeys []string, err error) {
-	return s.takeRestoredImage(ctx, clusterID, key, &material)
+//
+// The same transaction writes the restored cluster's generation: the
+// image's generation plus one, or generationAtLeast when that is higher
+// (docs/adr/0137-membership-and-cluster-generation.md). It returns the
+// generation written, or 0 when the image's schema predates the column and
+// none was written.
+func (s *Store) TakeRestoredImage(ctx context.Context, clusterID, key string, material RestoredMaterialIndex, generationAtLeast uint64) (addresses, revokedKeys []string, generation uint64, err error) {
+	return s.takeRestoredImage(ctx, clusterID, key, &material, generationAtLeast)
 }
 
-func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, material *RestoredMaterialIndex) (addresses, revokedKeys []string, err error) {
+func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, material *RestoredMaterialIndex, generationAtLeast uint64) (addresses, revokedKeys []string, generation uint64, err error) {
 	if !validClusterDigest(key, 32) {
-		return nil, nil, ErrClusterAdmissionRejected
+		return nil, nil, 0, ErrClusterAdmissionRejected
 	}
 	var replicas []MaterialReplica
 	if material != nil {
 		if replicas, err = material.rows(time.Now().UTC()); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 	}
 	err = s.membershipWriteTransaction(ctx, func(tx *gorm.DB) error {
-		addresses, revokedKeys = nil, nil
+		addresses, revokedKeys, generation = nil, nil, 0
 		if err := requireClusterIdentity(tx, clusterID); err != nil {
 			return err
+		}
+		if material != nil {
+			var err error
+			if generation, err = advanceClusterGeneration(tx, generationAtLeast); err != nil {
+				return err
+			}
 		}
 		if material != nil {
 			if err := replaceRestoredMaterialIndex(tx, replicas); err != nil {
@@ -266,10 +280,36 @@ func (s *Store) takeRestoredImage(ctx context.Context, clusterID, key string, ma
 		return advanceClusterAuthorization(tx)
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	sort.Strings(addresses)
-	return addresses, revokedKeys, nil
+	return addresses, revokedKeys, generation, nil
+}
+
+// advanceClusterGeneration writes the restored cluster's generation: one
+// above the image's, or atLeast when that is higher. An image whose schema
+// predates the generation column gets none, and 0 is returned: its cluster
+// runs without a generation until it is upgraded and backed up again.
+func advanceClusterGeneration(tx *gorm.DB, atLeast uint64) (uint64, error) {
+	current, present, err := clusterGeneration(tx)
+	if err != nil || !present {
+		return 0, err
+	}
+	if current >= math.MaxInt64 {
+		return 0, errors.New("the image's cluster generation cannot be raised")
+	}
+	next := max(current+1, atLeast)
+	if next > math.MaxInt64 {
+		next = math.MaxInt64
+	}
+	result := tx.Exec("UPDATE cluster_identities SET generation = ? WHERE id = 1", next)
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return 0, ErrClusterNotInitialized
+	}
+	return next, nil
 }
 
 // takeClusterSeedAdmission gives kept, an admission that is not revoked, the

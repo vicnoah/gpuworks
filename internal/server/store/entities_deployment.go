@@ -265,7 +265,7 @@ type Instance struct {
 	// other instance. A pool deployment's replicas are interchangeable, so
 	// this is the only record of which one replaces which: the count limits
 	// credit one replacement per replica and release the replica once it
-	// runs (ADR 0102, 实施状态 item 8).
+	// runs (ADR 0102, 实施状态 item 7).
 	ReplacesInstance string `gorm:"size:64;not null;default:''"`
 
 	CreatedAt time.Time

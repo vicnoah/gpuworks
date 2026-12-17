@@ -75,7 +75,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 		t.Fatal("a deployment with a sleeper the platform put to sleep is not wakeable, so the arbiter never resumes it")
 	}
 
-	result, err := auto.Wake(dep.ID, false)
+	result, err := auto.Wake(dep.ID, false, nil)
 	if err != nil || !slices.Equal(result.Woken, []string{"auto-2"}) || len(result.Waiting) != 0 {
 		t.Fatalf("a request's wake = %+v err=%v, want auto-2 alone", result, err)
 	}
@@ -87,7 +87,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 		t.Fatal("only held sleepers left, and the deployment still reads wakeable")
 	}
 	// A second request's wake leaves the held sleepers be.
-	if result, err := auto.Wake(dep.ID, false); err != nil || slices.Contains(result.Woken, "auto-1") || slices.Contains(result.Woken, "auto-3") || len(result.Waiting) != 0 {
+	if result, err := auto.Wake(dep.ID, false, nil); err != nil || slices.Contains(result.Woken, "auto-1") || slices.Contains(result.Woken, "auto-3") || len(result.Waiting) != 0 {
 		t.Fatalf("a request's wake with only held sleepers = %+v err=%v", result, err)
 	}
 	if got, want := holdsOf(t, st, "auto-1", "auto-3"), "[auto-1:true/2 auto-3:true/2]"; got != want {
@@ -103,7 +103,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if woken, refused, err := planning.OrderWake(st, dep, match, []store.Instance{*mustInstance(t, st, "auto-1")}, false, false); err != nil || len(woken) != 1 || len(refused) != 0 {
+	if woken, refused, err := planning.OrderWake(st, dep, match, []store.Instance{*mustInstance(t, st, "auto-1")}, false, false, store.WakeRecord{Code: store.EventWakeOrdered}); err != nil || len(woken) != 1 || len(refused) != 0 {
 		t.Fatalf("the operator's wake of auto-1 = %v refused %v err=%v", woken, refused, err)
 	}
 	if got, want := holdsOf(t, st, "auto-1", "auto-2", "auto-3"), "[auto-1:false/0 auto-2:false/0 auto-3:true/2]"; got != want {
@@ -115,7 +115,7 @@ func TestARequestWakesOnlyThePlatformsSleepers(t *testing.T) {
 // the schedule's wake wakes them all and lifts every hold.
 func TestAScheduledSleepAndWakeHoldAndReleaseEveryReplica(t *testing.T) {
 	auto, res, st, dep := heldFixture(t)
-	if _, err := auto.Sleep(dep.ID, 2, true); err != nil {
+	if _, err := auto.Sleep(dep.ID, 2, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	asleepAt(t, st, 2, "auto-1", "auto-2", "auto-3")
@@ -125,10 +125,10 @@ func TestAScheduledSleepAndWakeHoldAndReleaseEveryReplica(t *testing.T) {
 	if _, ok := res.Wakeable(dep.ID); ok {
 		t.Fatal("a scheduled sleep reads wakeable by a request")
 	}
-	if result, err := auto.Wake(dep.ID, false); err != nil || len(result.Woken) != 0 {
+	if result, err := auto.Wake(dep.ID, false, nil); err != nil || len(result.Woken) != 0 {
 		t.Fatalf("a request woke a scheduled sleep: %+v err=%v", result, err)
 	}
-	result, err := auto.Wake(dep.ID, true)
+	result, err := auto.Wake(dep.ID, true, nil)
 	if err != nil || len(result.Woken) != 3 {
 		t.Fatalf("the scheduled wake = %+v err=%v, want all three woken", result, err)
 	}

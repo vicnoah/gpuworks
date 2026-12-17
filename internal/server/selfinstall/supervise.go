@@ -2,6 +2,7 @@ package selfinstall
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -74,6 +75,33 @@ func WithoutSuperviseFlag(args []string) []string {
 		out = append(out, arg)
 	}
 	return out
+}
+
+// SuperviseRequested reports whether serve's arguments, as given and not yet
+// parsed, run the supervisor: the supervise flag bare or with a true value,
+// the last one deciding, as package flag reads them. Arguments after "--"
+// are not flags; a value flag cannot parse is not a request.
+func SuperviseRequested(args []string) bool {
+	requested := false
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name, value, joined := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		if name != SuperviseFlag {
+			continue
+		}
+		if !joined {
+			requested = true
+			continue
+		}
+		v, err := strconv.ParseBool(value)
+		requested = err == nil && v
+	}
+	return requested
 }
 
 // TakeSupervised reports whether the supervisor started this process, and

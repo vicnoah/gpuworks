@@ -106,11 +106,19 @@ func (r *evaluateState) materializeLaunch() bool {
 		return false
 	}
 	r.resp.EffectiveParams = launchConfigMap(r.quick)
-	// FormValues is the same configuration read as a display instruction: the
-	// effective values plus the argument text after the moved flags left it.
-	// The form sets its fields from this and derives nothing itself.
+	// A raw model's launch includes task defaults for the current image.
+	// The create form resubmits this field across image changes, so echo
+	// only the submitted arguments left after lifting dictionary flags.
+	formArgs := r.launch.UserResidual
+	if !r.editing && r.selection.Spec == nil && len(formArgs) > 0 {
+		_, formArgs, err = deploy.ReverseArgs(r.eng.Name(), submittedExtra)
+		if r.errs.add(fieldExtraArgs, err) {
+			r.writeFieldErrors()
+			return false
+		}
+	}
 	formValues := launchConfigMap(r.quick)
-	formValues["extra_args"] = deploy.FormatArgsText(r.launch.UserResidual)
+	formValues["extra_args"] = deploy.FormatArgsText(formArgs)
 	r.resp.FormValues = formValues
 	r.resp.Defaults = &dto.EvaluateDefaults{ModelMount: deploy.DefaultModelMount, MasterPort: deploy.DefaultMasterPort, Engine: deploy.DefaultEngine}
 	r.resp.EngineDecidesParamKeys = r.launch.EngineDecidesParamKeys

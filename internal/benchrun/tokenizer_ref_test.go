@@ -34,7 +34,8 @@ func TestManagedTokenizerRefIsTheShapeUploadAndFetchWrite(t *testing.T) {
 		"/srv/other/benchmark-artifacts/tokenizer-fetched-ab.tiktoken": true,
 		"/var/lib/gpuworks/benchmark-artifacts/./tokenizer-1.json":     false,
 		"artifact://tokenizer-1.json":                                  true,
-		"artifact://tokenizer-1.tiktoken":                              false,
+		"artifact://tokenizer-1.tiktoken":                              true,
+		"artifact://tokenizer-1.txt":                                   false,
 		"artifact://../tokenizer-1.json":                               false,
 		"artifact://detail.json":                                       false,
 		"/var/lib/gpuworks/benchmark-artifacts/detail-1.jsonl.gz":      false,
@@ -64,11 +65,44 @@ func TestArtifactTokenizerNameRefusesNamesThatLeaveTheDirectory(t *testing.T) {
 		{"artifact://../tokenizer-1.json", "", true},
 		{"artifact://a/tokenizer-1.json", "", true},
 		{"artifact://tokenizer-1.txt", "", true},
+		{"artifact://tokenizer-1.tiktoken", "tokenizer-1.tiktoken", true},
+		{"artifact://.tiktoken", "", true},
+		{"artifact://", "", true},
 		{"/data/benchmark-artifacts/tokenizer-1.json", "", false},
 	} {
 		name, artifact := ArtifactTokenizerName(tc.file)
 		if name != tc.name || artifact != tc.artifact {
 			t.Errorf("ArtifactTokenizerName(%q) = %q, %v; want %q, %v", tc.file, name, artifact, tc.name, tc.artifact)
 		}
+	}
+}
+
+// ADR 0120 decision 2.4: a run keeps the reference it was created with, and
+// the executing server resolves it by name in its own artifact directory,
+// artifact:// and an older upload's absolute path of another member alike.
+func TestManagedTokenizerNameResolvesNewAndOlderReferencesByName(t *testing.T) {
+	for _, tc := range []struct {
+		file, name string
+		managed    bool
+	}{
+		{"artifact://tokenizer-0123456789abcdef.json", "tokenizer-0123456789abcdef.json", true},
+		{"artifact://tokenizer-0123456789abcdef.tiktoken", "tokenizer-0123456789abcdef.tiktoken", true},
+		{"/var/lib/other-member/benchmark-artifacts/tokenizer-1733412345678901234.json", "tokenizer-1733412345678901234.json", true},
+		{"/srv/x/benchmark-artifacts/tokenizer-fetched-0123456789abcdef.tiktoken", "tokenizer-fetched-0123456789abcdef.tiktoken", true},
+		{"artifact://../tokenizer-1.json", "", false},
+		{"artifact://detail.json", "", false},
+		{"/srv/x/benchmark-artifacts/detail-1.jsonl.gz", "", false},
+		{"/srv/x/benchmark-artifacts/./tokenizer-1.json", "", false},
+		{"/srv/x/other/tokenizer-1.json", "", false},
+		{"benchmark-artifacts/tokenizer-1.json", "", false},
+		{"/models/m/tokenizer.json", "", false},
+	} {
+		name, managed := ManagedTokenizerName(tc.file)
+		if name != tc.name || managed != tc.managed {
+			t.Errorf("ManagedTokenizerName(%q) = %q, %v; want %q, %v", tc.file, name, managed, tc.name, tc.managed)
+		}
+	}
+	if got := ArtifactTokenizerRef("tokenizer-0123456789abcdef.json"); got != "artifact://tokenizer-0123456789abcdef.json" {
+		t.Fatalf("ArtifactTokenizerRef = %q", got)
 	}
 }

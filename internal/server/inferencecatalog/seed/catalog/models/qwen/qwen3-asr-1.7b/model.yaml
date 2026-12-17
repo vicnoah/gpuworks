@@ -84,41 +84,6 @@ specs:
     - type: openai.audio.transcribe
       endpoint: /v1/audio/transcriptions
       mode: sync
-- name: bf16-sglang-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  # Verified on a single NVIDIA GPU (2026-09-15, image
-  # gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2, quay and Docker Hub tags are
-  # the same digest): the default `python -m sglang.launch_server` entrypoint
-  # loads Qwen3ASRForConditionalGeneration and accepts the platform-injected
-  # --served-model-name and --enable-metrics (enable_metrics=True; /metrics and
-  # /health 200 after warmup). ASR rides sglang's main server path (the asr_*
-  # ServerArgs fields), so unlike the diffusion specs (wan2.1, minimax-h3) this
-  # spec deliberately declares no entrypoint override.
-  args:
-  - --enable-metrics
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-ASR-1.7B
-        revision: 7278e1e70fe206f11671096ffdd38061171dd6e5
-    - modelscope:
-        repo_id: Qwen/Qwen3-ASR-1.7B
-        revision: a04930dbe5419bfee073f7cade734f572689a3a8
-  weight_bytes: 4703114308
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.audio.transcribe
-      endpoint: /v1/audio/transcriptions
-      mode: sync
 - name: bf16-vllm-ascend-2b6b20ba
   display_name_zh_cn: 910B (A2) · BF16
   display_name_en: 910B (A2) · BF16
@@ -188,6 +153,41 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+    - type: openai.audio.transcribe
+      endpoint: /v1/audio/transcriptions
+      mode: sync
+- name: bf16-sglang-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  # Verified on a single NVIDIA GPU (2026-09-15, image
+  # gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2, quay and Docker Hub tags are
+  # the same digest): the default `python -m sglang.launch_server` entrypoint
+  # loads Qwen3ASRForConditionalGeneration and accepts the platform-injected
+  # --served-model-name and --enable-metrics (enable_metrics=True; /metrics and
+  # /health 200 after warmup). ASR rides sglang's main server path (the asr_*
+  # ServerArgs fields), so unlike the diffusion specs (wan2.1, minimax-h3) this
+  # spec deliberately declares no entrypoint override.
+  args:
+  - --enable-metrics
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-ASR-1.7B
+        revision: 7278e1e70fe206f11671096ffdd38061171dd6e5
+    - modelscope:
+        repo_id: Qwen/Qwen3-ASR-1.7B
+        revision: a04930dbe5419bfee073f7cade734f572689a3a8
+  weight_bytes: 4703114308
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  api:
+    health_endpoint: /health
+    operations:
     - type: openai.audio.transcribe
       endpoint: /v1/audio/transcriptions
       mode: sync

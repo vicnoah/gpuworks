@@ -46,8 +46,22 @@ type Options struct {
 	// to the log store, so the fixture must produce them too. Nil disables.
 	Logf func(format string, args ...any)
 
-	// Dialect selects the metric and rerank response formats: vllm (default) or sglang.
+	// Dialect selects the metric, rerank and tokenizer endpoint formats: vllm
+	// (default) or sglang.
 	Dialect string
+	// Vocabulary, when above 256, is the size of the vocabulary detokenize
+	// knows: past the 256 byte tokens, each id below it decodes to a whole
+	// word of its own, as the merged entries of a BPE vocabulary do. Zero
+	// keeps the byte tokens alone. Tokenize stays byte-level either way.
+	Vocabulary int
+	// EmptyTokens are ids inside the vocabulary that decode to nothing, as a
+	// SentencePiece word-start piece on its own does, or a special token
+	// SGLang's detokenize skips by default.
+	EmptyTokens []int
+	// SlowTokenizer makes the sglang dialect's detokenize fail on an id past
+	// the vocabulary, as SGLang over a slow (SentencePiece) tokenizer does;
+	// a fast tokenizer drops such an id instead.
+	SlowTokenizer bool
 	// ReverseEmbeddings exercises consumers that must match batched rows by index.
 	ReverseEmbeddings bool
 	// MetricsObservationsPerScrape is how many identical-value observations
@@ -211,6 +225,10 @@ func New(opts Options) *Engine {
 	registerCompletions(mux, opts, &stats, sleep, logf)
 	mux.HandleFunc("/v1/embeddings", embeddingsHandler(opts))
 	mux.HandleFunc("/v1/rerank", rerankHandler(opts))
+	// vLLM 0.18.1 registers both paths in entrypoints/pooling/score/api_router.py.
+	if opts.Dialect != "sglang" {
+		mux.HandleFunc("/rerank", rerankHandler(opts))
+	}
 	mux.HandleFunc("/v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
 			return

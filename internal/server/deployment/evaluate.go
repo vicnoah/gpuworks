@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/acquisition"
@@ -43,7 +44,13 @@ func (s *Service) Evaluate(ctx context.Context, tenant store.TenantID, evaluateR
 	out := &evaluation{tenant: tenant}
 	s.evaluate(ctx, out, evaluateReq)
 	if out.err != nil {
+		if tenant != store.DefaultTenantID {
+			return dto.EvaluateResponse{}, tenantRefusal(out.err)
+		}
 		return dto.EvaluateResponse{}, out.err
+	}
+	if tenant != store.DefaultTenantID {
+		tenantEvaluateView(&out.resp)
 	}
 	return out.resp, nil
 }
@@ -210,6 +217,24 @@ func (r *evaluateState) writeFieldErrors() {
 	r.out.fieldErrors(&r.resp, r.errs)
 }
 
+func addUtilizationBudgetDiagnostic(resp *dto.EvaluateResponse, params map[string]any, detail string) {
+	if resp.Diagnostics == nil {
+		resp.Diagnostics = &dto.DiagnosticReport{}
+	}
+	for _, check := range resp.Diagnostics.Checks {
+		if check.ID == "gpu_memory_utilization" {
+			return
+		}
+	}
+	evidence := map[string]any{}
+	maps.Copy(evidence, params)
+	evidence["observer"] = "control_plane"
+	resp.Diagnostics.Checks = append(resp.Diagnostics.Checks, dto.DiagnosticCheck{
+		ID: "gpu_memory_utilization", Status: proto.CheckFail,
+		Message: dto.ProductMessage{Code: messages.ErrorGPUUtilizationTooLow, Params: evidence, Message: detail},
+	})
+}
+
 // finish runs the checks that need the previewed ranks and answers.
 func (r *evaluateState) finish() bool {
 	// Checked once the ranks are previewed, so the form shows the refusal
@@ -246,6 +271,10 @@ func (r *evaluateState) finish() bool {
 		admissionSelection.ExtraArgs = r.launch.TemplateResidual
 		if _, err := r.s.checkPoolCanEverFit(r.ctx, &candidateReq, r.reqs, r.eng, r.model, admissionSelection, r.placement, r.quick, r.launch.UserResidual, r.servedName, r.modelMount, r.componentMounts, r.requestOverrides); err != nil {
 			r.out.admissionErr = err
+			var refusal *messages.ProductError
+			if errors.As(err, &refusal) && refusal.Code() == messages.ErrorGPUUtilizationTooLow {
+				addUtilizationBudgetDiagnostic(&r.resp, refusal.Params(), refusal.Error())
+			}
 			r.errs.add("", err)
 		}
 	}

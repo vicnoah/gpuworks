@@ -1,6 +1,11 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/parallelism"
+	"gpuworks.ai/gpuworks/internal/server/pdmode"
+)
 
 // InferenceModel is the flat catalog's original model row.  Executable
 // configurations are stored in InferenceSpecRow; no compatibility/evidence
@@ -44,6 +49,10 @@ func (InferenceModel) TableName() string { return "inference_models" }
 //
 // Ownership: platform.
 type InferenceSpecRow struct {
+	// CatalogChannel and CatalogVersion identify a selectively imported publication.
+	CatalogChannel string `gorm:"size:64"`
+	CatalogVersion string `gorm:"size:128"`
+
 	ID                 uint   `gorm:"primaryKey"`
 	ModelID            uint   `gorm:"not null;index;uniqueIndex:idx_inference_spec_identity,priority:1"`
 	Source             string `gorm:"size:16;not null;default:upstream;index;uniqueIndex:idx_inference_spec_identity,priority:2"` // upstream | user; part of spec identity
@@ -69,6 +78,9 @@ type InferenceSpecRow struct {
 	Placement          string `gorm:"column:placement;type:text"`        // JSON *inferencecatalog.Placement
 	APIContract        string `gorm:"column:api_contract;type:text"`     // JSON *inferenceapi.Contract
 	Components         string `gorm:"column:components;type:text"`       // JSON []inferencecatalog.Component
+
+	PDPolicy  *pdmode.Policies            `gorm:"column:pd_policy;serializer:json;type:text"`  // JSON pdmode.Policies, role failure policies for a disaggregated deployment
+	MultiNode *parallelism.MultiNodeShape `gorm:"column:multi_node;serializer:json;type:text"` // JSON parallelism.MultiNodeShape, node count and per-replica parallelism
 	// PDMode is the PD mode a PD-only spec is for; empty for every other spec.
 	PDMode string `gorm:"column:pd_mode;size:32"`
 	// PDRoles is the layout a PD-only spec is written for: JSON

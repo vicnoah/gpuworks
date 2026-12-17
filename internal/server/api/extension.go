@@ -15,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // ExtensionDeps are the hooks a separately built server hands the API. The
@@ -62,6 +63,15 @@ type ExtensionDeps struct {
 	// 0102): the deployment writes that ask for more are judged against
 	// them and GET /api/v1/limits shows them; nil limits nothing.
 	CountLimits CountLimits
+	// TenantCapacity is the tenant capacity in force (tenant_capacity@1,
+	// ADR 0136 decision 11.4), as pushed state answers it: creating a
+	// tenant is judged against it in the creating transaction, and the
+	// tenant list's create refusal and the console manifest's tenants entry
+	// show it. A nil answer limits nothing
+	// (a table in force sets no capacity). Nil (no pushed state) holds the
+	// installation to its default tenant, as pushed state does while no
+	// extension's table is in force.
+	TenantCapacity func() *store.TenantLimit
 }
 
 // Extension is a set of management routes a separately built server mounts.
@@ -97,7 +107,9 @@ type Mounter interface {
 	Handle(spec RouteSpec, h http.Handler)
 }
 
-// RouteAccess is who may call an extension route.
+// RouteAccess is who may call an extension route. Every access but
+// AccessPublic is an action of platform scope to the role ceiling (ADR 0101
+// decision 7), so only accounts of the default tenant reach the route.
 type RouteAccess uint8
 
 const (
@@ -161,6 +173,40 @@ type RouteSpec struct {
 	// it is served under any platform limit, as signing in with a password
 	// is. Only an AccessPublic route may set it.
 	SignIn bool
+	// Scope is whose data the route's action works on (ADR 0101 decision
+	// 7). The zero value is RouteScopePlatform, so a route that declares
+	// none answers only accounts of the default tenant. A public route has
+	// no caller and keeps the zero value.
+	Scope RouteScope
+}
+
+// RouteScope is the scope of an extension route's action, as the role
+// ceiling reads it (auth.RoleCeiling).
+type RouteScope uint8
+
+const (
+	// RouteScopePlatform: platform data or the installation as a whole.
+	// Only accounts of the default tenant reach the route.
+	RouteScopePlatform RouteScope = iota
+	// RouteScopeTenant: the caller's own tenant's data. An account of any
+	// tenant reaches the route within its level; the route serves it its
+	// own tenant's data only (auth.ClaimsFrom gives the tenant).
+	RouteScopeTenant
+)
+
+func (s RouteScope) String() string {
+	if s == RouteScopeTenant {
+		return "tenant"
+	}
+	return "platform"
+}
+
+// actionScope is the role ceiling's scope for s.
+func (s RouteScope) actionScope() auth.ActionScope {
+	if s == RouteScopeTenant {
+		return auth.ScopeTenant
+	}
+	return auth.ScopePlatform
 }
 
 var extensionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
@@ -208,6 +254,7 @@ func (a *apiHandlers) mountExtensions(r chi.Router) {
 		return
 	}
 	m := &extensionMounter{a: a, r: r, seen: map[string]bool{}, actions: map[string][]string{}}
+	a.extensionRules = &extensionRules{actions: map[extensionActionKey]extensionRule{}}
 	names := map[string]bool{}
 	for _, e := range ext.Extensions {
 		name := e.Name()
@@ -268,13 +315,22 @@ func (m *extensionMounter) Handle(spec RouteSpec, h http.Handler) {
 	if spec.SignIn && spec.Access != AccessPublic {
 		panic(fmt.Sprintf("api: extension %s: %s: only an AccessPublic route can be a SignIn route", m.name, where))
 	}
+	if spec.Scope > RouteScopeTenant {
+		panic(fmt.Sprintf("api: extension %s: %s: unknown scope %d", m.name, where, spec.Scope))
+	}
+	if spec.Access == AccessPublic && spec.Scope != RouteScopePlatform {
+		panic(fmt.Sprintf("api: extension %s: %s: a public route has no caller and so no scope", m.name, where))
+	}
 	m.checkFeature(where, spec.Feature, spec.Community)
 	m.seen[key] = true
 	if spec.Access == AccessPublic {
 		m.a.notePublic(spec)
-	} else if act := extensionRouteAction(m.name, spec); !slices.Contains(m.actions[m.name], act) {
-		m.actions[m.name] = append(m.actions[m.name], act)
+	} else {
+		if act := extensionRouteAction(m.name, spec); !slices.Contains(m.actions[m.name], act) {
+			m.actions[m.name] = append(m.actions[m.name], act)
+		}
 	}
+	m.a.extensionRules.note(m.name, spec)
 	m.r.Method(spec.Method, spec.Pattern, &extensionEndpoint{spec: spec, next: m.a.extensionChain(m.name, spec, h)})
 }
 
@@ -306,13 +362,16 @@ func (m *extensionMounter) checkNav(n dto.NavContribution) dto.NavContribution {
 
 // extensionChain is extension name's route's middleware, in the order core
 // routes apply it: authentication (with the session's origin check and
-// renewal), the platform token rules, compression and, for an
-// administrator's route, the role ceiling of an administrator's action of
-// platform scope (an extension route's scope is the platform until it
-// declares one, ADR 0101 decision 7); then the caller's claims for the
-// handler (auth.ClaimsFrom), the assistant rule, the feature gate and,
-// after it, the action restrictions of the extension's namespace (a hidden
-// feature's 404 stays ahead of a restricted action's 403).
+// renewal), the platform token rules, compression and the level of the
+// route's action, an administrator's for an administrator's route and a
+// member's for any other (levelGuard: only a caller who lacks nothing but
+// the level is refused here, ADMINISTRATOR_REQUIRED, where the
+// administrator check always stood); then the caller's claims for the
+// handler (auth.ClaimsFrom), the assistant rule and the feature gate; after
+// the gate the role ceiling with the route's scope (a platform route
+// refuses an account outside the default tenant, ACTION_NOT_ALLOWED) and
+// the action restrictions of the extension's namespace. A hidden feature's
+// 404 so stays ahead of every 403 an action earns (ADR 0101 decision 7).
 func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler) http.Handler {
 	if spec.Access == AccessPublic {
 		// No session is read, so there are no claims, no restriction and
@@ -322,12 +381,16 @@ func (a *apiHandlers) extensionChain(name string, spec RouteSpec, h http.Handler
 	}
 	action := extensionRouteAction(name, spec)
 	refusal := actionNotAllowed(action, name)
-	h = a.featureGuard(spec, extensionActionGuard(name, action, refusal, h))
+	level := auth.LevelAdmin
+	if spec.Access == AccessRead {
+		level = auth.LevelMember
+	}
+	scope := spec.Scope.actionScope()
+	h = ceilingGuard(scope, level, func(*http.Request) error { return refusal }, extensionActionGuard(name, action, refusal, h))
+	h = a.featureGuard(spec, h)
 	h = assistantGuard(spec, h)
 	h = a.withClaims(h)
-	if spec.Access != AccessRead {
-		h = ceilingGuard(auth.ScopePlatform, auth.LevelAdmin, func(*http.Request) error { return refusal }, h)
-	}
+	h = levelGuard(scope, level, h)
 	h = compressJSON(h)
 	if spec.Access == AccessAdminSession {
 		h = sessionOnly(h)

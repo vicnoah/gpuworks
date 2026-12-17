@@ -33,6 +33,9 @@ const (
 	// ErrorTerminalAgentDisconnected ends a web terminal whose stream from
 	// the node's agent was cut under the shell (sent in the exit message).
 	ErrorTerminalAgentDisconnected = "TERMINAL_AGENT_DISCONNECTED"
+	// ErrorTerminalInputFailed ends a web terminal whose shell stopped
+	// taking input on the node (sent in the exit message).
+	ErrorTerminalInputFailed = "TERMINAL_INPUT_FAILED"
 	// ErrorCardNotOwned answers an operator making schedulable a card that is
 	// not the node's to use (lent to a virtual machine, without a driver).
 	ErrorCardNotOwned = "CARD_NOT_OWNED"
@@ -40,8 +43,8 @@ const (
 	// node whose agent predates them.
 	ErrorCardChecksUnsupported                  = messages.ErrorCardChecksUnsupported
 	ErrorNodeAcceleratorHasInstances            = "NODE_ACCELERATOR_HAS_INSTANCES"
-	ErrorNodeDeleteHasInstances                 = "NODE_DELETE_HAS_INSTANCES"
-	ErrorNodeInUse                              = "NODE_IN_USE"
+	ErrorNodeDeleteHasInstances                 = messages.ErrorNodeDeleteHasInstances
+	ErrorNodeInUse                              = messages.ErrorNodeInUse
 	ErrorNodeDeleteCacheBusy                    = "NODE_DELETE_CACHE_BUSY"
 	ErrorNodeDeleteSSHRequired                  = "NODE_DELETE_SSH_REQUIRED"
 	ErrorNodeUninstallUnconfirmed               = "NODE_UNINSTALL_UNCONFIRMED"
@@ -58,6 +61,7 @@ const (
 	ErrorManagementOriginRejected               = "MANAGEMENT_ORIGIN_REJECTED"
 	ErrorAdministratorRequired                  = "ADMINISTRATOR_REQUIRED"
 	ErrorUserNotFound                           = "USER_NOT_FOUND"
+	ErrorTenantNotFound                         = "TENANT_NOT_FOUND"
 	ErrorUserDisabled                           = messages.ErrorUserDisabled
 	ErrorAccountLocked                          = messages.ErrorAccountLocked
 	ErrorLocalPasswordDisabled                  = "LOCAL_PASSWORD_DISABLED"
@@ -117,13 +121,14 @@ const (
 	ErrorLogsFilterInvalid                      = "LOGS_FILTER_INVALID"
 	ErrorQueryWindowInvalid                     = "QUERY_WINDOW_INVALID"
 	ErrorLogsContextInvalid                     = "LOGS_CONTEXT_INVALID"
+	ErrorLogsCursorInvalid                      = "LOGS_CURSOR_INVALID"
 	ErrorLogsFilterInstancesConflict            = "LOGS_FILTER_INSTANCES_CONFLICT"
 	ErrorLogsFilterInstancesTooMany             = "LOGS_FILTER_INSTANCES_TOO_MANY"
 	ErrorTerminalTargetUnsupported              = "TERMINAL_TARGET_UNSUPPORTED"
 	ErrorProviderActionInvalid                  = "PROVIDER_ACTION_INVALID"
 	ErrorDigestImageUnsupported                 = "DIGEST_IMAGE_UNSUPPORTED"
 	ErrorDeploymentNotActive                    = "DEPLOYMENT_NOT_ACTIVE"
-	ErrorDeploymentDeleting                     = "DEPLOYMENT_DELETING"
+	ErrorDeploymentDeleting                     = messages.ErrorDeploymentDeleting
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
 	ErrorRestartStrategyInvalid                 = "RESTART_STRATEGY_INVALID"
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
@@ -167,7 +172,7 @@ const (
 	ErrorEventLimitInvalid                      = "EVENT_LIMIT_INVALID"
 	ErrorListPageInvalid                        = "LIST_PAGE_INVALID"
 	ErrorListFilterInvalid                      = "LIST_FILTER_INVALID"
-	ErrorModelInUse                             = "MODEL_IN_USE"
+	ErrorModelInUse                             = messages.ErrorModelInUse
 	ErrorModelAlreadyRegistered                 = "MODEL_ALREADY_REGISTERED"
 	ErrorModelInferenceConfigInvalid            = "MODEL_INFERENCE_CONFIG_INVALID"
 	ErrorModelSourceIDInvalid                   = "MODEL_SOURCE_ID_INVALID"
@@ -264,6 +269,7 @@ const (
 	ErrorPreflightDurationInvalid          = messages.ErrorPreflightDurationInvalid
 	ErrorPreflightNodeInvalid              = messages.ErrorPreflightNodeInvalid
 	ErrorPreflightNodeOffline              = messages.ErrorPreflightNodeOffline
+	ErrorPreflightNodesNotVisible          = messages.ErrorPreflightNodesNotVisible
 	ErrorServerUpgradeUnavailable          = "SERVER_UPGRADE_UNAVAILABLE"
 	ErrorServerUpgradeArchiveInvalid       = "SERVER_UPGRADE_ARCHIVE_INVALID"
 	ErrorServerAlreadyAtRelease            = "SERVER_ALREADY_AT_RELEASE"
@@ -291,7 +297,7 @@ const (
 	ErrorImageEngineRequired               = "IMAGE_ENGINE_REQUIRED"
 	ErrorStorageEnabledRequired            = "STORAGE_ENABLED_REQUIRED"
 	ErrorStorageConfigChanged              = "STORAGE_CONFIG_CHANGED"
-	ErrorStorageInUse                      = "STORAGE_IN_USE"
+	ErrorStorageInUse                      = messages.ErrorStorageInUse
 	ErrorStorageIsDefault                  = "STORAGE_IS_DEFAULT"
 	ErrorStorageExportTaken                = "STORAGE_EXPORT_ALREADY_REGISTERED"
 	ErrorStorageNameTaken                  = "STORAGE_NAME_TAKEN"
@@ -342,6 +348,7 @@ const (
 	ErrorBenchmarkTokenizerUnsupported          = "BENCHMARK_TOKENIZER_UNSUPPORTED"
 	ErrorBenchmarkTokenizerSourceInvalid        = "BENCHMARK_TOKENIZER_SOURCE_INVALID"
 	ErrorBenchmarkTokenizerNotManaged           = "BENCHMARK_TOKENIZER_NOT_MANAGED" // {tokenizer_ref}: a file the run cannot read from where its load comes
+	ErrorBenchmarkTokenizerNotOnNode            = "BENCHMARK_TOKENIZER_NOT_ON_NODE" // {tokenizer_ref}: a tokenizer the server keeps, for a load a node sends
 	ErrorBenchmarkTargetSnapshotFailed          = "BENCHMARK_TARGET_SNAPSHOT_FAILED"
 	ErrorBenchmarkDatasetRetired                = "BENCHMARK_DATASET_RETIRED"
 	ErrorBenchmarkAgenticInvalid                = "BENCHMARK_AGENTIC_CONFIG_INVALID"
@@ -349,6 +356,7 @@ const (
 	ErrorBenchmarkParameterInvalid              = "BENCHMARK_PARAMETER_INVALID"
 	ErrorBenchmarkLoadValueInvalid              = "BENCHMARK_LOAD_VALUE_INVALID"
 	ErrorBenchmarkOpenLoopMode                  = "BENCHMARK_OPEN_LOOP_MODE"
+	ErrorBenchmarkLoadFieldNotApplicable        = "BENCHMARK_LOAD_FIELD_NOT_APPLICABLE"
 	ErrorBenchmarkAgentArrivalUnsupported       = "BENCHMARK_AGENT_ARRIVAL_UNSUPPORTED"
 	ErrorBenchmarkAgentInteractivityUnsupported = "BENCHMARK_AGENT_INTERACTIVITY_UNSUPPORTED"
 	ErrorBenchmarkAgentEvidenceUnsupported      = "BENCHMARK_AGENT_EVIDENCE_UNSUPPORTED"
@@ -375,6 +383,7 @@ const (
 	ErrorImageArchiveURLPolicyBlocked           = "IMAGE_ARCHIVE_URL_POLICY_BLOCKED"
 	ErrorImageArchiveURLNotDeclared             = "IMAGE_ARCHIVE_URL_NOT_DECLARED"
 	ErrorMonitorRangeInvalid                    = "MONITOR_RANGE_INVALID"
+	ErrorMonitorMetricInvalid                   = "MONITOR_METRIC_INVALID"
 	ErrorMonitorGroupInvalid                    = "MONITOR_GROUP_INVALID"
 	ErrorMonitorAggregationInvalid              = "MONITOR_AGGREGATION_INVALID"
 	ErrorMonitorSeriesTooLarge                  = "MONITOR_SERIES_TOO_LARGE"
@@ -498,6 +507,7 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )
 
@@ -536,30 +546,8 @@ const (
 	ErrorStorageFileOperationFailed = "STORAGE_FILE_OPERATION_FAILED"
 )
 
-// Batch codes (GET /batches, POST /batches, the Batch API's console side).
+// Cluster enrollment codes. English fallbacks stay at the call site.
 const (
-	// ErrorBatchNotFound: no such batch, file or output file for the caller.
-	ErrorBatchNotFound = "BATCH_NOT_FOUND"
-	// ErrorBatchNotCancellable: the batch has finished or is assembling its
-	// results ({status}).
-	ErrorBatchNotCancellable = "BATCH_NOT_CANCELLABLE"
-	// ErrorBatchFileInvalid: the uploaded file is not a valid batch input:
-	// {line} of it (0 for the file as a whole), {reason} the check that failed
-	// and {detail} its English text.
-	ErrorBatchFileInvalid = "BATCH_FILE_INVALID"
-	// ErrorBatchFileTooLarge: the file is over the {limit_mb} megabytes allowed.
-	ErrorBatchFileTooLarge = "BATCH_FILE_TOO_LARGE"
-	// ErrorBatchRequestInvalid: a field of the request ({field}) is not valid.
-	ErrorBatchRequestInvalid = "BATCH_REQUEST_INVALID"
-	// ErrorBatchModelUnknown: no active deployment serves the {model} the batch
-	// was asked to send its requests to. Models a file's requests name are
-	// refused with messages.ErrorBatchFileModelsUnknown instead.
-	ErrorBatchModelUnknown = "BATCH_MODEL_UNKNOWN"
-	// ErrorBatchModelEndpoint: the deployments serving the {model} the batch
-	// was asked to send its requests to do not serve its {endpoint}.
-	ErrorBatchModelEndpoint = "BATCH_MODEL_ENDPOINT"
-
-	// Cluster enrollment. English fallbacks stay at the call site.
 	ErrorClusterTLSRequired        = "CLUSTER_TLS_REQUIRED"
 	ErrorClusterRequestInvalid     = "CLUSTER_REQUEST_INVALID"
 	ErrorClusterUnavailable        = "CLUSTER_UNAVAILABLE"
@@ -570,14 +558,24 @@ const (
 	ErrorClusterClockSkew          = "CLUSTER_CLOCK_SKEW"          // readiness and business of a member whose clock is {offset_ms} off the leader's (beyond {limit_ms})
 )
 
-// WarningBatchModelSleepHeld is the warning on a created batch whose {model}
-// sleeps by an operator's or a schedule's order, which requests do not wake.
-const WarningBatchModelSleepHeld = "BATCH_MODEL_SLEEP_HELD"
+// ErrorServerSettingPerMember refuses, on a member of a control plane
+// cluster, a console change to what each member keeps for itself: its
+// listen addresses or its restart ({setting}: listen, restart). The change
+// is made on the member's host, in its server.yaml ({config_path}), then the
+// members are restarted one at a time (ADR 0120 decision 6.4).
+const ErrorServerSettingPerMember = "SERVER_SETTING_PER_MEMBER"
 
-// WarningBatchModelWaits is the warning on a created batch whose {model} is
-// {state} (offline, failed or stopped): its requests wait until it serves.
-const WarningBatchModelWaits = "BATCH_MODEL_WAITS"
+// ErrorExperienceClusterMember refuses every experience environment route on
+// a member of a control plane cluster ({reason}: cluster_member): its process
+// and data would live on whichever member served the request and stay there
+// when the leader moves (ADR 0120 decision 6.5).
+const ErrorExperienceClusterMember = "EXPERIENCE_CLUSTER_MEMBER"
 
 // ErrorServerStorageFull answers any request whose write failed because the
 // server's disk is full (store.IsStorageFull), whichever handler it reached.
 const ErrorServerStorageFull = "SERVER_STORAGE_FULL"
+
+// ErrorLogStreamEnded: an instance's live log ended without the agent saying
+// why (an agent older than proto.CapLogtailEnd, or the stream was cut); the
+// console follows again.
+const ErrorLogStreamEnded = "LOG_STREAM_ENDED"

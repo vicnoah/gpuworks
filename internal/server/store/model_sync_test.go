@@ -75,7 +75,7 @@ func TestModelSyncStatusRejectsStaleTransfersAndRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetModelSyncDownloadRequired(FileRef{ModelID: model.ID, NodeID: node.ID}, "current-transfer", "late coordinator failure"); err != nil {
+	if err := st.SetModelSyncDownloadRequiredCode(FileRef{ModelID: model.ID, NodeID: node.ID}, "current-transfer", "late coordinator failure", "PEER_TRANSFER_FAILED"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = st.ModelFileByModelNode(model.ID, node.ID)
@@ -104,7 +104,7 @@ func TestModelSyncTimeoutAcceptsLaterFailure(t *testing.T) {
 	if err := st.BeginModelSync(ref, 99, "transfer", 1000); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetModelSyncDownloadRequired(ref, "transfer", "target completion timed out"); err != nil {
+	if err := st.SetModelSyncDownloadRequiredCode(ref, "transfer", "target completion timed out", "PEER_TARGET_UNCONFIRMED"); err != nil {
 		t.Fatal(err)
 	}
 	const failure = "model validation failed"
@@ -118,7 +118,10 @@ func TestModelSyncTimeoutAcceptsLaterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != proto.MFFailed || got.Message != failure {
+	// The target's own report replaces "did not report", code and all. A
+	// report without a code comes from an older agent and records
+	// PEER_TRANSFER_FAILED (ADR 0127 decision 5).
+	if got.State != proto.MFFailed || got.Message != failure || got.TransferErrorCode != proto.ErrorPeerTransferFailed {
 		t.Fatalf("timeout hid the later agent failure: %+v", got)
 	}
 }

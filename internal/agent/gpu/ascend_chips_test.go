@@ -328,3 +328,130 @@ func indexOfGPU(gpus []proto.GPUInfo, index int) int {
 	}
 	return -1
 }
+
+// Real 8x Ascend 950DT capture (npu-smi 25.6.rc3.1, 2026-12-09): cards connect
+// over UnifiedBus and report Bus-Id as NA, with NPU Util(%) and HBM-Usage(MB)
+// on the continuation line.
+func TestParseAscendChipsAndMetrics950DTRealCapture(t *testing.T) {
+	table := readNPUFixture(t, "npu-smi-info-950dt.txt")
+	chips := parseAscendChips(table)
+	var want []chipWant
+	for i := range 8 {
+		want = append(want, chipWant{index: i, npu: i, chip: 0, bdf: "", healthy: true, healthSt: "OK", memMiB: 98304, archID: "950DT"})
+	}
+	assertChips(t, chips, want)
+
+	metrics := parseAscendMetrics(table)
+	if len(metrics) != 8 {
+		t.Fatalf("metrics = %d, want 8: %+v", len(metrics), metrics)
+	}
+	m0 := metrics[0].Values
+	if m0["gpuworks_gpu_memory_used_bytes"] != 4780<<20 || m0["gpuworks_gpu_memory_total_bytes"] != 98304<<20 {
+		t.Fatalf("gpu 0 memory = %+v", m0)
+	}
+	if m0["gpuworks_gpu_utilization"] != 0 || m0["gpuworks_gpu_power_watts"] != 401.7 || m0["gpuworks_gpu_temperature_celsius"] != 48 {
+		t.Fatalf("gpu 0 telemetry = %+v", m0)
+	}
+	m7 := metrics[7].Values
+	if m7["gpuworks_gpu_memory_used_bytes"] != 4532<<20 || m7["gpuworks_gpu_memory_total_bytes"] != 98304<<20 || m7["gpuworks_gpu_power_watts"] != 394.3 || m7["gpuworks_gpu_temperature_celsius"] != 45 {
+		t.Fatalf("gpu 7 telemetry = %+v", m7)
+	}
+}
+
+// Non-zero Hugepages on the first line and non-zero DDR Memory-Usage on the
+// second line must not shadow HBM-Usage at the end of the continuation row.
+func TestParseAscendMetrics950DTPrefersHBMOverHugepagesAndDDR(t *testing.T) {
+	const table = `
+| NPU ID | Name             | Health        | Power(W)             Temp(C)                 Hugepages-Usage(page)   |
+|        |                  | Bus-Id        | NPU Util(%)          Memory-Usage(MB)        HBM-Usage(MB)           |
+| 0      | Ascend950DT      | OK            | 401.7                48                      16   / 1024             |
+|        |                  | NA            | 44                   1420 / 4096             18432 / 98304           |
+`
+	chips := parseAscendChips(table)
+	if len(chips) != 1 || chips[0].gpu.MemoryTotalBytes != 98304<<20 {
+		t.Fatalf("chips = %+v, want HBM 98304 MiB", chips)
+	}
+	metrics := parseAscendMetrics(table)
+	if len(metrics) != 1 {
+		t.Fatalf("metrics = %+v", metrics)
+	}
+	m := metrics[0].Values
+	if m["gpuworks_gpu_memory_used_bytes"] != 18432<<20 || m["gpuworks_gpu_memory_total_bytes"] != 98304<<20 || m["gpuworks_gpu_utilization"] != 44 {
+		t.Fatalf("metrics = %+v, want HBM 18432/98304 MiB and util 44", m)
+	}
+}
+
+func TestAscendQueriesRetryWithoutChipFlagOn950DT(t *testing.T) {
+	table := strings.Replace(readNPUFixture(t, "npu-smi-info-950dt.txt"), "| 0      | Ascend950DT      | OK", "| 0      | Ascend950DT      | Warning", 1)
+	bin := t.TempDir()
+	tablePath := filepath.Join(bin, "table.txt")
+	logPath := filepath.Join(bin, "calls.log")
+	state := filepath.Join(bin, "shared")
+	if err := os.WriteFile(tablePath, []byte(table), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+echo "$*" >> "` + logPath + `"
+if [ "$*" = "info" ]; then cat "` + tablePath + `"; exit 0; fi
+case "$*" in
+  *" -c "*)
+    echo "This device does not support input parameter of -c."
+    exit 215 ;;
+  "info -t board -i 0")
+    printf '\tNPU ID : 0\n\tDDie ID : AA11BB22 CC33DD44\n' ;;
+  "info -t device-share -i 0")
+    if [ -f "` + state + `" ]; then echo 'Device-share Status : True'; else echo 'Device-share Status : False'; fi ;;
+  "set -t device-share -i 0 -d 1")
+    read answer; [ "$answer" = Y ] || exit 200; : > "` + state + `" ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "npu-smi"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	p := &AscendProber{}
+	if got := p.PartitionHardwareID(t.Context(), 0); got != "AA11BB22-CC33DD44" {
+		t.Fatalf("PartitionHardwareID(0) = %q, want AA11BB22-CC33DD44", got)
+	}
+	changed, err := p.EnsureDeviceShare(t.Context(), 0)
+	if err != nil || !changed {
+		t.Fatalf("EnsureDeviceShare(0) = %v, %v", changed, err)
+	}
+	want := []string{
+		"info",
+		"info -t board -i 0 -c 0",
+		"info -t board -i 0",
+		"info -t device-share -i 0 -c 0",
+		"info -t device-share -i 0",
+		"set -t device-share -i 0 -d 1",
+		"info -t device-share -i 0",
+	}
+	if got := npuCalls(t, logPath); !reflect.DeepEqual(got, want) {
+		t.Fatalf("npu-smi calls = %q, want %q", got, want)
+	}
+
+	// Health detail enrichment also retries without -c when rejected.
+	var healthCalls [][]string
+	chips := parseAscendChips(table)
+	enrichAscendHealthDetails(t.Context(), chips, func(_ context.Context, args ...string) (string, error) {
+		healthCalls = append(healthCalls, append([]string(nil), args...))
+		for _, a := range args {
+			if a == "-c" {
+				return "This device does not support input parameter of -c.", os.ErrInvalid
+			}
+		}
+		return "Health Status : Warning\nError Code : 80E18005\nError Information : ub link warning\n", nil
+	})
+	wantHealth := [][]string{
+		{"info", "-t", "health", "-i", "0", "-c", "0"},
+		{"info", "-t", "health", "-i", "0"},
+	}
+	if !reflect.DeepEqual(healthCalls, wantHealth) {
+		t.Fatalf("health calls = %v, want %v", healthCalls, wantHealth)
+	}
+	if !strings.Contains(chips[0].gpu.HealthMessage, "Error Code=80E18005") {
+		t.Fatalf("health detail not enriched after -c fallback: %q", chips[0].gpu.HealthMessage)
+	}
+}

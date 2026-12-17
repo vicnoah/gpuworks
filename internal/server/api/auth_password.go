@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -14,13 +15,13 @@ type changePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
-// changePassword replaces the signed-in user's own password. The current
-// password is checked under the login throttle, so a borrowed session cannot
-// be used to guess it faster than the sign-in page allows. Every session of
-// the user ends, this one included; API keys and platform tokens stay.
+// changePassword replaces the signed-in user's own password, in the
+// tenant of the user's account. The current password is checked under the
+// login throttle, so a borrowed session cannot be used to guess it faster
+// than the sign-in page allows. Every session of the user ends, this one
+// included; API keys and platform tokens stay.
 func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
-	if !a.managementOriginAllowed(r) {
-		writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
+	if !a.requireManagementOrigin(w, r) {
 		return
 	}
 	claims, ok := a.claimsFromRequest(r)
@@ -36,13 +37,23 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 	// Both passwords are judged on every submission, so the form can mark
 	// both fields at once instead of revealing one problem per attempt.
 	policyErr := auth.ValidatePassword(req.NewPassword)
-	finish, wait := a.loginThrottle.begin(time.Now().UTC(), a.loginClientIP(r), claims.Username)
+	account := a.callerTenant(r)
+	finish, wait := a.loginThrottle.begin(time.Now().UTC(), a.loginClientIP(r), throttledAccount(claims))
 	if wait > 0 {
 		loginThrottled(w, wait)
 		return
 	}
-	_, err := a.d.Store.AuthenticateUser(claims.Username, req.CurrentPassword)
-	finish(err == nil, time.Now().UTC())
+	_, err := account.AuthenticateUser(claims.Username, req.CurrentPassword)
+	// A wrong password is a failure now. A right one clears the account's
+	// failures only with the change made, which ends every session, this
+	// one included: a refused change (policy, unchanged) judges nothing,
+	// else a session holder who knows the password could clear at will the
+	// failures that wrong codes of a second factor built up.
+	outcome := store.PasswordCheckOutcome(err)
+	if outcome == store.CheckAccepted {
+		outcome = store.CheckUnchecked
+	}
+	defer func() { finish(outcome, time.Now().UTC()) }()
 	if errors.Is(err, store.ErrNotFound) {
 		var params map[string]any
 		if policyErr != nil {
@@ -66,7 +77,7 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, ErrorPasswordUnchanged, "the new password is the current password", nil)
 		return
 	}
-	if err := a.d.Store.SetUserPassword(claims.Username, req.NewPassword); err != nil {
+	if err := account.SetUserPassword(claims.Username, req.NewPassword); err != nil {
 		if errors.Is(err, auth.ErrPasswordPolicy) {
 			writePasswordPolicyError(w, err)
 			return
@@ -74,8 +85,10 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 		a.writeManagementAuthError(w, err)
 		return
 	}
-	// The install-time record now holds a password that no longer works.
-	if a.d.ForgetInitialCredentials != nil {
+	outcome = store.CheckAccepted
+	// The install-time record now holds a password that no longer works. It
+	// names an account of the default tenant only.
+	if a.d.ForgetInitialCredentials != nil && claims.InDefaultTenant() {
 		if err := a.d.ForgetInitialCredentials(claims.Username); err != nil && a.d.Log != nil {
 			a.d.Log.Warn("initial admin credentials file not removed after a password change; delete it by hand", "err", err)
 		}
@@ -84,10 +97,20 @@ func (a *apiHandlers) changePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password_changed"})
 }
 
+// throttledAccount is the account name the login throttle counts a
+// password check against: the username in the default tenant, as the sign-in
+// page counts it, and the username qualified by its tenant elsewhere, so the
+// failures of another tenant's account never hold back a default-tenant
+// account of the same name. Usernames carry no control characters
+// (accounts refuse them), so the NUL keeps the two apart.
+func throttledAccount(claims auth.Claims) string {
+	return tenantAccount(claimsTenant(claims), claims.Username)
+}
+
 // passwordPolicy is the rule a new password must meet, for the change form
 // to state before the server is asked.
-func passwordPolicy() map[string]int {
-	return map[string]int{"min_length": auth.MinPasswordRunes, "max_length": auth.MaxPasswordRunes}
+func passwordPolicy() dto.PasswordPolicy {
+	return dto.PasswordPolicy{MinLength: auth.MinPasswordRunes, MaxLength: auth.MaxPasswordRunes}
 }
 
 // passwordPolicyErrors names each policy reason's product error.

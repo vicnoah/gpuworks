@@ -15,38 +15,51 @@ import (
 // StreamPeerSend retains the direct protocol and reports its result on ctrl.
 func (n *NodeRuntime) StreamPeerSend(ctx context.Context, method string, params json.RawMessage, raw net.Conn) (any, error) {
 	if raw == nil {
-		return nil, errors.New("peer relay connection is required")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("peer relay connection is required"))
 	}
 	defer raw.Close()
 	switch method {
 	case proto.RPCModelSyncSend:
-		var p proto.ModelSyncSendParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		if !p.AllowRelay {
-			return nil, errors.New("model relay is not authorized")
-		}
-		return n.modelSyncSend(ctx, params, raw)
+		return relayModelSend(ctx, params, raw, n.modelSyncSend)
 	case proto.RPCImageSyncSend:
 		return n.imageWork().relaySend(ctx, params, raw)
 	case proto.RPCImageSyncProbe:
 		return n.imageWork().relayProbe(ctx, params, raw)
 	case proto.RPCModelSyncProbe:
-		var p proto.ModelSyncSendParams
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		if !p.AllowRelay {
-			return nil, errors.New("peer relay is not authorized")
-		}
-		if err := agentmodelsync.ProbeOnConnWithMagic(ctx, raw, p.Token, p.Fingerprint, "GPUWORKS-MODEL/1"); err != nil {
-			return nil, err
-		}
-		return map[string]string{"state": "ready"}, nil
+		return relayModelProbe(ctx, params, raw)
 	default:
-		return nil, errors.New("unsupported peer relay method")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("unsupported peer relay method"))
 	}
+}
+
+// relayModelProbe checks a relayed connection reaches the receiving node's
+// model listener when the server allowed the transfer to be relayed. A probe
+// starts no copy, so its refusal ends none and is the probe's own answer.
+func relayModelProbe(ctx context.Context, params json.RawMessage, raw net.Conn) (any, error) {
+	var p proto.ModelSyncSendParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	if !p.AllowRelay {
+		return nil, errors.New("peer relay is not authorized")
+	}
+	if err := agentmodelsync.ProbeOnConnWithMagic(ctx, raw, p.Token, p.Fingerprint, "GPUWORKS-MODEL/1"); err != nil {
+		return nil, err
+	}
+	return map[string]string{"state": "ready"}, nil
+}
+
+// relayModelSend sends a model over a relayed connection when the server
+// allowed the transfer to be relayed.
+func relayModelSend(ctx context.Context, params json.RawMessage, raw net.Conn, send func(context.Context, json.RawMessage, net.Conn) (any, error)) (any, error) {
+	var p proto.ModelSyncSendParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
+	}
+	if !p.AllowRelay {
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("model relay is not authorized"))
+	}
+	return send(ctx, params, raw)
 }
 
 type peerReceiverConn struct {

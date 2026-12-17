@@ -184,15 +184,27 @@ only to the legacy 0.1.38 image profile; the built-in Strata 0.2 profiles do not
 `requests_waiting` is the only view of the queue.
 
 <!-- translation-source-sha256: 7fadd3cf73941c05c92b3fa3c4864fd25dee5e43bbcc01c75cbc1447ed0d4634 # Inference Metric Vocabulary -->
+
 <!-- translation-source-sha256: 3031eccf90cc23e08b9fa11031f6f4f6a6145abf8fbf19056409423ca6015c18 ## Types -->
+
 <!-- translation-source-sha256: 563ce5377c850cf3fdb563585b05b5a2c6a20ad6871ccf8639e47e01c632c824 ## Metrics -->
+
 <!-- translation-source-sha256: 14a06e771f9422ec09eec9c5c890dc4f0435c501ac0560b9c52e0fe267791a4a ## Gateway Metrics -->
+
 <!-- translation-source-sha256: dbec721fce9f31af554ff970ea4bab151f26f27192f81cef78096c0cbbcbee3a ### Reading and Counting Token Usage -->
+
 <!-- translation-source-sha256: c153f3db5c80e36ff3b165fe87481b8faa81822e224bf41053e7788a16f92fea ### When a Response Counts as Complete -->
+
 <!-- translation-source-sha256: 636178d40d678ec316b47f6780b70db3138510799bb23030785d2960568ee53a ### Cache Hit Counts -->
+
 <!-- translation-source-sha256: c68d0b35c0da7745ca31c874eb585a2598b7bad05c0826484bb18b3c844c9d2a ### Gateway Cache Hit Rate -->
+
 <!-- translation-source-sha256: bcb357781edac31e9ae9afebf52be11ded914efbdf8d919fa374c26b1e867c62 ### How Gateway TTFT Is Measured -->
+
 <!-- translation-source-sha256: fc108ae84f61072563893cd95004a451bc6e9e6cc50c31cb8ce6e19ceba92056 ### Fallback Statistics for Missing Engine Metrics -->
+
 <!-- translation-source-sha256: b07099a79db4e7e21c6269a0dd08a61f2c7ba7409db5e1e232bf49644e62f8ad ## Per-Request Statistics -->
+
 <!-- translation-source-sha256: 12aa9261efac05022b5132e126caeea3fd620f8baed5ee72b958a2e9f2561182 ## Derived Metrics -->
+
 <!-- translation-source-sha256: 8aa6bd2093481731520c13dc61a1447013272b4099aee4785a87d039993cc2e5 ### Queued Request Counts and Per-Request Queue Duration -->

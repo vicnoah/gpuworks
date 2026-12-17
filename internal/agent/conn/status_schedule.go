@@ -36,3 +36,25 @@ func (c *Conn) requestStatus(ctx context.Context) {
 		}
 	}()
 }
+
+// deferImageInventory makes the next status report go without the image
+// inventory and request a full one as soon as it is sent. A connection's first
+// report is what makes the node online with its GPUs; the inventory asks the
+// runtime about every catalog image, which on a small node took minutes
+// (udocker on one vCPU), and the server reads a report without images as
+// "nothing new about images", keeping what it last knew.
+func (c *Conn) deferImageInventory() {
+	c.statusMu.Lock()
+	c.statusImagesDeferred = true
+	c.statusMu.Unlock()
+}
+
+// takeImageInventoryDeferral reports whether this status report is the one
+// deferImageInventory asked for, and clears the request.
+func (c *Conn) takeImageInventoryDeferral() bool {
+	c.statusMu.Lock()
+	defer c.statusMu.Unlock()
+	deferred := c.statusImagesDeferred
+	c.statusImagesDeferred = false
+	return deferred
+}

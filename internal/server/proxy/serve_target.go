@@ -104,6 +104,7 @@ func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, 
 	p.rp.ServeHTTP(cw, r.WithContext(ctx))
 	if probe != nil {
 		probe.instanceUUID = tgt.instanceUUID
+		probe.prefillUUID = tgt.stage.prefillInstance()
 		if tgt.attempt != nil && tgt.attempt.current != nil {
 			probe.instanceUUID = tgt.attempt.current.c.instanceUUID
 		}

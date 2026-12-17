@@ -182,7 +182,7 @@ func TestEventNodesNamesRecordedAndOlderEntries(t *testing.T) {
 		{ID: 5, NodeUUID: "never-known-uuid"},
 		{ID: 6}, // the deployment's own entry
 	}
-	if err := rememberDeletedNode(f.s.DB(), Node{UUID: "deleted-node-uuid", Name: "old-box"}, f.dep.CreatedAt); err != nil {
+	if err := rememberDeletedNodes(f.s.DB(), []Node{{UUID: "deleted-node-uuid", Name: "old-box"}}, f.dep.CreatedAt); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.s.EventNodes(evs)

@@ -18,11 +18,9 @@ import (
 	"gpuworks.ai/gpuworks/pkg/enginelog"
 )
 
-// sleepOrderTimeout bounds one HTTP order. A wait-mode sleep finishes the
-// requests in flight first and an L2 wake reads the weights back from disk, so
-// this is generous; the 2026-08 evaluation measured a 756 GB model's L2 wake at
-// ~5 min native and ~7 min under udocker.
-const sleepOrderTimeout = 10 * time.Minute
+// sleepOrderTimeout bounds one HTTP order (proto.SleepOrderTimeout, which
+// the server also reads as how long a wake has to land).
+const sleepOrderTimeout = proto.SleepOrderTimeout
 
 // This file is the agent's implementation of the vLLM sleep-mode protocol,
 // which is the only sleep protocol an engine profile declares today

@@ -18,23 +18,31 @@ type RequestSource interface {
 	DeploymentExists(id uint) bool
 	// Live is a deployment's in-flight requests, at most limit listed.
 	Live(deploymentID uint, limit int) uxrecord.LiveSnapshot
-	// History is a deployment's finished requests, newest first.
-	History(ctx context.Context, q HistoryQuery) ([]uxrecord.Request, string, error)
+	// History is a deployment's finished requests, newest first. Each read
+	// below also says which control-plane members did not answer it (ADR
+	// 0120 decision 4.2).
+	History(ctx context.Context, q HistoryQuery) ([]uxrecord.Request, string, dto.Coverage, error)
 	// Grid sums one distribution grid over a time range; deployment 0 is
 	// every deployment.
-	Grid(ctx context.Context, deploymentID uint, kind string, fromMS, toMS int64) ([]uxrecord.Cell, error)
-	// Coverage counts a range's requests: all, with usage, with a cache figure.
-	Coverage(ctx context.Context, deploymentID uint, fromMS, toMS int64) (total, withUsage, withCache int64, err error)
+	Grid(ctx context.Context, deploymentID uint, kind string, fromMS, toMS int64) ([]uxrecord.Cell, dto.Coverage, error)
+	// Counts counts a range's requests: all, with usage, with a cache figure.
+	Counts(ctx context.Context, deploymentID uint, fromMS, toMS int64) (RequestCounts, dto.Coverage, error)
 	// Latency sums a deployment's latency breakdown over a time range.
-	Latency(ctx context.Context, deploymentID uint, fromMS, toMS int64) (uxrecord.LatencySums, error)
+	Latency(ctx context.Context, deploymentID uint, fromMS, toMS int64) (uxrecord.LatencySums, dto.Coverage, error)
 	// KeyNames names API keys by id.
 	KeyNames() map[uint]string
 	// Lookup finds finished requests by trace id or request id across
 	// deployments (lookup.go).
-	Lookup(ctx context.Context, q LookupQuery) ([]uxrecord.Request, error)
+	Lookup(ctx context.Context, q LookupQuery) ([]uxrecord.Request, dto.Coverage, error)
 	// DeploymentNames names deployments by id, live or deleted (by the name
 	// a deleted one left); one neither knows is left out.
 	DeploymentNames(ids []uint) map[uint]DeploymentName
+}
+
+// RequestCounts counts a range's requests: all of them, those with the
+// engine's usage, those whose usage said what was cached.
+type RequestCounts struct {
+	Total, WithUsage, WithCache int64
 }
 
 // DeploymentName is what a request view shows for a deployment.
@@ -117,7 +125,7 @@ func (s *Service) Requests(ctx context.Context, id uint, q dto.MonitorRequestsQu
 		}
 		results = append(results, result)
 	}
-	records, next, err := src.History(ctx, HistoryQuery{
+	records, next, cover, err := src.History(ctx, HistoryQuery{
 		DeploymentID: id, FromMS: from, ToMS: to,
 		APIKeyID: q.APIKeyID, InstanceUUID: q.InstanceUUID, PriorityClass: q.PriorityClass, Results: results,
 		MinEndMS: q.MinEndMS, MaxEndMS: q.MaxEndMS, MinTTFTMS: q.MinTTFTMS, MaxTTFTMS: q.MaxTTFTMS, Limit: q.Limit, Cursor: q.Cursor,
@@ -136,11 +144,12 @@ func (s *Service) Requests(ctx context.Context, id uint, q dto.MonitorRequestsQu
 	// The count table holds every request, sampled out of the log or not;
 	// it is kept in 5-minute buckets, so the count covers the buckets the
 	// range touches.
-	total, _, _, err := src.Coverage(ctx, id, from, to)
+	counts, countsCover, err := src.Counts(ctx, id, from, to)
 	if err != nil {
 		return dto.MonitorRequests{}, fmt.Errorf("history range total: %w", err)
 	}
-	out.RangeTotal = &total
+	out.RangeTotal = &counts.Total
+	out.Coverage = cover.Join(countsCover)
 	return out, nil
 }
 
@@ -176,19 +185,21 @@ func (s *Service) Distributions(ctx context.Context, deploymentID uint, rng time
 		return dto.MonitorDistributions{}, s.deps.NotFound
 	}
 	for kind, target := range map[string]*[]dto.MonitorGridCell{uxrecord.GridIO: &out.InputOutput, uxrecord.GridUncachedTTFT: &out.UncachedTTFT} {
-		cells, err := src.Grid(ctx, deploymentID, kind, out.FromMS, out.ToMS)
+		cells, cover, err := src.Grid(ctx, deploymentID, kind, out.FromMS, out.ToMS)
 		if err != nil {
 			return dto.MonitorDistributions{}, fmt.Errorf("distribution %s: %w", kind, err)
 		}
+		out.MemberCoverage = out.MemberCoverage.Join(cover)
 		for _, cell := range cells {
 			*target = append(*target, dto.MonitorGridCell{X: cell.X, Y: cell.Y, N: cell.N})
 		}
 	}
-	total, withUsage, withCache, err := src.Coverage(ctx, deploymentID, out.FromMS, out.ToMS)
+	counts, cover, err := src.Counts(ctx, deploymentID, out.FromMS, out.ToMS)
 	if err != nil {
 		return dto.MonitorDistributions{}, fmt.Errorf("distribution coverage: %w", err)
 	}
-	out.Coverage = dto.MonitorDistributionCoverage{Total: total, WithUsage: withUsage, WithCache: withCache}
+	out.MemberCoverage = out.MemberCoverage.Join(cover)
+	out.Coverage = dto.MonitorDistributionCoverage{Total: counts.Total, WithUsage: counts.WithUsage, WithCache: counts.WithCache}
 	return out, nil
 }
 

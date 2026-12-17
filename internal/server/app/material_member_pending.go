@@ -11,11 +11,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// materialMemberPending is a member that was skipped when its source
-// published: it answered MATERIAL_MANIFEST_NOT_RECEIVED and never
-// acknowledged the published manifest. It is handled like an unreachable
+// materialMemberPending is a member that does not hold its source's
+// manifest yet: at a self-check it answered MATERIAL_MANIFEST_NOT_RECEIVED,
+// receipt or not, and in a full pass it refused the manifest that pass
+// pushed to it (pushedMaterialRefusal). It is handled like an unreachable
 // member, neither a pass nor a verdict; the full pass in the same round sends
-// it the bytes (ADR 0095 decision 7).
+// it the bytes and installs (ADR 0095 decision 7, narrowed by ADR 0148
+// decision 3).
 type materialMemberPending struct {
 	member, source uint64
 	digest         string
@@ -53,24 +55,15 @@ func (e *materialMemberRefusal) Unwrap() error { return e.err }
 
 // classifyMemberManifestRefusal turns a member's failed manifest check into
 // what the self-check counts: a pending member when it answered "not
-// received" and the cluster database holds no receipt of it for the published
-// digest; otherwise err itself. A receipt means the member acknowledged this
-// manifest and has since lost it, a verdict. Receipts are kept per member ID,
-// and a member that rejoins with a wiped data directory has a new ID: the
-// database process generates one at every join (cluster.PrepareJoinIdentity,
-// pinned by TestPrepareJoinIdentityAfterAWipeIsANewMember), so it starts
-// without them.
-func classifyMemberManifestRefusal(ctx context.Context, st *store.Store, pointer store.MaterialManifestRecord, member store.ClusterTransportMember, err error) error {
+// received", with or without a receipt of the published digest; otherwise
+// err itself. A receipt does not make it a verdict here: a peer may drop a
+// copy it took before the publication committed (its cleanup or a restart,
+// ADR 0148 decisions 1 and 4). The pass that follows installs the manifest
+// on every member, pushing it what it lacks, and a member that still refuses
+// a manifest that pass did not push to it is the verdict there
+// (pushedMaterialRefusal).
+func classifyMemberManifestRefusal(pointer store.MaterialManifestRecord, member store.ClusterTransportMember, err error) error {
 	if materialManifestRefusalCode(err) != messages.ErrorMaterialManifestNotReceived {
-		return err
-	}
-	acknowledged, readErr := st.HasMaterialRemoteReceipt(ctx, pointer.Digest, member.ID, pointer.Bytes)
-	if readErr != nil {
-		// Without the receipt the answer cannot be read either way; the
-		// read's own cause decides whether it closes.
-		return fmt.Errorf("member %d answered %s and its receipt could not be read: %w", member.ID, messages.ErrorMaterialManifestNotReceived, readErr)
-	}
-	if acknowledged {
 		return err
 	}
 	return &materialMemberPending{member: member.ID, source: uint64(pointer.SourceMemberID), digest: pointer.Digest, err: err}
@@ -82,10 +75,16 @@ func classifyMemberManifestRefusal(ctx context.Context, st *store.Store, pointer
 // every member confirmed, and otherwise one error per member that did not,
 // joined: a verdict among them closes, unreachable and pending members alone
 // do not (materialReplicationFailureInvalidates).
-func confirmMaterialMembers(ctx context.Context, st *store.Store, pointer store.MaterialManifestRecord, sourceID uint64, members []store.ClusterTransportMember, action string, confirm func(store.ClusterTransportMember) error) error {
+func confirmMaterialMembers(ctx context.Context, pointer store.MaterialManifestRecord, sourceID uint64, members []store.ClusterTransportMember, action string, confirm func(store.ClusterTransportMember) error) error {
 	var failed []error
 	for _, member := range members {
 		if member.ID == sourceID {
+			continue
+		}
+		if member.EnrollmentOrigin == "" {
+			// Not asked: nothing can be read from it until it registers its
+			// origin, which is no evidence about these bytes.
+			failed = append(failed, &materialMemberWithoutOrigin{member: member.ID})
 			continue
 		}
 		err := confirm(member)
@@ -96,7 +95,7 @@ func confirmMaterialMembers(ctx context.Context, st *store.Store, pointer store.
 			return errors.Join(append(failed, err)...)
 		}
 		err = explainMemberReachability(ctx, err, member.Address)
-		err = classifyMemberManifestRefusal(ctx, st, pointer, member, err)
+		err = classifyMemberManifestRefusal(pointer, member, err)
 		var pending *materialMemberPending
 		if !errors.As(err, &pending) {
 			err = &materialMemberRefusal{member: member.ID, source: sourceID, digest: pointer.Digest, action: action, err: err}

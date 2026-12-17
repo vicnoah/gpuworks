@@ -171,14 +171,27 @@ func (f *storageDeleteFixture) expectModelReferenceRefusal(users ...uint) {
 	var response struct {
 		Code   string
 		Params struct {
-			DeploymentIDs []uint   `json:"deployment_ids"`
-			InstanceUUIDs []string `json:"instance_uuids"`
+			Deployments []struct {
+				ID   uint   `json:"id"`
+				Name string `json:"name"`
+			} `json:"deployments"`
+			DeploymentCount int               `json:"deployment_count"`
+			Instances       []json.RawMessage `json:"instances"`
+			InstanceCount   *int              `json:"instance_count"`
 		}
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
 		f.t.Fatal(err)
 	}
-	if response.Code != ErrorStorageInUse || !slices.Equal(response.Params.DeploymentIDs, users) || len(response.Params.InstanceUUIDs) != 0 {
+	ids := make([]uint, 0, len(response.Params.Deployments))
+	for _, dep := range response.Params.Deployments {
+		if dep.Name == "" {
+			f.t.Errorf("a listed deployment has no name: %s", body)
+		}
+		ids = append(ids, dep.ID)
+	}
+	noInstances := response.Params.Instances != nil && len(response.Params.Instances) == 0 && response.Params.InstanceCount != nil && *response.Params.InstanceCount == 0
+	if response.Code != ErrorStorageInUse || !slices.Equal(ids, users) || response.Params.DeploymentCount != len(users) || !noInstances {
 		f.t.Errorf("refusal must identify service references without inventing instances: %s", body)
 	}
 }

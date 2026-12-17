@@ -110,7 +110,10 @@ func computeInflight(w *Window, series []tsdb.Series) {
 	if len(series) == 0 {
 		return
 	}
-	avg := AvgBy(series, "")
+	// One series per gateway: on a control-plane cluster each member's
+	// gateway keeps its own in-flight count, kept apart by the member that
+	// wrote it, and the deployment's in-flight requests are their sum.
+	avg := SumBy(series, "")
 	if len(avg) == 0 || len(avg[0].Points) == 0 {
 		return
 	}

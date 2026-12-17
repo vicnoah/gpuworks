@@ -350,11 +350,19 @@ Consequences:
 Verification: an expired session token, a bad signature, a signed-out or timed-out session, an expired or deleted platform token, a disabled account and a locked account each turn a queued run that loads through the gateway into `failed` + `BENCHMARK_CREDENTIAL_EXPIRED` with the matching `reason` at admission, with no request reaching the endpoint. In each case the check's answer matches the gateway route's answer for the same credential. A credential that is still valid is admitted as usual. A read error on the credential leaves the run `queued`. Runs against an external endpoint, direct agent runs and runs created directly as `pending` are not checked. The DTO's `failure` is checked with literal wire JSON, and the console's en/zh copy is rendered for every `reason`.
 
 <!-- translation-source-sha256: 12c0947b01acd9f5a3e2256ed789ec6a4e36f52c6c798a827d831b78f0dfc781 # ADR 0124: Benchmark Runs Can Queue on a Resource Conflict: a `queued` State, Admission in a Store Transaction, and Admission and Server-Origin Execution Only in the Leader's Term -->
+
 <!-- translation-source-sha256: b20c6f7ad59f9d4ca0b03c8589d6c959287b9eee98b858e11cdcbbd7722e2ea6 ## Background -->
+
 <!-- translation-source-sha256: bafde1e78ff2f182d42036e2a7d336cb85ebf6bead2fd46a088875a4efcb1f73 ## Decision -->
+
 <!-- translation-source-sha256: 56ebbd401ff02bd04cd6f253bcf4142e6640273a0fb9012d6080b5c5d5ee9a63 ## Options Not Taken -->
+
 <!-- translation-source-sha256: 565efe201557546a2a2449ec4c8f1caa2aabf0b32a2c5ffde6a948e7d14bc15f ## Trade-offs -->
+
 <!-- translation-source-sha256: 767b928a06fd146c8c5b170c6c306139f52049d6dd6abcf8b1ee522d6d76e941 ## Consequences -->
+
 <!-- translation-source-sha256: b5461af5abdf3bbb4049b1912127cd30e02c9ba0f69adb53ca1f3718a15cb052 ## Verification -->
+
 <!-- translation-source-sha256: cdf5e53ff1b2ca9baf4f8fa2610755d2b71700eb31e2e9d252927dfd2b71c19e ## Implementation -->
+
 <!-- translation-source-sha256: 34d3e89828f7fc2364faa8ed611f5d00b6466d7469641ae9a7b7ca4042cb48f3 ## Amendment (2026-12-04): Admission Checks the Credential Stored for a Run That Loads Through the Gateway -->

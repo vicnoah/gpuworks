@@ -67,7 +67,9 @@ type AsyncLifecycle struct {
 }
 
 // Definition is code-owned protocol knowledge. Catalog YAML chooses a
-// definition; it cannot inject request conversion code or arbitrary routes.
+// definition; it cannot inject request conversion code. A callable engine's
+// own interfaces are declared as routes (routes.go), which the gateway
+// forwards without reading (ADR 0139).
 type DiscoveryRoute struct {
 	Name     string `json:"name"`
 	Endpoint string `json:"endpoint"`
@@ -212,8 +214,22 @@ func NormalizeContract(contract Contract) (Contract, error) {
 	if contract.HealthEndpoint != "" && !validEndpoint(contract.HealthEndpoint) {
 		return Contract{}, fmt.Errorf("invalid API health_endpoint %q", contract.HealthEndpoint)
 	}
-	if len(contract.Operations) == 0 {
-		return Contract{}, fmt.Errorf("API contract requires at least one operation")
+	contract.HealthProbe = strings.ToLower(strings.TrimSpace(contract.HealthProbe))
+	if contract.HealthProbe != HealthProbeHTTP && contract.HealthProbe != HealthProbeResponds {
+		return Contract{}, fmt.Errorf("API health_probe %q must be empty or %q", contract.HealthProbe, HealthProbeResponds)
+	}
+	contract.Routes = append([]Route(nil), contract.Routes...)
+	for index := range contract.Routes {
+		contract.Routes[index].Methods = append([]string(nil), contract.Routes[index].Methods...)
+	}
+	if err := normalizeRoutes(contract.Routes); err != nil {
+		return Contract{}, err
+	}
+	if len(contract.Routes) == 0 {
+		contract.Routes = nil
+	}
+	if len(contract.Operations) == 0 && len(contract.Routes) == 0 {
+		return Contract{}, fmt.Errorf("API contract requires at least one operation or route")
 	}
 	if contract.Metrics != nil {
 		metrics := *contract.Metrics

@@ -167,6 +167,20 @@ test("the subtitle shows a multi-node deployment as nodes x cards in rank order,
   assert.equal(screen.queryByText(/TP\d/), null);
 });
 
+test("the log stream opens only the instances the server lists as live", async () => {
+  // A wide range: the second replica was removed, but its logs keep it in
+  // log_instances; live_instances names only the first.
+  api.monitorDeployment = async () => ({ ...deployment, live_instances: ["1111aaaa2222bbbb3333cccc4444dddd"] });
+  api.deploymentEvents = async () => cursorPage([
+    { id: 2, instance_uuid: "1111aaaa2222bbbb3333cccc4444dddd", kind: "state", code: "INSTANCE_STATE_CHANGED", params: { state: "running" }, created_at: new Date(2000).toISOString() },
+    { id: 1, instance_uuid: "5555eeee6666ffff7777000088889999", kind: "residency", code: "INSTANCE_REMOVED", params: { gpus: [0] }, created_at: new Date(1000).toISOString() },
+  ]);
+  renderPage();
+  await waitFor(() => assert.ok(!!screen.queryByRole("link", { name: "[1111aaaa]" }), "the live replica's label opens it"));
+  // A boolean, not the element: a failing assertion would print a whole DOM node.
+  assert.ok(!screen.queryByRole("link", { name: "[5555eeee]" }), "a removed replica's label opens no instance");
+});
+
 test("the merged log stream renders a filter chip for every replica", async () => {
   api.monitorDeployment = async () => deployment;
   api.logsSearch = async () => ({

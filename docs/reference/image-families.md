@@ -42,6 +42,49 @@ Agent 的周期 `status.node` 消息在 `images[]` 中上报以下字段（仅�
 
 ## 系统镜像
 
+当前内置推理目录共收录 **418 个模型、1,337 份启动规格**，覆盖 8 类加速卡架构，各厂商启动规格分布如下：
+
+```echarts {height="380px"}
+title:
+  text: "内置推理目录启动规格按加速器厂商分布（共 1,337 份）"
+  left: center
+  top: 4
+  textStyle:
+    fontSize: 14
+tooltip:
+  trigger: item
+  formatter: "{b}: {c} 份 ({d}%)"
+legend:
+  bottom: 0
+series:
+  - name: "启动规格数"
+    type: pie
+    radius: ["36%", "62%"]
+    center: ["50%", "55%"]
+    itemStyle:
+      borderRadius: 6
+      borderWidth: 2
+    label:
+      formatter: "{b}: {c}"
+    data:
+      - name: NVIDIA CUDA
+        value: 807
+      - name: 华为昇腾 CANN
+        value: 224
+      - name: 平头哥 PPU
+        value: 203
+      - name: 海光 DCU
+        value: 54
+      - name: AMD ROCm
+        value: 20
+      - name: Apple Silicon
+        value: 18
+      - name: 摩尔线程 MUSA
+        value: 9
+      - name: 昆仑芯 XRE
+        value: 2
+```
+
 内置目录 `internal/server/imagecatalog/catalog-seed.json` 由 [`gpuworks-image-manifest`](cli.md#gpuworks-image-manifest)
 从 gpuworks-runner 构建矩阵生成，当前 48 个版本，全部是 `gpuworks/gpuworks-runner:<id>-<revision>`，
 按引擎 × 框架分 16 个系列：
@@ -104,7 +147,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
   `UPDATE_SOURCES_UNAVAILABLE`，索引可用但没有源提供与索引一致的目录文件时返回 502 `UPDATE_DOWNLOAD_FAILED`
   （`detail` 都列出每个源的原因），渠道没有发布镜像目录时返回 404 `UPDATE_NOT_PUBLISHED`，库都不动。
 - **上传 manifest**：`POST /api/v1/images/import`，请求体就是 manifest JSON 本身。服务器不能访问公网时用它：
-  在能联网的机器上下载签名渠道索引中 `image_catalog_v6.path` 对应的文件；读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
+  在能联网的机器上下载签名渠道索引中 `image_catalog_v8.path` 对应的文件；读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，读 schema 4 的服务（v26.12.0 及之前）使用 `image_catalog_v4.path`，旧版 schema 3 服务使用 `<channel>/manifest.json`。
   正式发布的兼容目录版本形如 `2026-12-02.0123abcd-schema4`、`2026-12-02.0123abcd-schema3`。上传到新版服务时返回 400 `IMAGE_MANIFEST_LEGACY_PROJECTION`，当前目录和更新来源保持原值。按响应中的 `params.path` 在签名索引中找到新版目录，再下载并上传。
 
 两条路径都把本次的 `catalog_version` 记为当前目录版本，设置页「版本与更新」据此显示是否有更新。
@@ -136,7 +179,7 @@ image catalog synced catalog_version=2026-10-09.f085e40b created=0 updated=25 de
 
 ### manifest 格式
 
-内嵌种子使用 schema 6，兼容导入 schema 2 至 5。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
+内嵌种子使用 schema 8，兼容导入 schema 2 至 7。`capabilities.mooncake: false` 会阻止使用 Mooncake 传输引擎的 PD 部署。省略此字段表示尚未验证。schema 7 加入镜像能力声明 `capabilities`，其中 `dgpu: false` 禁用该镜像的 dGPU 配额，省略 `dgpu` 时沿用节点能力判断。schema 6 的 `vllm_omni` 声明成品是否包含 vLLM-Omni，省略表示未知。schema 4 加入自动选用约束（`auto_select`、`registry_digest`），schema 5 加入每个版本的 KV 卸载声明 `kv_offload`（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。渠道同时发布去掉新字段的 schema 7、6、5、4、3 投影供旧版服务读取：旧版服务按它认识的字段重算 `sha256`，新字段会让校验失败。遇到不支持的 schema 返回 HTTP 400
 `IMAGE_MANIFEST_INVALID`。`catalog_version` 必填，形如 `<日期>.<内容 hash 前 8 位>`，日期为 `YYYY-MM-DD`（生成器拒绝其他格式），用于展示、日志与更新时的等值比较；可选的 `sha256` 是正文完整性哈希（按 `sha256` 字段置空后的规范 JSON 计算），存在时不匹配即拒绝。
 
 ```json
@@ -228,9 +271,9 @@ tag，不做 semver 过滤，`vllm/vllm-openai:qwen38` 这类 tag 同样可选�
 系列未设置专用默认字段；自动部署在匹配厂商、framework、引擎和架构后，从启用、未弃用、非滚动 tag 的版本里
 选最新的。驱动与 framework 的兼容矩阵只用于排序和 Warning（`IMAGE_DRIVER_COMPATIBILITY`，参数给出节点驱动 `driver` 与镜像要求 `driver_requirement`），不能替代真实硬件事实，也不会阻止用户显式选择镜像。
 唯一的例外是平台自家的 CUDA 镜像（目录来源为 `official`、framework 为 `cuda`）：节点上报的 NVIDIA 驱动能解析且低于该 CUDA 主版本的最低驱动（12 → 525，13 → 580）时，评估、创建和改了镜像或节点的编辑都拒绝（`IMAGE_DRIVER_TOO_OLD`），自动放置不选这样的节点（原因码 `image_driver_too_old`）。用户自己登记的 CUDA 镜像仍只告警；自动放置优先选满足下限的节点，一个都没有时才放到低于下限的节点上，并在部署时间线记 `DEPLOYMENT_DRIVER_BELOW_FLOOR`。驱动未知、非 NVIDIA 节点不按 CUDA 下限判断。见 [ADR 0019](../adr/0019-image-catalog-runtime-compatibility.md)。
-芯片家族同样只参与排序：家族由 tag 的昇腾型号段推出（`910b` 对应 910B 系列，`a3` 对应 910C，`310p` 对应 310P），节点一侧取所选（或第一张）卡探测到的家族。
+芯片家族同样只参与排序：家族由 tag 的昇腾型号段推出（`910b` 对应 910B 系列，`a3` 对应 910C，`310p` 对应 310P，`950` 对应 950PR / 950DT），节点一侧取所选（或第一张）卡探测到的家族。
 为节点家族构建的镜像排在前面，没有型号段的通用镜像其次，为另一家族构建的镜像（例如 910B4 节点上的 `a3` 档）排在最后、低于驱动兼容 Warning 的镜像；
-它仍在可选镜像里，手动指定也照常使用。任一边家族未知时（含目前的 `950` 卡，其家族要等探测到它的芯片标识才有）不参与排序。
+它仍在可选镜像里，手动指定也照常使用。任一边家族未知时不参与排序。
 目录没有候选时，非 NVIDIA 节点不会错误回退到 CUDA profile 的引擎默认镜像（`vllm/vllm-openai:latest`、
 `lmsysorg/sglang:latest`）；用户可显式覆写镜像。
 

@@ -3,12 +3,16 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 
 	"gpuworks.ai/gpuworks/internal/securefile"
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/datafloor"
+	"gpuworks.ai/gpuworks/internal/server/extpkg/compat"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -22,10 +26,15 @@ var servingBackend = app.ServingBackend
 func (o Options) servingBackend() store.RuntimeBackend { return servingBackend() }
 
 // openMaintenanceStore opens the database for migrate, reset-password,
-// the plugin commands and extra commands: the core migrations, then the
-// build's extension migrations, exactly as the server runs them when it
-// starts. lockHeld says the caller already holds the data directory's
-// server.lock (openStoppedHost).
+// the plugin commands, the support bundle and extra commands: the core
+// migrations, then the build's extension migrations, exactly as the server
+// runs them when it starts. lockHeld says the caller already holds the data
+// directory's server.lock (openStoppedHost).
+//
+// Like serve, it refuses a database a newer build wrote: a core version
+// marker this build does not read is PLUGIN_STATE_TOO_NEW (compat.CheckStartup,
+// ADR 0094 decision 7.4), and the store is closed again. `gpuworks plugin
+// compat` reads the markers without this open, so it still reports them.
 func (o Options) openMaintenanceStore(dbPath string, policy securefile.Policy, lockHeld bool) (*store.Store, error) {
 	opts := o.maintenanceOptions(policy)
 	release, err := lockReplicatedDatabase(dbPath, opts.Backend, lockHeld)
@@ -33,7 +42,57 @@ func (o Options) openMaintenanceStore(dbPath string, policy securefile.Policy, l
 		return nil, err
 	}
 	opts.Release = release
-	return store.OpenMaintenance(context.Background(), dbPath, bus.New(), opts)
+	st, err := store.OpenMaintenance(context.Background(), dbPath, bus.New(), opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkMaintenanceMarkers(st); err != nil {
+		return nil, errors.Join(err, st.Close())
+	}
+	return st, nil
+}
+
+// releaseGuard refuses an upgrade to release (built at builtAt) when the database in dataDir
+// is too new for it (datafloor.CheckRelease, ADR 0094 decision 7.4). Only a
+// release below datafloor.ReleaseFloor reads the markers, on the backend this
+// build serves; a database that is not there has none. A marker that cannot
+// be read refuses such a release: the switch is not known to be safe.
+//
+// A build that serves the replicated database refuses to open the SQLite
+// file of an installation not yet converted (store.SQLiteConversionRequiredError),
+// yet that file is the data the switch would run on: the upgrade converts
+// it, or the release switched to reads it as it is (docs/adr/0093
+// amendment R4). The guard then reads its markers from the file as SQLite,
+// without writing.
+func (o Options) releaseGuard(_ context.Context, dataDir, release, builtAt string) error {
+	target := datafloor.Release{ID: release, BuiltAt: builtAt}
+	if !datafloor.BelowReleaseFloor(target) {
+		return nil
+	}
+	db := filepath.Join(dataDir, "gpuworks.db")
+	markers, err := o.readPluginMarkers(&pluginPaths{db: db})
+	var convert *store.SQLiteConversionRequiredError
+	if errors.As(err, &convert) {
+		markers, err = store.ReadPluginMarkers(db)
+	}
+	var none *store.NoDatabaseError
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.As(err, &none):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the version markers of %s before switching to %s: %w", db, release, err)
+	}
+	return datafloor.CheckRelease(markers, target)
+}
+
+// checkMaintenanceMarkers refuses st when it holds a core marker newer than
+// this build reads, as serve's start does.
+func checkMaintenanceMarkers(st *store.Store) error {
+	markers, err := st.PluginMarkers()
+	if err != nil {
+		return fmt.Errorf("read plugin state markers: %w", err)
+	}
+	return compat.CheckStartup(markers)
 }
 
 func (o Options) maintenanceOptions(policy securefile.Policy) store.OpenOptions {

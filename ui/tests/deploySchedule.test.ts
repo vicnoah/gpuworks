@@ -144,7 +144,7 @@ test("a source rule that forbids every image source names the node and the image
   const reason = { code: "image_source_forbidden", params: { node: "gpu-b-02", image: "docker.io/lmsysorg/sglang:v0.5.21" } };
   const en = scheduleText(i18n.getFixedT("en", "deploy"), reason);
   assert.match(en, /node gpu-b-02 forbid every source of image docker\.io\/lmsysorg\/sglang:v0\.5\.21/);
-  assert.match(en, /Settings → Pull settings → Source rules/);
+  assert.match(en, /Settings → Online pulls → Source rules/);
   const zh = scheduleText(i18n.getFixedT("zh", "deploy"), reason);
   assert.match(zh, /节点 gpu-b-02 适用的来源规则禁止了镜像 docker\.io\/lmsysorg\/sglang:v0\.5\.21/);
   assert.doesNotMatch(en + zh, /\{\{/);
@@ -309,6 +309,43 @@ test("hardware refusals share feature translations across API and placement", ()
    assert.equal(api.includes("{{"), false);
   }
  }
+});
+
+test("budget refusals identify what fits even when the displayed GiB values round alike", () => {
+  for (const [lang, weightsFit, weightsTooLarge] of [
+    ["en", "Weights fit", "Weights exceed the budget"],
+    ["zh", "权重可容纳", "权重超预算"],
+  ]) {
+    for (const fit of [false, true]) {
+      const params = { gpu_memory_utilization: 0.25, card_gib: "32.0", available_gib: "8.0", weights_gib: "8.0", required_gib: "12.0", weights_fit: fit };
+      const schedule = scheduleText(i18n.getFixedT(lang, "deploy"), { code: "gpu_memory_utilization_too_low", params });
+      const create = apiErrorText(i18n.getFixedT(lang, "common"), new APIError("GPU_MEMORY_UTILIZATION_TOO_LOW", params, "fallback", 400));
+      assert.equal(schedule, create);
+      assert.ok(create.includes(fit ? weightsFit : weightsTooLarge), create);
+      assert.ok(create.includes("8.0") && create.includes("12.0"), create);
+    }
+  }
+});
+
+test("the Mooncake refusal identifies the image, PD mode and remedy in both languages", () => {
+  const params = { image: "registry.example/runner:1", mode: "vllm-mooncake" };
+  for (const [lng, action] of [["en", "disable PD"], ["zh", "关闭 PD"]]) {
+    const placement = scheduleText(i18n.getFixedT(lng, "deploy"), { code: "pd_mooncake_image_unsupported", params });
+    const api = apiErrorText(i18n.getFixedT(lng, "common"), new APIError("PD_MOONCAKE_IMAGE_UNSUPPORTED", params, "fallback", 400));
+    assert.equal(placement, api);
+    assert.ok(api.includes(params.image) && api.includes(params.mode) && api.includes(action), api);
+  }
+});
+
+test("the image quota refusal is actionable in the preview and deploy error", () => {
+  const params = { vendor: "Ascend", image: "registry.example/runner:1" };
+  for (const [lng, action] of [["en", "disable the quota"], ["zh", "关闭限额"]]) {
+    const placement = scheduleText(i18n.getFixedT(lng, "deploy"), { code: "dgpu_quota_image_unsupported", params });
+    const api = apiErrorText(i18n.getFixedT(lng, "common"), new APIError("DGPU_QUOTA_IMAGE_UNSUPPORTED", params, "fallback", 400));
+    assert.equal(placement, api);
+    assert.ok(api.includes(params.image), api);
+    assert.ok(api.includes(action), api);
+  }
 });
 
 // The server marks a memory refusal that is the weight-derived estimate alone

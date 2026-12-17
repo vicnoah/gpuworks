@@ -207,7 +207,9 @@ func (c *Conn) runYamuxClient(ctx context.Context, netConn net.Conn, lane string
 	// the container runtime (daemon info, one inspect per catalog image),
 	// which on a loaded Docker daemon takes seconds, and until the reader
 	// starts the server's first state.sync and RPCs sit unread while the node
-	// already reads as online.
+	// already reads as online. That first report leaves the image inventory
+	// to the one right behind it, so the node's GPUs never wait for it.
+	c.deferImageInventory()
 	c.requestStatus(ctx)
 	err = c.serve(sctx)
 	if cause := context.Cause(sctx); err == nil && ctx.Err() == nil && errors.Is(cause, errServerEndedSession) {
@@ -287,7 +289,7 @@ func (c *Conn) handshake() error {
 		if err := json.Unmarshal(env.D, &rej); err != nil {
 			return err
 		}
-		return &RejectError{Reason: rej.Reason, Detail: rej.Detail}
+		return &RejectError{Reason: rej.Reason, Code: rej.Code, Detail: rej.Detail}
 	}
 	if env.T == proto.TRegistered {
 		var reg proto.Registered

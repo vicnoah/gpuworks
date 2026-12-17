@@ -140,6 +140,8 @@
       "SCHEDULE_ACTION_FAILED": "自动动作失败",
       "SCHEDULE_ACTION_SKIPPED": "自动动作已跳过",
       "YIELDED_FOR_WAKE": "让位休眠",
+      "RESIDENCY_OVERLAP": "卡上重叠",
+      "WAKE_NOT_LANDED": "唤醒未完成",
       "UNIT_PLACED": "自动放置副本",
       "NODE_DRAIN_MOVED": "排空迁移副本",
       "NODE_REPLACED": "节点失联重调度",

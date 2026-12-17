@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 )
 
 const enrollmentShutdownTimeout = 5 * time.Second
@@ -239,7 +241,10 @@ func (s *enrollmentServer) Start(ctx context.Context) error {
 	go func() {
 		select {
 		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
+			// The run's context ends when the member stops: the close waits
+			// for the admitted material requests as long as the stop's other
+			// steps that wait for storage (ADR 0112, decision 10).
+			shutdown, cancel := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
 			defer cancel()
 			_ = run.close(shutdown)
 		case <-run.done:

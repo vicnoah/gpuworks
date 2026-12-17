@@ -310,7 +310,8 @@ func TestMonitorDeploymentWireContract(t *testing.T) {
 			 "prompt_tok_s": 1500, "generation_tok_s": 900,
 			 "gpus": [{"index": 0, "util_pct": 91, "mem_bw_pct": null, "temperature_c": 78, "power_w": null}]}
 		],
-		"log_instances": ["inst-1"],
+		"log_instances": ["inst-1", "inst-0"],
+		"live_instances": ["inst-1"],
 		"health": {"status":"off","threshold_sec":60,"last":null,"recent_mean_ms":null,"recent_ok":0,"recent":[]}
 	}`
 
@@ -321,8 +322,11 @@ func TestMonitorDeploymentWireContract(t *testing.T) {
 	if decoded.Health.Status != "off" || decoded.Health.ThresholdSec != 60 || decoded.Health.Last != nil || decoded.Health.Recent == nil || len(decoded.Health.Recent) != 0 {
 		t.Fatalf("health = %+v", decoded.Health)
 	}
-	if len(decoded.LogInstances) != 1 || decoded.LogInstances[0] != "inst-1" {
+	if len(decoded.LogInstances) != 2 || decoded.LogInstances[0] != "inst-1" || decoded.LogInstances[1] != "inst-0" {
 		t.Fatalf("log_instances = %+v", decoded.LogInstances)
+	}
+	if len(decoded.LiveInstances) != 1 || decoded.LiveInstances[0] != "inst-1" {
+		t.Fatalf("live_instances = %+v", decoded.LiveInstances)
 	}
 	if decoded.Alignment != nil || decoded.TTFTBreakdown != nil {
 		t.Fatalf("alignment/ttft_breakdown must decode as nil: %+v / %+v", decoded.Alignment, decoded.TTFTBreakdown)
@@ -350,7 +354,7 @@ func TestMonitorDeploymentWireContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	for _, want := range []string{`"alignment":null`, `"ttft_breakdown":null`, `"latency":[]`, `"mem_bw_pct":null`, `"power_w":null`, `"log_instances":["inst-1"]`,
+	for _, want := range []string{`"alignment":null`, `"ttft_breakdown":null`, `"latency":[]`, `"mem_bw_pct":null`, `"power_w":null`, `"log_instances":["inst-1","inst-0"]`, `"live_instances":["inst-1"]`,
 		`"health":{"status":"off","threshold_sec":60,"last":null,"recent_mean_ms":null,"recent_ok":0,"recent":[]}`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("marshaled deployment missing %q in %s", want, body)
@@ -451,8 +455,9 @@ func TestMonitorDeploymentEmptyListsAreEmptyNotNull(t *testing.T) {
 			Latency: []MonitorSeries{}, TPOT: []MonitorSeries{}, Concurrency: []MonitorSeries{}, KV: []MonitorSeries{},
 			Throughput: []MonitorSeries{}, StageTime: []MonitorSeries{}, Preemptions: []MonitorSeries{},
 		},
-		Replicas:     []MonitorReplicaRow{{GPUIndexes: []int{}, GPUs: []MonitorReplicaGPU{}}},
-		LogInstances: []string{},
+		Replicas:      []MonitorReplicaRow{{GPUIndexes: []int{}, GPUs: []MonitorReplicaGPU{}}},
+		LogInstances:  []string{},
+		LiveInstances: []string{},
 	}
 	raw, err := json.Marshal(deployment)
 	if err != nil {
@@ -462,7 +467,7 @@ func TestMonitorDeploymentEmptyListsAreEmptyNotNull(t *testing.T) {
 	for _, want := range []string{
 		`"recent":[]`,
 		`"latency":[]`, `"tpot":[]`, `"concurrency":[]`, `"kv":[]`, `"throughput":[]`, `"stage_time":[]`, `"preemptions":[]`,
-		`"gpu_indexes":[]`, `"gpus":[]`, `"log_instances":[]`,
+		`"gpu_indexes":[]`, `"gpus":[]`, `"log_instances":[]`, `"live_instances":[]`,
 		// alignment/ttft_breakdown are the deliberate exception: nil there
 		// means "not collected", not "empty list" (dto.MonitorDeployment's
 		// doc comment), so they must stay null even on an otherwise

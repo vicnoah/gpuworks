@@ -13,16 +13,16 @@ func TestStatusErrorCarriesTheWaitOfAThrottledAnswerOnly(t *testing.T) {
 		if e.Throttled() != throttled {
 			t.Errorf("%d: Throttled() = %v", code, e.Throttled())
 		}
-		wait, ok := IsThrottled(e)
+		answer, ok := AnswerOf(e)
 		want := time.Duration(0)
 		if throttled {
 			want = 9 * time.Second
 		}
-		if ok != throttled || wait != want || e.RetryAfter != want {
-			t.Errorf("%d: IsThrottled = %s, %v; RetryAfter %s; want %s", code, wait, ok, e.RetryAfter, want)
+		if !ok || answer.Throttled() != throttled || answer.Wait != want || e.RetryAfter != want {
+			t.Errorf("%d: AnswerOf = %+v, %v; RetryAfter %s; want throttled %v waiting %s", code, answer, ok, e.RetryAfter, throttled, want)
 		}
 	}
-	if _, ok := IsThrottled(nil); ok {
-		t.Fatal("nil is not throttled")
+	if _, ok := AnswerOf(nil); ok {
+		t.Fatal("nil is no answer")
 	}
 }

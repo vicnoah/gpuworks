@@ -25,6 +25,7 @@ log:
   level: debug
   stall_report_after: 5s
 trusted_proxies: [127.0.0.1/32]
+trusted_origins: ["https://console.example:18800", "https://Other.example:443/"]
 proxy_protocol_from: [192.0.2.21/32, "2001:db8::21"]
 metrics_retention: 168h
 session_idle_timeout: 2h
@@ -43,6 +44,7 @@ session_max_lifetime: 72h
 		Log:            Log{File: "/opt/gpuworks/logs/gpuworks-server.log", MaxSize: "10MB", Keep: 20, Level: "debug", StallReportAfter: "5s"},
 		TrustedProxies: []string{"127.0.0.1/32"}, ProxyProtocolFrom: []string{"192.0.2.21/32", "2001:db8::21"}, MetricsRetention: "168h",
 		SessionIdleTimeout: "2h", SessionMaxLifetime: "72h",
+		TrustedOrigins: []string{"https://console.example:18800", "https://other.example"},
 	}
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("loaded %+v", f)
@@ -216,6 +218,10 @@ func TestFunctionOfRoutesPaths(t *testing.T) {
 		"/api/v1/agent/upgrade-errors": FunctionConsole,
 		"/":                            FunctionConsole,
 		"/v1x":                         FunctionConsole,
+		"/serve/bianque/api/v4/x":      FunctionGateway,
+		"/serve/":                      FunctionGateway,
+		"/serve":                       FunctionConsole,
+		"/server":                      FunctionConsole,
 	} {
 		if got := FunctionOf(path); got != want {
 			t.Errorf("FunctionOf(%q) = %q, want %q", path, got, want)
@@ -410,5 +416,14 @@ func TestAuthExternalProvisionValidation(t *testing.T) {
 	}
 	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "auth.external.provision") {
 		t.Fatalf("load with an invalid value = %v, want an auth.external.provision error", err)
+	}
+}
+
+func TestInvalidTrustedOriginsRejectTheFile(t *testing.T) {
+	for _, value := range []string{"*", "0.0.0.0/0", "https://*.example", "ftp://console.example", "https://user:secret@console.example", "https://console.example/console", "https://console.example?", "https://console.example#", "https://console.example:99999", "https://console.example:0", "https://:18800"} {
+		_, err := decodeFile("server.yaml", []byte("trusted_origins: ['"+value+"']"))
+		if err == nil || !strings.Contains(err.Error(), "trusted_origins[0]") {
+			t.Errorf("%q: expected a trusted_origins configuration error", value)
+		}
 	}
 }

@@ -29,6 +29,7 @@ func (e *Executor) Execute(ctx context.Context, w store.BenchmarkExecutionWrites
 	benchrun.Execute(ctx, benchrun.Run{
 		ID: run.ID, Model: run.Model, Mode: run.Mode,
 		Dataset: json.RawMessage(run.Dataset), Search: json.RawMessage(run.Search), TokenizerRef: run.TokenizerRef,
+		TokenizerFile: e.tokenizerFile(),
 		// Only this server's own gateway is told the run, and only its
 		// answer headers say which class a request ran at.
 		Client: loadgen.Client{HTTP: client, BaseURL: run.BaseURL, APIKey: apiKey, Header: RequestHeader(run.ID, run.PriorityClass, own), ObservePriorityClass: own},
@@ -84,4 +85,13 @@ func (e *Executor) writeSample(w store.BenchmarkExecutionWrites, runID uint, seq
 		{Metric: "gpuworks_bench_tpot_p50_ms", Labels: labels, Value: sample.TPOTP50, TimeMS: ms},
 		{Metric: "gpuworks_bench_latency_p99_ms", Labels: labels, Value: sample.LatencyP99, TimeMS: ms},
 	})
+}
+
+// tokenizerFile is the run's TokenizerFile: nil, opening references as
+// written, when no tokenizer directory is wired.
+func (e *Executor) tokenizerFile() func(context.Context, string) (string, error) {
+	if e.d.Tokenizers.Dir == "" {
+		return nil
+	}
+	return e.d.Tokenizers.Path
 }

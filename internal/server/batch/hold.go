@@ -9,8 +9,9 @@ import (
 )
 
 // HeldInputNotHere is the code an unfinished batch carries while its input
-// file is not on this server's disk (Config.FilesElsewhere): the batch is
-// neither started nor failed, and the executor that finds the file clears
+// file is not on this server's disk (Config.FilesElsewhere) and no reachable
+// member holds its bytes (ADR 0120 decision 1.3): the batch is neither
+// started nor failed, and the executor that finds or fetches the file clears
 // it.
 const HeldInputNotHere = "input_file_not_on_member"
 
@@ -31,6 +32,9 @@ func (s *Service) awaitInput(ctx context.Context, b Batch, h *handle) bool {
 			return true // the executor reports a malformed id as it always has
 		}
 		_, err = os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) && s.fetchInput(ctx, b) {
+			err = nil
+		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			if b.ErrorCode == HeldInputNotHere {
 				if err := s.repo.Hold(b.ID, "", ""); err != nil {
@@ -42,15 +46,15 @@ func (s *Service) awaitInput(ctx context.Context, b Batch, h *handle) bool {
 		now := s.cfg.Clock.Now()
 		switch {
 		case b.Status == StatusCancelling:
-			(&run{svc: s, b: b, h: h}).endWithoutInput(StatusCancelled)
+			(&run{svc: s, b: b, h: h}).endWithoutInput(ctx, StatusCancelled)
 			return false
 		case !b.ExpiresAt.After(now):
-			(&run{svc: s, b: b, h: h}).endWithoutInput(StatusExpired)
+			(&run{svc: s, b: b, h: h}).endWithoutInput(ctx, StatusExpired)
 			return false
 		}
 		if b.ErrorCode != HeldInputNotHere {
-			s.cfg.Log.Warn("batch: held: the input file is not on this server", "batch", b.ID, "file", b.InputFileID)
-			if err := s.repo.Hold(b.ID, HeldInputNotHere, "the input file is not on this server's disk; the batch resumes where its file is"); err != nil {
+			s.cfg.Log.Warn("batch: held: the input file is not on this server and no reachable member holds it", "batch", b.ID, "file", b.InputFileID)
+			if err := s.repo.Hold(b.ID, HeldInputNotHere, "the input file is not on this server's disk and no reachable member holds it; the batch resumes once one does"); err != nil {
 				s.cfg.Log.Warn("batch: hold", "batch", b.ID, "err", err)
 			}
 		}
@@ -72,7 +76,7 @@ func (s *Service) awaitInput(ctx context.Context, b Batch, h *handle) bool {
 // endWithoutInput ends a batch that is not executed here as status
 // (cancelled or expired) with the results this server holds of it. Without
 // the input file the requests that have no result get no line of their own.
-func (r *run) endWithoutInput(status string) {
+func (r *run) endWithoutInput(ctx context.Context, status string) {
 	p, err := openPartial(r.svc.partialPath(r.b.ID), r.b.CheckpointOffset)
 	if err != nil {
 		r.fail(r.svc.cfg.Clock.Now(), "results_unreadable", "the partial results cannot be read: "+err.Error())
@@ -80,5 +84,26 @@ func (r *run) endWithoutInput(status string) {
 	}
 	r.p = p
 	_ = p.close()
-	r.finish(status)
+	r.finish(ctx, status)
+}
+
+// fetchInput brings the input file of b from a member that holds it, and
+// reports whether it is here now. A failure is logged; the batch is held and
+// looked at again.
+func (s *Service) fetchInput(ctx context.Context, b Batch) bool {
+	if !s.cfg.Materials.Replicated() {
+		return false
+	}
+	f, err := s.repo.GetFile(b.TenantID, b.InputFileID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			s.cfg.Log.Warn("batch: read the input file's row", "batch", b.ID, "file", b.InputFileID, "err", err)
+		}
+		return false
+	}
+	here, _, err := s.ensureLocal(ctx, f)
+	if err != nil && ctx.Err() == nil {
+		s.cfg.Log.Warn("batch: fetch the input file from another member", "batch", b.ID, "file", f.ID, "err", err)
+	}
+	return here
 }

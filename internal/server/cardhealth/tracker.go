@@ -281,17 +281,36 @@ func (t *Tracker) SetOffline(nodeUUID string) {
 	}
 }
 
-// ForgetNode drops a deleted node. Its episodes go with its rows.
-func (t *Tracker) ForgetNode(nodeUUID string, nodeID uint) {
+// ForgetNodes drops the deleted nodes ids, named by id as the deletion
+// announces them (store.NodeDeleted): their snapshots and their episodes,
+// which went with their rows. One pass over what is held, however many
+// nodes there are; nodes it holds nothing of change nothing.
+func (t *Tracker) ForgetNodes(ids []uint) {
+	if len(ids) == 0 {
+		return
+	}
+	gone := make(map[uint]bool, len(ids))
+	for _, id := range ids {
+		gone[id] = true
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.nodes, nodeUUID)
-	for key := range t.episodes {
-		if key.node == nodeID {
-			delete(t.episodes, key)
+	forgot := false
+	for uuid, n := range t.nodes {
+		if gone[n.NodeID] {
+			delete(t.nodes, uuid)
+			forgot = true
 		}
 	}
-	t.generation.Add(1)
+	for key := range t.episodes {
+		if gone[key.node] {
+			delete(t.episodes, key)
+			forgot = true
+		}
+	}
+	if forgot {
+		t.generation.Add(1)
+	}
 }
 
 // Node is a copy of a node's last snapshot.

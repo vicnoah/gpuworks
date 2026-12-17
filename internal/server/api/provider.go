@@ -387,8 +387,25 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	delete(out, store.SettingBranding.String())
 	// Data retention has its bounds and status beside it on its own route.
 	delete(out, store.SettingDataRetention.String())
+	// The business settings a cluster keeps here instead of server.yaml are
+	// read through their own routes, as on a single server (ADR 0120).
+	for k := range out {
+		if store.IsServerFileSetting(store.SettingKey(k)) {
+			delete(out, k)
+		}
+	}
 	out[store.SettingDeploymentPolicy.String()] = deploymentPolicyJSON(m[store.SettingDeploymentPolicy.String()])
 	writeJSON(w, http.StatusOK, out)
+}
+
+// serverFileSettingRoutes are the routes that save the settings a cluster
+// keeps in the replicated database instead of server.yaml (ADR 0120
+// decision 6): each is validated and applied there, never stored raw here.
+var serverFileSettingRoutes = map[store.SettingKey]string{
+	store.SettingUpdateChannel:    "/api/v1/updates/channel",
+	store.SettingAutoCheckUpdates: "/api/v1/updates/auto-check",
+	store.SettingUsageReport:      "/api/v1/usage-report/enabled",
+	store.SettingOutboundPolicy:   "/api/v1/server/outbound-policy",
 }
 
 func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
@@ -422,6 +439,10 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	if key == store.SettingDataRetention.String() {
 		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "data_retention is set through PUT /api/v1/data-retention", map[string]any{"setting": key, "route": "/api/v1/data-retention"})
+		return
+	}
+	if route, ok := serverFileSettingRoutes[store.SettingKey(key)]; ok {
+		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, key+" is set through "+route, map[string]any{"setting": key, "route": route})
 		return
 	}
 	if key == store.SettingSecurityPolicy.String() {

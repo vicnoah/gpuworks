@@ -3,6 +3,7 @@ package monitorapi
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -461,16 +462,11 @@ func TestLogInstancesAddsRecentlyStoppedFromEventsWithinWindow(t *testing.T) {
 	live := []monitor.InstanceRef{{UUID: "i1"}}
 	svc := New(Deps{
 		Now: func() time.Time { return baseTime },
-		DeploymentEvents: func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
-			if before != 0 {
-				return nil, nil
-			}
-			return []EventRef{
-				{ID: 3, InstanceUUID: "i1", CreatedAtMS: baseTime.Add(-time.Minute).UnixMilli()},            // already live - must not duplicate
-				{ID: 2, InstanceUUID: "i-stopped", CreatedAtMS: baseTime.Add(-2 * time.Minute).UnixMilli()}, // recently stopped, inside window
-				{ID: 1, InstanceUUID: "i-ancient", CreatedAtMS: baseTime.Add(-2 * time.Hour).UnixMilli()},   // outside the 1h window
-			}, nil
-		},
+		DeploymentEvents: timelineFake([]EventRef{
+			{ID: 3, InstanceUUID: "i1", CreatedAtMS: baseTime.Add(-time.Minute).UnixMilli()},            // already live - must not duplicate
+			{ID: 2, InstanceUUID: "i-stopped", CreatedAtMS: baseTime.Add(-2 * time.Minute).UnixMilli()}, // recently stopped, inside window
+			{ID: 1, InstanceUUID: "i-ancient", CreatedAtMS: baseTime.Add(-2 * time.Hour).UnixMilli()},   // outside the 1h window
+		}, new([]string)),
 	})
 	out, err := svc.logInstances(context.Background(), 1, live, baseTime, time.Hour)
 	if err != nil {
@@ -481,6 +477,15 @@ func TestLogInstancesAddsRecentlyStoppedFromEventsWithinWindow(t *testing.T) {
 	}
 }
 
+// stoppedEvents are n entries of distinct stopped instances, all at baseTime.
+func stoppedEvents(n int) []EventRef {
+	evs := make([]EventRef, n)
+	for i := range evs {
+		evs[i] = EventRef{ID: uint(n - i), InstanceUUID: fmt.Sprintf("stopped-%d", i), CreatedAtMS: baseTime.UnixMilli()}
+	}
+	return evs
+}
+
 // TestLogInstancesCapsAtMax proves the list never grows past maxLogInstances
 // even when live instances plus event history would otherwise exceed it.
 func TestLogInstancesCapsAtMax(t *testing.T) {
@@ -489,17 +494,8 @@ func TestLogInstancesCapsAtMax(t *testing.T) {
 		live[i] = monitor.InstanceRef{UUID: fmt.Sprintf("live-%d", i)}
 	}
 	svc := New(Deps{
-		Now: func() time.Time { return baseTime },
-		DeploymentEvents: func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
-			if before != 0 {
-				return nil, nil
-			}
-			evs := make([]EventRef, 10)
-			for i := range evs {
-				evs[i] = EventRef{ID: uint(10 - i), InstanceUUID: fmt.Sprintf("stopped-%d", i), CreatedAtMS: baseTime.UnixMilli()}
-			}
-			return evs, nil
-		},
+		Now:              func() time.Time { return baseTime },
+		DeploymentEvents: timelineFake(stoppedEvents(10), new([]string)),
 	})
 	out, err := svc.logInstances(context.Background(), 1, live, baseTime, time.Hour)
 	if err != nil {
@@ -522,12 +518,7 @@ func TestBuildDeploymentPopulatesLogInstances(t *testing.T) {
 	}
 	svc := New(Deps{
 		TSDB: store, Inventory: inventoryFunc(inv), Now: func() time.Time { return baseTime },
-		DeploymentEvents: func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
-			if before != 0 {
-				return nil, nil
-			}
-			return []EventRef{{ID: 1, InstanceUUID: "i-stopped", CreatedAtMS: baseTime.Add(-time.Minute).UnixMilli()}}, nil
-		},
+		DeploymentEvents: timelineFake([]EventRef{{ID: 1, InstanceUUID: "i-stopped", CreatedAtMS: baseTime.Add(-time.Minute).UnixMilli()}}, new([]string)),
 	})
 	out, err := svc.Deployment(context.Background(), 7, time.Hour)
 	if err != nil {
@@ -535,6 +526,49 @@ func TestBuildDeploymentPopulatesLogInstances(t *testing.T) {
 	}
 	if len(out.LogInstances) != 2 || out.LogInstances[0] != "i1" || out.LogInstances[1] != "i-stopped" {
 		t.Fatalf("LogInstances = %+v, want [i1 i-stopped]", out.LogInstances)
+	}
+}
+
+// TestBuildDeploymentListsOnlyExistingInstancesAsLive proves live_instances
+// names the instances that exist now and none of the removed replicas
+// log_instances adds from the timeline: the service page links an instance
+// label only when the deployments page can open that instance.
+func TestBuildDeploymentListsOnlyExistingInstancesAsLive(t *testing.T) {
+	store := newTestStore(t)
+	inv := monitor.Inventory{
+		Deployments: []monitor.DeploymentRef{{ID: 7, Name: "svc"}, {ID: 8, Name: "other"}},
+		Instances: []monitor.InstanceRef{
+			{UUID: "i1", DeploymentID: 7}, {UUID: "i2", DeploymentID: 7, Headless: true}, {UUID: "x1", DeploymentID: 8},
+		},
+	}
+	svc := New(Deps{
+		TSDB: store, Inventory: inventoryFunc(inv), Now: func() time.Time { return baseTime },
+		DeploymentEvents: timelineFake([]EventRef{
+			{ID: 2, InstanceUUID: "i-removed", CreatedAtMS: baseTime.Add(-time.Minute).UnixMilli()},
+			{ID: 1, InstanceUUID: "i1", CreatedAtMS: baseTime.Add(-2 * time.Minute).UnixMilli()},
+		}, new([]string)),
+	})
+	out, err := svc.Deployment(context.Background(), 7, time.Hour)
+	if err != nil {
+		t.Fatalf("Deployment: %v", err)
+	}
+	if got := strings.Join(out.LogInstances, ","); got != "i1,i2,i-removed" {
+		t.Fatalf("LogInstances = %s, want i1,i2,i-removed", got)
+	}
+	if got := strings.Join(out.LiveInstances, ","); got != "i1,i2" {
+		t.Fatalf("LiveInstances = %s, want i1,i2 (the instances that exist now, headless worker included, no removed replica, no other deployment's)", got)
+	}
+}
+
+// TestLiveInstanceUUIDsIsAListWithoutRepeatsOrBlanks pins the empty case
+// (a list, never nil) and the dedup of liveInstanceUUIDs.
+func TestLiveInstanceUUIDsIsAListWithoutRepeatsOrBlanks(t *testing.T) {
+	if got := liveInstanceUUIDs(nil); got == nil || len(got) != 0 {
+		t.Fatalf("liveInstanceUUIDs(nil) = %#v, want an empty list", got)
+	}
+	got := liveInstanceUUIDs([]monitor.InstanceRef{{UUID: "a"}, {UUID: ""}, {UUID: "b"}, {UUID: "a"}})
+	if strings.Join(got, ",") != "a,b" {
+		t.Fatalf("liveInstanceUUIDs = %v, want [a b]", got)
 	}
 }
 

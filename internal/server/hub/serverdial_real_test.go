@@ -64,7 +64,7 @@ func TestRealServerDialReconnect(t *testing.T) {
 	h2 := New(st, slog.Default())
 	reconnectCtx, reconnectCancel := context.WithCancel(context.Background())
 	defer reconnectCancel()
-	go h2.RunServerDialReconnect(reconnectCtx, 200*time.Millisecond)
+	go h2.RunServerDialReconnect(reconnectCtx, 200*time.Millisecond, st.ServerDialNodesContext)
 	waitFor(t, 10*time.Second, func() bool { return h2.Online(node.UUID) }, "persisted server_dial reconnect")
 
 	nodesAfter, err := st.ServerDialNodes()

@@ -88,7 +88,6 @@ export default function NetworksPage() {
       key: "nodes",
       title: t("table.nodes"),
       width: 110,
-      align: "right",
       sortValue: (n) => n.resolved_node_count,
       render: (_, n) => (
         <span>

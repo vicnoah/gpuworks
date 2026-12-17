@@ -3,6 +3,25 @@
 All endpoints under `/api/v1` follow the conventions in this document. Follow them when adding or modifying endpoints. `make check-api-conventions`
 (`scripts/apiconv`) checks the aspects that can be determined from types. For individual endpoint descriptions, see [api.md](api.md).
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["Control Plane Management API (/api/v1/*)"]
+        M1["Web Console Session Cookie"]
+        M2["Login JWT (/api/v1/auth/login)"]
+        M3["Platform API Token gwp_... (read / recoverable / write scope)"]
+        M1 --> MAPI["Nodes / Storage / Models / Deployments / Evaluations"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI-Compatible Gateway (/v1/* & /serve/<name>/*)"]
+        I1["Inference Token gw-... (tenant / deployment scope / priority class)"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **Do not mix credentials**: Management JWTs and platform tokens (`gwp_...`) work only on `/api/v1/*` and cannot call the `/v1/*` gateway; inference tokens (`gw-...`) work only on `/v1/*` and `/serve/*` and cannot call management APIs.
+
 ## Example: Sign In and Query the Inference Service List
 
 GPUWorks groups inference service configuration and running instances under deployments. Use `GET /api/v1/deployments` to query the deployment list.
@@ -142,8 +161,12 @@ The JSON bodies of management API writes (`POST`, `PUT`, `PATCH`) are read by on
   `TP` are the same field); the keys of a map (such as the variable names of `container_overrides.env`) and of an open field are compared as written. Bodies agents send (below) are not checked.
 - A sub-object with a named type is read by the same rules at every level, such as a deployment's `placement`:
   `placement.nnodes` is answered `REQUEST_FIELD_UNKNOWN`, and `placement.pd.roles.decode.replicas` carries its full path too.
-- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params` and
-  `container_overrides`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
+  A deployment's `container_overrides` is read the same way: `container_overrides.extra_mounts[0].readonly` is answered
+  `REQUEST_FIELD_UNKNOWN` (it is written `read_only`), and a `container_overrides.env.FLAG` value that is not a string is
+  answered `REQUEST_FIELD_TYPE`; in an edit request the paths start with `deployment.`. Evaluate returns these problems as
+  field errors (`ok: false`); create and edit answer 400 with the same code and path. Stored deployments are read as they
+  are, and the draft echoes only what these fields mean, so writing it back unchanged is still accepted.
+- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
   400 `REQUEST_FIELD_MISPLACED`. The `params.field` value names its path in the request, and `params.use` names the supported field:
   `quick_params.tensor_parallel_size`, for example, is written `placement.tp`, and `quick_params.served_model_name` is written `served_name`.
   If the operation has a dedicated endpoint, `params.use` can give its HTTP method and path, such as `PUT /api/v1/deployments/{id}/yield-policy`.
@@ -214,11 +237,29 @@ The following table lists common management API cases. The HTTP status indicates
 | `429` | `LOGIN_THROTTLED` | Sign-in attempts are too frequent. Wait for the number of seconds specified by the `Retry-After` response header before retrying. |
 | `500` / `503` | Depends on the failure; `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE` when there is no specific cause | An internal service error occurred / the service is currently unavailable. Retain the error content and check the control plane logs. `AUTH_NOT_CONFIGURED` means management authentication is not configured (`503`). |
 
+### Refusals of Something Still in Use
+
+Deleting a resource that other objects still use returns `409` with the resource's own `code` (such as `NODE_IN_USE`, `MODEL_IN_USE`, `STORAGE_IN_USE`, `IMAGE_IN_USE`), and `params` give the users by kind ([ADR 0138](../adr/0138-one-set-delete-per-resource.md) decision 4):
+
+| Parameter | Meaning |
+|---|---|
+| `<kind>s` | The users the caller can see, each `{id, name}` (a deployment also carries `state` and `instances`), at most 20; only objects of the caller's tenant and platform objects are listed. A kind that is only counted has no list |
+| `<kind>_count` | How many users there are, in every tenant; a count above the list's length means there are users the caller cannot see |
+| `deletable_with_<kind>s` | Whether the caller may delete those users together with the resource (such as the stopped deployments of a node or a model: all stopped with no instance record, and all in the caller's tenant or the caller is a platform administrator); present only on codes that offer it |
+
+For example, a model still referenced by one stopped deployment:
+
+```json
+{"error": "The model is referenced by a deployment. Delete the related deployments first.", "code": "MODEL_IN_USE", "params": {"count": 1, "deletable_with_deployments": true, "deployment_count": 1, "deployments": [{"id": 12, "instances": 0, "name": "chat", "state": "stopped"}]}}
+```
+
+`NODE_IN_USE`, `MODEL_IN_USE` and `SLURM_CLUSTER_NODES_IN_USE` also keep `count` (how many deployments the caller's tenant has; the list holds at most 20) and `other_tenants` (how many deployments other tenants have, absent when there are none) for older clients. Whether to refuse is decided only inside the deletion's write transaction.
+
 Clients first check the HTTP status, then read `code` and `params`. For a generic or unrecognized code, they must still retain and display `error`.
 These conventions apply to the management API. For the inference gateway's error format, see [OpenAI-Compatible Gateway](openai-gateway.md). Error codes are defined in
 `internal/server/api/errors.go`, the per-area `errors_<area>.go` files (such as `errors_images.go` for the image catalog and update sources), and `internal/server/messages` (generic codes in `messages/http.go`). Individual endpoints may also return business-specific error codes.
 
-The cluster enrollment listener also uses `CLUSTER_TLS_REQUIRED` (426, enrollment requires a completed HTTPS handshake), `CLUSTER_REQUEST_INVALID` (400), `CLUSTER_INVITATION_REQUIRED` (401, enrollment needs the invitation bearer), `CLUSTER_IDENTITY_MISMATCH` (409), `CLUSTER_ADMISSION_REJECTED` (403), and `CLUSTER_UNAVAILABLE` (503). The member route on which a member renews its certificate answers `CLUSTER_CERTIFICATE_RENEWAL_REFUSED` (403: the member is revoked, or its admission does not match the certificate it presented; retrying does not help, see [ADR 0119](../adr/0119-member-certificate-renewal.md)) when it refuses. Issuing an invitation uses the existing management session; a non-administrator still receives `ADMINISTRATOR_REQUIRED`. While a control-plane cluster upgrades its schema, every member answers business requests (including `/api/v1/readyz`) with 503 `CLUSTER_UPGRADE_IN_PROGRESS` and `Retry-After`; the request was not processed, and the members recover on their own when the upgrade ends. A member that does not lead and whose clock differs from the leader's by more than 30 seconds answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_CLOCK_SKEW`, with `Retry-After` and the parameters `offset_ms` and `limit_ms`; the request was not processed, and the member recovers on its own once the offset is back within 5 seconds (see [ADR 0109](../adr/0109-member-serving-state.md) decision 12).
+The cluster enrollment listener also uses `CLUSTER_TLS_REQUIRED` (426, enrollment requires a completed HTTPS handshake), `CLUSTER_REQUEST_INVALID` (400), `CLUSTER_INVITATION_REQUIRED` (401, enrollment needs the invitation bearer), `CLUSTER_IDENTITY_MISMATCH` (409), `CLUSTER_ADMISSION_REJECTED` (403), and `CLUSTER_UNAVAILABLE` (503). The member route on which a member renews its certificate answers `CLUSTER_CERTIFICATE_RENEWAL_REFUSED` (403: the member is revoked, or its admission does not match the certificate it presented; retrying does not help, see [ADR 0119](../adr/0119-member-certificate-renewal.md)) when it refuses. Issuing an invitation uses the existing management session; a non-administrator still receives `ADMINISTRATOR_REQUIRED`. While a control-plane cluster upgrades its schema, every member answers business requests (including `/api/v1/readyz`) with 503 `CLUSTER_UPGRADE_IN_PROGRESS` and `Retry-After`; the request was not processed, and the members recover on their own when the upgrade ends. A member that does not lead and whose clock differs from the leader's by more than 30 seconds answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_CLOCK_SKEW`, with `Retry-After` and the parameters `offset_ms` and `limit_ms`; the request was not processed, and the member recovers on its own once the offset is back within 5 seconds (see [ADR 0109](../adr/0109-member-serving-state.md) decision 12). A member whose data is superseded by a restore of the cluster (it has seen a higher generation of the same cluster) answers business requests, agent connections and `/api/v1/readyz` with 503 `CLUSTER_DATA_SUPERSEDED`, without `Retry-After`, with the parameters `generation`, `superseding_generation` and `peer`; the member does not recover on its own: stop it, delete its old data directory and join it again (see [ADR 0137](../adr/0137-membership-and-cluster-generation.md)).
 
 A member of a control-plane cluster answers 503 (code `SERVICE_UNAVAILABLE`) when it cannot commit a write: only the member holding the database leader can commit it and this member is not that one, or this member's business writes are closed. Nothing is committed, and the cluster entry can send the request to another member. A member that has not opened business answers business paths with 503 and the plain-text body `member business service is not ready`, not JSON.
 
@@ -232,16 +273,32 @@ call, and reports:
 
 This check is included in `make test-unit`.
 
-<!-- translation-source-sha256: 9430ec1d83972f42a839d9a62667c21c0b2c4958de6d971ca86affe1f9247305 # HTTP API Conventions -->
+<!-- translation-source-sha256: a441b2524882d15be0e448de4665dced57470b216c0c7d3b79e5a064f9da4b19 # HTTP API Conventions -->
+
 <!-- translation-source-sha256: 4eedc84c97a083698f30bb59136ba3a9e08cd89a5611541a493d9654395a8762 ## Example: Sign In and Query the Inference Service List -->
+
 <!-- translation-source-sha256: 8d2742a2083cf96a822ce3c5a005fb3891cf9e0f527914ade32b9fe192f518bb ### 1. Set the address and sign in -->
+
 <!-- translation-source-sha256: ddbb1404108c865cad52751d004f8438237ad649fdbaca37901f25fcdfdbd356 ### 2. Query the deployment list -->
+
 <!-- translation-source-sha256: f98a51cc0720b18e83462d778d5ddef4dc184a1f124804888469462360d88af3 ### 3. Query deployment details -->
+
 <!-- translation-source-sha256: b2b28f9336d8fdf644052737b8bc8b5ee59c2c607cfd8436b6e796987801f4fa ## Field Naming -->
+
 <!-- translation-source-sha256: 91f772294d3153eda1852c479296e5d88259cadd4a779ade09b249f546cda4f2 ## Collections -->
+
 <!-- translation-source-sha256: f48d1e262baadf4e58cd76b542e243659f052e731b0b0c9089ff9ec9f5f92d51 ## Opaque Fields -->
-<!-- translation-source-sha256: af3c2288685cd8e5ddc95333e28a514415e7534555912a673fb2f0eb0b263179 ## Request Bodies -->
+
+<!-- translation-source-sha256: 8256c1a082c151f2cd040d0f5ed05a726f1ae1f73d84274537d228692e505fc9 ## Request Bodies -->
+
 <!-- translation-source-sha256: 45246930eb15fb28bdee8f1e45cdc066df26656c641684fb62651b59316c2f53 ## Errors -->
-<!-- translation-source-sha256: c64384b9eec792970026bf7230943c49ad60b3387271045d468077c1f014e7a9 ### Common HTTP Statuses and Error Codes -->
+
+<!-- translation-source-sha256: 81caebc1fd4a638b7a52ff820004191e4bc9e63fec045bab81ae9da3cb67a461 ### Common HTTP Statuses and Error Codes -->
+
+<!-- translation-source-sha256: 921821f688ec08b0a3cd5e3ce7eff04a24b5abfec54fd5f633f165b4b17d7989 ### Refusals of Something Still in Use -->
+
 <!-- translation-source-sha256: bdd75ee5112cec32ed080569cff9a49c8a785efea72efb8951bb812243add9a4 ## Checks -->
+
+<!-- translation-localized-code-block: 467261b8e80caf36ac28fc7120dfdfa15bbb77b0ec496fff3fd31a6701089591 d6ae8d03c59b356f09f8df23c4f7380d385b726bdcd6ecf4538c971fbb5608c1 -->
+
 <!-- translation-localized-code-block: bae0e4c7d262a34ee3ef790d5e20acb056000102304e33d31fffd72989b4b11c 575be17f25555cdcb9a913a995f63b3814eab0f2391908631ca49f5fa2d37787 Translate password input prompt -->

@@ -180,12 +180,12 @@ test("deleting asks first; a storage a deployment uses is refused with the deplo
   const archive = await rowOf("model-archive");
   api.deleteStorage = (async (...args: unknown[]) => {
     (calls.deleteStorage ??= []).push(args);
-    throw new APIError("STORAGE_IN_USE", { deployment_ids: [4, 9] }, "storage in use", 409);
+    throw new APIError("STORAGE_IN_USE", { deployments: [{ id: 4, name: "chat-a" }, { id: 9, name: "chat-b" }], deployment_count: 2, instances: [], instance_count: 0 }, "storage in use", 409);
   }) as never;
   await user.click(within(archive).getByRole("button", { name: s.actions.delete }));
   await confirm(user, s.actions.delete);
   assert.ok(await screen.findByText(s.actions.failed));
-  assert.ok(screen.getByText(new RegExp(`${locale.common.apiError.STORAGE_IN_USE.slice(0, 30)}.*#4, #9`)));
+  assert.ok(screen.getByText(new RegExp(`${locale.common.apiError.STORAGE_IN_USE.slice(0, 30)}.*chat-a, chat-b`)));
   assert.deepEqual(calls.deleteStorage, [[2]]);
 });
 

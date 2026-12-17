@@ -271,7 +271,7 @@ func newModelDownloadRetryFixture(t *testing.T, endpoint string, config, weights
 	})
 	task := proto.ModelFileTask{
 		Key: "retry-fixture", Source: modelrepo.SourceMS, SourceID: "org/model", Revision: "master",
-		Endpoint: endpoint, TargetPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
+		Endpoint: endpoint, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
 	return n, task, target, statuses
 }

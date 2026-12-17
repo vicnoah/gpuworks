@@ -17,7 +17,9 @@ const EditionCommand = "edition"
 // EditionMismatchError is an upgrade that would replace the installation with
 // another edition's build. The two editions may keep different data and run
 // different install steps, so switching is never a side effect of an upgrade:
-// `gpuworks upgrade` asks for --allow-edition-change, and the console refuses.
+// `gpuworks upgrade` asks for --allow-edition-change, and the console refuses
+// and points at the new package's own `install --dir` (ADR 0093): an upgrade
+// run by the installed binary does not convert.
 type EditionMismatchError struct {
 	// Installed is the installed binary's edition, Release the new one's.
 	Installed string
@@ -30,7 +32,7 @@ type EditionMismatchError struct {
 func (e *EditionMismatchError) Error() string {
 	msg := fmt.Sprintf("release %s is the %s edition, but this installation runs the %s edition", e.ReleaseID, e.Release, e.Installed)
 	if e.Console {
-		return msg + "; switch editions with `gpuworks upgrade --archive <file> --allow-edition-change` on the server host"
+		return msg + "; to switch editions, unpack this release's package on the server host and run its own `gpuworks install --dir <installation directory>`"
 	}
 	return msg + "; pass --allow-edition-change to switch editions"
 }

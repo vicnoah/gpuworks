@@ -18,6 +18,7 @@ import (
 const (
 	ErrorInvalidAPIKey               = "INVALID_API_KEY"
 	ErrorUserDisabled                = messages.ErrorUserDisabled
+	ErrorTenantDisabled              = messages.ErrorTenantDisabled
 	ErrorModelAccessDenied           = "MODEL_ACCESS_DENIED"
 	ErrorModelRequired               = "MODEL_REQUIRED"
 	ErrorRequestTooLarge             = messages.ErrorRequestTooLarge
@@ -43,6 +44,7 @@ const (
 	ErrorDeploymentStartFailed       = "DEPLOYMENT_START_FAILED"
 	ErrorPDPlacementUnreadable       = "PD_PLACEMENT_UNREADABLE"
 	ErrorPDPrefillUnavailable        = "PD_PREFILL_UNAVAILABLE"
+	ErrorPDDecodeUnavailable         = "PD_DECODE_UNAVAILABLE"
 	ErrorDistributedNotReady         = "DISTRIBUTED_NOT_READY"
 	ErrorDistributedLeaderOffline    = "DISTRIBUTED_LEADER_OFFLINE"
 	ErrorWakeRequestEnded            = "WAKE_REQUEST_ENDED"
@@ -85,7 +87,9 @@ type gatewayError struct {
 var gatewayErrors = map[string]gatewayError{
 	ErrorInvalidAPIKey: {http.StatusUnauthorized, typeAuthentication, "", "invalid or missing API key"},
 	// The key verified, but its account is disabled (ADR 0085 decision 7).
-	ErrorUserDisabled:          {http.StatusForbidden, typePermission, "", "this account is disabled; ask an administrator to enable it"},
+	ErrorUserDisabled: {http.StatusForbidden, typePermission, "", "this account is disabled; ask an administrator to enable it"},
+	// The key verified, but its tenant is disabled (ADR 0100 decision 5).
+	ErrorTenantDisabled:        {http.StatusForbidden, typePermission, "", "this tenant is disabled; ask a platform administrator to enable it"},
 	ErrorModelAccessDenied:     {http.StatusForbidden, typePermission, "model", "this API key may not call model {model}"},
 	ErrorModelRequired:         {http.StatusBadRequest, typeInvalidRequest, "model", "request body must specify a model"},
 	ErrorRequestTooLarge:       {http.StatusRequestEntityTooLarge, typeInvalidRequest, "", "request body exceeds {max_bytes} bytes"},
@@ -115,6 +119,7 @@ var gatewayErrors = map[string]gatewayError{
 	ErrorDeploymentStartFailed:    {http.StatusServiceUnavailable, typeServer, "", "deployment for {model} failed to start; see the deployment list"},
 	ErrorPDPlacementUnreadable:    {http.StatusServiceUnavailable, typeServer, "", "the deployment's PD placement cannot be read"},
 	ErrorPDPrefillUnavailable:     {http.StatusServiceUnavailable, typeServer, "", "no prefill instance could take the request ({reason})"},
+	ErrorPDDecodeUnavailable:      {http.StatusServiceUnavailable, typeServer, "", "PD deployment {model} has prefill instances running but its decode instances failed and are no longer retried; see the decode instances of the deployment"},
 	ErrorDistributedNotReady:      {http.StatusServiceUnavailable, typeServer, "", "distributed model {model} is not ready: no replica has every rank running on an online node"},
 	ErrorDistributedLeaderOffline: {http.StatusServiceUnavailable, typeServer, "", "distributed model leader is offline for {model}"},
 	ErrorWakeRequestEnded:         {http.StatusServiceUnavailable, typeServer, "", "the request ended while the model woke"},

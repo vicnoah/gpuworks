@@ -24,7 +24,9 @@ const (
 	qwen4DFlash2Asset    = "assets/qwen4-35b-a3b-dflash2-runtime.tar.gz"
 	qwen4DFlash2Install  = qwen4AscendChatDir + "/install.sh"
 	qwen4DFlash2DraftID  = "radixark/qwen4-35b-a3b-dflash2"
-	qwen4DFlash2DraftRev = "c26c07b19f3df0b45ca6bdf92b43ed3b2a102dd5"
+	qwen4DFlash2DraftRev = "16015839bf4aeba5744c1e8124d600c957d67210"
+	qwen4DFlash2MainRev  = "38624b4d86e3a9ee769016d2336d23a7b4851793"
+	qwen4DFlash2Spec32   = "w4a8-vllm-ascend-910b-tp2-dflash2-32g"
 	qwen4DFlash2Draft    = "/draft"
 )
 
@@ -74,9 +76,6 @@ func TestQwen4AscendDFlash2SpecOverlaysThePinnedImage(t *testing.T) {
 		t.Errorf("asset = %+v, want %s unpacked to %s", asset, qwen4DFlash2Asset, qwen4AscendChatDir)
 	}
 	assertAssetMatchesShippedFile(t, spec.Name, asset.File, asset.SHA256, asset.SizeBytes)
-	if !containsArgumentPair(spec.Args, "--chat-template", qwen4AscendChatPath) {
-		t.Errorf("args = %v, want --chat-template %s", spec.Args, qwen4AscendChatPath)
-	}
 	if len(spec.PreStartArgv) != 2 || spec.PreStartArgv[0] != "/bin/bash" || spec.PreStartArgv[1] != qwen4DFlash2Install {
 		t.Errorf("pre_start_argv = %v, want /bin/bash %s", spec.PreStartArgv, qwen4DFlash2Install)
 	}
@@ -196,5 +195,82 @@ func TestQwen4AscendDFlash2SpecPlacesTwo64GiBCards(t *testing.T) {
 	}
 	if accepted.Variables["TP_SIZE"] != int64(2) {
 		t.Errorf("TP_SIZE = %v, want 2", accepted.Variables["TP_SIZE"])
+	}
+}
+
+func TestQwen4AscendDFlash2SpecsUseNativeChatWeights(t *testing.T) {
+	for _, name := range []string{qwen4DFlash2Spec, qwen4DFlash2Spec32} {
+		t.Run(name, func(t *testing.T) {
+			_, spec := catalogSpec(t, qwen4AscendModelID, name)
+			for _, arg := range spec.Args {
+				if arg == "--chat-template" || strings.HasPrefix(arg, "--chat-template=") {
+					t.Errorf("native Qwen4 chat encoding received %q", arg)
+				}
+			}
+			if len(spec.Weights.Sources) != 1 || len(spec.Components) != 2 {
+				t.Fatal("expected one main model source and two mounted components")
+			}
+			primary, draft := spec.Components[0], spec.Components[1]
+			mainSource := spec.Weights.Sources[0]
+			if mainSource.Provider != "modelscope" || mainSource.RepoID != "Eco-Tech/Qwen4-35B-A3B-w4a8" ||
+				mainSource.Revision != qwen4DFlash2MainRev || primary.MountPath != "/model" ||
+				len(primary.Weights.Sources) != 1 || primary.Weights.Sources[0] != mainSource {
+				t.Error("the spec and /model mount must pin the same native-chat checkpoint")
+			}
+			if draft.ModelID != qwen4DFlash2DraftID || draft.MountPath != qwen4DFlash2Draft ||
+				len(draft.Weights.Sources) != 1 || draft.Weights.Sources[0].Provider != "modelscope" ||
+				draft.Weights.Sources[0].RepoID != "RadixArk/Qwen4-35B-A3B-Dflash2" ||
+				draft.Weights.Sources[0].Revision != qwen4DFlash2DraftRev {
+				t.Error("the /draft mount must pin the ModelScope commit containing the DFlash2 weights")
+			}
+		})
+	}
+}
+
+func TestQwen4AscendDFlash2SpecForTwo32GiBCards(t *testing.T) {
+	_, spec := catalogSpec(t, qwen4AscendModelID, qwen4DFlash2Spec32)
+	_, original := catalogSpec(t, qwen4AscendModelID, qwen4DFlash2Spec)
+	if spec.Image != original.Image || len(spec.Assets) != 1 || spec.Assets[0] != original.Assets[0] {
+		t.Fatal("the 32 GiB profile must use the image and runtime assets verified for these overlays")
+	}
+	if len(spec.PreStartArgv) != 2 || spec.PreStartArgv[1] != qwen4DFlash2Install {
+		t.Fatalf("pre-start command = %v, want the DFlash2 installer", spec.PreStartArgv)
+	}
+	for _, pair := range [][2]string{{"--max-model-len", "131072"}, {"--max-num-seqs", "16"}, {"--tensor-parallel-size", "2"}} {
+		if !containsArgumentPair(spec.Args, pair[0], pair[1]) {
+			t.Errorf("missing %s %s", pair[0], pair[1])
+		}
+	}
+	if !containsArgumentPair(spec.Args, "--speculative-config", `{"method":"dflash","model":"/draft","num_speculative_tokens":7}`) {
+		t.Error("the 32 GiB profile must use DFlash2 with seven draft tokens")
+	}
+
+	for _, tt := range []struct {
+		name          string
+		count, nodes  int
+		memoriesGiB   []float64
+		wantPlacement bool
+	}{
+		{"two 32 GiB cards on one node", 2, 1, []float64{32, 32}, true},
+		{"one card", 1, 1, []float64{32}, false},
+		{"two nodes", 2, 2, []float64{32, 32}, false},
+		{"undersized cards", 2, 1, []float64{31, 31}, false},
+		{"mixed capacities", 2, 1, []float64{32, 64}, false},
+		{"two 64 GiB cards", 2, 1, []float64{64, 64}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{
+				Count: tt.count, NNodes: tt.nodes, Vendor: "ascend", MemoriesGiB: tt.memoriesGiB,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := result.Reason == ""; got != tt.wantPlacement {
+				t.Fatalf("placement = %+v, want accepted = %t", result, tt.wantPlacement)
+			}
+			if tt.wantPlacement && (result.Variables["TP_SIZE"] != int64(2) || result.GPUMemoryMiBPerDevice > 32*1024*90/100 || result.GPUMemoryMiBPerDevice <= 0) {
+				t.Errorf("placement = %+v, want TP2 within the per-card budget", result)
+			}
+		})
 	}
 }

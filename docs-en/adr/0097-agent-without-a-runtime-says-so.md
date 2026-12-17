@@ -83,9 +83,15 @@ No new column, table or JSON key. `nodes.runtime_gpu_blocked` gains two values; 
 - A node where auto-detection finds no runtime at all is still silent. Whether to stop scheduling on it too needs a separate decision: some nodes have no runtime on purpose, such as nodes used only for monitoring.
 
 <!-- translation-source-sha256: 0767783affb9fc73f16e59530a0e58e3476d7110572a975830aa76a1d4bee853 # ADR 0097: When the Selected Runtime Does Not Come Up, the Agent Keeps Retrying and Says It Has No Runtime -->
+
 <!-- translation-source-sha256: b610d0235e84e5c75909c05cbed3fd85977920359853a2e1458e71379c62529e ## Background -->
+
 <!-- translation-source-sha256: 2c3ce4f3fa58427e77c75fea536a3f961cf80e32da99064a0fb12a3954d49e9c ## Decision -->
+
 <!-- translation-source-sha256: 33c568e5d573c4875579225410daeabcff3e16c0900645d4d1bb55213a7b0c54 ## Mixed versions -->
+
 <!-- translation-source-sha256: ce84f455820e0bca90c95d3c09c1413a54ba15b6d54fd2999dbd7ec86f765ef8 ## Persistence -->
+
 <!-- translation-source-sha256: 5345cfe782287b39f618efe7fde543cc40d95825ad78da10a1f27b82e665c5f9 ## Trade-offs -->
+
 <!-- translation-source-sha256: e30ada3b2289c1a923a942acec14d5334d42ce0818a8e74ba780b78f5bbff259 ## Consequences -->

@@ -1,0 +1,8 @@
+# Release lines cut from master (ADR 0122 decision 1). One vYY.M per line,
+# appended in the pull request that cuts release/YY.M, never removed or
+# changed. `building:` names the line this tree builds: next on master,
+# vYY.M on release/YY.M (the branch's first commit changes it).
+# make check-compat-markers checks this file.
+v26.11
+v26.12
+building: next

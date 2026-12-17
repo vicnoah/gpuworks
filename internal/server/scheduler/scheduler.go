@@ -248,6 +248,10 @@ type Request struct {
 	// request is built, so there is no such thing as "not set": Validate
 	// rejects anything outside (0,1] rather than substituting a number.
 	GPUMemUtil float64
+	// MaxGPUMemUtil and ReserveAtMax bound suggestions to attainable budgets.
+	// A caller without an engine dictionary leaves the limit at zero (the whole card).
+	MaxGPUMemUtil float64
+	ReserveAtMax  int64
 	// EvaluateCandidate applies the optional catalog placement contract to one
 	// concrete GPU group. A rejection reason excludes the group; a non-zero
 	// memory requirement replaces the generic estimate. The scheduler still owns

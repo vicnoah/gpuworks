@@ -26,11 +26,20 @@ func TestDirectDialFailureNegotiatesRelayOnlyWhenAllowed(t *testing.T) {
 	}
 	endpoint := listener.Addr().String()
 	listener.Close()
-	n := NewNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), recording.New(t.TempDir()+"/runtime.json"), t.TempDir())
+	models := t.TempDir()
+	// The source holds the model it is asked to send: a source without a
+	// complete copy refuses before it dials (TestAModelSendSaysWhenItsOwnCopyFailedIt).
+	if err := os.MkdirAll(models+"/held", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(models+"/held/model.safetensors", []byte("weights"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n := NewNodeRuntime(slog.New(slog.NewTextHandler(io.Discard, nil)), recording.New(t.TempDir()+"/runtime.json"), models)
 	for _, method := range []string{proto.RPCModelSyncSend, proto.RPCModelSyncProbe, proto.RPCImageSyncSend, proto.RPCImageSyncProbe} {
 		t.Run(method, func(t *testing.T) {
 			for _, allow := range []bool{false, true} {
-				var p any = proto.ModelSyncSendParams{TransferID: "t", SourcePath: "unused", Token: "secret", Fingerprint: strings.Repeat("a", 64), Endpoints: []string{endpoint}, AllowRelay: allow}
+				var p any = proto.ModelSyncSendParams{TransferID: "t", SourcePath: "held", Token: "secret", Fingerprint: strings.Repeat("a", 64), Endpoints: []string{endpoint}, AllowRelay: allow}
 				if method == proto.RPCImageSyncSend || method == proto.RPCImageSyncProbe {
 					p = proto.ImageSyncSendParams{TransferID: "t", ImageRef: "image", Token: "secret", Fingerprint: strings.Repeat("a", 64), Endpoints: []string{endpoint}, AllowRelay: allow}
 				}

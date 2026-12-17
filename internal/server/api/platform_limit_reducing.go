@@ -62,7 +62,7 @@ const platformJudgedBodyLimit = 256 << 10
 // the judge and the handler never read different requests from the same
 // bytes.
 func decodeJudged(body []byte, v any) bool {
-	if decodeJSONValue(body, v, true) != nil {
+	if dto.DecodeRequestValue(body, v, true) != nil {
 		return false
 	}
 	_, repeated := duplicateJSONField(body, reflect.TypeOf(v))

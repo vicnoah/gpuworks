@@ -1,4 +1,4 @@
-import type { EngineProfile } from "../../api";
+import type { DeploymentDraft, EngineProfile } from "../../api";
 import { paramsOfValue } from "../yieldPolicy/model";
 import { visibleParamSpecs } from "./deployParamApplicability";
 
@@ -103,11 +103,13 @@ function draftYieldPolicy(policy: unknown): Obj | undefined {
 // The deployment's image is put in explicit mode so it is submitted as it is
 // stored. A dictionary key the engine profile publishes and the deployment
 // does not state is set to "" - the form's cleared-means-unset position - so
-// the server adds no default the stored deployment never had.
+// the server adds no default the stored deployment never had. A key supplied
+// by a flag in the template or custom arguments stays unstated in the form.
 export function draftToFormValues(
   request: Obj,
   profile?: EngineProfile,
   modalities: string[] = [],
+  sources: Pick<DeploymentDraft, "template_param_keys" | "extra_arg_param_keys"> = {},
 ): Obj {
   const placement = isObject(request.placement) ? request.placement : {};
   const pd = isObject(placement.pd) ? placement.pd : undefined;
@@ -188,8 +190,9 @@ export function draftToFormValues(
   for (const [key, value] of Object.entries(quick)) values[key] = value;
   if (profile) {
     const engine = String(request.engine || profile.name || "");
+    const fromArgs = new Set([...(sources.template_param_keys ?? []), ...(sources.extra_arg_param_keys ?? [])]);
     for (const spec of visibleParamSpecs(profile, engine, modalities))
-      if (!(spec.key in quick)) values[spec.key] = "";
+      if (!(spec.key in quick) && !fromArgs.has(spec.key)) values[spec.key] = "";
   }
   return values;
 }

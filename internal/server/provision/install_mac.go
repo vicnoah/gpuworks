@@ -91,7 +91,7 @@ func (i *SSHInstaller) installMac(ctx context.Context, client *ssh.Client, req S
 		report.Checks = append(report.Checks, uploadFailedCheck("~/.gpuworks-install", stage, err))
 		return report, fmt.Errorf("create staging directory: %w", err)
 	}
-	defer func() { _, _ = run(context.WithoutCancel(ctx), client, "rm -rf "+shellQuote(stage)) }()
+	defer cleanUpRemote(ctx, client, "rm -rf "+shellQuote(stage))
 	stamp := time.Now().UnixNano()
 	stagedBin := fmt.Sprintf("%s/gpuworks-agent.%d", stage, stamp)
 	stagedScript := fmt.Sprintf("%s/install.%d.sh", stage, stamp)

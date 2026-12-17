@@ -31,24 +31,28 @@ const (
 	proofStageEnrollmentChangedDuringProof  candidateProofFailureStage = "enrollment_changed_during_proof"
 
 	// checkJoinedStoreMaterialReadiness and proveJoinedStoreMaterial.
-	proofStageInputsIncomplete           candidateProofFailureStage = "proof_inputs_incomplete"
-	proofStageJoinedStore                candidateProofFailureStage = "joined_store"
-	proofStageSessionEnrollment          candidateProofFailureStage = "session_enrollment"
-	proofStageLocalCertificate           candidateProofFailureStage = "local_certificate"
-	proofStageDataDir                    candidateProofFailureStage = "data_dir"
-	proofStageReceiver                   candidateProofFailureStage = "receiver"
-	proofStageManifestCount              candidateProofFailureStage = "manifest_count"
-	proofStageMembershipGrant            candidateProofFailureStage = "membership_grant"
-	proofStageMembershipTooSmall         candidateProofFailureStage = "membership_too_small"
-	proofStageSelfNotMember              candidateProofFailureStage = "self_not_member"
-	proofStagePointers                   candidateProofFailureStage = "pointers"
-	proofStagePointerNotCovered          candidateProofFailureStage = "pointer_not_covered"
-	proofStageReceivedManifest           candidateProofFailureStage = "received_manifest"
-	proofStageConsumerReferences         candidateProofFailureStage = "consumer_references"
-	proofStageInstalledPaths             candidateProofFailureStage = "installed_paths"
+	proofStageInputsIncomplete   candidateProofFailureStage = "proof_inputs_incomplete"
+	proofStageJoinedStore        candidateProofFailureStage = "joined_store"
+	proofStageSessionEnrollment  candidateProofFailureStage = "session_enrollment"
+	proofStageLocalCertificate   candidateProofFailureStage = "local_certificate"
+	proofStageDataDir            candidateProofFailureStage = "data_dir"
+	proofStageReceiver           candidateProofFailureStage = "receiver"
+	proofStageManifestCount      candidateProofFailureStage = "manifest_count"
+	proofStageMembershipGrant    candidateProofFailureStage = "membership_grant"
+	proofStageMembershipTooSmall candidateProofFailureStage = "membership_too_small"
+	proofStageSelfNotMember      candidateProofFailureStage = "self_not_member"
+	proofStageDataSuperseded     candidateProofFailureStage = "data_superseded"
+	proofStagePointers           candidateProofFailureStage = "pointers"
+	proofStagePointerNotCovered  candidateProofFailureStage = "pointer_not_covered"
+	proofStageReceivedManifest   candidateProofFailureStage = "received_manifest"
+	proofStageInstalledPaths     candidateProofFailureStage = "installed_paths"
+	// A trust-root file's cached digest is older than 3W: the refresher
+	// has not re-read it, and the proof does not read it inline (ADR 0109
+	// decision 10, amendment of 2026-12-12). The cause carries the path,
+	// the age and the limit.
+	proofStageLocalDigestStale           candidateProofFailureStage = "local_digest_stale"
 	proofStageRemoteQuorum               candidateProofFailureStage = "remote_quorum"
 	proofStageRecheckReceivedManifest    candidateProofFailureStage = "recheck_received_manifest"
-	proofStageRecheckConsumerReferences  candidateProofFailureStage = "recheck_consumer_references"
 	proofStageClosingGrant               candidateProofFailureStage = "closing_grant"
 	proofStagePointersChangedDuringProof candidateProofFailureStage = "pointers_changed"
 
@@ -71,7 +75,11 @@ func recordCandidateProofStage(ctx context.Context, stage candidateProofFailureS
 		return
 	}
 	class := proofNotReadyClass
-	if cause != nil {
+	if reason := peerUnansweredReasonOf(cause); reason != "" {
+		// A peer's answer that was no verdict, by its reason: holds_no_copy
+		// or serves_no_route.
+		class = reason
+	} else if cause != nil {
 		class = closedMemberErrorClass(cause)
 	}
 	recorder.mu.Lock()
@@ -79,5 +87,6 @@ func recordCandidateProofStage(ctx context.Context, stage candidateProofFailureS
 	if recorder.metrics.FailureStage == "" {
 		recorder.metrics.FailureStage = string(stage)
 		recorder.metrics.FailureClass = class
+		recorder.cause = cause
 	}
 }

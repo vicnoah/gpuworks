@@ -356,8 +356,10 @@ func TestStreamLogsCollapsesProgressBarRedraws(t *testing.T) {
 		"\tunterminated"}
 	n, _ := newDrainTestNode(t, driver)
 	var out strings.Builder
-	if err := n.StreamLogs(t.Context(), "inst-vllm", true, &out); err != nil {
-		t.Fatalf("StreamLogs: %v", err)
+	// The driver's container does not exist once its log ended.
+	var end *proto.LogtailEnd
+	if err := n.StreamLogs(t.Context(), "inst-vllm", true, &out); !errors.As(err, &end) || end.Code != proto.ErrorLogFollowContainerStopped {
+		t.Fatalf("StreamLogs = %v, want the container's end", err)
 	}
 	want := "(EngineCore pid=192) INFO 11-14 13:36:15 [monitor.py:81] Initial profiling/warmup run took 0.12 s\n" +
 		"Capturing CUDA graphs (FULL): 100%|██████████| 2/2 [00:00<00:00, 18.14it/s]\n" +

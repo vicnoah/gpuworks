@@ -85,11 +85,12 @@ const commonLocale = JSON.parse(
     "utf8",
   ),
 );
+const vendorLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/vendor.json", import.meta.url), "utf8"));
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deploy: deployLocale, deployments: deploymentsLocale, common: commonLocale } },
+  resources: { en: { deploy: deployLocale, deployments: deploymentsLocale, common: commonLocale, vendor: vendorLocale } },
   defaultNS: "common",
   interpolation: { escapeValue: false },
 });
@@ -296,7 +297,7 @@ async function pickVendorAndName(
     .closest(".ant-select")!
     .querySelector("input")!;
   await user.click(vendorInput);
-  await user.click(await screen.findByText(deployLocale.basic.vendor.nvidia));
+  await user.click(await screen.findByText(vendorLocale.nvidia));
   await user.type(screen.getByPlaceholderText("my-qwen"), name);
 }
 

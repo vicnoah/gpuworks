@@ -4,6 +4,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,66 +15,12 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// A benchmark detail reference that a source's manifest does not list is
-// pending for that source (ADR 0095 decision 14). The writer stores the
-// absolute path below its own data directory, so that is the shape checked
-// here. A detail the manifest lists keeps every check, a path in another
-// member's data directory and a reference of the wrong shape stay verdicts,
-// and managed tokenizer references are unchanged.
-func TestConsumerReferencesTakeAnUnlistedDetailAsPendingForItsSource(t *testing.T) {
-	dataDir := t.TempDir()
-	artifacts := filepath.Join(dataDir, "benchmark-artifacts")
-	receiver := &materialReceiver{root: filepath.Join(dataDir, "material-replicas"), memberID: 2}
-	name := "run-1-point-1-" + strings.Repeat("d", 64) + ".jsonl.gz"
-	listed := func(class MaterialClass, path string) materialManifest {
-		return materialManifest{Files: []materialManifestFile{{Class: class, Path: path, SHA256: strings.Repeat("e", 64), Bytes: 10}}}
-	}
-	for _, tc := range []struct {
-		name      string
-		detail    string
-		tokenizer string
-		manifest  materialManifest
-		want      string
-	}{
-		{name: "unlisted detail below this data directory", detail: filepath.Join(artifacts, name)},
-		{name: "unlisted detail by plain name", detail: name},
-		{name: "listed detail", detail: filepath.Join(artifacts, name), manifest: listed(MaterialBenchmarkDetail, "benchmark-artifacts/"+name)},
-		{name: "listed under another class", detail: filepath.Join(artifacts, name), manifest: listed(MaterialBenchmarkInput, "benchmark-artifacts/"+name), want: "absent from the current manifest"},
-		{name: "unlisted detail in another member's data directory", detail: filepath.Join(t.TempDir(), "benchmark-artifacts", name), want: "still names another member's path"},
-		{name: "listed detail in another member's data directory", detail: filepath.Join(t.TempDir(), "benchmark-artifacts", name), manifest: listed(MaterialBenchmarkDetail, "benchmark-artifacts/"+name), want: "still names another member's path"},
-		{name: "detail below a subdirectory", detail: "sub/" + name, want: "not a plain file name"},
-		{name: "detail in uncleaned form", detail: filepath.Join(artifacts, ".", name) + "/", want: "not canonical"},
-		{name: "unlisted managed tokenizer", tokenizer: filepath.Join(artifacts, "tokenizer-pending.json"), want: "absent from the current manifest"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(filepath.Join(t.TempDir(), "detail.db"), bus.New())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = st.Close() })
-			run := &store.BenchmarkRun{Name: "detail", LoadOrigin: "server", KeepDetail: true, State: "running", TokenizerRef: tc.tokenizer}
-			if err := st.DB().Create(run).Error; err != nil {
-				t.Fatal(err)
-			}
-			if tc.detail != "" {
-				if err := st.DB().Create(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, DetailPath: tc.detail}).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
-			err = checkMaterialConsumerReferences(t.Context(), st, receiver, tc.manifest)
-			if tc.want == "" && err != nil {
-				t.Fatalf("consumer references = %v, want no verdict", err)
-			}
-			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Fatalf("consumer references = %v, want %q", err, tc.want)
-			}
-		})
-	}
-}
-
-// The inventory takes a detail with nothing at its path as pending, in the
-// absolute form the writer stores. Anything at the path, a dangling link
-// included, and a path leaving the artifact directory are not pending.
+// The inventory takes a detail with nothing under its name as pending, in
+// the plain name writers store and the absolute form earlier writers stored,
+// whichever member's directory it names (ADR 0095 decision 18). Anything
+// under the name, a dangling link included, is not pending and stays a
+// verdict. A reference that does not resolve is a fault of the row alone:
+// left out and reported, no verdict (ADR 0095 decision 12, GWKS-792).
 func TestInventoryTakesAnAbsentDetailAsPendingAndKeepsLinkAndEscapeVerdicts(t *testing.T) {
 	name := "run-1-point-1-" + strings.Repeat("d", 64) + ".jsonl.gz"
 	for _, tc := range []struct {
@@ -81,6 +28,7 @@ func TestInventoryTakesAnAbsentDetailAsPendingAndKeepsLinkAndEscapeVerdicts(t *t
 		detail  func(artifacts string) string
 		prepare func(t *testing.T, artifacts string)
 		pending []string
+		fault   string
 		want    string
 	}{
 		{name: "absent by absolute path", detail: func(artifacts string) string { return filepath.Join(artifacts, name) }, pending: []string{"benchmark-artifacts/" + name}},
@@ -90,7 +38,9 @@ func TestInventoryTakesAnAbsentDetailAsPendingAndKeepsLinkAndEscapeVerdicts(t *t
 				t.Fatal(err)
 			}
 		}, want: "dangling"},
-		{name: "path leaving the artifact directory", detail: func(string) string { return "../" + name }, want: "escapes its managed directory"},
+		{name: "path leaving the artifact directory", detail: func(string) string { return "../" + name }, fault: "the reference is not this point's detail file"},
+		{name: "absolute path in uncleaned form", detail: func(artifacts string) string { return artifacts + "/./" + name }, fault: "the reference is not this point's detail file"},
+		{name: "absolute path in another member's data directory", detail: func(string) string { return "/elsewhere/benchmark-artifacts/" + name }, pending: []string{"benchmark-artifacts/" + name}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -120,15 +70,22 @@ func TestInventoryTakesAnAbsentDetailAsPendingAndKeepsLinkAndEscapeVerdicts(t *t
 			}
 			t.Cleanup(func() { _ = st.Close() })
 			run := &store.BenchmarkRun{Name: "detail", LoadOrigin: "server", KeepDetail: true, State: "running"}
-			if err := st.DB().Create(run).Error; err != nil {
+			if _, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(run, store.BenchmarkConflictStart); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.DB().Create(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, DetailPath: tc.detail(artifacts)}).Error; err != nil {
+			if err := st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: run.ID, Seq: 1, DetailPath: tc.detail(artifacts)}); err != nil {
 				t.Fatal(err)
 			}
 			inventory, err := InspectRequiredMaterials(t.Context(), root, st)
+			if tc.fault != "" {
+				want := []MaterialRowFault{{Class: MaterialBenchmarkDetail, Row: fmt.Sprintf("benchmark point 1 of run %d", run.ID), Reason: tc.fault}}
+				if err != nil || !slices.Equal(inventory.RowFaults, want) || len(inventory.Pending) != 0 || slices.ContainsFunc(inventory.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
+					t.Fatalf("inventory = %+v %v, want only the row fault %+v", inventory, err, want)
+				}
+				return
+			}
 			if tc.want == "" {
-				if err != nil || !slices.Equal(inventory.Pending, tc.pending) || slices.ContainsFunc(inventory.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
+				if err != nil || len(inventory.RowFaults) != 0 || !slices.Equal(inventory.Pending, tc.pending) || slices.ContainsFunc(inventory.Files, func(file MaterialFile) bool { return file.Class == MaterialBenchmarkDetail }) {
 					t.Fatalf("inventory = %+v %v, want pending %v", inventory, err, tc.pending)
 				}
 				return

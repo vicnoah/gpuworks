@@ -83,6 +83,7 @@ func (s *State) Override(ctx context.Context, req OverrideRequest) (Override, er
 	}
 	idx := -1
 	err := s.enqueue(ctx, &op{
+		kind: req.Kind,
 		build: func(b *pstate.Batch) error {
 			k := ownerKind{req.Owner, req.Kind}
 			for _, c := range b.Clear {
@@ -152,6 +153,7 @@ func (s *State) RemoveOverride(ctx context.Context, id int64) (Override, error) 
 		return Override{}, OverrideNotFound(id)
 	}
 	err := s.enqueue(ctx, &op{
+		kind: removed.Kind,
 		build: func(b *pstate.Batch) error {
 			if _, ok := s.overrides[id]; !ok {
 				return OverrideNotFound(id)

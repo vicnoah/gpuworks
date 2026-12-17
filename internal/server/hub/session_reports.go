@@ -145,6 +145,24 @@ func (s *Session) handleStorageStatus(raw json.RawMessage) {
 	s.hub.storageQ.submit(s.NodeUUID, queuedStorageStatus{report: report, session: s})
 }
 
+// handleInstanceLogFollow queues the agent's report of how its log follow of
+// an instance ended; the write is the session's own, fenced like its other
+// reports.
+func (s *Session) handleInstanceLogFollow(raw json.RawMessage) {
+	var report proto.InstanceLogFollow
+	if err := json.Unmarshal(raw, &report); err != nil {
+		s.hub.log.Warn("bad "+proto.TInstanceLogFollow, "node", s.NodeUUID, "err", err)
+		return
+	}
+	s.submitReport(func() {
+		if _, err := s.applyCurrent(func(nodeID uint) error {
+			return s.hub.store.RecordInstanceLogFollow(nodeID, report)
+		}); err != nil {
+			s.hub.log.Warn("instance log follow report not recorded", "node", s.NodeUUID, "instance", report.UUID, "code", report.End.Code, "err", err)
+		}
+	})
+}
+
 func (s *Session) handleBenchmarkStatus(raw json.RawMessage) {
 	var st proto.BenchmarkStatus
 	if err := json.Unmarshal(raw, &st); err != nil {

@@ -60,7 +60,7 @@ func TestEditRequirementsOpensAPinnedDeploymentToAPool(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"node_requirements":{"gpuworks.ai/vendor":["nvidia"],"pool":["inference"]}`,
-		`"node_requirement_labels":[{"key":"gpuworks.ai/vendor","value":"nvidia","display":"NVIDIA","display_code":"common:vendor.nvidia","nodes":3},{"key":"pool","value":"inference","display":"inference","nodes":1}]`,
+		`"node_requirement_labels":[{"key":"gpuworks.ai/vendor","value":"nvidia","display":"NVIDIA","display_code":"vendor:nvidia","nodes":3},{"key":"pool","value":"inference","display":"inference","nodes":1}]`,
 		`"placement_strategy":"binpack"`,
 	} {
 		if !strings.Contains(body, want) {

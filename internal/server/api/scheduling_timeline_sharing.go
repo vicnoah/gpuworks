@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,14 +35,14 @@ type sharingEntry struct {
 	at  time.Time
 }
 
-func (a *apiHandlers) cachedSharingTimeline(now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
+func (a *apiHandlers) cachedSharingTimeline(ctx context.Context, now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
 	c := &a.overview.sharing
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if entry, ok := c.byKey[win.key]; ok && time.Since(entry.at) < sharingTTL {
 		return entry.out, nil
 	}
-	out, err := a.sharingTimeline(now, win)
+	out, err := a.sharingTimeline(ctx, now, win)
 	if err != nil {
 		return out, err
 	}
@@ -59,7 +60,7 @@ func (a *apiHandlers) cachedSharingTimeline(now time.Time, win timelineWindow) (
 // (store.SharedDeploymentIDs) and those that took part in a yield over the
 // window, deleted ones included; their figures come from the scheduling
 // activity, so nothing reads the event log.
-func (a *apiHandlers) sharingTimeline(now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
+func (a *apiHandlers) sharingTimeline(ctx context.Context, now time.Time, win timelineWindow) (dto.SchedulingTimeline, error) {
 	out := dto.SchedulingTimeline{
 		Scope: dto.TimelineScopeFleet, Window: win.wire(now), Windows: timelineOptions(sharingWindows),
 		Nodes: []dto.TimelineNode{}, Deployments: []dto.TimelineDeployment{},
@@ -81,7 +82,7 @@ func (a *apiHandlers) sharingTimeline(now time.Time, win timelineWindow) (dto.Sc
 			ids = append(ids, id)
 		}
 	}
-	out.Deployments, err = a.sharingRows(ids, fleetFigures(acts, from, now), from, now)
+	out.Deployments, err = a.sharingRows(ctx, ids, fleetFigures(acts, from, now), from, now)
 	return out, err
 }
 

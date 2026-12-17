@@ -153,7 +153,7 @@ func (e *materialPeerAwaitsUpgrade) Unwrap() error { return e.err }
 // missing bytes (peerUnreachable), as it does for a single file.
 func remoteMaterialBatchUnavailable(response *http.Response) error {
 	if uninspectedMaterialRefusal(response.Header.Get(materialRefusalHeader)) {
-		return &materialBatchRefusal{status: newMaterialReceiverStatus(response, errRemoteMaterialBatchUnavailable.Error()+": HTTP 503")}
+		return &materialBatchRefusal{status: newMaterialHolderStatus(response, errRemoteMaterialBatchUnavailable.Error()+": HTTP 503")}
 	}
 	if response.Header.Get(materialAwaitingHeader) == materialAwaitingClusterUpgrade {
 		return &materialPeerAwaitsUpgrade{err: errRemoteMaterialBatchUnavailable}

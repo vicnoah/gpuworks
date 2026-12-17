@@ -63,6 +63,9 @@ func (s *State) clearOp(ctx context.Context, owner string, kinds ...string) erro
 // overrides.
 func (s *State) clearingOp(owner string, kinds []string) *op {
 	o := &op{build: func(*pstate.Batch) error { return nil }}
+	if len(kinds) == 1 {
+		o.kind = kinds[0]
+	}
 	for _, kind := range kinds {
 		o.clear = append(o.clear, pstate.OwnerKind{Owner: owner, Kind: kind})
 	}

@@ -298,6 +298,33 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-8B-FP8
+        revision: 220b46e3b2180893580a4454f21f22d3ebb187d3
+    - modelscope:
+        repo_id: Qwen/Qwen3-8B-FP8
+        revision: 82f329a83a9f75ab4d922e2528e403bc649062c3
+  weight_bytes: 9452597212
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-amd-mi300
   display_name_zh_cn: Instinct MI300 系列 · BF16
   display_name_en: Instinct MI300 series · BF16
@@ -354,33 +381,6 @@ specs:
   - hermes
   - --reasoning-parser
   - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-8B-FP8
-        revision: 220b46e3b2180893580a4454f21f22d3ebb187d3
-    - modelscope:
-        repo_id: Qwen/Qwen3-8B-FP8
-        revision: 82f329a83a9f75ab4d922e2528e403bc649062c3
-  weight_bytes: 9452597212
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
   api:
     health_endpoint: /health
     operations:

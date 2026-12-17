@@ -4,9 +4,10 @@ import { LineChart } from "echarts/charts";
 import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { autoValueFmt, buildTimeSeriesOption, defaultSeriesName, type ChartMarkLine, type RightAxis } from "./timeSeriesOption";
-import type { MetricSeries } from "../api";
+import type { MemberCoverage, MetricSeries } from "../api";
 import { colors } from "../theme/tokens";
 import EmptyState from "./EmptyState";
+import { MemberCoverageNotice } from "./MemberCoverageNotice";
 import { useTranslation } from "react-i18next";
 
 export * from "./timeSeriesOption";
@@ -49,6 +50,10 @@ interface Props {
   // right, e.g. the kv chart's hit rate beside its usage: two quantities
   // with a meaning of their own, each read against its own named axis.
   rightAxis?: RightAxis;
+  // coverage is the members the series' reads covered (GET /metrics/query
+  // answers it): a member that did not answer is named above the chart,
+  // its stretch a gap in the lines, never zero.
+  coverage?: (MemberCoverage | null | undefined)[];
 }
 
 // applyChartGroup wires an ECharts instance into echarts.connect's shared
@@ -61,7 +66,7 @@ export function applyChartGroup(chart: { group: string } | null | undefined, gro
   echarts.connect(group);
 }
 
-export default function TimeSeriesChart({ series, height = 200, unit, valueFmt = autoValueFmt, seriesName = defaultSeriesName, resetKey, group, markLines, yRange, xRange, integer, leftName, rightAxis, connectNulls, onSeriesClick }: Props) {
+export default function TimeSeriesChart({ series, height = 200, unit, valueFmt = autoValueFmt, seriesName = defaultSeriesName, resetKey, group, markLines, yRange, xRange, integer, leftName, rightAxis, connectNulls, onSeriesClick, coverage }: Props) {
   const { t } = useTranslation("common");
   const hostRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ReturnType<typeof echarts.init> | null>(null);
@@ -110,8 +115,11 @@ export default function TimeSeriesChart({ series, height = 200, unit, valueFmt =
     return () => { chart.off("click", inspect); };
   }, [onSeriesClick, visibleSeries]);
 
-  return <div style={{ position: "relative", height }}>
-    <div ref={hostRef} role="img" aria-label={t("timeSeries.ariaLabel")} style={{ width: "100%", height }} />
-    {visibleSeries.length === 0 && <div style={{ position: "absolute", inset: 0, background: colors.white }}><EmptyState compact kind="data" description={t("dataTable.empty")} /></div>}
-  </div>;
+  return <>
+    {coverage && <MemberCoverageNotice className="mb-2" coverages={coverage} />}
+    <div style={{ position: "relative", height }}>
+      <div ref={hostRef} role="img" aria-label={t("timeSeries.ariaLabel")} style={{ width: "100%", height }} />
+      {visibleSeries.length === 0 && <div style={{ position: "absolute", inset: 0, background: colors.white }}><EmptyState compact kind="data" description={t("dataTable.empty")} /></div>}
+    </div>
+  </>;
 }

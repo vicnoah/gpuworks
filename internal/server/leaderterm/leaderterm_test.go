@@ -10,11 +10,14 @@ import (
 
 func noop(context.Context) {}
 
+// kept is the handover of the test workers: they keep nothing across terms.
+var kept = Forgets("a test worker keeps nothing between terms")
+
 func TestNewPlanSplitsByPlacementInOrder(t *testing.T) {
 	p, err := NewPlan(
-		Leader("a", noop),
+		Leader("a", kept, noop),
 		Every("b", "reads this member's own files", noop),
-		Leader("c", noop),
+		Leader("c", kept, noop),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -46,10 +49,14 @@ func TestNewPlanRefusesAnUnplacedOrUnexplainedWorker(t *testing.T) {
 		{"zero placement", []Worker{{Name: "x", Run: noop}}, "worker x has no placement"},
 		{"unknown placement", []Worker{{Name: "x", Placement: Placement(9), Run: noop}}, "worker x has no placement"},
 		{"every member without reason", []Worker{Every("x", " ", noop)}, "worker x runs on every member without saying why"},
-		{"leader with reason", []Worker{{Name: "x", Placement: LeaderOnly, Reason: "why", Run: noop}}, "worker x runs only on the leader and needs no reason"},
-		{"no name", []Worker{Leader("", noop)}, "worker 0 has no name"},
-		{"no run", []Worker{Leader("x", nil)}, "worker x has no Run"},
-		{"twice", []Worker{Leader("x", noop), Every("x", "r", noop)}, "worker x is registered twice"},
+		{"leader with reason", []Worker{{Name: "x", Placement: LeaderOnly, Reason: "why", Handover: kept, Run: noop}}, "worker x runs only on the leader and needs no reason"},
+		{"leader without handover", []Worker{{Name: "x", Placement: LeaderOnly, Run: noop}}, "worker x runs only on the leader without saying what the next term makes of the work a term had in flight"},
+		{"leader resuming from nowhere", []Worker{Leader("x", Resumes(" "), noop)}, "worker x runs only on the leader without saying what the next term makes of the work a term had in flight"},
+		{"leader forgetting without why", []Worker{Leader("x", Forgets(""), noop)}, "worker x runs only on the leader without saying what the next term makes of the work a term had in flight"},
+		{"every member with handover", []Worker{{Name: "x", Placement: EveryMember, Reason: "why", Handover: kept, Run: noop}}, "worker x runs on every member, which has no terms to hand over between"},
+		{"no name", []Worker{Leader("", kept, noop)}, "worker 0 has no name"},
+		{"no run", []Worker{Leader("x", kept, nil)}, "worker x has no Run"},
+		{"twice", []Worker{Leader("x", kept, noop), Every("x", "r", noop)}, "worker x is registered twice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := NewPlan(tc.workers...)
@@ -66,6 +73,28 @@ func TestNewPlanRefusesAnUnplacedOrUnexplainedWorker(t *testing.T) {
 func TestPlacementString(t *testing.T) {
 	if LeaderOnly.String() != "leader_only" || EveryMember.String() != "every_member" || unplaced.String() != "unplaced(0)" {
 		t.Fatal(LeaderOnly.String(), EveryMember.String(), unplaced.String())
+	}
+}
+
+// A handover says which of the two it is and its text; the zero one is
+// neither, and a plan keeps the handover a worker was registered with.
+func TestHandoverSaysWhichAndWhy(t *testing.T) {
+	r, f := Resumes("the open rows"), Forgets("a cache")
+	if !r.Resumes() || f.Resumes() || (Handover{}).Resumes() {
+		t.Fatal(r.Resumes(), f.Resumes(), (Handover{}).Resumes())
+	}
+	if r.String() != "resumes: the open rows" || f.String() != "forgets: a cache" || (Handover{}).String() != "no handover" {
+		t.Fatal(r.String(), f.String(), (Handover{}).String())
+	}
+	if r.Text() != "the open rows" || f.Text() != "a cache" {
+		t.Fatal(r.Text(), f.Text())
+	}
+	p, err := NewPlan(Leader("a", r, noop), Leader("b", f, noop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.LeaderOnly(); got[0].Handover != r || got[1].Handover != f {
+		t.Fatalf("plan handovers = %v, %v", got[0].Handover, got[1].Handover)
 	}
 }
 
@@ -120,7 +149,7 @@ func TestRunTermStartsEveryWorkerAndWaitsForAllToReturn(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		RunTerm(ctx, []Worker{Leader("slow", slow), Leader("block", block)}, log.trace)
+		RunTerm(ctx, []Worker{Leader("slow", kept, slow), Leader("block", kept, block)}, log.trace)
 	}()
 	log.wait(t, func(r map[string]bool) bool { return r["slow"] && r["block"] })
 	cancel()
@@ -147,7 +176,7 @@ func TestRunTermTwiceRunsEachTermFresh(t *testing.T) {
 	starts := 0
 	inTerm := 0
 	maxInTerm := 0
-	w := Leader("w", func(ctx context.Context) {
+	w := Leader("w", kept, func(ctx context.Context) {
 		mu.Lock()
 		starts++
 		inTerm++
@@ -176,7 +205,7 @@ func TestRunTermWithoutWorkersOrTraceReturns(t *testing.T) {
 	RunTerm(t.Context(), nil, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	RunTerm(ctx, []Worker{Leader("w", func(ctx context.Context) { <-ctx.Done() })}, nil)
+	RunTerm(ctx, []Worker{Leader("w", kept, func(ctx context.Context) { <-ctx.Done() })}, nil)
 }
 
 type termKey struct{}
@@ -196,7 +225,7 @@ func TestCurrentNamesTheTermUntilItsWorkersReturn(t *testing.T) {
 	inTerm := make(chan context.Context, 1)
 	var ended time.Time
 	var waited time.Duration
-	worker := Leader("w", func(ctx context.Context) {
+	worker := Leader("w", kept, func(ctx context.Context) {
 		calls := c.Context()
 		inTerm <- calls
 		<-ctx.Done()
@@ -232,7 +261,7 @@ func TestCurrentWithoutGraceEndsTheCallsWithTheTerm(t *testing.T) {
 	c := &Current{}
 	ctx, end := context.WithCancel(context.Background())
 	got := make(chan context.Context, 1)
-	go c.RunTerm(ctx, []Worker{Leader("w", func(ctx context.Context) { got <- c.Context(); <-ctx.Done() })}, nil)
+	go c.RunTerm(ctx, []Worker{Leader("w", kept, func(ctx context.Context) { got <- c.Context(); <-ctx.Done() })}, nil)
 	calls := <-got
 	end()
 	select {

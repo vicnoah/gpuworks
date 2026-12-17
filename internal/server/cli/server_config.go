@@ -2,19 +2,22 @@ package cli
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/app"
+	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 // loadServerConfig reads server.yaml. On the first start of an installation
 // the file has no listen section yet; the address the default route leaves
 // from is detected and written back, so the file always shows what the server
-// binds. A caller-provided address (--addr, or the legacy GPUWORKS_ADDR)
+// binds. A caller-provided address (--addr)
 // replaces the section for this run and skips detection.
 func loadServerConfig(path string, addrGiven bool, host serverconfig.Host) (serverconfig.File, error) {
 	file, err := serverconfig.Load(path)
@@ -38,6 +41,7 @@ func loadServerConfig(path string, addrGiven bool, host serverconfig.Host) (serv
 // applyServerConfig copies the file into the configuration, except where a
 // flag named on the command line already set the value.
 func applyServerConfig(cfg *app.Config, file serverconfig.File, given map[string]bool) {
+	cfg.TrustedOrigins = file.TrustedOrigins
 	cfg.PeerRelay = file.PeerRelay
 	cfg.Sections = file.Extensions
 	cfg.Plugins = file.Plugins
@@ -94,37 +98,63 @@ func applyServerConfig(cfg *app.Config, file serverconfig.File, given map[string
 	}
 }
 
-// legacyEnv is the environment a unit written before server.yaml configured
-// the server passes to it: GPUWORKS_ADDR, GPUWORKS_DATA_DIR and
-// GPUWORKS_TRUSTED_PROXIES Environment lines. An old unit starts a new binary
-// without --config, so without this bridge the server would fall back to
-// ./data relative to the unit's working directory and fail to create it.
-type legacyEnv struct {
-	addr, dataDir, trustedProxies string
+// preServerYAMLEnv are the variables a unit written before server.yaml (by a
+// release before v26.11.0) passes to serve, each with the flag that replaces
+// it. That unit starts serve without --config; this release no longer reads
+// them, so it refuses to start rather than come up on a default data
+// directory beside an installation whose database it does not see.
+var preServerYAMLEnv = []struct{ name, flag string }{
+	{"GPUWORKS_ADDR", "addr"},
+	{"GPUWORKS_DATA_DIR", "data"},
+	{"GPUWORKS_TRUSTED_PROXIES", "trusted-proxies"},
 }
 
-func readLegacyEnv() legacyEnv {
-	return legacyEnv{
-		addr:           os.Getenv("GPUWORKS_ADDR"),
-		dataDir:        os.Getenv("GPUWORKS_DATA_DIR"),
-		trustedProxies: os.Getenv("GPUWORKS_TRUSTED_PROXIES"),
+// preServerYAMLEnvSet lists the variables of preServerYAMLEnv that are set
+// and whose flag was not given.
+func preServerYAMLEnvSet(given map[string]bool, getenv func(string) string) []string {
+	var found []string
+	for _, v := range preServerYAMLEnv {
+		if strings.TrimSpace(getenv(v.name)) != "" && !given[v.flag] {
+			found = append(found, v.name)
+		}
+	}
+	return found
+}
+
+// refusePreServerYAMLEnv refuses serve without --config when one of those
+// variables is set and its flag was not given. dir is the directory of the
+// program, which is the installation directory such a unit starts.
+func refusePreServerYAMLEnv(configGiven bool, given map[string]bool, getenv func(string) string, dir string) error {
+	found := preServerYAMLEnvSet(given, getenv)
+	if configGiven || len(found) == 0 {
+		return nil
+	}
+	names := strings.Join(found, ", ")
+	return selfinstall.PreServerYAMLRefusal(dir, names+" set for serve without --config", names)
+}
+
+// warnIgnoredPreServerYAMLEnv says once, at start, that serve with --config
+// ignores those variables. Releases up to v26.12 still read them where
+// server.yaml left the value out, so an operator's own override that relied
+// on that would otherwise stop working without a word.
+func warnIgnoredPreServerYAMLEnv(log *slog.Logger, configPath string, given map[string]bool, getenv func(string) string) {
+	if configPath == "" {
+		return
+	}
+	if found := preServerYAMLEnvSet(given, getenv); len(found) > 0 {
+		log.Warn("environment variables ignored; set these values in server.yaml or with flags", "vars", strings.Join(found, ","), "config", configPath)
 	}
 }
 
-// applyLegacyEnv fills what neither the command line nor server.yaml provided
-// from the legacy environment. The file and the flags stay the sources of
-// truth: the environment only keeps a pre-server.yaml installation running
-// until `gpuworks install` adopts it, and the unit install rewrites carries
-// none of these variables. file is nil when serve runs without --config.
-func applyLegacyEnv(cfg *app.Config, e legacyEnv, given map[string]bool, file *serverconfig.File) {
-	e.addr, e.dataDir, e.trustedProxies = strings.TrimSpace(e.addr), strings.TrimSpace(e.dataDir), strings.TrimSpace(e.trustedProxies)
-	if e.addr != "" && !given["addr"] && cfg.Listen.Empty() {
-		cfg.Addr = e.addr
+// programDir is the directory of the running program, or "." when it cannot
+// be found.
+func programDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
 	}
-	if e.dataDir != "" && !given["data"] && (file == nil || file.DataDir == "") {
-		cfg.DataDir = e.dataDir
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
 	}
-	if e.trustedProxies != "" && !given["trusted-proxies"] && (file == nil || len(file.TrustedProxies) == 0) {
-		cfg.TrustedProxies = e.trustedProxies
-	}
+	return filepath.Dir(exe)
 }

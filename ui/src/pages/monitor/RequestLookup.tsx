@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { apiErrorText } from "../../apiError";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 import { TRACE_ID_PATTERN, type MonitorRequestLookup, type MonitorRequestLookupQuery } from "../../monitorRequestsApi";
 import { Placeholder, RequestList } from "./RequestView";
 
@@ -79,6 +80,7 @@ export default function RequestLookup() {
             {state.loading && <Placeholder text={t("lookup.searching")} />}
             {result && (
               <>
+                <MemberCoverageNotice coverages={[result]} />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {t(`lookup.window.${result.window}`, { from: dayjs(result.from_ms).format("MM-DD HH:mm"), to: dayjs(result.to_ms).format("MM-DD HH:mm") })}
                   {result.requests.length > 0 && ` · ${t("lookup.found", { count: result.requests.length })}`}

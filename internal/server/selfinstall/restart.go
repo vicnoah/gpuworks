@@ -36,11 +36,6 @@ func (i *Installer) Restart(ctx context.Context) (string, error) {
 		return "", err
 	}
 	svc := i.service(inst.Mode, inst.ServiceUser, i.unitConfig(inst.ServiceUser, inst.Mode))
-	if inst.FromInstallJSON {
-		if err := i.adoptInstallJSON(ctx, inst, svc); err != nil {
-			return inst.Mode, err
-		}
-	}
 	// Stopping first, rather than one `systemctl restart`, is what lets a
 	// still-held address be told apart: another server answering /healthz
 	// there would otherwise pass for this one having come back.

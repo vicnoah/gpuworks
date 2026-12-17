@@ -54,8 +54,9 @@ func TestGenerateRejectsAnInvalidKVOffloadDeclaration(t *testing.T) {
     registry_sources: []
     artifact: swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner@sha256:7101f82edb338dbb5657d8368b3e9e6b2fc517c2bd5ec278c62531c97bb94c5f
     platforms: [linux/amd64]
-    kv_offload:
-      memory_tier: maybe
+    capabilities:
+      kv_offload:
+        memory_tier: maybe
 `
 	if _, err := generate([]byte(matrix), options{Registry: DefaultRegistry, Date: "2026-12-02"}); err == nil || !strings.Contains(err.Error(), "memory_tier") {
 		t.Fatalf("error = %v", err)

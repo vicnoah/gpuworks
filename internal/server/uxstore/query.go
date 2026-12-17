@@ -196,12 +196,37 @@ func requestSQL(day string, q RequestQuery, cur *cursor, limit int) (string, []a
 // the last). Partitions are read newest first and the walk stops as soon as
 // the page is full.
 func (s *Store) Requests(ctx context.Context, q RequestQuery) ([]uxrecord.Request, string, error) {
+	page, more, err := s.RequestPage(ctx, q)
+	if err != nil {
+		return nil, "", err
+	}
+	out := make([]uxrecord.Request, 0, len(page))
+	for _, p := range page {
+		out = append(out, p.Request)
+	}
+	if !more {
+		return out, "", nil
+	}
+	return out, page[len(page)-1].After, nil
+}
+
+// PositionedRequest is a request of a page and the cursor that continues
+// after it: a page merged with other stores' (the members of a cluster)
+// may stop at any of its requests.
+type PositionedRequest struct {
+	uxrecord.Request
+	After string `json:"after"`
+}
+
+// RequestPage is Requests with each request's own cursor, and whether
+// requests are left after the page.
+func (s *Store) RequestPage(ctx context.Context, q RequestQuery) ([]PositionedRequest, bool, error) {
 	if q.DeploymentID == 0 {
-		return nil, "", fmt.Errorf("%w: deployment is required", ErrBadQuery)
+		return nil, false, fmt.Errorf("%w: deployment is required", ErrBadQuery)
 	}
 	for _, result := range q.Results {
 		if _, known := resultSQL[result]; !known {
-			return nil, "", fmt.Errorf("%w: unknown result %q", ErrBadQuery, result)
+			return nil, false, fmt.Errorf("%w: unknown result %q", ErrBadQuery, result)
 		}
 	}
 	limit := q.Limit
@@ -213,16 +238,15 @@ func (s *Store) Requests(ctx context.Context, q RequestQuery) ([]uxrecord.Reques
 	if q.Cursor != "" {
 		c, err := decodeCursor(q.Cursor)
 		if err != nil {
-			return nil, "", err
+			return nil, false, err
 		}
 		cur = &c
 	}
 	days, err := s.days(ctx, q.FromMS, q.ToMS)
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
-	out := make([]uxrecord.Request, 0, limit)
-	var lastSeq int64
+	out := make([]PositionedRequest, 0, limit)
 	for _, day := range days {
 		if cur != nil && day > cur.day {
 			continue // only rows older than the cursor are wanted
@@ -234,28 +258,28 @@ func (s *Store) Requests(ctx context.Context, q RequestQuery) ([]uxrecord.Reques
 			continue // dropped by retention since the listing
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, false, err
 		}
 		for rows.Next() {
 			if len(out) == limit {
 				rows.Close()
-				last := out[len(out)-1]
-				return out, cursor{ts: last.ReceivedMS, day: dayOf(last.ReceivedMS), seq: lastSeq}.encode(), nil
+				return out, true, nil
 			}
-			r, err := scanRequest(rows, &lastSeq)
+			var seq int64
+			r, err := scanRequest(rows, &seq)
 			if err != nil {
 				rows.Close()
-				return nil, "", err
+				return nil, false, err
 			}
-			out = append(out, r)
+			out = append(out, PositionedRequest{Request: r, After: cursor{ts: r.ReceivedMS, day: dayOf(r.ReceivedMS), seq: seq}.encode()})
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return nil, "", err
+			return nil, false, err
 		}
 	}
-	return out, "", nil
+	return out, false, nil
 }
 
 // GridQuery selects one request-shape distribution.

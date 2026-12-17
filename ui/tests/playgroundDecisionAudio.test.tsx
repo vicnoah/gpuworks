@@ -214,6 +214,19 @@ test("draftsFromExample, questionsBody, and criteriaProblem handle score_values 
     instructions: "Pick.",
     criteria: "speech: A\nmusic: B",
   }]), undefined);
+  // Jev rejects an empty Choice description, and Intern-Decision would put
+  // the empty string into its prompt: a line without one sends its name.
+  assert.deepEqual(questionsBody([{
+    key: "c3",
+    name: "kind",
+    type: "choice",
+    instructions: "Pick.",
+    criteria: "speech\nmusic:\nnoise: Background noise",
+  }]).kind, {
+    type: "choice",
+    instructions: "Pick.",
+    criteria: { speech: "speech", music: "music", noise: "Background noise" },
+  });
 });
 
 test("Server-declared audio contract drives required state, 1<->2 clip role defaults, max_items limit, keyboard actions, and mapped_score", async () => {
@@ -259,6 +272,12 @@ test("Server-declared audio contract drives required state, 1<->2 clip role defa
 
   assert.equal(screen.queryByLabelText("Add images"), null);
   assert.ok(screen.getByText("Upload up to 2 WAV clip(s), mapped in order to audio_0, audio_1"));
+  // The role help is built from the declared defaults_by_count, not a fixed sentence.
+  await userEvent.setup().hover(screen.getByRole("button", { name: "Audio role help" }));
+  assert.equal(
+    (await screen.findByRole("tooltip")).textContent,
+    "Unless you pick a role, each clip uses the model's default for the number of clips: 1 clip(s): input; 2 clip(s): reference / comparison",
+  );
   assert.ok(screen.getByText("Upload an audio clip before running Decide"));
   const decideBtn = screen.getByRole("button", { name: "Decide" }) as HTMLButtonElement;
   assert.equal(decideBtn.disabled, true, "required audios disables Decide when empty");
@@ -439,7 +458,7 @@ test("Pre-read size/format validation, concurrent FileReader limit race, FileRea
   assert.ok(await screen.findByText(/exceeds max_length 4096/));
 });
 
-test("Legacy undeclared audio model (R4), verbatim State Text/JSON toggle (#7), RequestDrawer placeholder expansion (R7/#9), and SleepNotice (#8)", async () => {
+test("Legacy undeclared audio model (R4), RequestDrawer placeholder expansion (R7/#9), and SleepNotice (#8)", async () => {
   const bodies: Record<string, any>[] = [];
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     bodies.push(JSON.parse(String(init?.body || "{}")));
@@ -448,11 +467,9 @@ test("Legacy undeclared audio model (R4), verbatim State Text/JSON toggle (#7), 
 
   // Legacy Jev model persisted before operation.inputs was added (inputs: []).
   const legacyAudioModel = makeDecisionModel("legacy-jev", ["text", "audio"], { sleeping: true, wakes_on_request: false }, []);
-  const textModel = makeDecisionModel("intern-decision-4b", ["text", "image"]);
-  textModel.operations[0].example!.request.body.state = "42";
 
   const catalog: PlaygroundCatalog = {
-    models: [legacyAudioModel, textModel],
+    models: [legacyAudioModel],
     parameters: [],
     html_preview: { allow_network: false },
   };
@@ -518,16 +535,25 @@ test("Legacy undeclared audio model (R4), verbatim State Text/JSON toggle (#7), 
   ));
   assert.equal(bodies[1].model, "legacy-jev");
   assert.deepEqual(bodies[1].audios, ["data:audio/wav;base64,UklGRg=="], "unmodified placeholder expands back to original data URL");
+});
 
-  // Switching to text+image model preserves state verbatim across Text <-> JSON without wrapping into {"text": ...} (#7).
-  await user.click(screen.getByRole("combobox", { name: "System One model" }));
-  await user.click(await screen.findByRole("option", { name: "intern-decision-4b" }));
+test("switching models preserves subsequent state edits across Text and JSON", async () => {
+  const textModel = makeDecisionModel("intern-decision-4b", ["text", "image"]);
+  textModel.operations[0].example!.request.body.state = "42";
+  renderDecision({
+    models: [makeDecisionModel("legacy-jev", ["text", "audio"]), textModel],
+    parameters: [],
+    html_preview: { allow_network: false },
+  });
+  const user = userEvent.setup();
+  await chooseOption(screen.getByRole("combobox", { name: "System One model" }), textModel.id);
   const textStateBox = await screen.findByRole("textbox", { name: "State" }) as HTMLTextAreaElement;
   assert.equal(textStateBox.value, "42");
   await user.click(screen.getByRole("tab", { name: "JSON" }));
   assert.equal(textStateBox.value, "42", "Text -> JSON preserves raw input without wrapping into {text: ...}");
   await user.clear(textStateBox);
   await user.type(textStateBox, "Plain sentence");
+  assert.equal(textStateBox.value, "Plain sentence");
   await user.click(screen.getByRole("tab", { name: "Text" }));
   assert.equal(textStateBox.value, "Plain sentence");
   await user.click(screen.getByRole("tab", { name: "JSON" }));

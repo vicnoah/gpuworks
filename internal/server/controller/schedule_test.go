@@ -157,6 +157,38 @@ func TestDeploymentAPIContractPrefersCurrentModelOperations(t *testing.T) {
 	}
 }
 
+// The model edits operations only; the health contract and routes describe the
+// engine and must come from the template snapshot. An engine without /health
+// (ds4-server answers only its API) otherwise never leaves "starting".
+func TestDeploymentAPIContractKeepsTemplateHealthAndRoutes(t *testing.T) {
+	model := &store.Model{Operations: `[{"type":"openai.embeddings"}]`}
+	snapshot := `{"health_endpoint":"/v1/models","health_probe":"responds","operations":[{"type":"openai.chat","endpoint":"/v1/chat/completions","mode":"stream"}],"routes":[{"name":"engine_stats","path":"/engine/stats","methods":["GET"]}]}`
+	got := planning.DeploymentAPIContract(model, []byte(snapshot))
+	var contract inferenceapi.Contract
+	if err := json.Unmarshal(got, &contract); err != nil {
+		t.Fatalf("contract JSON=%s: %v", got, err)
+	}
+	if contract.HealthEndpoint != "/v1/models" || contract.HealthProbe != inferenceapi.HealthProbeResponds {
+		t.Fatalf("health=%q probe=%q want /v1/models responds (raw=%s)", contract.HealthEndpoint, contract.HealthProbe, got)
+	}
+	if len(contract.Routes) != 1 || contract.Routes[0].Path != "/engine/stats" {
+		t.Fatalf("routes=%+v want the template route (raw=%s)", contract.Routes, got)
+	}
+	if len(contract.Operations) != 1 || contract.Operations[0].Type != inferenceapi.OperationEmbeddings {
+		t.Fatalf("operations=%+v want the model's embeddings operation (raw=%s)", contract.Operations, got)
+	}
+
+	// A template without a health endpoint leaves the engine's default path.
+	got = planning.DeploymentAPIContract(model, []byte(`{"operations":[{"type":"openai.chat"}]}`))
+	contract = inferenceapi.Contract{}
+	if err := json.Unmarshal(got, &contract); err != nil {
+		t.Fatalf("contract JSON=%s: %v", got, err)
+	}
+	if contract.HealthEndpoint != "" || contract.HealthProbe != "" {
+		t.Fatalf("health=%q probe=%q want the engine defaults (raw=%s)", contract.HealthEndpoint, contract.HealthProbe, got)
+	}
+}
+
 func TestVendorAndArchIDOfGPUPreferPersistedFields(t *testing.T) {
 	node := &store.Node{GPUs: []store.GPU{{
 		Index: 0, Name: "H100", ComputeCapability: "9.0",

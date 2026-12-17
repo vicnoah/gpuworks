@@ -225,3 +225,36 @@ func TestAgentRolloutPassesARefusalOn(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestAgentRolloutDetectsHostAgentConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		msg    string
+	}{
+		{
+			name:   "host agent conf event",
+			reason: "GpuworksHostAgentConflict",
+			msg:    "state directory already belongs to a host-installed gpuworks agent (/opt/gpuworks/gpuworks-agent.conf exists)",
+		},
+		{
+			name:   "state dir locked event",
+			reason: "GpuworksStateDirLocked",
+			msg:    "another gpuworks agent already runs on /opt/gpuworks",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &rolloutAPI{
+				ds:   dsJSON(1, true),
+				pods: `{"kind":"PodList","items":[{"metadata":{"name":"gpuworks-agent-x1"},"spec":{"nodeName":"gpu-node-1"},"status":{"containerStatuses":[{"ready":false,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"exitCode":1}}}]}}]}`,
+				events: map[string]string{
+					"Pod/gpuworks-agent-x1/" + tc.reason: eventList(tc.msg),
+				},
+			}
+			rows, done := judge(t, f)
+			if !done || len(rows) != 1 || rows[0].Code != kubemanifest.CheckHostAgentConflict || rows[0].Node != "gpu-node-1" || rows[0].Detail != tc.msg {
+				t.Fatalf("rows=%+v done=%v, want HOST_AGENT_CONFLICT with event message", rows, done)
+			}
+		})
+	}
+}

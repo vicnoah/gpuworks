@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -137,6 +138,9 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		if method == http.MethodPost && strings.HasPrefix(path, materialReplicaPath+"/") {
 			r.Header.Set("Content-Type", "application/octet-stream")
+			// A copy held for another member's majority write, the push
+			// a receiver takes without a manifest (ADR 0148 decision 1).
+			r.Header.Set(materialHoldHeader, materialHoldMajority)
 		}
 		r.TLS = &tls.ConnectionState{HandshakeComplete: true, PeerCertificates: []*x509.Certificate{peerCert}, VerifiedChains: [][]*x509.Certificate{{peerCert}}}
 		w := httptest.NewRecorder()
@@ -144,12 +148,17 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		return w
 	}
 	digest := strings.Repeat("b", 64)
+	// The member's first derivation wants digest, which it lacks, its
+	// cleanup has run and the peer is a database member: the read route
+	// answers 404 (ADR 0148 decision 1).
+	openMaterialHoldersForTest(receiver, materialWanted{Items: []materialsync.Item{{Class: MaterialModelLogo, Key: digest, Path: "model-logos/" + digest + ".png"}}},
+		store.ClusterTransportMember{ID: 9, KeyFingerprint: peerKey})
 	if got := request(http.MethodGet, materialReplicaPath+"/"+digest, ""); got.Code != http.StatusNotFound {
 		t.Fatalf("serving member failed to enter material read route: HTTP %d", got.Code)
 	}
 	before, err := st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, peerKey)
-	if err != nil || before.MaterialGrantSequence != 1 {
-		t.Fatalf("serving request did not commit a grant: %+v %v", before, err)
+	if err != nil || before.MaterialGrantSequence != 0 {
+		t.Fatalf("the read route committed a material grant: %+v %v", before, err)
 	}
 	serving, err := st.ReadMaintenancePhase(t.Context())
 	if err != nil {
@@ -181,7 +190,7 @@ func TestMaterialRoutesRejectFrozenRequestsBeforeBytesOrFiles(t *testing.T) {
 		t.Fatalf("rejected index removed durable content-addressed bytes: %q %v", got, err)
 	}
 	before, err = st.ClusterAdmissionForVerifiedKey(t.Context(), clusterID, peerKey)
-	if err != nil || before.MaterialGrantSequence != 2 {
+	if err != nil || before.MaterialGrantSequence != 1 {
 		t.Fatalf("in-flight request lacked its pre-freeze grant: %+v %v", before, err)
 	}
 	for _, route := range []struct{ method, path, body string }{

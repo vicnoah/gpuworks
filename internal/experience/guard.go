@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 // The environment is for showing the product, so the guard in front of its
@@ -80,6 +81,9 @@ var allowedWrites = map[string]bool{
 	"PUT /api/v1/deployments/{id}/node-replacement": true,
 	"PUT /api/v1/deployments/{id}/placement-mode":   true,
 	"POST /api/v1/instances/{uuid}/restart":         true,
+
+	// Only the deployment's record of its template's image sources changes.
+	"POST /api/v1/deployments/{id}/image-sources/refresh": true,
 
 	"POST /api/v1/evaluate": true,
 	// Evaluations of the environment's own deployments only (evaluable):
@@ -210,7 +214,9 @@ func readable(pattern string) bool {
 // assistantDenied are the GET routes the AI assistant may not read.
 var assistantDenied = aihelper.DeniedRoutes()
 
-func isGateway(path string) bool { return path == "/v1" || strings.HasPrefix(path, "/v1/") }
+func isGateway(path string) bool {
+	return serverconfig.FunctionOf(path) == serverconfig.FunctionGateway
+}
 
 func isChat(path string) bool {
 	return isGateway(path) || strings.HasPrefix(path, "/api/v1/playground/")

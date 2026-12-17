@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"sort"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/logstore"
+	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -66,27 +68,30 @@ func (a *aiService) errorContext(instanceUUID string) (aihelper.ErrorContext, er
 }
 
 // seedLogs merges an instance's newest lines with its newest error-level
-// lines, oldest first. Two reads of one instance's own rows, bounded by their
-// limits: what a seed costs does not grow with the fleet.
+// lines, oldest first. Two reads of one instance's own rows on every
+// control-plane member, bounded by their limits: what a seed costs does not
+// grow with the fleet. A member that does not answer leaves its lines out
+// of the seed, which is context for the assistant, not a count.
 func (a *aiService) seedLogs(instanceUUID string) ([]aihelper.LogLine, error) {
 	if a.obs == nil {
 		return nil, nil
 	}
-	tail, err := a.obs.Logs().Tail(instanceUUID, seedTailLines)
+	tail, err := a.obs.fan.SearchLogs(context.Background(), logstore.Filter{Instance: instanceUUID, Limit: seedTailLines}, "")
 	if err != nil {
 		return nil, err
 	}
-	errs, err := a.obs.Logs().Search(logstore.Filter{Instance: instanceUUID, Level: logstore.LevelError, Limit: seedErrorLines})
+	errs, err := a.obs.fan.SearchLogs(context.Background(), logstore.Filter{Instance: instanceUUID, Level: logstore.LevelError, Limit: seedErrorLines}, "")
 	if err != nil {
 		return nil, err
 	}
 	type key struct {
+		member string
 		ts, id int64
 	}
 	seen := map[key]bool{}
-	var merged []logstore.Entry
-	for _, e := range append(tail, errs.Entries...) {
-		k := key{e.TimeMS, e.ID}
+	var merged []obsfan.Entry
+	for _, e := range append(tail.Entries, errs.Entries...) {
+		k := key{e.Member, e.TimeMS, e.ID}
 		if seen[k] {
 			continue
 		}

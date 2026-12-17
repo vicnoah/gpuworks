@@ -129,7 +129,7 @@ func TestOverrideRewritesTheModelOfEveryLineAndEveryRetry(t *testing.T) {
 {"custom_id":"b","method":"POST","url":"/v1/chat/completions","body":{"messages":[{"role":"user","content":"q1"}],"model":"other-2","max_tokens":7}}
 {"custom_id":"c","method":"POST","url":"/v1/chat/completions","body":{"model":"real","max_tokens":7,"messages":[{"role":"user","content":"q2"}]}}
 `
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestCreateBatchChecksTheModel(t *testing.T) {
 		failing: map[string]bool{"broken": true},
 	}}, echo)
 	r.start()
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestCreateBatchChecksTheModel(t *testing.T) {
 func TestWithoutAModelCheckerAnyNameIsAccepted(t *testing.T) {
 	r := newRig(t, Config{}, echo)
 	r.start()
-	f, _ := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
+	f, _ := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
 	b, err := r.svc.CreateBatch(testOwner, CreateRequest{InputFileID: f.ID, Endpoint: EndpointChat, CompletionWindow: "24h", Model: "anything"})
 	if err != nil || b.Model != "anything" {
 		t.Fatalf("batch = %+v err=%v", b, err)
@@ -352,26 +352,26 @@ func TestConsoleFormModel(t *testing.T) {
 		return multipart.NewReader(&buf, mw.Boundary())
 	}
 	for _, first := range []bool{true, false} {
-		b, err := r.svc.CreateFromUpload(testOwner, form(first, "real"))
+		b, err := r.svc.CreateFromUpload(t.Context(), testOwner, form(first, "real"))
 		if err != nil || b.Model != "real" {
 			t.Fatalf("model first=%v: %+v err=%v", first, b, err)
 		}
 	}
-	b, err := r.svc.CreateFromUpload(testOwner, form(true, ""))
+	b, err := r.svc.CreateFromUpload(t.Context(), testOwner, form(true, ""))
 	if err != nil || b.Model != "" {
 		t.Fatalf("no model: %+v err=%v", b, err)
 	}
-	b, err = r.svc.CreateFromUpload(testOwner, form(false, "held"))
+	b, err = r.svc.CreateFromUpload(t.Context(), testOwner, form(false, "held"))
 	if err != nil || len(b.Warnings) != 1 {
 		t.Fatalf("held: %+v err=%v", b, err)
 	}
-	files := len(r.repo.files)
-	_, err = r.svc.CreateFromUpload(testOwner, form(false, "ghost"))
+	files := r.repo.fileCount()
+	_, err = r.svc.CreateFromUpload(t.Context(), testOwner, form(false, "ghost"))
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "model_not_found" || e.Model != "ghost" {
 		t.Fatalf("unknown: %v", err)
 	}
-	if len(r.repo.files) != files {
-		t.Fatalf("the refused upload left a file: %d, was %d", len(r.repo.files), files)
+	if r.repo.fileCount() != files {
+		t.Fatalf("the refused upload left a file: %d, was %d", r.repo.fileCount(), files)
 	}
 }

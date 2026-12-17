@@ -75,12 +75,22 @@ Republishing the same version preserves the original documentation bytes. Histor
 
 ## Version Numbers
 
-Releases use calendar versions `YY.M.PATCH`, tagged as `vYY.M.PATCH`, for example `v26.11.0`.
+Release versions are written `YY.M.PATCH`, tagged as `vYY.M.PATCH`, for example `v26.11.0`.
 
-- `YY.M` is the year and month the release branch is cut from master, with no zero padding on the month (`26.1.0`, not `26.01.0`). The first version of a release line has `PATCH` 0;
-  each later bug-fix-only patch version increments it by one.
+- `YY.M` is the release line: `YY` is the two-digit year the release branch is cut from master, and `M` is the line's sequence number in that year. The year's first line takes
+  the month of the cut; each later line in the same year takes the previous line's `M` plus one, so `M` may exceed 12 and need not equal the month (2026's first line,
+  `26.11`, was cut in November, and `26.12` and `26.13` follow it one by one); a new year starts again at the month of its cut. Release lines compare by `(YY, M)`: `26.13` comes after
+  `26.12` and before `27.1`. `M` is at least 1 with no zero padding (`26.1.0`, not `26.01.0`); see the 2026-12-11 revision of [ADR 0122](../adr/0122-compat-code-support-window.md).
+  The first version of a release line has `PATCH` 0; each later bug-fix-only patch version increments it by one.
 - Each release line has one branch, `release/YY.M`, cut from a chosen commit on master. Only bug fixes go onto the branch: a fix is merged into master first, then
   applied to the release branch with `git cherry-pick -x`.
+- Register the release line when cutting the branch ([ADR 0122](../adr/0122-compat-code-support-window.md)). First run
+  `go run ./scripts/compatmarkers -preview vYY.M` and delete the compatibility code it lists as expiring once the line is registered, together with its lines in `scripts/compat-sites.txt`;
+  then merge into master the pull request that appends `vYY.M` to `scripts/release-lines.txt`, where `make check-compat-markers` fails every expired marker.
+  Cut `release/YY.M` from a commit that contains that line; the first commit on the branch changes `building: next` to `building: vYY.M`. When the chosen commit is older,
+  the registered line and the `building:` change together form the branch's first commit. The registering commit is not cherry-picked onto existing release branches.
+  When a `release` channel build packages a version tag, `scripts/package_release.sh` checks that the tag's release line is registered and equals `building:`, and fails before the build otherwise;
+  a tree without the file (a branch cut before registration) skips this check and says so.
 - Before tagging, add the version's release notes under `docs/releases/` (`vYY.M.PATCH.md`, with upgrade notes, additions, changes, fixes, security, and download checksums),
   add a row at the top of the version list in `docs/releases/README.md`, and update the translation under `docs-en/releases/`; merge into master first, then backport to the release branch. A `release` channel build has `scripts/package_release.sh` check that both language pages exist and the version list has the row; if any is missing, the build fails before it starts.
 - Create an annotated tag on the release branch and push it (`git tag -a v26.11.0 -m "GPUWorks 26.11.0"`, `git push origin v26.11.0`).
@@ -111,7 +121,7 @@ and `<sha256>` is the content digest of the corresponding catalog file:
 |---|---|
 | `<channel>/index.json` | An ed25519 signature envelope containing the signed release index; the body lists server archives for each platform, the image catalog, and the inference template catalog package, with a path, size, and sha256 for each file |
 | `<channel>/latest` | The release id as plain text, used to locate the version for the initial download |
-| `<channel>/manifest.json` | Offline schema 3 catalog matching the signed `image_catalog` entry. Current servers use `image_catalog_v6.path`; schema 5 servers use `image_catalog_v5.path`; servers of v26.12.0 and earlier use `image_catalog_v4.path` (the schema 4 projection) |
+| `<channel>/manifest.json` | Offline schema 3 catalog matching the signed `image_catalog` entry. Current servers use `image_catalog_v8.path`; schema 7 servers use `image_catalog_v7.path`; schema 6 servers use `image_catalog_v6.path`; schema 5 servers use `image_catalog_v5.path`; servers of v26.12.0 and earlier use `image_catalog_v4.path` (the schema 4 projection) |
 | `releases/<release_id>/` | Server archives and `SHA256SUMS` |
 | `catalog/images/<sha256>.json` | The image catalog identified by its content digest |
 | `catalog/templates/<sha256>.tar.gz` | The inference template catalog package identified by its content digest |
@@ -192,8 +202,10 @@ rules: every push to master builds `nightly` (the release id is the 8-character 
 3. Four build jobs package one archive each by OS and architecture, embedding the UI the gates built;
 4. A version tag also calls `docs.yml` to build the docs site, then prints the handbooks in both languages;
 5. The `publish` job merges the four outputs (plus the PDFs for a tag) and runs `scripts/publish_dist.sh`;
-6. A version tag also gets a GitHub release carrying the four archives, a `SHA256SUMS` covering all of them
-   and the PDFs, with notes from `docs-en/releases/<tag>.md` minus its translation review markers.
+6. A version tag also gets a GitHub release titled `GPUWorks <tag>`, carrying the four archives, a `SHA256SUMS` covering all of them
+   and the PDFs. Its notes are the download page `scripts/github_release_body.sh` prints:
+   the archive table for GitHub, Alibaba Cloud OSS and Huawei Cloud OBS, verify and install steps, the PDF handbooks and the release commit, summarized by the intro paragraph of `docs-en/releases/<tag>.md` (the intro must not hold relative links; the script fails on one).
+   While GitLab is the publisher, the archives attached here are GitHub's own builds, whose bytes (build time included) differ from those on the distribution sources; after publishing, replace these assets by hand with the four archives and `SHA256SUMS` from the sources.
 
 GitLab remains the only publisher to the distribution sources. The `publish` job runs only when the
 repository variable `GPUWORKS_DIST_PUBLISH` is `true`; at the switch, turn off GitLab's `release-publish`
@@ -260,13 +272,23 @@ embedded seed is generated from the gpuworks-runner build matrix by `make image-
   `artifacts/work/<YYYY-MM-DD>-<topic>/` (move them with the topic into `artifacts/archive/` after completion).
 
 <!-- translation-source-sha256: 380ca742c2dd61ef49dd156973902812f1d52c8475127999dbff095c3b9fd434 # Release Guide -->
+
 <!-- translation-source-sha256: 9aadf552a7b17d37e4bb529f3165267cf854b47d6e32bf8cbca5992f5ab761e4 ## Build Artifacts -->
+
 <!-- translation-source-sha256: 42932b93632fa7546204b34d9107d978394aecabb5dea1d91d77f4aecd28097e ## Release Documentation PDFs -->
-<!-- translation-source-sha256: 92549e86298548097b01b5143a11749f2f5b1871caaf622d2be7463e06adab29 ## Version Numbers -->
-<!-- translation-source-sha256: b0fe7b99c90e96537301cc6f384418bac943ce2b3f9981f60401b7f2c339f845 ## Distribution Channel -->
-<!-- translation-source-sha256: 43e6e82a406f6474f33b1436024c8e7d2e9a8f5167bc8d4a1ed73cfd15fea161 ### GitHub Actions Releases -->
+
+<!-- translation-source-sha256: fc2dff203b35d4781733d06702a4eea5c1e4ac20d039d4796bb3f544a0ee9715 ## Version Numbers -->
+
+<!-- translation-source-sha256: a7f164b194d2b3c6e115bb8ad27635d68d28ed44f78ef4ea83a07f91eb24c331 ## Distribution Channel -->
+
+<!-- translation-source-sha256: a2bb79fc83b34947f15daf5e4ab69f3fcbbee29e61de817826cedb8f961a7ef9 ### GitHub Actions Releases -->
+
 <!-- translation-source-sha256: 32a0c93ed7537847e5c6869de4228919ff01e969e898cef1f5f3a268150adfcd ### Kubernetes Agent Image -->
+
 <!-- translation-source-sha256: 28162a8691fe3e14460cdf3b97b977de5713069ca949be433af79bd0c0473b36 ## Embedded Native Assets -->
+
 <!-- translation-source-sha256: a6733565856202d23003d644b735bd8ce7dce418fb278199d5e2dd49c202561d ## Database and Catalog Packages -->
+
 <!-- translation-source-sha256: 3027f836a7754e1a3e7900b93c5102a75164ef89c3a9c1e20e9bcc2541175d09 ## Upgrade and Rollback -->
+
 <!-- translation-localized-code-block: 957acfe4b88a2bb0b730fab70c725bbbdaf2e1536f84f94d12918def820c5a7c cac397a0dea3afc07b0e87be5f17fd4204658d3b070919f828730dc6f0f4992d Translate release validation command comments -->

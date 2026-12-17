@@ -53,7 +53,7 @@ func probeEngineHealth(ctx context.Context, spec proto.InstanceDesiredState, cli
 		}
 		var resp *http.Response
 		resp, err = client.Do(req.Clone(ctx))
-		if err == nil && resp.StatusCode == http.StatusOK {
+		if err == nil && proto.HealthAnswerReady(spec.HealthProbe, resp.StatusCode) {
 			return resp, nil
 		}
 		if resp != nil {

@@ -209,7 +209,7 @@ func (a *apiHandlers) storagePeersOn(ctx context.Context, row *store.Storage, re
 func (a *apiHandlers) storageControlPlanes(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if !proto.StorageShared(row.Type) {
@@ -290,7 +290,7 @@ func (a *apiHandlers) patchStorageSettings(w http.ResponseWriter, r *http.Reques
 func (a *apiHandlers) clearStorageCache(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if row.Type != proto.StorageNFSCache {

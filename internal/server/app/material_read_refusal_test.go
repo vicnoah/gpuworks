@@ -52,6 +52,10 @@ func TestReadBackRefusalWithoutAVerdictIsAnUnavailablePeer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
 			item := f.put([]byte("replica the receiver already holds"))
+			// A read-back reads a file the holder serves: here an entry of
+			// the sender's published manifest. A copy nothing names is
+			// refused by the holder decision (ADR 0148 decision 1).
+			f.source(11, []materialBatchItem{item})
 			peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || !tc.serve(w, r) {
 					f.handler.ServeHTTP(w, r)

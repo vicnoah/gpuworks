@@ -50,8 +50,9 @@ func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
 	if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, NodeID: busy.ID, UUID: "inst-1", State: proto.InstRunning}).Error; err != nil {
 		t.Fatal(err)
 	}
-	var kicked []string
-	sweeper := slurmsweep.New(slog.New(slog.DiscardHandler), slurmSweepStore{st}, nil, func(u string) { kicked = append(kicked, u) })
+	deleted := announcedNodeDeletions(t, st)
+	var kicked []uint
+	sweeper := slurmsweep.New(slog.New(slog.DiscardHandler), slurmSweepStore{st}, nil)
 	sweep := func() { sweeper.Sweep(context.Background(), now.Add(-15*time.Minute)) }
 	exists := func(n store.Node) bool {
 		_, err := st.NodeByUUID(n.UUID)
@@ -63,7 +64,7 @@ func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
 	// The first sweep only marks: a list that was one report short must not
 	// remove a node the next report brings back.
 	sweep()
-	if len(kicked) != 0 || !exists(gone) {
+	if kicked = deleted(); len(kicked) != 0 || !exists(gone) {
 		t.Fatalf("first sweep removed %v", kicked)
 	}
 	sweep()
@@ -75,8 +76,9 @@ func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
 			t.Fatalf("node %s was removed", n.SlurmNode)
 		}
 	}
-	if len(kicked) != 1 || kicked[0] != gone.UUID {
-		t.Fatalf("kicked %v", kicked)
+	// Announced deleted, which is what forgets its session (node_forget.go).
+	if kicked = append(kicked, deleted()...); len(kicked) != 1 || kicked[0] != gone.ID {
+		t.Fatalf("announced deleted %v", kicked)
 	}
 	// A node that came back in the list between two sweeps loses its mark: it
 	// takes two sweeps in a row that find it gone again.
@@ -94,8 +96,8 @@ func TestSlurmSweepRemovesOnlyNodesTheirClusterNoLongerLists(t *testing.T) {
 		t.Fatal("a node listed in between was removed on its first sweep after it left again")
 	}
 	sweep()
-	if exists(late) || len(kicked) != 2 || kicked[1] != late.UUID {
-		t.Fatalf("late exists %v, kicked %v", exists(late), kicked)
+	if kicked = append(kicked, deleted()...); exists(late) || len(kicked) != 2 || kicked[1] != late.ID {
+		t.Fatalf("late exists %v, announced deleted %v", exists(late), kicked)
 	}
 }
 
@@ -139,7 +141,7 @@ func TestSweepRemovesTheLastNodeOfACloudEntryTheCloudNoLongerHas(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, own := enrollIn("onprem")
-	sweeper := slurmsweep.New(slog.New(slog.DiscardHandler), slurmSweepStore{st}, cloudNodes{"compute002"}, func(string) {})
+	sweeper := slurmsweep.New(slog.New(slog.DiscardHandler), slurmSweepStore{st}, cloudNodes{"compute002"})
 	for i := 0; i < 2; i++ {
 		sweeper.Sweep(context.Background(), now.Add(-15*time.Minute))
 	}
@@ -182,14 +184,22 @@ func TestSlurmSweepStoreKeepsANodeADeploymentNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One call for both: the kept node does not keep the other.
+	outcomes, err := (slurmSweepStore{st}).DeleteNodes([]string{named.UUID, free.UUID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var kept *slurmsweep.KeptError
-	if err := (slurmSweepStore{st}).DeleteNode(named.UUID); !errors.As(err, &kept) || len(kept.Deployments) != 1 || kept.Deployments[0] != fmt.Sprintf("pinned (#%d)", dep.ID) {
+	if err := outcomes[named.UUID]; !errors.As(err, &kept) || len(kept.Deployments) != 1 || kept.Deployments[0] != fmt.Sprintf("pinned (#%d)", dep.ID) {
 		t.Fatalf("err = %v, want the deployment named", err)
 	}
 	if _, err := st.NodeByUUID(named.UUID); err != nil {
 		t.Fatalf("the named node went: %v", err)
 	}
-	if err := (slurmSweepStore{st}).DeleteNode(free.UUID); err != nil {
-		t.Fatalf("free node: %v", err)
+	if err := outcomes[free.UUID]; err != nil || len(outcomes) != 2 {
+		t.Fatalf("free node: %v (outcomes %v)", err, outcomes)
+	}
+	if _, err := st.NodeByUUID(free.UUID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the free node remains: %v", err)
 	}
 }

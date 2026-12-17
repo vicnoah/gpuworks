@@ -11,7 +11,7 @@ import (
 
 // applyFakeRuntime applies the process-test stand-ins the environment asks
 // for: the recording runtime (GPUWORKS_FAKE_RUNTIME_RECORD, optionally running
-// a fake engine with GPUWORKS_FAKE_RUNTIME_ENGINE) and an injected network
+// a fake engine with GPUWORKS_FAKE_RUNTIME_ENGINE, and no node logs) and an injected network
 // inventory (GPUWORKS_FAKE_NETWORK). Production startup sets none of them.
 func applyFakeRuntime(cfg *agentapp.Config, log *slog.Logger) error {
 	if record := strings.TrimSpace(os.Getenv("GPUWORKS_FAKE_RUNTIME_RECORD")); record != "" {
@@ -34,6 +34,9 @@ func applyFakeRuntime(cfg *agentapp.Config, log *slog.Logger) error {
 		}
 		cfg.Driver = driver
 		cfg.ForceDriver = driver.Name()
+		// A process-test agent stands for no machine: several share the
+		// test host, and each would follow its journal with a journalctl.
+		cfg.NodeLogs = agentapp.NoNodeLogs
 		log.Warn("recording runtime enabled for process test", "path", record)
 	}
 	if path := strings.TrimSpace(os.Getenv(fakeNetworkEnv)); path != "" {

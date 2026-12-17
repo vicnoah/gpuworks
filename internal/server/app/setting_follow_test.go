@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -37,9 +38,13 @@ func followMemberStore(t *testing.T, dsn string) *store.Store {
 	return st
 }
 
+// followBound is how late a member applies a save made through another
+// member at most: one follow of its replicated settings, five seconds.
+const followBound = 5 * time.Second
+
 // followMemberOps is one member's statistics over st, with its own data
-// directory and member-local stores.
-func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability) {
+// directory, member-local stores and replicated settings.
+func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability, *replicated.Group) {
 	t.Helper()
 	dir := t.TempDir()
 	obs, err := openObservability(dir)
@@ -47,12 +52,13 @@ func followMemberOps(t *testing.T, st *store.Store) (*opsStats, *observability) 
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	settings := replicated.NewGroup(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(settings, dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ops.stats.Close() })
-	return ops, obs
+	return ops, obs, settings
 }
 
 func (o *opsStats) lastRetainAt() time.Time {
@@ -64,24 +70,25 @@ func (o *opsStats) lastRetainAt() time.Time {
 // A data retention saved through one member is the one every other member
 // keeps its own stores by: the settings page read through another member
 // shows it and applies it at once, and another member's statistics loop
-// applies it within settingFollowEvery and runs a retention pass by it. A
+// applies it within a follow and runs a retention pass by it. A
 // read that fails keeps the retention in effect rather than the configured
 // default. Before, the other members kept the value they started with until
 // they restarted.
 func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 	dsn := memdb.DSN(t, "retention-follow")
 	a := followMemberStore(t, dsn)
-	opsA, _ := followMemberOps(t, a)
+	opsA, _, _ := followMemberOps(t, a)
 	b := followMemberStore(t, dsn)
-	opsB, obsB := followMemberOps(t, b)
+	opsB, obsB, _ := followMemberOps(t, b)
 	c := followMemberStore(t, dsn)
-	opsC, obsC := followMemberOps(t, c)
-	opsC.followEvery = 20 * time.Millisecond
+	opsC, obsC, settingsC := followMemberOps(t, c)
+	settingsC.SetFollowEvery(20 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	loopDone := make(chan struct{})
-	go func() { defer close(loopDone); opsC.run(ctx) }()
-	t.Cleanup(func() { cancel(); <-loopDone })
+	loopDone := make(chan struct{}, 2)
+	go func() { defer func() { loopDone <- struct{}{} }(); opsC.run(ctx) }()
+	go func() { defer func() { loopDone <- struct{}{} }(); settingsC.Follow(ctx) }()
+	t.Cleanup(func() { cancel(); <-loopDone; <-loopDone })
 	deadline := time.Now().Add(10 * time.Second)
 	for opsC.lastRetainAt().IsZero() {
 		if time.Now().After(deadline) {
@@ -119,7 +126,7 @@ func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 
 	// Member C's loop follows it by itself and runs a pass by it.
 	for opsC.Retention() != edited || !opsC.lastRetainAt().After(before) {
-		if time.Since(saved) > settingFollowEvery {
+		if time.Since(saved) > followBound {
 			t.Fatalf("member C keeps %+v (last pass %v) %s after the save", opsC.Retention(), opsC.lastRetainAt(), time.Since(saved))
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -143,7 +150,7 @@ func TestDataRetentionSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 }
 
 // A telemetry export saved through one member configures every other
-// member's exporter within settingFollowEvery, on and off again, and at once
+// member's exporter within a follow, on and off again, and at once
 // when the settings page is read through that member; a stored
 // value that does not decrypt turns it off there and says why; a read that
 // fails leaves it as it is and says so. Before, the other members exported by
@@ -155,12 +162,16 @@ func TestTelemetryExportSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 	sink := newOTLPSink(t)
 	svcA := mustTelemetry(t, a)
 	t.Cleanup(svcA.exporter.Close)
-	svcB := mustTelemetry(t, b)
+	settingsB := replicated.NewGroup(slog.New(slog.DiscardHandler))
+	svcB, err := newTelemetryWithPrivateHosts(settingsB, b, func() []string { return []string{"127.0.0.1"} })
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(svcB.exporter.Close)
-	svcB.followEvery = 20 * time.Millisecond
+	settingsB.SetFollowEvery(20 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	loopDone := make(chan struct{})
-	go func() { defer close(loopDone); svcB.run(ctx) }()
+	go func() { defer close(loopDone); settingsB.Follow(ctx) }()
 	t.Cleanup(func() { cancel(); <-loopDone })
 	if svcB.exporter.Status().Enabled {
 		t.Fatal("export is on before anything was saved")
@@ -177,13 +188,11 @@ func TestTelemetryExportSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 		saved := time.Now()
 		for {
 			st := svcB.exporter.Status()
-			svcB.mu.Lock()
-			got := dto.TelemetryExport{Status: dto.TelemetryExportStatus{Active: st.Enabled, TracesURL: st.Endpoint, SettingError: svcB.settingErr}}
-			svcB.mu.Unlock()
+			got := dto.TelemetryExport{Status: dto.TelemetryExportStatus{Active: st.Enabled, TracesURL: st.Endpoint, SettingError: svcB.settingError()}}
 			if done(got) {
 				break
 			}
-			if time.Since(saved) > settingFollowEvery {
+			if time.Since(saved) > followBound {
 				t.Fatalf("%s: member B's loop leaves %+v %s after the save", what, got.Status, time.Since(saved))
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -228,13 +237,11 @@ func TestTelemetryExportSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	svcB.follow(false)
+	svcB.follow()
 	if !svcB.exporter.Status().Enabled {
 		t.Fatal("a failed read turned member B's export off")
 	}
-	svcB.mu.Lock()
-	reported := svcB.settingErr
-	svcB.mu.Unlock()
+	reported := svcB.settingError()
 	if !strings.Contains(reported, "read telemetry export setting") {
 		t.Fatalf("a failed read is reported as %q", reported)
 	}
@@ -243,13 +250,13 @@ func TestTelemetryExportSavedThroughAnotherMemberIsFollowed(t *testing.T) {
 // A save through a member lands between that member's follow reading the
 // setting and putting what it read in effect: the save is newer and stays in
 // effect. Before, the follow put the value it had read back in effect, until
-// its next read up to settingFollowEvery later.
+// its next read up to a follow later.
 func TestAFollowThatReadBeforeASaveLeavesTheSaveInEffect(t *testing.T) {
 	dsn := memdb.DSN(t, "retention-follow-race")
 	a := followMemberStore(t, dsn)
-	opsA, _ := followMemberOps(t, a)
+	opsA, _, _ := followMemberOps(t, a)
 	b := followMemberStore(t, dsn)
-	opsB, _ := followMemberOps(t, b)
+	opsB, _, _ := followMemberOps(t, b)
 
 	read := opsA.Retention()
 	read.LogsHours = 48

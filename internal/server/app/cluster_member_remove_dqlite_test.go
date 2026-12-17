@@ -15,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
 
 // removalDatabases opens three actual database members over production
@@ -44,7 +45,7 @@ func removalDatabases(t *testing.T, ctx context.Context) []*cluster.Database {
 	var certificates, keys [][]byte
 	var reserved []net.Listener
 	for range 3 {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := net.Listen("tcp", testport.Address(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,6 +146,8 @@ func TestRemoveClusterMemberKeepsThreeMembersAndAnAnsweringMajority(t *testing.T
 		return members
 	}
 	before := membership()
+	var retired []uint64
+	retire := func(_ context.Context, id uint64) error { retired = append(retired, id); return nil }
 	unchanged := func(step string) {
 		t.Helper()
 		if after := membership(); !slices.Equal(after, before) {
@@ -154,14 +157,14 @@ func TestRemoveClusterMemberKeepsThreeMembersAndAnAnsweringMajority(t *testing.T
 
 	// Three healthy voters: no member may leave, voter or not, unless forced.
 	for _, db := range databases[1:] {
-		if err := RemoveClusterMember(ctx, leader, db.ID, removalMemberListens, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
+		if err := RemoveClusterMember(ctx, leader, db.ID, removalMemberListens, retire, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
 			t.Fatalf("removal from three members = %v", err)
 		}
 	}
-	if err := ReplaceClusterMember(ctx, leader, databases[1].ID, databases[2].ID, removalMemberListens, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
+	if err := ReplaceClusterMember(ctx, leader, databases[1].ID, databases[2].ID, removalMemberListens, retire, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
 		t.Fatalf("replacement inside three members = %v", err)
 	}
-	if err := RemoveClusterMember(ctx, leader, databases[1].ID, nil, true); err == nil {
+	if err := RemoveClusterMember(ctx, leader, databases[1].ID, nil, retire, true); err == nil {
 		t.Fatal("removal without an observation was accepted")
 	}
 	unchanged("a refused removal")
@@ -174,17 +177,30 @@ func TestRemoveClusterMemberKeepsThreeMembersAndAnAnsweringMajority(t *testing.T
 	unchanged("stopping a member")
 	// Forcing the other answering voter out would leave one answering voter
 	// of two: no leader, and nothing to undo it with.
-	if err := RemoveClusterMember(ctx, leader, databases[1].ID, removalMemberListens, true); !errors.Is(err, ErrRemovalBreaksQuorum) {
+	if err := RemoveClusterMember(ctx, leader, databases[1].ID, removalMemberListens, retire, true); !errors.Is(err, ErrRemovalBreaksQuorum) {
 		t.Fatalf("forced removal of an answering voter beside a stopped one = %v", err)
 	}
-	if err := RemoveClusterMember(ctx, leader, databases[2].ID, removalMemberListens, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
+	if err := RemoveClusterMember(ctx, leader, databases[2].ID, removalMemberListens, retire, false); !errors.Is(err, ErrRemovalLeavesTooFewMembers) {
 		t.Fatalf("removal of the stopped member = %v", err)
 	}
 	unchanged("a refused removal beside a stopped member")
 
+	// A removal that cannot retire the member it removes does not run, even
+	// where the rules would allow it (GWKS-997).
+	if err := RemoveClusterMember(ctx, leader, databases[2].ID, removalMemberListens, nil, true); !errors.Is(err, ErrRemovalWithoutRetirement) {
+		t.Fatalf("forced removal without a retirement = %v", err)
+	}
+	unchanged("a removal without a retirement")
+	if len(retired) != 0 {
+		t.Fatalf("refused removals retired %v", retired)
+	}
+
 	// Only force removes the stopped member, and two members remain.
-	if err := RemoveClusterMember(ctx, leader, databases[2].ID, removalMemberListens, true); err != nil {
+	if err := RemoveClusterMember(ctx, leader, databases[2].ID, removalMemberListens, retire, true); err != nil {
 		t.Fatal("forced removal of the stopped member", err)
+	}
+	if !slices.Equal(retired, []uint64{databases[2].ID}) {
+		t.Fatalf("forced removal retired %v, want member %d", retired, databases[2].ID)
 	}
 	removalWait(t, ctx, "two members", func() bool {
 		members, err := leader.Members(ctx)

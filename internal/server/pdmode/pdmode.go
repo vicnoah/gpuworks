@@ -195,6 +195,8 @@ type Mode struct {
 	Env map[string]string
 	// Transport is what carries the KV.
 	Transport Transport
+	// RequiresMooncake covers the transfer engine even when bootstrap uses HCCL or IPC.
+	RequiresMooncake bool
 	// ConnectorPortKey names the connector config field that takes the base
 	// of the instance's extra port band (vllm-ascend's kv_port), and
 	// ConnectorParallelism puts both roles' tp/dp into the connector config.
@@ -333,6 +335,12 @@ func (m Mode) TwoStage(path string) bool {
 // ConnectorRole is the connector's role value for a PD role.
 func (m Mode) ConnectorRole(role string) string {
 	return m.ConnectorRoles[role]
+}
+
+// Policies are the gateway and engine failure choices carried by a saved PD template.
+type Policies struct {
+	Fallback      string `json:"fallback,omitempty" yaml:"fallback,omitempty"`
+	KVLoadFailure string `json:"kv_load_failure,omitempty" yaml:"kv_load_failure,omitempty"`
 }
 
 // Fallbacks lists the gateway fallbacks the mode allows, its default first:

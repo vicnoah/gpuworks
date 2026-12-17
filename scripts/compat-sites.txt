@@ -1,0 +1,45 @@
+# Known compatibility sites (ADR 0122 decision 5): one repository-relative
+# file and one declaration per line (Type.Method for a method; one name of a
+# constant or variable group). Every listed declaration carries a
+# `compat: until vYY.M` marker in its doc comment. A line goes only in the
+# change that removes its code; new compatibility code adds its line in the
+# same change. make check-compat-markers checks this file.
+
+# The server reads reports of agents that predate the check statuses and
+# UPPER_SNAKE codes (ADR 0067).
+internal/proto/check.go NormalizeCode
+internal/proto/check_compat.go legacyCardCheckPending
+internal/proto/check_compat.go legacyCardCheckSkips
+internal/proto/check_compat.go legacyDoctorLevels
+
+# The server reads failures of agents that predate coded failures.
+internal/server/store/instance_runtime_failure.go legacyPortRefusalPrefix
+internal/server/store/instance_runtime_failure.go legacyPortRefusal
+internal/server/hub/rpc_remote_error.go storageFilesLegacyPrefix
+internal/server/hub/rpc_remote_error.go legacyRPCError
+internal/server/hub/rpc_remote_error.go legacyUpgradeStatusCode
+
+# The server reads a peer copy's failure report from agents that predate
+# coded target reports (ADR 0127 decision 5).
+internal/server/store/peer_transfer_owner.go uncodedPeerFailureReportCode
+
+# Benchmarks on agents without a configurable request timeout.
+internal/server/api/benchmark_load.go legacyAgentRequestTimeout
+
+# Benchmark tokenizers stored and referenced before they were content-named
+# and referenced as artifact:// (ADR 0120).
+internal/server/benchexec/tokenizer_files.go legacyFetchedPrefix
+internal/benchrun/tokenizer_ref.go legacyArtifactTokenizerName
+
+# Install and upgrade over a shared application root in the older
+# installer's ownership.
+internal/server/selfinstall/shared_root_migrate.go legacySharedRootError
+internal/server/selfinstall/shared_root_migrate.go isLegacySharedRoot
+internal/server/selfinstall/shared_root_migrate.go legacySharedRoot
+internal/server/selfinstall/shared_root_migrate.go Installer.migrateLegacySharedRoot
+internal/server/selfinstall/shared_root_migrate.go Installer.legacyRootOwner
+
+# Control-plane members keep and serve the trust roots listed by a stopped
+# member's manifest of the earlier version until it publishes again (ADR 0148
+# decision 2).
+internal/server/app/material_manifest.go earlierMaterialManifest

@@ -61,7 +61,7 @@ func fileModelsRig(t *testing.T, models *countedModels) *rig {
 
 func (r *rig) createOver(content, model string) (Batch, File, error) {
 	r.t.Helper()
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	f, err := r.svc.Upload(r.t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		r.t.Fatalf("upload: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestCreateBatchAcceptsAFileOfServedModels(t *testing.T) {
 func TestCreateBatchChecksTheModelsOfAnEmbeddingsFile(t *testing.T) {
 	r := fileModelsRig(t, newCountedModels(servedModels))
 	content := `{"custom_id":"e1","method":"POST","url":"/v1/embeddings","body":{"model":"ghost-embed","input":"x"}}` + "\n"
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestCreateBatchFileModelsLookupFailureIsAServerError(t *testing.T) {
 
 func TestCreateBatchFileModelsOfAFileWhoseBytesAreGone(t *testing.T) {
 	r := fileModelsRig(t, newCountedModels(servedModels))
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(modelLines("real")))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(modelLines("real")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestV1BatchRefusesAFileOfUnservedModels(t *testing.T) {
 func TestConsoleFormRefusesAFileOfUnservedModels(t *testing.T) {
 	r := fileModelsRig(t, newCountedModels(servedModels))
 	form := func(fields map[string]string, content string) (Batch, error) {
-		return r.svc.CreateFromUpload(testOwner, multipartForm(t, fields, content))
+		return r.svc.CreateFromUpload(t.Context(), testOwner, multipartForm(t, fields, content))
 	}
 	chat := map[string]string{"endpoint": EndpointChat}
 
@@ -308,8 +308,8 @@ func TestConsoleFormRefusesAFileOfUnservedModels(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != "model_not_found" || e.Param != "input_file_id" || len(e.Models) != 1 || e.Models[0] != "ghost" {
 		t.Fatalf("unknown: %v", err)
 	}
-	if len(r.repo.files) != 0 || len(r.repo.batches) != 0 {
-		t.Fatalf("a refusal left %d files and %d batches", len(r.repo.files), len(r.repo.batches))
+	if r.repo.fileCount() != 0 || len(r.repo.batches) != 0 {
+		t.Fatalf("a refusal left %d files and %d batches", r.repo.fileCount(), len(r.repo.batches))
 	}
 	if names, _ := readDirNames(r.cfg.Dir); len(names) != 0 {
 		t.Fatalf("a refusal left %v on disk", names)

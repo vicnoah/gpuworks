@@ -550,12 +550,14 @@ func TestDeleteSlurmClusterWithNodesRevokesTheEntryBeforeDeletingNodes(t *testin
 	}
 	// A node with an instance refuses the deletion, and the entry stays usable.
 	holdInstance(t, rig.st, "gpu-2", "running")
-	var enrollErrs []error
-	a := &apiHandlers{slurm: slurmcluster.New(), d: Deps{Store: rig.st, KickNode: func(string) {
-		// Called after each node is deleted, before the entry is.
-		_, _, err := rig.st.EnrollSlurmNode(cluster.Token, "demo", "gpu-9")
-		enrollErrs = append(enrollErrs, err)
-	}}}
+	// A node row deleted while its entry is not revoked fails the deletion.
+	if err := rig.st.DB().Exec(`CREATE TRIGGER nodes_go_after_their_entry_is_revoked BEFORE DELETE ON nodes
+		WHEN (SELECT revoked_at FROM slurm_clusters WHERE id = OLD.slurm_cluster_id) IS NULL
+		BEGIN SELECT RAISE(ABORT, 'a node of an entry not revoked was deleted'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	deleted := announcedNodeDeletions(t, rig.st)
+	a := &apiHandlers{slurm: slurmcluster.New(), d: Deps{Store: rig.st}}
 	r := chi.NewRouter()
 	r.Delete("/slurm/clusters/{uuid}", a.deleteSlurmCluster)
 	del := func() *httptest.ResponseRecorder {
@@ -573,13 +575,11 @@ func TestDeleteSlurmClusterWithNodesRevokesTheEntryBeforeDeletingNodes(t *testin
 	if rec := del(); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
 	}
-	if len(enrollErrs) != 2 {
-		t.Fatalf("nodes kicked %d times, want 2", len(enrollErrs))
+	if got := deleted(); len(got) != 2 {
+		t.Fatalf("nodes announced deleted = %v, want both", got)
 	}
-	for i, err := range enrollErrs {
-		if !errors.Is(err, store.ErrSlurmTokenUnknown) {
-			t.Fatalf("while node %d was deleted the entry's token still enrolled a node: %v", i+1, err)
-		}
+	if _, _, err := rig.st.EnrollSlurmNode(cluster.Token, "demo", "gpu-9"); !errors.Is(err, store.ErrSlurmTokenUnknown) {
+		t.Fatalf("after the deletion the entry's token still enrolled a node: %v", err)
 	}
 }
 
@@ -643,7 +643,7 @@ func TestDeleteSlurmClusterRefusesNodesADeploymentNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := rig.do(rig.session, http.MethodDelete, "/api/v1/slurm/clusters/"+uuid+"?with_offline_nodes=true", "")
-	want := fmt.Sprintf(`{"code":"SLURM_CLUSTER_NODES_IN_USE","error":"deployments name nodes of the cluster: delete them first","params":{"count":1,"deployments":[{"id":%d,"instances":0,"name":"pinned","state":"stopped"}]}}`, dep.ID)
+	want := fmt.Sprintf(`{"code":"SLURM_CLUSTER_NODES_IN_USE","error":"deployments name nodes of the cluster: delete them first","params":{"count":1,"deployment_count":1,"deployments":[{"id":%d,"instances":0,"name":"pinned","state":"stopped"}]}}`, dep.ID)
 	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("refusal = %d %s\nwant %s", rec.Code, rec.Body, want)
 	}

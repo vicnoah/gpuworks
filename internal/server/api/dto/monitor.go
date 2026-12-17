@@ -164,6 +164,9 @@ type MonitorStateCount struct {
 
 // MonitorOverview is the GET /api/v1/monitor/overview response.
 type MonitorOverview struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	AsOf     int64               `json:"as_of"`
 	Stale    bool                `json:"stale"`
 	Signals  []MonitorSignal     `json:"signals"`
@@ -344,6 +347,9 @@ type MonitorReplicaRow struct {
 
 // MonitorDeployment is the GET /api/v1/monitor/deployments/{id} response.
 type MonitorDeployment struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	AsOf          int64                    `json:"as_of"`
 	Stale         bool                     `json:"stale"`
 	Deployment    MonitorDeploymentSummary `json:"deployment"`
@@ -360,6 +366,12 @@ type MonitorDeployment struct {
 	// GET /logs/search?instances=... (plan §3.2, §9) - always a
 	// (possibly empty) list, never null.
 	LogInstances []string `json:"log_instances"`
+	// LiveInstances is the deployment's instance UUIDs that exist right
+	// now - the instances the deployments page can open. LogInstances also
+	// names replicas already removed whose logs fall in the range; a client
+	// that links an instance links only those listed here. Always a
+	// (possibly empty) list, never null.
+	LiveInstances []string `json:"live_instances"`
 	// PD is the PD disaggregation summary of a PD deployment; absent for
 	// every other deployment. Each figure is null until it has data.
 	PD *MonitorPD `json:"pd,omitempty"`

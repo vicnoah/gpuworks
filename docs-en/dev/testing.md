@@ -29,9 +29,24 @@ The `tenantguard` build tag (`TEST_TAGS` in the Makefile) compiles the store's d
 
 The cluster engine's tagged tests (`make test-dqlite-engine`, `-tags dqlite,nosqlite3`) need `GPUWORKS_DQLITE_BIN` to name the database helper. A few cases in `internal/server/cluster` verify the behaviour of the patched go-dqlite client, while this repository's `go.mod` uses the unpatched release. Those cases first run a probe, which needs no helper, to tell which client is linked: with the patched client they run as usual; with the unpatched one and `GPUWORKS_DQLITE_CLIENT=upstream` they skip and state the reason; with the unpatched one and no such setting they fail, whatever `GPUWORKS_TEST_STRICT` says. `make test-dqlite-engine` sets `upstream` by default (`DQLITE_CLIENT=` removes it), runs with `-v`, reports the number of such skips at the end and keeps the full output in `bin/test-dqlite-engine.log`; these cases really run in the CI of the build with the cluster runtime, where such a skip fails the job. CI's `make test-dqlite-client` runs only the probe, in seconds, and checks that it reaches a verdict and finds the unpatched client under this repository's `go.mod` (the amendment to ADR 0080 decision 6).
 
+`make test-ha-guards` runs the high-availability guards: the cases only a build with the cluster runtime has, that is every case in a file the `dqlite` tag brings in, the control-plane handover matrix among them (`hamatrix` tag, over an hour per run). It adds `tenantguard` and runs against the helper `GPUWORKS_DQLITE_BIN` names and the patched go-dqlite client in the directory `GPUWORKS_DQLITE_CLIENT_MODULE` (a workspace replace takes the place of the release in `go.mod`), with `GPUWORKS_TEST_STRICT=1`, so a missing helper, client or host capability fails. A guard that skipped proves nothing: `scripts/ha_guards.py` fails the whole run when any guard skipped (top-level or subtest) or reported no result; cells of the handover matrix judged NO-DATA pass as usual and are only listed (see "HA Matrix: Launches Refused for a Taken Host Port" below). `HA_GUARDS_PART=matrix` runs only the handover matrix's files, `rest` the other guards, and the default `all` both. The host needs Linux, a non-root account, a non-loopback IPv4 address and `ss`. GitHub's merge queue runs the two parts on two self-hosted runners labelled `ha-helper` (`.github/workflows/ha-guards.yml`), with the helper and the client fetched from a private location by this tree's helper protocol version (`cluster.HelperProtocolVersion`; `python3 scripts/ha_guards.py fetch`, the location in a repository secret); CI on pull requests uses no secret and no self-hosted runner and does not run it. `make check-ci-yaml` guards the job: its trigger, runner label, both parts, the fetch step and the target cannot be removed, and the job cannot be made optional or allowed to fail.
+
 Before committing, also run `go test -race` for relevant packages, perform compile-only checks (compile without executing) for test suites with explicit build tags, and run
 `make vet` and `git diff --check`. Only ordinary tests may use `t.Skip` when external capabilities are unavailable;
 with `GPUWORKS_TEST_STRICT=1`, missing critical dependencies must cause a failure.
+
+A case of the default suite that holds a wall-clock budget has that budget set for a build without the race detector. The race detector's instrumentation slows the same code several times over, up to tens of times, so a build with `-race` checks only results and structure (row counts, write counts, caps) and writes the time to the log without comparing it to the budget (unless the case sets a budget of its own for race builds, which is checked as usual); a package tells the two builds apart with a constant behind a pair of `race` / `!race` build tags. Without `-race` the budget applies as before and is not raised for this.
+
+Three kinds of request of a server started by `internal/testenv` stay on the machine: the distribution channel (update checks, notices, catalog updates), the
+usage report of the user experience improvement program and the community image browser all go through the harness's own transport
+(`testenv.Outside`, injected as `app.Config.OutsideTransport`); what else the server may ask outside (model metadata, the benchmark executor and so on) does not go through it. It serves, in process and the way an object store's public endpoint does, a
+distribution channel signed with a test key (`Env.Outside()` can publish catalogs to it); a request for any other host is refused and its address
+recorded, and the case fails for it at teardown.
+Tests in `internal/server/api` build `Deps` themselves: the default channel and the default community browser a `Deps` without `Outside` falls back to
+are replaced in that package's `TestMain` by a transport that refuses and records, so any case that reaches them fails the whole package with the
+addresses listed (with the case's name for cases built on `newTokenRig`); a case that reads the channel serves a local one with `newTestChannel`.
+Tests in `internal/server/app` start servers from a `Config` of their own, on the real transports: that package's `TestMain` points the test process's proxy environment at a recording proxy on the machine (which answers 502)
+and replaces the default resolver with one that refuses and records. What it catches is HTTP requests that go out through the proxy environment and DNS lookups: a case that makes either fails the whole package with the requests listed; a transport that ignores the proxy environment and dials an IP literal is not caught. The build with the cluster runtime (the `dqlite` tag) does not get this guard, but it too has no default usage-report endpoint (`usage_endpoints_test.go`).
 
 Server and agent logs from `internal/testenv` are discarded by default. `GPUWORKS_TESTENV_LOG=<path>` writes all of them to a file;
 `GPUWORKS_TESTENV_FAILURE_LOG_DIR=<dir>` keeps only those of failed cases: each case keeps its last 1 MiB in memory, written as
@@ -53,7 +68,7 @@ A local build does not update public image tags; check the [publication record](
 
 These tests measure elapsed time (wall-clock time) and resource consumption. They are excluded from the default test suite and explicitly enabled with `GPUWORKS_TEST_PERF=1`.
 Here, fleet means a test cluster running agents in bulk; churn means repeated cycles of deployment, image pulling, entering running, and deletion.
-The two multi-process tests referenced by CI have Make targets. Run the others directly with `go test`. Full commands, including `-tags`, `-timeout`, and scaling variables, are in the comments of each test function:
+The tests referenced by CI have Make targets. Run the others directly with `go test`. Full commands, including `-tags`, `-timeout`, and scaling variables, are in the comments of each test function:
 
 | Entry Point | Test | What It Measures |
 |---|---|---|
@@ -64,6 +79,7 @@ The two multi-process tests referenced by CI have Make targets. Run the others d
 | `go test` (see the test comments) | `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly` in `internal/server/store` | A 200-model batch deletion beside concurrent heartbeats: in every round the transaction holds the writer connection (BEGIN to COMMIT) for no more than the batch-operation rules' 100 ms, and heartbeats take no more than 100 ms plus a heartbeat's time with no batch; the database is on disk |
 | `make test-fleet-log-scale-processes` | `TestFleetLogCenterScaleAcrossProcesses` | The same log center load, with the server and fleet in separate processes |
 | `make test-fleet-gateway-load-processes` | `TestFleetGatewayLoadAcrossProcesses` | `/v1` data plane: server process + multi-GPU fleet (streaming fake engines) + streaming clients. Reports req/s, TTFT/E2E, server CPU core usage and memory, server CPU per request, and replica distribution. The make target runs 1000 clients for 30 s by default. Use `GPUWORKS_GATEWAY_*` to adjust the workload configuration; see the baseline in `artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/` |
+| `make test-residency-overlap-scale` | `TestTheOverlapLookOfASharingFleetAtScale` in `internal/server/app` | The residency arbiter's look, every tick, at the cards charged more than they hold, in process: 1000 nodes, 3000 deployments that share cards, 3000 instances, 120 ticks. Asserts the rows each tick reads into Go (none when nothing was written) and the budgets for the looks' CPU (20 s), the allocation of a tick with nothing written (8 MiB) and the process's peak RSS (200 MiB); the full re-read that comes every five minutes is not triggered in the case, and its cost is bounded by the first look, which reads every row too (2 s of CPU, 70 MiB) |
 
 Fleet tests use 1000 agents by default, half of which repeatedly cycle through deployment → image pulling → running → deletion. The database writes to disk
 to measure the real cost of writes; `:memory:` does not perform fsync (synchronizing data to disk), so it cannot measure this overhead. The tests assert that:
@@ -331,6 +347,8 @@ triggered by pull requests that touch the docs; it fetches the OINK theme from t
 `ui-check.yml` (the UI walk, triggered by pull requests that touch the UI and nightly, with the report
 uploaded as an artifact) and `release.yml` (release packages, see the
 [release guide](release.md#github-actions-发布)). L4 still runs only in GitLab.
+`ha-guards.yml` has no GitLab counterpart: it runs the high-availability guards (`make test-ha-guards`, see above) in the merge queue only, with a repository secret and self-hosted runners labelled `ha-helper`.
+`ci.yml` runs in the merge queue too (`merge_group`), with the same gates on the commit about to merge: a check the queue requires that no workflow runs on `merge_group` never reports, and the queue waits on it until it times out. `ci.yml` gives the change scope a base on pull requests only, not in the queue, so every suite runs there and the docs-only relaxation does not apply. `check_ci_yaml.sh` guards the trigger and rejects a job or step skipped by event, or a base for the change scope in the queue.
 
 The scripts read CI-neutral variable names: `GPUWORKS_BUILD_COMMIT` (the commit built), `GPUWORKS_BUILT_AT`
 (one build time shared by every job of a run) and `GPUWORKS_ARCH_BASELINE` (the merge request's base commit,
@@ -373,6 +391,31 @@ When an image build change lands on the protected default branch, the job publis
   `GPUWORKS_KEEP_ON_FAILURE=1` keeps a failed run's installation.
 - The full-disk L2 case needs a tmpfs of its own: the suite's container cannot create a user namespace, so,
   as on GitLab, `docker run --tmpfs` mounts one and passes it in through `GPUWORKS_TEST_FULL_DISK_TMPFS`.
+
+### Suites a docs-only PR skips (a gate relaxation)
+
+This is a gate relaxation; as the [development rules](../../CLAUDE.md) require, it was committed on its own
+and is recorded here.
+
+- **What is relaxed**: when every file a PR changed since the merge base with its target branch is a
+  Markdown page or an image under `docs/` or `docs-en/`, `ui-test` (4 shards, including the `build/` Python
+  suites the first shard runs) and `docker-suite` (L2 in three shards, L3) do not run. The Go suite, `checks`
+  and the docs site build still run: Go tests read `docs/` (the route table, the support matrix, release
+  notes and more) and cannot be skipped. Any other file, no base, or a failed `changes` job runs everything;
+  the suites skip only on an explicit `code=false`.
+- **Why**: neither suite reads the docs trees. By the merge record of early December 2026, about 12% of PRs
+  changed docs alone; each such PR now holds 8 fewer jobs, about 70 runner-minutes, leaving them to other PRs
+  under the organization's concurrent-job limit.
+- **Guard**: `SkippedSuitesReadNoDocsTests` in `scripts/test_ci_change_scope.py` scans the skipped suites'
+  sources (`ui/src`, `ui/tests`, `test/l2`, `test/l3`, `internal/testenv` and the first shard's `build/`
+  suites) and fails on any path spelled into `docs/` or `docs-en/`; `make check-ci-yaml` runs it. It sees
+  only paths spelled out in the source: a directory name kept in a constant and joined elsewhere escapes
+  it, so reviews still watch for that.
+- **When it is withdrawn**: when that guard fails, remove the skip, not the guard; or when a docs-only merge
+  turns the UI tests or L2/L3 red on master.
+- **Not adopted**: also skipping the Go suite (it would miss the Go tests that read the docs); skipping L2/L3
+  for UI-only changes (L2/L3 embed the UI build); a workflow-level `paths` filter (a required check would
+  wait for a result forever).
 
 ## Cost and Caching
 
@@ -525,19 +568,37 @@ This guide documents testing methods. Put one-off run logs, screenshots, image d
 `artifacts/archive/` when the work is closed out). Current documentation only links to this evidence.
 
 <!-- translation-source-sha256: cf050f579f9e11e63a486c32979a02668bea0ac21fb42e608532ae0ac54cee5b # Testing Guide -->
-<!-- translation-source-sha256: a572ddc1a1f8c6a527179a436644ea702bad6bee064db27f1fea4ee65d3cb804 ## L1–L4 -->
+
+<!-- translation-source-sha256: 02f2b397c4ce4238efbf7a00be1cbd5c68ad66fda04c79f51a24ed57dc1e137d ## L1–L4 -->
+
 <!-- translation-source-sha256: 3ba7708a8ba2ce5ae01ae06e412b83f612d7b50a50e05845477e247314880811 ## Fake Engine Generation Protocol -->
-<!-- translation-source-sha256: e51a7efca10d6542f3ba712e63f0ddee60bb9cf02af942428729ef828901ec18 ## Load Tests (Outside the Default Suite) -->
+
+<!-- translation-source-sha256: 660fcc5eea2219605093a75785b07f5d659a0c53ef355812b6ecfbdd022a4f91 ## Load Tests (Outside the Default Suite) -->
+
 <!-- translation-source-sha256: ea10648bbbf6c3fb314970aa99ad10cc447107683d3819ee90acefd36a9545c7 ### Two Configurations, One Shared Driver -->
+
 <!-- translation-source-sha256: c79d7d79f17001e4b3619e346b8d86284cd5eaef6a1f150cb33a50890d0b4bda ### Disconnects and Reconnects -->
+
 <!-- translation-source-sha256: 2d40e123b208041b994b40e1cee382787be77291c0ab8c8f14c38eb24f432e15 ### Single-Process Teardown -->
+
 <!-- translation-source-sha256: 5c3e60a90cab0e3fbfb98c31b738915fd326f9056c1c12c2f97956fef4febd32 ### List Responses During Onboarding -->
+
 <!-- translation-source-sha256: 86a7d492ecd7cba3c0d779343b3d51cdcd2187b7075ea9457ac6ddb1578ec2c3 ### Scaling and Prerequisites -->
+
 <!-- translation-source-sha256: 79d788f9b325de50911bbacf523a0afcf302fb0dc53149802e23a6235b44e64b ## Public Access (expose) -->
+
 <!-- translation-source-sha256: 0426b0c7a4ab427bc3185f1dc5d7816fb14148afee8b203704dfb8d892842c04 ## HA Matrix: Launches Refused for a Taken Host Port -->
+
 <!-- translation-source-sha256: 2358061f84042c82e51270aff833ade51dfe474ae32bf12e8f9724f462206c1f ## Architecture Gates -->
+
 <!-- translation-source-sha256: 7f453deca452b26014227f08ffdbd3c26237f7024b30a904a4c19e151c4c7278 ## GitLab MR Pipeline Splitting -->
-<!-- translation-source-sha256: c89370c750fe3b52e5de358ab0f7b805685a573ea39ee7060f7096b48de0c1c5 ## GitHub Actions Mirror Gates -->
+
+<!-- translation-source-sha256: a1e885b2f33b2f1d33de71e7930c0d2b39fe23850f0d26cbce26be33f892c48d ## GitHub Actions Mirror Gates -->
+
+<!-- translation-source-sha256: e12c420580a026eab4fafeb319daa9209ab7ed163022dba94ccd960f2780d879 ### Suites a docs-only PR skips (a gate relaxation) -->
+
 <!-- translation-source-sha256: 28e38a75599bd1817d3814cfe51fe861536e28931c10233529dd45a328e07e95 ## Cost and Caching -->
+
 <!-- translation-source-sha256: 7c1af2ddf010d809320c9632f09535598f2492152eee78f5d37742a4f8619b59 ### Alibaba Cloud ECS -->
+
 <!-- translation-source-sha256: c25b0c9497a51fad3f04b547935b0ff2f420a925369f0e3d35e0623f1e8a3568 ## Evidence -->

@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import type { GPUListResponse, SchedulingCardSummary } from "../../api";
 import { VENDOR_LOGO_HEIGHT } from "../../components/vendorAssets";
 import { VendorMarkImage, hasVendorMark, vendorMarkKey } from "../../components/VendorLogo";
-import { compareVendors, vendorFallbackName, vendorNamed } from "../../vendors";
+import { compareVendors, vendorNamed } from "../../vendors";
+import { vendorName } from "../../vendorName";
 import { storageDetailPath } from "../storage/storageLinks";
 
 const GIB = 1024 ** 3;
@@ -156,7 +157,7 @@ export function vendorGroups(gpus: GPUListResponse, unknownModel: string): Vendo
 
 function VendorMark({ vendor }: { vendor: string }) {
   const { t } = useTranslation("common");
-  const name = t(`vendor.${vendor}`, { defaultValue: vendorFallbackName(vendor) });
+  const name = vendorName(vendor, t);
   return <span className="dashboard-vendor-mark" title={name}>{hasVendorMark(vendor) ? <VendorMarkImage vendor={vendor} alt={name} style={{ height: VENDOR_LOGO_HEIGHT[vendorMarkKey(vendor)] ?? 14 }} /> : <span>{name}</span>}</span>;
 }
 
@@ -167,9 +168,9 @@ export function ModelComposition({ groups }: { groups: VendorGroup[] }) {
   if (groups.length === 1) {
     const [group] = groups;
     const shown = group.models.slice(0, MAX_SINGLE_VENDOR_ROWS), rest = group.models.slice(shown.length);
-    const vendorName = tc(`vendor.${group.vendor}`, { defaultValue: vendorFallbackName(group.vendor) });
+    const groupVendor = vendorName(group.vendor, tc);
     return <div className="dashboard-models is-single">
-      <div className="dashboard-models-single-head"><VendorMark vendor={group.vendor} /><span>{t("overview.singleVendor", { vendor: vendorName })}</span><span className="dashboard-models-single-sum"><b>{t("overview.cardsCount", { count: group.cards })}</b> · {gibText(group.vramGiB)}</span></div>
+      <div className="dashboard-models-single-head"><VendorMark vendor={group.vendor} /><span>{t("overview.singleVendor", { vendor: groupVendor })}</span><span className="dashboard-models-single-sum"><b>{t("overview.cardsCount", { count: group.cards })}</b> · {gibText(group.vramGiB)}</span></div>
       {shown.map((model) => <div key={model.name} className="dashboard-model-row is-model"><span className="dashboard-model-name" title={model.name}>{model.name}</span>{counts(model.cards, model.vramGiB)}</div>)}
       {rest.length > 0 && <div className="dashboard-model-row is-model is-more"><span className="dashboard-model-name">{t("overview.moreModelRows", { count: rest.length })}</span>{counts(rest.reduce((sum, model) => sum + model.cards, 0), rest.reduce((sum, model) => sum + model.vramGiB, 0))}</div>}
     </div>;
@@ -184,6 +185,6 @@ export function ModelComposition({ groups }: { groups: VendorGroup[] }) {
         <VendorMark vendor={group.vendor} /><span className="dashboard-model-name">{names}{more > 0 && <em>{t("overview.moreModels", { count: more })}</em>}</span>{counts(group.cards, group.vramGiB)}
       </div>;
     })}
-    {rest.length > 0 && <div className="dashboard-model-row is-more"><span className="dashboard-vendor-mark">{t("overview.otherVendors", { count: rest.length })}</span><span className="dashboard-model-name">{rest.map((group) => group.vendor === "amd" ? "AMD" : tc(`vendor.${group.vendor}`, { defaultValue: group.vendor.toUpperCase() })).join(tc("resourceTable.valueSeparator"))}</span>{counts(rest.reduce((sum, group) => sum + group.cards, 0), rest.reduce((sum, group) => sum + group.vramGiB, 0))}</div>}
+    {rest.length > 0 && <div className="dashboard-model-row is-more"><span className="dashboard-vendor-mark">{t("overview.otherVendors", { count: rest.length })}</span><span className="dashboard-model-name">{rest.map((group) => vendorName(group.vendor, tc)).join(tc("resourceTable.valueSeparator"))}</span>{counts(rest.reduce((sum, group) => sum + group.cards, 0), rest.reduce((sum, group) => sum + group.vramGiB, 0))}</div>}
   </div>;
 }

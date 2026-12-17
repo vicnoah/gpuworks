@@ -400,3 +400,33 @@ func TestVLLMPDLaunchesStayPDWithKVOffload(t *testing.T) {
 		}
 	}
 }
+
+func TestMooncakeImageAdmissionRequiresExplicitNegativeEvidence(t *testing.T) {
+	const image = "example/runner:custom"
+	for _, tc := range []struct {
+		mode    string
+		support *bool
+		reject  bool
+	}{
+		{"", new(false), false},
+		{"vllm-nixl", new(false), false},
+		{"vllm-mooncake", nil, false},
+		{"vllm-mooncake", new(true), false},
+		{"vllm-mooncake", new(false), true},
+		{"sglang-mooncake", new(false), true},
+		{"vllm-ppu-mooncake", new(false), true},
+		{"sglang-ppu-mooncake", new(false), true},
+		{"vllm-ascend-mooncake", new(false), true},
+		{"sglang-ppu-ipc", new(false), true},
+		{"sglang-nixl", new(false), false},
+	} {
+		var pd *PDLaunch
+		if tc.mode != "" {
+			pd = &PDLaunch{Mode: tc.mode}
+		}
+		err := ValidateImageMooncake(image, ImageCapabilities{MooncakeSupported: tc.support}, pd)
+		if (err != nil) != tc.reject {
+			t.Errorf("mode %q: want rejection %t, got %v", tc.mode, tc.reject, err)
+		}
+	}
+}

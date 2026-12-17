@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
@@ -161,9 +162,10 @@ func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
 	// As on the reported node, the model is present but neither independent
 	// tokenizer file exists. The node stream fixture refuses unknown files.
 	f.markPresent(t, "/opt/gpuworks/models/strata-gguf")
+	nodeTokenizer := []byte(`{"model":{"vocab":{"hello":0,"world":1,"test":2}}}`)
 	if tc.nodeCopy {
 		path := f.placeTokenizer(t, "/opt/gpuworks/models/strata-gguf")
-		f.file[path] = []byte(`{"model":{"vocab":{"hello":0,"world":1,"test":2}}}`)
+		f.file[path] = nodeTokenizer
 	}
 	image := spec.Image
 	if tc.image != "" {
@@ -342,7 +344,7 @@ func testBenchmarkGGUFTokenizerViaAPI(t *testing.T, tc ggufTokenizerCase) {
 			if tc.reference != "" && final.TokenizerRef != "ms://"+tc.reference {
 				t.Fatalf("explicit source was changed: %s", raw)
 			}
-			if tc.nodeCopy && !strings.Contains(final.TokenizerRef, "tokenizer-fetched-") {
+			if tc.nodeCopy && final.TokenizerRef != "engine:artifact://"+benchexec.TokenizerName(nodeTokenizer, ".json") {
 				t.Fatalf("available node copy was not selected: %s", raw)
 			}
 			if tc.source == "auto" && !tc.nodeCopy && final.TokenizerRef != "engine:ms://"+ggufTokenizerBaseRepo+"@"+ggufTokenizerRevision {

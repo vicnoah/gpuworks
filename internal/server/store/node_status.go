@@ -25,12 +25,37 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 	var displayNameChanged bool
 	var factsChangedOf uint // the node's id when the report changed its or its cards' hold facts
 	cardHoldsChanged := false
+	var crossConflict *CrossSourceGPUConflict
+	var updatedNodeID uint
+	var crossSig string
+	var crossCheckGen uint64
+	crossChecked := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var n Node
 		if err := tx.Where("uuid = ?", uuid).First(&n).Error; err != nil {
 			return err
 		}
+		updatedNodeID = n.ID
 		now := time.Now().UTC()
+		if adoptCards(st) != adoptNothing {
+			crossSig = crossSourceSignature(n.HostSystemUUID, st.GPUs)
+			var skip bool
+			skip, crossCheckGen = s.canSkipCrossSourceCheck(n.ID, crossSig)
+			if !skip {
+				crossChecked = true
+				var filteredGPUs []proto.GPUInfo
+				var conflictErr error
+				filteredGPUs, crossConflict, conflictErr = crossSourceGPUConflictTx(tx, n, st.GPUs, now)
+				if conflictErr != nil {
+					return conflictErr
+				}
+				if crossConflict != nil {
+					// Refuse only the conflicting cards from another onboarding
+					// source; keep non-conflicting cards and GPUProbeOK intact.
+					st.GPUs = filteredGPUs
+				}
+			}
+		}
 		gpuVendor := nodeGPUVendor(st)
 		gpuDriver := accelerator.NormalizeDriverVersion(gpuVendor, nodeGPUDriver(st))
 		nvidiaDriver := st.Sys.NvidiaDriver
@@ -63,7 +88,7 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 			}
 		}
 		adopt := adoptCards(st)
-		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt)
+		acceleratorReportUpdates(updates, st, now, adopt, n.GPUProbeFailedAt, n.TopoJSON)
 		if st.Sys.RuntimeDriver != "" {
 			updates["runtime_driver"] = st.Sys.RuntimeDriver
 		}
@@ -156,6 +181,17 @@ func (s *Store) UpdateNodeStatus(uuid string, st proto.NodeStatus) error {
 	})
 	if err != nil {
 		return err
+	}
+	if crossConflict != nil {
+		s.setCrossSourceConflict(*crossConflict)
+		slog.Warn("refused cross-source GPU claim on status report",
+			"node_uuid", crossConflict.NodeUUID,
+			"kube_cluster_id", crossConflict.KubeClusterID,
+			"kube_node", crossConflict.KubeNodeName,
+			"conflicting_node", crossConflict.ConflictingNodeUUID,
+			"gpu_uuids", crossConflict.GPUUUIDs)
+	} else if crossChecked && updatedNodeID != 0 {
+		s.recordCrossSourceClean(updatedNodeID, crossSig, crossCheckGen)
 	}
 	// An agent that predates storages reports only its models root; record it
 	// as the default-directory local storage's state on the node. Newer agents

@@ -68,6 +68,9 @@ type Credentials struct {
 // rejection as an unexplained EOF.
 type RejectError struct {
 	Reason string
+	// Code is the server's product error code behind Reason
+	// (proto.Reject.Code), empty when it gave none.
+	Code   string
 	Detail string
 }
 
@@ -98,7 +101,11 @@ type Handlers interface {
 	OnRPC(ctx context.Context, method string, params json.RawMessage) (any, error)
 	RuntimeDriverName() string
 	// StreamLogs writes a container's logs (identified by ref = instance uuid)
-	// into w until ctx is cancelled or the container ends.
+	// into w, one line each. A follow runs until ctx is cancelled (its error)
+	// or ends with a reason, returned as a *proto.LogtailEnd (the container
+	// stopped, the runtime's log reader keeps ending, no reader opens), which
+	// handleLogtail sends to a server that accepts it as the stream's end
+	// frame.
 	StreamLogs(ctx context.Context, ref string, follow bool, w io.Writer) error
 	StreamModelArchive(ctx context.Context, path string, w io.Writer) error
 	ReceiveModelArchive(ctx context.Context, path string, r io.Reader) error
@@ -150,6 +157,9 @@ type Conn struct {
 	statusRunning       bool
 	statusTrailing      bool
 	statusCtx           context.Context // latest status request's; see requestStatus
+	// statusImagesDeferred is set for a connection's first status report,
+	// which goes without the image inventory (deferImageInventory).
+	statusImagesDeferred bool
 	// enginePorts is the server's engine port range from the last state sync.
 	enginePorts atomic.Pointer[proto.PortRange]
 
@@ -268,7 +278,7 @@ func helloCapabilitiesForRuntime(prober gpu.Prober, runtimeDriver string) []stri
 		// name; the handler must provide the concrete PTY implementation.
 	}
 	caps = append(caps, proto.CapNetworkUpdate, proto.CapBench, proto.CapBenchWarmup, proto.CapBenchArrival, proto.CapBenchInteractivity, proto.CapBenchEvidence, proto.CapBenchRequestTimeout, proto.CapImagePullCandidates,
-		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount)
+		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds)
 	if upgradeSupported() {
 		caps = append(caps, proto.CapUpgradePush)
 		if kubeboot.Running() {
@@ -395,7 +405,7 @@ func (c *Conn) statusLoop(ctx context.Context) {
 // reportStatus collects sysinfo + GPUs and sends a status.node envelope.
 func (c *Conn) reportStatus(ctx context.Context) {
 	sys := c.creds.Simulated.SysInfo(sysinfo.Collect())
-	gpus, probeErr := c.prober.Probe(ctx)
+	gpus, topoRaw, probeErr := gpu.ProbeWithTopology(ctx, c.prober)
 	// Whether the vendor CLI answered, and whether that leaves the node's
 	// accelerators unknown, are two questions. The optional queries below
 	// go on the first; what the server is told goes on the second.
@@ -472,9 +482,10 @@ func (c *Conn) reportStatus(ctx context.Context) {
 	imageRevision := c.imageRevision()
 	var images []proto.ImagePresence
 	var pathUsage []proto.PathUsage
+	deferImages := c.takeImageInventoryDeferral()
 	if h, ok := c.handlers.(interface {
 		StatusSnapshot(context.Context, []string) ([]proto.ImagePresence, []proto.PathUsage)
-	}); ok {
+	}); ok && !deferImages {
 		// ImageRefs are supplied by state sync and retained by the runtime. The
 		// optional callback uses the runtime's current catalog snapshot.
 		images, pathUsage = h.StatusSnapshot(ctx, nil)
@@ -510,7 +521,7 @@ func (c *Conn) reportStatus(ctx context.Context) {
 	st := proto.NodeStatus{Sys: sys, GPUs: gpus, GPUProbeOK: &probeOK, GPUProbeError: probeError, Images: images, PathUsage: pathUsage, Network: &network}
 	st.GPUProbeTimedOut = !probeOK && gpu.IsCLIUnresponsive(probeErr)
 	if cliAnswered {
-		st.TopoRaw = c.prober.Topology(ctx)
+		st.TopoRaw = topoRaw
 	}
 	// Only a runtime whose daemon does the pulling has a proxy to report.
 	if h, ok := c.handlers.(interface {
@@ -521,6 +532,10 @@ func (c *Conn) reportStatus(ctx context.Context) {
 	c.addHandlerFacts(ctx, &st)
 	if err := c.sendNodeStatus(st, imageRevision); err != nil {
 		c.log.Debug("status.node send failed", "err", safeConnectionError(err))
+		return
+	}
+	if deferImages {
+		c.requestStatus(ctx) // the full report follows right behind this one
 	}
 }
 

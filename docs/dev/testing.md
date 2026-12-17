@@ -29,9 +29,21 @@ make test-coverage-report
 
 集群引擎的带标签测试（`make test-dqlite-engine`，`-tags dqlite,nosqlite3`）需要 `GPUWORKS_DQLITE_BIN` 指向数据库辅助程序。`internal/server/cluster` 里有几个用例验证的是补丁版 go-dqlite 客户端的行为，而本仓库 `go.mod` 用的是未打补丁的发布版。这些用例开头先经一个不需要辅助程序的探测判断链接的是哪份客户端：补丁版照常运行；未打补丁且设了 `GPUWORKS_DQLITE_CLIENT=upstream` 时跳过并写明原因；未打补丁又没设时失败，与 `GPUWORKS_TEST_STRICT` 无关。`make test-dqlite-engine` 默认设 `upstream`（`DQLITE_CLIENT=` 去掉），以 `-v` 运行，跑完报告这类跳过数，完整输出留在 `bin/test-dqlite-engine.log`；这些用例真正运行在带集群运行时的构建的 CI 里，那里出现这类跳过即失败。CI 的 `make test-dqlite-client` 只跑这个探测，几秒钟，确认它能给出结论，并且在本仓库 `go.mod` 下判定为未打补丁（ADR 0080 决策 6 的修订）。
 
+`make test-ha-guards` 跑高可用守卫：只有带集群运行时的构建才有的用例，即 `dqlite` 标签带进来的文件里的全部用例，其中包括控制面交接矩阵（`hamatrix` 标签，一次要一个多小时）。它带上 `tenantguard`，对着 `GPUWORKS_DQLITE_BIN` 指向的辅助程序和 `GPUWORKS_DQLITE_CLIENT_MODULE` 目录里的补丁版 go-dqlite 客户端（用工作区 replace 换掉 `go.mod` 里的发布版）运行，`GPUWORKS_TEST_STRICT=1`，缺辅助程序、客户端或主机能力都失败。一个守卫跳过了就什么也没证明：`scripts/ha_guards.py` 在任何一个守卫跳过（顶层或子测试）、或者没有报出结果时判整次运行失败；交接矩阵里判 NO-DATA 的格子照常通过，只列出来（见下文「高可用矩阵：因主机端口被占而被拒的启动」）。`HA_GUARDS_PART=matrix` 只跑交接矩阵的文件，`rest` 跑其余守卫，默认 `all` 两者都跑。主机要求 Linux、非 root 账号、一个非回环的 IPv4 地址和 `ss`。GitHub 的合并队列在两台带 `ha-helper` 标签的自托管 runner 上分别跑这两部分（`.github/workflows/ha-guards.yml`），辅助程序和客户端按本树的辅助程序协议版本（`cluster.HelperProtocolVersion`）从私有位置取（`python3 scripts/ha_guards.py fetch`，位置在仓库 secret 里）；PR 上的 CI 不用 secret，也不用自托管 runner，不跑它。`make check-ci-yaml` 守住这个作业：触发条件、runner 标签、两部分、取辅助程序的步骤和目标都不能删，作业也不能改成可选或允许失败。
+
 提交前还要对相关包运行 `go test -race`、对带显式 build tag 的测试集做 compile-only（只编译、不执行）、运行
 `make vet` 和 `git diff --check`。缺少外部能力时普通测试才可 `t.Skip`；
 `GPUWORKS_TEST_STRICT=1` 下关键依赖缺失应失败。
+
+默认测试集里带墙钟时间预算的用例，预算按不带 race detector 的构建定。race detector 的插桩会把同一段代码放慢到数倍乃至数十倍，所以带 `-race` 的构建只检查结果和结构（行数、写入次数、上限），把用时写进日志，不拿它和预算比（用例为 race 构建另定了一份预算的除外，那份预算照常检查）；包里用一对 `race` / `!race` 构建标签的常量区分两种构建。不带 `-race` 时预算照常生效，不因此调高。
+
+`internal/testenv` 起的 server 有三类请求不出本机：发布通道（更新检查、公告、目录更新）、用户体验改进计划的上报和社区镜像浏览，都走
+harness 自己的传输（`testenv.Outside`，经 `app.Config.OutsideTransport` 注入）；server 其他会向外发的请求（模型元数据、评测执行器等）不经它。它在进程内按对象存储公开端点的样子提供一个用测试密钥
+签名的发布通道（`Env.Outside()` 可以往里发布目录）；发往其他任何主机的请求一律拒绝并记下地址，用例收尾时据此判失败。
+`internal/server/api` 的测试直接构造 `Deps`：没有设置 `Outside` 时回落到的默认通道和默认社区浏览器，在该包的 `TestMain` 里换成
+拒绝并记录的传输，任何用例碰到它们，整个包失败并列出地址（经 `newTokenRig` 的用例还带上用例名）；要读通道的用例用 `newTestChannel` 提供本机通道。
+`internal/server/app` 的测试自己用 `Config` 起 server，走的是真实传输：该包的 `TestMain` 把测试进程的代理环境变量指向一个本机的记录型代理（一律回 502），
+并把默认解析器换成拒绝并记录的解析器。它拦的是经代理环境变量出去的 HTTP 请求和 DNS 查询：任何用例发出其中一种，整个包失败并列出请求；不理会代理环境变量、直接拨 IP 字面地址的传输不在其内。带集群运行时（`dqlite` 标签）的构建不加这道守门，但同样没有默认的上报端点（`usage_endpoints_test.go`）。
 
 `internal/testenv` 起的 server/agent 日志默认丢弃。`GPUWORKS_TESTENV_LOG=<path>` 全量写入文件；
 `GPUWORKS_TESTENV_FAILURE_LOG_DIR=<dir>` 只保留失败用例的日志：每个用例在内存里留最后 1 MiB，失败时写成
@@ -52,7 +64,7 @@ make test-coverage-report
 
 这些用例测量实际经过的时间（墙钟时间）和资源消耗，默认测试集（suite）不跑，`GPUWORKS_TEST_PERF=1` 显式开启。
 下文的 fleet 是批量运行 agent 的测试集群；churn 指反复执行部署、拉镜像、进入 running、删除的循环。
-CI 引用的两个多进程用例有 Make target；其余直接用 `go test` 跑，完整命令（含 `-tags`、`-timeout`、缩放变量）写在各测试函数的注释里：
+CI 引用的用例有 Make target；其余直接用 `go test` 跑，完整命令（含 `-tags`、`-timeout`、缩放变量）写在各测试函数的注释里：
 
 | 入口 | 用例 | 测什么 |
 |---|---|---|
@@ -63,6 +75,7 @@ CI 引用的两个多进程用例有 Make target；其余直接用 `go test` 跑
 | `go test`（见测试注释） | `internal/server/store` 的 `TestDeleteModelsAtTheLimitHoldsTheWriterBriefly` | 200 条模型的批量删除在并发心跳下：每一轮事务占用写连接的时间（BEGIN 到 COMMIT）不超过批量操作规约的 100 ms，心跳耗时不超过 100 ms 加上无批量时的心跳耗时；数据库写入磁盘 |
 | `make test-fleet-log-scale-processes` | `TestFleetLogCenterScaleAcrossProcesses` | 同一日志中心负载，server 与 fleet 分进程 |
 | `make test-fleet-gateway-load-processes` | `TestFleetGatewayLoadAcrossProcesses` | `/v1` 数据面：server 进程 + 多卡 fleet（流式 fake 引擎）+ 流式客户端群，报告 req/s、TTFT/E2E、server 核数与内存、每请求 server CPU、副本分布；make 目标默认 1000 路客户端跑 30 s，`GPUWORKS_GATEWAY_*` 调形态，基线见 `artifacts/archive/2026-09-24-gateway-load-acceptance/gateway-load-gpu2-2026-09-24/` |
+| `make test-residency-overlap-scale` | `internal/server/app` 的 `TestTheOverlapLookOfASharingFleetAtScale` | 驻留仲裁每个 tick 对「占用超过容量的卡」的检查，进程内：1000 节点、3000 个共卡部署、3000 个实例，120 个 tick。断言每个 tick 读进 Go 的行数（没有写入时为 0），以及这些检查的 CPU（20 s）、无写入 tick 的分配（8 MiB）和进程峰值 RSS（200 MiB）预算；每五分钟一次的全量重读没有在用例里触发，按第一次检查（同样读全部行）给它的开销设上限（2 s CPU、70 MiB） |
 
 fleet 用例默认 1000 个 agent，其中一半循环执行 部署→拉镜像→running→删除。数据库写入磁盘，
 以测量真实写入代价；`:memory:` 不执行 fsync（把数据同步到磁盘），测不出这部分开销。用例断言：
@@ -322,6 +335,8 @@ nightly）在 master 上运行，用来与 GitLab 同一提交的结果对比。
 另外三条 workflow 对应 GitLab 的其余非 L4 job：`docs.yml`（文档站构建，改到文档的 PR 触发，从公开的
 `gpuworks_website` 仓库拉 OINK 主题）、`ui-check.yml`（UI 巡检，改到 UI 的 PR 与每晚触发，报告作为 artifact 上传）、
 `release.yml`（发布包，见[发布指南](release.md#github-actions-发布)）。L4 仍只在 GitLab 跑。
+`ha-guards.yml` 不对应 GitLab 的 job：它只在合并队列里跑高可用守卫（`make test-ha-guards`，见上文），用仓库 secret 和带 `ha-helper` 标签的自托管 runner。
+`ci.yml` 也在合并队列里跑（`merge_group`），对要合入的那个提交跑同样的门禁：队列要求的检查若没有 workflow 在 `merge_group` 上跑，就永远不出结果，队列一直等到超时。`ci.yml` 只在 PR 上给变更范围脚本基线，队列里不给，所以所有套件都跑，只改文档的放宽不适用。`check_ci_yaml.sh` 守着这个触发，并拒绝按事件跳过 job 或 step、在队列里给变更范围基线。
 
 脚本只读与 CI 无关的变量名：`GPUWORKS_BUILD_COMMIT`（构建提交）、`GPUWORKS_BUILT_AT`（同一次运行所有 job
 共用的构建时间）、`GPUWORKS_ARCH_BASELINE`（`check_architecture.sh` 比较预算文件用的合并请求基线），由
@@ -353,6 +368,25 @@ Slurm 接入脚本在两个 CI 中都跑 `scripts/test_slurmboot_shellcheck.sh`�
   `gpuworks.service` 已存在时用例失败。`GPUWORKS_KEEP_ON_FAILURE=1` 保留失败现场。
 - 满盘 L2 用例需要一个专门的 tmpfs：suite 所在容器不能建 user namespace，所以和 GitLab 一样由 `docker run
   --tmpfs` 挂好并经 `GPUWORKS_TEST_FULL_DISK_TMPFS` 传入。
+
+### 只改文档的 PR 跳过的套件（门禁放宽）
+
+这是一项门禁放宽，按[开发规约](../../CLAUDE.md)单独提交并记录在这里。
+
+- **放宽了什么**：PR 相对目标分支合并基点的改动全部是 `docs/`、`docs-en/` 下的 Markdown 页面
+  或图片时，不跑 `ui-test`（4 片，含第 1 片顺带跑的 `build/` 下 Python 套件）与 `docker-suite`（L2 三片、L3）。
+  Go 套件、`checks` 与文档站构建照跑：Go 测试读 `docs/`（路由表、支持矩阵、发布说明等），不能跳。改动里有
+  任何其他文件、拿不到基点或 `changes` 作业失败时全部运行，套件只在明确得到 `code=false` 时跳过。
+- **为什么**：这两组套件不读文档目录；按 2026 年 12 月初的合入记录，约 12% 的 PR 只改文档，每个这样的
+  PR 少占 8 个作业、约 70 runner 分钟，在组织的并发作业上限下留给其他 PR。
+- **守护**：`scripts/test_ci_change_scope.py` 的 `SkippedSuitesReadNoDocsTests` 扫描被跳过套件的源码
+  （`ui/src`、`ui/tests`、`test/l2`、`test/l3`、`internal/testenv` 与第 1 片的 `build/` 套件），出现指向
+  `docs/`、`docs-en/` 的路径写法就失败，由 `make check-ci-yaml` 运行。它只认源码里直接写出的路径，
+  把目录名存进常量、在别处拼接的写法查不出来，评审时仍要留意。
+- **什么时候收回**：这个守护测试失败时，删掉跳过，不改守护；或者某次只改文档的合入让 master 上的 UI 测试
+  或 L2/L3 变红。
+- **没有采用**：同时跳过 Go 套件（会漏掉读文档的 Go 测试）；只改 UI 时跳过 L2/L3（L2/L3 嵌入 UI 构建产物）；
+  用 workflow 级 `paths` 过滤（必需检查会一直等不到结果）。
 
 ## 成本和缓存
 

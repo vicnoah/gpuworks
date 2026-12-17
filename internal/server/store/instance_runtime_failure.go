@@ -38,11 +38,16 @@ func (in *Instance) Failure() *proto.RuntimeFailure {
 
 // legacyPortRefusalPrefix is how an agent that predates RuntimeFailure
 // reported a port refusal: "ENGINE_PORT_REFUSED: port 30000 is already in
-// use on this node; nothing was started". Reading it is a permanent
-// compatibility boundary with older agents (ADR 0067), and this is the only
-// place the message is parsed.
+// use on this node; nothing was started". This is the only place the
+// message is parsed; it is read for agents inside the support window
+// (ADR 0122), and goes with legacyPortRefusal.
+//
+// compat: until v26.11 agents that report no RuntimeFailure, and the rows they wrote
 const legacyPortRefusalPrefix = proto.ErrorEnginePortRefused + ": port "
 
+// legacyPortRefusal reads an older agent's port refusal as its coded reason.
+//
+// compat: until v26.11 agents that report no RuntimeFailure, and the rows they wrote
 func legacyPortRefusal(message string) *proto.RuntimeFailure {
 	rest, ok := strings.CutPrefix(message, legacyPortRefusalPrefix)
 	if !ok {

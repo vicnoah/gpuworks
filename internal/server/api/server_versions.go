@@ -80,6 +80,10 @@ func (a *apiHandlers) serverVersionChoices(w http.ResponseWriter, r *http.Reques
 	// including one below its highest (distribution.ServerRelease).
 	unpublished := fetched.Index.Unpublished(version.Channel, version.Version, version.BuildDate)
 	applied, _ := a.d.Store.AppliedMigrationVersions()
+	// A release the data is too new for is listed but cannot be chosen; the
+	// server answers as its upgrade would (ServerSettings.ReleaseRefusedByData),
+	// so markers that cannot be read hold back every release below the floor.
+	settings := a.serverSettings()
 	for index, release := range fetched.Index.Servers() {
 		installed := release.ReleaseID == version.Version
 		if !installed && !unpublished && !release.NewerThan(version.Version, version.BuildDate) {
@@ -91,6 +95,8 @@ func (a *apiHandlers) serverVersionChoices(w http.ResponseWriter, r *http.Reques
 		switch {
 		case installed:
 			choice.Reason = "installed"
+		case settings.ReleaseRefusedByData(release.ReleaseID, release.BuiltAt) != nil:
+			choice.Reason = "data"
 		case err != nil:
 			choice.Reason = "arch"
 		default:

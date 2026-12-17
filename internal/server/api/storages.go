@@ -38,7 +38,7 @@ func (a *apiHandlers) listStorages(w http.ResponseWriter, r *http.Request) {
 func (a *apiHandlers) getStorage(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	nodes, _ := a.d.Store.NodesForStorageStatus()
@@ -150,8 +150,8 @@ func fillStorageNodeCapacity(status *dto.StorageNodeStatus, node *store.Node, st
 	}
 }
 
-func writeStoreErr(w http.ResponseWriter, err error) {
-	var inUse *store.StorageInUseError
+func writeStoreErr(w http.ResponseWriter, r *http.Request, err error) {
+	var inUse *store.InUseError
 	var cacheNotEmpty *store.StorageCacheNotEmptyError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -159,9 +159,7 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrCacheDeletionPending):
 		writeErr(w, http.StatusConflict, err)
 	case errors.As(err, &inUse):
-		writeProductError(w, http.StatusConflict, ErrorStorageInUse, err.Error(), map[string]any{
-			"deployment_ids": inUse.DeploymentIDs, "instance_uuids": inUse.InstanceUUIDs,
-		})
+		writeErr(w, http.StatusConflict, inUseRefusal(r, inUse))
 	case errors.As(err, &cacheNotEmpty):
 		writeProductError(w, http.StatusConflict, messages.ErrorStorageCacheNotEmpty, err.Error(), map[string]any{
 			"entries": cacheNotEmpty.Entries, "nodes": len(cacheNotEmpty.NodeUUIDs), "transferring": cacheNotEmpty.Transferring,
@@ -279,7 +277,7 @@ func (a *apiHandlers) createStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.d.Store.CreateStorage(row, targets)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	a.syncStorageNodes(created)
@@ -295,7 +293,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	current, err := a.d.Store.StorageByID(id)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if req.Export != nil && strings.TrimSpace(*req.Export) != current.Export {
@@ -382,7 +380,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 				var err error
 				selected, err = a.d.Store.StorageNodes(id)
 				if err != nil {
-					writeStoreErr(w, err)
+					writeStoreErr(w, r, err)
 					return
 				}
 			}
@@ -395,7 +393,7 @@ func (a *apiHandlers) patchStorage(w http.ResponseWriter, r *http.Request) {
 	nodesBefore, _ := a.d.Store.NodesForStorage(current)
 	updated, err := a.d.Store.UpdateStorage(id, patch)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	a.syncNodes(nodesBefore)
@@ -408,28 +406,31 @@ func (a *apiHandlers) deleteStorage(w http.ResponseWriter, r *http.Request) {
 	id := parseUint(chi.URLParam(r, "id"))
 	row, err := a.d.Store.StorageByID(id)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	models, inUse, err := a.storageRemovalScope(id)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
-	if len(inUse.DeploymentIDs) > 0 || len(inUse.InstanceUUIDs) > 0 {
-		writeStoreErr(w, inUse)
+	if inUse.Any() {
+		// What the deletion's own transaction would refuse it for, read on
+		// the read pool before anything else is done; the transaction
+		// checks again.
+		writeStoreErr(w, r, a.d.Store.StorageInUse(inUse))
 		return
 	}
 	nodes, err := a.d.Store.NodesForStorage(row)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	var writers []*store.Node
 	if proto.StorageShared(row.Type) {
 		ids, err := a.d.Store.ReadyStorageNodes(id, true)
 		if err != nil {
-			writeStoreErr(w, err)
+			writeStoreErr(w, r, err)
 			return
 		}
 		byID := make(map[uint]*store.Node, len(nodes))
@@ -443,7 +444,7 @@ func (a *apiHandlers) deleteStorage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := a.d.Store.DeleteStorage(id, models...); err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	var cleanupErr error
@@ -473,10 +474,10 @@ var storageRemovalExcludedStates = []string{
 	proto.MFDownloadRequired, proto.MFInsufficientDisk,
 }
 
-func (a *apiHandlers) storageRemovalScope(id uint) ([]uint, *store.StorageInUseError, error) {
+func (a *apiHandlers) storageRemovalScope(id uint) ([]uint, store.StorageUserIDs, error) {
 	refs, err := a.d.Store.StorageModelReferences(id, storageRemovalExcludedStates)
 	if err != nil {
-		return nil, nil, err
+		return nil, store.StorageUserIDs{}, err
 	}
 	keep := make(map[uint]bool)
 	for _, modelID := range refs.OtherModelIDs {
@@ -491,7 +492,7 @@ func (a *apiHandlers) storageRemovalScope(id uint) ([]uint, *store.StorageInUseE
 	}
 	slices.Sort(inUse.DeploymentIDs)
 	inUse.DeploymentIDs = slices.Compact(inUse.DeploymentIDs)
-	return models, &inUse, nil
+	return models, inUse, nil
 }
 
 // syncStorageNodes resends the desired state to every node a storage applies

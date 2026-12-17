@@ -179,6 +179,42 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: nvfp4-vllm-nvidia-cc100
+  display_name_zh_cn: Blackwell · NVFP4
+  display_name_en: Blackwell · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: nvidia/Qwen3.6-27B-NVFP4
+        revision: 0893e1606ff3d5f97a441f405d5fc541a6bdf404
+    - modelscope:
+        repo_id: nv-community/Qwen3.6-27B-NVFP4
+        revision: acdbbad78f6b805c7244d27dccea3e738c78a446
+  weight_bytes: 21941623844
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+  args:
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  - --max-num-seqs
+  - '96'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 # Qwen3.6-27B's W8A8 quantization is published by the vendor with a
 # best-practice file that marks it verified for Atlas A2 inference (910B) and
 # Atlas A3 inference (910C), and its model card records the accuracy run on an
@@ -445,42 +481,6 @@ specs:
     language: starlark
     resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
       : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: nvfp4-vllm-nvidia-cc100
-  display_name_zh_cn: Blackwell · NVFP4
-  display_name_en: Blackwell · NVFP4
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: nvfp4
-    sources:
-    - huggingface:
-        repo_id: nvidia/Qwen3.6-27B-NVFP4
-        revision: 0893e1606ff3d5f97a441f405d5fc541a6bdf404
-    - modelscope:
-        repo_id: nv-community/Qwen3.6-27B-NVFP4
-        revision: acdbbad78f6b805c7244d27dccea3e738c78a446
-  weight_bytes: 21941623844
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-  args:
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  - --max-num-seqs
-  - '96'
   api:
     health_endpoint: /health
     operations:

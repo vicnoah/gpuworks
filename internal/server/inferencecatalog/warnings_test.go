@@ -40,6 +40,10 @@ func TestCatalogWarningsForCallableSpecs(t *testing.T) {
 			s.Engine, s.Args = "callable", serve
 			s.API = &APIContract{Operations: chatOps, HealthEndpoint: "/healthz"}
 		}, want: []string{messages.WarningCatalogCallableMetricsUndeclared}},
+		{name: "callable with routes and a probe that needs no health endpoint", edit: func(s *InferenceSpec) {
+			s.Engine, s.Args = "callable", serve
+			s.API = &APIContract{HealthProbe: "responds", Routes: []inferenceapi.Route{{Name: "inference", Path: "/api/v4/x"}}, Metrics: &inferenceapi.Metrics{Endpoint: "/metrics"}}
+		}, want: []string{}},
 		{name: "callable with both", edit: func(s *InferenceSpec) {
 			s.Engine, s.Args = "callable", serve
 			s.API = &APIContract{Operations: chatOps, HealthEndpoint: "/healthz", Metrics: &inferenceapi.Metrics{Endpoint: "/metrics"}}
@@ -127,5 +131,27 @@ func TestCatalogWarningsFlagCallableFixedServedName(t *testing.T) {
 				t.Fatalf("params=%v error=%q, want params %v and an English fallback naming the variable", warnings[0].Params(), warnings[0].Error(), want)
 			}
 		})
+	}
+}
+
+// Routes are a callable engine's own interface; a registered engine speaks
+// the registered operations, so a spec of one that declares routes is
+// refused.
+func TestCatalogAcceptsRoutesOnlyOnCallableSpecs(t *testing.T) {
+	routes := []inferenceapi.Route{{Name: "inference", Path: "/api/v4/x"}}
+	callable := flatFixture()
+	spec := &callable.Models[0].Specs[0]
+	spec.Engine, spec.Args = "callable", []string{"--port", "${API_PORT}"}
+	spec.API = &APIContract{Routes: routes}
+	if err := ValidateFlatCatalog(&callable); err != nil {
+		t.Fatalf("callable spec with routes only: %v", err)
+	}
+	if got := callable.Models[0].Specs[0].API.Routes; len(got) != 1 || got[0].Upstream != "/api/v4/x" || len(got[0].Methods) != 1 {
+		t.Errorf("routes were not normalized: %+v", got)
+	}
+	registered := flatFixture()
+	registered.Models[0].Specs[0].API = &APIContract{Operations: []APIOperation{{Type: "openai.chat"}}, Routes: routes}
+	if err := ValidateFlatCatalog(&registered); err == nil || !strings.Contains(err.Error(), "api.routes are only for engine callable") {
+		t.Fatalf("vllm spec with routes: %v", err)
 	}
 }

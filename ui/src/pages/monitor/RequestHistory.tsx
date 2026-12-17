@@ -4,6 +4,8 @@ import type { Dayjs } from "dayjs";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import { api, type MonitorRange } from "../../api";
+import type { MemberCoverage } from "../../api/http";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 import { MONITOR_REQUEST_RESULTS, type MonitorRequest, type MonitorRequestResult } from "../../monitorRequestsApi";
 import { colors } from "../../theme/tokens";
 import { Placeholder, RequestList, type ReplicaLabels } from "./RequestView";
@@ -36,11 +38,13 @@ interface PageState {
   fromMS: number;
   toMS: number;
   total: number | null;
+  // The members the page's read did not reach.
+  coverage: MemberCoverage;
   loading: boolean;
   error: Error | null;
 }
 
-const EMPTY: PageState = { requests: [], cursors: [""], next: "", fromMS: 0, toMS: 0, total: null, loading: true, error: null };
+const EMPTY: PageState = { requests: [], cursors: [""], next: "", fromMS: 0, toMS: 0, total: null, coverage: {}, loading: true, error: null };
 
 // RequestHistory lists a deployment's finished requests a page at a time,
 // newest first: within the page's range or a picked one, by result, by
@@ -100,6 +104,7 @@ export default function RequestHistory({
           fromMS: page.from_ms ?? 0,
           toMS: page.to_ms ?? 0,
           total: index === 0 ? (page.range_total ?? null) : prev.total,
+          coverage: { partial: page.partial, unavailable_members: page.unavailable_members },
           loading: false,
           error: null,
         }));
@@ -202,6 +207,7 @@ export default function RequestHistory({
           {t("requests.reload")}
         </Button>
       </div>
+      <MemberCoverageNotice coverages={[state.coverage]} className="monitor-coverage-notice" />
       {state.error && (
         <Alert
           type="error"

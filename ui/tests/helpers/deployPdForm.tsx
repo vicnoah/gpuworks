@@ -86,11 +86,12 @@ const commonLocale = JSON.parse(
 const imagesLocale = JSON.parse(
   fs.readFileSync(new URL("../../src/i18n/locales/en/images.json", import.meta.url), "utf8"),
 );
+export const vendorLocale = JSON.parse(fs.readFileSync(new URL("../../src/i18n/locales/en/vendor.json", import.meta.url), "utf8"));
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deploy: deployLocale, common: commonLocale, images: imagesLocale } },
+  resources: { en: { deploy: deployLocale, common: commonLocale, images: imagesLocale, vendor: vendorLocale } },
   defaultNS: "common",
   interpolation: { escapeValue: false },
 });
@@ -309,7 +310,7 @@ export async function openDeployPage() {
     name: new RegExp(deployLocale.basic.targetVendor),
   });
   fireEvent.mouseDown(vendor);
-  fireEvent.click(await screen.findByTitle(deployLocale.basic.vendor.nvidia));
+  fireEvent.click(await screen.findByTitle(vendorLocale.nvidia));
 }
 
 // A PD draft is placed by the platform until the deployer switches the same

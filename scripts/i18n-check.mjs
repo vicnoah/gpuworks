@@ -330,7 +330,7 @@ for (const [index, source] of schedulerSources.entries()) {
 }
 
 // Structured API product errors keep an English fallback on the wire, while
-// the UI resolves stable codes from the common namespace. Package messages
+// The UI resolves stable codes from common or the deploy namespace. Package messages
 // declares them, one file per area; api/errors*.go add their own and alias
 // the rest. Agent runtime failures travel through the same ProductMessage API,
 // with their wire codes owned by proto. Check outcome codes (ADR 0067) are
@@ -353,19 +353,23 @@ const productErrorCodes = new Set(
   productErrorSources.flatMap((source) => [...source.matchAll(/\b(?:Error|Check)\w+\s*=\s*"([A-Z0-9_]+)"/g)].map((match) => match[1])),
 );
 if (productErrorCodes.size === 0) errors.push("no product API error codes found");
+// Deploy-only API messages must be rendered through apiErrorText. Codes used
+// by direct common lookups belong in common, including persisted event codes.
 for (const language of languages) {
-  const commonLocale = localeMaps.get(`${language}/common.json`) ?? new Map();
-  for (const code of productErrorCodes) {
-    if (!commonLocale.has(`apiError.${code}`)) errors.push(`${language}/common.json:apiError.${code}: missing product API error translation`);
+  const namespaces = ["common", "deploy"];
+  const translated = new Set();
+  for (const namespace of namespaces) {
+    for (const key of (localeMaps.get(`${language}/${namespace}.json`) ?? new Map()).keys()) {
+      if (!key.startsWith("apiError.")) continue;
+      const code = key.slice("apiError.".length);
+      if (!productErrorCodes.has(code)) errors.push(`${language}/${namespace}.json:${key}: no matching product API error code`);
+      if (translated.has(code)) errors.push(`${language}/${namespace}.json:${key}: duplicate product API error translation`);
+      translated.add(code);
+    }
   }
-}
-const translatedProductErrorCodes = new Set(
-  [...(localeMaps.get("en/common.json") ?? new Map()).keys()]
-    .filter((key) => key.startsWith("apiError."))
-    .map((key) => key.slice("apiError.".length)),
-);
-for (const code of translatedProductErrorCodes) {
-  if (!productErrorCodes.has(code)) errors.push(`en/common.json:apiError.${code}: no matching product API error code`);
+  for (const code of productErrorCodes) {
+    if (!translated.has(code)) errors.push(`${language}:apiError.${code}: missing product API error translation`);
+  }
 }
 for (const [index, source] of productErrorSources.entries()) {
   if (/[㐀-鿿]/u.test(source)) {

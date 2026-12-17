@@ -14,8 +14,13 @@ import (
 const (
 	FunctionConsole = "console" // Web UI and the management API
 	FunctionAgent   = "agent"   // node connections, install script, agent downloads
-	FunctionGateway = "gateway" // the OpenAI-compatible /v1 API
+	FunctionGateway = "gateway" // the OpenAI-compatible /v1 API and the deployments' own addresses
 )
+
+// ServePrefix starts a deployment's own address on the gateway,
+// /serve/<served name>/<path> (ADR 0139). It is a fixed prefix so that what
+// a listener serves stays a function of the path alone.
+const ServePrefix = "/serve/"
 
 // Functions lists every function in a stable order.
 var Functions = []string{FunctionConsole, FunctionAgent, FunctionGateway}
@@ -236,7 +241,7 @@ func FunctionOf(path string) string {
 		return ""
 	case path == "/api/v1/agent/connect", path == "/install.sh", strings.HasPrefix(path, "/dl/"):
 		return FunctionAgent
-	case path == "/v1", strings.HasPrefix(path, "/v1/"):
+	case path == "/v1", strings.HasPrefix(path, "/v1/"), strings.HasPrefix(path, ServePrefix):
 		return FunctionGateway
 	}
 	return FunctionConsole

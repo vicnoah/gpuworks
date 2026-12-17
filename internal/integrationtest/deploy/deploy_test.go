@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +41,12 @@ func TestDeploymentRunsThroughRealAppAndFakeDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := env.API(t)
-	body, _ := json.Marshal(map[string]any{"model_id": model.ID, "node_uuid": nodes[0].UUID, "served_name": "fake", "quick_params": map[string]any{"max_model_len": 512}})
+	body, _ := json.Marshal(map[string]any{
+		"model_id": model.ID, "node_uuid": nodes[0].UUID, "served_name": "fake", "quick_params": map[string]any{"max_model_len": 512},
+		"container_overrides": map[string]any{
+			"extra_mounts": []map[string]any{{"host_path": "/srv/datasets", "container_path": "/datasets", "read_only": true}},
+		},
+	})
 	resp, err := api.PostJSON("/api/v1/deployments", body)
 	if err != nil {
 		t.Fatal(err)
@@ -65,8 +71,11 @@ func TestDeploymentRunsThroughRealAppAndFakeDriver(t *testing.T) {
 	if len(instances) != 1 || instances[0].State != proto.InstRunning {
 		t.Fatalf("instance did not reach running: %+v", instances)
 	}
-	if ran.Name == "" || ran.Image == "" || len(ran.Mounts) == 0 || ran.Mounts[0].Target != "/model" {
+	if ran.Name == "" || ran.Image == "" || !containsMountTarget(ran.Mounts, "/model") {
 		t.Fatalf("AfterRun did not observe assembled workload: %+v", ran)
+	}
+	if !slices.Contains(ran.Mounts, runtime.Mount{Source: "/srv/datasets", Target: "/datasets", ReadOnly: true}) {
+		t.Fatalf("a mount-only override did not reach the runtime: %+v", ran.Mounts)
 	}
 	if pulled.Load() == 0 {
 		t.Fatal("deployment skipped the fake runtime image-pull path")

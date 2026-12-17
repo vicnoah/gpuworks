@@ -27,7 +27,7 @@ const scanPageTimeout = 50 * time.Second
 func (a *apiHandlers) scanStorage(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if !proto.StorageShared(row.Type) {
@@ -185,7 +185,7 @@ func (a *apiHandlers) bindingModel(source, sourceID, revision, subfolder string)
 func (a *apiHandlers) importStorageModels(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if !proto.StorageShared(row.Type) {

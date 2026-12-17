@@ -183,7 +183,12 @@ export function questionsBody(drafts: QuestionDraft[]): Record<string, unknown> 
     if (draft.type === "choice") {
       question.criteria = Object.fromEntries(lines.map((line) => {
         const at = line.indexOf(":");
-        return at < 0 ? [line, ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+        const option = (at < 0 ? line : line.slice(0, at)).trim();
+        const description = at < 0 ? "" : line.slice(at + 1).trim();
+        // A line without a description sends the option name as its
+        // description: runtimes reject an empty description, and the name is
+        // what they use for a criteria list without descriptions.
+        return [option, description || option];
       }));
     }
     out[name] = question;

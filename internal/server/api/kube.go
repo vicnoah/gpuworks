@@ -66,9 +66,15 @@ func kubeClusterDTO(c store.KubeCluster, v kubeEntryView) dto.KubeCluster {
 		NamespaceSharedWith: append([]string{}, v.sharedNS...),
 	}
 	out.State = string(enrollment.State(now))
+	if len(v.conflicts) > 0 {
+		out.Conflicts = append([]dto.KubeNodeConflict{}, v.conflicts...)
+		if out.Stalled {
+			out.StalledReason = dto.KubeStalledReasonNodeConflict
+		}
+	}
 	out.Category, out.Resources = kubeClusterCategory()
 	out.CanApply, out.CanRemove, out.OperationBlocked = kubeClusterOperations(c, v.privateAPI)
-	if v.admin && c.RevokedAt == nil {
+	if v.enrollment && c.RevokedAt == nil {
 		out.ApplyCommand = "kubectl apply -f '" + kubeManifestURL(c) + "'"
 		out.VerifyCommand = kubeVerifyCommand(c)
 	}
@@ -134,9 +140,10 @@ func (a *apiHandlers) listKubeClusters(w http.ResponseWriter, r *http.Request) {
 	rows := kubeClustersIn(all, filter, time.Now().UTC())
 	claims, _ := a.claimsFromRequest(r)
 	// The assistant reads this list as the asking administrator but never
-	// gets the apply command: it carries the enrollment token.
+	// gets the apply command: it carries the enrollment token, which goes
+	// only to whoever is offered it (enrollmentOffered).
 	admin := claims.May(auth.ActionClustersManage) && !isAssistantRead(r)
-	views, err := a.kubeEntryViews(r.Context(), rows, admin)
+	views, err := a.kubeEntryViews(r.Context(), rows, admin, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -242,7 +249,7 @@ func (a *apiHandlers) createKubeCluster(w http.ResponseWriter, r *http.Request) 
 	if a.d.Log != nil {
 		a.d.Log.Info("kubernetes cluster created", "cluster", created.Name, "uuid", created.UUID)
 	}
-	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*created}, true)
+	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*created}, true, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -265,7 +272,8 @@ func (a *apiHandlers) revokeKubeCluster(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*c}, true)
+	a.kubeConflicts.ClearCluster(c.ID)
+	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*c}, true, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -274,13 +282,17 @@ func (a *apiHandlers) revokeKubeCluster(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *apiHandlers) deleteKubeCluster(w http.ResponseWriter, r *http.Request) {
-	switch err := a.d.Store.DeleteKubeCluster(chi.URLParam(r, "uuid")); {
+	uuid := chi.URLParam(r, "uuid")
+	existing, _ := a.d.Store.KubeClusterByUUID(uuid)
+	switch err := a.d.Store.DeleteKubeCluster(uuid); {
 	case err == nil:
+		if existing != nil {
+			a.kubeConflicts.ClearCluster(existing.ID)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
-	case errors.Is(err, store.ErrKubeClusterHasNodes):
-		writeProductError(w, http.StatusConflict, ErrorKubeClusterHasNodes, "remove the cluster's nodes first", nil)
+	case writeInUse(w, r, err):
 	default:
 		writeErr(w, http.StatusInternalServerError, err)
 	}
@@ -351,6 +363,9 @@ func (a *apiHandlers) kubeEnroll(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusForbidden, ErrorKubeEnrollRefused, err.Error(), map[string]any{"reason": "unknown_token"})
 		return
 	case errors.Is(err, store.ErrKubeClusterMismatch):
+		if c, lookupErr := a.d.Store.KubeClusterByToken(req.Token); lookupErr == nil && c != nil {
+			a.kubeConflicts.Record(c.ID, req.NodeName, dto.KubeConflictOtherCluster, "")
+		}
 		writeProductError(w, http.StatusForbidden, ErrorKubeEnrollRefused, err.Error(), map[string]any{"reason": "other_cluster"})
 		return
 	case errors.Is(err, store.ErrKubeNodeTaken):
@@ -358,6 +373,9 @@ func (a *apiHandlers) kubeEnroll(w http.ResponseWriter, r *http.Request) {
 		// stops rather than take another entry's identity.
 		var taken *store.KubeNodeTakenError
 		errors.As(err, &taken)
+		if c, lookupErr := a.d.Store.KubeClusterByToken(req.Token); lookupErr == nil && c != nil {
+			a.kubeConflicts.Record(c.ID, req.NodeName, dto.KubeConflictNodeTaken, taken.Entry)
+		}
 		writeProductError(w, http.StatusForbidden, ErrorKubeEnrollRefused, err.Error(), map[string]any{"reason": "node_taken", "entry": taken.Entry})
 		return
 	case errors.Is(err, store.ErrNodeEnrollmentRefused):
@@ -369,6 +387,7 @@ func (a *apiHandlers) kubeEnroll(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	a.kubeConflicts.ClearNode(cluster.ID, node.KubeNodeName)
 	if a.d.Log != nil {
 		a.d.Log.Info("kubernetes node enrolled", "cluster", cluster.Name, "node", node.KubeNodeName, "uuid", node.UUID)
 	}

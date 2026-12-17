@@ -2,7 +2,7 @@ import type { MonitorLatency, MonitorRequestLookup, MonitorRequestLookupQuery, M
 import { monitorDistributionsURL, monitorLatencyURL, monitorRequestsURL, monitorRequestLookupURL } from "../../monitorRequestsApi";
 import type { MonitorRange } from "../../monitorRange";
 import { rangeParams } from "../../monitorRange";
-import { getJSON, type List } from "../http";
+import { getJSON, type List, type MemberCoverage } from "../http";
 import { monitorSeriesURL, type MonitorDeployment, type MonitorDeploymentSignals, type MonitorMetricSeriesInfo, type MonitorOverview, type MonitorSeries, type MonitorSeriesParams } from "../monitor";
 
 export const monitorApi = {
@@ -27,5 +27,5 @@ export const monitorApi = {
     getJSON<MonitorDistributions>(monitorDistributionsURL(range, deploymentId)),
   monitorMetrics: () => getJSON<List<MonitorMetricSeriesInfo>>("/api/v1/monitor/metrics"),
   monitorSeries: (params: MonitorSeriesParams) =>
-    getJSON<List<MonitorSeries>>(monitorSeriesURL(params)),
+    getJSON<List<MonitorSeries> & MemberCoverage>(monitorSeriesURL(params)),
 };

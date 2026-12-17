@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -94,9 +95,8 @@ func lockedFields(shape string) []string {
 // the edit compares what it is sent against it, and the deploy form fills
 // itself from it.
 //
-// The launch configuration is the stored one in full: an edit starts from
-// what the deployment runs (deploy.MaterializeInput.Base), not from what its
-// template says today, so nothing the edit does not touch can move.
+// The launch configuration comes from what the deployment runs
+// (deploy.MaterializeInput.Base), projected onto the write request.
 func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]string) (dto.DeploymentDraft, error) {
 	shape, err := deploymentShape(dep)
 	if err != nil {
@@ -115,14 +115,8 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	}
 	// The deployment's own container limits, when it states any.
 	deployment.KeepStoredContainerResources(&req, dep)
-	// The switch the deployment runs with, which an edit sends back: one
-	// stored on where its launch does not allow it is off.
-	priority, err := deployment.StoredPriorityScheduling(dep, planning.RequirementVendor(reqs), shape == deploymentShapePD)
-	if err != nil {
-		return dto.DeploymentDraft{}, err
-	}
 	healthCheck, tokenize := dep.HealthCheck, !dep.TokenizeDisabled
-	req.HealthCheck, req.TokenizeEnabled, req.PriorityScheduling = &healthCheck, &tokenize, &priority
+	req.HealthCheck, req.TokenizeEnabled = &healthCheck, &tokenize
 	if dep.VRAMLimitBytes > 0 {
 		req.VRAMLimitGiB = float64(dep.VRAMLimitBytes) / (1 << 30)
 	}
@@ -136,9 +130,11 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	if req.QuickParams == nil {
 		req.QuickParams = map[string]any{}
 	}
-	if req.ContainerOverrides, err = storedObject(dep.ContainerOverrides); err != nil {
+	storedOverrides, err := storedObject(dep.ContainerOverrides)
+	if err != nil {
 		return dto.DeploymentDraft{}, err
 	}
+	req.ContainerOverrides = deployment.DraftContainerOverrides(storedOverrides)
 	// The placement as it is read, not the column's text: a key or value no
 	// reader uses is not echoed into a draft the edit then sends back.
 	if req.Placement, err = planning.StoredPlacementDocument(dep.Placement); err != nil {
@@ -153,13 +149,23 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	}
 	stated := planning.RequirementsOfDeployment(reqs, shape != deploymentShapeSingle)
 	req.TargetVendor = stated.TargetVendor
+	var targetNode *store.Node
 	if shape == deploymentShapeSingle {
 		req.PlacementMode = "auto"
 		if stated.ManualNode != "" {
 			// A manual placement is stored as a requirement naming its node.
 			req.PlacementMode, req.NodeUUID = "manual", stated.ManualNode
-		} else if node, err := a.d.Store.NodeByID(dep.NodeID); err == nil {
-			req.NodeUUID = node.UUID
+			if dep.PriorityScheduling && req.TargetVendor == "" {
+				targetNode, err = a.d.Store.NodeByUUID(stated.ManualNode)
+			}
+		} else if dep.NodeID != 0 {
+			targetNode, err = a.d.Store.NodeByID(dep.NodeID)
+			if err == nil {
+				req.NodeUUID = targetNode.UUID
+			}
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return dto.DeploymentDraft{}, err
 		}
 	} else {
 		// A multi-node or PD deployment says whether the platform places it.
@@ -175,12 +181,18 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 			if err != nil {
 				return dto.DeploymentDraft{}, err
 			}
+			if len(req.NodeUUIDs) == 0 {
+				targetNode, req.NodeUUID = node, node.UUID
+			}
 			req.NodeUUIDs = append(req.NodeUUIDs, node.UUID)
 		}
-		if len(req.NodeUUIDs) > 0 {
-			req.NodeUUID = req.NodeUUIDs[0]
-		}
 	}
+	vendor := planning.RequirementVendor(planning.WithNodeVendor(reqs, targetNode))
+	priority, err := deployment.StoredPriorityScheduling(dep, vendor, shape == deploymentShapePD)
+	if err != nil {
+		return dto.DeploymentDraft{}, err
+	}
+	req.PriorityScheduling = &priority
 	if len(stated.Stated) > 0 {
 		req.NodeRequirements = stated.Stated
 	}
@@ -188,7 +200,19 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 	if err != nil {
 		return dto.DeploymentDraft{}, err
 	}
-	return dto.DeploymentDraft{Deployment: req, Revision: revision, Locked: lockedFields(shape)}, nil
+	templateKeys, err := deploy.SharedFlagParamKeys(dep.Engine, snapshot.ExtraArgs)
+	if err != nil {
+		return dto.DeploymentDraft{}, err
+	}
+	draft := dto.DeploymentDraft{
+		Deployment: req, Revision: revision, Locked: lockedFields(shape), TemplateParamKeys: templateKeys,
+	}
+	// These keys are a form hint. Historical argument text must still open
+	// for correction if it cannot be parsed or its engine has no dictionary.
+	if args, err := deploy.ParseArgsText(req.ExtraArgs); err == nil {
+		draft.ExtraArgParamKeys, _ = deploy.SharedFlagParamKeys(dep.Engine, args)
+	}
+	return draft, nil
 }
 
 // storedObject decodes a JSON object column; empty and null are no object.

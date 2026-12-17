@@ -69,7 +69,7 @@ func TestBatchServiceOverTheStore(t *testing.T) {
 		return batch.Reply{Status: 200, RequestID: "r", Body: []byte(`{"ok":true}`)}
 	}})
 	owner := batch.Owner{UserID: 4, APIKeyID: 40}
-	f, err := svc.Upload(owner, "in.jsonl", strings.NewReader(twoLines))
+	f, err := svc.Upload(t.Context(), owner, "in.jsonl", strings.NewReader(twoLines))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestBatchConsoleCreateGetAndDownload(t *testing.T) {
 		_ = mw.Close()
 		return multipart.NewReader(&buf, mw.Boundary())
 	}
-	created, err := console.CreateFromUpload(caller, form(map[string]string{"file": twoLines, "endpoint": "/v1/chat/completions"}))
+	created, err := console.CreateFromUpload(t.Context(), caller, form(map[string]string{"file": twoLines, "endpoint": "/v1/chat/completions"}))
 	if err != nil || created.InputFilename != "my.jsonl" || created.RequestCounts.Total != 2 || created.UserID != 2 || created.APIKeyID != 0 ||
 		!created.Cancellable || created.OutputExpiresAt != nil {
 		t.Fatalf("created = %+v err=%v", created, err)
@@ -239,7 +239,7 @@ func TestBatchConsoleCreateGetAndDownload(t *testing.T) {
 	if output == "" || completed != 2 {
 		t.Fatalf("done = %q %d", output, completed)
 	}
-	file, err := console.Download(caller, created.ID, "output")
+	file, err := console.Download(t.Context(), caller, created.ID, "output")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,22 +248,22 @@ func TestBatchConsoleCreateGetAndDownload(t *testing.T) {
 	if strings.Count(string(body), "\n") != 2 || file.Size != int64(len(body)) || !strings.HasSuffix(file.Filename, "_output.jsonl") {
 		t.Fatalf("download = %q %+v", body, file)
 	}
-	if _, err := console.Download(caller, created.ID, "error"); err == nil || err.(*api.BatchError).Code != api.ErrorBatchNotFound {
+	if _, err := console.Download(t.Context(), caller, created.ID, "error"); err == nil || err.(*api.BatchError).Code != api.ErrorBatchNotFound {
 		t.Fatalf("a batch with no error file = %v", err)
 	}
 	if _, err := console.Get(api.BatchCaller{UserID: 77}, created.ID); err == nil || err.(*api.BatchError).Status != 404 {
 		t.Fatalf("another user's batch = %v", err)
 	}
-	_, err = console.CreateFromUpload(caller, form(map[string]string{"file": twoLines + `{"custom_id":"a"}` + "\n", "endpoint": "/v1/chat/completions"}))
+	_, err = console.CreateFromUpload(t.Context(), caller, form(map[string]string{"file": twoLines + `{"custom_id":"a"}` + "\n", "endpoint": "/v1/chat/completions"}))
 	be, ok := err.(*api.BatchError)
 	if !ok || be.Code != api.ErrorBatchFileInvalid || be.Params["line"] != 3 || be.Params["reason"] != "duplicate_custom_id" {
 		t.Fatalf("invalid file = %+v", err)
 	}
-	if _, err = console.CreateFromUpload(caller, form(map[string]string{"file": twoLines, "endpoint": "/v1/embeddings"})); err == nil || err.(*api.BatchError).Code != api.ErrorBatchRequestInvalid {
+	if _, err = console.CreateFromUpload(t.Context(), caller, form(map[string]string{"file": twoLines, "endpoint": "/v1/embeddings"})); err == nil || err.(*api.BatchError).Code != api.ErrorBatchRequestInvalid {
 		t.Fatalf("endpoint mismatch = %v", err)
 	}
 	mixed := twoLines + `{"custom_id":"e","method":"POST","url":"/v1/embeddings","body":{"model":"m","input":"x"}}` + "\n"
-	_, err = console.CreateFromUpload(caller, form(map[string]string{"file": mixed}))
+	_, err = console.CreateFromUpload(t.Context(), caller, form(map[string]string{"file": mixed}))
 	if be, ok := err.(*api.BatchError); !ok || be.Code != api.ErrorBatchFileInvalid || be.Params["line"] != 3 || be.Params["reason"] != "mixed_endpoints" {
 		t.Fatalf("mixed endpoints = %+v", err)
 	}
@@ -282,6 +282,10 @@ func TestDataPlaneRoutesEachV1Path(t *testing.T) {
 		"/v1/models": "models", "/v1/key": "key", "/v1/key/x": "gateway", "/v1/keys": "gateway", "/v1/files": "batches", "/v1/files/file-1": "batches", "/v1/files/file-1/content": "batches",
 		"/v1/batches": "batches", "/v1/batches/batch_1/cancel": "batches",
 		"/v1/chat/completions": "gateway", "/v1/filesystem": "gateway", "/v1/batchesx": "gateway", "/v1/models/x": "gateway",
+		// A deployment's own address answers the platform's paths as /v1
+		// does, and sends the rest to the gateway.
+		"/serve/qwen/v1/models": "models", "/serve/qwen/v1/key": "key", "/serve/qwen/v1/batches/b_1": "batches",
+		"/serve/qwen/v1/chat/completions": "gateway", "/serve/qwen/api/v4/x": "gateway", "/serve/v1/models": "gateway",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

@@ -21,14 +21,15 @@ func (s *Service) Latency(ctx context.Context, id uint, rng time.Duration) (dto.
 	}
 	now := s.deps.now()
 	out := dto.MonitorLatency{FromMS: now.Add(-rng).UnixMilli(), ToMS: now.UnixMilli(), Segments: []dto.MonitorLatencySegment{}}
-	sums, err := src.Latency(ctx, id, out.FromMS, out.ToMS)
+	sums, sumsCover, err := src.Latency(ctx, id, out.FromMS, out.ToMS)
 	if err != nil {
 		return dto.MonitorLatency{}, fmt.Errorf("latency sums: %w", err)
 	}
-	cells, err := src.Grid(ctx, id, uxrecord.GridSegments, out.FromMS, out.ToMS)
+	cells, cellsCover, err := src.Grid(ctx, id, uxrecord.GridSegments, out.FromMS, out.ToMS)
 	if err != nil {
 		return dto.MonitorLatency{}, fmt.Errorf("latency histograms: %w", err)
 	}
+	out.Coverage = sumsCover.Join(cellsCover)
 	out.Requests = sums.Requests
 	if sums.Requests == 0 {
 		return out, nil

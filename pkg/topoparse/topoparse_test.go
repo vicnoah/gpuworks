@@ -57,6 +57,19 @@ func TestClassOf(t *testing.T) {
 		{"NV1", LinkNVLink, 1},
 		{"NV", LinkNVLink, 0},
 		{"ICN2", LinkNVLink, 2},
+		{"XL", LinkNVLink, 0},
+		{"HSW", LinkNVLink, 0},
+		{"XL4", LinkNVLink, 4},
+		{"XLA", LinkUnknown, 0},
+		{"None", LinkUnknown, 0},
+		{"UB", LinkNVLink, 0},
+		{"HPB", LinkPHB, 0},
+		{"MPB", LinkPXB, 0},
+		{"SPB", LinkPIX, 0},
+		{"INT", LinkNVLink, 0},
+		{"MT", LinkNVLink, 0},
+		{"MT4", LinkNVLink, 4},
+		{"MTA", LinkUnknown, 0},
 		{"???", LinkUnknown, 0},
 	}
 	for _, c := range cases {
@@ -224,6 +237,35 @@ func TestParseAutoAscend910CPhysicalIDs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(topo.FastCliques, [][]int{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}}) {
 		t.Fatalf("FastCliques = %v", topo.FastCliques)
+	}
+}
+
+// Real 8x Ascend 950DT `npu-smi info -t topo` capture (npu-smi 25.6.rc3.1,
+// 2026-12-09): all 8 NPUs are fully linked over UB, with CPU Affinity only
+// (no NUMA Affinity column).
+func TestParseAutoAscend950DTUBMesh(t *testing.T) {
+	raw, err := os.ReadFile("testdata/npu-smi-topo-950dt.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	topo, err := ParseAuto(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(topo.GPUs) != 8 || topo.GPUs[0].Index != 0 || topo.GPUs[7].Index != 7 {
+		t.Fatalf("GPUs = %+v", topo.GPUs)
+	}
+	if topo.Matrix[0][7].Raw != "UB" || topo.Matrix[0][7].Class != LinkNVLink {
+		t.Fatalf("UB link = %+v", topo.Matrix[0][7])
+	}
+	if !reflect.DeepEqual(topo.FastCliques, [][]int{{0, 1, 2, 3, 4, 5, 6, 7}}) {
+		t.Fatalf("FastCliques = %v, want [[0 1 2 3 4 5 6 7]]", topo.FastCliques)
+	}
+	if topo.GPUs[0].CPUAffinity != "288-383" || topo.GPUs[4].CPUAffinity != "96-191" {
+		t.Fatalf("CPU affinities = %q / %q", topo.GPUs[0].CPUAffinity, topo.GPUs[4].CPUAffinity)
+	}
+	if len(topo.NUMAGroups) != 0 {
+		t.Fatalf("NUMAGroups = %+v, want empty when topo omits NUMA", topo.NUMAGroups)
 	}
 }
 

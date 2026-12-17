@@ -22,7 +22,9 @@ func ReceiveClusterTransportPolicy(ctx context.Context, cfg Config, target Clust
 			return err
 		}
 		defer client.Close()
-		source, err := client.FetchTransportPolicy(ctx, []byte(snapshot.CertificatePEM), key)
+		source, err := retryUnavailable(ctx, func() (enrollment.TransportPolicySnapshot, error) {
+			return client.FetchTransportPolicy(ctx, []byte(snapshot.CertificatePEM), key)
+		})
 		if err != nil {
 			return err
 		}

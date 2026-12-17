@@ -61,6 +61,9 @@ type routeDeployment struct {
 	reading replyReading
 	// injectUsage: the engine is asked for usage on streamed requests.
 	injectUsage bool
+	// routes are the deployment's declared routes (custom_route.go),
+	// compiled once per rebuild from its catalog selection snapshot.
+	routes inferenceapi.RouteTable
 	// replicas counts the deployment's running replicas (an instance that
 	// serves; a multi-node follower is part of its leader's),
 	// prioritizedReplicas those of them in prioritized, and slottedReplicas
@@ -315,6 +318,7 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 	routedAt, deps, insts, nodes, drivers := rows.Generation, rows.Deployments, rows.Instances, rows.NodeUUID, rows.NodeDriver
 	byDep := make(map[uint]*routeDeployment, len(deps))
 	byName := make(map[routeKey][]*routeDeployment)
+	previous := r.current.Load()
 	for i := range deps {
 		d := &deps[i]
 		policy := deploy.NormalizeRoutingPolicy(d.RoutingPolicy)
@@ -324,7 +328,7 @@ func (r *routeTable) build() (*routeSnapshot, error) {
 			r.log.Warn("PD deployment not routed: placement cannot be read", "dep", d.ID, "err", err)
 			continue
 		}
-		rd := &routeDeployment{dep: d, id: d.ID, servedName: d.ServedName, nnodes: d.NNodes, policy: policy, nodes: nodes, drivers: drivers, pd: pd}
+		rd := &routeDeployment{dep: d, id: d.ID, servedName: d.ServedName, nnodes: d.NNodes, policy: policy, nodes: nodes, drivers: drivers, pd: pd, routes: previous.routesFor(d)}
 		byDep[d.ID] = rd
 		key := routeKey{tenant: d.TenantID, name: d.ServedName}
 		byName[key] = append(byName[key], rd)
@@ -543,4 +547,42 @@ func (r *routeTable) setOnInstanceChange(fn func(string)) {
 	r.callbackMu.Lock()
 	r.onInstanceChange = fn
 	r.callbackMu.Unlock()
+}
+
+// routesOf is the compiled routes of dep: the route snapshot's when it has
+// the deployment with the same catalog selection snapshot, else compiled
+// from the row (a deployment the snapshot does not have yet, found by the
+// selection's store fallback).
+func (p *Proxy) routesOf(dep *store.Deployment) inferenceapi.RouteTable {
+	if dep == nil {
+		return inferenceapi.RouteTable{}
+	}
+	var snap *routeSnapshot
+	if p.routes != nil {
+		snap = p.routes.current.Load()
+	}
+	return snap.routesFor(dep)
+}
+
+// deploymentRoutes compiles the routes of the API contract a deployment was
+// created with (its catalog selection snapshot). Routes are serving
+// behaviour, so a template edit reaches a deployment when the deployment
+// is updated, not before. A snapshot that names no routes is not decoded.
+func deploymentRoutes(dep *store.Deployment) inferenceapi.RouteTable {
+	if dep == nil {
+		return inferenceapi.RouteTable{}
+	}
+	return inferenceapi.CompileRoutes(inferenceapi.DeploymentRoutes(dep))
+}
+
+// routesFor is the compiled routes of d for a rebuild: the previous
+// snapshot's when its row carried the same catalog selection snapshot (a
+// comparison, not a search of the document), else compiled anew.
+func (s *routeSnapshot) routesFor(d *store.Deployment) inferenceapi.RouteTable {
+	if s != nil {
+		if rd := s.byID[d.ID]; rd != nil && rd.dep != nil && rd.dep.CatalogSelectionSnapshot == d.CatalogSelectionSnapshot {
+			return rd.routes
+		}
+	}
+	return deploymentRoutes(d)
 }

@@ -341,6 +341,7 @@ func (w *world) startServerDialAgent(t *testing.T, token, listen string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ag := agentapp.New(agentapp.Config{
 		Token: token, StateDir: w.t.TempDir(), Driver: driver, ForceDriver: "docker", ConnectMode: "server_dial", ListenAddr: listen,
+		NodeLogs: agentapp.NoNodeLogs,
 		// Two lanes, as the agent's command line defaults to: the server
 		// dials the data lane too.
 		DataLane: true,

@@ -1,0 +1,20 @@
+	NPU0	NPU1	NPU2	NPU3	NPU4	NPU5	NPU6	NPU7	CPU Affinity
+NPU0	X	UB	UB	UB	UB	UB	UB	UB	288-383
+NPU1	UB	X	UB	UB	UB	UB	UB	UB	288-383
+NPU2	UB	UB	X	UB	UB	UB	UB	UB	288-383
+NPU3	UB	UB	UB	X	UB	UB	UB	UB	288-383
+NPU4	UB	UB	UB	UB	X	UB	UB	UB	96-191
+NPU5	UB	UB	UB	UB	UB	X	UB	UB	96-191
+NPU6	UB	UB	UB	UB	UB	UB	X	UB	96-191
+NPU7	UB	UB	UB	UB	UB	UB	UB	X	96-191
+
+Legend:
+
+  X    = Self
+  SYS  = Path traversing PCIe and NUMA nodes. Nodes are connected through SMP, such as QPI, UPI.
+  PHB  = Path traversing PCIe and the PCIe host bridge of a CPU.
+  PIX  = Path traversing a single PCIe switch.
+  PXB  = Path traversing multiple PCIe switches.
+  SIO  = Path traversing the SIO bus.
+  UB   = Connection traversing UB.
+  NA   = Unknown relationship.

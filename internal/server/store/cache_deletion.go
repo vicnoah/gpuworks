@@ -7,9 +7,13 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
-var ErrCacheDeletionPending = errors.New("cache deletion is awaiting confirmation; retry cache cleanup before reusing this model file")
+// ErrCacheDeletionPending: a node has not confirmed the deletion of a cached
+// model copy in scope (CACHE_DELETION_PENDING).
+var ErrCacheDeletionPending error = messages.NewProductError(messages.ErrorCacheDeletionPending,
+	"cache deletion is awaiting confirmation; retry cache cleanup before reusing this model file", nil)
 
 // BeginCacheDeletion durably withdraws a ready file before the first remote
 // mutation. The caller holds the node eviction reservation. TransferID becomes

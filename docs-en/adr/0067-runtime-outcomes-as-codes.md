@@ -41,7 +41,11 @@ That prose cannot be localized, counted or matched reliably; the assistant depen
 - Docs: the domain glossary's "failure codes and check results" (`CONTEXT.md`), [API conventions](../reference/api-conventions.md).
 
 <!-- translation-source-sha256: a21e64b358e74e024b4f1d51e1efe87fa01c0e3e726a1de8054969333d08c930 # ADR 0067: Runtime failures and check results are codes with parameters; English text is only a fallback -->
+
 <!-- translation-source-sha256: 2be8eb2ce7eb56db7bfbdc0b2f158d01a346465f659f1d1a3db968a8c1a348f8 ## Context -->
+
 <!-- translation-source-sha256: 3eb9abb0e5d016e7233a5d388d19409160a28c21f8a699b53f9050c06f9a48e2 ## Decision -->
+
 <!-- translation-source-sha256: f73272697a0065d117be923b71a809f710c6bebbd7ff864baf5c2257f006920e ## Trade-offs -->
+
 <!-- translation-source-sha256: 9bdb7566800b24017758583db24697a065d293264e13090693e6c96943980f4f ## Consequences -->

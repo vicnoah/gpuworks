@@ -361,12 +361,16 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	if len(launch.APIContract) > 0 {
 		var contract struct {
 			HealthEndpoint string `json:"health_endpoint"`
+			HealthProbe    string `json:"health_probe"`
 		}
 		if err := json.Unmarshal(launch.APIContract, &contract); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch API contract: %w", err)
 		}
 		if strings.TrimSpace(contract.HealthEndpoint) != "" {
 			launch.HealthPath = strings.TrimSpace(contract.HealthEndpoint)
+		}
+		if strings.TrimSpace(contract.HealthProbe) == proto.HealthProbeResponds {
+			launch.HealthProbe = proto.HealthProbeResponds
 		}
 	}
 	// The engine's last word over the fully merged launch, before the merged
@@ -387,6 +391,12 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	if err := validateKVBackendLaunch(input.Engine, params); err != nil {
+		return ResolvedLaunch{}, nil, err
+	}
+	if err := ValidateImageMooncake(input.Image, params.ImageCapabilities, params.PD); err != nil {
+		return ResolvedLaunch{}, nil, err
+	}
+	if err := ValidateImageDGPUMemoryQuota(input.Image, params.ImageCapabilities, params.VRAMLimitBytes); err != nil {
 		return ResolvedLaunch{}, nil, err
 	}
 	launch.RequestedFeatures = ResolveRequestedFeatures(input.Engine.Name(), launch, params)

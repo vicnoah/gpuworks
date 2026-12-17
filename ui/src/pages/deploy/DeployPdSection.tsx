@@ -28,6 +28,7 @@ import {
   pdPolicyValue,
 } from "./deployPd";
 import PdUnitRow, { PdAutoUnitRow } from "./PdUnitFields";
+import { vendorName } from "../../vendorName";
 
 function PdRoleSection({
   role,
@@ -287,9 +288,7 @@ export default function DeployPdSection({
           message={
             pdModesForEngine(profile).length
               ? t("workbench.node.pdVendorUnsupported", {
-                  vendor: t(`basic.vendor.${vendor}`, {
-                    defaultValue: vendor?.toUpperCase(),
-                  }),
+                  vendor: vendorName(vendor, t),
                 })
               : t("pd.engineUnsupported")
           }

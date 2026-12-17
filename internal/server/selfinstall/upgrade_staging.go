@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
 // upgradeStagingName is the private directory a command-line upgrade of a
@@ -241,7 +243,7 @@ func verifyStagedFile(staged, sum string) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || linkCount(info) > 1 {
+	if !info.Mode().IsRegular() || pathtrust.LinkCount(info) > 1 {
 		return fmt.Errorf("%s is not a regular file with a single link", staged)
 	}
 	hasher := sha256.New()

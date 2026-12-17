@@ -63,7 +63,7 @@ func TestDownloadRepoClearsSidecarsLeftBesideFilesAnotherToolFinished(t *testing
 	})
 	task := proto.ModelFileTask{
 		Key: "stale-parts", Source: "huggingface", SourceID: "org/finished", Revision: "main",
-		Endpoint: server.URL, TargetPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
+		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}
 	n.reconcileModelFile(context.Background(), task)
 	deadline := time.After(30 * time.Second)

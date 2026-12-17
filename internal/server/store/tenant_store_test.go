@@ -132,22 +132,23 @@ func TestLocalAdministratorFloorIsTheDefaultTenants(t *testing.T) {
 	}
 }
 
-// A credential does not record its tenant until step 2 (API keys) or step 3
-// (sessions, platform tokens, sign-in tickets) of ADR 0094, so the account
-// behind one is read in the default tenant with the predicate written out
-// (decision 4). The default tenant's account authenticates; the second
-// tenant's reads as missing, so its session cannot be made and an API key it
-// owns finds no owner to be disabled.
-func TestCredentialOwnersAreReadInTheDefaultTenant(t *testing.T) {
+// A management session, platform token or sign-in ticket records its
+// account's tenant and the account is read there (ADR 0094 decision 4): the
+// second tenant's account signs in, holds a token and redeems a ticket in
+// its own tenant, and a credential row that names another tenant than its
+// account's reads as missing. An API key records its tenant too (ADR 0099
+// decision 4), and its owner is read in the key's tenant.
+func TestCredentialsReadTheirAccountInTheirOwnTenant(t *testing.T) {
 	st := openUserIdentitiesStore(t)
+	first := st.InTenant(DefaultTenantID)
 	second := secondTenant(t, st)
 	admin, err := st.AuthenticateUser("admin", "gpuworks-test-password-2026")
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential, _, err := st.CreateManagementSession(admin, time.Hour, 2*time.Hour)
-	if err != nil {
-		t.Fatalf("a session for the default tenant's account: %v", err)
+	credential, session, err := st.CreateManagementSession(admin, time.Hour, 2*time.Hour)
+	if err != nil || session.TenantID != DefaultTenantID {
+		t.Fatalf("a session for the default tenant's account = %+v, %v", session, err)
 	}
 	if got, _, err := st.ManagementSessionByHash(HashToken(credential)); err != nil || got.ID != admin.ID {
 		t.Fatalf("the session's account = %+v, %v; want the admin", got, err)
@@ -157,35 +158,68 @@ func TestCredentialOwnersAreReadInTheDefaultTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.CreateManagementSession(carol, time.Hour, 2*time.Hour); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a session for the second tenant's account = %v, want ErrNotFound", err)
+	credential, session, err = st.CreateManagementSession(carol, time.Hour, 2*time.Hour)
+	if err != nil || session.TenantID != 2 {
+		t.Fatalf("a session for the second tenant's account = %+v, %v; want one in tenant 2", session, err)
 	}
-	// A session row of the second tenant's account, as another process
-	// could have written it: its account is not found, so it is refused.
+	if got, _, err := st.ManagementSessionByHash(HashToken(credential)); err != nil || got.ID != carol.ID || got.TenantID != 2 {
+		t.Fatalf("the second tenant's session reads %+v, %v; want carol of tenant 2", got, err)
+	}
+	if renewed, err := st.RenewManagementSession(HashToken(credential), time.Hour); err != nil || renewed.TenantID != 2 {
+		t.Fatalf("renewing the second tenant's session = %+v, %v", renewed, err)
+	}
+	// A session row that names the default tenant for the second tenant's
+	// account, as a writer that forgot the tenant would leave it: the
+	// account is read in the row's tenant, where it is not.
 	now := time.Now().UTC()
-	if err := st.DB().Create(&ManagementSession{TokenHash: HashToken("carol-session"), UserID: carol.ID,
+	if err := st.DB().Create(&ManagementSession{TokenHash: HashToken("carol-session"), TenantID: DefaultTenantID, UserID: carol.ID,
 		ExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(2 * time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.ManagementSessionByHash(HashToken("carol-session")); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("the session of the second tenant's account = %v, want ErrNotFound", err)
+		t.Fatalf("a session naming another tenant than its account's = %v, want ErrNotFound", err)
 	}
-	token, _, err := st.CreatePlatformToken(carol.ID, "ci", PlatformTokenRead, nil)
-	if err != nil {
+
+	token, row, err := second.CreatePlatformToken(carol.ID, "ci", PlatformTokenRead, nil)
+	if err != nil || row.TenantID != 2 {
+		t.Fatalf("a token of the second tenant's account = %+v, %v", row, err)
+	}
+	if _, u, err := st.VerifyPlatformToken(token); err != nil || u.ID != carol.ID || u.TenantID != 2 {
+		t.Fatalf("the second tenant's token verifies as %+v, %v; want carol of tenant 2", u, err)
+	}
+	if rows, err := first.ListPlatformTokens(carol.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("the default tenant lists the second tenant's tokens: %+v, %v", rows, err)
+	}
+	if _, err := first.DeletePlatformToken(carol.ID, row.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the default tenant deleting the second tenant's token = %v, want ErrNotFound", err)
+	}
+	if rows, err := second.ListPlatformTokens(carol.ID); err != nil || len(rows) != 1 || rows[0].ID != row.ID {
+		t.Fatalf("the second tenant's tokens = %+v, %v; want the one", rows, err)
+	}
+
+	// A ticket naming the default tenant for carol, as a writer that forgot
+	// the tenant would leave it (the dynamic check refuses such a write from
+	// the store). Redeeming it reads carol in the default tenant, where the
+	// account is not, and touches no link.
+	if err := st.DB().Create(&SignInTicket{TenantID: DefaultTenantID, TokenHash: HashToken("carol-ticket"), UserID: carol.ID,
+		IdentityID: carolLink.ID, Source: "acme", Handle: testHandle, ExpiresAt: now.Add(time.Minute)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.VerifyPlatformToken(token); !errors.Is(err, ErrInvalidPlatformToken) {
-		t.Fatalf("the platform token of the second tenant's account = %v, want ErrInvalidPlatformToken", err)
-	}
-	ticket, err := st.IssueSignInTicket(carol.ID, carolLink.ID, "acme", testHandle, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.RedeemSignInTicket(ticket, "acme", testHandle); !errors.Is(err, ErrSignInTicketInvalid) {
-		t.Fatalf("the sign-in ticket of the second tenant's account = %v, want ErrSignInTicketInvalid", err)
+	if _, err := st.RedeemSignInTicket("carol-ticket", "acme", testHandle); !errors.Is(err, ErrSignInTicketInvalid) {
+		t.Fatalf("a ticket naming another tenant than its account's = %v, want ErrSignInTicketInvalid", err)
 	}
 	if links, err := second.ExternalIdentities(carol.ID); err != nil || len(links) != 1 || links[0].LastSignInAt != nil {
 		t.Fatalf("the refused ticket touched the second tenant's link: %+v, %v", links, err)
+	}
+	ticket, err := second.IssueSignInTicket(carol.ID, carolLink.ID, "acme", testHandle, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, err := st.RedeemSignInTicket(ticket, "acme", testHandle); err != nil || u.ID != carol.ID || u.TenantID != 2 {
+		t.Fatalf("the second tenant's ticket redeems as %+v, %v; want carol of tenant 2", u, err)
+	}
+	if links, err := second.ExternalIdentities(carol.ID); err != nil || len(links) != 1 || links[0].LastSignInAt == nil {
+		t.Fatalf("the redeemed ticket did not record the sign-in on its link: %+v, %v", links, err)
 	}
 	// An API key stores its tenant, its owner's (ADR 0099 decision 4): a key
 	// of the second tenant's account is made in that tenant and resolves

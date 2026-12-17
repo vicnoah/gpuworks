@@ -115,7 +115,16 @@ var moduleName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
 // memberAnswerer is the function module name answers the other members
 // with; nil when it has none.
 func (a *App) memberAnswerer(name string) MemberAnswerer {
-	if a == nil || a.ext == nil {
+	if a == nil {
+		return nil
+	}
+	if own := a.ownBundleAnswerer(name); own != nil {
+		return own
+	}
+	if own := a.ownObservabilityAnswerer(name); own != nil {
+		return own
+	}
+	if a.ext == nil {
 		return nil
 	}
 	return a.ext.answers[name]

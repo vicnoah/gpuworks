@@ -66,12 +66,12 @@ func TestDeleteModelsReportsEachModelAndKeepsTheOthersDeleted(t *testing.T) {
 	if !slices.Equal(gotIDs, wantIDs) {
 		t.Fatalf("outcome ids = %v, want each id once in order %v", gotIDs, wantIDs)
 	}
-	var refused *ModelReferenceError
-	if o := byID[kept.ID]; !errors.As(o.Err, &refused) || refused.AllIdle() || o.Name != "kept" {
+	var refused *InUseError
+	if o := byID[kept.ID]; !errors.As(o.Err, &refused) || refused.Code != "MODEL_IN_USE" || deletableWith(refused) || o.Name != "kept" {
 		t.Fatalf("kept = %+v", o)
 	}
 	// Without the opt-in a stopped deployment still keeps its model.
-	if o := byID[idle.ID]; !errors.As(o.Err, &refused) || !refused.AllIdle() || refused.Deployments[0].ID != stopped.ID {
+	if o := byID[idle.ID]; !errors.As(o.Err, &refused) || !deletableWith(refused) || referrerIDs(refused, "deployment")[0] != stopped.ID {
 		t.Fatalf("idle = %+v", o)
 	}
 	if o := byID[pending.ID]; !errors.Is(o.Err, ErrCacheDeletionPending) {

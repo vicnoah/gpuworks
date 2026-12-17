@@ -28,6 +28,11 @@ type residencyWorld struct {
 	// never asks that, a request or a resume wakes only the platform's.
 	heldWakes []uint
 	settling  map[uint]bool // waiting to be placed, or starting
+	overlaps  []Overlap     // cards charged more than they hold
+	// overlapLooks says, for each overlap look, whether it was narrowed to
+	// the cards the last one found.
+	overlapLooks []bool
+	overlapErr   error // what an overlap read fails with (nil: it succeeds)
 	restartLog
 }
 
@@ -63,14 +68,16 @@ func (w *residencyWorld) InstancesInFlight(instances []string) int {
 func (w *residencyWorld) Drain(id uint, instances []string, on bool) {
 	w.drains = append(w.drains, fmt.Sprintf("%d %s %v", id, strings.Join(instances, ","), on))
 }
-func (w *residencyWorld) Wake(id uint, held bool) (WakeResult, error) {
+func (w *residencyWorld) Wake(id uint, held bool, record map[string]any) (WakeResult, error) {
 	w.wakeCalls = append(w.wakeCalls, id)
 	if held {
 		w.heldWakes = append(w.heldWakes, id)
 	}
 	if w.fitsNow[id] {
 		w.asleep[id] = false
-		return WakeResult{Woken: []string{fmt.Sprintf("i-%d", id)}}, nil
+		woken := []string{fmt.Sprintf("i-%d", id)}
+		w.recordWake(id, record, woken)
+		return WakeResult{Woken: woken}, nil
 	}
 	return WakeResult{Waiting: []string{fmt.Sprintf("i-%d", id)}}, nil
 }
@@ -180,67 +187,6 @@ func TestOnlineTakesItsCardsFromOfflineAndOfflineTakesThemBackOnARequest(t *test
 	}
 	if _, ok := e.res.preempted[offline]; !ok {
 		t.Fatal("offline left the resume queue before it woke")
-	}
-}
-
-func TestSharedDeploymentsTakeTurnsAndDrain(t *testing.T) {
-	w := newResidencyWorld()
-	const a, b = 1, 2
-	w.levels[a], w.levels[b] = pol(yieldpolicy.TimeSlice), pol(yieldpolicy.TimeSlice)
-	w.asleep[b] = true
-	w.activity[a] = Activity{InFlight: 2, LastRequest: t0}
-	w.inFlight["a-1"] = 2
-	w.blocking[b] = Blocking{Holders: []Holder{{DeploymentID: a, Policy: pol(yieldpolicy.TimeSlice), Instances: []string{"a-1"}}}}
-	e, c := newResidencyEvaluator(w, t0)
-	e.res.awakeAt[a] = t0
-	w.waiters = []Waiter{{DeploymentID: b, Policy: pol(yieldpolicy.TimeSlice), Since: t0}}
-
-	c.t = t0.Add(time.Minute)
-	e.residency(c.t)
-	if len(w.yields)+len(w.drains) != 0 {
-		t.Fatalf("a took b's cards before its turn: yields %v drains %v", w.yields, w.drains)
-	}
-	c.t = t0.Add(2*time.Minute + wakeRepeat)
-	e.residency(c.t)
-	if !slices.Equal(w.drains, []string{"1 a-1 true"}) || len(w.yields) != 0 {
-		t.Fatalf("a busy shared holder must drain first: drains %v yields %v", w.drains, w.yields)
-	}
-	// Its requests finish within the drain: it sleeps without cutting any off.
-	w.activity[a] = Activity{LastRequest: c.t}
-	w.inFlight["a-1"] = 0
-	c.t = c.t.Add(10 * time.Second)
-	e.residency(c.t)
-	if !slices.Equal(w.yields, []string{"1 abort=false"}) || !slices.Equal(w.drains, []string{"1 a-1 true", "1 a-1 false"}) {
-		t.Fatalf("after draining: yields %v drains %v", w.yields, w.drains)
-	}
-	if got := w.eventsFor(a); !slices.Equal(got, []string{"1 AUTO_SLEEP preempt/turn"}) {
-		t.Fatalf("a's events = %v", got)
-	}
-}
-
-func TestADrainThatRunsOverCutsTheRestOff(t *testing.T) {
-	w := newResidencyWorld()
-	const a, b = 1, 2
-	w.levels[a], w.levels[b] = pol(yieldpolicy.TimeSlice), pol(yieldpolicy.Idle)
-	w.asleep[b] = true
-	w.activity[a] = Activity{InFlight: 1, LastRequest: t0}
-	w.inFlight["a-1"] = 1
-	w.blocking[b] = Blocking{Holders: []Holder{{DeploymentID: a, Policy: pol(yieldpolicy.TimeSlice), Instances: []string{"a-1"}}}}
-	w.waiters = []Waiter{{DeploymentID: b, Policy: pol(yieldpolicy.Idle), Since: t0}}
-	e, c := newResidencyEvaluator(w, t0)
-	e.residency(c.t)
-	if !slices.Equal(w.drains, []string{"1 a-1 true"}) {
-		t.Fatalf("drains = %v", w.drains)
-	}
-	c.t = c.t.Add(29 * time.Second)
-	e.residency(c.t)
-	if len(w.yields) != 0 {
-		t.Fatalf("cut off before the drain time: %v", w.yields)
-	}
-	c.t = c.t.Add(time.Second)
-	e.residency(c.t)
-	if !slices.Equal(w.yields, []string{"1 abort=true"}) {
-		t.Fatalf("an overrun drain was not cut off: %v", w.yields)
 	}
 }
 
@@ -537,41 +483,6 @@ func TestAReplicaWaitingToBePlacedHasTheHolderYield(t *testing.T) {
 	}
 }
 
-// A holder still starting is asked nothing, whatever ranks the waiter has:
-// it has served nothing yet. Once it serves, its idle time counts from then.
-func TestAHolderStillStartingIsNotAskedToYield(t *testing.T) {
-	w := newResidencyWorld()
-	const batch, nightly = 1, 2
-	w.levels[batch], w.levels[nightly] = pol(yieldpolicy.Anytime), pol(yieldpolicy.TimeSlice)
-	w.asleep[batch] = true
-	starting := Holder{DeploymentID: nightly, Policy: pol(yieldpolicy.TimeSlice), Instances: []string{"n-1"}, Starting: true}
-	w.blocking[batch] = Blocking{Holders: []Holder{starting}}
-	w.waiters = []Waiter{{DeploymentID: batch, Policy: pol(yieldpolicy.Anytime), Since: t0}}
-	e, c := newResidencyEvaluator(w, t0)
-	c.t = t0.Add(time.Hour)
-	e.residency(c.t)
-	if len(w.yields) != 0 {
-		t.Fatalf("a starting holder was put to sleep: %v", w.yields)
-	}
-	if after, ok := e.residencyDue(); !ok || after != startingPoll {
-		t.Fatalf("next look in %v (%v), want the starting poll", after, ok)
-	}
-	// It serves now: idle for its 30 s from here, not from an hour ago.
-	starting.Starting = false
-	w.blocking[batch] = Blocking{Holders: []Holder{starting}}
-	e.residency(c.t)
-	c.t = c.t.Add(29 * time.Second)
-	e.residency(c.t)
-	if len(w.yields) != 0 {
-		t.Fatalf("yielded before 30 s of serving idle: %v", w.yields)
-	}
-	c.t = c.t.Add(time.Second)
-	e.residency(c.t)
-	if !slices.Equal(w.yields, []string{"2 abort=false"}) {
-		t.Fatalf("did not yield once idle 30 s after starting: %v", w.yields)
-	}
-}
-
 // A schedule names its IANA zone, or the server's own when it names none; a
 // zone the server does not know is an error, never another zone.
 func TestScheduleLocation(t *testing.T) {
@@ -603,114 +514,5 @@ func TestAHolderScalingUpStillYieldsItsRunningReplica(t *testing.T) {
 	e.residency(c.t)
 	if !slices.Equal(w.yields, []string{"1 abort=true"}) {
 		t.Fatalf("batch's running replica did not give way while another replica of it started: %v", w.yields)
-	}
-}
-
-// A holder put to sleep for one waiter is not put to sleep again for
-// another while that sleep lands: the cards are the first one's.
-func TestAHolderYieldsOnceForTheFirstWaiter(t *testing.T) {
-	w := newResidencyWorld()
-	const batch, chat, nightly = 1, 2, 3
-	w.levels[batch], w.levels[chat], w.levels[nightly] = pol(yieldpolicy.Anytime), pol(yieldpolicy.Idle), pol(yieldpolicy.TimeSlice)
-	w.asleep[batch] = true
-	w.activity[chat] = Activity{LastRequest: t0}
-	holder := Blocking{Holders: []Holder{{DeploymentID: chat, Policy: pol(yieldpolicy.Idle), Instances: []string{"c-1"}}}}
-	w.blocking[batch], w.blocking[nightly] = holder, holder
-	e, c := newResidencyEvaluator(w, t0)
-	e.res.preempted[batch] = t0
-	for i := 1; i <= 13; i++ {
-		c.t = t0.Add(time.Duration(i*5) * time.Second)
-		if i == 4 {
-			w.waiters = []Waiter{{DeploymentID: nightly, Policy: pol(yieldpolicy.TimeSlice), Since: c.t, Place: true}}
-		}
-		e.residency(c.t)
-	}
-	if !slices.Equal(w.yields, []string{"2 abort=false"}) || w.params[len(w.params)-1]["for_deployment"] != uint(nightly) {
-		t.Fatalf("yields %v params %v, want chat to yield once, for the replica waiting to be placed", w.yields, w.params)
-	}
-}
-
-// Once a holder is put to sleep for a waiter, the arbiter looks again on the
-// yield poll until the waiter is awake, rather than waiting for a nudge.
-func TestAYieldInFlightIsPolledUntilTheWaiterWakes(t *testing.T) {
-	w := newResidencyWorld()
-	const online, batch = 1, 2
-	w.levels[online], w.levels[batch] = pol(yieldpolicy.Idle), pol(yieldpolicy.Anytime)
-	w.asleep[online] = true
-	w.activity[batch] = Activity{InFlight: 1, LastRequest: t0}
-	w.blocking[online] = Blocking{Holders: []Holder{{DeploymentID: batch, Policy: pol(yieldpolicy.Anytime), Instances: []string{"b-1"}}}}
-	w.waiters = []Waiter{{DeploymentID: online, Policy: pol(yieldpolicy.Idle), Since: t0}}
-	e, c := newResidencyEvaluator(w, t0)
-	e.residency(c.t)
-	if !slices.Equal(w.yields, []string{"2 abort=true"}) {
-		t.Fatalf("yields %v", w.yields)
-	}
-	if after, ok := e.residencyDue(); !ok || after != yieldPoll {
-		t.Fatalf("next look in %v (%v), want the yield poll", after, ok)
-	}
-	// The waiter is awake: no more polling on its account.
-	w.asleep[online] = false
-	w.waiters = nil
-	e.residency(c.t.Add(time.Second))
-	if after, ok := e.residencyDue(); ok && after <= yieldPoll {
-		t.Fatalf("still polling every %v after the waiter woke", after)
-	}
-}
-
-// A yield-poll look is at the waiting wake the yield made room for alone:
-// another deployment's waiting wake is left to the nudges and the tick, so
-// a fleet with many waiting wakes is not walked four times a second. Once
-// the waiter wakes the poll stops; a look due for anything else is whole.
-func TestAYieldPollLooksOnlyAtTheWaiterItIsFor(t *testing.T) {
-	w := newResidencyWorld()
-	const online, batch, other = 1, 2, 5
-	w.levels[online], w.levels[batch] = pol(yieldpolicy.Idle), pol(yieldpolicy.Anytime)
-	w.asleep[online] = true
-	w.activity[batch] = Activity{InFlight: 1, LastRequest: t0}
-	w.blocking[online] = Blocking{Holders: []Holder{{DeploymentID: batch, Policy: pol(yieldpolicy.Anytime), Instances: []string{"b-1"}}}}
-	w.waiters = []Waiter{{DeploymentID: online, Policy: pol(yieldpolicy.Idle), Since: t0}}
-	w.waits = []WaitingWake{
-		{DeploymentID: other, Instances: []string{"o-1"}, Since: t0},
-		{DeploymentID: online, Instances: []string{"i-1"}, Since: t0},
-	}
-	e, c := newResidencyEvaluator(w, t0)
-	e.residency(c.t)
-	if !slices.Equal(w.yields, []string{"2 abort=true"}) {
-		t.Fatalf("yields %v", w.yields)
-	}
-
-	// The sleep has not landed: the poll looks at the waiter's wake, only.
-	w.orders = nil
-	c.t = c.t.Add(yieldPoll)
-	e.due(c.t)
-	if !slices.Equal(w.orders, []string{"wake-waiting 1 [i-1]"}) {
-		t.Fatalf("orders on a yield poll = %v, want the waiter's waiting wake alone", w.orders)
-	}
-	if after, ok := e.residencyDue(); !ok || after != yieldPoll {
-		t.Fatalf("next look in %v (%v), want the yield poll again", after, ok)
-	}
-
-	// It lands and the waiter wakes: the poll stops.
-	w.orders = nil
-	w.fits[online] = []string{"i-1"}
-	w.asleep[online] = false
-	c.t = c.t.Add(yieldPoll)
-	e.due(c.t)
-	if !slices.Equal(w.orders, []string{"wake-waiting 1 [i-1]"}) {
-		t.Fatalf("orders = %v", w.orders)
-	}
-	if got := w.eventsFor(online); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "1 AUTO_WAKE") {
-		t.Fatalf("waiter events %v, want its wake recorded", got)
-	}
-	if after, ok := e.residencyDue(); ok && after <= yieldPoll {
-		t.Fatalf("still polling every %v after the waiter woke", after)
-	}
-
-	// A look due for something else is whole: every waiting wake.
-	w.orders = nil
-	e.res.next = c.t
-	e.due(c.t)
-	if !slices.Contains(w.orders, "wake-waiting 5 [o-1]") {
-		t.Fatalf("orders on a full look = %v, want every waiting wake", w.orders)
 	}
 }

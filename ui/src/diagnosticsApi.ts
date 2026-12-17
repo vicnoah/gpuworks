@@ -30,7 +30,7 @@ export interface DebugSession {
   deployment_ids: number[];
   nodes: DebugSessionNode[];
   open: boolean;
-  // deadline, size_limit or stopped.
+  // deadline, size_limit, stopped, leader_change or server_stopped.
   ended?: string;
   ended_at?: string;
   server_log_bytes: number;
@@ -77,9 +77,16 @@ export interface DiagnosticsBundle {
   doctor: boolean;
   // running, ready or failed.
   state: string;
+  // Why a failed collection failed, when the server knows; error is then
+  // its English fallback.
+  code?: string;
   error?: string;
   size_bytes: number;
   items: DiagnosticsBundleItem[];
+  /** The control-plane member that keeps the collection; absent on a single server. */
+  member?: string;
+  /** The member left the items out of the list to fit its answer; the archive holds them all. */
+  items_omitted?: boolean;
 }
 
 export interface DiagnosticsBundlesLimits {
@@ -92,6 +99,8 @@ export interface DiagnosticsBundlesLimits {
 
 export interface DiagnosticsBundles {
   bundles: DiagnosticsBundle[];
+  /** Control-plane members that did not answer; their collections are not listed. */
+  unavailable_members?: string[];
   limits: DiagnosticsBundlesLimits;
 }
 

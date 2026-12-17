@@ -44,9 +44,35 @@ Each number is the end-to-end time of one request producing H.264 with an audio 
 - The Turbo and FastH3 profiles use `vllm/vllm-omni:minimax-h3-image` (vLLM 0.33.0 with vLLM-Omni), which upstream released with MiniMax-H3-Image. Neither the GPUWorks 0.30 runner nor upstream v0.32.0 accepts the FastH3 Omni checkpoint.
 - The offload profiles keep most weights in pinned host memory, and the template lifts the `memlock` limit for them. Container nodes without Docker (udocker/runveil) do not apply that setting and use the host process's existing limit; they also pass large results between processes slowly, so long videos can time out.
 
+## Moore Threads MTT S4000 profile
+
+- Verified on 4 × MTT S4000 48 GiB (MUSA 5.1.0, host driver `5.2.0-server`, vLLM-Omni 0.30.0, image `gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm-omni0.30.0-r2`). Downloads only the `FL2VA` directory (144.05 GB).
+- Runs `TP=4` with module-level `--enable-cpu-offload` (blocking D2H without pinned host memory), tiled single-rank `VideoVAE` (`--vae-use-tiling`), CPU `AudioVAE` (avoiding `aten::_conv_depthwise2d`, which `torch_musa` does not implement), and `TORCH_SDPA`.
+- Measured (2026-12-09): cold start 252 s; generating a `640×360`, `16:9`, 4 s, 24 fps H.264 video with 32 kHz stereo AAC audio (107 frames, 1.9 MB) completed in **344 s** end-to-end (50 DiT steps at 3.32 s/step, 10 s VideoVAE decode, 0.66 s CPU AudioVAE decode) with **25,105 MiB / 49,152 MiB** peak VRAM per GPU across all four cards.
+- Output frame rate is fixed at `24 fps`, duration must be `4–15 s`, and text-only requests require `aspect_ratio` (the Playground sends `16:9` by default).
+
 ## Known boundaries
 
 - This profile accepts exactly four 910B4 GPUs with at least 32 GiB each. Other GPU counts and models are not inferred from a single machine result.
 - A 768-pixel short edge may run out of memory during the final VAE decode.
 - TP8 caused excessive host-memory pressure before weight sharding and is not published as a supported profile.
 - The template downloads only the required `FL2VA` repository directory. If the same revision of the complete repository is already cached on the node, GPUWorks reuses it.
+
+## GPUWorks benchmark results
+
+### Ampere+ · BF16 · 2 GPUs · Turbo 4-step (`bf16-vllm-nvidia-2x-turbo4`) · GeForce RTX 3090 × 2 (24.0 GiB per device)
+
+Measurement recorded on 2026-12-08 (UTC+8). Engine `vllm` (framework version unlabelled by the image), image `vllm/vllm-omni:minimax-h3-image`. Deployment parallelism was `TP=2`. Profile launch options include `--tensor-parallel-size 2`, `--enforce-eager`, `--gpu-memory-utilization 0.98`.
+
+Weights came from `MiniMax/MiniMax-H3` on ModelScope. The recorded weight revision was `57559a6720dd`. Requests went through the GPUWorks gateway. A successful probe preceded the per-point warm-ups (1 at concurrency 1).
+
+Video generation (including polling and artifact retrieval)
+Requested resolution `1344x768`, Requested video duration (s) `5`, Requested aspect ratio `16:9`.
+
+| Client concurrency | Valid requests | End-to-end latency p50 | End-to-end throughput | Mean end-to-end latency | Max end-to-end latency | Batch wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 176.415 s | 0.006 req/s | 176.230 s | 176.621 s | 528.695 s |
+
+In the measurement, concurrency 1 submitted 3 and kept 3. All measured requests succeeded. P50 summarizes the small samples shown in the table.
+
+The mounted Turbo LoRA was `minimax_h3_fl2v_turbo_4step_v1.3_768p_bf16.safetensors` from Hugging Face `lightx2v/Minimax-h3-Turbo` at pin `30f485ed874a`. Its SHA-256 was verified.

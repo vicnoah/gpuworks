@@ -130,25 +130,41 @@ func (s *Store) LoadDataRetention(fallback DataRetention) (DataRetention, error)
 	if raw == "" {
 		return fallback, nil
 	}
-	// A broken value is the configuration's, as before: it is not a failure
-	// to read, and the setting page's next save replaces it.
-	var out DataRetention
-	if json.Unmarshal([]byte(raw), &out) == nil && out.Validate() == nil {
-		return out, nil
+	return DecodeDataRetention(fallback)(raw)
+}
+
+// DecodeDataRetention reads a stored value of the setting. A broken value is
+// the configuration's (fallback), as before: it is not a failure to read,
+// and the setting page's next save replaces it.
+func DecodeDataRetention(fallback DataRetention) func(raw string) (DataRetention, error) {
+	return func(raw string) (DataRetention, error) {
+		var out DataRetention
+		if json.Unmarshal([]byte(raw), &out) == nil && out.Validate() == nil {
+			return out, nil
+		}
+		return fallback, nil
 	}
-	return fallback, nil
+}
+
+// EncodeDataRetention validates r and returns the setting's stored value.
+func EncodeDataRetention(r DataRetention) (string, error) {
+	if err := r.Validate(); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // SetDataRetention validates and stores the setting.
 func (s *Store) SetDataRetention(r DataRetention) error {
-	if err := r.Validate(); err != nil {
-		return err
-	}
-	b, err := json.Marshal(r)
+	raw, err := EncodeDataRetention(r)
 	if err != nil {
 		return err
 	}
-	return s.SetSetting(SettingDataRetention, string(b))
+	return s.SetSetting(SettingDataRetention, raw)
 }
 
 // EnsureDataRetention stores initial, the configured defaults, unless the

@@ -70,7 +70,11 @@ Moving every template to the official runner right now is not possible: it means
 - This ADR does not change the image catalog, image selection at deploy time or pull order (ADRs 0019, 0038 and 0048 stand), nor how installed servers read templates.
 
 <!-- translation-source-sha256: c0507e950a7a162d906f68e6e60c5b2028693c0f569e29c0235e530938cb23f8 # ADR 0130: Built-in Templates Use the Official Runner by Default; A Model's Day-0 Image May Be an Exception, but It Must Be Registered and Pinned, and the Spec Moves Once an Official Tier Ships a Release -->
+
 <!-- translation-source-sha256: c4f72162e7f02d39ad2f6ef2f0f9e82473abfe7678a206cdecdf1b9c71d3bcc3 ## Background -->
+
 <!-- translation-source-sha256: 3969cac3ffd611113ae960bd1cf7f9a99b2dbddf2991eac00002f44029b0094e ## Decision -->
+
 <!-- translation-source-sha256: d143e6151a3098037a62632ac78dc75fb52fb2fa352196a78ad03053d7d1dde0 ## Options Not Taken -->
+
 <!-- translation-source-sha256: 897b414cdfd578053d4fbcdc4e8d352bbd99e3db263c8e46cc8e1283898dc4c0 ## Consequences -->

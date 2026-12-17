@@ -7,9 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -33,8 +30,8 @@ import (
 )
 
 // handoverCluster is three `gpuworks serve` members (newThreeMemberServeCluster)
-// with agents in the test process that reach them through one entry, as
-// agents reach a cluster through its VIP or load balancer.
+// with agents in the test process that reach them through one entry, a load
+// balancer that removes members by readyz (handoverEntry).
 type handoverCluster struct {
 	// root is the test the cluster belongs to: a member started again
 	// during a subtest must outlive that subtest.
@@ -91,96 +88,6 @@ type handoverCluster struct {
 func (c *handoverCluster) logf(format string, args ...any) {
 	if c.root != nil {
 		c.root.Logf(format, args...)
-	}
-}
-
-// handoverEntry forwards each TCP connection to the first member in order
-// that accepts one: an entry in front of the members. A member that stops or
-// is frozen refuses or does not answer, and the agent's next dial reaches
-// another member.
-type handoverEntry struct {
-	listener net.Listener
-	order    atomic.Pointer[[]string]
-	mu       sync.Mutex
-	conns    map[net.Conn]string
-}
-
-func newHandoverEntry(t *testing.T, addresses []string) *handoverEntry {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &handoverEntry{listener: listener, conns: map[net.Conn]string{}}
-	e.prefer(addresses)
-	go e.serve()
-	t.Cleanup(func() {
-		_ = listener.Close()
-		e.mu.Lock()
-		for c := range e.conns {
-			_ = c.Close()
-		}
-		e.mu.Unlock()
-	})
-	return e
-}
-
-func (e *handoverEntry) url() string { return "http://" + e.listener.Addr().String() }
-
-// prefer sets the order in which the entry tries the members.
-func (e *handoverEntry) prefer(addresses []string) {
-	order := append([]string(nil), addresses...)
-	e.order.Store(&order)
-}
-
-func (e *handoverEntry) serve() {
-	for {
-		client, err := e.listener.Accept()
-		if err != nil {
-			return
-		}
-		go e.forward(client)
-	}
-}
-
-func (e *handoverEntry) forward(client net.Conn) {
-	var upstream net.Conn
-	var target string
-	for _, address := range *e.order.Load() {
-		conn, err := net.DialTimeout("tcp", address, time.Second)
-		if err == nil {
-			upstream, target = conn, address
-			break
-		}
-	}
-	if upstream == nil {
-		_ = client.Close()
-		return
-	}
-	e.mu.Lock()
-	e.conns[client], e.conns[upstream] = target, target
-	e.mu.Unlock()
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(upstream, client); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(client, upstream); done <- struct{}{} }()
-	<-done
-	_ = client.Close()
-	_ = upstream.Close()
-	e.mu.Lock()
-	delete(e.conns, client)
-	delete(e.conns, upstream)
-	e.mu.Unlock()
-}
-
-// cut closes every connection the entry forwards to address, as a member
-// whose process is gone ends them; a frozen process keeps its sockets open.
-func (e *handoverEntry) cut(address string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for c, target := range e.conns {
-		if target == address {
-			_ = c.Close()
-		}
 	}
 }
 
@@ -255,6 +162,7 @@ func (c *handoverCluster) addAgent(t *testing.T, name string, cards int, ports p
 	t.Cleanup(func() { _ = agentLog.Close() })
 	a := &handoverAgent{name: name, uuid: created.Node.UUID, driver: driver, stateDir: state}
 	ag := agentapp.New(agentapp.Config{
+		NodeLogs:  agentapp.NoNodeLogs,
 		ServerURL: c.entry.url(), Token: created.Token, StateDir: state, Driver: driver, ForceDriver: "docker",
 		Prober: &gpu.FixedProber{GPUs: gpus, VendorName: "nvidia"}, DataLane: true, EnginePorts: &ports,
 		NetworkInterfaceResolver: func(string) (string, error) { return "fake0", nil },

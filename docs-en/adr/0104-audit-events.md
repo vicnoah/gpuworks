@@ -156,8 +156,13 @@ Not implemented. This ADR adds no table kind, so it does not wait for steps 1 an
 7. Docs: `docs/reference/api.md` (the new route; `PUT /api/v1/data-retention` gains the optional field `audit_days`, whose absence keeps the current value), upgrade notes in `docs/how-to/upgrade-and-compatibility.md` stating the three behaviour changes (one more insert per management write, a write failing when its audit insert fails, the `audit` marker refusing a downgrade to a release that does not know it), the `audit` marker in the CLI reference, `configuration.md` (data retention), `plugin-protocol.md`, `docs/dev/extensions.md`; `gpuworks audit verify` in `docs/reference/cli.md`; the export format and the canonical encoding in the reference docs; en/zh text for the new codes `AUDIT_ACTION_NOT_OWNED`, `AUDIT_REQUEST_UNKNOWN` and `AUDIT_CHAIN_BROKEN`; the terms in `CONTEXT.md`.
 
 <!-- translation-source-sha256: 8da6096c4948a1658aea96e6a22f800eebbe57e0be9f0c2c8a4c1492d672a2d6 # ADR 0104: Audit Events Are Appended in the Same Transaction as the Core's Write and Linked in a Hash Chain: Who, in Which Tenant, on What, Did What, With What Result -->
+
 <!-- translation-source-sha256: b043a787c9444dbd9644d490ef261a41983a979dbc801b47c4db9671ea3890f8 ## Background -->
+
 <!-- translation-source-sha256: 016ea9244a0ad22830638500f165be5475fefbd6f5b855506dbe9b6e95171063 ## Decision -->
+
 <!-- translation-source-sha256: 407e818c5b6074f303e602ca7c7099c79c0faad19049427792aed11a046a811a ## Extension level -->
+
 <!-- translation-source-sha256: 688deaba7fc14bdbe76d48150cefe8d989787d5035ab6824eea7e0d7c2dfeaf6 ## Trade-offs -->
+
 <!-- translation-source-sha256: dead90684e632923f992ba365ac1d532908085acfe21fd13e4ce55e41fb86949 ## Implementation status -->

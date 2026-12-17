@@ -47,6 +47,9 @@ func (c *createState) checkRequest() error {
 	if err := ValidateHealthCheckThreshold(c.req); err != nil {
 		return invalid(err)
 	}
+	if err := ValidateRequestContainerOverrides(c.req.ContainerOverrides, ""); err != nil {
+		return invalid(err)
+	}
 	if err := c.s.ValidateMountModels(c.req); err != nil {
 		return invalid(err)
 	}

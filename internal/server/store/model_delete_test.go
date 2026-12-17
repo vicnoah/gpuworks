@@ -28,19 +28,19 @@ func TestAModelGoesWithTheStoppedDeploymentsThatNameIt(t *testing.T) {
 	}
 
 	_, err = s.DeleteModel(model.ID, false, PlatformProcess)
-	var refused *ModelReferenceError
-	if !errors.As(err, &refused) || !errors.Is(err, ErrReferenced) {
-		t.Fatalf("err = %v, want a ModelReferenceError", err)
+	refused := inUseOf(t, err, "MODEL_IN_USE")
+	if !errors.Is(err, ErrReferenced) {
+		t.Fatalf("err = %v, want ErrReferenced", err)
 	}
-	if len(refused.Deployments) != 2 || !refused.AllIdle() || refused.Deployments[0].Name != "a" || refused.Deployments[0].State != DeployStopped || refused.Deployments[0].Instances != 0 {
-		t.Fatalf("refusal = %+v", refused.Deployments)
+	if g, _ := refused.Group("deployment"); len(g.Items) != 2 || !g.DeletableWith || g.Items[0].Name != "a" || g.Items[0].State != string(DeployStopped) || g.Items[0].Instances != 0 {
+		t.Fatalf("refusal = %+v", g)
 	}
 
 	for _, leftover := range []string{proto.InstFailed, proto.InstStopped, proto.InstRunning} {
 		if err := s.DB().Create(&Instance{TenantID: DefaultTenantID, UUID: "left-" + leftover, DeploymentID: stopped[0].ID, State: leftover}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DeleteModel(model.ID, true, PlatformProcess); !errors.As(err, &refused) || refused.AllIdle() || refused.Deployments[0].Instances != 1 {
+		if _, err := s.DeleteModel(model.ID, true, PlatformProcess); !errors.As(err, &refused) || deletableWith(refused) || refusedInstances(refused, stopped[0].ID) != 1 {
 			t.Fatalf("a stopped deployment with a %s row left did not refuse: %v", leftover, err)
 		}
 		if _, err := s.GetModel(model.ID); err != nil {

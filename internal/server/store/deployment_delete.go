@@ -9,9 +9,10 @@ import (
 // deleteDeploymentsTx removes the deployments ids and the rows that hang off
 // them in tx, one statement per table however many deployments there are
 // (docs/dev/batch-operations.md, Scale), and returns what each leaves to
-// announce. Instance events are deployment-owned history and go with them;
-// their names stay behind in DeletedDeployment for the usage and statistics
-// they leave. It fails with ErrNotFound when any of them is not there; the
+// announce. Their instances go through deleteInstancesTx once for the whole
+// set; the instances' events stay, as history that only retention removes.
+// The deployments' names stay behind in DeletedDeployment for the usage and
+// statistics they leave. It fails with ErrNotFound when any of them is not there; the
 // caller's transaction then rolls back whatever was written.
 func deleteDeploymentsTx(tx *gorm.DB, ids []uint) (map[uint]deletedDeployment, error) {
 	ids = sortedUnique(ids)
@@ -43,20 +44,23 @@ func deleteDeploymentsTx(tx *gorm.DB, ids []uint) (map[uint]deletedDeployment, e
 			return nil, err
 		}
 	}
-	var insts []Instance
-	if err := acrossTenants(tx).db.Where("deployment_id IN ?", ids).Order("id").Find(&insts).Error; err != nil {
+	var instIDs []uint
+	if err := acrossTenants(tx).db.Model(&Instance{}).Where("deployment_id IN ?", ids).Order("id").Pluck("id", &instIDs).Error; err != nil {
 		return nil, err
 	}
-	for i := range insts {
-		inst := &insts[i]
-		removed, err := deleteInstanceRecords(tx, inst)
-		if err != nil {
-			return nil, err
-		}
+	insts, removed, err := deleteInstancesTx(tx, instIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, inst := range insts {
 		gone := out[inst.DeploymentID]
 		gone.instances = append(gone.instances, inst.UUID)
-		gone.removals = append(gone.removals, removed...)
 		out[inst.DeploymentID] = gone
+	}
+	for _, ev := range removed {
+		gone := out[ev.DeploymentID]
+		gone.removals = append(gone.removals, ev)
+		out[ev.DeploymentID] = gone
 	}
 	if err := acrossTenants(tx).db.Where("deployment_id IN ?", ids).Delete(&DeploymentNodeRequirement{}).Error; err != nil {
 		return nil, err

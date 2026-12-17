@@ -28,9 +28,22 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
+	// Every full pass completes this member's data-class files and cleans
+	// up, also one whose self-check finds the publication current and
+	// stops there; the holder routes open after the first (ADR 0148
+	// decisions 1 and 4).
+	a.takeOverBatchFiles(ctx, bundle)
+	a.completeMaterialsLogged(ctx, bundle, sourceID)
 	selfChecked := sameMembers && installedDigest != "" && !forceInstall
+	// judgeOwn says the periodic check did not judge this member's own
+	// files: it found them changing, or the member is alone and has no peer
+	// to confirm with. The pass then judges its scan against its own
+	// publication before it may copy or publish anything (ADR 0148
+	// decision 3).
+	judgeOwn := false
 	if selfChecked {
-		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members)
+		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members, &a.materialStability)
+		judgeOwn = errors.Is(err, errMaterialOwnRewritten) || errors.Is(err, errMaterialRestartAlone)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
 			if materialCycleHasLiveCause(err) {
@@ -53,28 +66,49 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 			a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
 			veto = veto.with(err, closeMaterialCheck)
 		}
+		// A member that answered "not received" is asked again by this
+		// pass's installation, after the pass pushed it what it lacks: a
+		// refusal there of a manifest the pass did not push to it is the
+		// verdict (pushedMaterialRefusal), so it is never skipped forever.
+		var pending *materialMemberPending
+		if errors.As(err, &pending) {
+			forceInstall = true
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
 	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
-		func(inventory MaterialInventory) {
+		func(inventory MaterialInventory) error {
 			now := time.Now()
-			a.materialReferencesPendingObserved(now, inventory.Pending)
-			a.unmanagedTokenizerRunsObserved(now, inventory.UnmanagedTokenizerRuns)
 			// The periodic check judges this member's own material against
 			// its publication; a pass it skipped judges the scan instead, so
 			// such a difference is a verdict on every pass, enforced when
 			// the pass publishes (ADR 0095 decision 3). New material alone
 			// is not one.
-			if !selfChecked && veto.err == nil {
-				if err := checkOwnPublishedMaterial(ctx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory); err != nil && materialReplicationFailureInvalidates(err) {
+			if (!selfChecked || judgeOwn) && veto.err == nil {
+				err := checkOwnPublishedMaterial(ctx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory, &a.materialStability)
+				a.materialUnstableObserved(now, a.materialStability.unstableCount())
+				if errors.Is(err, errMaterialOwnRewritten) {
+					// Files still being written are neither published nor
+					// judged; the next pass scans them again.
+					return err
+				}
+				if err != nil && materialReplicationFailureInvalidates(err) {
 					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
 					veto = veto.with(err, closeMaterialCheck)
 				}
 			}
+			return nil
 		},
-		func() { a.enforceAtPublication(&veto) })
+		func(pointer store.MaterialManifestRecord) {
+			// The holder routes serve this member's new publication, and
+			// refuse a push of its secrets, from now (ADR 0148 decision 1).
+			if holders := a.currentMaterialHolders(); holders != nil && a.enrollment != nil && a.enrollment.materialReceiver != nil {
+				holders.notePublished(expected.ClusterID, a.enrollment.materialReceiver.root, pointer)
+			}
+			a.enforceAtPublication(&veto)
+		})
 	return veto.result(err)
 }
 

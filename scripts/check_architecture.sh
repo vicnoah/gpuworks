@@ -146,12 +146,12 @@ tenant_table_skip='^(tenant_store[a-z_]*|cross_tenant[a-z_]*|tenant_guard[a-z_]*
 # tenantChildTables in internal/server/store/entities_tenant.go) grow with it.
 # acrossTenants, the cross-tenant handle, is a helper of every table: a
 # statement it issues is one of its listed call sites (cross_tenant_sites).
-tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily"
-tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
+tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily,management_sessions,platform_tokens,sign_in_tickets,mfa_factors,mfa_totp_factors,mfa_challenges,card_time_hourly,card_time_daily"
+tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,ManagementSession,PlatformToken,SignInTicket,MFAFactor,TOTPFactor,MFAChallenge,CardTimeHourly,CardTimeDaily"
 # The cross-tenant query builders start their statement on acrossTenants
 # and are listed call sites themselves; a chain from one is the handle's.
 tenant_handle_across_builders="apiKeyByPrefix,liveInstancesQuery,ledgerDeploymentsQuery,yieldEventsQuery,recentScheduleEventsQuery,residencyBoundaryQuery,residencyRemovedQuery,residencyWindowQuery,residencyPriorQuery,activityReplayQuery,historyKindQuery,openBenchmarkRunsQuery,queuedBenchmarkRunsQuery"
-tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders"
+tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders,credentialAccounts,credentialAccountLinks,sessions,platformTokens,tenantSessions,tenantPlatformTokens,mfaFactors,totpFactors,mfaChallenges,tenantMFAFactors,tenantTOTPFactors,tenantMFAChallenges"
 tenant_handle_child_tables="deployment_node_requirements,lifecycle_schedules,instance_events,instance_model_files,api_key_deployments,batch_metadata,benchmark_points,notice_reads"
 tenant_handle_child_types="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,APIKeyDeployment,BatchMetadata,BenchmarkPoint,NoticeRead"
 tenant_handle_child_helpers="DeploymentNodeRequirement:acrossTenants,DeploymentNodeRequirement:requirementsOf,LifecycleSchedule:acrossTenants,LifecycleSchedule:schedulesOf,InstanceEvent:acrossTenants,InstanceEvent:eventsUnder,InstanceModelFile:acrossTenants,APIKeyDeployment:acrossTenants,APIKeyDeployment:grantsOf,APIKeyDeployment:grantsUnder,BatchMetadata:metadataOf,BatchMetadata:metadataUnder,BatchMetadata:acrossTenants,BenchmarkPoint:pointsOf,BenchmarkPoint:acrossTenants,NoticeRead:noticeReadsOf,NoticeRead:acrossTenants$(printf '%s' "$tenant_handle_across_builders" | tr ',' '\n' | sed 's/^/,InstanceEvent:/' | tr -d '\n')"
@@ -320,11 +320,11 @@ state_reads_skip='^internal/(testenv/|server/store/(account_state|migration_[a-z
 # `// Ownership:` line with them, and a child's parents with the tenant list.
 # A new entity type goes into a list here, into the ADRs, and gets its
 # comment, in the same change.
-ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
+ownership_tenant="User,UserIdentity,APIKey,ManagementSession,PlatformToken,SignInTicket,MFAFactor,TOTPFactor,MFAChallenge,Deployment,DeletedDeployment,Instance,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,CardTimeHourly,CardTimeDaily"
 ownership_tenant_child="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,BenchmarkPoint,BatchMetadata,APIKeyDeployment,NoticeRead"
-ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession"
+ownership_platform="Node,GPU,CardHealthEpisode,DeletedNode,DebugSessionRecord,AgentUpgradeRun,AgentUpgradeItem,NodeSSHCredential,PlatformSSHKey,KubeCluster,KubeClusterPool,SlurmCluster,SlurmGPUNode,Provider,ProviderInstance,ProviderBootstrapToken,Storage,StorageNode,StorageNodeState,StorageCacheOperation,Network,NetworkAttachment,NetworkTestRun,ClusterIdentity,ClusterInvitation,ClusterAdmission,ActionDrainBarrier,ActionGrantReservation,ActionGrantRosterRecord,ActionGrantRosterMemberRecord,ActionRosterDrainBarrier,MaterialManifestRecord,MaterialRemoteReceipt,MaterialReplica,OfflineBlobGCClaim,CommittedNotification,PriorityClass,Setting,AIConfig,PluginFloor,PluginMarker,PluginRevocation,PluginTrustRoot,PluginTrustSerial,SchemaMigration,DataStep,NamespaceMigration,Profile,Tenant,Model,ModelFile,InferenceModel,InferenceSpecRow,ImageSeries,Image,ImageNode,PullSourceRule,PullSourceRuleEndpoint,PullSourceRuleRequirement,PullProxy,PullProxyRequirement,SyncGroup,SyncGroupRequirement,SourceCredential,UsageRolledDay,UsageRollupState,TerminalSession,MeteringPeriod,MeteringWriter"
 ownership_cloud="CloudHost,CloudResourceLease"
-ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,ActionRestriction,CountLimit,NoticeParam,Down,Override,Clock,Marker"
+ownership_pstate="Owner,AvailabilityTable,AvailabilityRow,AvailabilityStep,AvailabilityLimit,FleetCapacity,CapacityStep,CapacityKeep,NodeHold,Banner,BannerStep,Attestation,ActionRestriction,CountLimit,TenantCapacity,NoticeParam,Down,Override,Clock,Marker"
 
 measure() {
   key="$1"
@@ -468,7 +468,8 @@ measure() {
     ;;
   store_credential_owner_reads)
     # ADR 0094 decision 4: the account behind a credential read in the
-    # default tenant until the credential stores its tenant.
+    # default tenant because the credential does not store its tenant. Every
+    # credential names its tenant now, so the count stays at 0.
     store_prod_files | grep -v '/tenant_store\.go$' \
       | xargs grep -hE 'credentialOwner(s|Links)\(' 2>/dev/null \
       | grep -vE '^[[:space:]]*//' | grep -c . || true
@@ -648,7 +649,8 @@ measure() {
     ;;
   api_handwritten_json_decoders)
     grep -rn 'json\.NewDecoder(' internal/server/api --include='*.go' 2>/dev/null \
-      | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' | grep -c . || true
+      | grep -v '_test\.go' | grep -v '^internal/server/api/request_body\.go:' \
+      | grep -v '^internal/server/api/dto/request_fields\.go:' | grep -c . || true
     ;;
   api_raw_request_body_reads)
     grep -rnE '[A-Za-z_]\.Body\b|\breadJSONBody\(' internal/server/api --include='*.go' 2>/dev/null \
@@ -670,11 +672,15 @@ measure() {
       | grep -v '_test\.go' | grep -c . || true
     ;;
   files_over_600)
-    go_prod_files | while IFS= read -r f; do wc -l < "$f"; done \
-      | awk '$1 > 600 {n++} END {print n+0}'
+    # One wc per batch of files, not per file; its per-batch "total" lines
+    # are dropped (LC_ALL=C: GNU wc translates the word).
+    go_prod_files | tr '\n' '\0' | LC_ALL=C xargs -0 wc -l \
+      | awk '$2 != "total" && $1 > 600 {n++} END {print n+0}'
     ;;
   milestone_named_files)
-    go_prod_files | while IFS= read -r f; do
+    # A name can only match if its path holds a letter of [msgp] followed by
+    # a digit; the per-file test below runs on those alone.
+    go_prod_files | grep -E '[msgp][0-9]' | while IFS= read -r f; do
       b=$(basename "$f")
       if echo "$b" | grep -qE '(^|[^0-9a-z])[msgp][0-9]{1,2}([^0-9a-z]|$)'; then
         echo "$f"
@@ -757,6 +763,101 @@ measure() {
     grep -rnoE 'countlimit\.(Cards|GPUMemoryMiB|Deployments)\b|\bDimension(:| ==| !=) *"[a-z_]+"' internal pkg cmd --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/countlimit/' | grep -c . || true
     ;;
+  material_row_reads_outside_rows)
+    # Calls of the store readers that list the replicated rows naming
+    # cluster material (the Rows methods of store/material_consumer_reads.go,
+    # CompleteCatalogPackageReferences, BatchFileDigestsAcrossTenants) in
+    # server production code outside internal/server/app/material_rows.go.
+    # The rows enter the material code there, split into rows to check
+    # against this member and faults of the row alone, which close no
+    # member (ADR 0095 decision 12). The reader list is read from the store
+    # file, so a new reader there is counted without editing this case.
+    readers=$( { grep -oE '^func \(s \*Store\) [A-Za-z]+Rows\(' internal/server/store/material_consumer_reads.go 2>/dev/null \
+      | sed -E 's/^func \(s \*Store\) ([A-Za-z]+)\($/\1/'; echo CompleteCatalogPackageReferences; echo BatchFileDigestsAcrossTenants; } | paste -sd'|' -)
+    grep -rnE "\.(${readers})\(" internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -v '^internal/server/store/' | grep -v '^internal/server/app/material_rows\.go:' | grep -c . || true
+    ;;
+  server_datadir_paths_undeclared)
+    # Names directly under the server's data directory that server
+    # production code joins as a literal (filepath.Join(<x>DataDir or
+    # <x>dataDir, "<name>[/...]")) and the member data registry
+    # (internal/server/memberdata/registry.go) does not register. Unit:
+    # distinct names. experiencelaunch is left out: its DataDir is the
+    # experience environment's own directory (<data>/experience), which the
+    # registry registers as a whole.
+    registered=$(grep -oE '\{Name: "[^"]+"' internal/server/memberdata/registry.go 2>/dev/null \
+      | sed -E 's/^\{Name: "([^"/]+).*/\1/' | sort -u)
+    grep -rhoE 'filepath\.Join\([A-Za-z_.]*[Dd]ata[Dd]ir, *"[^"]+"' internal/server --include='*.go' 2>/dev/null \
+      --exclude='*_test.go' --exclude-dir=experiencelaunch \
+      | sed -E 's/.*"([^"]+)"$/\1/; s#/.*##' | sort -u \
+      | { if [ -n "$registered" ]; then grep -vxF "$registered"; else cat; fi; } | grep -c . || true
+    ;;
+  api_os_file_writes)
+    # Files the API handlers create or write themselves (os.WriteFile,
+    # os.Create, os.CreateTemp, os.OpenFile) in internal/server/api
+    # production code. A handler hands bytes to the owner of the path
+    # (memberdata.Materials for material, ADR 0120) instead of writing the
+    # data directory.
+    grep -rnE '\bos\.(WriteFile|Create|CreateTemp|OpenFile)\(' internal/server/api --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
+    ;;
+  material_holds_outside_materials)
+    # Calls of the cluster material transport's hold and fetch
+    # (holdMaterialOnMajority, fetchMaterialToPath) in server production code
+    # outside the transport itself (internal/server/app/material_majority.go)
+    # and its memberdata.Holder (internal/server/app/material_holder_dqlite.go):
+    # business code reaches them through memberdata.Materials.
+    grep -rnE '\b(holdMaterialOnMajority|fetchMaterialToPath)\(' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/app/(material_majority|material_holder_dqlite)\.go:' \
+      | grep -c . || true
+    ;;
+  member_data_paths_without_handover_cell)
+    # Material and fan-out paths of the member data registry whose data no
+    # row of the three-member handover matrix reads after a leadership
+    # change: the gap entries of pathHandoverCells
+    # (TestEveryReplicatedPathHasAHandoverCell lists every such path there,
+    # with its matrix rows or as a gap).
+    grep -cE '^[[:space:]]+"[^"]+": +handoverGap\(' internal/server/memberdata/handover_cells_test.go 2>/dev/null || true
+    ;;
+  replicated_setting_copies_outside_follow)
+    # A process keeps a replicated setting in memory only through package
+    # replicated (ADR 0120 decision 6): it reads, follows and saves the
+    # row, keeps the value in effect over a failed read and never writes a
+    # default back. Counts, outside the store and that package, every raw
+    # access to a settings row and every hand-written follow interval.
+    grep -rnE '\.(LookupSetting|LookupSettingRow|GetSetting|SetSetting|SetBusinessSetting|SaveSettingRow|SeedSettingRow|ReplaceSettingRow)\(|\b[A-Za-z]*[Ff]ollowEvery\b' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^internal/server/(store|replicated)/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -c . || true
+    ;;
+  member_local_reads_outside_fanout)
+    # Reads of a server's member-local observability stores (metrics.db,
+    # logs.db, ux.db: obsingest's TSDB(), Logs(), UX()) in server production
+    # code outside the stores' own packages and the fan-out reader
+    # internal/server/obsfan. On a control-plane cluster each member keeps
+    # what it received; a read through obsfan asks every member and names
+    # the members that did not answer (ADR 0120 decision 4.2), a direct read
+    # sees this member's alone. Not counted: comparisons with nil, writes
+    # (WriteBatch, Append, Retain, Checkpoint, SetLimits, Observe, Sync,
+    # called or handed on as a function), the fan-out reader's own
+    # construction, app/diagnostics.go, whose collection holds this
+    # member's own records by design (ADR 0120 decision 3), and the ux.db
+    # store handed to readyDataFiles at serve open in
+    # app/monitor_requests.go (it reads only this member's own file's
+    # tenancy record and highest ids, ADR 0136 后果; the raiser it returns
+    # writes only that tenancy record and is called only from tenant
+    # creation, pinned by TestTheDataFileRaiseWritesOnlyTheTenancyRecord).
+    # Only that argument at that call site is removed; the line is then
+    # counted again, so another read on the same line, or a readyDataFiles
+    # call anywhere else, still counts. Taken back if readyDataFiles reads
+    # more, the raiser writes more, or either is called from anywhere but
+    # serve open and tenant creation (scripts/arch-constraints.md).
+    grep -rnE '\.(TSDB|Logs|UX)\(\)' internal/server --include='*.go' 2>/dev/null \
+      | sed -E 's/^(internal\/server\/app\/monitor_requests\.go:[0-9]+:.*)readyDataFiles\(ctx, a\.store, a\.log, dataFile\{"ux\.db", a\.obs\.UX\(\)\}/\1readyDataFiles(ctx, a.store, a.log, /' \
+      | grep -E '\.(TSDB|Logs|UX)\(\)' \
+      | grep -v '_test\.go:' | grep -v '^internal/server/obsingest/' | grep -v '^internal/server/obsfan/' \
+      | grep -v '^internal/server/app/diagnostics\.go:' | grep -v 'obsfan\.Reader{' \
+      | grep -vE '\.(TSDB|Logs|UX)\(\) [!=]= nil' \
+      | grep -vE '\.(TSDB|Logs|UX)\(\)\.(WriteBatch|Append|Retain|Checkpoint|SetLimits|Observe|Sync)([^A-Za-z0-9_]|$)' | grep -c . || true
+    ;;
   role_checks_outside_ceiling)
     # Comparisons of an account's role with the administrator's (the literal
     # or a constant named for it, such as auth.RoleAdmin or a local
@@ -768,6 +869,110 @@ measure() {
     # IsLocalAdmin), which are the two counted.
     grep -rnE '\b[A-Za-z_.]*[Rr]ole *(==|!=) *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)\b)|("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *(==|!=) *[A-Za-z_.]*[Rr]ole\b|\bcase +("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))( *,[^:]*)? *:|EqualFold\([^)]*[Rr]ole[^)]*, *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))\)|EqualFold\( *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *,[^)]*[Rr]ole[^)]*\)' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/auth/action_ceiling\.go:' | grep -c . || true
+    ;;
+  peer_transfer_codeless_failure_writes)
+    # Calls that end a peer copy (a model row parked at download_required, an
+    # image row failed) through the store writers that take no
+    # transfer_error_code (ADR 0067): a new ending passes its outcome code
+    # through SetModelSyncDownloadRequiredCode or FailImageSyncIfActiveCode.
+    grep -rnE '\.(SetModelSyncDownloadRequired|FailImageSyncIfActive)\(' internal pkg cmd --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
+    ;;
+  download_status_classifiers_outside_download)
+    # Whether a failed HTTP request is worth asking again is decided once,
+    # in internal/agent/download (Retryable, AnswerOf, Answer.Transient):
+    # every fetch path of the agent asks it. Counts every reference, outside
+    # that package, to the status error types (*download.StatusError,
+    # *modelrepo.StatusError) and to the status behind the interface they
+    # share (download.StatusAnswer, HTTPStatus()), the handles a caller
+    # would take to read a code and decide for itself.
+    grep -rnE '\*(download|modelrepo)\.StatusError\b|\bdownload\.StatusAnswer\b|\.HTTPStatus\(\)' internal/agent --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -v '^internal/agent/download/' | grep -c . || true
+    ;;
+  cluster_membership_mutations_outside_change)
+    # Production calls that change the database membership, a member's role
+    # or a member's admission, outside MembershipChange
+    # (internal/server/app/cluster_membership_change_linux.go, ADR 0137
+    # decision 6) and outside the cluster package, which implements the
+    # database's Assign and Remove. Definitions and comments do not count.
+    grep -rnE 'RemoveClusterMember\(|ReplaceClusterMember\(|RevokeClusterAdmission\(|\.Assign\(ctx, |\.Weigh\(ctx, |[dD]b\.Remove\(ctx, ' internal cmd --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(func |//)' \
+      | grep -v '^internal/server/app/cluster_membership_change_linux\.go:' | grep -v '^internal/server/cluster/' | grep -c . || true
+    ;;
+  api_detached_contexts)
+    # Contexts an API handler makes from nothing (context.Background,
+    # context.TODO): work on one ends with neither the request nor the
+    # leadership term, so a member that loses the term mid-way leaves it
+    # half done with nobody to pick it up (ADR 0109 decision 2, the term
+    # handover amendment). Background work belongs in a leader-only worker
+    # with a declared handover. context.WithoutCancel(r.Context()) under a
+    # timeout the handler waits for is not counted: it ends before the
+    # response does.
+    grep -rnE 'context\.(Background|TODO)\(\)' internal/server/api --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
+    ;;
+  leader_workers_without_handover_cell)
+    # Leader-only workers of the community server whose handover no cell of
+    # the three-member handover matrix exercises: the gap entries of
+    # leaderHandoverCells (TestEveryLeaderWorkerHasAHandoverCell lists every
+    # leader-only worker there, with its matrix rows or as a gap).
+    grep -cE '^[[:space:]]+"[a-z_]+": +handoverGap\(' internal/server/app/leader_handover_cells_test.go 2>/dev/null || true
+    ;;
+  leader_workers_on_member_store)
+    # Leader-only workers of the community server built on the member's own
+    # store rather than the leadership term's view (App.termStore): the
+    # memberStore entries of leaderWorkerStores
+    # (TestEveryLeaderWorkerIsBuiltOnTheTermStore lists every leader-only
+    # worker there, ADR 0109 decision 2).
+    grep -cE '^[[:space:]]+"[a-z_]+": +memberStore\(' internal/server/app/leader_term_store_test.go 2>/dev/null || true
+    ;;
+  server_unbounded_detached_contexts)
+    # Contexts in the server (outside api, which api_detached_contexts
+    # counts, and selfinstall's install and upgrade steps) detached from
+    # their parent with context.WithoutCancel and not bounded on the same
+    # line by WithTimeout or WithDeadline: work on one ends only when
+    # something else ends it, so each is listed in arch-constraints.md with
+    # what does (GWKS-1024: a collection detached this way never ended).
+    grep -rnE 'context\.WithoutCancel\(' internal/server --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' \
+      | grep -vE '^internal/server/(api|selfinstall)/' \
+      | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
+      | grep -vE 'With(Timeout|Deadline)\(context\.WithoutCancel\(' \
+      | grep -c . || true
+    ;;
+  sleep_order_writes_outside_planning)
+    # Calls of the store methods that write a sleep order outside planning:
+    # every sleep is ordered through planning.OrderSleep, which refuses one
+    # whose instances are still waking (SLEEP_WAKE_IN_FLIGHT, ADR 0059), and
+    # a wake through planning's wake (level 0). The store's own wrappers of
+    # one method by another are excluded.
+    grep -rnE '\.(OrderInstancesSleep|OrderInstancesSleepHeld|OrderDeploymentSleep|SetDeploymentSleep)\(' internal cmd pkg --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -v '^internal/server/planning/' | grep -v '^internal/server/store/' | grep -c . || true
+    ;;
+  template_recipes_without_readme)
+    # Directories under build/inference-templates with no README.md. Every
+    # new directory needs one (build/inference-templates/test_layout.py); the
+    # ones that predate the rule are the exceptions, and this budget keeps
+    # their number from growing.
+    for d in build/inference-templates/*/; do [ "$d" = build/inference-templates/__pycache__/ ] || [ -f "${d}README.md" ] || echo "$d"; done | grep -c . || true
+    ;;
+  delete_routes_pending)
+    # Delete routes whose resource is not in the deletion registry yet
+    # (ADR 0138 decision 7): the entries of deleteRoutesPending, which
+    # TestEveryDeleteRouteIsOnTheRule holds to the route inventory.
+    awk '/^var deleteRoutesPending = \[\]string\{/ {inside=1; next}
+         inside && /^\}/ {exit}
+         inside && /^\t"/ {n++}
+         END {print n+0}' internal/server/api/delete_rule_routes_test.go
+    ;;
+  delete_tables_pending)
+    # Tables whose resource is not in the deletion registry yet (ADR 0138
+    # decision 7): the entries of deleteRegistryPending, which
+    # TestDeleteRegistryCoversEveryTable holds to the migrated tables.
+    awk '/^var deleteRegistryPending = \[\]string\{/ {inside=1; next}
+         inside && /^\}/ {exit}
+         inside && /^\t"/ {n++}
+         END {print n+0}' internal/server/store/deleters_test.go
     ;;
   published_tags_outside_grammar)
     # Published runner tags outside the release tag grammar. The image
@@ -808,7 +1013,7 @@ error_text_classification_hits() {
   grep -rnE 'strings\.(Contains|HasPrefix|HasSuffix|EqualFold|Index|LastIndex|Cut|CutPrefix)\((strings\.(ToLower|TrimSpace)\()?[A-Za-z_.]*([Ee]rr[A-Za-z]*|[Mm]sg|[Mm]essage|[Dd]etail|[Rr]eason|[Ss]tderr|[Oo]utput)\b|strings\.ToLower\([A-Za-z_.]*\.Error\(\)\)|\.Error\(\) *(==|!=)|switch [A-Za-z_.]*\.Error\(\)|MatchString\([^)]*\.Error\(\)' \
     internal pkg cmd --include='*.go' 2>/dev/null \
     | grep -v '_test\.go:' \
-    | grep -vE '^(internal/agent/modelfetch/retry\.go|internal/agent/slurm/node_state\.go|internal/agent/runtime/docker/cli_answers\.go|internal/server/logstore/query\.go|internal/server/uxstore/query\.go|internal/server/provider/compshare/api_error\.go|internal/server/provider/vast/vast\.go|internal/testenv/cloudprovider/aliyun_api\.go|internal/testenv/cloudprovider/aliyun_infra\.go|internal/integrationtest/fleet/gateway\.go|internal/server/hub/benchmark_failure_code\.go|internal/server/store/instance_runtime_failure\.go|internal/server/provision/ssh_failure\.go|internal/server/provision/install_command\.go|internal/server/provision/probe\.go|internal/server/inferencecatalog/package_tolerant\.go):' || true
+    | grep -vE '^(internal/agent/download/classify\.go|internal/agent/slurm/node_state\.go|internal/agent/runtime/docker/cli_answers\.go|internal/server/logstore/query\.go|internal/server/uxstore/query\.go|internal/server/provider/compshare/api_error\.go|internal/server/provider/vast/vast\.go|internal/testenv/cloudprovider/aliyun_api\.go|internal/testenv/cloudprovider/aliyun_infra\.go|internal/integrationtest/fleet/gateway\.go|internal/server/hub/benchmark_failure_code\.go|internal/server/store/instance_runtime_failure\.go|internal/server/provision/ssh_failure\.go|internal/server/provision/install_command\.go|internal/server/provision/probe\.go|internal/server/inferencecatalog/package_tolerant\.go|internal/server/cluster/membership_change_refusal_linux\.go):' || true
 }
 instance_failed_without_reason_hits() {
   grep -rnE 'State: *proto\.InstFailed|SetInstanceState\([^)]*proto\.InstFailed|reportState(Progress)?\([^)]*proto\.InstFailed|"state": *proto\.InstFailed|Update(Column)?\("state", *proto\.InstFailed|IsEnginePortRefusal|HasPrefix\([^)]*EnginePort|EnginePort(Refused|InUse)\+":"' \
@@ -895,12 +1100,18 @@ neutralize_known_tokens() {
 }
 
 process_name_hits() {
-  { go_prod_files; ui_prod_files; } | while IFS= read -r f; do
+  # The neutralizer only replaces matches with text that cannot match (no
+  # digit, or a digit right after "_" as in TESLA_P40), so a file with no raw
+  # match has no hit after it either: one grep -l picks the
+  # files worth the per-file pass, in the same order.
+  { go_prod_files; ui_prod_files; } | tr '\n' '\0' \
+    | xargs -0 grep -lE '(^|[^0-9A-Za-z_])[MSGP][0-9]{1,2}(\.[0-9])?([^0-9A-Za-z_]|$)' 2>/dev/null \
+    | while IFS= read -r f; do
     neutralize_known_tokens "$f" < "$f" \
       | grep -nE '(^|[^0-9A-Za-z_])[MSGP][0-9]{1,2}(\.[0-9])?([^0-9A-Za-z_]|$)' 2>/dev/null \
       | sed "s|^|$f:|"
   done
-  go_prod_files | while IFS= read -r f; do
+  go_prod_files | grep -E '[msgp][0-9]' | while IFS= read -r f; do
     b=$(basename "$f")
     if echo "$b" | grep -qE '(^|[^0-9a-z])[msgp][0-9]{1,2}([^0-9a-z]|$)'; then
       echo "$f:0:filename carries a process label"
@@ -1144,7 +1355,7 @@ leaf_is_waived() {
   return 1
 }
 
-for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle; do
+for leaf in inferenceapi messages placement acquisition chipmatch partitioncap netplan pdmode kvbackend nodelabel uxrecord uxstore tracecontext traceexport usagereport yieldpolicy lifecycle metering; do
   if pkg_imports "./internal/server/$leaf" | grep -qF 'gpuworks/internal/server/store'; then
     if leaf_is_waived "$leaf"; then
       echo "  WAIVED: leaf package $leaf still imports store (planned removal)"
@@ -1363,6 +1574,7 @@ tree_forbids ./internal/server/leaderterm 'gpuworks/' 'leaderterm imports nothin
 tree_forbids ./internal/server/benchqueue 'gpuworks/' 'benchqueue imports nothing from this repository (a leaf: the queue rule the store and the read model share, ADR 0124)'
 tree_forbids ./internal/server/requestdrain 'gpuworks/' 'requestdrain imports nothing from this repository (a leaf: the bounded drain of the requests a serving period admitted, ADR 0109 decision 9; its owner injects sessions and the refusal)'
 tree_forbids ./internal/server/tenantscope 'gpuworks/' 'tenantscope imports nothing from this repository (a leaf: the tenant scopes the store builds and the independent stores read, ADR 0099)'
+tree_forbids ./internal/server/materialdigest 'gpuworks/' 'materialdigest imports nothing from this repository (a leaf: the trust-root digest cache the proof and the holder probe share, ADR 0109 decision 10)'
 
 # --- agent sessions -----------------------------------------------------------
 # ADR 0126 decision 3: every route keeps its class toward agent sessions

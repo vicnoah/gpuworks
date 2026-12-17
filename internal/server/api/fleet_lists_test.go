@@ -337,7 +337,7 @@ func TestNodeFacetsCountWhatTheMatchedNodesCarry(t *testing.T) {
 	if _, ok := system[nodelabel.KeyNode]; ok {
 		t.Error("the node identity is offered as a facet; every node has its own")
 	}
-	if nvidia := system[nodelabel.KeyVendor]["nvidia"]; nvidia.Nodes != 2 || nvidia.Display == "" || nvidia.DisplayCode != "common:vendor.nvidia" {
+	if nvidia := system[nodelabel.KeyVendor]["nvidia"]; nvidia.Nodes != 2 || nvidia.Display == "" || nvidia.DisplayCode != "vendor:nvidia" {
 		t.Errorf("vendor nvidia facet = %+v, want 2 nodes with the server's display", nvidia)
 	}
 	if ascend := system[nodelabel.KeyVendor]["ascend"]; ascend.Nodes != 1 {
@@ -375,13 +375,13 @@ func TestNodeFacetsWireJSON(t *testing.T) {
 	got, err := json.Marshal(dto.NodeFacets{
 		Total:        2,
 		Labels:       []dto.NodeLabelCounts{{Key: "pool", Values: []dto.ValueCount{{Value: "a", Nodes: 2}}}},
-		SystemLabels: []dto.NodeSystemLabelCounts{{Key: "gpuworks.ai/vendor", Values: []dto.SystemLabelValueCount{{Value: "nvidia", Display: "NVIDIA", DisplayCode: "common:vendor.nvidia", Nodes: 2}}}},
+		SystemLabels: []dto.NodeSystemLabelCounts{{Key: "gpuworks.ai/vendor", Values: []dto.SystemLabelValueCount{{Value: "nvidia", Display: "NVIDIA", DisplayCode: "vendor:nvidia", Nodes: 2}}}},
 		GPUs:         []dto.NodeGPUCount{{Vendor: "nvidia", Name: "NVIDIA A100", CC: "8.0", Model: "A100", Nodes: 2, Cards: 16, MemoryBytes: 80 << 30}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"total":2,"labels":[{"key":"pool","values":[{"value":"a","nodes":2}]}],"system_labels":[{"key":"gpuworks.ai/vendor","values":[{"value":"nvidia","display":"NVIDIA","display_code":"common:vendor.nvidia","nodes":2}]}],"gpus":[{"vendor":"nvidia","name":"NVIDIA A100","cc":"8.0","model":"A100","nodes":2,"cards":16,"memory_bytes":85899345920}]}`
+	const want = `{"total":2,"labels":[{"key":"pool","values":[{"value":"a","nodes":2}]}],"system_labels":[{"key":"gpuworks.ai/vendor","values":[{"value":"nvidia","display":"NVIDIA","display_code":"vendor:nvidia","nodes":2}]}],"gpus":[{"vendor":"nvidia","name":"NVIDIA A100","cc":"8.0","model":"A100","nodes":2,"cards":16,"memory_bytes":85899345920}]}`
 	if string(got) != want {
 		t.Fatalf("wire JSON\n got: %s\nwant: %s", got, want)
 	}

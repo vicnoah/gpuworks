@@ -2,11 +2,16 @@ package api
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // instanceLogs streams an instance's container logs to the browser over SSE,
@@ -35,6 +40,19 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := a.d.NodeStreams.OpenLogtail(r.Context(), node.UUID, uuid)
 	if err != nil {
+		// The open can wait several seconds for the agent's data lane: the
+		// node's row is read after it, so an agent that registered meanwhile
+		// is not answered as one long gone.
+		if fresh, readErr := a.d.Store.NodeByID(inst.NodeID); readErr == nil {
+			node = fresh
+		}
+		if nodeAwayForLong(node, time.Now().UTC()) {
+			// Not a state that passes by itself: no Retry-After, so the
+			// console stops asking and shows the reason.
+			name := nodeDisplayName(node)
+			writeProductError(w, http.StatusConflict, ErrorNodeOffline, "node "+name+" is offline", map[string]any{"node": name})
+			return
+		}
 		// The node's agent is away or its data lane is not attached yet:
 		// both pass by themselves, so the console asks again after
 		// Retry-After instead of giving up (an agent reconnects within
@@ -58,11 +76,70 @@ func (a *apiHandlers) instanceLogs(w http.ResponseWriter, r *http.Request) {
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
-		if err := writeSSELogLine(w, sc.Text()); err != nil {
+		text, end := proto.ReadLogtailLine(sc.Text())
+		if end != nil {
+			_ = writeSSELogEnd(w, logStreamEndOf(end))
+			fl.Flush()
+			return
+		}
+		if err := writeSSELogLine(w, text); err != nil {
 			return
 		}
 		fl.Flush()
 	}
+	if r.Context().Err() != nil {
+		return // the browser left; nobody reads an end
+	}
+	// The stream ended without the agent saying why: an agent older than
+	// proto.CapLogtailEnd, or the stream was cut (the agent's connection).
+	_ = writeSSELogEnd(w, logStreamEnd{Code: ErrorLogStreamEnded, Error: logStreamEndedFallback, Retry: true})
+	fl.Flush()
+}
+
+// logStreamEnd is the data of a live log stream's last SSE event (event
+// "end"): why it ended, as a code with parameters, and whether the console
+// follows the instance again. The server decides that per code, so the
+// console makes no judgement of its own.
+type logStreamEnd struct {
+	Code   string         `json:"code"`
+	Error  string         `json:"error"`
+	Params map[string]any `json:"params,omitempty"`
+	Retry  bool           `json:"retry"`
+}
+
+// logStreamEndedFallback is the English text of ErrorLogStreamEnded.
+const logStreamEndedFallback = "the live log ended without a reason; following again"
+
+// logStreamEndOf turns the agent's end frame into the console's end event.
+// Following again cannot help a container that is not running, or one whose
+// runtime log reader keeps ending (the reason says what does); an agent
+// that could not open the log, or a code this server does not know, may do
+// better on the next try.
+func logStreamEndOf(end *proto.LogtailEnd) logStreamEnd {
+	out := logStreamEnd{Code: end.Code, Error: end.Error(), Retry: true}
+	params := map[string]any{}
+	switch end.Code {
+	case proto.ErrorLogFollowContainerStopped:
+		out.Retry = false
+	case proto.ErrorLogFollowBroken:
+		out.Retry = false
+		params["runtime"], params["restarts"] = end.Runtime, end.Restarts
+	case proto.ErrorLogFollowUnavailable:
+		params["runtime"] = end.Runtime
+	}
+	if len(params) > 0 {
+		out.Params = params
+	}
+	return out
+}
+
+func writeSSELogEnd(w io.Writer, end logStreamEnd) error {
+	raw, err := json.Marshal(end)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, "event: end\ndata: "+string(raw)+"\n\n")
+	return err
 }
 
 // writeSSELogLine writes a log line as a plain-text SSE event. Log lines used
@@ -88,6 +165,19 @@ type staticErr string
 func (e staticErr) Error() string { return string(e) }
 
 const errNoLogtail = staticErr("log streaming not available")
+
+// logStreamNodeAwayLimit is how long a node may have been recorded offline
+// before a live log stream that cannot reach its agent stops being answered
+// with Retry-After. An agent that restarts, or reconnects after a member or
+// network event, is back well within it.
+const logStreamNodeAwayLimit = 2 * time.Minute
+
+// nodeAwayForLong reports a node whose row has said offline for longer than
+// logStreamNodeAwayLimit (the offline write stamps last_seen_at). A row that
+// says online has an agent connected to some member, or about to be.
+func nodeAwayForLong(node *store.Node, now time.Time) bool {
+	return node.State == store.NodeStateOffline && (node.LastSeenAt == nil || now.Sub(*node.LastSeenAt) > logStreamNodeAwayLimit)
+}
 
 // logStreamRetryAfter is the Retry-After, in seconds, of a live log stream
 // that could not reach the node's agent.

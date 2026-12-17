@@ -38,12 +38,14 @@ func (s *Service) Signals(ctx context.Context, id uint, startMS, endMS int64, st
 	if stepMS < 1000 {
 		stepMS = 1000
 	}
-	signals, err := monitor.BuildPanelSignals(s.deps.TSDB, id, instances, startMS, endMS, stepMS)
+	read, cover := s.readMetrics(ctx)
+	signals, err := monitor.BuildPanelSignals(read.deps.TSDB, id, instances, startMS, endMS, stepMS)
 	if err != nil {
 		return dto.MonitorDeploymentSignals{}, err
 	}
 	return dto.MonitorDeploymentSignals{
-		StartMS: startMS, EndMS: endMS, StepMS: stepMS,
+		Coverage: cover(),
+		StartMS:  startMS, EndMS: endMS, StepMS: stepMS,
 		Sources:     sourcesDTO(signals.Sources),
 		Concurrency: chartSeriesDTO(signals.Charts["concurrency"], 1),
 		KV:          chartSeriesDTO(signals.Charts["kv"], 100),

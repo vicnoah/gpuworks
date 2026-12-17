@@ -230,7 +230,7 @@ func TestAcmeUpgradeStoppedThroughApplysProcessGroupIsHeld(t *testing.T) {
 	if record.Snapshot != result.Backup || !strings.Contains(record.Data, "gpuworks.db:"+hex.EncodeToString(sum[:])+";") {
 		t.Fatalf("record = %+v, want the snapshot %s and the database as the conversion left it", record, result.Backup)
 	}
-	if members := snapshot(t, result.Backup); members["data/gpuworks.db"] != "sqlite database" {
+	if members := snapshot(t, result.Backup); members["data/gpuworks.db"] != sqliteDatabase(t) {
 		t.Fatalf("the snapshot = %v", members)
 	}
 }

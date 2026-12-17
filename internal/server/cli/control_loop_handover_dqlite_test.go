@@ -17,6 +17,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/app"
+	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/testenv"
 )
@@ -217,8 +218,9 @@ const handoverDrain = "drain"
 // exactly one member and they carry on there without doing anything twice.
 // Three `gpuworks serve` members with their real database processes run two
 // nodes whose agents (the agent's own code, the recording runtime and the
-// fake engine) reach the cluster through one entry, as through a VIP. For
-// each event the test:
+// fake engine) reach the cluster through one entry, a load balancer that
+// health-checks the members' readyz and removes the ones not ready
+// (handoverEntry). For each event the test:
 //
 //   - asks for a second replica of the watched deployment just before the
 //     event, after the in-flight work below has started, so the placement
@@ -479,13 +481,16 @@ func (c *handoverCluster) recover(t *testing.T, watched uint) {
 // every event, and their checks place one more of each.
 func newHandoverCluster(t *testing.T) *handoverCluster {
 	t.Helper()
-	members := newThreeMemberServeCluster(t)
+	tier := storagetier.Standard
+	members := newThreeMemberServeClusterOnTier(t, tier)
 	c := &handoverCluster{root: t, members: members, extra: map[uint]int{}}
 	var addresses []string
+	names := map[string]string{}
 	for _, m := range members {
 		addresses = append(addresses, m.http)
+		names[m.http] = m.name
 	}
-	c.entry = newHandoverEntry(t, addresses)
+	c.entry = newHandoverEntry(t, addresses, names, entryCheckFor(tier))
 	t.Cleanup(func() { c.keepLogsOnFailure(t) })
 	c.token = c.login(t)
 	c.addAgent(t, "handover-a", 10, engineRange(t))

@@ -26,6 +26,7 @@ var probeKey probeKeyType
 // probeTrace collects what the probe's caller wants back from the path.
 type probeTrace struct {
 	instanceUUID string
+	prefillUUID  string
 	message      string
 }
 
@@ -51,6 +52,8 @@ type ProbeReply struct {
 	HTTPStatus int
 	// InstanceUUID is the replica that answered, or the last one tried.
 	InstanceUUID string
+	// PrefillUUID identifies the stage that participated in a PD reply. Empty on decode-only fallback.
+	PrefillUUID string
 	// Message is the start of an error reply, or why none came.
 	Message string
 }
@@ -130,7 +133,7 @@ func (p *Proxy) probeSelected(ctx context.Context, deploymentID uint, path strin
 		}
 	}()
 	p.serveSelectedTarget(w, req, servedName, tgt, deploymentID)
-	out = ProbeReply{HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, Message: trace.message}
+	out = ProbeReply{HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, PrefillUUID: trace.prefillUUID, Message: trace.message}
 	if w.status == 0 && w.wrote {
 		out.HTTPStatus = http.StatusOK
 	}

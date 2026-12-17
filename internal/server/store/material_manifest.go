@@ -33,6 +33,51 @@ type MaterialManifestRecord struct {
 // for a source that is not the leader, is too few as well.
 var ErrMaterialManifestNoMajority = errors.New("material manifest lacks a freshly verified majority")
 
+// ErrMaterialManifestMembershipChanged reports a publication attempt whose
+// live membership no longer matches the peers it verified: a verified peer
+// left, moved or changed role (a spare promoted), or too few members remain.
+// The source itself is still a live admitted member; the attempt says
+// nothing about its bytes, and the next pass starts from the new list.
+var ErrMaterialManifestMembershipChanged = errors.New("material manifest membership changed since its peers were verified")
+
+// publicationVerifiedPeers checks a publication's verified peers against the
+// live members its grant observed. The source's own absence comes first: a
+// source gone from the list is refused as such, whatever is left of the
+// list, and never as a changed membership, which the pass takes for the
+// next pass's work. Only then a verified peer that left, moved or changed
+// role is a changed membership. The source alone is its own majority.
+func publicationVerifiedPeers(members []ClusterTransportMember, sourceMemberID uint64, sourceKey string, verifiedPeers []ClusterTransportMember) (map[uint64]bool, error) {
+	self := false
+	currentPeers := make(map[uint64]ClusterTransportMember, len(members))
+	for _, member := range members {
+		if member.ID == sourceMemberID {
+			self = member.KeyFingerprint == sourceKey
+			continue
+		}
+		currentPeers[member.ID] = member
+	}
+	if !self {
+		return nil, errors.New("material manifest source is not a live admitted member")
+	}
+	// A member alone in the list is its own majority: it publishes its
+	// manifest, so its next passes judge its trust roots against it (ADR
+	// 0148 decision 3).
+	seen := make(map[uint64]bool, len(verifiedPeers))
+	for _, peer := range verifiedPeers {
+		if seen[peer.ID] {
+			return nil, errors.New("material manifest lists a verified peer twice")
+		}
+		if current, ok := currentPeers[peer.ID]; !ok || current != peer {
+			return nil, ErrMaterialManifestMembershipChanged
+		}
+		seen[peer.ID] = true
+	}
+	if 1+len(verifiedPeers) <= len(members)/2 {
+		return nil, ErrMaterialManifestNoMajority
+	}
+	return seen, nil
+}
+
 // PublishMaterialManifest follows a live membership grant and authenticated
 // remote byte readback. verifiedPeers contains only members whose complete
 // inventory and manifest were freshly verified in this publication attempt.
@@ -47,30 +92,9 @@ func (s *Store) PublishMaterialManifest(ctx context.Context, expected ClusterIde
 	if err != nil {
 		return err
 	}
-	if len(members) < 2 {
-		return errors.New("material manifest needs another live member")
-	}
-	self := false
-	currentPeers := make(map[uint64]ClusterTransportMember, len(members))
-	for _, member := range members {
-		if member.ID == sourceMemberID {
-			self = member.KeyFingerprint == sourceKey
-			continue
-		}
-		currentPeers[member.ID] = member
-	}
-	if !self {
-		return errors.New("material manifest source is not a live admitted member")
-	}
-	seen := make(map[uint64]bool, len(verifiedPeers))
-	for _, peer := range verifiedPeers {
-		if current, ok := currentPeers[peer.ID]; !ok || current != peer || seen[peer.ID] {
-			return errors.New("material manifest verified peer differs from live membership")
-		}
-		seen[peer.ID] = true
-	}
-	if 1+len(verifiedPeers) <= len(members)/2 {
-		return ErrMaterialManifestNoMajority
+	seen, err := publicationVerifiedPeers(members, sourceMemberID, sourceKey, verifiedPeers)
+	if err != nil {
+		return err
 	}
 	if err := s.requireLeaderVerifiedPublication(ctx, sourceMemberID, seen); err != nil {
 		return err

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
@@ -220,6 +221,14 @@ func TestClosedMaterialStartupTransitionsToRealReceiver(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, digest[:2], digest), content, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The receiver's first derivation wants these bytes and one file it
+	// still lacks, its cleanup has run, and the requester is a database
+	// member: the holder routes serve what is wanted (ADR 0148 decision 1).
+	missing := strings.Repeat("a", 64)
+	openMaterialHoldersForTest(receiver, materialWanted{Items: []materialsync.Item{
+		{Class: MaterialModelLogo, Key: digest, Path: "model-logos/" + digest + ".png", Bytes: int64(len(content))},
+		{Class: MaterialModelLogo, Key: missing, Path: "model-logos/" + missing + ".png", Bytes: 1},
+	}}, store.ClusterTransportMember{ID: 9, KeyFingerprint: f.requesterKey})
 	before := server.Addr()
 	// Use the production replacement path, retaining the published origin and identity.
 	bundle := *f.bundle
@@ -255,7 +264,6 @@ func TestClosedMaterialStartupTransitionsToRealReceiver(t *testing.T) {
 	if err := verifyMaterialBatchBody(t.Context(), strings.NewReader(string(data)), []materialBatchItem{{Digest: digest, Bytes: int64(len(content))}}); err != nil {
 		t.Fatal(err)
 	}
-	missing := strings.Repeat("a", 64)
 	r, _, err = request(prepared, `{"files":[{"digest":"`+missing+`","bytes":1}]}`)
 	if err != nil || r.StatusCode != http.StatusNotFound {
 		t.Fatalf("real missing object lost404: response=%v err=%v", r, err)

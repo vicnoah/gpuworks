@@ -30,7 +30,7 @@ func TestTemplateExportRejectsPartialAndMixedBoundCards(t *testing.T) {
 				node.GPUs = node.GPUs[:1]
 			}
 			mustCreateRow(t, f.st.DB().Save(node).Error)
-			if _, err := loadTemplateSource(f.st, f.deployment.ID, nil); err == nil {
+			if _, err := f.deployments().TemplateSource(f.deployment.ID, nil); err == nil {
 				t.Fatal("accepted incomplete or heterogeneous facts as two identical tested cards")
 			}
 		})
@@ -57,7 +57,7 @@ func TestTemplateExportRefusesSavedEditsThatTheInstanceHasNotRun(t *testing.T) {
 			if _, err := f.st.EditDeployment(read, nil, store.DeploymentEdit{Next: &next, Apply: store.EditApplyNone}); err != nil {
 				t.Fatal(err)
 			}
-			_, err = loadTemplateSource(f.st, read.ID, nil)
+			_, err = f.deployments().TemplateSource(read.ID, nil)
 			assertTemplateReason(t, err, templateexport.ReasonLaunchChanged)
 		})
 	}
@@ -67,7 +67,7 @@ func TestTemplateExportRequiresTheImmutableExecutableAndRechecksAfterProbing(t *
 	t.Run("missing executable", func(t *testing.T) {
 		f := newTemplateFixture(t)
 		mustCreateRow(t, f.st.DB().Model(&store.Instance{}).Where("id = ?", f.instance.ID).Update("spec", "").Error)
-		_, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+		_, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 		assertTemplateReason(t, err, templateexport.ReasonLaunchMissing)
 	})
 	t.Run("changed while probing", func(t *testing.T) {
@@ -102,11 +102,11 @@ func TestTemplateExportUsesTheExecutedSnapshotAfterCatalogChanges(t *testing.T) 
 	// A later catalog sync may remove/rename that spec and change its launch.
 	mustCreateRow(t, f.st.DB().Model(&store.InferenceSpecRow{}).Where("model_id = ?", row.ID).Updates(map[string]any{"name": "replacement", "pre_start_argv": `["echo","changed"]`, "weight_sources": `[{"provider":"huggingface","repo_id":"changed/weights"}]`}).Error)
 	mustCreateRow(t, f.st.DB().Model(&store.InferenceModel{}).Where("id = ?", row.ID).Update("unsupported", `[{"gpus":{"vendor":"nvidia","name":"^NVIDIA H20$"},"reason":"changed rule"}]`).Error)
-	source, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+	source, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := templateexport.Build(source.input)
+	out, err := templateexport.Build(source.Input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,19 +140,6 @@ func TestTemplateExportUsesTheExecutedSnapshotAfterCatalogChanges(t *testing.T) 
 	}
 	if _, err := inferencecatalog.ParseYAML([]byte(out.YAML)); err != nil {
 		t.Fatalf("snapshot YAML cannot import: %v", err)
-	}
-}
-
-func TestTemplateSnapshotKeepsImageAliasesOnlyForTheSameImage(t *testing.T) {
-	selection := deploy.CatalogSelection{Image: "runner:old", ImageSources: []string{"mirror:old"}, WeightProvider: "huggingface", WeightRepoID: "org/model", Quantization: "bf16"}
-	for _, image := range []string{"runner:old", "runner:new"} {
-		spec, err := templateSpecFromSnapshot(selection, image)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if (len(spec.ImageSources) > 0) != (image == "runner:old") {
-			t.Fatalf("image %s sources %v", image, spec.ImageSources)
-		}
 	}
 }
 
@@ -219,11 +206,11 @@ func TestTemplateExportDoesNotRestoreExplicitlyUnsetEnvironment(t *testing.T) {
 	f.installSnapshot(t, deploy.CatalogSelection{Env: map[string]string{"REMOVED": "template-value", "SERVICE_PORT": "${API_PORT}"}})
 	f.update(t, "container_overrides", `{"env":{"HF_TOKEN":"secret"},"env_unset":["REMOVED"]}`)
 	f.persistRuntimeLaunchAt(t, 31001)
-	source, err := loadTemplateSource(f.st, f.deployment.ID, []string{"REMOVED"})
+	source, err := f.deployments().TemplateSource(f.deployment.ID, []string{"REMOVED"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := templateexport.Build(source.input)
+	out, err := templateexport.Build(source.Input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,12 +226,12 @@ func TestTemplateExportUsesCapturedTensorParallelismRatherThanGPUCount(t *testin
 	f := newTemplateFixture(t)
 	f.update(t, "quick_params", `{"max_model_len":4096,"gpu_memory_utilization":0.9,"data_parallel_size":2}`)
 	f.persistAllocatedRuntimeLaunch(t, 30000, []int{0, 1}, parallelism.Spec{TP: 1, PP: 1, NNodes: 1})
-	source, err := loadTemplateSource(f.st, f.deployment.ID, nil)
+	source, err := f.deployments().TemplateSource(f.deployment.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source.input.GPUCount != 2 {
-		t.Fatalf("card count %d", source.input.GPUCount)
+	if source.Input.GPUCount != 2 {
+		t.Fatalf("card count %d", source.Input.GPUCount)
 	}
 	var actual struct {
 		Launch struct{ Entrypoint, Argv []string } `json:"launch"`
@@ -263,11 +250,11 @@ func TestTemplateExportKeepsUnsetTemplateDefaultsOutWhenUserEnvIsExcluded(t *tes
 	f.update(t, "container_overrides", `{"env_unset":["REPLACED"],"env":{"REPLACED":"new-user-value"}}`)
 	f.persistRuntimeLaunch(t)
 	for _, include := range [][]string{nil, {"REPLACED"}} {
-		source, err := loadTemplateSource(f.st, f.deployment.ID, include)
+		source, err := f.deployments().TemplateSource(f.deployment.ID, include)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := templateexport.Build(source.input)
+		out, err := templateexport.Build(source.Input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -319,9 +306,74 @@ func TestTemplateExportAcceptsAliasLessInstancesWhicheverWayTheyWereNamed(t *tes
 			if got := deploy.ServedModelName(desired.ResolvedLaunch); got != want {
 				t.Fatalf("fixture launch names the model %q, want %q: %v", got, want, desired.Argv)
 			}
-			if _, err := loadTemplateSource(f.st, f.deployment.ID, nil); err != nil {
+			if _, err := f.deployments().TemplateSource(f.deployment.ID, nil); err != nil {
 				t.Fatalf("export refused the instance's own launch: %v", err)
 			}
 		})
+	}
+}
+
+// Older launch records may omit default operation fields or the entire API.
+// Use the same snapshots and gateway replies as the regular export tests.
+func TestTemplateExportResolvesLegacyAPIBeforeProbing(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		launched string
+		selected string
+		want     string
+	}{
+		{name: "launch overrides template defaults", launched: `{"operations":[{"type":"openai.chat"}]}`,
+			selected: `{"operations":[{"type":"openai.completions","request_defaults":{"temperature":0.2}}],"metrics":{"endpoint":"/custom-metrics"}}`, want: "/v1/chat/completions"},
+		{name: "pinned spec before model", selected: `{"operations":[{"type":"openai.embeddings"}]}`, want: "/v1/embeddings"},
+		{name: "model when both records omit API", want: "/v1/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTemplateFixture(t)
+			f.installSnapshot(t, deploy.CatalogSelection{APIContract: json.RawMessage(tc.selected)})
+			f.persistRuntimeLaunch(t)
+			desired, err := f.instance.DesiredState()
+			mustCreateRow(t, err)
+			desired.APIContract = json.RawMessage(tc.launched)
+			if tc.launched == "" {
+				desired.APIContract = nil
+			}
+			raw, err := json.Marshal(desired)
+			mustCreateRow(t, err)
+			mustCreateRow(t, f.st.UpdateInstanceDesiredState(f.instance.UUID, string(raw)))
+			exporter := catalogTemplates{store: f.st, probe: func(_ context.Context, _ uint, id, path string, _ map[string]any) templateexport.ProbeReply {
+				if id != f.instance.UUID || path != tc.want {
+					t.Fatalf("unexpected probe %s %s", id, path)
+				}
+				return templateexport.ProbeReply{HTTPStatus: 200, InstanceUUID: id}
+			}}
+			out, err := exporter.Export(t.Context(), f.deployment.ID, nil)
+			mustCreateRow(t, err)
+			catalog, err := inferencecatalog.ParseYAML([]byte(out.YAML))
+			mustCreateRow(t, err)
+			api := catalog.Models[0].Specs[0].API
+			if !out.Saveable || len(out.Checks) != 1 || out.Checks[0].Params.Endpoint != tc.want || api == nil || len(api.Operations) != 1 || api.Operations[0].Endpoint != tc.want {
+				t.Fatalf("checks %+v, reimported API %+v", out.Checks, api)
+			}
+			if tc.launched != "" && (len(api.Operations[0].RequestDefaults) != 0 || api.Metrics == nil || api.Metrics.Endpoint != "/custom-metrics") {
+				t.Fatalf("stale request defaults or missing metrics: %+v", api)
+			}
+		})
+	}
+}
+
+func TestTemplateExportRefusesUnreadableServingAPI(t *testing.T) {
+	f := newTemplateFixture(t)
+	desired, err := f.instance.DesiredState()
+	mustCreateRow(t, err)
+	desired.APIContract = json.RawMessage(`{"operations":"not a list"}`)
+	raw, err := json.Marshal(desired)
+	mustCreateRow(t, err)
+	mustCreateRow(t, f.st.UpdateInstanceDesiredState(f.instance.UUID, string(raw)))
+	exporter := catalogTemplates{store: f.st, probe: func(context.Context, uint, string, string, map[string]any) templateexport.ProbeReply {
+		t.Fatal("probed a malformed launch contract")
+		return templateexport.ProbeReply{}
+	}}
+	if out, err := exporter.Export(t.Context(), f.deployment.ID, nil); err == nil || out.Saveable || len(out.YAML) != 0 {
+		t.Fatalf("malformed launch contract: saveable=%v, err=%v", out.Saveable, err)
 	}
 }

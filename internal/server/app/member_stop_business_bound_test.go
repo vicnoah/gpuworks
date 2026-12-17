@@ -105,7 +105,7 @@ func stopMemberWithARequest(t *testing.T, ignoresCancel bool, release <-chan str
 	cancel()
 	select {
 	case run.err = <-done:
-	case <-time.After(memberBusinessStopTimeout + 10*time.Second):
+	case <-time.After(memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()) + 10*time.Second):
 		t.Fatal("Run did not return")
 	}
 	if at := ended.Load(); at != nil {
@@ -115,10 +115,16 @@ func stopMemberWithARequest(t *testing.T, ignoresCancel bool, release <-chan str
 }
 
 // The business generation's stop bound covers the listener's shutdown and
-// then the usual 5 s, 10 s in all (ADR 0112, decision 4).
+// then the usual 5 s, 10 s in all on the standard tier (ADR 0112, decision
+// 4). The member's other 5 s waits that decision 10 leaves fixed
+// (withdrawMember's second waits, the join receiver's close) and the stop's
+// deadline stay 5 s.
 func TestMemberBusinessStopBoundCoversTheListenerShutdown(t *testing.T) {
-	if memberHTTPShutdownTimeout != 5*time.Second || memberBusinessStopTimeout != 10*time.Second {
-		t.Fatalf("listener shutdown %s, business stop %s", memberHTTPShutdownTimeout, memberBusinessStopTimeout)
+	if bound := memberBusinessStopTimeoutFor(storagetier.Standard); memberHTTPShutdownTimeout != 5*time.Second || bound != 10*time.Second {
+		t.Fatalf("listener shutdown %s, business stop %s", memberHTTPShutdownTimeout, bound)
+	}
+	if enrollmentShutdownTimeout != 5*time.Second || memberStopWriteBudget != 5*time.Second {
+		t.Fatalf("fixed step bound %s, stop deadline %s; want 5s each", enrollmentShutdownTimeout, memberStopWriteBudget)
 	}
 }
 
@@ -152,8 +158,8 @@ func TestStoppingMemberReportsARequestThatIgnoresCancellation(t *testing.T) {
 	if run.err == nil || !errors.Is(run.err, context.DeadlineExceeded) || !strings.Contains(run.err.Error(), "stop joined business generation") {
 		t.Fatalf("Run = %v, want the business generation's stop timeout", run.err)
 	}
-	if waited := time.Since(run.cancelled); waited < memberBusinessStopTimeout {
-		t.Fatalf("Run gave up %s after the stop, before the %s bound", waited, memberBusinessStopTimeout)
+	if bound := memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()); time.Since(run.cancelled) < bound {
+		t.Fatalf("Run gave up %s after the stop, before the %s bound", time.Since(run.cancelled), bound)
 	}
 	if run.app.currentClosedBusiness() != run.generation {
 		t.Fatal("the undrained generation was not kept for Close")
@@ -197,22 +203,68 @@ func TestAStoppedMemberIsRefusedASecondRun(t *testing.T) {
 
 // A stop without a majority waits for a database leader until the stop's end
 // and at most one probe past it, and the end leaves the generation's bound a
-// reserve for that probe and the drain's steps after it: the bound is never what ends such a stop, on any
-// tier. The deadline comes before the end, so a stop with a majority keeps
-// the deadline's leader search with its election window on the standard and
-// the slow-storage tier as installed (ADR 0112, decision 9).
+// reserve for that probe and the drain's steps after it: the bound is never
+// what ends such a stop, on any tier. The end does not follow the tier, so a
+// slower tier's longer bound goes to the reserve (ADR 0112, decision 10). The
+// deadline comes before the end, so a stop with a majority keeps the
+// deadline's leader search with its election window on the standard and the
+// slow-storage tier as installed (ADR 0112, decision 9).
 func TestMemberStopLeaderWaitsEndWithinTheGenerationsBound(t *testing.T) {
-	if memberStopLeaderWaitEnd+memberStopDrainReserve != memberBusinessStopTimeout {
-		t.Fatalf("leader waits end at %s with a reserve of %s, want the generation's bound %s", memberStopLeaderWaitEnd, memberStopDrainReserve, memberBusinessStopTimeout)
+	if memberStopLeaderWaitEnd != 8*time.Second {
+		t.Fatalf("leader waits end %s after the stop begins, want 8s", memberStopLeaderWaitEnd)
 	}
-	// One probe per pool after the end, each returning within its cut's
-	// lateness, still leaves the drain's other steps 900 ms.
-	if worst := 2 * (cluster.StopEndProbe + cluster.StopCutLateness); memberStopDrainReserve-worst < 900*time.Millisecond {
-		t.Fatalf("a reserve of %s leaves %s after the waits after the end, %s; want at least 900ms", memberStopDrainReserve, memberStopDrainReserve-worst, worst)
+	for tier, reserve := range map[storagetier.Tier]time.Duration{
+		storagetier.Standard: 2 * time.Second, storagetier.SlowStorage: 2 * time.Second,
+		"slow-storage@100ms": 7 * time.Second, "slow-storage@160ms": 13 * time.Second, "slow-storage@200ms": 17 * time.Second,
+	} {
+		if got := memberStopDrainReserve(tier); got != reserve || memberStopLeaderWaitEnd+got != memberBusinessStopTimeoutFor(tier) {
+			t.Fatalf("on %s leader waits end at %s with a reserve of %s, want %s and the generation's bound %s", tier, memberStopLeaderWaitEnd, got, reserve, memberBusinessStopTimeoutFor(tier))
+		}
+		// One probe per pool after the end, each returning within its cut's
+		// lateness, still leaves the drain's other steps 900 ms.
+		if worst := 2 * (cluster.StopEndProbe + cluster.StopCutLateness); memberStopDrainReserve(tier)-worst < 900*time.Millisecond {
+			t.Fatalf("on %s a reserve of %s leaves %s after the waits after the end, %s; want at least 900ms", tier, memberStopDrainReserve(tier), memberStopDrainReserve(tier)-worst, worst)
+		}
 	}
 	for _, tier := range []storagetier.Tier{storagetier.Standard, storagetier.SlowStorage} {
 		if _, longest := tier.ElectionTimer(); memberStopWriteBudget+longest > memberStopLeaderWaitEnd {
 			t.Fatalf("on %s the deadline %s and its search's election window %s end after the leader waits' end %s", tier, memberStopWriteBudget, longest, memberStopLeaderWaitEnd)
 		}
+	}
+}
+
+// On a tier slower than slow-storage the business generation gets the
+// stretched bound: a request that ignores cancellation is still waited for
+// past the standard tier's 10 s, and Run takes path A only once the 25 s of
+// slow-storage@200ms have passed (ADR 0112, decision 10). The process's tier
+// is global, so the test does not run in parallel.
+//
+//	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 go test -tags dqlite,nosqlite3 -run TestStoppingMemberOnASlowTierWaitsItsStretchedBound ./internal/server/app/
+func TestStoppingMemberOnASlowTierWaitsItsStretchedBound(t *testing.T) {
+	previous := cluster.ProcessStorageTier()
+	t.Cleanup(func() { cluster.UseStorageTier(previous) })
+	tier := storagetier.Tier("slow-storage@200ms")
+	cluster.UseStorageTier(tier)
+	bound := memberBusinessStopTimeoutFor(tier)
+	if bound != 25*time.Second {
+		t.Fatalf("business stop bound on %s = %s, want 25s", tier, bound)
+	}
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	run := stopMemberWithARequest(t, true, release)
+	waited := time.Since(run.cancelled)
+	if run.err == nil || !errors.Is(run.err, context.DeadlineExceeded) || !strings.Contains(run.err.Error(), "stop joined business generation") {
+		t.Fatalf("Run = %v, want the business generation's stop timeout", run.err)
+	}
+	if waited < bound {
+		t.Fatalf("Run gave up %s after the stop, before the %s bound of %s", waited, bound, tier)
+	}
+	if run.app.currentClosedBusiness() != run.generation {
+		t.Fatal("the undrained generation was not kept for Close")
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := run.app.Close(); err != nil {
+		t.Fatalf("Close after the request returned: %v", err)
 	}
 }

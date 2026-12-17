@@ -334,8 +334,10 @@ func TestNewDatabaseHasTheDefaultTenantAndTenantKeys(t *testing.T) {
 	if err := db.First(&tenant, DefaultTenantID).Error; err != nil || tenant.Slug != DefaultTenantSlug {
 		t.Fatalf("default tenant = %+v err=%v", tenant, err)
 	}
-	if got, err := st.PluginMarkers(); err != nil || len(got) != 2 || got[0].Name != AccountStatesMarker || got[0].Version != AccountStatesMarkerVersion || got[1].Name != TenancyMarker || got[1].Version != TenancyMarkerVersion {
-		t.Fatalf("markers of a new database = %+v err=%v, want the account_states and tenancy markers only", got, err)
+	if got, err := st.PluginMarkers(); err != nil || len(got) != 4 || got[0].Name != AccountStatesMarker || got[0].Version != AccountStatesMarkerVersion ||
+		got[1].Name != MeteringMarker || got[1].Version != MeteringMarkerVersion || got[2].Name != MFAMarker || got[2].Version != MFAMarkerVersion ||
+		got[3].Name != TenancyMarker || got[3].Version != OneTenantMarkerVersion {
+		t.Fatalf("markers of a new database = %+v err=%v, want the account_states, metering, mfa and tenancy markers only", got, err)
 	}
 	for name, want := range map[string]string{
 		legacyUsernameIndex:       "",

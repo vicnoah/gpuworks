@@ -32,7 +32,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/agent/ucxnetlink"
 	"gpuworks.ai/gpuworks/internal/assets"
 	"gpuworks.ai/gpuworks/internal/debuglog"
-	"gpuworks.ai/gpuworks/internal/logtext"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/selflog"
 )
@@ -179,9 +178,9 @@ type NodeRuntime struct {
 	// that is changed (accelerator_choice.go).
 	accelerator acceleratorChoice
 
-	// journal streams node infrastructure logs (journald); nil disables the
-	// node-log follower (non-systemd nodes, tests).
-	journal journalStreamer
+	// journal streams node infrastructure logs: Config.NodeLogs, or the
+	// host's journald when that is nil.
+	journal NodeLogSource
 
 	// debugLog opens debug sessions (debug_session.go); nil answers them as
 	// unsupported.
@@ -297,6 +296,8 @@ func newNodeRuntime(log *slog.Logger, driver runtime.Driver, modelsDir, forceDri
 		mountRunner, nodeRoot = kube.HostExec, kube.HostRoot
 	}
 	n.occupancy.load(filepath.Join(stateDir, cardOccupancyFile))
+	// The log shipper reports a broken follow over the node's connection.
+	n.instanceLogs.report = logFollowReporter(log, func() func(string, any) error { n.sendMu.Lock(); defer n.sendMu.Unlock(); return n.send })
 	n.storage = newStorageRuntime(log, stateDir, n.mountBusy, storageUsers(n), mountRunner, nodeRoot)
 	n.servingForward = newServingForwarder(log, n.currentNodeToken, n.instanceAPIPort)
 	n.perftest = perftest.Host(stateDir)
@@ -538,36 +539,37 @@ func partitionAssetFingerprint(reports []proto.AssetReport) string {
 	return string(data)
 }
 
+// StreamLogs writes the instance container's last 200 lines and then follows
+// it (logFollow) until ctx ends, a write fails, or the follow ends with a
+// reason, returned as a *proto.LogtailEnd for the stream's end frame. Lines
+// are shipped as a terminal shows them: progress-bar redraws collapse to
+// their final frame, and an overlong line is broken instead of ending the
+// server's line scanner. Without follow it writes the last 200 lines.
 func (n *NodeRuntime) StreamLogs(ctx context.Context, ref string, follow bool, w io.Writer) error {
-	if n.engine == nil {
-		return errors.New("no container runtime is configured")
+	if n.engine == nil || n.engine.Driver() == nil {
+		return &proto.LogtailEnd{Code: proto.ErrorLogFollowNoRuntime}
 	}
-	name := n.engine.ContainerNameFor(ref)
-	rc, err := n.engine.Driver().Logs(ctx, name, follow, 200)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	// Close the log reader when the server hangs up so the scan unblocks.
-	go func() {
-		<-ctx.Done()
-		_ = rc.Close()
-	}()
-	// Ship lines as a terminal shows them: progress-bar redraws collapse to
-	// their final frame, and an overlong line is broken instead of ending the
-	// server's line scanner.
-	sc := logtext.NewScanner(rc)
+	driver, name := n.engine.Driver(), n.engine.ContainerNameFor(ref)
 	bw := bufio.NewWriter(w)
-	for sc.Scan() {
-		// Bytes aliases the scanner's buffer: append would overwrite unread
-		// input, so the newline is written separately.
-		_, _ = bw.Write(sc.Bytes())
+	write := func(line string) error {
+		_, _ = bw.WriteString(line)
 		_ = bw.WriteByte('\n')
-		if err := bw.Flush(); err != nil {
+		return bw.Flush()
+	}
+	if !follow {
+		lines, err := readLogFrom(ctx, driver, name, logPosition{}, 200)
+		if err != nil {
 			return err
 		}
+		for _, line := range lines {
+			if err := write(line); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return sc.Err()
+	fl := &logFollow{driver: driver, container: name, tail: 200, state: &logFollowState{}, wait: n.instanceLogs.readerWait, deliver: write}
+	return fl.run(ctx)
 }
 
 // listContainers lists the active runtime's container names (for orphan

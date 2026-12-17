@@ -2,6 +2,8 @@ package extapi
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -11,9 +13,11 @@ import (
 // Every wire type of protocol major 1 and of each schema-1 object, with the
 // JSON name and Go type of every field. The list is frozen: a field that
 // changes what the server enforces means a new version of its object (a new
-// type, a new golden directory), never an edit here. Adding a field to an
-// existing type is refused by every older reader that decodes it strictly,
-// so it is a new version too. Only Display contents may grow freely.
+// golden directory), never an edit here. Adding a field to an existing type
+// is refused by every older reader that decodes it strictly, so it is a new
+// version too. Only Display contents may grow freely. A new version may be
+// new fields on the same type (ADR 0101 取舍): such a field is listed in
+// laterWireFields, never here.
 var frozenWireFields = `
 AvailabilityRow.display Display
 AvailabilityRow.down_access string
@@ -311,6 +315,54 @@ var wireRoots = []any{
 	AvailabilityV1{}, FleetCapacityV1{}, NodeHoldsV1{}, BannersV1{}, AttestationsV1{}, Principal{},
 }
 
+// laterWireField is a field a later version of its object added to the
+// same Go type, and what keeps a reader of an earlier version from ever
+// taking it for one of its own (ADR 0101 取舍):
+//
+//   - refused: a golden of the earlier version, under testdata/golden, that
+//     carries the field and that the earlier version's reader refuses (the
+//     golden harness proves the refusal);
+//   - sentOnlyTo: for an object the server writes, the test that pins that
+//     the field is written only to a reader of the later version, as
+//     "path/from/the/repository/root_test.go:TestName".
+type laterWireField struct {
+	version    string
+	refused    string
+	sentOnlyTo string
+}
+
+// laterWireFields are the fields added to a frozen type by a later version
+// of its object, by the line TestWireFieldsAreFrozen prints for them.
+var laterWireFields = map[string]laterWireField{
+	"RouteDecl.scope string": {version: "manifest schema 2", refused: "manifest/v1/invalid/PLUGIN_WIRE_UNKNOWN_FIELD/routes.0.scope--unknown.json"},
+	// A plugin decodes the principal strictly, so the server writes the
+	// tenant only to a package whose manifest is schema 2.
+	"Principal.tenant_id uint64": {version: "manifest schema 2", sentOnlyTo: "internal/server/pluginbridge/forward_test.go:TestThePrincipalNamesTheTenantOnlyToASchemaTwoPackage"},
+}
+
+// Each later field names what keeps an earlier reader from meeting it, and
+// that pin exists: the golden file, or the test function in its file.
+func TestLaterWireFieldsNameWhatKeepsEarlierReadersOff(t *testing.T) {
+	for line, f := range laterWireFields {
+		switch {
+		case f.version == "":
+			t.Errorf("%s: no version", line)
+		case (f.refused == "") == (f.sentOnlyTo == ""):
+			t.Errorf("%s: name exactly one of a refusing golden or a sending test", line)
+		case f.refused != "":
+			if _, err := os.Stat(filepath.Join("testdata", "golden", filepath.FromSlash(f.refused))); err != nil {
+				t.Errorf("%s: the refusing golden: %v", line, err)
+			}
+		default:
+			file, name, ok := strings.Cut(f.sentOnlyTo, ":")
+			src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+			if !ok || err != nil || !strings.Contains(string(src), "\nfunc "+name+"(t *testing.T) {") {
+				t.Errorf("%s: the sending test %s is missing (%v)", line, f.sentOnlyTo, err)
+			}
+		}
+	}
+}
+
 func TestWireFieldsAreFrozen(t *testing.T) {
 	lines := map[string]bool{}
 	seen := map[reflect.Type]bool{}
@@ -334,12 +386,17 @@ func TestWireFieldsAreFrozen(t *testing.T) {
 		}
 	}
 	for _, l := range got {
-		if !wantSet[l] {
+		if !wantSet[l] && laterWireFields[l].version == "" {
 			t.Errorf("wire field added: %s", l)
 		}
 	}
+	for l := range laterWireFields {
+		if wantSet[l] || !lines[l] {
+			t.Errorf("later wire field %s is frozen already or is not a field", l)
+		}
+	}
 	if t.Failed() {
-		t.Log("a field that changes what the server enforces is a new version of its object: a new type beside the old one and a new golden directory")
+		t.Log("a field that changes what the server enforces is a new version of its object: a new golden directory, and a field on an existing type is listed in laterWireFields with what keeps earlier readers off it")
 	}
 }
 

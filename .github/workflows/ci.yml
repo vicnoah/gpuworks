@@ -13,6 +13,12 @@ name: ci
 
 on:
   pull_request:
+  # The merge queue runs the same gates on the commit it would merge, beside
+  # ha-guards.yml. A check the queue requires but no workflow runs on
+  # merge_group never reports, and the queue waits on it until it times
+  # out. The change scope gets no base here, so every suite runs
+  # (scripts/ci_change_scope.py; check_ci_yaml.sh keeps it that way).
+  merge_group:
   workflow_dispatch:
   # release.yml: with release_gates only the fast deterministic gates run, the
   # ones .release-build needs in .gitlab-ci.yml. The UI suite and L2/L3 flake
@@ -45,6 +51,35 @@ env:
   GPUWORKS_USAGE_REPORT: "off"
 
 jobs:
+  # A pull request that changes only docs/ and docs-en/ pages and images
+  # skips the UI tests and the L2/L3 Docker suites, which read neither; the
+  # Go suite and the checks still run, since Go tests read docs/
+  # (scripts/ci_change_scope.py). This is a gate relaxation, recorded with
+  # its guard and withdrawal condition in docs/dev/testing.md,
+  # "只改文档的 PR 跳过的套件（门禁放宽）". Other events have no base and run
+  # everything; so does any failure here (the jobs below skip only on an
+  # explicit "false").
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base=""
+          if [ "$EVENT" = pull_request ]; then
+            base=$(git merge-base HEAD "origin/$BASE_REF")
+          fi
+          python3 -B scripts/ci_change_scope.py "$base" | tee -a "$GITHUB_OUTPUT"
+
   ui:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -72,8 +107,11 @@ jobs:
 
   # The suite runs one test file at a time on a 2-core runner and takes
   # over an hour unsplit; four shards each finish in about a quarter.
+  # !cancelled(): an if without a status function means success() && ...,
+  # which would skip this when changes failed; it must run instead.
   ui-test:
-    if: ${{ !inputs.release_gates }}
+    needs: changes
+    if: ${{ !cancelled() && !inputs.release_gates && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,6 +131,10 @@ jobs:
       - run: make test-strata-queue-assets
         if: matrix.shard == 1
       - run: make test-runner-image-scripts
+        if: matrix.shard == 1
+      - run: make test-inference-template-assets
+        if: matrix.shard == 1
+      - run: make test-sglang-video-cancel-assets
         if: matrix.shard == 1
       - run: npm ci --no-audit --no-fund
         working-directory: ui
@@ -205,8 +247,15 @@ jobs:
           path: bin/seed-catalog/manifest.yaml
       - run: ./scripts/check_time_policy.sh
       - run: ./scripts/check_architecture.sh
+      # Compatibility markers inside the support window (ADR 0122). The
+      # lists are compared with the merge base with origin/master, which the
+      # full-history checkout above has; strict mode fails without it.
+      - run: GPUWORKS_TEST_STRICT=1 make check-compat-markers
       - run: make check-ci-yaml
       - run: CGO_ENABLED=0 go run ./scripts/artifactsindex
+      # make test runs these two; CI ran neither, so a broken doc link or an
+      # API field outside the conventions reached master through CI alone.
+      - run: make check-doc-links check-api-conventions
       - run: make test-e2e-coverage-check
       - run: CGO_ENABLED=0 go vet ./...
       - run: make lint
@@ -226,9 +275,10 @@ jobs:
   # exposed on a dedicated gpuworks-e2e socket (the real terminal cases refuse
   # any other daemon) and the suite in a golang container, which also keeps
   # the upgrade cases off the runner VM's systemd.
+  # As ui-test, but the suite needs the UI build: it runs only once ui passed.
   docker-suite:
-    if: ${{ !inputs.release_gates }}
-    needs: ui
+    if: ${{ !cancelled() && !inputs.release_gates && needs.ui.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    needs: [ui, changes]
     # L2 in three shards, as core-l2 in .gitlab-ci.yml (make test-l2 L2_SHARD,
     # scripts/go_test_shard.sh); unsplit it is the longest job. l3 ignores
     # the empty shard.
@@ -245,7 +295,7 @@ jobs:
     timeout-minutes: 45
     env:
       DOCKER_DIND_IMAGE: "docker:29-dind@sha256:12e683a161823b2a839aeea999b9d960e6e1f9a97b1679ad6b441982e2d9cf07"
-      DOCKER_GO_IMAGE: "golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e"
+      DOCKER_GO_IMAGE: "golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f"
       DIND: gpuworks-docker-core-dind
     steps:
       - uses: actions/checkout@v5

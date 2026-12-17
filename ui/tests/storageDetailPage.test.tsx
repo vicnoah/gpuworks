@@ -240,12 +240,12 @@ test("deleting asks first and goes back to the list; one a deployment uses is re
   await screen.findByRole("heading", { name: /model-archive/ });
   api.deleteStorage = (async (...args: unknown[]) => {
     (calls.deleteStorage ??= []).push(args);
-    throw new APIError("STORAGE_IN_USE", { deployment_ids: [4, 9] }, "storage in use", 409);
+    throw new APIError("STORAGE_IN_USE", { deployments: [{ id: 4, name: "chat-a" }, { id: 9, name: "chat-b" }], deployment_count: 2, instances: [], instance_count: 0 }, "storage in use", 409);
   }) as never;
   await chooseMore(s.actions.delete);
   await confirmDialog(s.actions.delete);
   assert.ok(await screen.findByText(s.actions.failed));
-  assert.ok(screen.getByText(/#4, #9/));
+  assert.ok(screen.getByText(/chat-a, chat-b/));
   assert.equal(where(), "/storage?storage=2");
 
   api.deleteStorage = (async (...args: unknown[]) => { (calls.deleteStorage ??= []).push(args); }) as never;

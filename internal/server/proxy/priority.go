@@ -8,7 +8,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/priority"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -200,6 +202,11 @@ func (p *Proxy) ownGatewayFields(w http.ResponseWriter, r *http.Request, tgt tar
 		return r, func() {}, false
 	}
 	owned, err := ownedJSONBody(r)
+	if err == nil && owned && !p.speaksPlatformProtocol(deploymentID, r.URL.Path) {
+		// Another protocol's body: a field named priority or
+		// kv_transfer_params is the client's own data there.
+		owned = false
+	}
 	named := []bool{false, false}
 	if err == nil && owned {
 		named, err = bodyNames(r, kvTransferField, priorityField)
@@ -223,6 +230,22 @@ func (p *Proxy) ownGatewayFields(w http.ResponseWriter, r *http.Request, tgt tar
 		p.acctFor(r.Context()).RecordImmediate(deploymentID, http.StatusBadRequest, false)
 	}
 	return r, cleanup, ok
+}
+
+// speaksPlatformProtocol reports whether a request on path to deployment
+// speaks a protocol the gateway owns fields in (priority,
+// kv_transfer_params): every request to a registered engine, and a request
+// to a callable one only on a path the platform gives a meaning to. A
+// callable engine's other paths are its own interface, whose body may well
+// carry a field of either name.
+func (p *Proxy) speaksPlatformProtocol(deploymentID uint, path string) bool {
+	if inferenceapi.IsStandardPath(path) {
+		return true
+	}
+	// A deployment the route snapshot does not have yet keeps the gateway's
+	// fields, as every request did before callable paths were set apart.
+	dep := p.routedDeployment(deploymentID)
+	return dep == nil || dep.Engine != engines.Callable
 }
 
 // instanceRunsPriority reports whether the instance was launched with the

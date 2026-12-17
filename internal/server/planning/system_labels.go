@@ -49,7 +49,7 @@ func SystemLabels(node *store.Node, facts NodeFacts) []SystemLabel {
 	if vendor := accelerator.NormalizeVendor(node.GPUVendor); vendor != "" {
 		labels = append(labels, SystemLabel{
 			Key: nodelabel.KeyVendor, Value: vendor,
-			Display: accelerator.VendorBrand(vendor), DisplayCode: "common:vendor." + vendor,
+			Display: accelerator.VendorBrand(vendor), DisplayCode: "vendor:" + vendor,
 		})
 	}
 	if node.Arch != "" {

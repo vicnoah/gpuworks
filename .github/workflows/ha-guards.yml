@@ -1,0 +1,73 @@
+# The high-availability guards (make test-ha-guards): every test only the
+# clustered build has, the control-plane handover matrix among them, against
+# the real database helper and the patched go-dqlite client, strict, and a
+# skipped guard fails like a failed one. This repository builds neither the
+# helper nor the patched client, so the job fetches them from a private
+# location for this tree's helper protocol version
+# (cluster.HelperProtocolVersion; scripts/ha_guards.py fetch says what the
+# bundle holds), on self-hosted runners with the label ha-helper.
+#
+# It runs in the merge queue only (and by hand). A queue run belongs to this
+# repository and runs only code a maintainer put in the queue, so the secret
+# and the self-hosted runners never see a pull request nobody has accepted;
+# pull requests, forks among them, run ci.yml, which uses neither. The two
+# parts take a runner each; the matrix part alone runs over an hour.
+#
+# Repository settings an administrator keeps (none of them is in this file):
+#   - runners with the label ha-helper: Linux x86-64, a non-root account, a
+#     non-loopback IPv4 address, python3, make and ss (iproute2), one job at
+#     a time (the matrix runs three members and their agents on one machine);
+#   - the secret HA_HELPER_URL: the bundle's URL with {protocol} where the
+#     version goes, and HA_HELPER_HEADER if the store wants a token header;
+#   - the merge queue, with both ha-guards checks required.
+# check-ci-yaml (scripts/check_ci_yaml.sh) fails if this job loses its
+# trigger, its runner label, a part or the target.
+name: ha-guards
+
+on:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Each merge-queue entry has a ref of its own, so queue runs never cancel
+# each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  # Servers started by CI jobs never send usage reports (ADR 0054).
+  GPUWORKS_USAGE_REPORT: "off"
+
+jobs:
+  ha-guards:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [matrix, rest]
+    name: ha-guards (${{ matrix.part }})
+    runs-on: [self-hosted, linux, x64, ha-helper]
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Fetch the database helper for this helper protocol version
+        env:
+          HA_HELPER_URL: ${{ secrets.HA_HELPER_URL }}
+          HA_HELPER_HEADER: ${{ secrets.HA_HELPER_HEADER }}
+        run: |
+          rm -rf "$RUNNER_TEMP/ha-helper"
+          python3 -B scripts/ha_guards.py fetch "$RUNNER_TEMP/ha-helper" >>"$GITHUB_ENV"
+      - name: make test-ha-guards (${{ matrix.part }})
+        run: make test-ha-guards HA_GUARDS_PART=${{ matrix.part }}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ha-guards-${{ matrix.part }}
+          path: bin/ha-guards/
+          retention-days: 14

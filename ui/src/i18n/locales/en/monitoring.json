@@ -446,5 +446,9 @@
     "none": "Nothing found",
     "noneHelp": "Only finished requests are found; a lookup covers a time window (at most 24 hours, kept 7 days); under heavy traffic normal requests are kept by sampling and the ones not kept cannot be found here, while the tracing backend still has them all.",
     "widen": "Widen to the last 24 hours"
+  },
+  "memberCoverage": {
+    "unavailable": "Member {{members}} did not answer, so data for this period may be incomplete; refresh once it is back.",
+    "membershipUnknown": "The cluster's members cannot be read yet, so only this member's data is shown; refresh shortly."
   }
 }

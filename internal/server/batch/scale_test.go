@@ -53,7 +53,7 @@ func TestExecutorScaleBudget(t *testing.T) {
 	})
 	r.start()
 	content := inputLines(requests)
-	file, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	file, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

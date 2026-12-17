@@ -7,7 +7,7 @@ This guide explains how to register a model, download it to a selected storage, 
 **Prerequisites**:
 
 - When downloading, registering a node path, or copying between nodes, the nodes involved are online. See [Connect Nodes](connect-nodes.md). Registering only a public model source does not require an existing target node.
-- Public downloads: the node can access the selected source (Hugging Face or ModelScope), or you have configured a proxy and site rules (mirror sites or internal proxies) for it under **Settings → Image & model pulls**. See [Configure Image and Model Pulls](configure-pull-settings.md).
+- Public downloads: the node can access the selected source (Hugging Face or ModelScope), or you have configured a proxy and site rules (mirror sites or internal proxies) for it under **Settings → Online pulls**. See [Configure Image and Model Pulls](configure-pull-settings.md).
 - Peer sync: at least one online node holds a complete copy, and both endpoints can connect directly (automatic copying also requires them to be in the same sync group). For all prerequisites, see [Sync Models and Images Between Nodes](peer-sync-models.md).
 
 ## Register and Download a Model
@@ -36,8 +36,8 @@ During file listing, transient network failures and HTTP 408, 429, 500, 502, 503
 
 When downloading individual files, failures are handled by type:
 
-- **Retry at the same address**: Retryable transport errors, such as connection refusal or reset, TLS handshake timeout, and EOF, and source rate limiting (429, 503) are retried at the original address first. When rate limited, the node waits for the reset time in the response's `Retry-After` or `RateLimit` header (a `RateLimit` reset gets one second more, so the retry does not arrive just before it; at least the backoff interval, at most 5 minutes and 1 second, one rate-limit window plus that second), and progress marks the wait as the source's meanwhile; these waits count toward the attempts below, so in the worst case one file can wait about 75 minutes at the last address. If more candidates remain, each file gets at most 6 attempts at that address; the final address gets at most 16 attempts. Both counts include the first attempt. Only after attempts are exhausted does the address enter cooldown and the download switch; if no next candidate exists, the download ends.
-- **Switch immediately**: Nonretryable source errors, such as other HTTP status errors (including 404 and 401/403) or TLS certificate verification failures, are not retried at the original address. That address immediately enters a 30-minute cooldown, and the download switches to the next candidate.
+- **Retry at the same address**: Retryable transport errors, such as connection refusal or reset, TLS handshake timeout, and EOF, source rate limiting (429, 503), and the same temporary statuses as file listing (408, 500, 502, 504; for example the 502 a forwarding entry answers while the server holding the file is briefly unreachable) are retried at the original address first, keeping the chunks already downloaded and resuming from them once it recovers. When rate limited, the node waits for the reset time in the response's `Retry-After` or `RateLimit` header (a `RateLimit` reset gets one second more, so the retry does not arrive just before it; at least the backoff interval, at most 5 minutes and 1 second, one rate-limit window plus that second), and progress marks the wait as the source's meanwhile; these waits count toward the attempts below, so in the worst case one file can wait about 75 minutes at the last address. If more candidates remain, each file gets at most 6 attempts at that address; the final address gets at most 16 attempts. Both counts include the first attempt. Only after attempts are exhausted does the address enter cooldown and the download switch; if no next candidate exists, the task ends as `failed` with the reason and is not restarted on its own. Using **Download to…** again on the Models page then retries it, continuing from the chunks already downloaded (at another address, a branch revision starts over; see "Resume after switching addresses" below).
+- **Switch immediately**: Nonretryable source errors, such as HTTP status errors other than those above (including 404 and 401/403) or TLS certificate verification failures, are not retried at the original address. That address immediately enters a 30-minute cooldown, and the download switches to the next candidate.
 - **Repeated stalls**: If no response headers or new data arrive for 5 consecutive minutes, the request is cut off and the download attempts to resume. If this happens twice consecutively at the same address and more candidates remain, the address enters cooldown and the download switches. At the final address, no further switch occurs, and the limit of 16 total attempts still applies.
 - **Resume after switching addresses**: If the revision is pinned to a commit, downloads can resume after switching addresses; branch-based revisions restart from the beginning when the address changes. If the source does not support Range, resumed downloads also restart from the beginning.
 
@@ -111,9 +111,14 @@ After a public download fails, you can still transfer a complete copy from an on
 Failed peer sync operations can be retried, and ongoing sync operations can be canceled. Do not register partial files as a complete copy. Deleting a node-local copy requires administrator privileges. The API is
 `DELETE /api/v1/models/{id}/nodes/{uuid}`; a model used by an active deployment returns 409.
 
-<!-- translation-source-sha256: be802f17d54419589d946b41d34d6f6efa28dbd46629ab0618951e517f53ab15 # Download, Cache, and Sync Models Between Nodes -->
-<!-- translation-source-sha256: f6500a50657d341031eabb29c44591c46418c53ecbecd2ac40409edfefff5787 ## Register and Download a Model -->
+<!-- translation-source-sha256: dcf3a16568b37a24403054c86f589fccc4e333e5fbbaaf945e822f83e6c0eece # Download, Cache, and Sync Models Between Nodes -->
+
+<!-- translation-source-sha256: 4f7ffc91f1b49828db6190aec6417c0966d82707aa86956062486bf15d6c92b6 ## Register and Download a Model -->
+
 <!-- translation-source-sha256: ed207e5b6a6e9ec040193f014322d1a1ed635bd6030a850ecf53bad4593db757 ## Register an Existing Directory on a Node -->
+
 <!-- translation-source-sha256: f907ef817c4fb326584a7856409be8bd45c64661e1251c865d511f6377094e59 ### How a Local Directory's Model ID Is Derived -->
+
 <!-- translation-source-sha256: 28b1888ec62c94266959f5c23d9e648b5668be41b23905e7a30f134f55ad20af ## How Deployments Obtain Models and Images -->
+
 <!-- translation-source-sha256: 660859b5dcc2384df47e115e52fb5c8d9dafd666fd7506738302da05c7603fe3 ## Peer Sync -->

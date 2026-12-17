@@ -85,3 +85,53 @@ test("the graph header says whether the cards cross CPUs, and names the PCIe-swi
 	assert.ok(screen.getByText("No cross-CPU links"));
 	assert.equal(screen.getAllByText("PIX").length, 2, "each switch pair is labelled");
 });
+
+test("a topology without a matrix (only the cards' NUMA nodes) shows no link table", () => {
+	const numaOnly = JSON.parse(JSON.stringify({
+		gpus: gpus([0, 1]), matrix: [], fast_cliques: null, nvlink_cliques: null, numa_groups: { 0: [0], 1: [1] },
+		spread: { numa: [{ numa: 0, gpus: [0] }, { numa: 1, gpus: [1] }], cross_cpu_pairs: [] },
+	})) as Topology;
+	render(wrap(<TopologyMatrix topology={numaOnly} />));
+	assert.equal(screen.queryByRole("table"), null);
+});
+
+test("Ascend 950DT UB links follow server tier=fast in both the graph and matrix", () => {
+	const ub = link("UB", 6, "fast");
+	const ubMesh = JSON.parse(JSON.stringify({
+		gpus: gpus([-1, -1, -1]),
+		matrix: [[self, ub, ub], [ub, self, ub], [ub, ub, self]],
+		fast_cliques: [[0, 1, 2]], nvlink_cliques: [[0, 1, 2]], numa_groups: {},
+		spread: { numa: [], cross_cpu_pairs: [] },
+	})) as Topology;
+	render(wrap(<>
+		<TopologySpreadNotice topology={ubMesh} />
+		<TopologyGraph topology={ubMesh} />
+		<TopologyMatrix topology={ubMesh} />
+	</>));
+	assert.equal(screen.queryByRole("alert"), null);
+	assert.ok(screen.getByText("High-speed links 3"));
+	assert.ok(screen.getAllByText("UB").length >= 9, "3 graph edge labels plus 6 matrix cells");
+	assert.equal(screen.getAllByText("High-speed link").length, 2, "both graph and matrix legends show fast links");
+});
+
+test("Moore Threads MT4, MPB, and NODE links follow server tiers in graph and matrix", () => {
+	const mt4 = link("MT4", 6, "fast");
+	const mpb = link("MPB", 4, "switch");
+	const node = link("NODE", 3, "host");
+	const musaHost = JSON.parse(JSON.stringify({
+		gpus: gpus([0, 0, 0]),
+		matrix: [[self, mt4, mpb], [mt4, self, node], [mpb, node, self]],
+		fast_cliques: [[0, 1]], nvlink_cliques: [[0, 1]], numa_groups: { 0: [0, 1, 2] },
+		spread: { numa: [{ numa: 0, gpus: [0, 1, 2] }], cross_cpu_pairs: [] },
+	})) as Topology;
+	render(wrap(<>
+		<TopologySpreadNotice topology={musaHost} />
+		<TopologyGraph topology={musaHost} />
+		<TopologyMatrix topology={musaHost} />
+	</>));
+	assert.equal(screen.queryByRole("alert"), null);
+	assert.ok(screen.getByText("High-speed links 1"));
+	assert.ok(screen.getAllByText("MT4").length >= 3, "1 graph edge label plus 2 matrix cells");
+	assert.ok(screen.getAllByText("MPB").length >= 3, "1 graph edge label plus 2 matrix cells");
+	assert.equal(screen.getAllByText("NODE").length, 2);
+});

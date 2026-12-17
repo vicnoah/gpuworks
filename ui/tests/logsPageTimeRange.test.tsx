@@ -17,7 +17,7 @@ Object.defineProperty(globalThis, "ResizeObserver", { value: class { observe() {
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "zh", defaultNS: "logs", interpolation: { escapeValue: false },
-  resources: { zh: { logs: (await import("../src/i18n/locales/zh/logs.json")).default } },
+  resources: { zh: { logs: (await import("../src/i18n/locales/zh/logs.json")).default, monitoring: (await import("../src/i18n/locales/zh/monitoring.json")).default } },
 });
 const { cleanup, render, screen, fireEvent, waitFor, within } = await import("@testing-library/react");
 const { MemoryRouter } = await import("react-router-dom");
@@ -25,6 +25,10 @@ const { default: LogsPage } = await import("../src/pages/LogsPage.tsx");
 
 let entries: LogEntry[] = [];
 let failSearch = false;
+// silent stands for control-plane members that do not answer: the server
+// then marks its answers partial and names them (ADR 0120 decision 4.2).
+let silent: string[] = [];
+const contextAsks: URLSearchParams[] = [];
 const requests: URL[] = [];
 const dayMS = 86_400_000;
 const entry = (id: number, time_ms: number, line: string): LogEntry => ({ id, time_ms, line, instance: "inst-a", node: "node-a", source: "instance", level: "error" });
@@ -35,7 +39,13 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input), "http://localhost");
   if (url.pathname === "/api/v1/instances") return Response.json({ items: [], total: 0 });
   if (url.pathname === "/api/v1/nodes") return Response.json({ items: [], page: 1, page_size: 50, total: 0, all: 0, labels: [] });
+  if (url.pathname === "/api/v1/logs/context") {
+    contextAsks.push(url.searchParams);
+    const anchor = entries.find((e) => e.id === Number(url.searchParams.get("id")) && e.member === (url.searchParams.get("member") ?? undefined));
+    return Response.json({ items: anchor ? [anchor] : [], match_index: anchor ? 0 : -1 });
+  }
   assert.ok(["/api/v1/logs/search", "/api/v1/logs/histogram"].includes(url.pathname), `unexpected request: ${url}`);
+  const coverage = silent.length ? { partial: true, unavailable_members: silent } : {};
   requests.push(url);
   const p = url.searchParams;
   const q = p.get("q") || "";
@@ -51,19 +61,25 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
       counts.set(start, (counts.get(start) ?? 0) + 1);
     }
     const buckets = [...counts].map(([start_ms, count]) => ({ start_ms, counts: { error: count } }));
-    return Response.json({ items: buckets, total: buckets.length });
+    return Response.json({ items: buckets, total: buckets.length, ...coverage });
   }
   if (failSearch) return Response.json({ error: "search unavailable" }, { status: 500 });
-  if (p.has("cursor_ts")) {
-    const cursorDay = Math.floor(Number(p.get("cursor_ts")) / dayMS) * dayMS;
-    matches = matches.filter((e) => e.time_ms < cursorDay || (e.time_ms < cursorDay + dayMS && e.id < Number(p.get("cursor_id"))));
+  // The server's cursor holds each member's keyset position (a single
+  // server is member 0): base64url of {"p":{"<member>":{"ts","id"}}}.
+  const at = p.has("cursor") ? (JSON.parse(Buffer.from(p.get("cursor")!, "base64url").toString()) as { p: Record<string, { ts: number; id: number }> }).p["0"] : undefined;
+  if (at) {
+    const cursorDay = Math.floor(at.ts / dayMS) * dayMS;
+    matches = matches.filter((e) => e.time_ms < cursorDay || (e.time_ms < cursorDay + dayMS && e.id < at.id));
   }
   matches.sort((a, b) => Math.floor(b.time_ms / dayMS) - Math.floor(a.time_ms / dayMS) || b.id - a.id);
   const limit = Number(p.get("limit") || 200);
-  return Response.json({ items: matches.slice(0, limit), ...(p.has("with_total") && matches.length ? { total: matches.length } : {}), ...(matches.length > limit ? { truncated: true } : {}) });
+  const page = matches.slice(0, limit);
+  const last = page.at(-1);
+  const cursor = matches.length > limit && last ? Buffer.from(JSON.stringify({ p: { 0: { ts: last.time_ms, id: last.id } } })).toString("base64url") : undefined;
+  return Response.json({ items: page, ...(p.has("with_total") && matches.length ? { total: matches.length } : {}), ...(cursor ? { truncated: true, cursor } : {}), ...coverage });
 }) as typeof fetch;
 
-beforeEach(() => { entries = []; requests.length = 0; failSearch = false; });
+beforeEach(() => { entries = []; requests.length = 0; failSearch = false; silent = []; contextAsks.length = 0; });
 afterEach(() => cleanup());
 
 function mount(path = "/logs") {
@@ -141,6 +157,8 @@ test("pagination preserves a custom upper bound and the total for the whole rang
   assert.equal(appended.get("to"), String(to));
   assert.equal(appended.get("from"), String(from));
   assert.equal(appended.has("with_total"), false);
+  assert.ok(appended.get("cursor"), "the next page goes on from the server's cursor");
+  assert.equal(screen.queryByRole("button", { name: /加载更多/ }), null, "no next page once the server gives no cursor");
 });
 
 test("all-time search displays empty and error responses", async () => {
@@ -220,4 +238,29 @@ test("clicking a histogram bar narrows the window to exactly that bucket and dri
   });
   fireEvent.keyDown(minuteBar, { key: "Enter" });
   await expectRange(String(bucketStart + 60_000), String(bucketStart + 120_000 - 1));
+});
+
+// On a control-plane cluster a member that does not answer is named above
+// the results, never shown as no lines; a line's context window is asked
+// of the member that keeps it.
+test("a member that did not answer is named, and a line's context comes from its member", async () => {
+  const now = Date.now();
+  silent = ["m3:9001"];
+  entries = [{ ...entry(7, now - 60_000, "Traceback on member two"), member: "m2:9001" }];
+  mount();
+  await screen.findByText("Traceback on member two");
+  // Text and test-id queries: role queries walk the whole antd page and
+  // take minutes on a loaded runner.
+  await screen.findByText("成员 m3:9001 没有应答，这段时间的数据可能不全；它恢复后刷新即可补上。");
+  fireEvent.click(screen.getByTestId("context-button"));
+  await waitFor(() => assert.equal(contextAsks.length, 1));
+  assert.equal(contextAsks[0].get("member"), "m2:9001");
+  assert.equal(contextAsks[0].get("id"), "7");
+
+  silent = [];
+  fireEvent.click(screen.getByText(/^刷\s*新$/).closest("button")!);
+  // A boolean, not the element: a failing assertion would print the whole
+  // jsdom node graph and stall the runner.
+  await waitFor(() => assert.equal(screen.queryByText(/没有应答/) === null, true, "the notice is still shown"));
+  assert.equal(requests.filter((r) => r.pathname.endsWith("search")).length, 2);
 });

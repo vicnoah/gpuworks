@@ -281,7 +281,7 @@ func TestModelFileTaskWaitsForItsStorage(t *testing.T) {
 		t.Fatalf("completion marker: %v", err)
 	}
 	// A task for a storage the node does not have fails with a reason.
-	r.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f8", StorageID: 99, TargetPath: "x", DesiredState: "present"})
+	r.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f8", StorageID: 99, RelPath: "x", DesiredState: "present"})
 	if got := r.lastFile(t, "f8"); got.State != proto.MFFailed || !strings.Contains(got.Message, "not configured") {
 		t.Fatalf("unknown storage task = %+v", got)
 	}

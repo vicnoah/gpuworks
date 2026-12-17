@@ -2,12 +2,15 @@ package credentialrotation
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -307,20 +310,28 @@ func containerName(uuid string) string {
 // K1: a benchmark run from the steady node is in flight across the rotation
 // and finishes; afterwards a run the server sends against the deployment on
 // the rotated node fetches that node's tokenizer over its data lane and
-// finishes too.
+// finishes too. The run from the steady node reads the tokenizer in that
+// node's own copy of the model: a node cannot read one the server keeps
+// (BENCHMARK_TOKENIZER_NOT_ON_NODE). A fetched tokenizer is named by its
+// content and answered as artifact:// (ADR 0120 decision 2.1), so the run
+// after names the rotated node's file by the digest of its bytes.
 func (w *world) rowBenchmark() row {
 	var inflight uint
 	engine := newHTTPServer(w.t, fakehandler.New(fakehandler.Options{Model: "bench-model", ResponseText: "ab", PromptTokens: 4, CompletionTokens: 2,
 		TTFTDelay: 50 * time.Millisecond}))
-	tokenizer := func(t *testing.T) string {
-		var out struct {
-			Ref string `json:"tokenizer_ref"`
+	tokenizer := func(t *testing.T, node string) string {
+		files, err := w.env.Store().ModelFilesForModel(w.model.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
-		decode(t, w.call(t, w.admin, http.MethodPost, "/api/v1/benchmarks/tokenizers/import", `{"model":{"vocab":{"a":0,"b":1}}}`, http.StatusOK), &out)
-		if out.Ref == "" {
-			t.Fatal("tokenizer import gave no reference")
+		id := w.nodeRow(t, node).ID
+		for _, f := range files {
+			if f.NodeID == id {
+				return filepath.Join(f.Path, "tokenizer.json")
+			}
 		}
-		return out.Ref
+		t.Fatalf("the %s node has no copy of the model", node)
+		return ""
 	}
 	return row{cell: "K1",
 		before: func(t *testing.T) {
@@ -329,7 +340,7 @@ func (w *world) rowBenchmark() row {
 			}
 			decode(t, w.call(t, w.admin, http.MethodPost, "/api/v1/benchmarks", map[string]any{
 				"name": "across the rotation", "target_kind": "external", "base_url": engine.URL, "model": "bench-model",
-				"load_origin": w.node(steadyNode).UUID, "tokenizer_source": "upload", "tokenizer_ref": tokenizer(t),
+				"load_origin": w.node(steadyNode).UUID, "tokenizer_source": "upload", "tokenizer_ref": tokenizer(t, steadyNode),
 				"dataset": map[string]any{"kind": "random", "input_tokens": 4, "output_tokens": 2}, "mode": "grid",
 				"search": map[string]any{"concurrency": []int{1}, "isl": []int{4}, "osl": []int{2}, "requests_per_point_multiplier": 600},
 			}, http.StatusAccepted), &created)
@@ -356,9 +367,15 @@ func (w *world) rowBenchmark() row {
 				"tokenizer_source": "auto", "dataset": map[string]any{"kind": "random", "input_tokens": 4, "output_tokens": 2}, "mode": "grid",
 				"search": map[string]any{"concurrency": []int{1}, "isl": []int{4}, "osl": []int{2}, "requests_per_point_multiplier": 2},
 			}, http.StatusAccepted), &created)
+			raw, err := os.ReadFile(tokenizer(t, rotatedNode))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(raw)
+			want := "engine:artifact://tokenizer-" + hex.EncodeToString(sum[:])[:16] + ".json"
 			run := w.benchmarkDone(t, created.ID)
-			if !strings.Contains(run.TokenizerRef, "tokenizer-fetched-") {
-				t.Fatalf("the run did not fetch the rotated node's tokenizer: %q", run.TokenizerRef)
+			if run.TokenizerRef != want {
+				t.Fatalf("the run did not fetch the rotated node's tokenizer: %q, want %q", run.TokenizerRef, want)
 			}
 		},
 	}

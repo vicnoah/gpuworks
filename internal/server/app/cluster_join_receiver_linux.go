@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -97,5 +98,36 @@ func (s *ClusterRaftSession) startMaterialListener(ctx context.Context, cfg Conf
 		return err
 	}
 	s.materialServer = server
+	s.openMaterialHolders(st, receiver, filepath.Dir(root))
 	return nil
+}
+
+// openMaterialHolders opens the listener's holder routes in the
+// background, as the App's replication loop opens its own (ADR 0148
+// decision 1): the seed reads back what it pushes here while the join
+// waits. The routes count the members of the session's database as
+// members; the attempts stop when the session closes.
+func (s *ClusterRaftSession) openMaterialHolders(st *store.Store, receiver *materialReceiver, dataDir string) {
+	expected := store.ClusterIdentity{ClusterID: s.info.ClusterID, CAFingerprint: s.info.CAFingerprint, Protocol: s.info.Protocol}
+	key := s.db.TransportMemberKey()
+	holders := joinMaterialHolders{
+		opening: materialHolderOpening{store: st, completion: new(materialCompletion), dataDir: dataDir,
+			holders: receiver.holders, clusterID: s.info.ClusterID, self: s.db.ID},
+		members: func(ctx context.Context) ([]store.ClusterTransportMember, error) {
+			_, members, err := st.GrantClusterMembership(ctx, expected, key)
+			return members, err
+		},
+		log:     slog.Default(),
+		first:   joinMaterialHoldersFirstRetry,
+		longest: joinMaterialHoldersLongestRetry,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelMaterialHolders = cancel
+	s.materialHoldersDone = make(chan struct{})
+	go func() {
+		defer close(s.materialHoldersDone)
+		if holders.run(ctx) {
+			holders.log.Info("the joining member's holder routes are open")
+		}
+	}()
 }

@@ -14,7 +14,7 @@ A plugin package's public routes (callable without signing in, `access: public`)
 2. **Sign-in routes: `RouteSpec.SignIn`.** Only an `AccessPublic` route may set it, otherwise mounting panics. It marks the route as part of signing in: an identity connector's start and callback routes, the POST that carries a SAML response included. The route inventory shows `[sign-in]` last on the line.
 3. **While limited, public routes follow their method.** A compiled module's public routes and a plugin package's `public` routes are classified like other routes under `/api/v1`: GET, HEAD and OPTIONS are reads and are served; other methods are changes and are refused while read-only and while locked. A compiled module's route that declares `SignIn` is recovery surface and is served under any limit, whatever its method.
 4. **A refused public route answers the platform refusal at once.** 403 with the limit's code (`PLATFORM_READ_ONLY`, `PLATFORM_LOCKED`, or the notice the limiting module gives), without asking for authentication first. Other `/api/v1` routes authenticate before refusing so that a caller who has not signed in learns neither which routes exist nor that the server is limited; a public route is open to everyone, so there is nothing to hide.
-5. **Plugin packages cannot declare sign-in routes yet.** It needs a new field on manifest routes, and that field changes enforcement; under [ADR 0071](0071-installable-extensions.md) decision 7 it raises the manifest schema (1 today), so it comes together with step 3 of [ADR 0085](0085-external-identity-connectors.md) (the manifest's `sign_in`) and the schema 2 planned by [ADR 0081](0081-role-gated-plugin-routes.md). Until then a plugin package's public POST is refused while the server is limited.
+5. **Plugin packages cannot declare sign-in routes yet.** It needs a new field on manifest routes, and that field changes enforcement; under [ADR 0071](0071-installable-extensions.md) decision 7 it raises the manifest schema (1 at the time), so it comes together with step 3 of [ADR 0085](0085-external-identity-connectors.md) (the manifest's `sign_in`) and the schema 2 planned by [ADR 0081](0081-role-gated-plugin-routes.md). Until then a plugin package's public POST is refused while the server is limited.
 
 ## Extension level
 
@@ -41,9 +41,15 @@ A plugin package's public routes (callable without signing in, `access: public`)
 Implemented: `api.AccessPublic`, `RouteSpec.SignIn`, the mount-time checks, the route inventory markers, the classification and the immediate refusal in `platformGuard`, with tests and a contract test. Sign-in routes for plugin packages come with step 3 of ADR 0085.
 
 <!-- translation-source-sha256: 14709db69bc4d609625cf55190c69a8c5d4fe3a1711910ec742dda64b2a74245 # ADR 0088: Extension Routes That Need No Sign-in Follow Their Method While the Whole Server Is Limited; Only Routes Declared Part of Signing In Are Served Under Any Limit -->
+
 <!-- translation-source-sha256: 4fda9a7f800f500599c2a709b892ca953a4c4c2fb5fa659ac64980833af6ea04 ## Background -->
-<!-- translation-source-sha256: fd395d392c6c57317bd46eca37ac0b864fe7694f49d0c08755fffa13637c282c ## Decision -->
+
+<!-- translation-source-sha256: b8d4b28bd8652170626e89f26eb18cf3b45f76699ec6c85fa8aac2e1832ea620 ## Decision -->
+
 <!-- translation-source-sha256: 0f8d8d3042b02a5252342703452b17a470de574c313e0bd76da663214c5aa148 ## Extension level -->
+
 <!-- translation-source-sha256: e7ca6fa6225b3cfc4c99bc84786998b3219e180998af4dd6650882fac3a40fb7 ## Trade-offs -->
+
 <!-- translation-source-sha256: 1f52ceccca6199d9dfb71d1a6c890b07f6c327a503546183cfb98f869b44257c ## Consequences -->
+
 <!-- translation-source-sha256: b27a8ec0313beda07a6dddfe8c0b725ee5307d9578769a9b63ba2170c6ccff57 ## Implementation status -->

@@ -42,12 +42,18 @@ const (
 	ConsoleUpgradeProtocolCommand = "console-upgrade-protocol"
 	// ConsoleUpgradeProtocol is the protocol this build speaks. Protocol 2
 	// adds copying the replicated database into the snapshot at the first
-	// start (docs/adr/0108 decision 5).
-	ConsoleUpgradeProtocol = 2
-	// consoleProtocolSQLite and consoleProtocolReplica are what a release must
+	// start (docs/adr/0108 decision 5); protocol 3 the start preflight
+	// (StartPreflightEnv, docs/adr/0040 amendment 2026-12-09).
+	ConsoleUpgradeProtocol = 3
+	// consoleProtocolSQLite and ConsoleProtocolReplica are what a release must
 	// speak to be installed from the console over each kind of database.
+	// ConsoleProtocolReplica is also the floor a clustered build's upgrade
+	// precheck holds a target to: the protocols after it add steps that only
+	// a single-node console upgrade takes (the start preflight), so a target
+	// that answers ConsoleProtocolReplica takes part in a cluster upgrade as
+	// it did before them (docs/adr/0040 amendment 2026-12-09).
 	consoleProtocolSQLite  = 1
-	consoleProtocolReplica = 2
+	ConsoleProtocolReplica = 2
 )
 
 // ConsoleProtocolError is a release that cannot be installed from the
@@ -76,6 +82,11 @@ type InServiceDatabase struct {
 	// copied while it runs: the new release's first start copies it before
 	// opening it, and Snapshot is not called.
 	Replicated bool
+	// ReleaseGuard refuses the archive's release, named by its id and the
+	// build time its binary reports, when the running database is too new
+	// for it (ADR 0094 decision 7.4), before anything is backed up; nil
+	// allows every release.
+	ReleaseGuard func(release, builtAt string) error
 }
 
 // ErrAlreadyAtRelease is an archive holding the release that is running.
@@ -103,6 +114,11 @@ type PendingUpgrade struct {
 	// yet: the new release's first start copies it before opening it. It is
 	// not derivable without decompressing the snapshot at every start.
 	ReplicaPending bool `json:"replica_pending,omitempty"`
+	// DataDir is the installation's data directory, for the start count that
+	// runs before the new release reads its configuration (CountStartEarly):
+	// the data directory is set there, and the rollback restores into it.
+	// Empty in a marker from a release before that count.
+	DataDir string `json:"data_dir,omitempty"`
 }
 
 // ConfirmedRollback recognizes today's explicit result and the exact success
@@ -164,15 +180,28 @@ func (i *Installer) StageSelectedInService(ctx context.Context, from string, arc
 	if build.ReleaseID == from {
 		return InServiceUpgrade{}, ErrAlreadyAtRelease
 	}
+	if db.ReleaseGuard != nil {
+		if err := db.ReleaseGuard(build.ReleaseID, build.BuiltAt); err != nil {
+			return InServiceUpgrade{}, err
+		}
+	}
 	required := consoleProtocolSQLite
 	if db.Replicated {
-		required = consoleProtocolReplica
+		required = ConsoleProtocolReplica
 	}
-	if err := i.checkConsoleProtocol(ctx, staged, build.ReleaseID, required); err != nil {
+	protocol, err := i.checkConsoleProtocol(ctx, staged, build.ReleaseID, required)
+	if err != nil {
 		return InServiceUpgrade{}, err
 	}
 	if err := i.checkEdition(ctx, staged, build.ReleaseID, false, true); err != nil {
 		return InServiceUpgrade{}, err
+	}
+	// A release from before the preflight does not know it, and its start
+	// is guarded as before (only from its guard on).
+	if protocol >= consoleProtocolPreflight {
+		if err := i.preflightStart(ctx, staged, build.ReleaseID); err != nil {
+			return InServiceUpgrade{}, err
+		}
 	}
 
 	at := i.deps.now()
@@ -202,7 +231,8 @@ func (i *Installer) StageSelectedInService(ctx context.Context, from string, arc
 		return InServiceUpgrade{}, fmt.Errorf("create the pre-upgrade backup: %w", err)
 	}
 
-	pending := PendingUpgrade{Attempt: attempt, From: from, To: build.ReleaseID, Backup: backup, By: by, StartedAt: stampNow(at), ReplicaPending: db.Replicated}
+	pending := PendingUpgrade{Attempt: attempt, From: from, To: build.ReleaseID, Backup: backup, By: by, StartedAt: stampNow(at), ReplicaPending: db.Replicated,
+		DataDir: i.layout.DataDir}
 	if err := writePending(i.layout, pending); err != nil {
 		return InServiceUpgrade{}, err
 	}
@@ -234,18 +264,19 @@ func (i *Installer) checkArchive(ctx context.Context, archivePath, staged string
 }
 
 // checkConsoleProtocol refuses a release that cannot take part in an
-// in-service upgrade. Nothing in such a release reads the marker, so it would
-// never confirm itself or roll back, and the marker it leaves behind would be
-// read by whatever release starts next. `gpuworks upgrade` installs it
-// instead: the CLI watches the new release itself.
-func (i *Installer) checkConsoleProtocol(ctx context.Context, staged, releaseID string, required int) error {
+// in-service upgrade, and answers the protocol it speaks otherwise. Nothing
+// in such a release reads the marker, so it would never confirm itself or
+// roll back, and the marker it leaves behind would be read by whatever
+// release starts next. `gpuworks upgrade` installs it instead: the CLI
+// watches the new release itself.
+func (i *Installer) checkConsoleProtocol(ctx context.Context, staged, releaseID string, required int) (int, error) {
 	out, err := i.deps.Run.Output(ctx, Command{Path: staged, Args: []string{ConsoleUpgradeProtocolCommand}})
 	if err == nil {
 		if n, convErr := strconv.Atoi(strings.TrimSpace(out)); convErr == nil && n >= required {
-			return nil
+			return n, nil
 		}
 	}
-	return &ConsoleProtocolError{Release: releaseID, Required: required}
+	return 0, &ConsoleProtocolError{Release: releaseID, Required: required}
 }
 
 // saveArchive writes an uploaded archive to dir, bounded in size.
@@ -347,9 +378,11 @@ func guardStartPolicy(layout Layout, running, mode string, now time.Time, deps D
 		return StartGuard{Discarded: pending}, nil
 	}
 	hold := pending.ReplicaPending
-	pending.Starts++
-	if err := writePending(layout, *pending); err != nil {
-		return StartGuard{Hold: hold}, err
+	if !policy.Counted {
+		pending.Starts++
+		if err := writePending(layout, *pending); err != nil {
+			return StartGuard{Hold: hold}, err
+		}
 	}
 	if refusal, err := installer.refusesDatabase(policy); err != nil || refusal != nil {
 		if err != nil {
@@ -360,10 +393,7 @@ func guardStartPolicy(layout Layout, running, mode string, now time.Time, deps D
 	cause := ""
 	switch {
 	case pending.Starts > maxUpgradeStarts:
-		cause = fmt.Sprintf("%s did not come up after %d starts", pending.To, maxUpgradeStarts)
-		if pending.ReplicaPending {
-			cause += "; the snapshot of the replicated database never completed"
-		}
+		cause = exhaustedCause(pending)
 	case pending.ReplicaPending:
 		if err := installer.completeReplicaSnapshot(pending.Backup); err != nil {
 			cause = fmt.Sprintf("%s did not start: the snapshot of the replicated database did not complete: %v", pending.To, err)

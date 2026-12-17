@@ -11,9 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"gpuworks.ai/gpuworks/internal/server/bus"
 )
 
@@ -45,10 +42,7 @@ func restoreImageFixture(t *testing.T) string {
 // tag the tenant check is installed on it.
 func emptyRestoreTarget(t *testing.T) *Store {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "target.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, filepath.Join(t.TempDir(), "target.db"), nil)
 	watchDatabase(db)
 	pool, err := db.DB()
 	if err != nil {
@@ -388,32 +382,32 @@ func TestTakeRestoredImageReplacesTheMaterialIndex(t *testing.T) {
 	want := "/restored/material-replicas/aa/" + digest
 	for name, call := range map[string]func() error{
 		"no member": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{Paths: map[string]string{digest: want}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{Paths: map[string]string{digest: want}}, 0)
 			return err
 		},
 		"bad digest": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{"x": "/data/x"}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{"x": "/data/x"}}, 0)
 			return err
 		},
 		"relative path": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: "material-replicas/aa/" + digest}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: "material-replicas/aa/" + digest}}, 0)
 			return err
 		},
 		"empty path": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: ""}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: ""}}, 0)
 			return err
 		},
 		// Fails inside the transaction, after the index was replaced: the
 		// replacement must roll back with it.
 		"key without an admission": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, strings.Repeat("9", 64), RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, strings.Repeat("9", 64), RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}}, 0)
 			if !errors.Is(err, ErrClusterAdmissionRejected) {
 				t.Fatalf("a key without an admission: %v", err)
 			}
 			return err
 		},
 		"another cluster": func() error {
-			_, _, err := st.TakeRestoredImage(t.Context(), strings.Repeat("c", 32), keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}})
+			_, _, _, err := st.TakeRestoredImage(t.Context(), strings.Repeat("c", 32), keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}}, 0)
 			return err
 		},
 	} {
@@ -428,7 +422,7 @@ func TestTakeRestoredImageReplacesTheMaterialIndex(t *testing.T) {
 	}
 	unchanged(t, "revocation alone")
 
-	if _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}}); err != nil {
+	if _, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7, Paths: map[string]string{digest: want}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	var replicas []MaterialReplica
@@ -453,7 +447,7 @@ func TestTakeRestoredImageWithNoCopies(t *testing.T) {
 	if err := st.db.Create(&MaterialReplica{Digest: strings.Repeat("a", 64), MemberID: 7, Path: "/previous-seed/x", RecordedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, admissions[1].KeyFingerprint, RestoredMaterialIndex{MemberID: 7}); err != nil {
+	if _, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, admissions[1].KeyFingerprint, RestoredMaterialIndex{MemberID: 7}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if left, _, _ := materialIndexCounts(t, st); left != 0 {
@@ -472,4 +466,71 @@ func materialIndexCounts(t *testing.T, st *Store) (replicas, receipts, pointers 
 		}
 	}
 	return replicas, receipts, pointers
+}
+
+// A restore writes the restored cluster's generation in the membership
+// transaction: one above the image's, or the caller's floor when that is
+// higher; a second restore of the same image goes above the first's floor
+// only when given a higher one (docs/adr/0137).
+func TestTakeRestoredImageWritesTheClusterGeneration(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	keep := admissions[1].KeyFingerprint
+	generation := func() uint64 {
+		t.Helper()
+		value, err := st.ClusterGeneration(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if got := generation(); got != 0 {
+		t.Fatalf("a cluster never restored is generation %d", got)
+	}
+	_, _, written, err := st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7}, 0)
+	if err != nil || written != 1 || generation() != 1 {
+		t.Fatalf("restore without a floor wrote %d (stored %d) err=%v, want 1", written, generation(), err)
+	}
+	_, _, written, err = st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7}, 1765000000000)
+	if err != nil || written != 1765000000000 || generation() != 1765000000000 {
+		t.Fatalf("restore with a higher floor wrote %d (stored %d) err=%v", written, generation(), err)
+	}
+	_, _, written, err = st.TakeRestoredImage(t.Context(), id.ClusterID, keep, RestoredMaterialIndex{MemberID: 7}, 5)
+	if err != nil || written != 1765000000001 {
+		t.Fatalf("restore with a lower floor wrote %d err=%v, want one above the image's", written, err)
+	}
+	// A refused restore leaves the generation as it was.
+	if _, _, _, err := st.TakeRestoredImage(t.Context(), id.ClusterID, strings.Repeat("9", 64), RestoredMaterialIndex{MemberID: 7}, 1865000000000); !errors.Is(err, ErrClusterAdmissionRejected) {
+		t.Fatal(err)
+	}
+	if got := generation(); got != 1765000000001 {
+		t.Fatalf("a refused restore changed the generation to %d", got)
+	}
+	// Revoking alone writes no generation.
+	if _, _, err := st.RevokeOtherClusterAdmissions(t.Context(), id.ClusterID, keep); err != nil {
+		t.Fatal(err)
+	}
+	if got := generation(); got != 1765000000001 {
+		t.Fatalf("revocation alone changed the generation to %d", got)
+	}
+}
+
+// An image whose schema predates the generation column is restored without
+// one: nothing is written and nothing fails.
+func TestTakeRestoredImageWithoutTheGenerationColumn(t *testing.T) {
+	st, id, admissions := membershipFixture(t)
+	if err := st.db.Exec("ALTER TABLE cluster_identities DROP COLUMN generation").Error; err != nil {
+		t.Fatal(err)
+	}
+	_, _, written, err := st.TakeRestoredImage(t.Context(), id.ClusterID, admissions[1].KeyFingerprint, RestoredMaterialIndex{MemberID: 7}, 1765000000000)
+	if err != nil || written != 0 {
+		t.Fatalf("restore of an older image wrote generation %d err=%v, want none", written, err)
+	}
+	// The identity reads as it did, and the generation reads as 0.
+	identity, err := st.ClusterIdentity(t.Context())
+	if err != nil || identity.ClusterID != id.ClusterID {
+		t.Fatalf("identity of an older image = %+v err=%v", identity, err)
+	}
+	if generation, err := st.ClusterGeneration(t.Context()); err != nil || generation != 0 {
+		t.Fatalf("generation of an older image = %d err=%v", generation, err)
+	}
 }

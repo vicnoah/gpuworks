@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -22,7 +23,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-func TestNativeMaterialBatchNegotiationKeepsEveryConfirmedGrant(t *testing.T) {
+// The batch reads negotiate their size on real members, take no material
+// grant, and a fault in the grant sequence changes nothing about them (ADR
+// 0148 decision 1); a member that lost its majority serves nothing.
+func TestNativeMaterialBatchNegotiationNeedsNoGrant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	var mu sync.Mutex
@@ -79,6 +83,13 @@ func TestNativeMaterialBatchNegotiationKeepsEveryConfirmedGrant(t *testing.T) {
 		items = append(items, materialBatchItem{Digest: digest, Bytes: int64(len(body))})
 		allBytes += int64(len(body))
 	}
+	digests := make([]string, 0, len(items))
+	for _, item := range items {
+		digests = append(digests, item.Digest)
+	}
+	for _, target := range []int{0, 1} {
+		f.want(target, digests...)
+	}
 	readAdmission := func() store.ClusterAdmission {
 		t.Helper()
 		var row store.ClusterAdmission
@@ -113,8 +124,8 @@ func TestNativeMaterialBatchNegotiationKeepsEveryConfirmedGrant(t *testing.T) {
 		}
 		after := readAdmission()
 		metrics := recorder.snapshot()
-		if after.MaterialGrantSequence-before.MaterialGrantSequence != int64(len(want)) || metrics.RemoteBatch.Calls != int64(len(want)) || metrics.RemoteBatch.VerifiedBytes != allBytes {
-			t.Fatalf("confirmed per-request grants/bytes: delta%d metrics%+v", after.MaterialGrantSequence-before.MaterialGrantSequence, metrics.RemoteBatch)
+		if after.MaterialGrantSequence != before.MaterialGrantSequence || metrics.RemoteBatch.Calls != int64(len(want)) || metrics.RemoteBatch.VerifiedBytes != allBytes {
+			t.Fatalf("batch reads took material grants or lost bytes: delta%d metrics%+v", after.MaterialGrantSequence-before.MaterialGrantSequence, metrics.RemoteBatch)
 		}
 	}
 	legacy.Store(false)
@@ -143,21 +154,36 @@ func TestNativeMaterialBatchNegotiationKeepsEveryConfirmedGrant(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			if err := verifyCandidateRemoteMaterialItems(ctx, client, f.bundles[1].info.PublicURL, items, f.databases[1].ID); err == nil {
-				t.Fatal("failed native grant authorized bytes")
+			// The reads take no grant, so the fault is not theirs.
+			if err := verifyCandidateRemoteMaterialItems(ctx, client, f.bundles[1].info.PublicURL, items, f.databases[1].ID); err != nil {
+				t.Fatalf("a %s grant sequence failed the batch reads: %v", mode, err)
 			}
-			if got := take(); !slices.Equal(got, []int{32}) {
-				t.Fatalf("grant failure retried or reused negotiated state: %v", got)
+			if got := take(); !slices.Equal(got, []int{32, 128, 128, 96}) {
+				t.Fatalf("a %s grant sequence changed the negotiation: %v", mode, got)
 			}
 		})
 	}
 	// Removing the other two real voters leaves the still-running receiver
-	// unable to confirm a write. No cached negotiated proof can authorize bytes.
+	// without a database answer once its leadership lapses. The gate reads
+	// the admission and writes nothing (ADR 0148 decision 1), so until then
+	// it may still answer from its replicated rows; after, no cached
+	// negotiated proof can authorize bytes: it answers without a verdict.
 	if err := f.databases[1].Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.databases[2].Close(); err != nil {
 		t.Fatal(err)
+	}
+	for {
+		_, err := f.stores[0].ClusterMaterialReaderForVerifiedKey(ctx, f.bundles[0].info.ClusterID, f.keys[1])
+		if err != nil && !errors.Is(err, store.ErrClusterAdmissionRejected) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the receiver's database still answers without a majority: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	isolatedClient, err := memberMaterialClient(f.bundles[1], f.bundles[0].info.PublicURL, f.keys[0])
 	if err != nil {
@@ -205,10 +231,10 @@ func TestNativeMaterialUploadReadbackRetainsLegacy32(t *testing.T) {
 		if err := os.WriteFile(path, body, 0600); err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: path, SHA256: digest})
+		files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: path, SHA256: digest, Bytes: int64(len(body))})
 		local[digest] = path
 	}
-	_, key, expected, members, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
+	sourceID, key, expected, members, err := materialSenderMembers(ctx, f.stores[0], f.bundles[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +249,13 @@ func TestNativeMaterialUploadReadbackRetainsLegacy32(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
+	// The sender's manifest that lists the files goes first, as in a pass
+	// (ADR 0148 decision 1).
+	items := make([]materialBatchItem, 0, len(files))
+	for _, file := range files {
+		items = append(items, materialBatchItem{Digest: file.SHA256, Bytes: file.Bytes})
+	}
+	pushMaterialManifestForTest(t, client, target.EnrollmentOrigin, expected.ClusterID, sourceID, key, items, target.ID)
 	transferred, err := replicateMaterialInventoryToPeer(ctx, f.stores[0], client, target, expected, key, files, local, func() {})
 	if err != nil || !transferred {
 		t.Fatalf("actual upload/readback: transferred%v err%v", transferred, err)

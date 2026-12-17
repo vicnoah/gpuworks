@@ -203,7 +203,7 @@ func urlModelRuntime(t *testing.T, root string) (*NodeRuntime, *[]proto.ModelFil
 func urlTask(endpoint string) proto.ModelFileTask {
 	return proto.ModelFileTask{
 		Key: "31-4", Source: modelrepo.SourceURL, SourceID: "Qwen/Qwen3-0.6B", Revision: "",
-		Endpoint: endpoint, TargetPath: "model", DesiredState: "present",
+		Endpoint: endpoint, RelPath: "model", DesiredState: "present",
 		Acquisition: proto.ModelAcquireDownload,
 	}
 }
@@ -449,7 +449,7 @@ func TestDownloadRepoStillRefusesARepositoryFileOfTheWrongSize(t *testing.T) {
 
 	runtime.downloadRepo(context.Background(), proto.ModelFileTask{
 		Key: "9-1", Source: modelrepo.SourceHF, SourceID: "org/model", Revision: "main",
-		Endpoint: server.URL, TargetPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
+		Endpoint: server.URL, RelPath: "model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	}, target, target)
 
 	final := (*reports)[len(*reports)-1]

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 const BenchmarkErrorServerRestarted = "BENCHMARK_SERVER_RESTARTED"
@@ -37,7 +38,8 @@ const (
 	BenchmarkErrorCredentialExpired = "BENCHMARK_CREDENTIAL_EXPIRED"
 )
 
-var ErrBenchmarkActive = errors.New("benchmark is active; cancel it before deleting")
+// ErrBenchmarkActive: the evaluation has not finished (BENCHMARK_ACTIVE).
+var ErrBenchmarkActive error = messages.NewProductError(messages.ErrorBenchmarkActive, "benchmark is active; cancel it before deleting", nil)
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
@@ -94,6 +96,22 @@ func (s *Store) SetBenchmarkPointDetail(runID uint, seq int, path string) error 
 	return nil
 }
 
+// commitsBenchmarkDetail reports whether the point results of run's executor
+// carry its detail reference. Only the server's own executor's do; an agent
+// run's detail is referenced by the detail sink once it has published it, so
+// an agent's point result leaves the column as it is stored: point results
+// replace the whole row, and a replayed one may arrive after the sink's commit
+// (ADR 0118 decision 16).
+func commitsBenchmarkDetail(run *BenchmarkRun) bool {
+	return run.LoadOrigin == "server"
+}
+
+// benchmarkStatusNodeMismatch refuses a status report from a node that does
+// not run the evaluation (BENCHMARK_STATUS_NODE_MISMATCH).
+func benchmarkStatusNodeMismatch(runID uint) error {
+	return messages.NewProductError(messages.ErrorBenchmarkStatusNodeMismatch, "benchmark status node mismatch", map[string]any{"run": runID})
+}
+
 // ApplyBenchmarkStatus records an executor's status report of a run of any
 // tenant: an agent's, or the server executor's (ADR 0099 decision 6). The
 // run is found by id across tenants and its points are written through its
@@ -103,10 +121,18 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 	if err != nil {
 		return err
 	}
-	if run.LoadOrigin != "server" {
+	if run.LoadOrigin == "server" {
+		// Only the leader's own executor (node 0) runs a server-started run,
+		// so an agent's report naming one is refused: its point would
+		// otherwise replace the detail reference the writer committed (ADR
+		// 0118 decision 16).
+		if nodeID != 0 {
+			return benchmarkStatusNodeMismatch(run.ID)
+		}
+	} else {
 		n, err := s.NodeByID(nodeID)
 		if err != nil || n.UUID != run.LoadOrigin {
-			return errors.New("benchmark status node mismatch")
+			return benchmarkStatusNodeMismatch(run.ID)
 		}
 	}
 	if run.State == "queued" {
@@ -130,7 +156,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 		// its final canceled point evidence without reopening the run or
 		// overwriting an already retained point.
 		if run.State == "canceled" && (st.State == "running" || st.State == "canceled") && len(st.Point) > 0 {
-			return s.preserveCanceledBenchmarkPoint(run.TenantID, run.ID, st.Point)
+			return s.preserveCanceledBenchmarkPoint(run.TenantID, run.ID, st.Point, commitsBenchmarkDetail(run))
 		}
 		return nil
 	}
@@ -182,7 +208,10 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 		if len(st.Point) > 0 {
 			if p, ok := decodeBenchmarkPoint(st.Point); ok {
 				p.RunID = st.ID
-				if err := upsertBenchmarkPoint(markTenant(tx, run.TenantID), &p); err != nil {
+				if !commitsBenchmarkDetail(run) {
+					p.DetailPath = ""
+				}
+				if err := upsertBenchmarkPointResult(markTenant(tx, run.TenantID), &p, commitsBenchmarkDetail(run)); err != nil {
 					return err
 				}
 			}
@@ -209,7 +238,7 @@ func (s *Store) ApplyBenchmarkStatus(nodeID uint, st proto.BenchmarkStatus) erro
 			return err
 		}
 		if current.State == "canceled" && (st.State == "running" || st.State == "canceled") && len(st.Point) > 0 {
-			return s.preserveCanceledBenchmarkPoint(current.TenantID, st.ID, st.Point)
+			return s.preserveCanceledBenchmarkPoint(current.TenantID, st.ID, st.Point, commitsBenchmarkDetail(current))
 		}
 		return nil
 	}

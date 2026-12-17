@@ -139,13 +139,13 @@ func TestL1HostBufferHeldWireContract(t *testing.T) {
 func TestModelFileTaskSubfolderWireContract(t *testing.T) {
 	want := ModelFileTask{
 		Key: "9-2", ModelID: 9, Source: "modelscope", SourceID: "MiniMax/MiniMax-H3",
-		Revision: "commit", Subfolder: "FL2VA", TargetPath: "modelscope/h3-sparse", DesiredState: "present",
+		Revision: "commit", Subfolder: "FL2VA", RelPath: "modelscope/h3-sparse", DesiredState: "present",
 	}
 	raw, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const expected = `{"key":"9-2","model_id":9,"source":"modelscope","source_id":"MiniMax/MiniMax-H3","revision":"commit","subfolder":"FL2VA","target_path":"modelscope/h3-sparse","desired_state":"present","rate_limit_kbs":0}`
+	const expected = `{"key":"9-2","model_id":9,"source":"modelscope","source_id":"MiniMax/MiniMax-H3","revision":"commit","subfolder":"FL2VA","rel_path":"modelscope/h3-sparse","desired_state":"present","rate_limit_kbs":0}`
 	if string(raw) != expected {
 		t.Fatalf("model file task wire=%s, want %s", raw, expected)
 	}

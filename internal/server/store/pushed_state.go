@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
@@ -16,7 +18,8 @@ import (
 // Pushed state is the tables plugins push (ADR 0071 decision 8), kept in the
 // typed core tables of package pstate. Package pushstate is their only
 // writer: it batches every change of one writer tick into one
-// WritePushedState, and reads them all once at boot with LoadPushedState.
+// WritePushedState, and reads them all with LoadPushedState when a member's
+// business starts and again as each of its leadership terms begins.
 
 // createPushedStateTables creates the pushed state tables.
 func createPushedStateTables(db *gorm.DB) error {
@@ -41,6 +44,13 @@ func createActionRestrictionTable(db *gorm.DB) error {
 // tables predate it.
 func createCountLimitTable(db *gorm.DB) error {
 	return db.AutoMigrate(&pstate.CountLimit{})
+}
+
+// createTenantCapacityTable creates the table of the tenant capacity
+// compiled modules push (ADR 0136 decision 11.4), on a database whose
+// pushed state tables predate it.
+func createTenantCapacityTable(db *gorm.DB) error {
+	return db.AutoMigrate(&pstate.TenantCapacity{})
 }
 
 // pushedBatchSize bounds the rows of one INSERT.
@@ -71,6 +81,7 @@ func (s *Store) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
 			{&r.Attestations, "owner, name"},
 			{&r.ActionRestrictions, "owner, tenant_id, user_id, extension"},
 			{&r.CountLimits, "owner, tenant_id, dimension, gpu_model"},
+			{&r.TenantCapacity, "owner"},
 			{&r.Params, "owner, kind, entry, slot, key"},
 			{&snap.Down, "owner"},
 			{&snap.Overrides, "id"},
@@ -95,12 +106,18 @@ func (s *Store) LoadPushedState(ctx context.Context) (pstate.Snapshot, error) {
 // WritePushedState commits b in one writer transaction. A table write whose
 // generation does not exceed the stored one is skipped and reported in
 // Result.Stale; any other failure rolls the whole batch back.
+//
+// Pushed state is written by the leader's term alone, so the batch carries
+// the scheduling generation's fence: a batch of a term another process's
+// term has superseded, or of a process that lost the role, is refused
+// whole, with an error wrapping pstate.ErrTermEnded and
+// ErrStaleSchedulingGeneration (ADR 0109 decision 2, GWKS-914).
 func (s *Store) WritePushedState(ctx context.Context, b *pstate.Batch) (pstate.Result, error) {
 	var res pstate.Result
 	if b.Empty() {
 		return res, nil
 	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.commitSchedulingDecision(ctx, func(tx *gorm.DB) error {
 		res = pstate.Result{}
 		for _, owner := range b.Uninstall {
 			if err := deleteOwnerRows(tx, owner); err != nil {
@@ -157,10 +174,24 @@ func (s *Store) WritePushedState(ctx context.Context, b *pstate.Batch) (pstate.R
 		}
 		return nil
 	})
+	if errors.Is(err, ErrStaleSchedulingGeneration) {
+		return pstate.Result{}, fmt.Errorf("%w: %w", pstate.ErrTermEnded, err)
+	}
+	if stopGaveUp(err) {
+		return pstate.Result{}, fmt.Errorf("%w: %w", pstate.ErrMemberStopping, err)
+	}
 	if err != nil {
 		return pstate.Result{}, err
 	}
 	return res, nil
+}
+
+// stopGaveUp reports a call a stopping member gave up (ADR 0112 decision 9):
+// one that found no database leader before the stop deadline (a write, or
+// the read a write transaction starts with), or a write whose commit lost
+// the leader on the round trip.
+func stopGaveUp(err error) bool {
+	return errors.Is(err, cluster.ErrStopNotSent) || errors.Is(err, ErrStopWriteOutcomeUnknown)
 }
 
 // writePushedTable applies one table write in tx; stale reports a write
@@ -201,6 +232,8 @@ var kindTables = map[string][]struct {
 	extapi.KindActionRestrictions: {{&pstate.ActionRestriction{}, ""}},
 	// Replaced per row: an entry is the row's key (extapi.CountLimitKey).
 	extapi.KindCountLimits: {{&pstate.CountLimit{}, countLimitEntry}},
+	// One row per owner, replaced in place.
+	extapi.KindTenantCapacity: {{&pstate.TenantCapacity{}, ""}},
 }
 
 // countLimitEntry stands for the three key columns of a count limit, which
@@ -301,6 +334,7 @@ func insertPushedRows(tx *gorm.DB, r *pstate.Rows) error {
 		{len(r.Attestations), &r.Attestations},
 		{len(r.ActionRestrictions), &r.ActionRestrictions},
 		{len(r.CountLimits), &r.CountLimits},
+		{len(r.TenantCapacity), &r.TenantCapacity},
 		{len(r.Params), &r.Params},
 	} {
 		if rows.n == 0 {

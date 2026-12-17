@@ -23,6 +23,9 @@ A card's health used to come only from the vendor tool's state fields (ECC count
 - AER counters are counted from when the agent starts: an agent restart loses the increases before it, and does not take the history since boot as new errors.
 
 <!-- translation-source-sha256: eecce64fc3697357f7e2c7848488978bfef0e7aa2a7d90fbf8beee12b7b9d7c1 # ADR 0060: A card's health is judged only from hardware facts; event-type errors need evidence of recovery, and operator decisions come first -->
+
 <!-- translation-source-sha256: 959b297e5f3839baaf0a9a431c0b3028884566852d59d38455e1d1ea25a18f8e ## Background -->
+
 <!-- translation-source-sha256: 9d3c45899bb84c4c8e5d0a458b9635a36080f6c87d42da9b894cf9759eb15e36 ## Decision -->
+
 <!-- translation-source-sha256: 6e4552129f36ddda58d245a8cc2a3d6064f629b755c851603d1f9e1e03e81a75 ## Trade-offs -->

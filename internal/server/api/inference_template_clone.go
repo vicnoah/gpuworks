@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -14,84 +15,158 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		SpecSource    string `json:"spec_source"`
+		SpecName      string `json:"spec_name"`
+		SourceModelID string `json:"source_model_id"`
+		ModelID       string `json:"model_id"`
+		DisplayTitle  string `json:"display_title"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	var created *store.InferenceModel
+	var lookupErr error
+	status := http.StatusNotFound
+	err := a.updateCatalog(func(change *catalogChange) error {
+		source, err := a.d.Store.InferenceModelByModelID(input.SourceModelID)
+		if err != nil {
+			return err
+		}
+		status, err = selectPortableSpecs(source, input.SpecSource, input.SpecName)
+		if err != nil {
+			return err
+		}
+		modelID := strings.ToLower(strings.TrimSpace(input.ModelID))
+		if modelID == "" {
+			modelID, err = a.nextTemplateCopyID(source.ModelID)
+			if err != nil {
+				status = http.StatusInternalServerError
+				return err
+			}
+		}
+		if err := inferencecatalog.ValidateModelID(modelID); err != nil {
+			status = http.StatusBadRequest
+			return err
+		}
+		clone := templateCopy(source, modelID, input.DisplayTitle)
+		change.digest, change.created, err = a.prepareInferenceTemplateClone(*source, clone)
+		if err != nil {
+			status = http.StatusInternalServerError
+			return err
+		}
+		models := []store.InferenceModel{clone}
+		change.attach(models)
+		if err := a.d.Store.ImportUserInferenceCatalog(models, false); err != nil {
+			status = catalogImportErrorStatus(err)
+			return err
+		}
+		// The insert has committed. A failed readback cannot roll it back.
+		created, lookupErr = a.d.Store.InferenceModelByModelID(modelID)
+		return nil
+	})
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	if lookupErr != nil {
+		writeErr(w, http.StatusInternalServerError, lookupErr)
+		return
+	}
+	writeJSON(w, http.StatusCreated, inferenceTemplateView(*created))
+}
+
+func (a *apiHandlers) nextTemplateCopyID(sourceID string) (string, error) {
+	id := sourceID + "-copy"
+	for suffix := 2; ; suffix++ {
+		_, err := a.d.Store.InferenceModelByModelID(id)
+		if errors.Is(err, store.ErrNotFound) {
+			return id, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		id = fmt.Sprintf("%s-copy-%d", sourceID, suffix)
+	}
+}
+
+func templateCopy(source *store.InferenceModel, modelID, title string) store.InferenceModel {
+	clone := *source
+	clone.ID, clone.ModelID, clone.Source = 0, modelID, "user"
+	clone.PackageDigest = ""
+	clone.Specs = append([]store.InferenceSpecRow(nil), source.Specs...)
+	title = strings.TrimSpace(title)
+	if title != "" {
+		clone.DisplayTitle = title
+	} else {
+		clone.DisplayTitle = strings.TrimSpace(source.DisplayTitle + " Copy")
+	}
+	for index := range clone.Specs {
+		clone.Specs[index].ID = 0
+		clone.Specs[index].ModelID = 0
+	}
+	return clone
+}
+
 // prepareInferenceTemplateClone materializes model-local files under the new
 // model identity. A clone must not keep the source package digest: assets are
 // addressed by both digest and model_id, so doing so would create a catalog
 // row that previews correctly but fails only when the controller reads assets.
-func (a *apiHandlers) prepareInferenceTemplateClone(source store.InferenceModel, clone *store.InferenceModel) (string, bool, error) {
-	if clone == nil {
-		return "", false, errors.New("inference template clone is nil")
-	}
-	files := map[string][]byte{}
-	for _, file := range []string{source.ReadmeZHCN, source.ReadmeEN} {
-		if strings.TrimSpace(file) == "" {
-			continue
-		}
-		data, err := a.readInferenceTemplateCloneFile(source, file, true)
-		if err != nil {
-			return "", false, err
-		}
-		files[path.Join("models", clone.ModelID, file)] = data
-	}
-	seenAssets := map[string]struct{}{}
-	for _, spec := range source.Specs {
-		var assets []inferencecatalog.Asset
-		if strings.TrimSpace(spec.Assets) != "" {
-			if err := decodeProjectionJSON(spec.Assets, &assets); err != nil {
-				return "", false, fmt.Errorf("decode source template %s/%s assets: %w", source.ModelID, spec.Name, err)
-			}
-		}
-		for _, asset := range assets {
-			if _, duplicate := seenAssets[asset.File]; duplicate {
-				data, err := a.readInferenceTemplateSpecAsset(source, spec, asset.File)
-				if err != nil {
-					return "", false, err
-				}
-				name := path.Join("models", clone.ModelID, asset.File)
-				if !bytes.Equal(files[name], data) {
-					return "", false, fmt.Errorf("cannot clone %s: catalog sources use different content at %s; give each user spec a unique asset path", source.ModelID, asset.File)
-				}
-				continue
-			}
-			seenAssets[asset.File] = struct{}{}
-			data, err := a.readInferenceTemplateSpecAsset(source, spec, asset.File)
-			if err != nil {
-				return "", false, err
-			}
-			files[path.Join("models", clone.ModelID, asset.File)] = data
-		}
+func (a *apiHandlers) prepareInferenceTemplateClone(source store.InferenceModel, clone store.InferenceModel) (string, bool, error) {
+	files, err := a.inferenceTemplateFiles(source, clone.ModelID)
+	if err != nil {
+		return "", false, err
 	}
 	if len(files) == 0 {
-		clone.PackageDigest = ""
-		for index := range clone.Specs {
-			clone.Specs[index].PackageDigest = ""
-		}
 		return "", false, nil
 	}
 	if a.d.CatalogPackages == nil {
 		return "", false, errors.New("catalog package storage is required to clone template documentation or assets")
 	}
-	model, err := inferencecatalog.FromFlatStoreModel(*clone)
+	model, err := inferencecatalog.FromFlatStoreModel(clone)
 	if err != nil {
 		return "", false, err
 	}
-	packageCatalog, err := a.withComponentModels(inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}})
-	if err != nil {
-		return "", false, err
+	catalog := inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}}
+	return a.persistTemplatePackage(catalog, files, "cloned")
+}
+
+// inferenceTemplateFiles collects the selected specs' assets from their own
+// packages and the model's documentation from its canonical package. A clone
+// writes these under its new model ID, an export under the original ID.
+func (a *apiHandlers) inferenceTemplateFiles(source store.InferenceModel, modelID string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	for _, file := range []string{source.ReadmeZHCN, source.ReadmeEN} {
+		if strings.TrimSpace(file) == "" {
+			continue
+		}
+		data, err := a.readTemplateDocumentation(source, file)
+		if err != nil {
+			return nil, err
+		}
+		files[path.Join("models", modelID, file)] = data
 	}
-	packageFS, err := inferencecatalog.BuildPackageFS(time.Now().UTC().Format(time.RFC3339), packageCatalog, files)
-	if err != nil {
-		return "", false, fmt.Errorf("assemble cloned inference catalog package: %w", err)
+	for _, spec := range source.Specs {
+		var assets []inferencecatalog.Asset
+		if strings.TrimSpace(spec.Assets) != "" {
+			if err := json.Unmarshal([]byte(spec.Assets), &assets); err != nil {
+				return nil, fmt.Errorf("decode source template %s/%s assets: %w", source.ModelID, spec.Name, err)
+			}
+		}
+		for _, asset := range assets {
+			data, err := a.readInferenceTemplateSpecAsset(source, spec, asset.File)
+			if err != nil {
+				return nil, err
+			}
+			name := path.Join("models", modelID, asset.File)
+			if existing, ok := files[name]; ok && !bytes.Equal(existing, data) {
+				return nil, fmt.Errorf("catalog sources for %s use different content at %s; give each user spec a unique asset path", source.ModelID, asset.File)
+			}
+			files[name] = data
+		}
 	}
-	digest, created, err := a.d.CatalogPackages.Put(packageFS)
-	if err != nil {
-		return "", false, fmt.Errorf("persist cloned inference catalog package: %w", err)
-	}
-	clone.PackageDigest = digest
-	for index := range clone.Specs {
-		clone.Specs[index].PackageDigest = digest
-	}
-	return digest, created, nil
+	return files, nil
 }
 
 func (a *apiHandlers) readInferenceTemplateSpecAsset(source store.InferenceModel, spec store.InferenceSpecRow, file string) ([]byte, error) {
@@ -99,12 +174,10 @@ func (a *apiHandlers) readInferenceTemplateSpecAsset(source store.InferenceModel
 	if packageDigest == "" {
 		packageDigest = strings.TrimSpace(source.PackageDigest)
 	}
-	var data []byte
-	var err error
 	if a.d.CatalogPackages == nil || packageDigest == "" {
 		return nil, errors.New("catalog package storage is unavailable")
 	}
-	data, err = a.d.CatalogPackages.ReadAsset(packageDigest, source.ModelID, file)
+	data, err := a.d.CatalogPackages.ReadAsset(packageDigest, source.ModelID, file)
 	if err != nil {
 		return nil, fmt.Errorf("read source template %s %s asset %s: %w", source.ModelID, spec.Source, file, err)
 	}
@@ -178,7 +251,7 @@ func (a *apiHandlers) materializeEditedInferenceCatalogPackage(catalog inference
 			if file == "" {
 				continue
 			}
-			data, err := a.readInferenceTemplateCloneFile(*existing, file, true)
+			data, err := a.readTemplateDocumentation(*existing, file)
 			if err != nil {
 				return "", false, err
 			}
@@ -202,42 +275,36 @@ func (a *apiHandlers) materializeEditedInferenceCatalogPackage(catalog inference
 			}
 		}
 	}
-	packageCatalog, err := a.withComponentModels(packageCatalog)
+	return a.persistTemplatePackage(packageCatalog, files, "edited")
+}
+
+// Both edits and clones must carry the referenced models and validate every
+// file before the caller can commit the new package digest to the library.
+func (a *apiHandlers) persistTemplatePackage(catalog inferencecatalog.FlatCatalog, files map[string][]byte, operation string) (string, bool, error) {
+	packageCatalog, err := a.withComponentModels(catalog)
 	if err != nil {
 		return "", false, err
 	}
 	packageFS, err := inferencecatalog.BuildPackageFS(time.Now().UTC().Format(time.RFC3339), packageCatalog, files)
 	if err != nil {
-		return "", false, fmt.Errorf("assemble edited inference catalog package: %w", err)
+		return "", false, fmt.Errorf("assemble %s inference catalog package: %w", operation, err)
 	}
 	digest, created, err := a.d.CatalogPackages.Put(packageFS)
 	if err != nil {
-		return "", false, fmt.Errorf("persist edited inference catalog package: %w", err)
+		return "", false, fmt.Errorf("persist %s inference catalog package: %w", operation, err)
 	}
 	return digest, created, nil
 }
 
-func decodeProjectionJSON(raw string, output any) error {
-	return json.Unmarshal([]byte(raw), output)
-}
-
-func (a *apiHandlers) readInferenceTemplateCloneFile(source store.InferenceModel, file string, documentation bool) ([]byte, error) {
-	var data []byte
-	var err error
+// Documentation belongs to the canonical model package. Assets may instead
+// belong to an individual spec and use readInferenceTemplateSpecAsset.
+func (a *apiHandlers) readTemplateDocumentation(source store.InferenceModel, file string) ([]byte, error) {
 	if a.d.CatalogPackages == nil || source.PackageDigest == "" {
 		return nil, errors.New("catalog package storage is unavailable")
 	}
-	if documentation {
-		data, err = a.d.CatalogPackages.ReadDocumentation(source.PackageDigest, source.ModelID, file)
-	} else {
-		data, err = a.d.CatalogPackages.ReadAsset(source.PackageDigest, source.ModelID, file)
-	}
+	data, err := a.d.CatalogPackages.ReadDocumentation(source.PackageDigest, source.ModelID, file)
 	if err != nil {
-		kind := "asset"
-		if documentation {
-			kind = "documentation"
-		}
-		return nil, fmt.Errorf("read source template %s %s %s: %w", source.ModelID, kind, file, err)
+		return nil, fmt.Errorf("read source template %s documentation %s: %w", source.ModelID, file, err)
 	}
 	if data == nil {
 		return nil, fs.ErrNotExist

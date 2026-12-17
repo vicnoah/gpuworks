@@ -33,11 +33,11 @@ func TestManagementSessionMigrationSchemaMarkerAndIdempotence(t *testing.T) {
 	if err := db.Model(&SchemaMigration{}).Where("version = ?", 140).Count(&markers).Error; err != nil || markers != 1 {
 		t.Fatalf("markers=%d err=%v", markers, err)
 	}
-	row := &ManagementSession{TokenHash: "same-hash", UserID: 1}
+	row := &managementSessionsV140{TokenHash: "same-hash", UserID: 1}
 	if err := db.Create(row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&ManagementSession{TokenHash: "same-hash", UserID: 2}).Error; err == nil {
+	if err := db.Create(&managementSessionsV140{TokenHash: "same-hash", UserID: 2}).Error; err == nil {
 		t.Fatal("token hash not unique")
 	}
 }

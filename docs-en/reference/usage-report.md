@@ -4,7 +4,7 @@ Participating installations send the publisher one anonymous report each day des
 
 ## Toggle
 
-- The “User experience improvement program” toggle under Settings → General → “Version and updates” writes `usage_report` to `server.yaml` and takes effect immediately ([Configuration](configuration.md#server-配置文件-serveryaml)).
+- The “User experience improvement program” toggle under Settings → “Version & updates” writes `usage_report` to `server.yaml` and takes effect immediately ([Configuration](configuration.md#server-配置文件-serveryaml)).
 - For **private deployments**, manually set `usage_report: false` before the server starts for the first time.
 - After opting out: no daily reports are sent. Automatic update checks no longer include node counts or GPU models, but still include the installation identifier and server and agent versions to count installations (see [Configuration](configuration.md#镜像目录与镜像拉取)). To stop sending this information as well, disable automatic version checks. In-process counters for the opt-out period are discarded immediately. Opting back in sends a report immediately. Update checks and [publisher notices](#发布方通知) are unaffected.
 - Hover over the exclamation mark beside the toggle for a brief explanation. You can retrieve the raw content of the next report with `GET /api/v1/usage-report/preview`; it is byte-for-byte identical to what is actually sent.
@@ -17,6 +17,7 @@ Participating installations send the publisher one anonymous report each day des
 - **Destinations**: two collectors: an Alibaba Cloud Simple Log Service (SLS) WebTracking Logstore in Shanghai (`gpuworks-usage.cn-shanghai.log.aliyuncs.com`, deflate compression), and a collector on Cloudflare (`usage.gpuworks.ai`, gzip compression). The addresses are compiled into the binary and cannot be configured.
 - **Routing**: before sending, the server simultaneously sends each collector an empty GET request to measure response time (they return only 4xx responses, write no data, and have a 5-second timeout). The report goes to the first to respond; SLS takes precedence, and Cloudflare moves ahead only if it is more than 50 ms faster. If delivery fails, the server tries the other collector. The measured milliseconds and final choice are recorded in the report's `delivery`. Normally, only one report reaches one collector each day.
 - **Failure**: no retries, no alerts, and no effect on any operations; that day's in-process counters are included in the next day's report. An offline environment cannot send reports and experiences no side effects. The Settings page displays the result of the latest delivery.
+- **Control-plane cluster**: `usage.gateway_requests` is the sum of every member's gateway counts. When a member does not give its counts, the day is deferred rather than reported short: it is built again after 10 minutes and sent once every member answers (by the new leader after a leader change), and the Settings page's next report time shows that retry. A deferred day is skipped in one case only: when the member still has not answered by the time the next day's report is due, the day gives way to the next one and is never sent, the same as a day a stopped server missed.
 - **New persisted data**: only one setting, `usage_report_last_day` (the day covered by the most recently delivered report).
 
 ## Never Sent
@@ -79,7 +80,7 @@ A distribution (the “Distribution” type in the table below) is a `{"name": c
 | `errors.api_errors` | Distribution | Product errors returned by the management API that day, counted by error code |
 | `errors.panics` | Distribution | Panics recovered that day, counted by the innermost platform function name where they occur (excluding files, line numbers, and arguments) |
 | `errors.images_failed` / `errors.model_files_failed` | Integer | Image replicas / model files in a failed state at report generation time |
-| `errors.protocol` | Distribution | Agent connection issues that day, counted by reason (`proto_mismatch`, `bad_token`, `stale_session`, `data_lane_unavailable`) |
+| `errors.protocol` | Distribution | Agent connection issues that day, counted by reason (`proto_mismatch`, `bad_token`, `stale_session`, `growth_refused`, `data_lane_unavailable`) |
 
 ## Publisher Notices
 
@@ -93,8 +94,13 @@ The bell in the page header lists notices the publisher sends to this installati
 For design tradeoffs, see [ADR 0054](../adr/0054-usage-report-and-notices.md).
 
 <!-- translation-source-sha256: fc02ebb78004c0694083706623926b5dfa7c606ef7087ba7a50dfa73f2628ad9 # User Experience Improvement Program -->
-<!-- translation-source-sha256: e47963636aa460a474d175766bf9766c61ccc45f4967883d2b2b82929132a5ec ## Toggle -->
-<!-- translation-source-sha256: 6adc1135ad2924704a5388371f9d7442477c219f08fe44b086171f66dbaee7a5 ## Delivery -->
+
+<!-- translation-source-sha256: 61f9bcfeeefe54fcd5cf22e6b4d487d84e6789830db6cafe0a69fcda3069f2fb ## Toggle -->
+
+<!-- translation-source-sha256: f53d2859e18820e0e94b66551cfef8e932e37246b82d351f71a38e6abcc2ac92 ## Delivery -->
+
 <!-- translation-source-sha256: 7789f41d7e037afc3b815abf9c6e0b0fe50b61e2b3afbf1027f63ffa9a310dbb ## Never Sent -->
-<!-- translation-source-sha256: 24a2e74edda1246ffa07cd3f8a15c5fb2877c39e61d545f3e0b067414dabae02 ## Fields -->
+
+<!-- translation-source-sha256: 7d154ec6f58b2bd12c19f6468d158a4d407ebfe1bb1247df32e4448276f3dd04 ## Fields -->
+
 <!-- translation-source-sha256: ca9d04613cceffff57fb9f7ea48f9202cf0351a673ab0116f5d15a91ff809297 ## Publisher Notices -->

@@ -243,7 +243,8 @@ func (a *apiHandlers) adminName(r *http.Request) string {
 // not installed or no such override 404; a choice that conflicts with
 // what is installed (including a feature key or an id another owner
 // already provides, an upgrade in progress, nothing to roll back to or
-// no snapshot to restore), asks for approval or confirmation, or a
+// no snapshot to restore, an install or upgrade on a control-plane
+// cluster), asks for approval or confirmation, or a
 // disabled package 409; a package too large 413; a snapshot that could
 // not be written 500; any other refused package, upgrade rolled back or
 // override (PLUGIN_OVERRIDE_REJECTED) 422; anything else 500.
@@ -257,12 +258,16 @@ func pluginErrorStatus(err error) int {
 		return http.StatusNotFound
 	case messages.ErrorPluginApprovalRequired, messages.ErrorPluginBroken, messages.ErrorPluginVersionConflict, messages.ErrorPluginFeatureTaken, messages.ErrorPluginIDTaken, errorPluginStateTooNew,
 		messages.ErrorPluginDisabled, messages.ErrorPluginUninstallConfirmRequired, messages.ErrorPluginUpgradeInProgress,
-		messages.ErrorPluginNoPreviousVersion, messages.ErrorPluginSnapshotMissing:
+		messages.ErrorPluginNoPreviousVersion, messages.ErrorPluginSnapshotMissing, messages.ErrorPluginClusterUnsupported:
 		return http.StatusConflict
 	case messages.ErrorPluginPackageTooLarge:
 		return http.StatusRequestEntityTooLarge
 	case messages.ErrorPluginSnapshotFailed:
 		return http.StatusInternalServerError
+	case messages.ErrorPluginStateTermEnded:
+		// Nothing was written and the leader takes it: sent again, it
+		// commits there.
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusUnprocessableEntity
 }

@@ -26,6 +26,29 @@ controller 都经 `planning.PlanLaunch` 调它，产物是 `proto.ResolvedLaunch
 
 ## 各层一览
 
+```mermaid
+flowchart TB
+    subgraph Server["控制面合并点: deploy.ResolveLaunch（预览 == 下发）"]
+        direction TB
+        L1["1-3. 引擎基线 + 参数字典 + GPU 方言补缺"]
+        L2["4-5. 调度推导值 + 推理模板档位（args / env / shm / docker_args）"]
+        L3["6-7. 拓扑注入（多机 / PD / RDMA，平台所有）+ 引擎收尾"]
+        L4["8-9. 用户输入（字段 / extra_args）+ 容器覆盖（env / mounts / shm / 命令模式）"]
+        L1 --> L2 --> L3 --> L4
+    end
+    Spec["proto.ResolvedLaunch\n（写入 Instance.DesiredStateJSON）"]
+    subgraph Node["计算节点侧执行"]
+        direction TB
+        L10["10. Agent 注入: 模型挂载 / 准备脚本包装 / 设备与 dGPU env（覆盖一切）"]
+        L11["11. 运行时拼装: docker run 固定标志（--name / --restart / --network 等）"]
+        L10 --> L11
+    end
+    L4 --> Spec --> L10
+```
+
+> [!TIP]
+> **一眼记住覆盖顺序**：普通参数与环境变量按 **用户覆盖 > 推理模板档位 > 引擎基线** 生效（冲突直接报 `LAUNCH_CONFIG_CONFLICT`）；**拓扑 PD connector、Agent 设备/dGPU 环境变量与运行时固定标志**归平台所有，不可被模板或用户改写。
+
 按合并顺序列出。通常后面的层覆盖前面的层；表中标明「补缺」或「平台所有」的项按各自规则处理：
 「补缺」只在该项尚未设置时生效；「平台所有」的覆盖限制以对应行说明为准。
 
@@ -47,7 +70,7 @@ controller 都经 `planning.PlanLaunch` 调它，产物是 `proto.ResolvedLaunch
 
 | 引擎 | 命令 | 基线 env |
 |---|---|---|
-| vLLM | `vllm serve <模型路径>`，`--host 127.0.0.1`、`--port`、`--served-model-name`（部署别名；未设别名时为模型路径 `/model`；headless 时不带）、`--tensor-parallel-size` 总是注入、`--pipeline-parallel-size` 大于 1 时注入 | `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`、`VLLM_HOST_IP=127.0.0.1`、`GLOO_SOCKET_IFNAME=lo`、`NCCL_SOCKET_IFNAME=lo` |
+| vLLM | `vllm serve <模型路径>`，`--host 127.0.0.1`、`--port`、`--served-model-name`（部署别名；未设别名时为模型路径 `/model`；headless 时不带）、`--tensor-parallel-size` 总是注入、`--pipeline-parallel-size` 大于 1 时注入 | `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`、`VLLM_HOST_IP=127.0.0.1`、`GLOO_SOCKET_IFNAME=lo`、`NCCL_SOCKET_IFNAME=lo`（单机非 PD 昇腾改为 `HCCL_SOCKET_IFNAME=lo`、`TP_SOCKET_IFNAME=lo` 且不设 `NCCL_SOCKET_IFNAME`；Apple 改为 `GLOO_SOCKET_IFNAME=lo0` 且不设 `NCCL_SOCKET_IFNAME`） |
 | SGLang | `python -m sglang.launch_server --model-path … --tp-size --pp-size --host --port --served-model-name`（全部在 entrypoint 里；`--served-model-name` 同 vLLM） | `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1` |
 | callable | `gpuworks-callable`（通常被模板 entrypoint 替换），argv 只有模板参数与用户参数，平台事实由模板以 `${MODEL_PATH}`、`${API_HOST}`、`${API_PORT}` 等变量摆放（ADR 0036） | 同上，另并入模板 env |
 
@@ -220,6 +243,9 @@ sleep、LoRA、投机解码、KV 卸载等特性只在对应字典字段被声�
 | `docker_args` | 按顺序追加到 `docker run`，排在模板档位自己的 `docker_args` 之后；最终的参数里还有平台追加的 RDMA 选项，以及模板档位 `memlock_unlimited` 带来的 `--ulimit memlock=-1:-1`，见「docker run 参数的三层顺序」 | 见下表 |
 | `entrypoint_display`、`cmd_display`、`command_mode`、`command_includes_preparation` | 见命令模式 | — |
 
+额外挂载写在 `container_overrides.extra_mounts`。若 NFS 已挂载到计算节点，用 `host_path` 填节点上的绝对路径，用 `container_path` 填容器内的路径。
+预检、创建和编辑会以 `REQUEST_FIELD_MISPLACED` 拒绝 `container_overrides.mounts` 或挂载行的 `storage`，`params.field` 和 `params.use` 分别指明原字段和正确位置。编辑旧部署时，草稿会去掉这些无效字段，保留实际生效的挂载配置。
+
 ### `/dev/shm` 大小
 
 vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/shm` 里，所需空间等于整个内存层
@@ -227,6 +253,17 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 容器的 `/dev/shm` 比它小，引擎启动就以 `Insufficient space in /dev/shm` 退出，所以 `ResolveLaunch`
 按下面的规则推导大小，`--kv-transfer-config` 里的 `cpu_bytes_to_use` 与这里读的是同一个值
 （`deploy.KVCPUTierBytes`）：
+
+```mermaid
+flowchart LR
+    IPC{"docker_args 含\n--ipc=host?"}
+    IPC -->|是| Host["沿用宿主机 /dev/shm\n（不下发 --shm-size）"]
+    IPC -->|否| Explicit{"部署显式填了\nshm_bytes?"}
+    Explicit -->|是| Check{"shm_bytes >=\nCPU 内存层?"}
+    Check -->|否| Err["拒绝: SHM_BELOW_KV_CPU_TIER"]
+    Check -->|是| UseExp["使用部署填写的值"]
+    Explicit -->|否| Derive["取较大值:\nmax(16 GiB + CPU 内存层, 模板 shm_bytes)"]
+```
 
 | 情况 | `/dev/shm` |
 |---|---|
@@ -258,6 +295,9 @@ vLLM 把 CPU 内存层（字典参数 `kv_offloading_size`，GiB）放在 `/dev/
 - 档位的值随部署的档位快照保存，之后改模板不影响已有部署。
 
 ### 容器 CPU 与内存上限
+
+> [!NOTE]
+> **三层回退与哨兵值语义**：按 **部署 (`container_resources`) > 模板档位快照 > 站点默认（每卡 × 卡数）> 不限** 依次取值。每层中 `0` 表示沿用下一层，`-1` 表示显式不限；请勿在 `docker_args` 中手写 `--cpus` / `--memory`（会被 `DOCKER_ARG_USE_RESOURCE_FIELD` 拒绝）。
 
 容器的 CPU 上限（CFS 配额，单位毫核，不是绑核）与内存硬上限各自取第一个给出值的层：部署 > 模板档位快照 > 站点默认 > 不限（[ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)）。每层 `0` 表示沿用下一层，`-1` 表示明确不限，小于 `-1` 报 `CONTAINER_LIMIT_INVALID`（`params.resource` 为 `cpu` 或 `memory`；模板档位在导入时就报 `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID`）。部署层是创建与编辑请求的 `container_resources`（编辑时不写就保持，见 [API 参考](api.md)），模板层是档位的 `cpu_limit_millis`、`memory_limit_bytes`，站点默认是设置项 `container_resources` 的每卡值乘以实例的卡数，没有卡的实例按 1 张算。评估响应的 `resources` 给出解析结果。
 

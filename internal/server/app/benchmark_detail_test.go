@@ -165,10 +165,11 @@ func TestDetailSinkPublishesAWholeStreamUnderItsDigest(t *testing.T) {
 	f.send(sink, chunks[0], chunks[1], chunks[1])
 	f.send(sink, chunks[2:]...)
 	point := f.point(t)
-	if filepath.Dir(point.DetailPath) != root || !strings.HasPrefix(filepath.Base(point.DetailPath), fmt.Sprintf("run-%d-point-1-", f.run.ID)) {
+	// The point references the published name alone (ADR 0118 decision 12).
+	if filepath.Base(point.DetailPath) != point.DetailPath || !strings.HasPrefix(point.DetailPath, fmt.Sprintf("run-%d-point-1-", f.run.ID)) {
 		t.Fatalf("detail path %q", point.DetailPath)
 	}
-	if records, truncated := readDetail(t, point.DetailPath); records != 400 || truncated {
+	if records, truncated := readDetail(t, filepath.Join(root, point.DetailPath)); records != 400 || truncated {
 		t.Fatalf("records=%d truncated=%v", records, truncated)
 	}
 	if f.warned(t) || len(dotFiles(t, root)) != 0 {
@@ -213,10 +214,10 @@ func TestDetailSinkSplitAcrossMembersKeepsTheOldMembersPrefix(t *testing.T) {
 				f.send(memberB, chunks[j:]...)
 			}
 			point := f.point(t)
-			if filepath.Dir(point.DetailPath) != rootA {
-				t.Fatalf("detail path %q, want A's prefix", point.DetailPath)
+			if _, err := os.Stat(filepath.Join(rootA, point.DetailPath)); err != nil {
+				t.Fatalf("detail path %q, want A's prefix: %v", point.DetailPath, err)
 			}
-			records, truncated := readDetail(t, point.DetailPath)
+			records, truncated := readDetail(t, filepath.Join(rootA, point.DetailPath))
 			if records == 0 || records >= 400 || !truncated || !f.warned(t) {
 				t.Fatalf("records=%d truncated=%v warned=%v", records, truncated, f.warned(t))
 			}
@@ -251,7 +252,7 @@ func TestDetailSinkGapPublishesTheUsablePrefix(t *testing.T) {
 			chunks := f.agentChunks(t, 600)
 			f.send(f.sink(t, root), drop(chunks)...)
 			point := f.point(t)
-			records, truncated := readDetail(t, point.DetailPath)
+			records, truncated := readDetail(t, filepath.Join(root, point.DetailPath))
 			if records == 0 || records >= 600 || !truncated || !f.warned(t) {
 				t.Fatalf("records=%d truncated=%v warned=%v", records, truncated, f.warned(t))
 			}
@@ -281,7 +282,7 @@ func TestDetailSinkCapTruncatesWithoutThePartsMissingWarning(t *testing.T) {
 		t.Fatalf("fixture is %d bytes, under the 1 MiB cap", total)
 	}
 	f.send(f.sink(t, root), chunks...)
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records == 0 || records >= 2500 || !truncated || f.warned(t) {
 		t.Fatalf("records=%d truncated=%v warned=%v", records, truncated, f.warned(t))
 	}
@@ -296,7 +297,7 @@ func TestDetailSinkContinuesAcrossANewSink(t *testing.T) {
 	chunks := f.agentChunks(t, 400)
 	f.send(f.sink(t, root), chunks[:2]...)
 	f.send(f.sink(t, root), chunks[2:]...)
-	if records, truncated := readDetail(t, f.point(t).DetailPath); records != 400 || truncated || f.warned(t) {
+	if records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath)); records != 400 || truncated || f.warned(t) {
 		t.Fatalf("records=%d truncated=%v warned=%v", records, truncated, f.warned(t))
 	}
 }
@@ -350,7 +351,7 @@ func TestDetailSinkSettlesStagingWhenItIsAssembled(t *testing.T) {
 	if len(dotFiles(t, root)) != len(keep) {
 		t.Fatalf("left %v, want %v", dotFiles(t, root), keep)
 	}
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records == 0 || !truncated || !f.warned(t) {
 		t.Fatalf("finished run: records=%d truncated=%v warned=%v", records, truncated, f.warned(t))
 	}
@@ -400,7 +401,7 @@ func TestDetailSinkKeepsStagingWhenPublishingFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink.NodeLeft(f.node)
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records == 0 || !truncated || !f.warned(t) || len(dotFiles(t, root)) != 0 {
 		t.Fatalf("records=%d truncated=%v warned=%v left=%v", records, truncated, f.warned(t), dotFiles(t, root))
 	}
@@ -418,7 +419,7 @@ func TestDetailSinkVerifiesAContiguousStreamBeforePublishing(t *testing.T) {
 	}
 	last.DetailChunk[len(last.DetailChunk)-8] ^= 0xff // the CRC32 of the trailer
 	f.send(f.sink(t, root), chunks...)
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records == 0 || !truncated || !f.warned(t) || len(dotFiles(t, root)) != 0 {
 		t.Fatalf("records=%d truncated=%v warned=%v left=%v", records, truncated, f.warned(t), dotFiles(t, root))
 	}
@@ -459,7 +460,7 @@ func TestDetailSinkPublishesAWholeStreamWhenTheRunEndsAfterAFailedCommit(t *test
 		t.Fatalf("after the failed commit: path=%q staging=%v", point.DetailPath, dotFiles(t, root))
 	}
 	f.end(t, sink)
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records != 400 || truncated || f.warned(t) || len(dotFiles(t, root)) != 0 {
 		t.Fatalf("records=%d truncated=%v warned=%v left=%v", records, truncated, f.warned(t), dotFiles(t, root))
 	}
@@ -483,7 +484,7 @@ func TestDetailSinkPublishesAfterACrashBetweenLinkAndCommit(t *testing.T) {
 		t.Fatalf("restart settled a running run: staging=%v path=%q", staged, f.point(t).DetailPath)
 	}
 	f.end(t, restarted)
-	if path := f.point(t).DetailPath; path != linked[0] || f.warned(t) || len(dotFiles(t, root)) != 0 {
+	if path := f.point(t).DetailPath; path != filepath.Base(linked[0]) || f.warned(t) || len(dotFiles(t, root)) != 0 {
 		t.Fatalf("path=%q want %q warned=%v left=%v", path, linked[0], f.warned(t), dotFiles(t, root))
 	}
 	if records, truncated := readDetail(t, linked[0]); records != 400 || truncated {
@@ -509,7 +510,7 @@ func TestDetailSinkOwnWriteFailureIsNotMissingParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.send(sink, chunks[1:]...)
-	records, truncated := readDetail(t, f.point(t).DetailPath)
+	records, truncated := readDetail(t, filepath.Join(root, f.point(t).DetailPath))
 	if records == 0 || !truncated || f.warned(t) || len(dotFiles(t, root)) != 0 {
 		t.Fatalf("records=%d truncated=%v warned=%v left=%v", records, truncated, f.warned(t), dotFiles(t, root))
 	}
@@ -520,12 +521,15 @@ func TestDetailSinkOwnWriteFailureIsNotMissingParts(t *testing.T) {
 // prefix over it and records the warning.
 func TestDetailSinkReplacesAnOlderMembersFragment(t *testing.T) {
 	f := newDetailFixture(t, 20)
-	root, old := t.TempDir(), t.TempDir()
+	// The older member wrote its own data directory into the reference; the
+	// fragment is here under the name.
+	root, old := t.TempDir(), filepath.Join(t.TempDir(), "benchmark-artifacts")
 	chunks := f.agentChunks(t, 400)
 	sink := f.sink(t, root)
 	f.send(sink, chunks[:2]...)
-	fragment := filepath.Join(old, fmt.Sprintf("run-%d-point-1.jsonl.gz", f.run.ID))
-	if err := os.WriteFile(fragment, chunks[2].DetailChunk, 0o600); err != nil {
+	fixed := fmt.Sprintf("run-%d-point-1.jsonl.gz", f.run.ID)
+	fragment := filepath.Join(old, fixed)
+	if err := os.WriteFile(filepath.Join(root, fixed), chunks[2].DetailChunk, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.SetBenchmarkPointDetail(f.run.ID, 1, fragment); err != nil {
@@ -533,8 +537,8 @@ func TestDetailSinkReplacesAnOlderMembersFragment(t *testing.T) {
 	}
 	sink.NodeLeft(f.node)
 	point := f.point(t)
-	records, truncated := readDetail(t, point.DetailPath)
-	if filepath.Dir(point.DetailPath) != root || records == 0 || !truncated || !f.warned(t) {
+	records, truncated := readDetail(t, filepath.Join(root, point.DetailPath))
+	if filepath.Base(point.DetailPath) != point.DetailPath || point.DetailPath == fixed || records == 0 || !truncated || !f.warned(t) {
 		t.Fatalf("path=%q records=%d truncated=%v warned=%v", point.DetailPath, records, truncated, f.warned(t))
 	}
 	// A published name is kept even when its bytes live on another member.

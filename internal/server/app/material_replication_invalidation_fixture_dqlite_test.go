@@ -216,5 +216,6 @@ func newReplicationInvalidationFixture(t *testing.T, ctx context.Context, interc
 			t.Fatal(err)
 		}
 	}
+	f.openHolders(t)
 	return f
 }

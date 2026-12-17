@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/diagnostics"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -76,6 +78,9 @@ type memberForward struct {
 	// at a time.
 	files     func(name string) (MemberFileReceiver, bool)
 	fileLocks memberFileLocks
+	// bundles opens a ready diagnostics collection this member keeps, for
+	// a peer that streams it (member_diagnostics_stream.go); nil keeps none.
+	bundles func(id string) (*os.File, diagnostics.Bundle, error)
 	// build is the build this member tells its peers it runs; empty is
 	// this executable's (memberBuild). sinceStall is how this member
 	// answers the stall question; nil is this process's window

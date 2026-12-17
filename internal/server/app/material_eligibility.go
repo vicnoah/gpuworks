@@ -4,11 +4,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -41,7 +43,10 @@ type materialEligibility struct {
 	// refusal is the refusal code of the database's refusal of this member
 	// that a proof ended on, cleared by the next successful proof. While it
 	// stands the closed member answers with it, not "no proof yet".
-	refusal       string
+	refusal string
+	// superseded is the refusal behind refusalDataSuperseded, for its
+	// coded answer (docs/adr/0137); nil otherwise.
+	superseded    *clustergeneration.SupersededError
 	expiry        *time.Timer
 	epoch         uint64
 	cancel        context.CancelFunc
@@ -413,7 +418,10 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	// Cancellation and an invalidation close at once. Only a successful proof
 	// reopens what an answer or an invalidation closed.
 	noAnswer := lateSuccess || (!verdict && store.ProofUnanswered.Unanswered(err))
-	refused := store.Causes(err, store.CauseMemberRefused) != 0
+	// A member whose data a restore superseded is refused as the database
+	// refuses a revoked one: at once, and until the process ends (ADR 0137).
+	var superseded *clustergeneration.SupersededError
+	refused := store.Causes(err, store.CauseMemberRefused) != 0 || errors.As(err, &superseded)
 	live := proofCtx.Err() == nil && !pastWindow && e.epoch == epoch && !e.stopped
 	unexpired := !e.deadline.IsZero() && now.Before(e.deadline)
 	outlived := noAnswer && (e.outlivedWindow(ctx, proofCtx, epoch) || (pastWindow && e.undisturbed(ctx, proofCtx, epoch))) && e.confirmedRecently(now)
@@ -431,7 +439,7 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case proved:
-		e.provedAt, e.answered, e.refusal = started, false, ""
+		e.provedAt, e.answered, e.refusal, e.superseded = started, false, "", nil
 		if started.After(e.contactAt) {
 			e.contactAt = started
 		}
@@ -453,7 +461,10 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 		}
 		if refused {
 			e.refusal = refusalMemberRevoked
-			if store.Causes(err, store.CauseIdentityConflict) != 0 {
+			switch {
+			case superseded != nil:
+				e.refusal, e.superseded = refusalDataSuperseded, superseded
+			case store.Causes(err, store.CauseIdentityConflict) != 0:
 				e.refusal = refusalIdentityConflict
 			}
 		}

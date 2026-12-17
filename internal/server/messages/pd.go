@@ -3,14 +3,15 @@ package messages
 // PD disaggregation product error and warning codes (ADR 0028). Placement
 // validation in package planning raises them; the api layer passes them on.
 const (
-	ErrorPDModeUnknown        = "PD_MODE_UNKNOWN"
-	ErrorPDModeEngineMismatch = "PD_MODE_ENGINE_MISMATCH"
-	ErrorPDRoleMissing        = "PD_ROLE_MISSING"
-	ErrorPDRoleUnknown        = "PD_ROLE_UNKNOWN"
-	ErrorPDRoleUnitsEmpty     = "PD_ROLE_UNITS_EMPTY"
-	ErrorPDRoleUnitsTooMany   = "PD_ROLE_UNITS_TOO_MANY"
-	ErrorPDTPInvalid          = "PD_TP_INVALID"
-	ErrorPDUnitGPUCount       = "PD_UNIT_GPU_COUNT"
+	ErrorPDMooncakeImageUnsupported = "PD_MOONCAKE_IMAGE_UNSUPPORTED"
+	ErrorPDModeUnknown              = "PD_MODE_UNKNOWN"
+	ErrorPDModeEngineMismatch       = "PD_MODE_ENGINE_MISMATCH"
+	ErrorPDRoleMissing              = "PD_ROLE_MISSING"
+	ErrorPDRoleUnknown              = "PD_ROLE_UNKNOWN"
+	ErrorPDRoleUnitsEmpty           = "PD_ROLE_UNITS_EMPTY"
+	ErrorPDRoleUnitsTooMany         = "PD_ROLE_UNITS_TOO_MANY"
+	ErrorPDTPInvalid                = "PD_TP_INVALID"
+	ErrorPDUnitGPUCount             = "PD_UNIT_GPU_COUNT"
 	// ErrorPDTPDirection, ErrorPDTPPrefillAtLeastDecode and ErrorPDTPEqual
 	// answer the TP rules a mode may declare (pdmode.TPRule); no mode
 	// declares pdmode.TPEqual at present, so ErrorPDTPEqual is kept for one

@@ -36,6 +36,28 @@ func (s *Store) ExistingNodeUUIDs(uuids []string) (map[string]bool, error) {
 	return out, err
 }
 
+// ExistingNodeIDs says which of ids name a node the platform still has,
+// reading the ids alone on the read pool: for a subscriber that learns of
+// nodes by id (NodeFleetTopic) and must tell a deleted one, whatever the
+// kind of the event it last got for it.
+func (s *Store) ExistingNodeIDs(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	out := make(map[uint]bool, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := inChunks(ids, func(chunk []uint) error {
+		var found []uint
+		if err := s.reader().WithContext(ctx).Model(&Node{}).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
+			return err
+		}
+		for _, id := range found {
+			out[id] = true
+		}
+		return nil
+	})
+	return out, err
+}
+
 // CountNodes counts every node, whatever its state.
 // CountNodesUnseenSince counts the nodes whose agents have not reported since
 // at (or never have): after a server start, the ones still reconnecting.

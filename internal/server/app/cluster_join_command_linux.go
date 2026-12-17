@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,6 +31,12 @@ func JoinCluster(ctx context.Context, cfg Config, target ClusterJoinTarget) (_ *
 	}
 	defer func() {
 		if resultErr != nil {
+			// A join that did not finish leaves no voting role behind: an
+			// offline voter would count against the majority it was meant to
+			// strengthen (docs/adr/0137, decision 10).
+			leaveCtx, cancel := context.WithTimeout(context.Background(), joinLeaveVotingBound)
+			resultErr = errors.Join(resultErr, NewMembershipChange(session.db, nil, nil, nil).GiveUpVotingRole(leaveCtx, session.db.ID, slog.Default()))
+			cancel()
 			resultErr = errors.Join(resultErr, session.Close())
 		}
 	}()
@@ -59,31 +67,96 @@ func JoinCluster(ctx context.Context, cfg Config, target ClusterJoinTarget) (_ *
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
-	observed.MaterialsReady, err = checkJoinedMaterialReadiness(ctx, session, cfg)
+	observed.MaterialsReady, err = awaitJoinedMaterials(ctx, session, cfg)
 	if err != nil {
 		return nil, ClusterCatchUp{}, err
 	}
 	return session, observed, nil
 }
 
+// joinSpareSettle is how long a joined member must be seen as a spare
+// beside a full set of three voters that all answer before the join takes
+// it as accepted as a spare. The database's leader reconsiders roles every second; a
+// round asks every member and waits up to two seconds for each, so several
+// rounds fit in this time. A member that the leader still promotes later is
+// not harmed by having been reported as a spare.
+const joinSpareSettle = 10 * time.Second
+
+// joinLeaveVotingBound bounds giving up a voting role after a join that did
+// not finish: a leadership transfer and a role change, which the leader
+// refuses while it is still promoting another member. Raft gives a promotion
+// up after ten catch-up rounds or one round longer than five seconds, about
+// fifty seconds at most, so the bound outlasts one promotion
+// (docs/adr/0137, decision 10).
+const joinLeaveVotingBound = 60 * time.Second
+
+// joinMembers is the membership the join observes.
+type joinMembers interface {
+	Members(context.Context) ([]cluster.Member, error)
+}
+
 // observeClusterCatchUp reads live membership. With fewer than three members
 // it returns the current role and does not claim fault tolerance. At three or
-// more members it waits until this node is a voter in a three-voter set.
-// Membership is not proved with a SQL ping and roles are not assigned.
-// The material-dependent step is checked separately against the current
-// manifest and authenticated bytes after membership has been observed.
+// more members it waits until this node is a voter in a three-voter set, or
+// until it has been a spare beside three voters that all answer for
+// joinSpareSettle: with
+// four or more members the database keeps three voters and the others spare
+// (docs/adr/0137, decision 9). Membership is not proved with a SQL ping and
+// roles are not assigned. The material-dependent step is checked separately
+// against the current manifest and authenticated bytes after membership has
+// been observed.
 func observeClusterCatchUp(ctx context.Context, db *cluster.Database) (ClusterCatchUp, error) {
 	if db == nil || db.ID == 0 {
 		return ClusterCatchUp{}, errors.New("catch-up requires the joined database")
 	}
-	ticker := time.NewTicker(50 * time.Millisecond)
+	return observeJoinedRole(ctx, db, db.ID, votersListen, joinSpareSettle, 50*time.Millisecond)
+}
+
+// votersListen reports whether every voter's database port accepts a
+// connection now. A voter that does not is one the leader replaces by
+// promoting a spare, so a spare beside it is waiting for that promotion,
+// not accepted as a spare.
+func votersListen(ctx context.Context, members []cluster.Member) bool {
+	for _, member := range members {
+		if member.Role != "voter" {
+			continue
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, time.Second)
+		conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", member.Address)
+		cancel()
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+	}
+	return true
+}
+
+func observeJoinedRole(ctx context.Context, db joinMembers, id uint64, votersAnswer func(context.Context, []cluster.Member) bool, settle, poll time.Duration) (ClusterCatchUp, error) {
+	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	var spareSince time.Time
 	for {
 		members, err := db.Members(ctx)
 		if err == nil {
-			observed := summarizeCatchUp(db.ID, members)
-			if observed.Address != "" && (len(members) < 3 || (observed.Role == "voter" && observed.Voters >= 3)) {
+			observed := summarizeCatchUp(id, members)
+			switch {
+			case observed.Address == "":
+				spareSince = time.Time{}
+			case len(members) < 3 || (observed.Role == "voter" && observed.Voters >= 3):
 				return observed, nil
+			case observed.Role != "voter" && observed.Voters >= 3:
+				// A voter that does not answer is being replaced by this
+				// spare: wait for the promotion, however long its catch-up takes.
+				if !votersAnswer(ctx, members) {
+					spareSince = time.Time{}
+				} else if spareSince.IsZero() {
+					spareSince = time.Now()
+				} else if time.Since(spareSince) >= settle {
+					return observed, nil
+				}
+			default:
+				spareSince = time.Time{}
 			}
 		} else if ctx.Err() != nil {
 			return ClusterCatchUp{}, ctx.Err()

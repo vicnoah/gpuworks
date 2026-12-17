@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -20,7 +21,7 @@ type batchConsole struct {
 }
 
 func consoleOwner(c api.BatchCaller) batch.Owner {
-	return batch.Owner{TenantID: uint(batchTenant(uint(c.Tenant))), UserID: c.UserID, All: c.All}
+	return batch.Owner{TenantID: uint(batchTenant(uint(c.Tenant))), UserID: c.UserID, All: c.All, ChoosesPriorityClass: c.ChoosesPriorityClass}
 }
 
 func (c batchConsole) List(caller api.BatchCaller, states []string, page, pageSize int) (dto.BatchPage, error) {
@@ -81,16 +82,16 @@ func (c batchConsole) Cancel(caller api.BatchCaller, id string) (dto.Batch, erro
 	return c.detail(b), nil
 }
 
-func (c batchConsole) CreateFromUpload(caller api.BatchCaller, form *multipart.Reader) (dto.Batch, error) {
-	b, err := c.svc.CreateFromUpload(consoleOwner(caller), form)
+func (c batchConsole) CreateFromUpload(ctx context.Context, caller api.BatchCaller, form *multipart.Reader) (dto.Batch, error) {
+	b, err := c.svc.CreateFromUpload(ctx, consoleOwner(caller), form)
 	if err != nil {
 		return dto.Batch{}, consoleBatchError(err)
 	}
 	return c.detail(b), nil
 }
 
-func (c batchConsole) Download(caller api.BatchCaller, id, kind string) (api.BatchDownload, error) {
-	f, fh, err := c.svc.OpenBatchFile(consoleOwner(caller), id, kind)
+func (c batchConsole) Download(ctx context.Context, caller api.BatchCaller, id, kind string) (api.BatchDownload, error) {
+	f, fh, err := c.svc.OpenBatchFile(ctx, consoleOwner(caller), id, kind)
 	if err != nil {
 		return api.BatchDownload{}, consoleBatchError(err)
 	}
@@ -196,6 +197,8 @@ func consoleBatchError(err error) error {
 	}
 	out := &api.BatchError{Status: be.Status, Fallback: be.Message}
 	switch {
+	case be.Code == messages.ErrorBatchFileNotReplicated || be.Code == messages.ErrorBatchFileLost || be.Code == messages.ErrorBatchFileMemberUnavailable || be.Code == messages.ErrorActionNotAllowed:
+		out.Code, out.Params = be.Code, be.Params
 	case be.Status == http.StatusNotFound:
 		out.Code = api.ErrorBatchNotFound
 	case be.Code == batch.CodeModelNotFound && len(be.Models) > 0:
@@ -213,6 +216,8 @@ func consoleBatchError(err error) error {
 		out.Params = map[string]any{"model": be.Model, "endpoint": be.Endpoint}
 	case be.Code == batch.CodePriorityClass:
 		out.Code = messages.ErrorPriorityClassNotFound
+	case be.Code == batch.CodeTenantDisabled:
+		out.Code = messages.ErrorTenantDisabled
 	case be.Code == batch.CodeBatchNotCancellable:
 		out.Code = api.ErrorBatchNotCancellable
 	case be.Status == http.StatusRequestEntityTooLarge:

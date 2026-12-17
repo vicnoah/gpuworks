@@ -1,5 +1,6 @@
 import io
 import hashlib
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -95,7 +96,7 @@ class TranslationTest(unittest.TestCase):
             page = (root / "docs-en/how-to/install.md").read_text()
             self.assertTrue(page.startswith(
                 "# Install\n\n```bash\n# Install the server\nmake build\n```\n\n<!-- translation-source-sha256: "))
-            self.assertIn(" # Install -->\n<!-- translation-localized-code-block: ", page)
+            self.assertIn(" # Install -->\n\n<!-- translation-localized-code-block: ", page)
             # A comment line in a code block is not a heading, so it opens no section.
             self.assertEqual(page.count("translation-source-sha256"), 1)
             self.assertEqual(page.count("translation-localized-code-block"), 1)
@@ -149,7 +150,7 @@ class TranslationTest(unittest.TestCase):
                 with redirect_stderr(io.StringIO()):
                     check_translations.write(root, ["guide.md"])
                 self.assertEqual(translated.read_text(),
-                                 body + "\n<!-- translation-source-sha256: " + digest + " # Guide -->\n" + code)
+                                 body + "\n<!-- translation-source-sha256: " + digest + " # Guide -->\n\n" + code)
             # The marker block is the only place a conflict is settled for the author.
             for page, text in (
                 (translated, "# Guide\n\n<<<<<<< HEAD\nOurs.\n=======\nTheirs.\n>>>>>>> feature\n\n" + ours),
@@ -198,6 +199,35 @@ class TranslationTest(unittest.TestCase):
             self.assertTrue(changed[0].endswith(" ### Verify -->"))
         self.assertNotEqual(translation_markers.section_digests("前言。\n# 指南\n"),
                             translation_markers.section_digests("# 指南\n"))
+
+    def test_blocks_of_two_branches_merge_unless_they_reviewed_the_same_section(self):
+        """git merges the blocks of branches that re-reviewed different sections,
+        neighbours included; the same section on both sides still conflicts."""
+        body = "# Guide\n\n## One\n\nA.\n\n## Two\n\nB.\n\n## Three\n\nC.\n"
+        base = ["0" * 64, "1" * 64, "2" * 64, "3" * 64]
+
+        def merge(ours_at, theirs_at):
+            with tempfile.TemporaryDirectory() as tmp:
+                files = {}
+                for name, at in (("base", None), ("ours", ours_at), ("theirs", theirs_at)):
+                    digests = list(base)
+                    if at is not None:
+                        digests[at] = {"ours": "a", "theirs": "b"}[name] * 64
+                    files[name] = Path(tmp) / name
+                    files[name].write_text(translation_markers.render(body, digests, {}))
+                done = subprocess.run(["git", "merge-file", "-p", str(files["ours"]), str(files["base"]),
+                                       str(files["theirs"])], capture_output=True, text=True)
+                return done.returncode, done.stdout
+
+        for ours_at, theirs_at in ((1, 2), (0, 1), (2, 3), (0, 3)):
+            with self.subTest(ours=ours_at, theirs=theirs_at):
+                code, merged = merge(ours_at, theirs_at)
+                self.assertEqual(code, 0, merged)
+                self.assertEqual(translation_markers.parse(merged).section_sha256[ours_at], "a" * 64)
+                self.assertEqual(translation_markers.parse(merged).section_sha256[theirs_at], "b" * 64)
+        code, merged = merge(1, 1)
+        self.assertGreater(code, 0)
+        self.assertTrue(translation_markers.has_conflict(merged))
 
     def test_pages_whose_sections_cannot_be_matched_are_not_recorded_as_reviewed(self):
         with tempfile.TemporaryDirectory() as folder:

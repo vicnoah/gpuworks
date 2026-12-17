@@ -188,6 +188,9 @@ func TestWorkerProofWaitSkipsUnavailableOwners(t *testing.T) {
 func TestWarmFailedBatchYieldsEveryFallbackWithinSharedBudget(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 3)
+	// Published, so only the corrupt copy fails the batch (ADR 0148
+	// decision 1).
+	f.publish(items)
 	path := filepath.Join(f.root, items[1].Digest[:2], items[1].Digest)
 	original, err := os.ReadFile(path)
 	if err != nil {

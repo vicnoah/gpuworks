@@ -47,7 +47,9 @@ type MonitorService interface {
 	// settings and how many replicas it can serve from now, nil when not
 	// known (monitorapi/health.go).
 	Health(id uint, enabled bool, thresholdSec int, ready *int) dto.DeploymentHealth
-	Series(ctx context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, error)
+	// Series also names the control-plane members whose samples it lacks
+	// (ADR 0120 decision 4.2).
+	Series(ctx context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, dto.Coverage, error)
 	// Metrics serves GET /monitor/metrics: the inference metric vocabulary
 	// (internal/inferencemetrics) as the stored series it defines.
 	Metrics() []dto.MonitorMetricSeries
@@ -202,7 +204,8 @@ func (a *apiHandlers) monitorDeployment(w http.ResponseWriter, r *http.Request) 
 }
 
 // monitorSignals serves GET /api/v1/monitor/deployments/{id}/signals. Its
-// window is start and end in Unix milliseconds (end defaults to now) and an
+// window is from and to in Unix milliseconds (to defaults to now), with
+// start/end aliases for existing clients, and an
 // optional step; unlike the monitor center's fixed ranges it answers any
 // window the deployment drawer's time picker offers, and the step is raised
 // when the window would hold too many points.
@@ -216,18 +219,18 @@ func (a *apiHandlers) monitorSignals(w http.ResponseWriter, r *http.Request) {
 	invalid := func(detail string) {
 		writeProductError(w, http.StatusBadRequest, ErrorMonitorRangeInvalid, detail, map[string]any{"detail": detail})
 	}
-	endMS := time.Now().UTC().UnixMilli()
-	if raw := q.Get("end"); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || v <= 0 {
-			invalid("end is Unix milliseconds")
-			return
-		}
-		endMS = v
+	endMS, err := monitorSignalBound(q, "to", "end", time.Now().UTC().UnixMilli())
+	if err != nil {
+		invalid(err.Error())
+		return
 	}
-	startMS, err := strconv.ParseInt(q.Get("start"), 10, 64)
-	if err != nil || startMS <= 0 || startMS >= endMS {
-		invalid("start is Unix milliseconds, before end")
+	startMS, err := monitorSignalBound(q, "from", "start", 0)
+	if err != nil {
+		invalid(err.Error())
+		return
+	}
+	if startMS >= endMS {
+		invalid("from (alias start) must be before to (alias end)")
 		return
 	}
 	step := time.Duration(0)
@@ -292,7 +295,7 @@ func (a *apiHandlers) monitorSeries(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, dto.NewList([]dto.MonitorSeries{}))
 		return
 	}
-	out, err := svc.Series(r.Context(), metric, by, fn, rng, step)
+	out, cover, err := svc.Series(r.Context(), metric, by, fn, rng, step)
 	if err != nil {
 		if errors.Is(err, ErrMonitorSeriesTooLarge) {
 			writeProductError(w, http.StatusBadRequest, ErrorMonitorSeriesTooLarge, "series request too large", nil)
@@ -301,11 +304,20 @@ func (a *apiHandlers) monitorSeries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	// Stored extension series remain queryable even when absent from the catalog.
+	// Missing members can still hold the only samples of an extension.
+	if len(out) == 0 && !cover.Partial {
+		if allowed, known := monitorMetricOptions(svc.Metrics(), metric); !known {
+			writeProductError(w, http.StatusBadRequest, ErrorMonitorMetricInvalid, "unknown metric "+metric+"; allowed: "+allowed,
+				map[string]any{"metric": metric, "allowed": allowed})
+			return
+		}
+	}
 	if out == nil {
 		out = []dto.MonitorSeries{}
 	}
 	a.nameSeries(out)
-	writeJSON(w, http.StatusOK, dto.NewList(out))
+	writeJSON(w, http.StatusOK, MetricsSeries{List: dto.NewList(out), Coverage: cover})
 }
 
 // monitorMetrics serves GET /api/v1/monitor/metrics: the catalog of every

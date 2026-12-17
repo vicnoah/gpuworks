@@ -50,6 +50,85 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: int8-vllm-hygon-a2189a85
+  display_name_zh_cn: K100 / BW · INT8 W8A8
+  display_name_en: K100 / BW · INT8 W8A8
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3.8-27B-Channel-INT8-w8a8
+        revision: c4a144e692945fdff66e1040cc1efaa69e0eeac1
+  weight_bytes: 30902757820
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - auto
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  env:
+    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
+  pre_start_argv:
+  - vllm-hcu-apply-patches
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: int8-vllm-hygon-pd-a2189a85
+  display_name_zh_cn: K100 / BW · INT8 W8A8 · PD 分离
+  display_name_en: K100 / BW · INT8 W8A8 · PD
+  scenario: balanced
+  engine: vllm
+  pd_mode: vllm-mooncake
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3.8-27B-Channel-INT8-w8a8
+        revision: c4a144e692945fdff66e1040cc1efaa69e0eeac1
+  weight_bytes: 30902757820
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - auto
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  env:
+    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
+  pre_start_argv:
+  - vllm-hcu-apply-patches
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16
   display_name_en: Ampere+ · BF16
@@ -102,6 +181,41 @@ specs:
   gpus:
     vendor: nvidia
     cc: '>=8.9'
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  - --max-num-seqs
+  - '128'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: nvfp4-vllm-nvidia-cc100
+  display_name_zh_cn: Blackwell · NVFP4
+  display_name_en: Blackwell · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: Inferact/Qwen3.8-27B-NVFP4
+        revision: 6128240ebaf4eaa7bad2b3d1c72c37d677c5f462
+    - modelscope:
+        repo_id: Inferact/Qwen3.8-27B-NVFP4
+        revision: 6900f2d1557157a1144cf7480d0e3ab3e112c012
+  weight_bytes: 26404418018
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
   args:
   - --enable-auto-tool-choice
   - --tool-call-parser
@@ -481,120 +595,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: int8-vllm-hygon-a2189a85
-  display_name_zh_cn: K100 / BW · INT8 W8A8
-  display_name_en: K100 / BW · INT8 W8A8
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: hygon/Qwen3.8-27B-Channel-INT8-w8a8
-        revision: c4a144e692945fdff66e1040cc1efaa69e0eeac1
-  weight_bytes: 30902757820
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - auto
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  env:
-    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
-  pre_start_argv:
-  - vllm-hcu-apply-patches
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: int8-vllm-hygon-pd-a2189a85
-  display_name_zh_cn: K100 / BW · INT8 W8A8 · PD 分离
-  display_name_en: K100 / BW · INT8 W8A8 · PD
-  scenario: balanced
-  engine: vllm
-  pd_mode: vllm-mooncake
-  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.21.0-r4
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: hygon/Qwen3.8-27B-Channel-INT8-w8a8
-        revision: c4a144e692945fdff66e1040cc1efaa69e0eeac1
-  weight_bytes: 30902757820
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - auto
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  env:
-    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
-  pre_start_argv:
-  - vllm-hcu-apply-patches
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: nvfp4-vllm-nvidia-cc100
-  display_name_zh_cn: Blackwell · NVFP4
-  display_name_en: Blackwell · NVFP4
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: nvfp4
-    sources:
-    - huggingface:
-        repo_id: Inferact/Qwen3.8-27B-NVFP4
-        revision: 6128240ebaf4eaa7bad2b3d1c72c37d677c5f462
-    - modelscope:
-        repo_id: Inferact/Qwen3.8-27B-NVFP4
-        revision: 6900f2d1557157a1144cf7480d0e3ab3e112c012
-  weight_bytes: 26404418018
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  - --mm-encoder-tp-mode
-  - data
-  - --max-num-seqs
-  - '128'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-ppu-1d4bf0f2
   display_name_zh_cn: PPU · BF16
   display_name_en: PPU · BF16
@@ -759,6 +759,46 @@ specs:
           if gpu.min_memory_gib < 90: return reject("requires 96 GiB P800 cards")
           if gpu.count != 1: return reject("this profile requires one whole P800 GPU")
           return {"LOCAL_VISIBLE_DEVICES": "0"}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-vllm-mthreads-s4000
+  display_name_zh_cn: MTT S4000 · FP8
+  display_name_en: MTT S4000 · FP8
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.8-27B-FP8
+        revision: 017b9c7af6b5689d5dd426a76e0bc077eb5ca20a
+    - modelscope:
+        repo_id: Qwen/Qwen3.8-27B-FP8
+        revision: 416b6c4c4ff599f76304db98ae7b5518973df13c
+  weight_bytes: 30890049597
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --block-size
+  - '32'
+  - --gpu-memory-utilization
+  - '0.85'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  - --mm-encoder-tp-mode
+  - data
+  - --compilation-config
+  - '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8]}'
   api:
     health_endpoint: /health
     operations:

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,16 +62,16 @@ func TestSweepRemovesOnlyNodesTheirClusterNoLongerHas(t *testing.T) {
 		}
 		return json.Marshal(proto.KubeNodeExistsResult{Exists: true, Agent: &yes})
 	}
-	var kicked []string
+	deleted := announcedNodeDeletions(t, st)
 	strikes := map[string]bool{}
 	sweep := func() {
-		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, call, func(u string) { kicked = append(kicked, u) }, now.Add(-15*time.Minute), strikes, map[string]bool{})
+		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, call, now.Add(-15*time.Minute), strikes, map[string]bool{})
 	}
 	// The first answer only marks them: a rolling update can be between
 	// deleting and re-creating a node's agent pod.
 	sweep()
-	if len(kicked) != 0 || len(strikes) != 2 {
-		t.Fatalf("first sweep removed %v, marked %v", kicked, strikes)
+	if got := deleted(); len(got) != 0 || len(strikes) != 2 {
+		t.Fatalf("first sweep removed %v, marked %v", got, strikes)
 	}
 	asked = nil
 	sweep()
@@ -87,13 +88,15 @@ func TestSweepRemovesOnlyNodesTheirClusterNoLongerHas(t *testing.T) {
 			t.Fatalf("node %s removed: %v", n.KubeNodeName, err)
 		}
 	}
-	if len(kicked) != 2 || kicked[0] != gone.UUID || kicked[1] != unselected.UUID {
-		t.Fatalf("kicked %v", kicked)
+	// Both are announced deleted, which is what forgets their sessions
+	// (node_forget.go).
+	if got := deleted(); !slices.Equal(got, []uint{gone.ID, unselected.ID}) {
+		t.Fatalf("announced deleted %v, want %d and %d", got, gone.ID, unselected.ID)
 	}
 	// Nobody to ask, or an agent that cannot answer: nothing is removed.
 	failing := func(context.Context, string, string, any) (json.RawMessage, error) { return nil, errors.New("offline") }
 	for range 2 {
-		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, failing, func(string) {}, now.Add(-15*time.Minute), strikes, map[string]bool{})
+		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, failing, now.Add(-15*time.Minute), strikes, map[string]bool{})
 	}
 	if _, err := st.NodeByUUID(stillThere.UUID); err != nil {
 		t.Fatalf("a node was removed without an answer: %v", err)
@@ -137,7 +140,7 @@ func TestSweepNeedsTwoAnswersInARow(t *testing.T) {
 	}
 	strikes := map[string]bool{}
 	for range 3 {
-		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, call, func(string) { t.Fatal("removed") }, now.Add(-15*time.Minute), strikes, map[string]bool{})
+		sweepGoneKubeNodes(context.Background(), slog.New(slog.DiscardHandler), st, call, now.Add(-15*time.Minute), strikes, map[string]bool{})
 	}
 	if len(strikes) != 1 {
 		t.Fatalf("strikes = %v, want the last answer's mark", strikes)
@@ -176,15 +179,15 @@ func TestSweepKeepsANodeADeploymentNames(t *testing.T) {
 	call := func(context.Context, string, string, any) (json.RawMessage, error) {
 		return json.Marshal(proto.KubeNodeExistsResult{})
 	}
-	var kicked []string
+	deleted := announcedNodeDeletions(t, st)
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	strikes, kept := map[string]bool{}, map[string]bool{}
 	for range 5 {
-		sweepGoneKubeNodes(context.Background(), log, st, call, func(u string) { kicked = append(kicked, u) }, now.Add(-15*time.Minute), strikes, kept)
+		sweepGoneKubeNodes(context.Background(), log, st, call, now.Add(-15*time.Minute), strikes, kept)
 	}
-	if _, err := st.NodeByUUID(gone.UUID); err != nil || len(kicked) != 0 {
-		t.Fatalf("node = %v, kicked %v; want it kept while the deployment names it", err, kicked)
+	if _, err := st.NodeByUUID(gone.UUID); err != nil || len(deleted()) != 0 {
+		t.Fatalf("node = %v; want it kept while the deployment names it, and nothing announced deleted", err)
 	}
 	// Said once, with the deployment that keeps it, and not as a failure.
 	if n := strings.Count(logs.String(), "kept a node that left its Kubernetes cluster"); n != 1 || !strings.Contains(logs.String(), "pinned (#") || strings.Contains(logs.String(), "level=WARN") {

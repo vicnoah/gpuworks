@@ -100,8 +100,7 @@ flowchart LR
 a fixed IP, NAT port mapping, or a TCP tunnel. Do not choose this mode when the default `agent_dial` works.
 
 **Difference from agent_dial**: The direction is reversed. An agent running in `server_dial` mode listens on a port. The server initiates a TCP connection
-to it, authenticates with an HMAC challenge based on the node token, and then multiplexes the connection with yamux. This uses a **single channel**, without
-separate ctrl / data connections. SSH is used only for installation, preflight checks, and out-of-band recovery; it does not carry application traffic.
+to it, authenticates with an HMAC challenge based on the node token, and then multiplexes the connection with yamux. When the agent has the data lane enabled (the default), the server likewise dials a second data channel (dual ctrl / data lanes, matching the [Architecture Overview](architecture.md#连接与流)); only older agents or those explicitly disabling the data lane (`--data-lane=false`) use a single channel. SSH is used only for installation, preflight checks, and out-of-band recovery; it does not carry application traffic.
 
 **Ports and directions**:
 
@@ -193,7 +192,7 @@ flowchart LR
 **Use cases**: Nodes have multiple network interfaces or RDMA adapters, and you want to separate traffic types: keep large model and image transfers from competing with application traffic,
 use RDMA for multi-node inference collective communication, and let the gateway connect directly to instances. Small clusters with a single network interface do not need this.
 
-**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, or Accelerator RDMA). It attaches to nodes or
+**Concepts**: A network is a first-class object with **roles** (storage-sync, compute, and serving; multiple roles allowed) and a **type** (Host Ethernet, Host RDMA, Accelerator RDMA, or Accelerator HCCS). It attaches to nodes or
 node labels. Each node ultimately uses one network per role; connectivity is determined by whether nodes share the same network object. Every node also belongs to the built-in **management network**:
 its address is the local address the node uses to connect to the server, reported automatically and not editable or removable. The management network takes over any role without a dedicated network (serving uses the agent tunnel).
 For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network objects), [ADR 0026](../adr/0026-network-module-boundary.md)
@@ -205,16 +204,14 @@ For design tradeoffs, see [ADR 0030](../adr/0030-network-objects.md) (network ob
 |---|---|---|---|
 | Management network | Node → server | `listen.agent` address | Same as b; the management network address is the local address the agent uses to connect to the server |
 | Storage-sync network | Source node → destination node | Temporary port on the destination node | The destination listens only on the selected network's IP, and the source connects from its own IP on that network. If the endpoints share no network and the management network is not allowed to take over, automatic source selection skips that node; manual selection returns `NO_STORAGE_PATH` |
-| Serving network | server (gateway) → node | `19443/tcp` (TLS) on the serving IP | The agent starts forwarding on the serving IP, and the gateway connects using the instance token. **Nodes on a serving network use only that network and do not fall back to the tunnel**: before starting an instance, the server dials this port and completes a TLS handshake; failure makes the instance fail |
-| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA networks also require fabric connectivity | See f for details |
+| Serving network | server (gateway) → node | `19443/tcp` (TLS) on the serving IP | The agent starts forwarding on the serving IP, and the gateway connects using the instance token; before starting an instance, the server first verifies connectivity with a TLS handshake |
+| Compute network | Node ↔ node | Bidirectional TCP between nodes (bootstrap, NCCL / Gloo; master port defaults to `29500`); RDMA / HCCS networks also require fabric connectivity | See f for details |
 
-The serving network forwarding port is fixed at `19443`. Allow `19443/tcp` from the server to the nodes' serving IPs in the firewall. When the management network handles serving, it uses the agent tunnel
-and does not enable this forwarding.
+> [!WARNING]
+> **Nodes on a serving network use only that network and never fall back to the tunnel**: before starting an instance, the server dials `19443/tcp` on the node's serving IP and completes a TLS handshake; if unreachable, the instance fails immediately. Allow `19443/tcp` from the server to the nodes' serving IPs in the firewall. When the management network handles serving, it uses the agent tunnel and does not enable this forwarding.
 
-**RDMA networks**: Each node's HCA (rail) and bootstrap address are inferred automatically from the network inventory reported by the agent; you can make manual additions or removals on the node.
-RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target
-NVIDIA and cannot be used on runveil nodes. Communication between Ascend accelerators uses their built-in RoCE ports, represented by a third network type, “Accelerator RDMA”:
-the network only declares that the accelerators' network ports on these nodes are connected. The bootstrap address used for handshakes is still on a host network interface. Multi-node Ascend deployments must use this type.
+**RDMA and accelerator networks**: Each node's HCA (rail) and bootstrap address are inferred automatically from the network inventory reported by the agent; you can make manual additions or removals on the node.
+RDMA compute networks require IB transport. If the container has no verbs devices, startup fails immediately instead of silently falling back to TCP. Host RDMA compute networks target host-side RDMA NICs (such as NVIDIA, AMD, PPU, Hygon, and Kunlunxin) and cannot be used on runveil nodes. Communication between Ascend accelerators uses their built-in accelerator ports, represented by two accelerator network types—**Accelerator RDMA** (built-in RoCE ports on 910B/910) and **Accelerator HCCS** (LingQu HCCS/HIXL links on A3/910C): the network only declares that the accelerators' network ports on these nodes are connected, while the bootstrap address used for handshakes remains on a host network interface. Multi-node Ascend deployments must use one of these two types.
 
 **How to configure**: [Configure Node Networks](../how-to/configure-networks.md) (networks and attachments, how each role takes effect, network monitoring, and internal tests).
 
@@ -279,7 +276,7 @@ flowchart LR
   S -.->|"server_dial optional"| V
 ```
 
-**Use cases**: You have no GPU machines available or need compute capacity only temporarily. Configure provider credentials (RunPod, CompShare, AutoDL, Vast,
+**Use cases**: You have no GPU machines available or need compute capacity only temporarily. Configure provider credentials (Alibaba Cloud, DigitalOcean, RunPod, CompShare, AutoDL, Vast,
 or ZStack) on the External Platforms page. List instances and confirm the model, card count, region, and price, then create the instance, run SSH preflight checks, and install the agent.
 
 **Ports and directions**:
@@ -319,18 +316,33 @@ or ZStack) on the External Platforms page. List instances and confirm the model,
 | Outbound | Server host → Cloudflare | Only when using `gpuworks expose` |
 
 <!-- translation-source-sha256: c9e4e7a7342c790d74846b18765d70b7cbd7dd9748b7b068b9a0a71f54a66827 # Typical Deployment Topologies -->
+
 <!-- translation-source-sha256: b209c3f86bc642c1025f0c0f6e53465a36995e2c3a6eff843a22f81627e92820 ## a. Single Host: Server and Agent on the Same Machine -->
+
 <!-- translation-source-sha256: 0061d86b8e688dee9a0b03d4efe415e5487d6b7be398e6b5e6dc05a996198f56 ## b. One Control Plane and Multiple Directly Connected GPU Nodes (agent_dial) -->
-<!-- translation-source-sha256: 2006b409331e0d725d900217f020a2c90d2ff89368d106b80508cdb4ee3685ec ## c. Nodes Behind NAT with server_dial -->
+
+<!-- translation-source-sha256: 16973eb47134aede9167181bfaa89fdd4af33e70d8792524e0d5479213b1a9b5 ## c. Nodes Behind NAT with server_dial -->
+
 <!-- translation-source-sha256: a665d106c474d16645b8160b092d329879dbecee5a7155d7053aec0e3f9931a7 ## d. Reverse Proxy / Public Exposure with a Gateway -->
-<!-- translation-source-sha256: 0cd9dc0e72486f9e00c759691157fc63068788fd2fd2082a706bad176094dbf5 ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
+
+<!-- translation-source-sha256: 394e5710d73fb63109cb13023bafc18d7bd7c8fc9faf8fecc0388b409cedf9c5 ## e. Separate Networks: Management / Storage-Sync / Serving / Compute -->
+
 <!-- translation-source-sha256: c9db31760a642fc8fc789f33122d2d01016107246e213ab2a9b7593fd62d3bd7 ## f. Multi-Node Inference and PD Disaggregation -->
-<!-- translation-source-sha256: 010010873b27f74db02ec2569d7c167bac148ca69a82991580e15a981a4c42ec ## g. Connect Rented Cloud Instances -->
+
+<!-- translation-source-sha256: 09ffedefc84ec7a0d4c2b59ee13631bfeb133473d1f643dd4e3d53482886cc72 ## g. Connect Rented Cloud Instances -->
+
 <!-- translation-source-sha256: 344b66b6898a837656ec658d08ddfbd8a0c45eb068ce1e6e4f9a4c4086e57b0a ## Port Quick Reference -->
+
 <!-- translation-localized-code-block: 9706d8cf9df021a0024a817f7dffb12da491ba2722146082c25df6b27b629905 abe42117643c34fb409b527b037444acd047044ccf162cf0f3e949b4fb847016 Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: 5b558ffd801bd01cae66592320ad8f543745537e70004b62bcf3ca6dcf96e115 8629cbea276054d8996485a8c25ed6a47824033197b9383cbc43cb26ca9dc19f Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: f783e5e7eff56021f068f7a277292ee203e18775b0ca2598512000ffe29e2f0a ed170f241ad3ed7b13bb6e5de644305466763fb098ac92eee79a146f30a0797a Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: 3d20cb57daa38b34985ac83055ddab4034b604fb0139e613e4174009686f5308 8a7ba987a22d8b70349358eb2eaa8c587e818f65f464cffb39f803ca4290d16a Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: 4381ed82d89ae32f1b0094331659a5566d7397d6081ecd80e816e34baa8bf39e c86e02fe335f2864649147025ac01d70ad1bbad69354758c4d3a37a2f4120733 Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: f2577188a9fde37b0a84fee72782df3748b334b505f6e9adc3bf9a59e36e641d ef42d564fe2e0d75136ff925e3fed0bdf243cb391a923c79fd7a18540f80655e Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->
+
 <!-- translation-localized-code-block: c80d2a4a8b195735eb2926d46cc8c571ef0fe54375e5949514571e459c955e46 a19f796ef1f6db814a79eaa57f66c75fddee50ae04778857d71d270f2518921c Reviewed localization of visible diagram labels, prose formulas, writing template, or directory annotations; executable examples remain unchanged. -->

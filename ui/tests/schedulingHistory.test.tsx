@@ -139,6 +139,27 @@ test("each entry names the nodes it concerns; a known one opens its drawer on th
   assert.equal(screen.getByTestId("loc").textContent, "/scheduling?node=node-2");
 });
 
+// The deployment the scheduler could not place: the action names it, and the
+// details say why, in the scheduler's own reason (the refusal a pool_no_fit
+// names rendered into it) - not the action's name a second time, nor the code.
+test("an entry the scheduler could not place says why", async () => {
+  serve([entry(50, {
+    code: "DEPLOYMENT_UNSCHEDULABLE", kind: "schedule", category: "failure",
+    params: { scheduler: { code: "pool_no_fit", params: { tried: 1, candidates: 1, node: "gpu-a", first: "no_free_gpu", first_reason: { code: "no_free_gpu" } } } },
+  })]);
+  mount();
+  const action = i18n.t("scheduling:history.action.DEPLOYMENT_UNSCHEDULABLE");
+  await screen.findByText(action);
+  const row = screen.getAllByRole("row")[1];
+  const first = i18n.t("deploy:schedule.no_free_gpu").replace(/[。.]$/, "");
+  const reason = i18n.t("deploy:schedule.pool_no_fit", { tried: 1, candidates: 1, node: "gpu-a", first });
+  const details = i18n.t("deployments:instance.event.DEPLOYMENT_UNSCHEDULABLE", { reason });
+  assert.ok(within(row).queryByText(details), "the details carry the scheduler's reason");
+  assert.equal(within(row).queryAllByText(action).length, 1, "the action's name is not repeated as the details");
+  assert.ok(!row.textContent?.includes("DEPLOYMENT_UNSCHEDULABLE"), "no bare code");
+  assert.ok(!row.textContent?.includes("no_free_gpu"), "the refusal it names is worded, not its code");
+});
+
 test("an entry that gave GPUs to another deployment names it, and the name opens it", async () => {
   const preempt = (id: number, target: Entry["target"]) => entry(id, {
     params: { trigger: "preempt", reason: "rank", for_deployment: target?.id ?? 0, level: 1, instances: ["abcdef012345"] }, target,

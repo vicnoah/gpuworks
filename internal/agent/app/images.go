@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -198,6 +199,9 @@ func (i *nodeImages) presence(ctx context.Context, refs []string) []proto.ImageP
 		refs = i.catalog()
 	}
 	log := i.deps.log()
+	if batch, ok := d.(runtime.ImageBatchPresenceReporter); ok {
+		return i.batchPresence(ctx, log, d, batch, refs)
+	}
 	var images []proto.ImagePresence
 	for _, ref := range refs {
 		var present bool
@@ -215,6 +219,33 @@ func (i *nodeImages) presence(ctx context.Context, refs []string) []proto.ImageP
 		}
 		i.seen.observe(ctx, log, d, ref, present)
 		images = append(images, proto.ImagePresence{ImageRef: ref, Present: present, ImageID: imageID, RuntimeSizeBytes: size})
+	}
+	return images
+}
+
+// batchPresence is presence for a runtime that answers the whole catalog from
+// one look at its images. A failed look answers for none of them.
+func (i *nodeImages) batchPresence(ctx context.Context, log *slog.Logger, d runtime.Driver, batch runtime.ImageBatchPresenceReporter, refs []string) []proto.ImagePresence {
+	if len(refs) == 0 {
+		return nil
+	}
+	answers, err := batch.ImagesPresent(ctx, refs)
+	if err == nil && len(answers) != len(refs) {
+		err = fmt.Errorf("runtime answered %d of %d images", len(answers), len(refs))
+	}
+	if err != nil {
+		log.Warn("image presence inspection failed", "images", len(refs), "runtime", d.Name(), "err", err)
+		return nil
+	}
+	var images []proto.ImagePresence
+	for idx, ref := range refs {
+		answer := answers[idx]
+		if answer.Err != nil {
+			log.Warn("image presence inspection failed", "image", ref, "runtime", d.Name(), "err", answer.Err)
+			continue
+		}
+		i.seen.observe(ctx, log, d, ref, answer.Present)
+		images = append(images, proto.ImagePresence{ImageRef: ref, Present: answer.Present})
 	}
 	return images
 }

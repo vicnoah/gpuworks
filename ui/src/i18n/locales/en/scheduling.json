@@ -140,6 +140,8 @@
       "SCHEDULE_ACTION_FAILED": "Automatic action failed",
       "SCHEDULE_ACTION_SKIPPED": "Automatic action skipped",
       "YIELDED_FOR_WAKE": "Slept to make room",
+      "RESIDENCY_OVERLAP": "Overlap on a card",
+      "WAKE_NOT_LANDED": "Wake not finished",
       "UNIT_PLACED": "Replica placed",
       "NODE_DRAIN_MOVED": "Replica moved off a draining node",
       "NODE_REPLACED": "Rescheduled after node loss",

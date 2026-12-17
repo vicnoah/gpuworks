@@ -37,7 +37,7 @@ func (r *storageTestRuntime) fileStatusCount(key string) int {
 // parkedTask is a download-less task for a storage that has not been checked
 // yet: it waits, and would write into the storage once it is ready.
 func parkedTask(key string, storageID uint, target string) proto.ModelFileTask {
-	return proto.ModelFileTask{Key: key, StorageID: storageID, TargetPath: target, DesiredState: "present",
+	return proto.ModelFileTask{Key: key, StorageID: storageID, RelPath: target, DesiredState: "present",
 		Acquisition: proto.ModelAcquireRegistered, Source: "local", SourceID: target}
 }
 
@@ -283,7 +283,7 @@ func TestWriteTaskOnAReadOnlyStorageFails(t *testing.T) {
 	}
 	source := filepath.Join(t.TempDir(), "source")
 	writeModel(t, source, "weights")
-	task := proto.ModelFileTask{Key: "f7", StorageID: 2, TargetPath: "Qwen/a", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
+	task := proto.ModelFileTask{Key: "f7", StorageID: 2, RelPath: "Qwen/a", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
 		SourcePath: source, Staging: proto.StagingRelPath("cp", "Qwen/a"), Source: "local", SourceID: "Qwen/a"}
 	r.reconcileModelFile(context.Background(), task)
 	if got := r.lastFile(t, "f7"); got.State != proto.MFFailed || got.Message != "storage is read-only on this node" {
@@ -333,11 +333,11 @@ func TestStorageWithoutADirectoryFails(t *testing.T) {
 		t.Errorf("the models root was used as the storage's directory: %v", err)
 	}
 	// Tasks for them are reported, not run against a made-up directory.
-	r.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f1", StorageID: 1, TargetPath: "m", DesiredState: "present"})
+	r.reconcileModelFile(context.Background(), proto.ModelFileTask{Key: "f1", StorageID: 1, RelPath: "m", DesiredState: "present"})
 	if got := r.lastFile(t, "f1"); got.State != proto.MFFailed || !strings.Contains(got.Message, "no directory") {
 		t.Errorf("task on a local storage without a directory = %+v", got)
 	}
-	cacheTask := proto.ModelFileTask{Key: "f3", StorageID: 3, TargetPath: "m", DesiredState: "present", Cache: true}
+	cacheTask := proto.ModelFileTask{Key: "f3", StorageID: 3, RelPath: "m", DesiredState: "present", Cache: true}
 	r.reconcileModelFile(context.Background(), cacheTask)
 	if got := r.lastFile(t, "f3"); got.State != proto.MFFailed || !strings.Contains(got.Message, "no cache directory") {
 		t.Errorf("cache task without a cache directory = %+v", got)

@@ -22,9 +22,17 @@ import (
 
 // Each request gets a new quorum-backed grant. The index is a point-in-time
 // reference snapshot, not a freeze of resource publication or member readiness.
+//
+// A row whose package reference is wrong by itself is left out of the index
+// and of the package route, as from every material path (ADR 0095 decision
+// 12). Neither route reports it: every member reads the same rows, and the
+// serving member's own full replication pass already logs those faults by
+// count and first row (materialRowFaultsObserved). Logging them again on
+// each joiner's request would repeat that line, and the answer must not
+// carry them to the joiner.
 func registerEnrollmentCatalog(router chi.Router, bundle *enrollmentBundle, st *store.Store, catalog *packages.Store) {
 	router.Post(enrollment.CatalogPackagesPath, authorizeEnrollmentMaterial(bundle, st, func(w http.ResponseWriter, r *http.Request) {
-		digests, err := st.CompleteCatalogPackageReferences(r.Context())
+		digests, _, err := catalogPackageMaterialDigests(r.Context(), st)
 		if err != nil {
 			http.Error(w, "catalog references unavailable", http.StatusServiceUnavailable)
 			return
@@ -47,7 +55,7 @@ func registerEnrollmentCatalog(router chi.Router, bundle *enrollmentBundle, st *
 			http.Error(w, "invalid catalog digest", http.StatusBadRequest)
 			return
 		}
-		refs, err := st.CompleteCatalogPackageReferences(r.Context())
+		refs, _, err := catalogPackageMaterialDigests(r.Context(), st)
 		if err != nil {
 			http.Error(w, "catalog references unavailable", http.StatusServiceUnavailable)
 			return

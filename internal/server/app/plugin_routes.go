@@ -94,7 +94,8 @@ func (p *pluginRoutes) forward(ctx context.Context, route *api.DynamicRoute, req
 		req.URL.RawPath = extapi.PathRoutePrefix + req.URL.RawPath
 	}
 	return p.b.Forward(ctx, r, req, pluginbridge.Caller{Kind: principalKind(c.Kind), UserID: uint64(c.UserID), Username: c.Username,
-		Role: c.Role, PlatformAdmin: c.PlatformAdmin, LocalAdmin: c.LocalAdmin, APIKeyID: uint64(c.APIKeyID), RequestID: c.RequestID, Access: c.Access})
+		Role: c.Role, PlatformAdmin: c.PlatformAdmin, LocalAdmin: c.LocalAdmin, APIKeyID: uint64(c.APIKeyID), TenantID: uint64(c.TenantID),
+		RequestID: c.RequestID, Access: c.Access})
 }
 
 func principalKind(kind string) string {
@@ -123,7 +124,7 @@ func answerCodes(manifest []string) []string {
 func dynamicRoute(r pluginbridge.Route, codes []string) api.DynamicRoute {
 	d := r.Decl
 	out := api.DynamicRoute{Plugin: r.Plugin, Version: r.Version, Method: d.Method, Pattern: d.Pattern, Action: d.Action,
-		Access: dynamicAccess(d.Access), Feature: featuregate.Key(d.Feature), WriteWhenReadOnly: d.WriteWhenReadOnly,
+		Access: dynamicAccess(d.Access), Scope: dynamicScope(d.Scope), Feature: featuregate.Key(d.Feature), WriteWhenReadOnly: d.WriteWhenReadOnly,
 		AIReadable: d.AIReadable, Stream: d.Stream, HTML: d.HTML, Cookies: d.Cookies, MaxBody: r.MaxBody, Timeout: r.Timeout,
 		Codes: codes, Ref: &r}
 	if d.Rate != nil {
@@ -140,8 +141,18 @@ func dynamicAccess(access string) api.DynamicAccess {
 		return api.DynamicMember
 	case extapi.RoutePublic:
 		return api.DynamicPublic
+	case extapi.RouteRole:
+		return api.DynamicRole
 	}
 	return api.DynamicAdmin
+}
+
+// dynamicScope is the scope a route declares; none is platform.
+func dynamicScope(scope string) api.RouteScope {
+	if scope == extapi.RouteScopeTenant {
+		return api.RouteScopeTenant
+	}
+	return api.RouteScopePlatform
 }
 
 // decodePluginError is the product error a plugin's error body carries,

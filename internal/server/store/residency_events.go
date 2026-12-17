@@ -2,8 +2,7 @@ package store
 
 import (
 	"encoding/json"
-
-	"gorm.io/gorm"
+	"time"
 )
 
 // The residency timeline (residency_timeline.go) says which deployment held a
@@ -25,19 +24,17 @@ const (
 	EventInstanceRemoved = instanceEventRemoved
 )
 
-// recordInstanceRemoved appends the INSTANCE_REMOVED event for an instance
-// about to be deleted, in the deleting transaction, and returns it. An
-// instance that never held a card has nothing to record.
-func recordInstanceRemoved(tx *gorm.DB, inst *Instance) ([]InstanceEvent, error) {
-	gpus := instanceGPUIndexes(inst)
-	if inst.NodeID == 0 || len(gpus) == 0 {
-		return nil, nil
+// residencyEvent is the INSTANCE_REMOVED event of inst, about to be
+// deleted, which held the cards gpus on its node, nodeUUID: the last event
+// of its history, written by recordInstancesRemoved in the deleting
+// transaction.
+func residencyEvent(inst *Instance, gpus []int, nodeUUID string, at time.Time) (InstanceEvent, error) {
+	data, err := json.Marshal(map[string]any{"node_id": inst.NodeID, "gpus": gpus})
+	if err != nil {
+		return InstanceEvent{}, err
 	}
-	ev := instanceEventOf(tx, inst)
-	if err := addEventTo(tx, inst.TenantID, &ev, EventKindResidency, EventInstanceRemoved, map[string]any{"node_id": inst.NodeID, "gpus": gpus}); err != nil {
-		return nil, err
-	}
-	return []InstanceEvent{ev}, nil
+	return InstanceEvent{InstanceID: inst.ID, InstanceUUID: inst.UUID, DeploymentID: inst.DeploymentID, NodeUUID: nodeUUID,
+		Kind: EventKindResidency, Code: EventInstanceRemoved, Data: string(data), CreatedAt: at}, nil
 }
 
 // instanceGPUIndexes decodes the GPUIndexes column; an unreadable value holds

@@ -120,12 +120,14 @@ func (a *App) StatisticsCards() ([]StatisticsCard, error) {
 	return out, nil
 }
 
-// MetricSeries are metric's raw series since sinceMS.
+// MetricSeries are metric's raw series since sinceMS, every control-plane
+// member's.
 func (a *App) MetricSeries(metric string, sinceMS int64) ([]tsdb.Series, error) {
 	if a.obs == nil {
 		return nil, errors.New("metrics are not available")
 	}
-	return a.obs.TSDB().QueryRange(metric, nil, sinceMS, time.Now().UnixMilli(), 1000)
+	res, err := a.obs.fan.QueryRange(context.Background(), metric, nil, sinceMS, time.Now().UnixMilli(), 1000)
+	return res.Series, err
 }
 
 // SeedMetrics writes past raw samples, bypassing the live statistics that

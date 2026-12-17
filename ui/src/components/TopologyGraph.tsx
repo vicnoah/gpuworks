@@ -65,49 +65,16 @@ function buildGroups(topo: Topology): Group[] {
   return groups;
 }
 
+// A link is fast when the server classed it so (TopologyLink.tier): the graph
+// does not keep its own list of vendor link names.
 function classifyLinks(topo: Topology) {
   const matrix = topo.matrix ?? [];
-  let maxClass = 0;
-  for (let i = 0; i < matrix.length; i++) {
-    for (let j = 0; j < (matrix[i]?.length ?? 0); j++) {
-      if (i === j) continue;
-      const c = matrix[i][j]?.class ?? 0;
-      if (c > maxClass) maxClass = c;
-    }
-  }
-
-  let maxClassIsFast = false;
-  for (let i = 0; i < matrix.length; i++) {
-    for (let j = 0; j < (matrix[i]?.length ?? 0); j++) {
-      if (i === j) continue;
-      const l = matrix[i][j];
-      if (!l || l.class !== maxClass) continue;
-      if (isFastRaw(l)) maxClassIsFast = true;
-    }
-  }
-
-  const isFast = (a: number, b: number): boolean => {
-    const l = matrix[a]?.[b];
-    if (!l) return false;
-    return isFastRaw(l) || (maxClassIsFast && l.class === maxClass);
-  };
-
+  const isFast = (a: number, b: number): boolean => matrix[a]?.[b]?.tier === "fast";
   return { matrix, isFast };
 }
 
-function isFastRaw(l: { raw?: string; nvlink_bonds?: number }): boolean {
-  const raw = (l.raw ?? "").toUpperCase();
-  return /^NV/.test(raw) || /^HCCS/.test(raw) || /^XGMI/.test(raw) || /^ICN/.test(raw) || (l.nvlink_bonds ?? 0) > 0;
-}
-
-function fastLabel(l: { raw?: string; nvlink_bonds?: number }): string {
-  const raw = (l.raw ?? "").toUpperCase();
-  if (/^ICN/.test(raw)) return raw;
-  if ((l.nvlink_bonds ?? 0) > 0) return `NV${l.nvlink_bonds}`;
-  if (/^HCCS/.test(raw)) return "HCCS";
-  if (/^XGMI/.test(raw)) return "XGMI";
-  if (/^NV/.test(raw)) return "NV";
-  return "FAST";
+function fastLabel(l: { raw?: string }): string {
+  return l.raw?.trim() || "FAST";
 }
 
 function shortText(v: string, max = 14): string {
@@ -237,8 +204,8 @@ export default function TopologyGraph({
       if (!link) continue;
       const raw = (link.raw ?? "").toUpperCase();
       const fast = isFast(i, j);
-      const isSys = raw === "SYS";
-      if (!fast && (isSys || raw === "" || raw === "X")) continue;
+      const crossCPU = link.tier === "cross_cpu";
+      if (!fast && (crossCPU || raw === "" || raw === "X")) continue;
 
       const hl = isHlLink(i, j);
       const p1 = positions[i];
@@ -425,7 +392,7 @@ function countFastLinks(topo: Topology): number {
   for (let i = 0; i < matrix.length; i++) {
     for (let j = i + 1; j < (matrix[i]?.length ?? 0); j++) {
       const link = matrix[i]?.[j];
-      if (link && isFastRaw(link)) count++;
+      if (link?.tier === "fast") count++;
     }
   }
   return count;

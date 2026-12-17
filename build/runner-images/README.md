@@ -6,6 +6,11 @@ Some vLLM patches under patches/ carry third-party attribution; see [NOTICE](NOT
 ## Layout
 
 - `matrix.yaml` — target matrix (vendor × framework tier × engine × architecture × base × requires × revision)
+  - `capabilities` — what the image can and cannot do (ADR 0098); every capability goes here and nowhere else in an item:
+    - `mooncake` — declare whether the finished image includes a working Mooncake transfer engine. Only an explicit `false` blocks Mooncake PD modes.
+    - `dgpu` — set it to `false` when the image cannot enforce a dGPU memory quota. An omitted field leaves admission to the node's capabilities.
+    - `vllm_omni` — whether the finished image contains vLLM-Omni. Omitted means unknown.
+    - `kv_offload` — what the engine build does with the engine's native KV offload (`memory_tier`, `disk_tier`, `needs_hma_off`, `disk_min_kernel`).
 - `cuda/` `cann/` `dtk/` `hggc/` — per-backend `Dockerfile.{vllm,sglang}` (ARG-driven; the base is injected by the matrix)
   There is also `cuda/Dockerfile.vllm-v100`: a dedicated line for V100 / V100S (sm_70) that installs the 1Cat-vLLM release wheel
   and does not use the upstream vllm image as its base (the upstream prebuilt kernels do not include sm_70); its matrix entry is marked `catalog: false`, so it is only built, verified and published,

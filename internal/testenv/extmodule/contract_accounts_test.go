@@ -111,7 +111,23 @@ func (r fakeIdentityRoutes) Routes(mt api.Mounter) {
 			r.m.host.RefuseSignIn(w, req, source, errors.New("the identity source refused"))
 			return
 		}
-		profile := accounts.Profile{Username: q.Get("username")}
+		profile := accounts.Profile{Username: q.Get("username"), DisplayName: q.Get("display_name")}
+		if q.Get("linked_only") != "" {
+			// A connector that must not create accounts now.
+			r.m.host.FinishSignIn(w, req, r.m.sources[0], r.m.accounts.OutcomeWithoutProvisioning(r.m.sources[0], q.Get("subject"), profile, handle))
+			return
+		}
+		if as := q.Get("finish_as"); as != "" {
+			// To test the core: its own source's outcome, finished as the
+			// source the query names.
+			r.m.host.FinishSignIn(w, req, as, r.m.accounts.Outcome(r.m.sources[0], q.Get("subject"), profile, handle))
+			return
+		}
+		if q.Get("zero_outcome") != "" {
+			// To test the core: the only outcome a module can make itself.
+			r.m.host.FinishSignIn(w, req, r.m.sources[0], accounts.SignInOutcome{})
+			return
+		}
 		if q.Get("hold") == "" {
 			r.m.host.CompleteSignIn(w, req, r.m.sources[0], q.Get("subject"), profile, handle)
 			return

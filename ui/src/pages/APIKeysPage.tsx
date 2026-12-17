@@ -28,10 +28,34 @@ import { ALL_DEPLOYMENTS, KeyScopeCell, KeyScopeInput, KeyScopeModal, scopeReque
 import SecretModal from "./apikeys/SecretModal";
 import { KeyPriorityCell, usePriorityClasses } from "./apikeys/KeyPriority";
 import { HelpTip } from "../ui-kit/HelpTip";
+import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 
 const { Paragraph, Text } = Typography;
 
+/**
+ * APIKeysPage holds the inference keys and the platform tokens. A viewer the
+ * console manifest lists no apikeys.read to (a user of a tenant that may
+ * hold only platform tokens) sees the platform tokens alone, and the keys
+ * are not read; until the manifest answers they wait, and a manifest that
+ * could not be read leaves the keys to say for themselves.
+ */
 export default function APIKeysPage() {
+  const { t } = useTranslation("apikeys");
+  const { manifest } = useConsoleActions();
+  const keysShown = manifestGrants(manifest, "apikeys.read");
+  return (
+    <>
+      <PageHeader
+        title={t("title")}
+        description={t("description")}
+      />
+      {keysShown && <InferenceKeys />}
+      <PlatformTokensCard />
+    </>
+  );
+}
+
+function InferenceKeys() {
   const { t, i18n } = useTranslation("apikeys");
   const language = i18n.resolvedLanguage ?? "en";
   const { data, refetch, loading, error, updatedAt } = usePolling<List<ApiKey>>(api.apiKeys, 15000);
@@ -141,10 +165,6 @@ export default function APIKeysPage() {
 
   return (
     <>
-      <PageHeader
-        title={t("title")}
-        description={t("description")}
-      />
       <Card
         title={t("gateway.title")}
         style={{ marginBottom: 16 }}
@@ -210,7 +230,6 @@ export default function APIKeysPage() {
         }}
       />
       </Card>
-      <PlatformTokensCard />
     </>
   );
 }

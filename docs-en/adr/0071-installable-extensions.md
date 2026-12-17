@@ -1,6 +1,6 @@
 # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages
 
-Date: 2026-11-17 · Status: Accepted; supersedes [ADR 0070](0070-extension-tiers-and-edition-boundary.md) in part (decisions 1 and 10 are superseded; the rest are kept and extended here). Part of what this page decides is implemented; see "Implementation status". Decision 5 (publisher certificate grants) and decision 11 ("administrator" on plugin administration routes means platform administrator) are revised by the proposed [ADR 0101](0101-action-authorization.md) and [ADR 0103](0103-metering-facts.md); the retention in decision 19 is revised by the proposed [ADR 0104](0104-audit-events.md) (the core trims the audit events in the main database by the data retention setting, and keeping them longer stays with extensions).
+Date: 2026-11-17 · Status: Accepted; supersedes [ADR 0070](0070-extension-tiers-and-edition-boundary.md) in part (decisions 1 and 10 are superseded; the rest are kept and extended here). Part of what this page decides is implemented; see "Implementation status". Decision 5 (publisher certificate grants) and decision 11 ("administrator" on plugin administration routes means platform administrator) are revised by the proposed [ADR 0101](0101-action-authorization.md) and [ADR 0103](0103-metering-facts.md); the retention in decision 19 is revised by the proposed [ADR 0104](0104-audit-events.md) (the core trims the audit events in the main database by the data retention setting, and keeping them longer stays with extensions). Decision 18 is corrected by the amendment (2026-12-09) at the end: replication of plugin storage was never implemented.
 
 Terminology follows `CONTEXT.md`: **plugin package**, **publisher certificate**, **pushed table**, **authority**, **down grace**, **restriction override**, **extclock**, **extension module**, **feature key**, **availability**.
 
@@ -140,10 +140,26 @@ Decided but not implemented yet: dynamic route mounting, on-demand starts of on-
 - The existing way of building a separate server (`cli.Options`, extension migrations, the build-time console overlay) stays valid for forks and tests, but it is not a distribution path for official or third-party extensions.
 - Contract and operating details are in [Extension Points](../dev/extensions.md); the wire formats are in [Plugin Protocol and Wire Formats](../reference/plugin-protocol.md).
 
-<!-- translation-source-sha256: 9e6106095104fd8bbd77c410bd366cfb03de7202786e6222c4f81fdd64073446 # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages -->
+## Amendment (2026-12-09): decision 18's replication of plugin storage was not implemented
+
+Decision 18 says "the plugin's SQLite storage is replicated by core HA", and the manifest has `storage.ha: shipped` (replicated with the server's database) to match. This was never implemented: the server only checks the field's value, plugin data directories stay on the local machine on a single server and on a cluster alike, and nothing uses `cold_copy_safe`.
+
+- Until this changes, `shipped` is a declaration and is not replicated; the plugin protocol document describes it so.
+- What plugins do on a control-plane cluster is in [ADR 0120](0120-member-local-data-in-a-cluster.md)'s amendment (2026-12-09): in this release plugins are not installed or upgraded on a cluster, and a data directory with plugins installed can neither become a cluster nor prepare a join; replicating packages, the install record and data directories on a cluster is redesigned in GWKS-1019, and the meaning of `shipped` is settled with it.
+- "Plugins run only on the primary" is unchanged: on a control-plane cluster plugin processes run only on the leader (GWKS-705).
+
+<!-- translation-source-sha256: c3434a8d94afab6c24266d9ff23272bfed4e31d0850be2bd82d02e74ac9e211a # ADR 0071: Installable Extensions: A General Core Plus Signed Plugin Packages -->
+
 <!-- translation-source-sha256: 905493fb4b58077f2c6a5434f6667c7d2aeab3edc690ff709131e7234332df02 ## Context -->
+
 <!-- translation-source-sha256: c325bcf20bc84e03489d471879acde804ae154d085da7b219db31f5c6af867f3 ## Decision -->
+
 <!-- translation-source-sha256: 2d8dba33fa5f08caaa79f42d4155f3429e2c87f62e6b5717dc30c3211187a71e ## Where each ADR 0070 decision goes -->
+
 <!-- translation-source-sha256: 152cebf774672df202ca660e08a60a78f527906e1f68090654e72a771430a649 ## Implementation status -->
+
 <!-- translation-source-sha256: 0e5930e6fe9a66ea6d976b621ceb579d3f70bc2fae31720564c3bd9b5696c6af ## Trade-offs -->
-<!-- translation-source-sha256: c670029635e6bf13a75c98f5cac32f338f749a827f74c59d65542dac4a3625ef ## Consequences -->
+
+<!-- translation-source-sha256: 7ab87517b93f8fdbb0245df8d292900c6bac044536dfc0dc7334d014704ed54e ## Consequences -->
+
+<!-- translation-source-sha256: 36fbee2c8f44da3a7bc427ba1238efc33fbe6f33211a9f7515d915d8d3bcac76 ## Amendment (2026-12-09): decision 18's replication of plugin storage was not implemented -->

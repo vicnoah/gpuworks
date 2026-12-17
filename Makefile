@@ -48,7 +48,20 @@ PLATFORMS := linux/arm64 linux/amd64 darwin/arm64
 # Build the lint tool with the same Go version that loads this module. A
 # globally installed binary can be too old to analyze the repo's Go syntax.
 GOLANGCI_LINT_VERSION := v1.64.8
-LINT_GO_VERSION := $(shell $(GO) env GOVERSION)
+# Keep the cache key to one Make word. Only canonical Go release names can be
+# downloaded as toolchains; custom/devel builds use the installed toolchain.
+# GOVERSION is quoted data to printf, never part of the shell command text.
+LINT_GO_METADATA := $(shell \
+	version=$$($(GO) env GOVERSION 2>/dev/null) || { printf '%s\n' 'unknown local'; exit 0; }; \
+	test -n "$$version" || { printf '%s\n' 'unknown local'; exit 0; }; \
+	printf '%s\n' "$$version" | LC_ALL=C sed -E \
+		-e 's/^(go[0-9]+\.[0-9]+(\.[0-9]+|beta[0-9]+|rc[0-9]+)?)$$/\1 \1/' \
+		-e t \
+		-e 's/[^A-Za-z0-9._-]/_/g' \
+		-e 's/^$$/unknown/' \
+		-e 's/$$/ local/')
+LINT_GO_VERSION := $(word 1,$(LINT_GO_METADATA))
+LINT_GO_TOOLCHAIN := $(word 2,$(LINT_GO_METADATA))
 LINT_BIN := $(CURDIR)/$(BIN)/tools/golangci-lint-$(GOLANGCI_LINT_VERSION)-$(LINT_GO_VERSION)/golangci-lint
 
 .PHONY: all
@@ -225,7 +238,7 @@ test-unit: check-change-record
 # A recursive boundary keeps even make -j from starting UI or tests before
 # the change-record gate succeeds.
 .PHONY: test-unit-checked
-test-unit-checked: ui test-seed-catalog-build check-time-policy check-architecture check-api-conventions check-ci-yaml check-artifacts githooks check-doc-links check-translations test-host-env-adapters test-e2e-coverage-check test-inference-template-assets test-strata-queue-assets test-sglang-video-cancel-assets test-runner-image-scripts
+test-unit-checked: ui test-seed-catalog-build check-time-policy check-architecture check-api-conventions check-ci-yaml check-artifacts githooks check-doc-links check-compat-markers check-translations test-host-env-adapters test-e2e-coverage-check test-inference-template-assets test-strata-queue-assets test-sglang-video-cancel-assets test-runner-image-scripts
 	CGO_ENABLED=0 $(GO) test -tags='$(TEST_TAGS)' -timeout $(UNIT_TIMEOUT) $(GO_TEST_FLAGS) ./...
 	@# The suite compiles the tenant check in; this test runs only without
 	@# it and proves the tenant marks cost nothing there (ADR 0099 decision 2).
@@ -288,8 +301,13 @@ test-runner-image-scripts:
 
 .PHONY: test-inference-template-assets
 test-inference-template-assets:
+	python3 -B build/inference-templates/test_layout.py
 	python3 -B -m unittest discover -s build/inference-templates/glm53-910c -p 'test_*.py'
 	python3 -B -m unittest discover -s build/inference-templates/glm53-910b -p 'test_*.py'
+	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ppu-810e -p 'test_*.py'
+	python3 -B build/inference-templates/deepseek-v41-ppu-810e/build.py --check
+	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ascend-910b -p 'test_*.py'
+	python3 -B build/inference-templates/deepseek-v41-ascend-910b/build.py --check
 	python3 -B -m unittest discover -s test/runtime-wrapper-assets -p '*_test.py'
 
 .PHONY: test-strata-queue-assets
@@ -333,6 +351,39 @@ test-dqlite-engine:
 		echo "test-dqlite-engine: SKIP, GPUWORKS_DQLITE_BIN does not name the gpuworks-dqlite executable; no clustered engine test ran"; \
 	fi
 
+## test-ha-guards: the high-availability guards, strict. A guard is a test
+## only the clustered build has: every test in a file the dqlite tag brings
+## in, the control-plane handover matrix (hamatrix, over an hour) among them.
+## They run with tenantguard, against GPUWORKS_DQLITE_BIN and the patched
+## go-dqlite client in the directory GPUWORKS_DQLITE_CLIENT_MODULE (a
+## workspace replace; ADR 0080, decision 6), with GPUWORKS_TEST_STRICT=1, so a
+## missing helper, client or host capability fails. A guard that skipped
+## proves nothing: scripts/ha_guards.py fails the run on any skip of one,
+## top-level or subtest, and on any guard that reported no result.
+## HA_GUARDS_PART splits the run for two machines: matrix (the hamatrix
+## files), rest (every other guard) or all. The host needs Linux, a non-root
+## account, a non-loopback IPv4 address and ss. The merge queue runs both parts
+## (.github/workflows/ha-guards.yml); `python3 scripts/ha_guards.py fetch DIR`
+## gets the helper and the client for this tree's helper protocol version.
+HA_GUARDS_PART ?= all
+HA_GUARDS_TAGS := dqlite,nosqlite3,tenantguard,hamatrix
+HA_GUARDS_TIMEOUT ?= 180m
+HA_GUARDS_DIR ?= bin/ha-guards
+.PHONY: test-ha-guards
+test-ha-guards:
+	@[ -n "$$GPUWORKS_DQLITE_CLIENT_MODULE" ] || { echo "test-ha-guards: GPUWORKS_DQLITE_CLIENT_MODULE must name the patched go-dqlite module directory" >&2; exit 1; }
+	@[ -x "$$GPUWORKS_DQLITE_BIN" ] || { echo "test-ha-guards: GPUWORKS_DQLITE_BIN must name the gpuworks-dqlite executable" >&2; exit 1; }
+	rm -rf '$(HA_GUARDS_DIR)/$(HA_GUARDS_PART)'
+	python3 -B scripts/ha_guards.py work '$(abspath $(HA_GUARDS_DIR))/$(HA_GUARDS_PART)/go.work' "$$GPUWORKS_DQLITE_CLIENT_MODULE"
+	GOWORK='$(abspath $(HA_GUARDS_DIR))/$(HA_GUARDS_PART)/go.work' GO='$(GO)' python3 -B scripts/ha_guards.py select '$(HA_GUARDS_DIR)/$(HA_GUARDS_PART)' '$(HA_GUARDS_PART)' '$(HA_GUARDS_TAGS)' $(DQLITE_ENGINE_PKGS)
+	@out='$(HA_GUARDS_DIR)/$(HA_GUARDS_PART)'; status=$$(mktemp) || exit 1; \
+	{ GOWORK='$(abspath $(HA_GUARDS_DIR))/$(HA_GUARDS_PART)/go.work' GPUWORKS_TEST_STRICT=1 GPUWORKS_DQLITE_CLIENT= CGO_ENABLED=0 \
+		$(GO) test -json -count=1 -timeout $(HA_GUARDS_TIMEOUT) $(GO_TEST_FLAGS) -tags='$(HA_GUARDS_TAGS)' \
+		-run "$$(cat "$$out/run.txt")" $$(cat "$$out/packages.txt") 2>&1; echo $$? >"$$status"; } | tee "$$out/test.json" | python3 -B scripts/ha_guards.py follow; \
+	code=$$(cat "$$status"); rm -f "$$status"; \
+	python3 -B scripts/ha_guards.py check "$$out/test.json" "$$out/guards.tsv" || exit 1; \
+	exit "$$code"
+
 ## test-dqlite-client: the probe that tells the patched go-dqlite client from
 ## the unmodified one, without the database process: it must reach a verdict
 ## and find the unmodified client this go.mod requires (Linux; CI runs it
@@ -355,6 +406,7 @@ check-tagged-build:
 	CGO_ENABLED=0 $(GO) vet -tags='dqlite,nosqlite3,hamatrix' ./internal/server/cli
 	CGO_ENABLED=0 $(GO) test -tags='docker' ./test/l3 -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='kind' ./test/l3kind -run '^$$'
+	CGO_ENABLED=0 $(GO) test -tags='l4' ./test/l4 -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='cloudgpu,runpod' ./test/l4 -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='cloudgpu,compshare' ./test/l4 -run '^$$'
 	CGO_ENABLED=0 $(GO) test -tags='cloudgpu,aliyun' ./test/l4 -run '^$$'
@@ -504,6 +556,14 @@ test-fleet-log-scale-processes:
 test-fleet-benchmark-processes:
 	GPUWORKS_TEST_PERF=1 CGO_ENABLED=0 $(GO) test -count=1 -v -tags=multiproc -timeout 60m ./test/l2/ -run '^TestFleetServerOriginBenchmarkAcrossProcesses$$'
 
+.PHONY: test-residency-overlap-scale
+## test-residency-overlap-scale: the residency arbiter's look at the cards
+## charged more than they hold, every tick over 1000 nodes and 3000 instances
+## of deployments that share cards, in process: asserts what a tick reads and
+## its CPU, allocation and peak RSS budgets (see the test's doc comment).
+test-residency-overlap-scale:
+	GPUWORKS_TEST_PERF=1 CGO_ENABLED=0 $(GO) test -count=1 -v -timeout 20m ./internal/server/app/ -run '^TestTheOverlapLookOfASharingFleetAtScale$$'
+
 ## test-fleet-gateway-load-processes: the /v1 data plane under load - the
 ## server, a fleet of real agents with streaming fake engines, and a client
 ## population, each its own process - at the nightly shape (400 instances,
@@ -573,12 +633,15 @@ check-api-conventions:
 ## shell comments and truncate the assembled command, and needs that name a
 ## job of the same or a later stage (GitLab 14.0 refuses the pipeline).
 ## Every build/test job must also wait for the mandatory change-record gate.
-## Also unit-tests the CI helper scripts (shard split, DinD image seeding).
+## Also unit-tests the CI helper scripts (shard split, DinD image seeding,
+## change scope and its guard, the HA guards' fetch, selection and verdict).
 check-ci-yaml:
 	./scripts/check_ci_yaml.sh
 	python3 -B -m unittest discover -s scripts -p test_check_ci_yaml.py
 	python3 -B -m unittest discover -s scripts -p test_go_test_shard.py
 	python3 -B -m unittest discover -s scripts -p test_ci_seed_dind_images.py
+	python3 -B -m unittest discover -s scripts -p test_ci_change_scope.py
+	python3 -B -m unittest discover -s scripts -p test_ha_guards.py
 
 .PHONY: check-artifacts
 ## check-artifacts: verify plan-doc frontmatter (status/dates/summary) across
@@ -606,6 +669,16 @@ githooks:
 ## and reject [[wiki]] references under docs/.
 check-doc-links:
 	CGO_ENABLED=0 $(GO) run ./scripts/doclinks
+
+.PHONY: check-compat-markers
+## check-compat-markers: every compatibility site carries a `compat: until vYY.M` marker naming a
+## registered release line inside the N-2 support window, every declaration listed in
+## scripts/compat-sites.txt exists and is marked, and neither that list nor
+## scripts/release-lines.txt lost a line it may not lose since the merge base with
+## origin/master (ADR 0122). `go run ./scripts/compatmarkers -preview vYY.M` lists what
+## registering a new release line would expire.
+check-compat-markers:
+	CGO_ENABLED=0 $(GO) run ./scripts/compatmarkers
 
 .PHONY: check-translations
 ## check-translations: every section of a docs-en/ page must match the reviewed
@@ -790,6 +863,11 @@ test-l3-kind:
 	$(MAKE) agent-image AGENT_IMAGE=$(KIND_AGENT_IMAGE)
 	$(MAKE) fake-engine-image
 	GPUWORKS_KIND_AGENT_IMAGE=$(KIND_AGENT_IMAGE) CGO_ENABLED=0 $(GO) test -count=1 -v -tags=kind -timeout=30m ./test/l3kind/
+
+.PHONY: test-l4-metax-pool-inventory-processes
+## test-l4-metax-pool-inventory-processes: read-only MetaX inventory, processes and metrics; requires GPUWORKS_REAL_METAX=1 on an authorized host
+test-l4-metax-pool-inventory-processes:
+	GPUWORKS_TEST_STRICT=1 CGO_ENABLED=0 $(GO) test $(GO_TEST_FLAGS) -v -count=1 -tags=l4 -run '^TestL4MetaXPoolInventoryProcesses$$' -timeout=5m ./test/l4
 
 .PHONY: test-l4-runpod-node-onboarding
 test-l4-runpod-node-onboarding: cross-agents
@@ -1027,7 +1105,7 @@ lint: $(LINT_BIN)
 
 $(LINT_BIN):
 	mkdir -p $(dir $(LINT_BIN))
-	GOMAXPROCS=4 GOTOOLCHAIN=$(LINT_GO_VERSION) GOBIN=$(dir $(LINT_BIN)) $(GO) install -p=4 github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	GOMAXPROCS=4 GOTOOLCHAIN=$(LINT_GO_TOOLCHAIN) GOBIN=$(dir $(LINT_BIN)) $(GO) install -p=4 github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 .PHONY: tidy
 ## tidy: sync go.mod/go.sum

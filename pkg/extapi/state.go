@@ -54,6 +54,8 @@ var tableKinds = map[string]tableKind{
 		schemas: map[int]func() Table{1: func() Table { return &ActionRestrictionsV1{} }}},
 	KindCountLimits: {class: Restrict, moduleOnly: true,
 		schemas: map[int]func() Table{1: func() Table { return &CountLimitsV1{} }}},
+	KindTenantCapacity: {class: Restrict, moduleOnly: true,
+		schemas: map[int]func() Table{1: func() Table { return &TenantCapacityV1{} }}},
 }
 
 // tableSchemas lists, per kind a plugin may push, every schema version

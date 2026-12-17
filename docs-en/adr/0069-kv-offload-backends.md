@@ -104,8 +104,13 @@ A connector name, `kv_connector_module_path`, extra config and environment varia
 2. **Reopening needs an image and hardware evidence.** Ascend comes back only after an Ascend image actually ships LMCache with its NPU adaptation and it runs on hardware under the review rules of [Adding a new accelerator vendor](../dev/add-accelerator-vendor.md). If only some images ship it, the capability has to be declared per image, which first needs [ADR 0098](0098-kv-offload-capability-of-an-image.md) extended (it constrains only the native backend today, decision 3); putting Ascend back on the allow-list is not enough.
 
 <!-- translation-source-sha256: 619163245628c62d35d453af5c79841b1fc23302a1c109a113b27f11365f7b22 # ADR 0069: KV offload backends are compiled-in, engine-scoped descriptor rows assembled at one point -->
+
 <!-- translation-source-sha256: 78a2a1e5f0d58f217c4eaf98157e00b72ca9950d0f440835fd25c3e66aa5a7fb ## Context -->
+
 <!-- translation-source-sha256: d2cb975daff3474530739fccb929057478f92e1f8bf1f1398e8dfcd0ad70ce02 ## Decision -->
+
 <!-- translation-source-sha256: 4f4eaabd2192e4514055d1a998b3172d39f4501e16bd2eeae6b8cd82a6c77c46 ## Trade-offs -->
+
 <!-- translation-source-sha256: 67dc5b7d53588fc20192f8bb49cdb561f7fd3a1f2217f65e8a2924299b16ac63 ## Consequences -->
+
 <!-- translation-source-sha256: 17ae480c4446bcf9b2a47b6e5d23f02aa010248f40787bcd12f392ce7a6a9de8 ## Amendment (2026-12-07): LMCache No Longer Lists Ascend -->

@@ -204,9 +204,12 @@ func (c *handoverCluster) launch(m *clusterServeMember) { m.start(c.root) }
 
 // pinAgents makes the agents' next connections go to first (then the
 // others) and ends the ones they hold, so every agent session is held by
-// first; it waits until each node is online again.
+// first; it waits until each node is online again. It fails rather than let
+// the sessions land elsewhere: first must be in the entry's pool before the
+// cut, and afterwards every agent's control connection must go to first.
 func (c *handoverCluster) pinAgents(t *testing.T, first *clusterServeMember) {
 	t.Helper()
+	c.eventually(t, "the entry puts "+first.name+" in its pool", 2*time.Minute, func() bool { return c.entry.isUp(first.http) })
 	order := []string{first.http}
 	for _, m := range c.members {
 		if m != first {
@@ -218,6 +221,16 @@ func (c *handoverCluster) pinAgents(t *testing.T, first *clusterServeMember) {
 		c.entry.cut(m.http)
 	}
 	c.agentsOnline(t, 2*time.Minute)
+	c.eventually(t, "every agent's control connection on "+first.name, 2*time.Minute, func() bool {
+		held := c.entry.controlConnections()
+		return len(held) == 1 && held[first.http] == len(c.agents)
+	}, func() error {
+		where := map[string]int{}
+		for address, n := range c.entry.controlConnections() {
+			where[c.entry.name(address)] = n
+		}
+		return fmt.Errorf("%d agents, control connections per member %v", len(c.agents), where)
+	})
 }
 
 // agentsOnline waits until every node is online.

@@ -12,13 +12,15 @@ import (
 // one being written is waited for, so the online write always lands after
 // the offline write on this member.
 //
-// The record's deadline is the end, except in a cluster for a direct session
-// (not over the member route, not server_dial) that ended because its
-// connection ended: the leader cannot tell the agent dying from the agent
-// moving to another member, and the agent registers again through the entry
-// within the reconnect grace. Such a record is written by the expiry scan,
-// in batches, once an observation started after its deadline sees this
-// member leading; otherwise it is dropped and the stale sweep has the node.
+// The record's deadline is the end, except on a cluster member that serves
+// the member route, for a direct session (not over the member route, not
+// server_dial) that ended because its connection ended: the leader cannot
+// tell the agent dying from the agent moving to another member, and the
+// agent registers again through the entry within the reconnect grace. Such a
+// record is written by the expiry scan, in batches, once an observation
+// started after its deadline sees this member leading. One that sees another
+// member leading drops it, and the stale sweep has the node; while no
+// observation answers, it waits.
 
 // reconnectGraceBase is the part of the reconnect grace that waits on the
 // agent's own reconnect schedule and its re-registration, before the storage
@@ -45,24 +47,34 @@ type LeaderObservations interface {
 	Latest() (seq uint64, self bool)
 }
 
-// ReconnectGraceConfig turns the grace on, for a cluster member's hub.
+// ReconnectGraceConfig turns the grace on, for the hub of a cluster member
+// that serves the member route (whose server runs the leader observation).
 type ReconnectGraceConfig struct {
 	// Grace defers the offline write of a direct session's connection end.
 	Grace time.Duration
-	// ObserveWithin bounds the wait, past a record's deadline, for an
-	// observation started after it.
-	ObserveWithin time.Duration
-	// Observations is the member's leader observation.
+	// Observations is the member's leader observation. A due record waits
+	// for one started after its deadline as long as none answers: no answer
+	// says nothing about who leads (ADR 0110 decision 12.6, GWKS-981).
 	Observations LeaderObservations
 }
 
 // SetReconnectGrace turns the reconnect grace on. Call before the first
-// agent connects; a single server never calls it, and every record it places
-// is written at once.
+// agent connects; a single server and a member that does not serve the
+// member route never call it, and every record they place is written at
+// once.
 func (h *Hub) SetReconnectGrace(cfg ReconnectGraceConfig) {
 	h.offline.mu.Lock()
 	defer h.offline.mu.Unlock()
 	h.offline.cfg = cfg
+}
+
+// DefersOfflineWrites reports whether the reconnect grace is on: a server
+// that never called SetReconnectGrace writes a node offline at its session's
+// end.
+func (h *Hub) DefersOfflineWrites() bool {
+	h.offline.mu.Lock()
+	defer h.offline.mu.Unlock()
+	return h.offline.cfg.Observations != nil || h.offline.cfg.Grace > 0
 }
 
 // pendingOffline is one node's offline write that has not landed yet.
@@ -193,8 +205,8 @@ func (g *offlineGrace) ForgetAll() {
 }
 
 // claimDue claims up to limit records that are due and may be written now,
-// and drops those that may not. held reports whether the table has a
-// session for a node. Called under Hub.mu (read).
+// and drops those an observation shows another member to lead. held reports
+// whether the table has a session for a node. Called under Hub.mu (read).
 func (g *offlineGrace) claimDue(now time.Time, limit int, held func(uuid string) bool) (claimed map[string]*pendingOffline, dropped []string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -215,12 +227,11 @@ func (g *offlineGrace) claimDue(now time.Time, limit int, held func(uuid string)
 				rec.observing, rec.observedBefore = true, obs.Started()
 				continue
 			}
+			// No answer since the deadline: keep waiting. The record ends
+			// with an answer, a registration, or ForgetAll when the
+			// generation stops; the stale sweep stays the backstop.
 			seq, self := obs.Latest()
 			if seq <= rec.observedBefore {
-				if now.Sub(rec.deadline) >= g.cfg.ObserveWithin {
-					delete(g.pending, uuid)
-					dropped = append(dropped, uuid)
-				}
 				continue
 			}
 			if !self {

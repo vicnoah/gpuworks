@@ -1,6 +1,6 @@
-import { getJSON, type List } from "../http";
+import { getJSON, type List, type MemberCoverage } from "../http";
 import type { MetricSeries } from "../metrics";
-import type { LogsBucket, LogsFilter, LogsPage, LogsWindow } from "../logs";
+import type { LogsBuckets, LogsFilter, LogsPage, LogsWindow } from "../logs";
 
 export const logsApi = {
   metricsQuery: (
@@ -33,7 +33,7 @@ export const logsApi = {
     if (params.iface) q.set("iface", params.iface);
     if (params.hca) q.set("hca", params.hca);
     if (params.role) q.set("role", params.role);
-    return getJSON<List<MetricSeries>>(`/api/v1/metrics/query?${q.toString()}`);
+    return getJSON<List<MetricSeries> & MemberCoverage>(`/api/v1/metrics/query?${q.toString()}`);
   },
   logsSearch: (f: LogsFilter = {}) => {
     const p = new URLSearchParams();
@@ -48,6 +48,7 @@ export const logsApi = {
     if (f.to) p.set("to", String(f.to));
     if (f.cursor_ts) p.set("cursor_ts", String(f.cursor_ts));
     if (f.cursor_id) p.set("cursor_id", String(f.cursor_id));
+    if (f.cursor) p.set("cursor", f.cursor);
     if (f.limit) p.set("limit", String(f.limit));
     if (f.with_total) p.set("with_total", "1");
     return getJSON<LogsPage>(`/api/v1/logs/search?${p.toString()}`);
@@ -59,9 +60,10 @@ export const logsApi = {
     id: number,
     before: number,
     after: number,
+    member?: string,
   ) =>
     getJSON<LogsWindow>(
-      `/api/v1/logs/context?instance=${encodeURIComponent(instance)}&node=${encodeURIComponent(node)}&ts=${ts}&id=${id}&before=${before}&after=${after}`,
+      `/api/v1/logs/context?instance=${encodeURIComponent(instance)}&node=${encodeURIComponent(node)}&ts=${ts}&id=${id}&before=${before}&after=${after}${member ? `&member=${encodeURIComponent(member)}` : ""}`,
     ),
   logsHistogram: (f: LogsFilter = {}, bucketMS = 60_000) => {
     const p = new URLSearchParams();
@@ -75,6 +77,6 @@ export const logsApi = {
     if (f.from) p.set("from", String(f.from));
     if (f.to) p.set("to", String(f.to));
     p.set("bucket", String(bucketMS));
-    return getJSON<List<LogsBucket>>(`/api/v1/logs/histogram?${p.toString()}`);
+    return getJSON<LogsBuckets>(`/api/v1/logs/histogram?${p.toString()}`);
   },
 };

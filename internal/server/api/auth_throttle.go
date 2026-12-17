@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 const (
@@ -28,13 +30,21 @@ type loginAttemptState struct {
 // names. Throttling is not an account state (ADR 0100 decision 3): it is
 // never stored, never written as a lock, and a lock never passes through it.
 // It is process-local: replicas require an upstream shared rate limiter.
+//
+// A login failure is a refused check (store.CheckRefused: rejected
+// credentials or an account refusal), nothing else. An attempt the store
+// could not judge (store.CheckUnchecked: the user row was not read, so no
+// password was checked) only ends: it releases its in-flight slot and
+// counts as neither a failure nor a success (ADR 0100 decision 3).
 type loginThrottle struct {
 	mu        sync.Mutex
 	entries   map[string]*loginAttemptState
 	nextSweep time.Time
 }
 
-func (l *loginThrottle) begin(now time.Time, ip, username string) (func(bool, time.Time), time.Duration) {
+// begin reserves an attempt for the client and the account, or says how long
+// to wait. The returned func ends the attempt with its outcome, exactly once.
+func (l *loginThrottle) begin(now time.Time, ip, username string) (func(store.CheckOutcome, time.Time), time.Duration) {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(username)))
 	keys := [2]string{"ip:" + ip, "user:" + hex.EncodeToString(sum[:])}
 	l.mu.Lock()
@@ -89,30 +99,34 @@ func (l *loginThrottle) begin(now time.Time, ip, username string) (func(bool, ti
 		state.touched = now
 		states[i] = state
 	}
-	return func(success bool, completed time.Time) {
+	return func(outcome store.CheckOutcome, completed time.Time) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		for i, state := range states {
 			state.inFlight--
-			if success {
+			switch outcome {
+			case store.CheckAccepted:
 				// A known account must not erase this client's failures on
 				// other accounts and enable password spraying.
 				if i == 1 {
 					state.failures = 0
 					state.blockedUntil = time.Time{}
 				}
-				continue
-			}
-			if state.failures < loginFailureAllowance+10 {
-				state.failures++
-			}
-			if state.failures >= loginFailureAllowance {
-				backoff := time.Second << uint(state.failures-loginFailureAllowance)
-				if backoff > loginThrottleMaxBackoff {
-					backoff = loginThrottleMaxBackoff
+			case store.CheckRefused:
+				if state.failures < loginFailureAllowance+10 {
+					state.failures++
 				}
-				state.blockedUntil = completed.Add(backoff)
-				state.touched = completed
+				if state.failures >= loginFailureAllowance {
+					backoff := time.Second << uint(state.failures-loginFailureAllowance)
+					if backoff > loginThrottleMaxBackoff {
+						backoff = loginThrottleMaxBackoff
+					}
+					state.blockedUntil = completed.Add(backoff)
+					state.touched = completed
+				}
+			default:
+				// store.CheckUnchecked: nothing was judged, so neither a
+				// failure nor a reset; only the in-flight slot ends.
 			}
 		}
 	}, 0

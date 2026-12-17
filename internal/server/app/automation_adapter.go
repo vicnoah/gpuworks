@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -126,31 +127,60 @@ func (a *automationAdapter) WaitingWakes() ([]automation.WaitingWake, error) {
 }
 
 // Sleep orders a deployment to sleep as an operator's deployment-wide order
-// does (planning.OrderSleep): refused when the deployment cannot sleep, or at
-// an explicit L1 when a host cannot hold the weights; at the auto level
+// does (planning.OrderSleep), or the named instances of it that are still
+// the deployment's: refused when the deployment cannot sleep, or at an
+// explicit L1 when a host cannot hold the weights; at the auto level
 // (automation.LevelAuto) it sleeps at L1, or at L2 where the host cannot hold
-// the weights. It returns the level ordered.
-func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool) (int, error) {
+// the weights. An instance whose wake has not landed is held back, and with
+// every one held back it is refused with automation.ErrWakeLanding.
+func (a *automationAdapter) Sleep(deploymentID uint, level int, held bool, instances []string) (automation.SleepResult, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
 	if err != nil {
-		return 0, err
+		return automation.SleepResult{}, err
 	}
-	ordered, refusal, err := planning.OrderSleep(a.store, dep, planning.SleepOrder{
-		Pref: planning.SleepPreference(level), Mode: proto.SleepModeWait, Held: held,
-	}, a.host)
+	order := planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: proto.SleepModeWait, Held: held, Sightings: a.orders.Sightings()}
+	if instances != nil {
+		insts, err := a.store.InstancesForDeployment(deploymentID)
+		if err != nil {
+			return automation.SleepResult{}, err
+		}
+		order.Instances = []string{}
+		for _, in := range insts {
+			if slices.Contains(instances, in.UUID) {
+				order.Instances = append(order.Instances, in.UUID)
+			}
+		}
+		if len(order.Instances) == 0 {
+			return automation.SleepResult{Slept: []string{}}, nil
+		}
+	}
+	ordered, refusal, err := planning.OrderSleep(a.store, dep, order, a.host)
 	if refusal != nil {
-		return 0, refusal.Err()
+		return automation.SleepResult{}, sleepRefusalErr(refusal)
 	}
-	return ordered, err
+	if err != nil {
+		return automation.SleepResult{}, err
+	}
+	result := automation.SleepResult{Level: ordered.Level}
+	if len(ordered.HeldBack) > 0 {
+		result.Slept = ordered.Instances
+		for _, h := range ordered.HeldBack {
+			result.HeldBack = append(result.HeldBack, h.Instance)
+		}
+	} else if instances != nil {
+		result.Slept = order.Instances
+	}
+	return result, nil
 }
 
 // Wake wakes the deployment's sleepers that fit and leaves the rest waiting
 // for room. A held wake (a schedule's) names every sleeper; one a request or
 // a resume drives names only those a request wakes
 // (store.Deployment.WakesOnRequest), so the sleepers an operator or a
-// schedule holds stay asleep and held.
-func (a *automationAdapter) Wake(deploymentID uint, held bool) (automation.WakeResult, error) {
+// schedule holds stay asleep and held. The order is written with its
+// AUTO_WAKE entry (autoWake).
+func (a *automationAdapter) Wake(deploymentID uint, held bool, record map[string]any) (automation.WakeResult, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
 	if err != nil {
@@ -176,7 +206,7 @@ func (a *automationAdapter) Wake(deploymentID uint, held bool) (automation.WakeR
 	var woken []store.Instance
 	var refused []planning.WakeRefusal
 	if len(sleepers) > 0 {
-		woken, refused, err = planning.OrderWake(a.store, dep, match, sleepers, true, whole && len(kept) == 0)
+		woken, refused, err = planning.OrderWake(a.store, dep, match, sleepers, true, whole && len(kept) == 0, autoWake(record))
 		if err != nil {
 			return automation.WakeResult{}, err
 		}
@@ -189,6 +219,12 @@ func (a *automationAdapter) Wake(deploymentID uint, held bool) (automation.WakeR
 		return result, err
 	}
 	return result, nil
+}
+
+// autoWake is the entry the automation's wake is written with: AUTO_WAKE,
+// with the automation's params and the instances woken.
+func autoWake(record map[string]any) store.WakeRecord {
+	return store.WakeRecord{Code: automation.EventAutoWake, Params: record}
 }
 
 // wakesOnRequest are the sleepers a request wakes, and whether they are all
@@ -206,8 +242,9 @@ func wakesOnRequest(dep *store.Deployment, sleepers []store.Instance) ([]store.I
 
 // WakeWaiting wakes the named waiting instances whose GPUs can take them back
 // now. An instance no longer waiting asleep (removed, rebuilt, woken or slept
-// again by an operator) drops out.
-func (a *automationAdapter) WakeWaiting(deploymentID uint, uuids []string) ([]string, error) {
+// again by an operator) drops out. The order is written with its AUTO_WAKE
+// entry (autoWake). A disabled tenant's instances keep waiting.
+func (a *automationAdapter) WakeWaiting(deploymentID uint, uuids []string, record map[string]any) ([]string, error) {
 	defer a.orders.Lock()()
 	dep, err := a.store.GetDeployment(deploymentID)
 	if err != nil {
@@ -252,7 +289,13 @@ func (a *automationAdapter) WakeWaiting(deploymentID uint, uuids []string) ([]st
 	if len(waiting) == 0 {
 		return nil, nil
 	}
-	woken, _, err := planning.OrderWake(a.store, dep, match, waiting, true, false)
+	woken, _, err := planning.OrderWake(a.store, dep, match, waiting, true, false, autoWake(record))
+	if errors.Is(err, store.ErrTenantDisabled) {
+		// A disabled tenant wakes nothing (ADR 0100 decision 5): the wait
+		// goes on, woken by nothing, until the tenant is enabled again or
+		// the wait times out (WAKE_WAIT_TIMEOUT); no failure to log each pass.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

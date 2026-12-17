@@ -72,22 +72,6 @@ func TestCheckEnginePortsIgnoresBindErrorsThatSayNothingAboutListeners(t *testin
 	}
 }
 
-func TestServedNameReadsTheLaunchCommand(t *testing.T) {
-	for _, c := range []struct {
-		argv []string
-		want string
-	}{
-		{[]string{"vllm", "serve", "/model", "--served-model-name", "Qwen/Qwen3-0.6B", "--port", "30000"}, "Qwen/Qwen3-0.6B"},
-		{[]string{"python3", "-m", "sglang.launch_server", "--served-model-name=q06"}, "q06"},
-		{[]string{"sh", "-c", `vllm serve /model --served-model-name "my model"`}, "my model"},
-		{[]string{"llama-server", "-m", "/model/x.gguf"}, ""},
-	} {
-		if got := servedName(proto.InstanceDesiredState{ResolvedLaunch: proto.ResolvedLaunch{Argv: c.argv}}); got != c.want {
-			t.Errorf("servedName(%v) = %q, want %q", c.argv, got, c.want)
-		}
-	}
-}
-
 func modelsServer(t *testing.T, status int, body string) (int, func()) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +88,7 @@ func modelsServer(t *testing.T, status int, body string) (int, func()) {
 
 func TestCheckServesOwnModelOnlyRefusesAListWithoutOurName(t *testing.T) {
 	spec := func(port int) proto.InstanceDesiredState {
-		return proto.InstanceDesiredState{APIPort: port, ResolvedLaunch: proto.ResolvedLaunch{Argv: []string{"vllm", "serve", "/model", "--served-model-name", "q06"}}}
+		return proto.InstanceDesiredState{APIPort: port, ServedModelName: "q06", ResolvedLaunch: proto.ResolvedLaunch{Argv: []string{"vllm", "serve", "/model", "--served-model-name", "q06"}}}
 	}
 	client := &http.Client{}
 	ctx := context.Background()
@@ -177,16 +161,22 @@ func TestStartRefusesAPortTakenSinceAllocation(t *testing.T) {
 	}
 }
 
-// The server's ServedModelName is the name checked; a desired state from a
-// server without the field is read off the command line as before.
-func TestServedNamePrefersTheServersField(t *testing.T) {
+// The server's ServedModelName is the name checked. When the server fixed
+// none, because the name is one the shell expands when the engine starts,
+// the command line's unexpanded text is not a name the engine answers under,
+// and the port is not judged by it.
+func TestServedNameIsTheServersField(t *testing.T) {
 	spec := proto.InstanceDesiredState{ServedModelName: "from-server", ResolvedLaunch: proto.ResolvedLaunch{Argv: []string{"--served-model-name", "from-argv"}}}
 	if got := servedName(spec); got != "from-server" {
 		t.Fatalf("servedName = %q, want the server's", got)
 	}
-	spec.ServedModelName = ""
-	if got := servedName(spec); got != "from-argv" {
-		t.Fatalf("legacy servedName = %q", got)
+	port, stop := modelsServer(t, 200, `{"object":"list","data":[{"id":"qwen3-expanded"}]}`)
+	defer stop()
+	unfixed := proto.InstanceDesiredState{APIPort: port, ResolvedLaunch: proto.ResolvedLaunch{
+		Entrypoint: []string{"/bin/sh"}, Argv: []string{"-c", "vllm serve /model --served-model-name $MODEL_NAME"},
+	}}
+	if err := checkServesOwnModel(context.Background(), &http.Client{}, unfixed); err != nil {
+		t.Fatalf("a name the server could not fix judged the port: %v", err)
 	}
 }
 

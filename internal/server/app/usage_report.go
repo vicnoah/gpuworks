@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"runtime"
 	"strings"
@@ -12,9 +14,9 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
+	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
-	"gpuworks.ai/gpuworks/internal/server/uxstore"
 	"gpuworks.ai/gpuworks/internal/version"
 )
 
@@ -22,8 +24,10 @@ import (
 // sends one report of the previous UTC day (docs/reference/usage-report.md)
 // to the publisher, and the console can preview it and switch it off.
 type usageReporter struct {
-	store    *store.Store
-	ux       *uxstore.Store // nil: no gateway traffic is counted
+	store *store.Store
+	// requests counts the gateway's requests on every control-plane member
+	// (obsfan); nil: no gateway traffic is counted.
+	requests *obsfan.Reader
 	settings *serverSettings
 	sender   *usagereport.Sender
 	log      *slog.Logger
@@ -42,6 +46,13 @@ type usageReporter struct {
 	// failedDay is a day whose report no endpoint took; it is not tried
 	// again, the next day's report carries its in-process counts instead.
 	failedDay string
+	// retryAt is when a day deferred because a control-plane member did not
+	// give its request counts is built again (zero: none deferred). The day
+	// stays the pending one, so it is sent once every member answers, on
+	// this leader or, after a leader change, on the next (which starts with
+	// none deferred and reads the last day reported from the replicated
+	// database).
+	retryAt time.Time
 }
 
 var _ api.UsageReport = (*usageReporter)(nil)
@@ -49,13 +60,21 @@ var _ api.UsageReport = (*usageReporter)(nil)
 // newImprovementProgram builds the daily usage report and the notice bell.
 // Both reach out through channel's client: the report to its endpoints, the
 // notices to the distribution sources.
-func newImprovementProgram(st *store.Store, ux *uxstore.Store, settings *serverSettings, channel *distribution.Client, log *slog.Logger, onlineNodes func() int) (*usageReporter, *noticeService) {
-	usage := &usageReporter{store: st, ux: ux, settings: settings, log: log, now: time.Now,
+func newImprovementProgram(st *store.Store, requests *obsfan.Reader, settings *serverSettings, channel *distribution.Client, log *slog.Logger, onlineNodes func() int) (*usageReporter, *noticeService) {
+	usage := &usageReporter{store: st, requests: requests, settings: settings, log: log, now: time.Now,
 		sender: &usagereport.Sender{HTTP: channel.HTTP}, kick: make(chan struct{}, 1), onlineNodes: onlineNodes}
 	notices := &noticeService{store: st, client: func() *distribution.Client { return channel }, settings: settings,
 		log: log, now: time.Now, started: time.Now().UTC()}
 	return usage, notices
 }
+
+// errUsageMembersSilent: a control-plane member did not give its request
+// counts, so the day is deferred rather than reported short; the attempt's
+// error names the members.
+var errUsageMembersSilent = errors.New("members did not give their request counts")
+
+// usageDeferRetry is how long a deferred day waits before it is built again.
+const usageDeferRetry = 10 * time.Minute
 
 // usageIdle is how often the scheduler looks again while nothing is due, so
 // switching the program on or off, or a clock change, is noticed in time.
@@ -80,9 +99,13 @@ func (u *usageReporter) Status() dto.UsageReportStatus {
 		last := *u.last
 		out.LastAttempt = &last
 	}
-	failed := u.failedDay
+	failed, retryAt := u.failedDay, u.retryAt
 	u.mu.Unlock()
-	if on && out.LastDay != "" {
+	switch {
+	case on && retryAt.After(u.now()):
+		// A deferred day is built again then, first start or not.
+		out.NextDueAt = &retryAt
+	case on && out.LastDay != "":
 		_, due := usagereport.Next(u.settings.InstallID(), laterDay(out.LastDay, failed), u.now())
 		out.NextDueAt = &due
 	}
@@ -101,7 +124,7 @@ func (u *usageReporter) SetEnabled(on bool) error {
 			return err
 		}
 		u.mu.Lock()
-		u.failedDay = ""
+		u.failedDay, u.retryAt = "", time.Time{}
 		u.mu.Unlock()
 		select {
 		case u.kick <- struct{}{}:
@@ -159,8 +182,11 @@ func (u *usageReporter) tick(ctx context.Context) time.Duration {
 	}
 	now := u.now()
 	u.mu.Lock()
-	failed := u.failedDay
+	failed, retryAt := u.failedDay, u.retryAt
 	u.mu.Unlock()
+	if now.Before(retryAt) {
+		return min(retryAt.Sub(now), usageIdle)
+	}
 	day, due := usagereport.Next(installID, laterDay(last, failed), now)
 	// A first start, or the program switched back on, reports at once (the
 	// day before); after that, one report a day when it is due.
@@ -190,7 +216,14 @@ func (u *usageReporter) send(ctx context.Context, day, now time.Time) {
 	}
 	u.mu.Lock()
 	u.last = attempt
-	if !attempt.OK {
+	u.retryAt = time.Time{}
+	switch {
+	case errors.Is(err, errUsageMembersSilent):
+		// Deferred, not failed: the same day is built again later. A day
+		// still unreported when the next one is due gives way to it, as
+		// for a server that was down (usagereport.Next).
+		u.retryAt = now.Add(usageDeferRetry)
+	case !attempt.OK:
 		u.failedDay = name
 	}
 	u.mu.Unlock()
@@ -230,10 +263,16 @@ func (u *usageReporter) build(ctx context.Context, day, now time.Time, counts ma
 	}
 	r.Usage.Routes = counts[usagereport.KindRoute]
 	r.Usage.Logins = counts[usagereport.KindLogin]
-	if u.ux != nil {
-		byDeployment, err := u.ux.RequestsByDeploymentAcrossTenants(ctx, since.UnixMilli(), until.UnixMilli()-1)
+	if u.requests != nil {
+		byDeployment, cover, err := u.requests.RequestsByDeployment(ctx, since.UnixMilli(), until.UnixMilli()-1)
 		if err != nil {
 			return nil, err
+		}
+		// A day's report counts every member's traffic or waits until it
+		// can: the day is deferred, not reported short (ADR 0120 decision
+		// 4.2).
+		if cover.Partial {
+			return nil, fmt.Errorf("%w: %v", errUsageMembersSilent, cover.Unavailable)
 		}
 		engines := map[uint]string{}
 		for _, d := range facts.Deployments {

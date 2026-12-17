@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 )
 
 // Config tunes the executor. A zero field takes its default.
@@ -52,6 +54,10 @@ type Config struct {
 	// that served them: a batch whose input file is not here is left
 	// unfinished, held with HeldInputNotHere, instead of failed.
 	FilesElsewhere bool
+	// Materials carries the files' bytes between the members of a
+	// control-plane cluster (ADR 0120 decision 1); nil, or a handle without
+	// a holder, on a single server.
+	Materials *memberdata.Materials
 	// FinalCheckpoint bounds the last checkpoint of an executor that stops,
 	// so a server cut off from its database still stops. The default is
 	// 3 s; the server sets it from its storage tier, because on slow

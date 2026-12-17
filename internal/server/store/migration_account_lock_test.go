@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -34,10 +33,7 @@ func accountStatesMarkers(t *testing.T, db *gorm.DB) []PluginMarker {
 func accountDatabaseAt260(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpuworks.db")
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openTestSQLiteFile(t, path, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	var through []migration
 	for _, m := range migrations {
 		if m.Version <= 260 {
@@ -63,11 +59,7 @@ func accountDatabaseAt260(t *testing.T) string {
 // accountLockDB is accountDatabaseAt260, open.
 func accountLockDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(accountDatabaseAt260(t)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeGorm(t, db) })
+	db := openTestSQLiteFile(t, accountDatabaseAt260(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	return db
 }
 
@@ -92,7 +84,7 @@ func TestAccountLockMigrationAddsTheLockAndItsMarker(t *testing.T) {
 		t.Fatalf("%d rows carry a lock after the migration (%v)", locked, err)
 	}
 	assertAccountLockColumns(t, accountSchema(t, db)["users"])
-	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesMarkerVersion || got[0].WrittenBy != version.Version || got[0].UpdatedAt.IsZero() {
+	if got := accountStatesMarkers(t, db); len(got) != 1 || got[0].Version != AccountStatesLockVersion || got[0].WrittenBy != version.Version || got[0].UpdatedAt.IsZero() {
 		t.Fatalf("account_states marker = %+v, want version 1 written by %s", got, version.Version)
 	}
 	assertLockConstraints(t, db)
@@ -247,11 +239,7 @@ var releasedUsersV257 = map[string]string{
 // build built it from the entity: a database that ran 257 under a release
 // and one that runs it now reach 261 with the same table.
 func TestTheFrozen257UsersShapeIsTheReleasedTable(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(accountDatabaseAt260(t)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeGorm(t, db) })
+	db := openTestSQLiteFile(t, accountDatabaseAt260(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	got := map[string]string{}
 	for name, ddl := range accountSchema(t, db) {
 		if name == "users" || strings.HasPrefix(name, "idx_users_") {

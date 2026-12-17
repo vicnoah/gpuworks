@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/securefile"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
 const sharedConfigDirectory = "server-config"
@@ -170,8 +171,8 @@ func (i *Installer) isolateSharedConfig(ctx context.Context, initial []byte) (bo
 	}
 	// Copied as root into a directory the service account reads: a hard link
 	// to another file would publish that file's contents.
-	if originalErr == nil && linkCount(original) > 1 {
-		return false, fmt.Errorf("configuration %s has %d hard links; replace it with a copy before migrating it", old, linkCount(original))
+	if originalErr == nil && pathtrust.LinkCount(original) > 1 {
+		return false, fmt.Errorf("configuration %s has %d hard links; replace it with a copy before migrating it", old, pathtrust.LinkCount(original))
 	}
 	mode := os.FileMode(0o664)
 	content, err := os.ReadFile(old)

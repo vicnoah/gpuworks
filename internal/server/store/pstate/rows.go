@@ -182,6 +182,22 @@ type CountLimit struct {
 // TableName names the table.
 func (CountLimit) TableName() string { return "pstate_count_limit" }
 
+// TenantCapacity is an owner's tenant capacity table
+// (pstate_tenant_capacity, ADR 0136 decision 11.4): the most tenants there
+// may be, nil for none, and the code of the notice a creation past it is
+// refused with (its parameters are rows of NoticeParam in SlotRefuse). It is
+// the pushing extension's configuration, kept with the rest of pushed state.
+//
+// Ownership: platform.
+type TenantCapacity struct {
+	Owner      string `gorm:"primaryKey;size:64"`
+	MaxTenants *int64
+	RefuseCode string `gorm:"size:128;not null"`
+}
+
+// TableName names the table.
+func (TenantCapacity) TableName() string { return "pstate_tenant_capacity" }
+
 // Banner is one banner of an owner (pstate_banner).
 //
 // Ownership: platform.
@@ -234,6 +250,7 @@ const (
 	SlotHold       = "hold"
 	SlotNode       = "node"
 	SlotLimit      = "limit"
+	SlotRefuse     = "refuse"
 )
 
 // NoticeParam is one parameter of a stored notice (pstate_notice_param).
@@ -330,5 +347,6 @@ func Models() []any {
 		&Owner{}, &AvailabilityTable{}, &AvailabilityRow{}, &AvailabilityStep{}, &AvailabilityLimit{},
 		&FleetCapacity{}, &CapacityStep{}, &CapacityKeep{}, &NodeHold{}, &Banner{}, &BannerStep{}, &Attestation{},
 		&NoticeParam{}, &Down{}, &Override{}, &Clock{}, &Marker{}, &ActionRestriction{}, &CountLimit{},
+		&TenantCapacity{},
 	}
 }

@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"io"
+	"strconv"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	"gpuworks.ai/gpuworks/internal/commandlog"
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -39,8 +41,7 @@ type exitOutput struct {
 }
 
 // readExitOutput reads it for an instance whose dGPU memory limit is
-// vramLimitBytes (0: a whole GPU): under a limit, the engine's own report of
-// running out of memory on a device as large as the limit is the limit.
+// vramLimitBytes (0: a whole GPU).
 func (e *Engine) readExitOutput(ctx context.Context, id string, vramLimitBytes int64) (exitOutput, bool) {
 	text, err := e.containerLogTail(ctx, id)
 	if err != nil {
@@ -117,7 +118,7 @@ func (o exitOutput) attach(failure *proto.RuntimeFailure) {
 // runtimeCause maps a classified engine error to the cause carried by the agent report.
 func runtimeCause(c enginelog.Cause) proto.FailureCause {
 	cause := proto.FailureCause{Code: c.Code, Evidence: c.Lines(), GLIBC: c.GLIBC,
-		NeededBytes: c.NeededBytes, LimitBytes: c.LimitBytes, NativeCode: c.NativeCode}
+		NeededBytes: c.NeededBytes, LimitBytes: c.LimitBytes, RequestedBytes: c.RequestedBytes, NativeCode: c.NativeCode}
 	if c.Code == enginelog.CodeDGPUMemoryLimit && c.Device >= 0 {
 		device := c.Device
 		cause.Device = &device
@@ -131,7 +132,14 @@ func runtimeCause(c enginelog.Cause) proto.FailureCause {
 // engine's own line beside it: an error code is then all there is to go on),
 // a startup exit that named no error adds its last line, and an exit that
 // printed nothing says so, which a full disk also produces.
-func (o exitOutput) message(base string) string {
+func (o exitOutput) message(base string, spec proto.InstanceDesiredState) string {
+	// This host index is for agent logs and the English fallback only.
+	// The localized console pairs the logical device with the instance GPU indexes.
+	if spec.PartitionBackend == accelerator.BackendPPULogical {
+		if card, ok := o.ppuMemoryCard(spec.GPUIndexes); ok {
+			base += " (host PPU " + strconv.Itoa(card) + ")"
+		}
+	}
 	if c, ok := o.cause(enginelog.CodeGLIBCTooOld); ok {
 		return c.Fallback()
 	}
@@ -153,6 +161,18 @@ func (o exitOutput) message(base string) string {
 	return base
 }
 
+// The engine and the wire cause use the container ordinal. The launch
+// binding gives its host index, which need not match the device minor.
+func (o exitOutput) ppuMemoryCard(indexes []int) (int, bool) {
+	if c, ok := o.cause(enginelog.CodeDGPUMemoryLimit); ok && c.Device >= 0 && c.Device < len(indexes) {
+		return indexes[c.Device], true
+	}
+	if _, ok := o.cause(enginelog.CodeCUDAOOM); ok && len(indexes) == 1 {
+		return indexes[0], true
+	}
+	return 0, false
+}
+
 func (o exitOutput) cause(code string) (enginelog.Cause, bool) {
 	for _, c := range o.causes {
 		if c.Code == code {
@@ -167,14 +187,14 @@ func (o exitOutput) cause(code string) (enginelog.Cause, bool) {
 // (exitBase is the fallback the output's reason is added to). Either way the
 // output's known failures and root cause go with it, read against the
 // instance's dGPU memory limit.
-func (e *Engine) exitedFailure(ctx context.Context, id string, st runtime.Status, vramLimitBytes int64, phase, oomMessage, exitBase string) (proto.RuntimeFailure, string) {
+func (e *Engine) exitedFailure(ctx context.Context, id string, st runtime.Status, spec proto.InstanceDesiredState, phase, oomMessage, exitBase string) (proto.RuntimeFailure, string) {
 	exitCode := st.ExitCode
 	failure := proto.RuntimeFailure{Code: proto.ErrorContainerExited, Phase: phase, ExitCode: &exitCode}
 	oom := e.detectOOM(ctx, id, st)
 	if oom {
 		failure.Code, failure.OOMKilled = proto.ErrorContainerOOMKilled, true
 	}
-	out, _ := e.readExitOutput(ctx, id, vramLimitBytes)
+	out, _ := e.readExitOutput(ctx, id, spec.VRAMLimitBytes)
 	if oom || phase == proto.PhaseServing || len(out.causes) > 0 {
 		// A kill for memory and a known failure are their own reason (the
 		// known failure carries its lines as its evidence), and an engine
@@ -186,7 +206,7 @@ func (e *Engine) exitedFailure(ctx context.Context, id string, st runtime.Status
 	if oom {
 		return failure, oomMessage
 	}
-	return failure, out.message(exitBase)
+	return failure, out.message(exitBase, spec)
 }
 
 // attachOutput adds what a container that is still there printed to the

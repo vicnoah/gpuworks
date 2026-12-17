@@ -44,7 +44,7 @@ func TestBuiltinAscendSpecsRunReviewedImages(t *testing.T) {
 				continue
 			}
 			where := model.ModelID + "/" + spec.Name
-			if strings.HasPrefix(spec.Image, systemImageRepository) {
+			if _, runner := runnerTag(spec.Image); runner {
 				continue
 			}
 			card, reviewed := upstreamAscendImages[spec.Image]

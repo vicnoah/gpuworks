@@ -118,6 +118,7 @@ func waitBundle(t *testing.T, m *Manager, id string) Bundle {
 
 func TestBundleCollectsTheWindowRedactedAndSaysWhatItSkipped(t *testing.T) {
 	m, nodes, _ := newManager(t)
+	termForCollections(t, m, time.Second)
 	nodes.online["n-old"] = true
 	nodes.online["n-pick"] = false
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
@@ -258,6 +259,7 @@ func TestBundleCollectsTheWindowRedactedAndSaysWhatItSkipped(t *testing.T) {
 
 func TestBundleRefusesOutOfRangeAndRunsOneAtATime(t *testing.T) {
 	m, _, _ := newManager(t)
+	termForCollections(t, m, time.Second)
 	src := &fakeSources{block: make(chan struct{}), nodeTar: map[string][]byte{"n-run": tarOf(t, map[string]string{"agent.log": ""})}}
 	m.SetSources(src)
 	now := time.Now()
@@ -288,6 +290,59 @@ func TestBundleRefusesOutOfRangeAndRunsOneAtATime(t *testing.T) {
 		t.Fatalf("after the first finished: %v", err)
 	}
 	waitBundle(t, m, again.ID)
+}
+
+// A caller that reads a collection ended may start the next one at once
+// (GWKS-1073): the slot is free before the outcome is written. The hook runs
+// between the two steps; with the outcome written first, the slot was still
+// held there and the next collection was refused as running. A read in
+// between still finds the collection running, not interrupted.
+func TestACollectionFreesItsSlotBeforeItsOutcomeIsWritten(t *testing.T) {
+	m, _, _ := newManager(t)
+	termForCollections(t, m, time.Second)
+	src := &fakeSources{block: make(chan struct{}), nodeTar: map[string][]byte{"n-run": tarOf(t, map[string]string{"agent.log": ""})}}
+	m.SetSources(src)
+	var (
+		firstID  string
+		once     sync.Once
+		hookDone = make(chan struct{})
+		between  Bundle
+		next     Bundle
+		nextErr  error
+	)
+	m.outcomeHook = func(b Bundle) {
+		if b.ID != firstID {
+			return
+		}
+		once.Do(func() {
+			defer close(hookDone)
+			between, _ = m.Bundle(b.ID)
+			next, nextErr = m.StartBundle(context.Background(), BundleRequest{})
+		})
+	}
+	first, err := m.StartBundle(context.Background(), BundleRequest{NodeUUIDs: []string{"n-run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID = first.ID
+	close(src.block)
+	select {
+	case <-hookDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first collection wrote no outcome")
+	}
+	if nextErr != nil {
+		t.Fatalf("a collection started as the first one's outcome was written: %v", nextErr)
+	}
+	if between.State != "running" || between.Code != "" {
+		t.Fatalf("read between the slot and the outcome = %+v, want running", between)
+	}
+	if done := waitBundle(t, m, first.ID); done.State != "ready" {
+		t.Fatalf("first = %+v", done)
+	}
+	if done := waitBundle(t, m, next.ID); done.State != "ready" {
+		t.Fatalf("next = %+v", done)
+	}
 }
 
 func TestFilterLogWindowStopsAtItsBound(t *testing.T) {

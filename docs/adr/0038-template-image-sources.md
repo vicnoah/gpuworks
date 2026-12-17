@@ -4,6 +4,8 @@
 
 > 2026-10-16：决策 5「系统改写规则只作用于系统镜像」由 [ADR 0048](0048-pull-settings.md) 取代：来源规则对所有镜像（含模板声明的来源）按仓库或前缀生效；模板 `image_sources` 仍是镜像的等价副本，排在目录来源之前。
 
+> 2026-12-09：模板改了来源后，存量部署标记「来源已过期」，部署者可显式刷新快照里的来源，见文末 2026-12-09 修订。
+
 ## 背景
 
 平台为镜像准备了一套"系统镜像"机制：镜像目录行的 `registry_sources`、`image_registry_rewrites` 里的 quay / SWR / registry.zstack.ai
@@ -54,3 +56,13 @@ digest 下的副本，节点会在拉取前就拒绝它。
 - 模板 DTO（`GET /inference-templates*`）每个 spec 多一个可选的 `image_sources`；evaluate 的 `acquisition.image.providers` 把模板来源排在最前，
   其 `reason` 为 `image source declared by the inference template`。
 - 导出/克隆模板时来源随 spec 保留；部署页不需要新控件。
+
+## 修订（2026-12-09）：模板来源改了，存量部署标记「来源已过期」并可一键刷新
+
+GWKS-926：决策 8 让部署在快照里记下创建时的模板来源，重启按快照重建候选。模板之后改了来源（例如修正写错的来源），存量部署仍从旧来源拉取，而部署页和模板页都看不出这一点。快照是历史记录（ADR 0022），不在背后改写；但部署者要能看到差异并自己决定是否跟上。
+
+1. **「来源已过期」读时派生，不落库。** 部署满足以下全部条件时为过期：由模板创建（有 `template_id` 与档位名），快照里的镜像与部署当前镜像相同，且仍是该档位现在的 `image`（按 `pullref.SameRef` 比较），而快照记录的 `image_sources` 与档位现在声明的不同（逐项按 `pullref.RefKey` 比较，顺序也算，因为顺序就是拉取顺序）。档位已删除、部署换了镜像（快照不记来源，决策 4），或部署正在删除，都不比较、不标记。部署详情与列表的部署对象带 `image_sources_outdated: true`，为 `false` 时省略。
+2. **读取成本有界。** 档位的 `image` 与 `image_sources` 按模板 id 一次查询读出（同 `TemplateSpecAPIContracts`）。部署列表的快照为全部部署读一次，列表页显示的那一页随 `Fresh` 再读一次，因为模板改来源不会发出部署列表关注的变更。不按部署逐条查询，也不新增列。
+3. **刷新是显式动作。** `POST /api/v1/deployments/{id}/image-sources/refresh`（权限 `deployments.update`）把快照的 `image_sources` 换成档位现在的，快照其余字节不变（`CatalogSelection.SetImageSources`，同 `SetTemplateArgs` 的写法）；写入以读到的快照为条件，且部署不在删除中；期间快照被别的写入改过、或删除已经开始，就重读一次，再被改过返回 409 `DEPLOYMENT_CHANGED`。只改来源，不改镜像、参数或其他模板字段，也不重启实例：下一次拉取（新副本、重启、重建）生效。没有可刷新的内容时返回 409 `DEPLOYMENT_IMAGE_SOURCES_CURRENT`，部署正在删除时返回 409 `DEPLOYMENT_DELETING`。时间线记录 `DEPLOYMENT_IMAGE_SOURCES_REFRESHED{before,after}`。
+4. **控制台只显示与调用。** 部署详情在 `image_sources_outdated` 为真时显示一条提示，写明问题（仍按旧来源拉取）、怎么解决（换成模板当前的来源，下次拉取生效）与操作（刷新按钮）；控制台不比较来源。
+5. **不做的事。** 不自动改写快照，不在模板改动时批量刷新，不改用户自己复制出来的模板（它的来源是那份模板自己的数据）。

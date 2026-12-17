@@ -36,9 +36,12 @@ func parseAscendProcesses(out string) []ComputeProcess {
 	}
 	var procs []ComputeProcess
 	inTable := false
+	hasChipCol := true
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "Process id") {
 			inTable = true
+			cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
+			hasChipCol = len(cells) > 0 && strings.Contains(strings.ToLower(cells[0]), "chip")
 			continue
 		}
 		if !inTable || !strings.HasPrefix(strings.TrimSpace(line), "|") {
@@ -49,11 +52,20 @@ func parseAscendProcesses(out string) []ComputeProcess {
 			continue
 		}
 		ids := strings.Fields(cells[0])
-		if len(ids) < 2 {
-			continue
+		var npu, chip int
+		var errNPU, errChip error
+		if hasChipCol {
+			if len(ids) < 2 {
+				continue
+			}
+			npu, errNPU = strconv.Atoi(ids[0])
+			chip, errChip = strconv.Atoi(ids[1])
+		} else {
+			if len(ids) < 1 {
+				continue
+			}
+			npu, errNPU = strconv.Atoi(ids[0])
 		}
-		npu, errNPU := strconv.Atoi(ids[0])
-		chip, errChip := strconv.Atoi(ids[1])
 		pid, errPID := strconv.Atoi(strings.TrimSpace(cells[1]))
 		if errNPU != nil || errChip != nil || errPID != nil {
 			continue

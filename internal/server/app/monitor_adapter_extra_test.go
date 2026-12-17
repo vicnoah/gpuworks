@@ -324,7 +324,7 @@ func TestMonitorServiceSeriesGroupsByNode(t *testing.T) {
 	fx := buildMonitorFixture(t)
 	svc := newMonitorAPIService(fx.st, fx.ts, func() time.Time { return fx.now }, nil, nil, nil)
 
-	out, err := svc.Series(context.Background(), "gpuworks_gpu_memory_used_bytes", "node", "avg", time.Hour, 30*time.Second)
+	out, _, err := svc.Series(context.Background(), "gpuworks_gpu_memory_used_bytes", "node", "avg", time.Hour, 30*time.Second)
 	if err != nil {
 		t.Fatalf("Series: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestMonitorServiceSeriesGroupsByNode(t *testing.T) {
 		t.Fatalf("series points = %+v", out[0].Points)
 	}
 
-	empty, err := svc.Series(context.Background(), "gpuworks_does_not_exist", "", "avg", time.Hour, 30*time.Second)
+	empty, _, err := svc.Series(context.Background(), "gpuworks_does_not_exist", "", "avg", time.Hour, 30*time.Second)
 	if err != nil {
 		t.Fatalf("Series (unknown metric): %v", err)
 	}

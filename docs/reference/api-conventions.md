@@ -3,6 +3,25 @@
 `/api/v1` 下的接口都遵守本文的约定。新增或修改接口时照此执行，`make check-api-conventions`
 （`scripts/apiconv`）会对能从类型上读出来的部分做检查。逐个接口的说明见 [api.md](api.md)。
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["管理控制面 API (/api/v1/*)"]
+        M1["Web 控制台会话 Cookie"]
+        M2["登录 JWT (/api/v1/auth/login)"]
+        M3["平台 API 令牌 gwp_...（按 read / recoverable / write 限权）"]
+        M1 --> MAPI["节点 / 存储 / 模型 / 部署 / 评测管理"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI 兼容推理网关 (/v1/* 与 /serve/<名称>/*)"]
+        I1["推理服务令牌 gw-...（绑定租户 / 部署范围 / 优先级类）"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **两套凭据不可混用**：管理面 JWT 与平台令牌（`gwp_...`）仅用于 `/api/v1/*`，不能调用 `/v1/*` 推理网关；推理令牌（`gw-...`）仅用于 `/v1/*` 与 `/serve/*`，不能调用管理 API。
+
 ## 示例：登录并查询推理服务列表
 
 GPUWorks 把推理服务的配置和运行实例归在“部署”下。查询部署列表使用 `GET /api/v1/deployments`，
@@ -142,8 +161,12 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
   任意层级都查。接口声明的字段按解码时的大小写不敏感规则比较（`tp` 与 `TP` 是同一个字段）；map 的键（如
   `container_overrides.env` 的变量名）与开放字段里的键按原样比较。agent 发来的请求体（见下）不查。
 - 有具名类型的子对象逐层按同样的规则读，例如部署的 `placement`：`placement.nnodes` 报 `REQUEST_FIELD_UNKNOWN`，
-  `placement.pd.roles.decode.replicas` 同样带完整路径。
-- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`、`container_overrides`），
+  `placement.pd.roles.decode.replicas` 同样带完整路径。部署的 `container_overrides` 也是这样：
+  `container_overrides.extra_mounts[0].readonly` 报 `REQUEST_FIELD_UNKNOWN`（应写 `read_only`），
+  `container_overrides.env.FLAG` 的值不是字符串时报 `REQUEST_FIELD_TYPE`；编辑请求里路径以 `deployment.` 开头。
+  评估把这些问题作为字段错误返回（`ok: false`），创建与编辑回 400，码与路径相同。已存的部署按原样读，
+  草稿只回显这些字段的含义，原样写回仍被接受。
+- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`），
   里面的键由接口按自己的规则判断。放错地方的键回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，
   `params.use` 指出应使用的字段，例如 `quick_params.tensor_parallel_size` 应写成 `placement.tp`，`quick_params.served_model_name` 应写成 `served_name`。
   如果该操作有专用接口，`params.use` 可以给出 HTTP 方法和路径，例如 `PUT /api/v1/deployments/{id}/yield-policy`。
@@ -214,11 +237,29 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
 | `429` | `LOGIN_THROTTLED` | 登录尝试过于频繁，按响应头 `Retry-After` 指定的秒数等待后重试 |
 | `500` / `503` | 由失败原因决定，没有具体原因时为 `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE` | 服务内部出错 / 当前无法提供服务，保留错误内容并检查控制面日志；`AUTH_NOT_CONFIGURED` 表示管理鉴权未配置（`503`） |
 
+### 「仍被使用」的拒绝
+
+删除一个仍被别的对象使用的资源时回 `409`，`code` 是这种资源自己的码（如 `NODE_IN_USE`、`MODEL_IN_USE`、`STORAGE_IN_USE`、`IMAGE_IN_USE`），`params` 按使用者的种类给出（[ADR 0138](../adr/0138-one-set-delete-per-resource.md) 决策 4）：
+
+| 参数 | 含义 |
+|---|---|
+| `<种类>s` | 调用方看得到的使用者，每项 `{id, name}`（部署另带 `state`、`instances`），至多 20 项；只列调用方租户的对象与平台对象。只计数的种类没有这一项 |
+| `<种类>_count` | 使用者总数，含所有租户；大于列表长度时说明还有调用方看不到的使用者 |
+| `deletable_with_<种类>s` | 调用方能否把这些使用者与资源一起删除（如节点、模型的已停止部署：全部已停止、没有实例记录，并且全在调用方的租户里或调用方是平台管理员），只在提供一起删除的码上出现 |
+
+例如模型仍被一个已停止的部署引用：
+
+```json
+{"error": "The model is referenced by a deployment. Delete the related deployments first.", "code": "MODEL_IN_USE", "params": {"count": 1, "deletable_with_deployments": true, "deployment_count": 1, "deployments": [{"id": 12, "instances": 0, "name": "chat", "state": "stopped"}]}}
+```
+
+`NODE_IN_USE`、`MODEL_IN_USE`、`SLURM_CLUSTER_NODES_IN_USE` 另保留 `count`（调用方租户的部署数，列表至多 20 项）和 `other_tenants`（别的租户的部署数，没有时不出现），供旧客户端读取。是否拒绝只在删除的写事务里判定。
+
 客户端先检查 HTTP 状态，再读取 `code` 和 `params`；遇到通用码或不认识的码时，仍须保留并显示 `error`。
 上述约定针对管理 API，推理网关的错误格式见 [OpenAI 兼容网关](openai-gateway.md)。错误码定义见
 `internal/server/api/errors.go`、`errors_<领域>.go`（如镜像目录与更新来源的 `errors_images.go`）与 `internal/server/messages`（通用码在 `messages/http.go`），具体接口还可能返回业务错误码。
 
-集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503）。成员续期证书的成员路由被拒绝时回 `CLUSTER_CERTIFICATE_RENEWAL_REFUSED`（403，成员已被吊销或接纳记录与出示的证书不符，重试无用，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。不是 leader 的成员时钟与 leader 相差超过 30 秒时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_CLOCK_SKEW`，带 `Retry-After`，参数 `offset_ms`、`limit_ms`；请求没有被处理，偏差回到 5 秒以内后成员自行恢复（见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 12）。
+集群注册监听器另用这些码：`CLUSTER_TLS_REQUIRED`（426，注册必须走已完成握手的 HTTPS）、`CLUSTER_REQUEST_INVALID`（400）、`CLUSTER_INVITATION_REQUIRED`（401，注册要用邀请 bearer）、`CLUSTER_IDENTITY_MISMATCH`（409）、`CLUSTER_ADMISSION_REJECTED`（403）、`CLUSTER_UNAVAILABLE`（503）。成员续期证书的成员路由被拒绝时回 `CLUSTER_CERTIFICATE_RENEWAL_REFUSED`（403，成员已被吊销或接纳记录与出示的证书不符，重试无用，见 [ADR 0119](../adr/0119-member-certificate-renewal.md)）。邀请签发走现有管理会话，角色不足时仍是 `ADMINISTRATOR_REQUIRED`。控制面集群升级表结构期间，每个成员对业务请求（包括 `/api/v1/readyz`）回 503 `CLUSTER_UPGRADE_IN_PROGRESS`，带 `Retry-After`；请求没有被处理，升级结束后成员自行恢复。不是 leader 的成员时钟与 leader 相差超过 30 秒时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_CLOCK_SKEW`，带 `Retry-After`，参数 `offset_ms`、`limit_ms`；请求没有被处理，偏差回到 5 秒以内后成员自行恢复（见 [ADR 0109](../adr/0109-member-serving-state.md) 决策 12）。成员的数据被集群恢复取代（看到同一集群更高的代际）时，它对业务请求、agent 接入与 `/api/v1/readyz` 回 503 `CLUSTER_DATA_SUPERSEDED`，不带 `Retry-After`，参数 `generation`、`superseding_generation`、`peer`；成员不会自行恢复，要停掉它、删除旧数据目录后重新加入（见 [ADR 0137](../adr/0137-membership-and-cluster-generation.md)）。
 
 控制面集群的成员在不能提交写入时返回 503（代码 `SERVICE_UNAVAILABLE`）：写入只有持有数据库 leader 的成员能提交而本成员不是，或本成员的业务写入已关闭。此时没有任何内容被提交，集群入口可以把请求改发给别的成员。尚未开放业务的成员对业务路径返回 503，正文是纯文本 `member business service is not ready`，不是 JSON。
 

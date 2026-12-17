@@ -11,16 +11,41 @@ import (
 
 // SignInOutcome is how a sign-in through an identity source ends: a ticket to
 // redeem at /api/v1/auth/complete, or a refusal (one of
-// messages.SignInRefusals) with its params for the sign-in page. This package
-// makes it (Accounts.Outcome, Registry.Refusal), and the API's sign-in
-// finisher (api.SignInFinisher) turns it into the browser's next stop. Err is
-// what the sign-in answered, for the log.
+// messages.SignInRefusals) with its params for the sign-in page. Only this
+// package makes one (Accounts.Outcome, Accounts.OutcomeWithoutProvisioning,
+// Registry.Refusal), so the ticket, the refusal and its params are always the
+// core's (ADR 0135 decision 6); the zero value is SERVICE_UNAVAILABLE. The
+// API's sign-in finisher (api.SignInFinisher) turns it into the browser's
+// next stop.
 type SignInOutcome struct {
-	Ticket  string
-	Refusal string
-	Params  map[string]any
-	Err     error
+	source  string
+	ticket  string
+	refusal string
+	params  map[string]any
+	err     error
 }
+
+// Source is the identity source the outcome was computed for; "" for the
+// zero value and for a refusal of a source its module did not declare.
+func (o SignInOutcome) Source() string { return o.source }
+
+// Ticket is the one-time ticket to redeem; "" for a refusal.
+func (o SignInOutcome) Ticket() string { return o.ticket }
+
+// Refusal is the code the sign-in page shows: "" with a ticket, and
+// SERVICE_UNAVAILABLE for the zero value.
+func (o SignInOutcome) Refusal() string {
+	if o.ticket == "" && o.refusal == "" {
+		return messages.ErrorServiceUnavailable
+	}
+	return o.refusal
+}
+
+// Params are the refusal's params, bounded where the core made them.
+func (o SignInOutcome) Params() map[string]any { return o.params }
+
+// Err is what the sign-in answered, for the log.
+func (o SignInOutcome) Err() error { return o.err }
 
 // Entry is a sign-in entry an extension offers on the sign-in page: a button
 // that sends the browser through the core's /api/v1/auth/sign-in/start to
@@ -75,7 +100,7 @@ func (r *Registry) Entries() []Offered { return slices.Clone(r.entries) }
 // sign-in.
 func (r *Registry) Refusal(owner, source string, cause error) (out SignInOutcome, owned bool) {
 	if !r.Owns(owner, source) {
-		return SignInOutcome{Refusal: messages.ErrorServiceUnavailable}, false
+		return SignInOutcome{refusal: messages.ErrorServiceUnavailable}, false
 	}
 	label := source
 	for _, e := range r.entries {

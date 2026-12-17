@@ -79,10 +79,17 @@ A build with the cluster runtime does not link go-dqlite v3.0.4, which this repo
    The last item is a separate, clear defect with a small change and can be offered on its own; the first three involve how TLS is closed and the shared connection pool, and their design will be discussed. Once upstream accepts and releases them, the patch shrinks and the matching gate here can go.
 
 <!-- translation-source-sha256: 5dd1ce7d0b53876b68679ff6b774ce3a82152849b9383af74dc144c03746f324 # ADR 0080: The Cluster Engine Is Compiled into the Server Through a Runtime Interface, No Longer Split by a Build Tag -->
+
 <!-- translation-source-sha256: 4103504fb1298a90d3160d3ac99ef63697b8a84f22ea97f64b71e97d93d51a26 ## Background -->
+
 <!-- translation-source-sha256: 75e74533eb81145b5d817a2e7e927066170399600182f332f7cc8bd23764db50 ## Decision -->
+
 <!-- translation-source-sha256: c6fed4c9f857e3898a70c476044db3d0fee4794b858f2924ca3303c963d8b947 ## Implementation Order -->
+
 <!-- translation-source-sha256: ab7baf2e9d3e4ee7cbba4221690966c5fadb7913143c2abde0587e1e25e52295 ## Trade-offs -->
+
 <!-- translation-source-sha256: 2b70cc6451cb5f5dca0dc26734429451ce5d72a3c795dc503e65f520ac4f0afa ## Consequences -->
+
 <!-- translation-source-sha256: 31feaa19aaeef872f69a256c1d807fcbd618ee19fcfecc831364579e7e2fc3ba ## Implementation Status -->
+
 <!-- translation-source-sha256: ef1b00bc085db188916fa566331772018ac57cf3d57e61bbab2c539ea4baa78d ## Amendment (2026-12-04): The Cases That Need the Patched go-dqlite Client -->

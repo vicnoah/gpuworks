@@ -32,7 +32,7 @@ func TestBatchConsoleSaysWhyRequestsWait(t *testing.T) {
 	w, _ := mw.CreateFormFile("file", "my.jsonl")
 	_, _ = io.WriteString(w, twoLines)
 	_ = mw.Close()
-	created, err := console.CreateFromUpload(caller, multipart.NewReader(&buf, mw.Boundary()))
+	created, err := console.CreateFromUpload(t.Context(), caller, multipart.NewReader(&buf, mw.Boundary()))
 	if err != nil {
 		t.Fatal(err)
 	}

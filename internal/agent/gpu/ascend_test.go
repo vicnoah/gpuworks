@@ -370,13 +370,29 @@ func TestRuntimeInjection(t *testing.T) {
 // than of the build host's /dev.
 func withDeviceNodes(t *testing.T, present ...string) {
 	t.Helper()
-	previous := deviceNodeExists
-	t.Cleanup(func() { deviceNodeExists = previous })
+	previous := resolveDeviceNodes
+	t.Cleanup(func() { resolveDeviceNodes = previous })
 	set := make(map[string]bool, len(present))
 	for _, path := range present {
 		set[path] = true
 	}
-	deviceNodeExists = func(path string) bool { return set[path] }
+	resolveDeviceNodes = func(path string) []string {
+		if set[path] {
+			return []string{path}
+		}
+		return nil
+	}
+}
+
+func withHostPaths(t *testing.T, present ...string) {
+	t.Helper()
+	previous := hostPathExists
+	t.Cleanup(func() { hostPathExists = previous })
+	set := make(map[string]bool, len(present))
+	for _, path := range present {
+		set[path] = true
+	}
+	hostPathExists = func(path string) bool { return set[path] }
 }
 
 func TestRuntimeInjectionForDriverNerdctl(t *testing.T) {
@@ -504,5 +520,133 @@ func TestNerdctlInjectionPassesOnlyTheDeviceNodesTheHostHas(t *testing.T) {
 	asc = (&AscendProber{}).RuntimeInjectionForDriver([]int{3}, runtime.TargetNamed("nerdctl"))
 	if strings.Join(asc.Grant.DockerDeviceArgs(), ",") != "--device,/dev/davinci3" {
 		t.Fatalf("device args without any shared node = %+v", asc.Grant.DockerDeviceArgs())
+	}
+}
+
+func TestAscendInjectionExpandsDeviceDirsAndMountsOptionalURMA(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"dev/davinci_manager",
+		"dev/ummu/tid",
+		"dev/uburma/udmac1",
+		"dev/uburma/udmac0",
+		"dev/uburma/subdir/udmac2",
+		"usr/lib64/urma/liburma-udma.so",
+	} {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Empty nested directory must not leak into device args.
+	if err := os.MkdirAll(filepath.Join(root, "dev/uburma/emptysub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	prevRoot := hostRoot
+	prevOnHost := cliOnHost.Swap(true)
+	hostRoot = root
+	t.Cleanup(func() {
+		hostRoot = prevRoot
+		cliOnHost.Store(prevOnHost)
+	})
+
+	for _, driver := range []string{"nerdctl", "kube"} {
+		asc := (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed(driver))
+		wantArgs := []string{
+			"--device", "/dev/davinci0",
+			"--device", "/dev/davinci_manager",
+			"--device", "/dev/ummu/tid",
+			"--device", "/dev/uburma/subdir/udmac2",
+			"--device", "/dev/uburma/udmac0",
+			"--device", "/dev/uburma/udmac1",
+		}
+		if strings.Join(asc.Grant.DockerDeviceArgs(), ",") != strings.Join(wantArgs, ",") {
+			t.Fatalf("%s device args = %+v, want %+v", driver, asc.Grant.DockerDeviceArgs(), wantArgs)
+		}
+		foundURMA := false
+		for _, m := range asc.Mounts {
+			if m.Source == "/usr/lib64/urma" && m.Target == "/usr/lib64/urma" && m.ReadOnly {
+				foundURMA = true
+			}
+		}
+		if !foundURMA {
+			t.Fatalf("%s mounts missing read-only /usr/lib64/urma: %+v", driver, asc.Mounts)
+		}
+	}
+
+	// Docker continues to rely on Ascend Docker Runtime and carries no extra mounts.
+	dockerInj := (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("docker"))
+	if len(dockerInj.Mounts) != 0 {
+		t.Fatalf("docker injection must not carry optional URMA mounts: %+v", dockerInj.Mounts)
+	}
+
+	// Empty device directory and absent /usr/lib64/urma produce neither device args nor URMA mount.
+	emptyRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(emptyRoot, "dev/uburma"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostRoot = emptyRoot
+	asc := (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("nerdctl"))
+	if strings.Join(asc.Grant.DockerDeviceArgs(), ",") != "--device,/dev/davinci0" {
+		t.Fatalf("empty /dev/uburma leaked into device args: %+v", asc.Grant.DockerDeviceArgs())
+	}
+	for _, m := range asc.Mounts {
+		if m.Source == "/usr/lib64/urma" {
+			t.Fatalf("absent /usr/lib64/urma leaked into mounts: %+v", asc.Mounts)
+		}
+	}
+}
+
+func TestAscendOptionalURMAMountSkippedWhenAbsent(t *testing.T) {
+	withDeviceNodes(t, "/dev/davinci_manager")
+	withHostPaths(t) // /usr/lib64/urma absent
+	asc := (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("nerdctl"))
+	for _, m := range asc.Mounts {
+		if m.Source == "/usr/lib64/urma" {
+			t.Fatalf("unexpected /usr/lib64/urma mount when absent: %+v", asc.Mounts)
+		}
+	}
+	withHostPaths(t, "/usr/lib64/urma")
+	asc = (&AscendProber{}).RuntimeInjectionForDriver([]int{0}, runtime.TargetNamed("kube"))
+	found := false
+	for _, m := range asc.Mounts {
+		if m.Source == "/usr/lib64/urma" && m.Target == "/usr/lib64/urma" && m.ReadOnly {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected read-only /usr/lib64/urma mount when present: %+v", asc.Mounts)
+	}
+
+	// udocker (ViewHost) also receives the optional /usr/lib64/urma mount from
+	// the same Ascend prober list instead of duplicating paths in udocker.
+	p := &AscendProber{runner: func(_ context.Context, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "info":
+			return ascendInfo26Sample, nil
+		case "info -m":
+			return "NPU ID  Chip ID  Chip Logic ID  Chip Name\n2  0  0  Ascend 910B4\n", nil
+		default:
+			return "", fmt.Errorf("unexpected args: %v", args)
+		}
+	}}
+	ud := p.RuntimeInjectionForDriver([]int{2}, runtime.TargetNamed("udocker"))
+	found = false
+	for _, m := range ud.Mounts {
+		if m.Source == "/usr/lib64/urma" && m.Target == "/usr/lib64/urma" && m.ReadOnly {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected udocker read-only /usr/lib64/urma mount when present: %+v", ud.Mounts)
+	}
+	withHostPaths(t)
+	ud = p.RuntimeInjectionForDriver([]int{2}, runtime.TargetNamed("udocker"))
+	if len(ud.Mounts) != 0 {
+		t.Fatalf("expected no udocker mounts when /usr/lib64/urma absent: %+v", ud.Mounts)
 	}
 }

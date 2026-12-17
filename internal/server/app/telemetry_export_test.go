@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/tracecontext"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
@@ -27,7 +29,7 @@ import (
 // to loopback collectors.
 func mustTelemetry(t *testing.T, st *store.Store) *telemetryService {
 	t.Helper()
-	svc, err := newTelemetryWithPrivateHosts(st, func() []string { return []string{"127.0.0.1"} })
+	svc, err := newTelemetryWithPrivateHosts(replicated.NewGroup(slog.New(slog.DiscardHandler)), st, func() []string { return []string{"127.0.0.1"} })
 	if err != nil {
 		t.Fatal(err)
 	}

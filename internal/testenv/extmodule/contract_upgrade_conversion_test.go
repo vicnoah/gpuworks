@@ -211,7 +211,11 @@ func conversionFixtureFor(layout selfinstall.Layout, archive string, opt cli.Opt
 		dir:  filepath.Dir(layout.Dir),
 	}
 	deps := selfinstall.Deps{
-		Run:            f.run,
+		Run: f.run,
+		// The running server's command line, as the unit above starts it:
+		// a console upgrade starts the staged release with it once before
+		// it stops this one (the start preflight, docs/adr/0040).
+		ServeArgs:      []string{"serve", "--config", layout.ConfigPath()},
 		Now:            func() time.Time { return time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC) },
 		Sleep:          func(context.Context, time.Duration) {},
 		Euid:           os.Geteuid,
@@ -303,7 +307,7 @@ func TestAcmeUpgradeConvertsThroughTheSeam(t *testing.T) {
 	if !exists(filepath.Join(f.layout.DataDir, "gpuworks.db.dqlite", "converted")) || exists(filepath.Join(f.layout.DataDir, "gpuworks.db")) {
 		t.Fatal("the database was not converted")
 	}
-	if got := read(t, filepath.Join(f.layout.DataDir, ".gpuworks-sqlite-import-acme", "original.db")); got != "sqlite database" {
+	if got := read(t, filepath.Join(f.layout.DataDir, ".gpuworks-sqlite-import-acme", "original.db")); got != sqliteDatabase(t) {
 		t.Fatalf("archived source = %q", got)
 	}
 	if got := read(t, filepath.Join(f.layout.Dir, "gpuworks-dqlite")); !strings.Contains(got, "acme database helper") {
@@ -313,7 +317,7 @@ func TestAcmeUpgradeConvertsThroughTheSeam(t *testing.T) {
 		t.Fatal("the binary is not acme's")
 	}
 	members := snapshot(t, report.Backup)
-	if members["data/gpuworks.db"] != "sqlite database" || !strings.Contains(members["bin/gpuworks"], "=community") {
+	if members["data/gpuworks.db"] != sqliteDatabase(t) || !strings.Contains(members["bin/gpuworks"], "=community") {
 		t.Fatalf("snapshot = %v", members)
 	}
 	if entries := history(t, f.layout); len(entries) != 1 || entries[0].Result != "ok" || entries[0].ReleaseID != "v2.0.0" {
@@ -349,7 +353,7 @@ func TestAcmeUpgradeConversionFailures(t *testing.T) {
 				if !errors.As(err, &product) || product.Code() != "ACME_DATABASE_CONVERSION_"+reason || !strings.Contains(err.Error(), "nothing was changed") {
 					t.Fatalf("err = %v", err)
 				}
-				if f.run.ran("sudo systemctl stop") || !strings.Contains(read(t, f.layout.Binary()), "=community") || read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != "sqlite database" {
+				if f.run.ran("sudo systemctl stop") || !strings.Contains(read(t, f.layout.Binary()), "=community") || read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != sqliteDatabase(t) {
 					t.Fatalf("a refused upgrade changed something: %v", f.run.cmds)
 				}
 				if backups, _ := filepath.Glob(filepath.Join(f.layout.BackupsDir, "*.tar.gz")); len(backups) != 0 {
@@ -383,7 +387,7 @@ func TestAcmeUpgradeConversionFailures(t *testing.T) {
 			t.Fatalf("the service was started: %v", f.run.cmds)
 		}
 		members := snapshot(t, report.Backup)
-		if members["data/gpuworks.db"] != "sqlite database" || members["data/master.key"] != "key" || !strings.Contains(members["bin/gpuworks"], "=community") {
+		if members["data/gpuworks.db"] != sqliteDatabase(t) || members["data/master.key"] != "key" || !strings.Contains(members["bin/gpuworks"], "=community") {
 			t.Fatalf("the snapshot named for the way back = %v", members)
 		}
 		entries := history(t, f.layout)
@@ -407,7 +411,7 @@ func TestAcmeUpgradeToACommunityReleaseRollsBackAsBefore(t *testing.T) {
 	if !strings.Contains(read(t, f.layout.Binary()), releaseEnv+"=v1.0.0") {
 		t.Fatalf("binary after the rollback = %q", read(t, f.layout.Binary()))
 	}
-	if read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != "sqlite database" || exists(filepath.Join(f.layout.DataDir, "gpuworks.db.dqlite")) {
+	if read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != sqliteDatabase(t) || exists(filepath.Join(f.layout.DataDir, "gpuworks.db.dqlite")) {
 		t.Fatal("the database changed")
 	}
 	if f.run.ran(f.layout.Binary() + " " + selfinstall.ServiceStoppedStepsCommand + " check") {
@@ -453,10 +457,13 @@ func TestAcmeConsoleUploadRollsBackFromTheSnapshotWithTheHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer archive.Close()
-	snapshot := func(dest string) error { return os.WriteFile(dest, []byte("sqlite database"), 0o600) }
+	snapshot := func(dest string) error { return os.WriteFile(dest, []byte(sqliteDatabase(t)), 0o600) }
 	up, err := f.installer.StageSelectedInService(context.Background(), "v1.0.0", archive, selfinstall.InServiceDatabase{Snapshot: snapshot}, "admin", "", "attempt-1")
 	if err != nil {
 		t.Fatalf("stage: %v", err)
+	}
+	if !f.run.ran(filepath.Join(f.layout.TmpDir(), "gpuworks.new") + " serve --config " + f.layout.ConfigPath()) {
+		t.Fatalf("the staged release was not started once with the server's arguments: %q", f.run.cmds)
 	}
 	if err := os.WriteFile(filepath.Join(f.layout.DataDir, "gpuworks.db-wal"), []byte("written after staging"), 0o600); err != nil {
 		t.Fatal(err)
@@ -475,7 +482,7 @@ func TestAcmeConsoleUploadRollsBackFromTheSnapshotWithTheHint(t *testing.T) {
 	if !strings.Contains(err.Error(), "install --dir "+f.layout.Dir) || !strings.Contains(err.Error(), "upgrade --archive") {
 		t.Fatalf("the refusal does not give the way forward: %v", err)
 	}
-	if read(t, filepath.Join(f.layout.DataDir, "gpuworks.db-wal")) != "written after staging" || read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != "sqlite database" {
+	if read(t, filepath.Join(f.layout.DataDir, "gpuworks.db-wal")) != "written after staging" || read(t, filepath.Join(f.layout.DataDir, "gpuworks.db")) != sqliteDatabase(t) {
 		t.Fatal("the rollback touched the database")
 	}
 	if !strings.Contains(read(t, f.layout.Binary()), releaseEnv+"=v1.0.0") {

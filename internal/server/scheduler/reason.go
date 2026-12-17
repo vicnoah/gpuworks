@@ -100,10 +100,42 @@ func reasonMemoryShortfall(req Request, gpus []GPU, tp int, need int64, estimate
 			params["foreign_headroom_bytes"], params["foreign_headroom_gib"] = headroom, gib(headroom)
 		}
 	}
+	if estimated && req.UtilizationIsShare && req.PerGPULimitBytes == 0 && !binding.SharedByMemory &&
+		available < required && higherUtilizationCanFit(req, binding, required) {
+		// The weight-derived startup estimate already includes sharded model and encoder weights.
+		weights := required - reserveFor(req)
+		params["card_bytes"], params["card_gib"] = binding.MemoryTotal, gib(binding.MemoryTotal)
+		params["weights_bytes"], params["weights_gib"] = weights, gib(weights)
+		weightsFit := weights <= available
+		params["weights_fit"] = weightsFit
+		cause := "Weights exceed the budget"
+		if weightsFit {
+			cause = "Weights fit but startup overhead exceeds the remaining budget"
+		}
+		return Reason{Code: ReasonGPUUtilizationTooLow, Params: params,
+			Message: fmt.Sprintf("gpu_memory_utilization=%g allows %s GiB per GPU on a %s GiB card. Weights require %s GiB per GPU and total estimated startup requires %s GiB. %s. Increase gpu_memory_utilization and re-evaluate.", req.GPUMemUtil, gib(available), gib(binding.MemoryTotal), gib(weights), gib(required), cause)}
+	}
 	if estimated && memoryContractHint(req, binding, required) {
 		params[ParamMemoryContractHint] = true
 	}
 	return Reason{Code: ReasonNoFit, Params: params}
+}
+
+func higherUtilizationCanFit(req Request, binding GPU, required int64) bool {
+	ceiling := req.MaxGPUMemUtil
+	if ceiling <= 0 {
+		ceiling = 1
+	}
+	if req.GPUMemUtil >= ceiling {
+		return false
+	}
+	current := reserveFor(req)
+	req.GPUMemUtil = ceiling
+	reserve := req.ReserveAtMax
+	if reserve == 0 {
+		reserve = reserveFor(req)
+	}
+	return required-current+reserve <= int64(float64(binding.MemoryTotal)*ceiling)
 }
 
 // ParamMemoryContractHint marks a no_fit reason whose figure is the
@@ -298,6 +330,12 @@ func TargetLaunchRefusal(err error) (*Reason, bool) {
 	if product.Code() == messages.ErrorAcceleratorDeviceSelectionRequired {
 		reason := Reason{Code: ReasonAcceleratorDeviceSelectionRequired, Params: product.Params()}
 		return &reason, true
+	}
+	if product.Code() == messages.ErrorPDMooncakeImageUnsupported {
+		return &Reason{Code: ReasonPDMooncakeImageUnsupported, Params: product.Params()}, true
+	}
+	if product.Code() == messages.ErrorDGPUQuotaImageUnsupported {
+		return &Reason{Code: ReasonDGPUQuotaImageUnsupported, Params: product.Params()}, true
 	}
 	if product.Code() != messages.ErrorAcceleratorFeatureUnsupported {
 		return nil, false

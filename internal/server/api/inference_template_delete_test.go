@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -67,7 +68,7 @@ func TestInferenceTemplateDeleteWholeTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = deleteTemplate(custom, http.StatusConflict)
-	if !strings.Contains(body, `"code":"INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE"`) || !strings.Contains(body, `"deployments":"active-pin"`) {
+	if !strings.Contains(body, `"code":"INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE"`) || !strings.Contains(body, fmt.Sprintf(`"deployment_count":1,"deployments":[{"id":%d,"name":"active-pin"}]`, pin.ID)) {
 		t.Fatalf("missing deployment reference: %s", body)
 	}
 	checkBothSpecs(custom)
@@ -154,7 +155,7 @@ func TestInferenceTemplateDeleteUserSpecScenarios(t *testing.T) {
 	}
 	// Removing the final spec would remove that pinned template as well.
 	rec := call("acme/useronly", "solo")
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE"`) || !strings.Contains(rec.Body.String(), `"deployments":"legacy-pin"`) {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"INFERENCE_TEMPLATE_DEPLOYMENT_REFERENCE"`) || !strings.Contains(rec.Body.String(), fmt.Sprintf(`"deployment_count":1,"deployments":[{"id":%d,"name":"legacy-pin"}]`, legacy.ID)) {
 		t.Fatalf("last spec with legacy pin: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if survivor, err := st.InferenceModelByModelID("acme/useronly"); err != nil || len(survivor.Specs) != 1 || survivor.Specs[0].ID != model.Specs[0].ID {
@@ -215,7 +216,7 @@ func TestInferenceTemplateDeleteUserSpecRefusesWhileReferenced(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/inference-templates/spec?model_id=acme%2Fbase&spec=tuned", nil)
 	rec := httptest.NewRecorder()
 	h.deleteInferenceTemplateSpec(rec, req)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"INFERENCE_SPEC_DEPLOYMENT_REFERENCE"`) || !strings.Contains(rec.Body.String(), `"spec":"tuned"`) || !strings.Contains(rec.Body.String(), `"deployments":"pinned"`) {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"INFERENCE_SPEC_DEPLOYMENT_REFERENCE"`) || !strings.Contains(rec.Body.String(), `"spec":"tuned"`) || !strings.Contains(rec.Body.String(), fmt.Sprintf(`"deployment_count":1,"deployments":[{"id":%d,"name":"pinned"}]`, pinner.ID)) {
 		t.Fatalf("in-use status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	// a deleting deployment no longer pins

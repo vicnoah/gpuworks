@@ -140,12 +140,18 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	edit.Next = next
+	if edit.Wake {
+		// The wake is an operator's order like POST /wake: a sleep's guard
+		// counts how long it has to land from this entry.
+		edit.WakeRecord = a.wakeOrdered(r)
+	}
 	if !sameRequirementSets(reqs, nextReqs) {
 		edit.Requirements = nextReqs
 	}
 	retired, err := a.d.Store.EditDeployment(dep, reqs, edit)
 	if err != nil {
 		switch {
+		case writeTenantDisabled(w, err):
 		case errors.Is(err, store.ErrStateChanged):
 			writeProductError(w, http.StatusConflict, ErrorDeploymentChanged, "the deployment changed while the edit was written; read the draft again", nil)
 		case errors.Is(err, store.ErrNotFound):
@@ -287,6 +293,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateHealthCheckThreshold(req); err != nil {
 		return bad(err)
 	}
+	if err := deployment.ValidateRequestContainerOverrides(req.ContainerOverrides, "deployment."); err != nil {
+		return bad(err)
+	}
 	if err := a.deployments().ValidateMountModels(req); err != nil {
 		return bad(err)
 	}
@@ -302,7 +311,6 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// below; a multi-node or PD one keeps its own, with the vendor a new
 	// image settled.
 	nextReqs := settledReqs
-	node, _ := a.d.Store.NodeWithGPUs(nodeUUIDOf(a.d.Store, dep.NodeID))
 	if shape == deploymentShapeSingle {
 		if deployment.IsAutomaticPlacement(req) {
 			// The node an automatic draft's evaluation picked is the form's
@@ -315,12 +323,25 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 			return nil, nil, useCaseStatus(err), err
 		}
 		next.PlacementStrategy = strategy
-		if pinned, ok := planning.PinnedNode(nextReqs); ok {
-			if node, err = a.deployments().RequestNode(pinned); err != nil {
+	}
+	var node *store.Node
+	if pinned, ok := planning.PinnedNode(nextReqs); ok && shape == deploymentShapeSingle {
+		node, err = a.deployments().RequestNode(pinned)
+		if err != nil {
+			var refused *messages.ProductError
+			if errors.As(err, &refused) {
 				return bad(err)
 			}
-			next.NodeID = node.ID
+			return internal(err)
 		}
+		next.NodeID = node.ID
+	} else if id := deployment.PriorityNodeID(dep); id != 0 {
+		node, err = a.d.Store.NodeByID(id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return internal(err)
+		}
+	}
+	if shape == deploymentShapeSingle {
 		next.Replicas = req.Replicas
 		next.VRAMLimitBytes = gibBytes(req.VRAMLimitGiB)
 		next.PartitionBackend = ""
@@ -384,6 +405,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	launch, err := deploy.Materialize(deploy.MaterializeInput{
 		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset,
 		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
+		FieldRoot: "deployment.",
 	})
 	if err != nil {
 		return bad(err)
@@ -423,7 +445,13 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.CheckEditPinnedParallelism(engine.Name(), req, launch, dep); err != nil {
 		return bad(err)
 	}
-	next.ContainerOverrides = keepEquivalentJSON(dep.ContainerOverrides, jsonStr(req.ContainerOverrides))
+	storedOverrides, err := storedObject(dep.ContainerOverrides)
+	if err != nil {
+		return internal(err)
+	}
+	if !sameJSON(deployment.DraftContainerOverrides(storedOverrides), deployment.DraftContainerOverrides(req.ContainerOverrides)) {
+		next.ContainerOverrides = jsonStr(req.ContainerOverrides)
+	}
 	if image := strings.TrimSpace(req.Image); image != "" {
 		// The snapshot keeps the template's image: its pull sources apply
 		// only while the deployment runs that image (ImageSourcesFor).
@@ -433,7 +461,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// judges it: the platform's CUDA image below a node's driver floor, or
 	// an image the node's platform cannot run, is refused (ADR 0019).
 	if next.Image != dep.Image || next.NodeID != dep.NodeID || !sameRequirementSets(reqs, nextReqs) {
-		if err := a.deployments().AdmitEditedImage(engine.Name(), next.Image, req); err != nil {
+		if err := a.deployments().AdmitEditedImage(engine.Name(), next.Image, req, dep); err != nil {
 			if deployment.KindOf(err) == deployment.KindInvalid {
 				return bad(err)
 			}
@@ -465,7 +493,8 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	// edited launch still allows it; turning it on is asked for explicitly.
 	// What is stored is the switch the launch runs with, the value the
 	// draft states (deployment.TurnOffUnrunPriorityScheduling).
-	priority := deployment.PrioritySchedulingForCommand(engine.Name(), req.TargetVendor, shape == deploymentShapePD, launch.TemplateResidual, launch.UserResidual, overrides, snapshot.Entrypoint)
+	priorityVendor := planning.RequirementVendor(planning.WithNodeVendor(nextReqs, node))
+	priority := deployment.PrioritySchedulingForCommand(engine.Name(), priorityVendor, shape == deploymentShapePD, launch.TemplateResidual, launch.UserResidual, overrides, snapshot.Entrypoint)
 	requested := req.PriorityScheduling
 	if requested == nil {
 		kept := dep.PriorityScheduling && priority.OK

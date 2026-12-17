@@ -47,3 +47,49 @@ AI 助手一直只读：模型经提问者身份读平台 API（`call_api`），
 - `internal/server/api/testdata/route_answers.golden` 增加 `recoverable_token` 一列。
 - `internal/server/aihelper/changes_test.go`：四种模式的判定、`change_api` 的执行、挂起与拒绝、一轮的挂起上限、`call_api` 只做预演、挂起后回答收尾、确认后的改动先执行并在失败处停下、流式的 `action` 事件。
 - `internal/server/app/aiservice_changes_test.go`：模式进入系统提示与工具列表，挂起的改动以事件流出，确认后执行并把结果交还模型。
+
+## 补充（2026-12-09）：交出凭据或打开会话的 GET 不算读（GWKS-1020）
+
+背景：决策 1 把 GET 一律算作 `read`。有三处 GET 并不是读，所以 `read` 令牌也能拿到：
+- 终端 `GET /nodes/{uuid}/terminal` 升级为 WebSocket，打开节点或容器的 root shell。
+- `GET /kube/clusters/{uuid}/manifest` 和 `GET /slurm/clusters/{uuid}/setup` 交出集群的接入令牌。
+- 集群列表、Slurm 列表和节点详情里也有带凭据的字段，同样会交给 `read` 令牌：前两者是 apply、verify、setup、check、remove、uninstall 命令，节点详情是节点令牌（也就是 agent 的身份）和安装命令。
+
+决策（定义变更）：
+
+1. **终端只接受登录会话**：挂在 `sessionOnly` 下，平台令牌（`write` 也一样）一律回 `403 PLATFORM_TOKEN_NOT_ALLOWED`。此前 `write` 令牌能开终端，这是行为变化。
+2. **交出凭据的 GET 登记影响等级**：`route_effects.go` 的 `credentialReads` 表把上面两条登记为 `irreversible`，GET 只有不在表里时才算 `read`。理由：拿到接入令牌的人能往平台接入机器，之后的请求撤不回，符合决策 1「拿不准的一律记为 `irreversible`」。所以 `read` 和 `recoverable` 令牌都拿不到，前者回 `PLATFORM_TOKEN_READ_ONLY`，后者回 `PLATFORM_TOKEN_RECOVERABLE_ONLY`。动作的影响等级（DTO 投影所用）把这类 GET 一并算进去。`GET /slurm/clusters/{uuid}/script` 不登记：脚本里的令牌已经换成占位符。
+3. **带凭据的字段按 `Claims.Offers` 投影**：
+   - 集群与 Slurm 条目的命令字段，看调用方是否被提供 `clusters.manage`；
+   - 节点详情的 `token`、`install_command`，看是否被提供 `nodes.access`。
+
+   这两个动作都含不可恢复的路由，所以只有 `write` 令牌和登录会话能拿到，其余字段不变。返回条目的写接口同样按此投影：`recoverable` 令牌改条目时，响应里没有 apply 命令。
+4. **守护**：
+   - `TestEveryUpgradingRouteTakesOnlyASession` 从源码里找出调用 `websocket.Accept` 的处理器（经包内函数间接调用的也算），它挂载的路由必须拒绝所有平台令牌，或登记了影响等级。
+   - `TestNoGETHandsANarrowTokenACredential` 用 `read` 和 `recoverable` 令牌遍历路由清单里的每条 GET（`{uuid}` 换成夹具里每个实体），响应里出现节点令牌、集群接入令牌或 SSH 密码与私钥就失败。新加的路由不用登记也会被检查。
+
+   不在范围内：流式响应（SSE、日志跟随）前半秒之后写出的内容；企业版的扩展路由，由企业版按同样做法补。
+
+## 补充（2026-12-10）：动作的影响等级逐条登记，不再从路由推导（GWKS-1021）
+
+背景：决策 2 让 DTO 上的可操作字段和控制台清单的 `actions` 按「动作所含路由中最高的等级」投影，补充（2026-12-09）的决策 2 又把交出凭据的 GET 算进去。推导只看核心路由里的非 GET 路由和 `credentialReads`，有三处算低了，结果 `read` 与 `recoverable` 令牌被提供了它们一发请求就会被拒的动作：
+- 方法为 `*` 的路由被跳过：`playground.use` 只挂在 `* /playground/v1/*` 上，推导成 `read`，而请求按路由判定时它的 POST 是 `irreversible`。
+- 路由看不出动作做了什么：`nodes.terminal` 的终端只接受登录会话，`batches.submit` 的 `/v1` 路由不在核心路由里，`apikeys.manage_all` 只由处理器在请求的一部分上检查。
+- 还没有路由的动作（`tenants.manage`、`held_actions.*`、`audit.read`、`audit.verify`）一律推导成 `read`。
+
+请求按路由判定（`tokensWithinScope`）不受影响，这些令牌本来就拿不到这些操作；错的是提供给它们的东西。
+
+决策（定义变更）：
+
+1. **每个动作在 `internal/server/api/action_effects.go` 登记影响等级**，DTO 的可操作字段、控制台清单的 `actions` 与 `Claims.Offers` 都读这张表，替代决策 2「按动作所含路由中最高的等级投影」和补充（2026-12-09）决策 2 的最后一句。表里没有的动作按 `irreversible` 处理。
+2. **登记的等级不低于它的核心路由**：方法为 `*` 的路由按 GET 和 `route_effects.go` 为同一路径登记的每个方法计算，交出凭据的 GET 按 `credentialReads` 计算。与路由相同的不写理由；高于路由的、没有核心路由的，在行里写明理由。
+3. **没有自己路由或路由看不出的动作**，按决策 1「拿不准的一律记为 `irreversible`」：
+   - `irreversible`：`playground.use`（推导的等级被纠正，不需理由）、`nodes.terminal`、`batches.submit`、`apikeys.manage_all`、`tenants.manage`、`held_actions.decide`、`held_actions.collect`、`held_actions.cancel`。
+   - `read`：`batches.read_all`、`audit.read`、`audit.verify`、`held_actions.read`。
+   等待中的路由上线时，按决策 2 核对：路由比登记的高就必须调高。
+4. **行为变化**：`read` 与 `recoverable` 令牌不再被提供上面八个 `irreversible` 动作（控制台清单的 `actions`，以及按这些动作投影的 DTO 字段）。登录会话与 `write` 令牌不变；请求的放行矩阵不变。
+5. **守护**：
+   - `TestEveryActionHasADeclaredEffect`：词表里每个动作都有一行，表里没有词表外的动作。
+   - `TestDeclaredActionEffectsAreNotBelowTheirRoutes`：按决策 2 逐条核对，`/v1` 批处理的写路由所对应的动作不能是 `read`。
+   - `TestActionsBeyondTheirRoutesAreIrreversible`：上面的名单手写一份，把某行调回 `read` 就会失败。
+   - `TestConsoleManifestActionsStayWithinTheTokensScope`：清单对每个动作的提供与按登记等级判定的结果一致，原先为这几个动作留的豁免删去。

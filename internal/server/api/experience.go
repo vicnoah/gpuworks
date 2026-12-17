@@ -23,7 +23,49 @@ type Experience interface {
 	RotatePassword(ctx context.Context) error
 }
 
+// ExperienceRefusal is an Experience that this server refuses as a whole:
+// Refused returns the product error every experience route answers with
+// (409), or nil when it serves.
+type ExperienceRefusal interface {
+	Refused() error
+}
+
+// ClusterMemberExperience is the experience environment of a member of a
+// control plane cluster: none. Every route answers 409
+// EXPERIENCE_CLUSTER_MEMBER (ADR 0120 decision 6.5).
+type ClusterMemberExperience struct{}
+
+func (ClusterMemberExperience) Refused() error {
+	return productError(ErrorExperienceClusterMember,
+		"the experience environment is not offered on a control plane cluster; run it on a single server",
+		map[string]any{"reason": "cluster_member"})
+}
+func (ClusterMemberExperience) Status(context.Context) dto.ExperienceStatus {
+	return dto.ExperienceStatus{}
+}
+func (e ClusterMemberExperience) SetEnabled(context.Context, bool) error { return e.Refused() }
+func (e ClusterMemberExperience) Reset(context.Context) error            { return e.Refused() }
+func (e ClusterMemberExperience) RotatePassword(context.Context) error   { return e.Refused() }
+
+// experienceRefused answers the route when the server refuses the
+// environment as a whole, and reports whether it did.
+func (a *apiHandlers) experienceRefused(w http.ResponseWriter) bool {
+	refusal, ok := a.d.Experience.(ExperienceRefusal)
+	if !ok {
+		return false
+	}
+	err := refusal.Refused()
+	if err == nil {
+		return false
+	}
+	writeErr(w, http.StatusConflict, err)
+	return true
+}
+
 func (a *apiHandlers) getExperience(w http.ResponseWriter, r *http.Request) {
+	if a.experienceRefused(w) {
+		return
+	}
 	if a.d.Experience == nil {
 		writeProductError(w, http.StatusNotFound, ErrorExperienceUnavailable, "this server has no experience environment", nil)
 		return
@@ -32,6 +74,9 @@ func (a *apiHandlers) getExperience(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) putExperienceEnabled(w http.ResponseWriter, r *http.Request) {
+	if a.experienceRefused(w) {
+		return
+	}
 	var req dto.ExperienceEnabled
 	invalid := func(w http.ResponseWriter, _ error) {
 		writeProductError(w, http.StatusBadRequest, ErrorExperienceInvalid, "enabled must be true or false", nil)
@@ -55,6 +100,9 @@ func (a *apiHandlers) postExperiencePassword(w http.ResponseWriter, r *http.Requ
 }
 
 func (a *apiHandlers) experienceAction(w http.ResponseWriter, r *http.Request, act func(Experience) error) {
+	if a.experienceRefused(w) {
+		return
+	}
 	if a.d.Experience == nil {
 		writeProductError(w, http.StatusNotFound, ErrorExperienceUnavailable, "this server has no experience environment", nil)
 		return

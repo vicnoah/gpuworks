@@ -30,21 +30,26 @@ func newMaterialRequestTracker() *materialRequestTracker {
 
 func (t *materialRequestTracker) wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A request this member does not run is answered as reaching no
+		// verdict, never with an empty 200 (ADR 0148 decision 9).
 		if r.Context().Err() != nil {
+			refuseMaterialRequestWithdrawn(w)
 			return
 		}
 		stop, ok := t.begin()
 		if !ok {
-			http.Error(w, "material requests are closed", http.StatusServiceUnavailable)
+			refuseMaterialRequestWithdrawn(w)
 			return
 		}
 		defer t.end()
 		ctx, cancel := context.WithCancel(r.Context())
 		stopCancel := context.AfterFunc(stop, cancel)
 		defer func() { stopCancel(); cancel() }()
-		if ctx.Err() == nil {
-			next(w, r.WithContext(ctx))
+		if ctx.Err() != nil {
+			refuseMaterialRequestWithdrawn(w)
+			return
 		}
+		next(w, r.WithContext(ctx))
 	}
 }
 

@@ -119,7 +119,7 @@ async function openOnVLLM() {
   );
   const vendor = await screen.findByRole("combobox", { name: new RegExp(deployLocale.basic.targetVendor) });
   fireEvent.mouseDown(vendor);
-  fireEvent.click(await screen.findByTitle(deployLocale.basic.vendor.nvidia));
+  fireEvent.click(await screen.findByTitle(locale.vendor.nvidia));
   // The vLLM answer lands its dictionary default: the context shows automatic.
   // That is three debounced evaluations and the page's re-renders in sequence,
   // about 5 s on an idle machine and the longest single wait in this file; a

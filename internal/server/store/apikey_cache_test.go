@@ -216,7 +216,7 @@ func TestAPIKeyCacheDropsReadsThatRacedAChange(t *testing.T) {
 	c.forget("gw-deleted")
 	var digest [32]byte
 	c.remember(before, digest, APIKeyIdentity{KeyID: 1}, "gw-deleted")
-	if _, ok, _ := c.lookup(digest); ok {
+	if _, use := c.lookup(digest); use != cachedKeyMissing {
 		t.Fatal("a key deleted mid-verification was cached")
 	}
 	// A verification read the key, then a key was created before the
@@ -224,7 +224,7 @@ func TestAPIKeyCacheDropsReadsThatRacedAChange(t *testing.T) {
 	beforeCreate := c.snapshot()
 	c.changed()
 	c.remember(beforeCreate, digest, APIKeyIdentity{KeyID: 2}, "gw-other")
-	if _, ok, _ := c.lookup(digest); ok {
+	if _, use := c.lookup(digest); use != cachedKeyMissing {
 		t.Fatal("a verification that raced a create was cached")
 	}
 }

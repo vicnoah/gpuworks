@@ -14,13 +14,27 @@ import "gpuworks.ai/gpuworks/internal/server/auth"
 // and level, so a member still gets the refusal rather than the removal.
 var coreRouteActions = map[string]auth.Action{
 
+	// Tenants (ADR 0136 decision 11).
+	"GET /api/v1/tenants":               auth.ActionTenantsManage,
+	"POST /api/v1/tenants":              auth.ActionTenantsManage,
+	"GET /api/v1/tenants/{id}":          auth.ActionTenantsManage,
+	"PATCH /api/v1/tenants/{id}":        auth.ActionTenantsManage,
+	"POST /api/v1/tenants/{id}/disable": auth.ActionTenantsManage,
+	"POST /api/v1/tenants/{id}/enable":  auth.ActionTenantsManage,
+
 	// Users.
 	"GET /api/v1/users":                                 auth.ActionUsersRead,
+	"POST /api/v1/users":                                auth.ActionUsersManage,
+	"POST /api/v1/users/{id}/password":                  auth.ActionUsersManage,
 	"POST /api/v1/users/{id}/disable":                   auth.ActionUsersManage,
 	"POST /api/v1/users/{id}/enable":                    auth.ActionUsersManage,
 	"POST /api/v1/users/{id}/lock":                      auth.ActionUsersManage,
 	"POST /api/v1/users/{id}/unlock":                    auth.ActionUsersManage,
+	"POST /api/v1/users/{id}/mfa/reset":                 auth.ActionUsersManage,
 	"POST /api/v1/users/{id}/revoke-api-keys":           auth.ActionUsersManage,
+	"POST /api/v1/users/{id}/grant-admin":               auth.ActionUsersManage,
+	"POST /api/v1/users/{id}/revoke-admin":              auth.ActionUsersManage,
+	"PUT /api/v1/users/{id}/display-name":               auth.ActionUsersManage,
 	"GET /api/v1/users/{id}/identities":                 auth.ActionUsersRead,
 	"POST /api/v1/users/{id}/identities":                auth.ActionUsersManage,
 	"DELETE /api/v1/users/{id}/identities/{identityID}": auth.ActionUsersManage,
@@ -217,11 +231,13 @@ var coreRouteActions = map[string]auth.Action{
 	"GET /api/v1/inference-templates/index":               auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/organizations":       auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/chips":               auth.ActionTemplatesRead,
+	"GET /api/v1/inference-templates/chips/resolve":       auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/my-chips":            auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/schema":              auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/summary":             auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/weight-models":       auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/weight-source-probe": auth.ActionTemplatesRead,
+	"GET /api/v1/inference-templates/export":              auth.ActionTemplatesManage,
 	"GET /api/v1/inference-templates/export/{digest}":     auth.ActionTemplatesManage,
 	"GET /api/v1/inference-templates/model/*":             auth.ActionTemplatesRead,
 	"GET /api/v1/inference-templates/yaml":                auth.ActionTemplatesRead,
@@ -232,6 +248,12 @@ var coreRouteActions = map[string]auth.Action{
 	"DELETE /api/v1/inference-templates/spec":             auth.ActionTemplatesManage,
 	"POST /api/v1/inference-templates/sync":               auth.ActionTemplatesManage,
 	"POST /api/v1/inference-templates/official":           auth.ActionTemplatesManage,
+
+	// Online catalogs.
+	"GET /api/v1/inference-templates/channels":                auth.ActionTemplatesRead,
+	"GET /api/v1/inference-templates/channels/{channel}":      auth.ActionTemplatesRead,
+	"GET /api/v1/inference-templates/channels/{channel}/spec": auth.ActionTemplatesRead,
+	"POST /api/v1/inference-templates/channels/{channel}":     auth.ActionTemplatesManage,
 
 	// Deployments.
 	"GET /api/v1/deployments":                        auth.ActionDeploymentsRead,
@@ -272,6 +294,9 @@ var coreRouteActions = map[string]auth.Action{
 	"GET /api/v1/deployments/{id}/events":            auth.ActionDeploymentsRead,
 	"POST /api/v1/evaluate":                          auth.ActionDeploymentsCreate,
 	"GET /api/v1/scheduling/yield-policies":          auth.ActionDeploymentsRead,
+
+	// The template spec's image sources, taken into the deployment's record (ADR 0038).
+	"POST /api/v1/deployments/{id}/image-sources/refresh": auth.ActionDeploymentsUpdate,
 
 	// Benchmarks.
 	"GET /api/v1/benchmarks":                            auth.ActionBenchmarksRead,

@@ -7,6 +7,9 @@ engines for Qwen3.8-Flash-Next, Inkling-2-Mini and Hy4-Flash) with one layer on 
 itself is not rebuilt or patched. The matrix entry is
 `cuda13.0-strata0.2.24` in [../runner-images/matrix.yaml](../runner-images/matrix.yaml).
 
+The [Qwen4 Compact image recipe](QWEN4.md) uses the 0.2.28 OS layers and
+the Qwen4 Lite CUDA engine.
+
 ## What the adapter does
 
 The platform starts the container as

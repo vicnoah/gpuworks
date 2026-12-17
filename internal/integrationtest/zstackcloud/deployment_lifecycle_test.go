@@ -153,6 +153,7 @@ func TestZStackCloudDeploymentReservesGPUUntilAgentConfirmsRemoval(t *testing.T)
 			return provision.SSHInstallReport{}, fmt.Errorf("duplicate agent installation")
 		}
 		agent := agentapp.New(agentapp.Config{
+			NodeLogs:  agentapp.NoNodeLogs,
 			ServerURL: req.ServerURL, Token: req.Token, StateDir: stateDir,
 			Driver: driver, ForceDriver: "docker", DataLane: true,
 			Prober: testenv.NewFakeProber([]proto.GPUInfo{{Index: 0, UUID: "GPU-a", Name: "A100", Vendor: "nvidia", ComputeCapability: "8.0", PCIeBDF: "0000:01:00.0", MemoryTotalBytes: 80 << 30, Healthy: true}}),

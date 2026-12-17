@@ -96,6 +96,12 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	if _, err := i.layout.sharedConfig(); err != nil && !isLegacySharedRoot(err) {
 		return InstallReport{}, err
 	}
+	// An installation made before server.yaml is refused before anything is
+	// looked at further, rather than read as no installation and replaced by
+	// a fresh one on the default data directory.
+	if err := i.layout.refusePreServerYAML(); err != nil {
+		return InstallReport{}, err
+	}
 	req = req.withDefaults()
 	previous, hasPrevious := i.previousInstall(ctx)
 	if hasPrevious {
@@ -308,9 +314,6 @@ func (i *Installer) Install(ctx context.Context, req InstallRequest) (_ InstallR
 	}
 	if err := svc.InstallUnit(ctx); err != nil {
 		return InstallReport{}, err
-	}
-	if previous.FromInstallJSON {
-		i.removeInstallJSON(ctx)
 	}
 	if err := i.chownTree(ctx, pf.ServiceUser); err != nil {
 		return InstallReport{}, err

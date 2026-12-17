@@ -2,6 +2,8 @@
 
 Date: 2026-12-07 · Status: Accepted (GWKS-740; the product owner chose option A and merged it on 2026-12-07), implemented
 
+> 2026-12-09: The rule of decision 2 counts a stopped instance as not lagging too; see the 2026-12-09 amendment at the end.
+
 ## Context
 
 GWKS-740: a deployment was edited with `apply=none` to change `docker_args`. The configuration was written (the draft's `revision` changed) and the container was not restarted. Sending the new draft back unchanged with `apply=all` then answered 400 `DEPLOYMENT_EDIT_APPLY_INVALID` (`options` is `none`). The reporter ended up deleting and recreating the deployment.
@@ -91,9 +93,24 @@ This is a definition problem: "saved but not applied" is a state the model allow
 - **Console.** RTL tests for the notice's display and action (with and without lagging instances) and for the edit dialog's options when nothing changed.
 - **Migration.** Tests as in decision 6.
 
-<!-- translation-source-sha256: 7e4cb4deec0aa5fcd0cbccdad679ae8c2026085076d9d7609310ec0776616eef # ADR 0128: Record When the Launch Configuration Changed, Derive "Instances Still Run an Earlier Configuration" from It, and Let an Edit with No Changes Restart Lagging Instances -->
+## Amendment (2026-12-09): A Stopped Retired Row Does Not Lag
+
+GWKS-881: after a rolling restart has replaced its last old replica, `outdated_instances` briefly goes from 0 to 1. A retiring instance reports `stopped` once its agent confirms the container deleted, and the store accepts that report (`stopped` may overwrite both `draining` and `removing`). For the moment before the controller deletes the row (`settleRetiring`) it reads `stopped`, and the rule of decision 2 treated only `draining`, `pending-removal` and `removing` as retiring, so for that moment it counted as lagging again.
+
+1. **The rule adds `stopped`.** The rule of decision 2 becomes: the instance is neither being retired nor stopped (`draining`, `pending-removal`, `removing` and `stopped` do not count). Grounds: in an active deployment a `stopped` row is always one whose deletion its agent confirmed and which the controller deletes next; a stopped deployment has no instances, and the ones a restart creates run the new configuration.
+2. **The store is unchanged.** The store does not refuse `stopped` on `removing`: `settleRetiring` relies on that `stopped` to confirm the deletion.
+3. **Verification.** The planning rule gains a case for a stopped instance.
+
+<!-- translation-source-sha256: d9d93582039c61065bec99215e3bd0841346874789726df933851155660d8395 # ADR 0128: Record When the Launch Configuration Changed, Derive "Instances Still Run an Earlier Configuration" from It, and Let an Edit with No Changes Restart Lagging Instances -->
+
 <!-- translation-source-sha256: 149ac7b883932affaa14395c0a6ac4c390a210d6303408caa3f23d216b4a097d ## Context -->
+
 <!-- translation-source-sha256: 2ea2c02dfb5387df7961851054d294660c0769ee6bbeb496f0dcf35ee94dbb1f ## Decision -->
+
 <!-- translation-source-sha256: 64a138266132a08e0e1ad04f32c2ff1e20c0316e1efab307b888269e5d9d9f18 ## Consequences -->
+
 <!-- translation-source-sha256: 33f9913d16b1c1294fa9b38467b582e9cf5f7740c211417b7f553ebe20162c46 ## Options Not Taken -->
-<!-- translation-source-sha256: c9325222d7c91ec8ad31a969fdfcb47a4c1217c2add8645680aa4eb25afb02d4 ## Verification -->
+
+<!-- translation-source-sha256: 65d4641a963ec9f6b5148606360b9fa050dab14b367def523078e482fc251106 ## Verification -->
+
+<!-- translation-source-sha256: 925e94662c4720e3b2f2e6b60b7b9601b2531baad3bcfb5805476189514a077c ## Amendment (2026-12-09): A Stopped Retired Row Does Not Lag -->

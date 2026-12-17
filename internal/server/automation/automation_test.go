@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +34,11 @@ type fakeWorld struct {
 	raced map[uint]time.Time
 	ended [][]string
 	held  []bool
+	// awakeInsts are a deployment's awake instances, which a sleep of the whole
+	// deployment names (none: the sleep is of the deployment as a whole);
+	// waking, those whose wake has not landed, which a sleep holds back as
+	// the adapter's guard does (planning.OrderSleep).
+	awakeInsts, waking map[uint][]string
 }
 
 func newFakeWorld() *fakeWorld {
@@ -52,27 +58,70 @@ func (w *fakeWorld) Schedules() ([]Schedule, error) {
 	return out, nil
 }
 func (w *fakeWorld) WaitingWakes() ([]WaitingWake, error) { return w.waits, w.readErr }
-func (w *fakeWorld) Sleep(id uint, level int, held bool) (int, error) {
-	w.orders = append(w.orders, fmt.Sprintf("sleep %d L%d", id, level))
+func (w *fakeWorld) Sleep(id uint, level int, held bool, instances []string) (SleepResult, error) {
+	order := fmt.Sprintf("sleep %d L%d", id, level)
+	if instances != nil {
+		order += " " + strings.Join(instances, ",")
+	}
+	w.orders = append(w.orders, order)
 	w.held = append(w.held, held)
 	if level == LevelAuto {
 		// The platform's choice, as the adapter makes it with room in host memory.
 		level = 1
 	}
-	return level, w.sleepErr
+	if w.sleepErr != nil {
+		return SleepResult{}, w.sleepErr
+	}
+	named := instances
+	if named == nil {
+		named = w.awakeInsts[id]
+	}
+	var slept, back []string
+	for _, in := range named {
+		if slices.Contains(w.waking[id], in) {
+			back = append(back, in)
+		} else {
+			slept = append(slept, in)
+		}
+	}
+	if len(back) > 0 && len(slept) == 0 {
+		return SleepResult{}, refusedForLanding
+	}
+	result := SleepResult{Level: level}
+	if len(back) > 0 {
+		result.Slept, result.HeldBack = slept, back
+	} else if instances != nil {
+		result.Slept = instances
+	}
+	return result, nil
 }
-func (w *fakeWorld) Wake(id uint, held bool) (WakeResult, error) {
+func (w *fakeWorld) Wake(id uint, held bool, record map[string]any) (WakeResult, error) {
 	// A schedule's wake is held: it wakes every sleeper, held or not.
 	order := fmt.Sprintf("wake %d", id)
 	if !held {
 		order += " (request)"
 	}
 	w.orders = append(w.orders, order)
+	if w.wakeErr == nil {
+		w.recordWake(id, record, w.wakeResult.Woken)
+	}
 	return w.wakeResult, w.wakeErr
 }
-func (w *fakeWorld) WakeWaiting(id uint, instances []string) ([]string, error) {
+func (w *fakeWorld) WakeWaiting(id uint, instances []string, record map[string]any) ([]string, error) {
 	w.orders = append(w.orders, fmt.Sprintf("wake-waiting %d %v", id, instances))
+	w.recordWake(id, record, w.fits[id])
 	return w.fits[id], nil
+}
+
+// recordWake is the AUTO_WAKE entry the adapter writes with a wake order
+// that woke instances, the automation's params and the instances woken.
+func (w *fakeWorld) recordWake(id uint, record map[string]any, woken []string) {
+	if len(woken) == 0 {
+		return
+	}
+	params := copyParams(record)
+	params["instances"] = woken
+	w.Record(id, EventAutoWake, params)
 }
 func (w *fakeWorld) EndWaiting(id uint, instances []string) error {
 	w.ended = append(w.ended, instances)

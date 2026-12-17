@@ -48,6 +48,7 @@ judged PUT /api/v1/nodes/{uuid}/gpus/scheduling
 judged PUT /api/v1/nodes/{uuid}/scheduling
 served CONNECT /*
 served CONNECT /api/v1/playground/v1/*
+served CONNECT /serve/*
 served CONNECT /v1/*
 served DELETE /*
 served DELETE /api/v1/ai/configs/{id}
@@ -87,6 +88,7 @@ served DELETE /api/v1/storages/{id}
 served DELETE /api/v1/storages/{id}/cache
 served DELETE /api/v1/storages/{id}/files
 served DELETE /api/v1/users/{id}/identities/{identityID}
+served DELETE /serve/*
 served DELETE /v1/*
 served PATCH /*
 served PATCH /api/v1/ai/configs/{id}
@@ -104,6 +106,8 @@ served PATCH /api/v1/security/settings
 served PATCH /api/v1/storages/settings
 served PATCH /api/v1/storages/{id}
 served PATCH /api/v1/storages/{id}/node-overrides
+served PATCH /api/v1/tenants/{id}
+served PATCH /serve/*
 served PATCH /v1/*
 served POST /*
 served POST /api/v1/agent-upgrades
@@ -117,7 +121,11 @@ served POST /api/v1/ai/configs/test
 served POST /api/v1/apikeys
 served POST /api/v1/auth/activity
 served POST /api/v1/auth/login
+served POST /api/v1/auth/login/mfa
 served POST /api/v1/auth/logout
+served POST /api/v1/auth/mfa/totp
+served POST /api/v1/auth/mfa/totp/enrollment
+served POST /api/v1/auth/mfa/{method}/remove
 served POST /api/v1/auth/password
 served POST /api/v1/batches
 served POST /api/v1/batches/{id}/cancel
@@ -129,6 +137,7 @@ served POST /api/v1/benchmarks/tokenizers/import
 served POST /api/v1/benchmarks/{id}/cancel
 served POST /api/v1/deployments/preflight
 served POST /api/v1/deployments/{id}/catalog-template
+served POST /api/v1/deployments/{id}/image-sources/refresh
 served POST /api/v1/deployments/{id}/schedule
 served POST /api/v1/deployments/{id}/sleep
 served POST /api/v1/deployments/{id}/stop
@@ -150,6 +159,7 @@ served POST /api/v1/images/{id}/nodes/{uuid}/inspect
 served POST /api/v1/images/{id}/nodes/{uuid}/sync
 served POST /api/v1/images/{id}/nodes/{uuid}/sync/probe
 served POST /api/v1/images/{id}/nodes/{uuid}/sync/retry
+served POST /api/v1/inference-templates/channels/{channel}
 served POST /api/v1/inference-templates/clone
 served POST /api/v1/inference-templates/evaluate
 served POST /api/v1/inference-templates/import
@@ -159,6 +169,7 @@ served POST /api/v1/instances/{uuid}/sleep
 served POST /api/v1/instances/{uuid}/wake
 served POST /api/v1/kube/clusters/{uuid}/remove
 served POST /api/v1/kube/clusters/{uuid}/revoke
+served POST /api/v1/kube/conflict
 served POST /api/v1/kube/enroll
 served POST /api/v1/kube/precheck
 served POST /api/v1/mcp
@@ -232,20 +243,30 @@ served POST /api/v1/storages/{id}/import
 served POST /api/v1/storages/{id}/remount
 served POST /api/v1/storages/{id}/scan
 served POST /api/v1/telemetry/export/test
+served POST /api/v1/tenants
+served POST /api/v1/tenants/{id}/disable
+served POST /api/v1/tenants/{id}/enable
 served POST /api/v1/updates/prefetch
 served POST /api/v1/updates/server
 served POST /api/v1/updates/server/upload
+served POST /api/v1/users
 served POST /api/v1/users/{id}/disable
 served POST /api/v1/users/{id}/enable
+served POST /api/v1/users/{id}/grant-admin
 served POST /api/v1/users/{id}/identities
 served POST /api/v1/users/{id}/lock
+served POST /api/v1/users/{id}/mfa/reset
+served POST /api/v1/users/{id}/password
+served POST /api/v1/users/{id}/revoke-admin
 served POST /api/v1/users/{id}/revoke-api-keys
 served POST /api/v1/users/{id}/unlock
 served POST /api/v1/x/sample/things
+served POST /serve/*
 served POST /v1/*
 served PUT /*
 served PUT /api/v1/apikeys/{prefix}/priority
 served PUT /api/v1/apikeys/{prefix}/scope
+served PUT /api/v1/auth/display-name
 served PUT /api/v1/data-retention
 served PUT /api/v1/deployments/{id}/dgpu
 served PUT /api/v1/deployments/{id}/health-check
@@ -290,12 +311,16 @@ served PUT /api/v1/telemetry/export
 served PUT /api/v1/updates/auto-check
 served PUT /api/v1/updates/channel
 served PUT /api/v1/usage-report/enabled
+served PUT /api/v1/users/{id}/display-name
+served PUT /serve/*
 served PUT /v1/*
 served QUERY /*
 served QUERY /api/v1/playground/v1/*
+served QUERY /serve/*
 served QUERY /v1/*
 served TRACE /*
 served TRACE /api/v1/playground/v1/*
+served TRACE /serve/*
 served TRACE /v1/*
 `
 

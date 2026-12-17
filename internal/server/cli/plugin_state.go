@@ -50,6 +50,7 @@ func ownerState(snap pstate.Snapshot, owner string) ownedState {
 			Attestations:       ownedBy(r.Attestations, owner, func(x *pstate.Attestation) string { return x.Owner }),
 			ActionRestrictions: ownedBy(r.ActionRestrictions, owner, func(x *pstate.ActionRestriction) string { return x.Owner }),
 			CountLimits:        ownedBy(r.CountLimits, owner, func(x *pstate.CountLimit) string { return x.Owner }),
+			TenantCapacity:     ownedBy(r.TenantCapacity, owner, func(x *pstate.TenantCapacity) string { return x.Owner }),
 			Params:             ownedBy(r.Params, owner, func(x *pstate.NoticeParam) string { return x.Owner }),
 		},
 		Down:      ownedBy(snap.Down, owner, func(x *pstate.Down) string { return x.Owner }),
@@ -62,7 +63,7 @@ func (s ownedState) empty() bool {
 	r := s.Rows
 	return len(s.Owners)+len(s.Down)+len(s.Overrides)+len(r.Availability)+len(r.AvailabilityRows)+
 		len(r.AvailabilitySteps)+len(r.AvailabilityLimits)+len(r.FleetCapacity)+len(r.CapacitySteps)+
-		len(r.CapacityKeep)+len(r.NodeHolds)+len(r.Banners)+len(r.BannerSteps)+len(r.Attestations)+len(r.ActionRestrictions)+len(r.CountLimits)+len(r.Params) == 0
+		len(r.CapacityKeep)+len(r.NodeHolds)+len(r.Banners)+len(r.BannerSteps)+len(r.Attestations)+len(r.ActionRestrictions)+len(r.CountLimits)+len(r.TenantCapacity)+len(r.Params) == 0
 }
 
 // pluginState prints what a package pushed, from the database. It writes

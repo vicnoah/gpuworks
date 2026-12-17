@@ -207,3 +207,48 @@ func TestComputeWindowInflightZeroWholeWindow(t *testing.T) {
 		t.Errorf("InflightMax/InflightLast = %v/%v, want 0/0", w.InflightMax, w.InflightLast)
 	}
 }
+
+// On a control-plane cluster each member's gateway keeps its own in-flight
+// count, a series of its own (the member label a cluster read adds, ADR
+// 0120 decision 4.2): the deployment's in-flight requests are their sum,
+// not their mean.
+func TestComputeWindowInflightAddsEveryGatewaysCount(t *testing.T) {
+	store := newTestStore(t)
+	for member, values := range map[string][]float64{"m1:9001": {2, 4}, "m2:9001": {6, 8}} {
+		labels := map[string]string{"deployment": "68", "node": "server", "member": member}
+		for i, v := range values {
+			writeSample(t, store, "gpuworks_proxy_requests_inflight", labels, v, baseTime.Add(time.Duration(i)*10*time.Second))
+		}
+	}
+	w := computeWindowFromStore(t, store, 68, nil, baseTime.Add(10*time.Second), 5*time.Minute)
+	if !w.HasInflight || w.InflightLast != 12 || w.InflightMax != 12 || w.InflightAvg != 10 {
+		t.Fatalf("in flight last %v max %v avg %v, want 12, 12, 10", w.InflightLast, w.InflightMax, w.InflightAvg)
+	}
+}
+
+// Two members' gateways count the same deployment at the same time, each
+// its own counter, kept apart by the member label (ADR 0120 decision 4.2):
+// the rate is taken per counter and then added, and the window's delta adds
+// each counter's own growth. One gateway's 1000 is never read as the other's
+// reset to 5.
+func TestComputeWindowRatesEveryGatewaysCounterBeforeAddingThem(t *testing.T) {
+	store := newTestStore(t)
+	start := baseTime.Add(-70 * time.Second)
+	for member, base := range map[string]float64{"m1:9001": 1000, "m2:9001": 5} {
+		labels := map[string]string{"deployment": "69", "class": "2xx", "node": "server", "member": member}
+		growth := 100.0
+		if base < 100 {
+			growth = 20
+		}
+		for i := range 8 {
+			writeSample(t, store, "gpuworks_proxy_requests_total", labels, base+growth*float64(i), start.Add(time.Duration(i)*10*time.Second))
+		}
+	}
+	w := computeWindowFromStore(t, store, 69, nil, baseTime, 5*time.Minute)
+	if !w.HasRequestRate || w.RequestsPerSec != 12 {
+		t.Fatalf("RequestsPerSec = %v (has %v), want 12: 10/s on one gateway and 2/s on the other", w.RequestsPerSec, w.HasRequestRate)
+	}
+	if w.ProxyRequestsDelta != 840 {
+		t.Fatalf("ProxyRequestsDelta = %v, want 840 (700 + 140)", w.ProxyRequestsDelta)
+	}
+}

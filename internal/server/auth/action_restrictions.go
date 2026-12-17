@@ -180,13 +180,13 @@ func (c Claims) tenant() uint {
 	return c.TenantID
 }
 
-// Actions are the core actions the caller may take now (Decide), in
+// Actions are the core actions the caller is offered now (Offers), in
 // ordinal order, by name: the console's effective action set (ADR 0101
 // decision 11).
 func (c Claims) Actions() []string {
 	out := make([]string, 0, len(actionVocabulary))
 	for _, a := range AllActions() {
-		if c.Decide(a) == CeilingAllows {
+		if c.Offers(a) {
 			out = append(out, a.Name())
 		}
 	}

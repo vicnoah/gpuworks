@@ -23,7 +23,7 @@ func (a *apiHandlers) updateNodeLabels(w http.ResponseWriter, r *http.Request) {
 	node, err := a.d.Store.SetNodeLabels(chi.URLParam(r, "uuid"), req.Labels)
 	if err != nil {
 		if errors.Is(err, store.ErrCacheDeletionPending) {
-			writeStoreErr(w, err)
+			writeStoreErr(w, r, err)
 			return
 		}
 		status := http.StatusBadRequest

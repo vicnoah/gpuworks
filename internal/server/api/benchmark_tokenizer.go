@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/benchrun"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -43,10 +43,6 @@ const (
 	// for the whole transfer, so a large tokenizer on a slow link still
 	// completes while a wedged node does not hold the request open.
 	benchmarkTokenizerFetchIdle = 30 * time.Second
-	// benchmarkTokenizerFetchedPrefix names the content-addressed copies pulled
-	// back from a node. Same content, same name: a rerun of one model reuses the
-	// copy instead of crossing the network again.
-	benchmarkTokenizerFetchedPrefix = "tokenizer-fetched-"
 )
 
 // benchmarkTokenizerRequest is what the tokenizer decision needs: the source
@@ -231,14 +227,13 @@ func (a *apiHandlers) nodeTokenizerFileExists(ctx context.Context, nodeUUID, pat
 }
 
 // fetchBenchmarkTokenizer pulls one node-local file back to the server's
-// artifact directory and returns its path. The copy is content-addressed, so
-// repeated runs of the same model share one file.
+// artifact directory and returns its artifact:// reference. The copy is
+// content-addressed, so repeated runs of the same model share one file.
 func (a *apiHandlers) fetchBenchmarkTokenizer(ctx context.Context, nodeUUID, path string) (string, error) {
 	if a.d.NodeStreams == nil {
 		return "", errors.New("node file streams are unavailable")
 	}
-	dir, err := a.benchmarkTokenizerDir()
-	if err != nil {
+	if _, err := a.benchmarkTokenizerDir(); err != nil {
 		return "", err
 	}
 	conn, err := a.d.NodeStreams.OpenLargeFileRead(ctx, nodeUUID, path)
@@ -257,35 +252,31 @@ func (a *apiHandlers) fetchBenchmarkTokenizer(ctx context.Context, nodeUUID, pat
 	if !ok {
 		return "", errors.New("the node file is not a supported tokenizer.json or tiktoken vocabulary")
 	}
-	sum := sha256.Sum256(raw)
-	target := filepath.Join(dir, fmt.Sprintf("%s%x%s", benchmarkTokenizerFetchedPrefix, sum[:8], ext))
-	if _, err := os.Stat(target); err == nil {
-		return target, nil
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
-	}
-	// Write beside the target and rename: a concurrent create of the same model
-	// resolves to the same name, and a reader must never see a partial file.
-	tmp, err := os.CreateTemp(dir, "."+benchmarkTokenizerFetchedPrefix+"*")
+	name, err := a.storeBenchmarkTokenizer(ctx, raw, ext)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
+	return benchrun.ArtifactTokenizerRef(name), nil
+}
+
+// storeBenchmarkTokenizer stores an uploaded or fetched tokenizer under its
+// content name. A member that stored the file but could not record itself as
+// its holder still answers the name: the file is here, and the next material
+// pass records it.
+func (a *apiHandlers) storeBenchmarkTokenizer(ctx context.Context, raw []byte, ext string) (string, error) {
+	files, err := a.benchmarkTokenizerFiles()
+	if err != nil {
 		return "", err
 	}
-	if err := tmp.Close(); err != nil {
-		return "", err
+	name, err := files.Store(ctx, raw, ext)
+	var keep *benchexec.KeepError
+	if errors.As(err, &keep) {
+		if a.d.Log != nil {
+			a.d.Log.WarnContext(ctx, "benchmark tokenizer stored but not yet recorded for the other members", "name", name, "err", keep.Err)
+		}
+		return name, nil
 	}
-	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
-		return "", err
-	}
-	return target, nil
+	return name, err
 }
 
 // readBoundedNodeFile reads one file off a node stream, bounded by the same
@@ -354,29 +345,41 @@ func validTokenizerJSON(raw []byte) bool {
 
 // checkBenchmarkTokenizerFile refuses a reference whose file the run could
 // not use from where its load comes. A server-origin run reads only a
-// tokenizer this server keeps: a managed reference (the cluster's material
-// test, benchrun.ManagedTokenizerRef) that is a regular file in this
-// server's own benchmark artifact directory, as upload and node fetch answer
-// it. Any other server path is a file nobody put there for the run, and in a
-// cluster a row the members cannot replicate (ADR 0095, addendum of
-// 2026-12-05). artifact:// is managed, but the server's loader does not
-// resolve it yet. A node reads its own disk, so a node-origin run may name
-// any clean absolute path there. A relative path or an unknown scheme is
-// neither.
-func (a *apiHandlers) checkBenchmarkTokenizerFile(reference, loadOrigin string) error {
+// tokenizer a server keeps: artifact://<name> as upload and node fetch
+// answer it, which this member resolves in its own benchmark artifact
+// directory, fetching the bytes from a member that holds them when it has
+// not received them yet (ADR 0120 decision 2); or a managed absolute path
+// that is a regular file in this server's own directory, as an older
+// upload answered. Any other server path is a file nobody put there for the
+// run, and in a cluster a row the members cannot replicate (ADR 0095,
+// addendum of 2026-12-05). A node reads its own disk, so a node-origin run
+// may name any clean absolute path there, but not artifact://, which only a
+// server resolves (ADR 0120 decision 2.5). A relative path or an unknown
+// scheme is neither.
+func (a *apiHandlers) checkBenchmarkTokenizerFile(ctx context.Context, reference, loadOrigin string) error {
 	file, named := benchrun.TokenizerFileRef(reference)
 	if !named {
 		return nil
 	}
+	_, artifact := benchrun.ArtifactTokenizerName(file)
 	usable := false
 	if loadOrigin == "server" {
-		dir, err := a.benchmarkTokenizerDir()
-		_, artifact := benchrun.ArtifactTokenizerName(file)
-		if err == nil && !artifact && benchrun.ManagedTokenizerRef(file, loadOrigin) && filepath.Dir(file) == dir {
-			// Lstat: a link out of the directory is not a file the server keeps.
-			info, err := os.Lstat(file)
-			usable = err == nil && info.Mode().IsRegular()
+		files, err := a.benchmarkTokenizerFiles()
+		if err == nil && benchrun.ManagedTokenizerRef(file, loadOrigin) && (artifact || filepath.Dir(file) == files.Dir) {
+			path, err := files.Path(ctx, file)
+			if err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err == nil {
+				// Lstat: a link out of the directory is not a file the server keeps.
+				info, statErr := os.Lstat(path)
+				usable = statErr == nil && info.Mode().IsRegular()
+			}
 		}
+	} else if artifact {
+		return productError(ErrorBenchmarkTokenizerNotOnNode,
+			"a run whose load comes from a node cannot use a tokenizer the server keeps: choose a repository or the target's own tokenizer, or send the load from the server",
+			map[string]any{"tokenizer_ref": reference})
 	} else {
 		usable = filepath.IsAbs(file) && filepath.Clean(file) == file
 	}
@@ -386,6 +389,18 @@ func (a *apiHandlers) checkBenchmarkTokenizerFile(reference, loadOrigin string) 
 	return productError(ErrorBenchmarkTokenizerNotManaged,
 		"the tokenizer reference names a file this run cannot read: upload a tokenizer through /api/v1/benchmarks/tokenizers/import, or choose a repository or the target's own tokenizer",
 		map[string]any{"tokenizer_ref": reference})
+}
+
+// benchmarkTokenizerFiles is the tokenizer store with its directory as an
+// absolute path.
+func (a *apiHandlers) benchmarkTokenizerFiles() (benchexec.TokenizerFiles, error) {
+	dir, err := a.benchmarkTokenizerDir()
+	if err != nil {
+		return benchexec.TokenizerFiles{}, err
+	}
+	files := a.d.Benchmarks.Tokenizers
+	files.Dir = dir
+	return files, nil
 }
 
 // benchmarkTokenizerDir is the artifact directory as an absolute path, the

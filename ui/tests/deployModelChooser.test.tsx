@@ -59,11 +59,12 @@ const deployLocale = JSON.parse(
     "utf8",
   ),
 );
+const vendorLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/vendor.json", import.meta.url), "utf8"));
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
-  resources: { en: { deploy: deployLocale } },
+  resources: { en: { deploy: deployLocale, vendor: vendorLocale } },
   defaultNS: "deploy",
   interpolation: { escapeValue: false },
 });
@@ -170,8 +171,32 @@ async function openTargetChipOptions() {
 test("target chip options put NVIDIA, Ascend, PPU and AMD first among available vendors", async () => {
   const chips = ["ppu", "amd", "kunlunxin", "ascend", "AMD"].map((vendor) => ({ vendor, name: vendor }));
   const form = mount({ target_vendor: "hygon" }, chips);
-  assert.deepEqual(await openTargetChipOptions(), ["NVIDIA", "Ascend", "T-Head PPU", "AMD", "Hygon", "Kunlunxin"]);
+  assert.deepEqual(await openTargetChipOptions(), ["nvidia", "ascend", "ppu", "amd", "hygon", "kunlunxin"].map((id) => vendorLocale[id]));
   assert.equal(form().getFieldValue("target_vendor"), "hygon");
+});
+
+test("target chip picker names a detected MetaX card in English and Chinese", async () => {
+  try {
+    for (const [language, name] of [["en", "MetaX"], ["zh", "沐曦"]] as const) {
+      if (language === "zh") {
+        const chinese = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/zh/deploy.json", import.meta.url), "utf8"));
+        i18n.addResourceBundle("zh", "deploy", chinese);
+        const vendors = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/zh/vendor.json", import.meta.url), "utf8"));
+        i18n.addResourceBundle("zh", "vendor", vendors);
+      }
+      await i18n.changeLanguage(language);
+      const form = mount({}, [{ vendor: "metax", name: "MXC550" }]);
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: i18n.t("basic.targetVendor") }));
+      const listbox = await screen.findByRole("listbox");
+      const dropdown = listbox.closest(".ant-select-dropdown") as HTMLElement;
+      fireEvent.click(within(dropdown).getByText(name, { selector: ".ant-select-item-option-content" }));
+      assert.equal(form().getFieldValue("target_vendor"), "metax");
+      cleanup();
+    }
+  } finally {
+    cleanup();
+    await i18n.changeLanguage("en");
+  }
 });
 
 test("an uppercase target chip stays selected and appears only once", async () => {

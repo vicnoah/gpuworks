@@ -109,8 +109,13 @@ The leader supervision widens the scope, and the high-availability behaviour mus
 - No new persisted fact: slots, the first-node state and the wait reasons are all derived from item stages, item outcomes and existing batch fields (`source_run_id`, paused, stopped, interrupted).
 
 <!-- translation-source-sha256: a19ffad5f133cc8e2bc5bf9a2a54798c6757da0684830ca4f4480066f8894a29 # ADR 0090: Agent Upgrades Run With Bounded Concurrency, and Nodes That Serve the Same Deployment Are Never Upgraded Together -->
+
 <!-- translation-source-sha256: 1acee7049f56d89edc79e7a298f5a8cff25da0944ac5b63120e2adda98802faf ## Background -->
+
 <!-- translation-source-sha256: 72ee0a208f098fc29073fa43d5587aa7dafe3595f40cace15bec484839255ab0 ## Decision -->
+
 <!-- translation-source-sha256: f3aeeb1ea2dda36d7f3fcb141329028494e33f68e78fc9ce14094ee130aea218 ## Trade-offs -->
+
 <!-- translation-source-sha256: 325e474c569b6c710043a5810da0f1df3c1399ac50b0c33fb255e8f727ae1924 ## Verification -->
+
 <!-- translation-source-sha256: 4a6d586e74a126b7a448073e0e449a6a132379fbd53ad0ae4995b8f65308e3dd ## Consequences -->

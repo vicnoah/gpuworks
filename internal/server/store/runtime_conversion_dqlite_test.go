@@ -324,21 +324,22 @@ func TestConvertRuntimeSQLiteMigratesAnOlderSchemaFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Undo migration 253 (sign_in_tickets), its effect as well as its
-	// marker, so the source really lacks it whatever came after.
+	// marker, so the source really lacks it whatever came after, and the
+	// marker of 310, which gives the table its tenant: both run again.
 	if !st.db.Migrator().HasTable(&SignInTicket{}) {
 		t.Fatal("the current schema has no sign-in ticket table to undo")
 	}
 	if err := st.db.Migrator().DropTable(&SignInTicket{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.db.Exec("DELETE FROM schema_migrations WHERE version = 253").Error; err != nil {
+	if err := st.db.Exec("DELETE FROM schema_migrations WHERE version IN (253, 310)").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if missing, err := sqliteMissingMigrations(dbPath); err != nil || missing != 1 {
-		t.Fatalf("fixture misses %d migrations (%v); want 1", missing, err)
+	if missing, err := sqliteMissingMigrations(dbPath); err != nil || missing != 2 {
+		t.Fatalf("fixture misses %d migrations (%v); want 2", missing, err)
 	}
 
 	result, err := ConvertRuntimeSQLite(ctx, dataDir)
@@ -353,8 +354,8 @@ func TestConvertRuntimeSQLiteMigratesAnOlderSchemaFirst(t *testing.T) {
 	if node, err := native.NodeByUUID(nodeUUID); err != nil || node.Hostname != "nested-mn-5-5-48" {
 		t.Fatalf("node = %+v, %v", node, err)
 	}
-	if !native.db.Migrator().HasTable(&SignInTicket{}) {
-		t.Fatal("the converted database lacks the table migration 253 adds")
+	if !native.db.Migrator().HasColumn(&SignInTicket{}, "tenant_id") {
+		t.Fatal("the converted database lacks the table migrations 253 and 310 make")
 	}
 }
 
@@ -371,7 +372,7 @@ func TestConvertRuntimeSQLiteSaysTheSourceWasMigratedWhenItFails(t *testing.T) {
 	if err := st.db.Migrator().DropTable(&SignInTicket{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.db.Exec("DELETE FROM schema_migrations WHERE version = 253").Error; err != nil {
+	if err := st.db.Exec("DELETE FROM schema_migrations WHERE version IN (253, 310)").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {

@@ -360,7 +360,7 @@ func sharingAtFleetScale(t *testing.T, fleet *scaleFleet, statements *atomic.Int
 	for i := 0; i < 3; i++ {
 		statements.Store(0)
 		started := time.Now()
-		if _, err := fleet.a.sharingTimeline(time.Now().UTC(), sharingWindows[len(sharingWindows)-1]); err != nil {
+		if _, err := fleet.a.sharingTimeline(t.Context(), time.Now().UTC(), sharingWindows[len(sharingWindows)-1]); err != nil {
 			t.Fatal(err)
 		}
 		cold, most = min(cold, time.Since(started)), max(most, statements.Load())

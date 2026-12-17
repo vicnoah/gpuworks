@@ -18,7 +18,7 @@ import (
 // nodes placed for capacity, 2000 explicit holds, 200 feature rows, and a
 // compiled module's table of holds beside the plugins'.
 func hotState(t testing.TB) *harness {
-	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z"), withModules(holdMod, gatekeeper, quota)).load()
+	h := newHarness(t, openStore(t, ""), newFakeClock("2026-12-01T00:00:00Z"), withModules(holdMod, gatekeeper, quota, roster)).load()
 	nodes := make([]fleetcap.Node, 1000)
 	for i := range nodes {
 		nodes[i] = fleetcap.Node{ID: uint(i + 1), Cards: 8}
@@ -44,7 +44,11 @@ func hotState(t testing.TB) *harness {
 	h.push2(holdMod.Pusher(), extapi.KindNodeHolds, 1, `{"nodes":{"4001":{"code":"HOLDMOD_HELD","params":{"ticket":"M"}},"4002":{"code":"HOLDMOD_HELD"}}}`)
 	h.push2(gatekeeper.Pusher(), extapi.KindActionRestrictions, 1, manyRestrictions(3000))
 	h.push2(quota.Pusher(), extapi.KindCountLimits, 1, manyCountLimits(3000))
+	h.push2(roster.Pusher(), extapi.KindTenantCapacity, 1, `{"max_tenants":50,"refuse":{"code":"ROSTER_FULL","params":{"plan":"basic"}}}`)
 	h.selectNow()
+	// The test drives the commits itself; the answers it measures are a
+	// term's once it has read pushed state back.
+	h.s.readBack.Store(true)
 	return h
 }
 
@@ -60,6 +64,7 @@ func hookCases(s *State) map[string]func() {
 		refusal *messages.ProductError
 		allowed bool
 		limits  *countlimit.Limits
+		tenants *TenantCapacity
 	)
 	return map[string]func(){
 		"Availability, full":             func() { av = s.Availability("acme.backup") },
@@ -85,8 +90,12 @@ func hookCases(s *State) map[string]func() {
 		// a tenant's lookup.
 		"CountLimits, limited tenant":   func() { limits = s.CountLimits(); _, allowed = limits.DeploymentsCap(1500) },
 		"CountLimits, unlimited tenant": func() { limits = s.CountLimits(); _, allowed = limits.DeploymentsCap(900000) },
+		// The tenant creation's and the tenant list's read.
+		"TenantCapacity, capped": func() { tenants = s.TenantCapacity() },
+		// Before the term's read-back: the pre-built refusal.
+		"TenantCapacity, not read yet": func() { s.readBack.Store(false); tenants = s.TenantCapacity(); s.readBack.Store(true) },
 		// Keeps the sinks used without measuring anything.
-		"": func() { _, _, _, _, _, _ = av, hold, banners, refusal, allowed, limits },
+		"": func() { _, _, _, _, _, _, _ = av, hold, banners, refusal, allowed, limits, tenants },
 	}
 }
 
@@ -100,6 +109,9 @@ func TestHooksDoNotAllocate(t *testing.T) {
 		if n := testing.AllocsPerRun(1000, fn); n != 0 {
 			t.Errorf("%s: %v allocations per call", name, n)
 		}
+	}
+	if c := s.TenantCapacity(); c == nil || c.Max != 50 || c.Refuse.Code() != "ROSTER_FULL" {
+		t.Fatal("the hot state's tenant capacity is not what the test measures")
 	}
 	if _, ok := s.CountLimits().DeploymentsCap(1500); !ok {
 		t.Fatal("the hot state's count limits are not what the test measures")

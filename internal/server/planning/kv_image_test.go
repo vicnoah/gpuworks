@@ -118,3 +118,20 @@ func TestPlanLaunchHoldsARawDiskTierToTheKernelFloor(t *testing.T) {
 		t.Fatalf("result = %+v", plan.Output.Result)
 	}
 }
+
+func TestMooncakeImageAdmissionOnStoredLaunch(t *testing.T) {
+	const ref = "registry.example/vllm:without-mooncake"
+	st, model, node := kvImageFixture(t, "mooncake", store.Image{ImageRef: ref, MooncakeSupported: new(false)}, "6.8.0")
+	req := kvImageRequest(model, node, ref, deploy.LaunchConfig{})
+	req.Preview = false
+	req.APIPort = 31000
+	req.PD = &deploy.PDLaunch{Mode: "vllm-mooncake", Role: "decode"}
+	plan, err := PlanLaunch(t.Context(), st, storeNetworks(st), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := plan.Output.Result.Message
+	if plan.Output.Result.OK || reason.Code != scheduler.ReasonPDMooncakeImageUnsupported || reason.Params["image"] != ref || reason.Params["mode"] != req.PD.Mode {
+		t.Fatalf("expected an actionable refusal for an existing deployment, got %+v", reason)
+	}
+}

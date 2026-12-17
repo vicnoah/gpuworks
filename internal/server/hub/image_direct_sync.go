@@ -146,7 +146,7 @@ func stopImageReceiver(call imageSyncCall, target, transferID string) {
 func (h *Hub) callNodeForImageSync(ctx context.Context, uuid, method string, params any, long bool) (json.RawMessage, error) {
 	s := h.session(uuid)
 	if s == nil {
-		return nil, errors.New("node not connected: " + uuid)
+		return nil, nodeNotConnected(uuid)
 	}
 	if long {
 		return s.CallLong(ctx, method, params)

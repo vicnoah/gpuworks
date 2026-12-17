@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/hostidentity"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -41,7 +42,7 @@ type Host struct {
 type MemberAnswerer func(ctx context.Context, question []byte) ([]byte, error)
 
 // MemberQuestionLimit bounds a question to a member and its answer.
-const MemberQuestionLimit = 64 << 10
+const MemberQuestionLimit = memberdata.AnswerLimit
 
 var (
 	// ErrNotClusterMember: this server is not a member of a control-plane
@@ -378,6 +379,24 @@ func (h *Host) HostIdentity(salt []byte) (hostidentity.Salted, error) {
 // NodeInventory.
 func (h *Host) NodeNamesByID(ctx context.Context, ids []uint) (map[uint]string, error) {
 	return h.st.NodeNamesByID(ctx, ids)
+}
+
+// Tenants is one page of every tenant in creation order, the default
+// tenant first (store.TenantDirectory): id, slug, display name and creation
+// time, nothing a tenant owns. cursor is 0 for the first page and the
+// previous page's Next after that; limit is 1 to 500
+// (store.ErrTenantReadBatch). It is a read on the read pool, for a module
+// that maps its own accounts or settings to tenants; never from inside a
+// hook. Tenants are created and disabled only through the core's routes.
+func (h *Host) Tenants(ctx context.Context, cursor store.TenantID, limit int) (store.TenantDirectoryPage, error) {
+	return h.st.TenantDirectory(ctx, cursor, limit)
+}
+
+// TenantBySlug is the tenant whose slug is slug (store.TenantBySlug), as a
+// sign-in page names it; store.ErrTenantNotFound when there is none. It is
+// one indexed read on the read pool; never from inside a hook.
+func (h *Host) TenantBySlug(ctx context.Context, slug string) (store.TenantSummary, error) {
+	return h.st.TenantBySlug(ctx, slug)
 }
 
 func (h *Host) mustBeOpen(method string) {

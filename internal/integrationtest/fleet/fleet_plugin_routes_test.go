@@ -60,7 +60,7 @@ func TestFleetPluginRouteLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(admin.ID, "load", store.PlatformTokenWrite, nil)
+	token, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(admin.ID, "load", store.PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

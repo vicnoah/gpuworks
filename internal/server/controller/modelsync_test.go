@@ -118,7 +118,8 @@ func TestPushModelFilePreservesSparseRepositoryIdentity(t *testing.T) {
 		t.Fatalf("updates=%+v", hub.updates)
 	}
 	task := hub.updates[0].ModelFiles[0]
-	if task.SourceID != model.SourceID || task.Revision != model.Revision || task.Subfolder != "FL2VA" || task.TargetPath != file.Path {
+	if task.SourceID != model.SourceID || task.Revision != model.Revision || task.Subfolder != "FL2VA" ||
+		task.RelPath != file.Path || task.Path != "" {
 		t.Fatalf("sparse model task=%+v", task)
 	}
 }
@@ -606,7 +607,7 @@ func TestNoPeerWithoutSourceRequiresSource(t *testing.T) {
 		t.Fatal("expected source-required terminal state")
 	}
 	got, _ := st.ModelFileByModelNode(model.ID, dst.ID)
-	if got.State != proto.MFDownloadRequired || !strings.Contains(got.Message, "source_required") {
+	if got.State != proto.MFDownloadRequired || got.TransferErrorCode != messages.ErrorPeerNoSource || !strings.Contains(got.Message, "source_required") {
 		t.Fatalf("state=%+v", got)
 	}
 }

@@ -31,10 +31,57 @@ var ErrStopWriteNotSent = errors.New("not sent: the member is stopping and found
 // 0112, decision 9). It is joined with the database client's own error.
 var ErrStopWriteOutcomeUnknown = errors.New("outcome unknown: the member is stopping and the write's commit lost the database leader; it may still commit")
 
+// stopCallClass is what a call a stopping member gave up was for. ADR 0112
+// decision 9 names the writes a stop without a majority gives up; the class
+// lets the per-call lines and the stop's summary tell the metering writer's
+// final token write, which every member makes as it stops, from the rest.
+// It is carried by the call's context (withStopCallClass), set by the Store
+// method that makes the call, never parsed from a statement.
+type stopCallClass uint8
+
+const (
+	// stopCallOther is every call no Store method classes otherwise: the
+	// leadership term's writes, and the reads and writes of the workers.
+	stopCallOther stopCallClass = iota
+	// stopCallFinalUsage is the metering writer's final token write
+	// (FlushTokenUsage with TokenFlush.Final), which marks the writer done.
+	stopCallFinalUsage
+	stopCallClasses
+)
+
+func (c stopCallClass) String() string {
+	if c == stopCallFinalUsage {
+		return "final_usage"
+	}
+	return "other"
+}
+
+type stopCallClassKey struct{}
+
+// withStopCallClass classes the calls made with ctx, for a stop that gives
+// them up.
+func withStopCallClass(ctx context.Context, class stopCallClass) context.Context {
+	return context.WithValue(ctx, stopCallClassKey{}, class)
+}
+
+func stopCallClassOf(ctx context.Context) stopCallClass {
+	if ctx == nil {
+		return stopCallOther
+	}
+	if class, ok := ctx.Value(stopCallClassKey{}).(stopCallClass); ok && class < stopCallClasses {
+		return class
+	}
+	return stopCallOther
+}
+
 // stopOutcomes is what a stopping member's pools record about the calls the
-// stop gave up, for the one summary the Store logs when it closes.
+// stop gave up, by class, for the one summary the Store logs when it closes.
 type stopOutcomes struct {
-	begun        atomic.Bool
+	begun   atomic.Bool
+	byClass [stopCallClasses]stopCounts
+}
+
+type stopCounts struct {
 	notSentWrite atomic.Uint64
 	notSentRead  atomic.Uint64
 	unknown      atomic.Uint64
@@ -43,26 +90,31 @@ type stopOutcomes struct {
 // classify returns err as a stopping member's caller should see it, and logs
 // it. write is a call that writes; committing is a call whose failure may
 // come after the leader appended the write (a COMMIT, or a write outside a
-// transaction, which commits on its own). Outside a stop, and for any error
-// that is the database's own answer, err is returned as it is.
-func (g *writerGuard) classify(err error, write, committing bool, statement string) error {
+// transaction, which commits on its own); class is what the call was for.
+// Outside a stop, and for any error that is the database's own answer, err
+// is returned as it is.
+func (g *writerGuard) classify(err error, write, committing bool, class stopCallClass, statement string) error {
 	if g == nil || err == nil || !g.stopped.begun.Load() {
 		return err
 	}
+	if class >= stopCallClasses {
+		class = stopCallOther
+	}
+	counts := &g.stopped.byClass[class]
 	log := g.logger()
 	switch {
 	case errors.Is(err, cluster.ErrStopNotSent):
 		if !write {
-			g.stopped.notSentRead.Add(1)
-			log.Debug("a read of the stopping member was not sent: no database leader before its stop deadline", "statement", statement, "err", err)
+			counts.notSentRead.Add(1)
+			log.Debug("a read of the stopping member was not sent: no database leader before its stop deadline", "class", class.String(), "statement", statement, "err", err)
 			return err
 		}
-		g.stopped.notSentWrite.Add(1)
-		log.Warn("a write of the stopping member was not sent: no database leader before its stop deadline", "statement", statement, "err", err)
+		counts.notSentWrite.Add(1)
+		log.Warn("a write of the stopping member was not sent: no database leader before its stop deadline", "class", class.String(), "statement", statement, "err", err)
 		return fmt.Errorf("%w: %w", ErrStopWriteNotSent, err)
 	case write && committing && lostOnTheWay(err):
-		g.stopped.unknown.Add(1)
-		log.Warn("the outcome of a write of the stopping member is unknown: its commit lost the database leader and may still commit", "statement", statement, "err", err)
+		counts.unknown.Add(1)
+		log.Warn("the outcome of a write of the stopping member is unknown: its commit lost the database leader and may still commit", "class", class.String(), "statement", statement, "err", err)
 		return fmt.Errorf("%w: %w", ErrStopWriteOutcomeUnknown, err)
 	}
 	return err
@@ -80,16 +132,26 @@ func lostOnTheWay(err error) bool {
 }
 
 // reportStop logs, once the Store closes after a stop, how many calls the
-// stop gave up, so one line says what the stop did not record.
+// stop gave up, so one line says what the stop did not record: the totals
+// over every class, and the final token writes among them.
 func (g *writerGuard) reportStop() {
 	if g == nil || !g.stopped.begun.Load() {
 		return
 	}
-	writes, reads, unknown := g.stopped.notSentWrite.Load(), g.stopped.notSentRead.Load(), g.stopped.unknown.Load()
+	var writes, reads, unknown uint64
+	for i := range g.stopped.byClass {
+		counts := &g.stopped.byClass[i]
+		writes += counts.notSentWrite.Load()
+		reads += counts.notSentRead.Load()
+		unknown += counts.unknown.Load()
+	}
 	if writes+reads+unknown == 0 {
 		return
 	}
-	g.logger().Warn("the stopping member gave up database calls it could not complete without a database leader", "writes_not_sent", writes, "writes_outcome_unknown", unknown, "reads_not_sent", reads)
+	final := &g.stopped.byClass[stopCallFinalUsage]
+	g.logger().Warn("the stopping member gave up database calls it could not complete without a database leader",
+		"writes_not_sent", writes, "writes_outcome_unknown", unknown, "reads_not_sent", reads,
+		"final_usage_writes_not_sent", final.notSentWrite.Load(), "final_usage_writes_outcome_unknown", final.unknown.Load())
 }
 
 // BoundForStop begins a requested stop for the Store's replicated pools:
@@ -124,6 +186,8 @@ type stopClassifiedTx struct {
 	stopBoundTxPool
 	guard *writerGuard
 	write bool
+	// class is the class of the context the transaction began with.
+	class stopCallClass
 }
 
 // stopBoundTxPool is what a replicated pool's transaction is: a plain, a
@@ -135,7 +199,7 @@ type stopBoundTxPool interface {
 }
 
 func (t *stopClassifiedTx) Commit() error {
-	return t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, "COMMIT")
+	return t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, t.class, "COMMIT")
 }
 
 func (g *writerGuard) logger() *slog.Logger {

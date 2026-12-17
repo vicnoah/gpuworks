@@ -38,6 +38,7 @@ const (
 	refusalProofCanceled      = "proof_canceled"              // the proof in progress was cancelled
 	refusalMemberRevoked      = proto.RefusalMemberRevoked    // the database refused this member's admission: it was revoked
 	refusalIdentityConflict   = proto.RefusalIdentityConflict // the database is another cluster's, or its protocol is not this program's
+	refusalDataSuperseded     = proto.RefusalDataSuperseded   // a member of the same cluster is at a higher generation: this member's data is from before a restore
 	refusalProofHeadroom      = "proof_headroom"              // readiness only: the proof ends too soon to advertise
 	refusalRequestDeadline    = "request_deadline"            // readiness only: the background business read has run past its bound
 	refusalNoKnownLeader      = "no_known_leader"             // no leader was observed lately, or this member's database node knows none
@@ -61,7 +62,7 @@ var businessRefusalCodes = []string{
 	refusalNoGeneration, refusalGenerationChanged, refusalClusterUpgrade, refusalNoHandler,
 	refusalSessionsUnroutable, refusalTargetNotCurrent,
 	refusalProofNotEligible, refusalProofMissing, refusalProofExpired, refusalProofStopped,
-	refusalProofRunCanceled, refusalProofCanceled, refusalMemberRevoked, refusalIdentityConflict, refusalProofHeadroom,
+	refusalProofRunCanceled, refusalProofCanceled, refusalMemberRevoked, refusalIdentityConflict, refusalDataSuperseded, refusalProofHeadroom,
 	refusalRequestDeadline,
 	refusalNoKnownLeader, refusalNotTheLeader, refusalLeaderUnreachable, refusalClockSkew,
 	refusalPeerUnidentified, refusalForwardNotReady, refusalPeerUndecided, refusalPeerNotAdmitted,

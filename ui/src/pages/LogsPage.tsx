@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AutoComplete, Button, Card, Input, InputNumber, Select, Space, Switch, Typography } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import { useSearchParams } from "react-router-dom";
-import { api, type LogsBucket, type LogEntry, type LogsFilter } from "../api";
+import { api, type LogsBucket, type LogEntry, type LogsFilter, type MemberCoverage } from "../api";
 import NodePicker from "../nodes/NodePicker";
 import PageHeader from "../components/PageHeader";
+import { MemberCoverageNotice } from "../components/MemberCoverageNotice";
 import { formatTimeSec } from "../i18n/datetime";
 import { useTranslation } from "react-i18next";
 import LogsHistogram from "./LogsHistogram";
@@ -178,7 +179,11 @@ export default function LogsPage() {
   const [contextLoading, setContextLoading] = useState(false);
   const [expandedBlocks, setExpandedBlocks] = useState<Set<string>>(new Set());
 
-  const cursorRef = useRef<{ ts: number; id: number } | null>(null);
+  // The next page's cursor, as the server gave it (where the page left each
+  // control-plane member); undefined when there is no next page.
+  const cursorRef = useRef<string | undefined>(undefined);
+  const [hasMore, setHasMore] = useState(false);
+  const [coverage, setCoverage] = useState<{ search?: MemberCoverage; histogram?: MemberCoverage }>({});
   const fromRef = useRef<number | undefined>(undefined);
 
   const effectiveQuery = useMemo(() => buildQuery(q, chips), [q, chips]);
@@ -206,25 +211,29 @@ export default function LogsPage() {
           level: level || undefined,
           source: source,
           from: append ? fromRef.current : fromMS,
-          // Arrival-order cursors do not imply a timestamp bound: keep the
-          // chosen window on every page, including out-of-order arrivals.
+          // The cursor says where the next page starts, not which window it
+          // is in: keep the chosen window on every page.
           to: toMS,
-          cursor_ts: append ? cursorRef.current?.ts : undefined,
-          cursor_id: append ? cursorRef.current?.id : undefined,
+          cursor: append ? cursorRef.current : undefined,
           limit: PAGE_SIZE,
           with_total: !append,
         };
         fromRef.current = f.from;
         const page = await api.logsSearch(f);
         setEntries((prev) => (append ? [...prev, ...page.items] : page.items));
-        cursorRef.current = page.items.length ? { ts: page.items[page.items.length - 1].time_ms, id: page.items[page.items.length - 1].id } : cursorRef.current;
+        cursorRef.current = page.cursor;
+        setHasMore(!!page.cursor);
+        setCoverage((prev) => ({ ...prev, search: page }));
         setUpdatedAt(new Date());
         if (!append) {
           setTotal(page.total);
           setCapped(!!page.total_capped);
           api
             .logsHistogram({ q: f.q, instance: f.instance, node: f.node, level: f.level, source: f.source, from: f.from, to: f.to }, histogramBucketMS(range, absoluteWindow))
-            .then((list) => setHistogram(list.items))
+            .then((list) => {
+              setHistogram(list.items);
+              setCoverage((prev) => ({ ...prev, histogram: list }));
+            })
             .catch(() => setHistogram([]));
         }
       } catch (e) {
@@ -291,7 +300,6 @@ export default function LogsPage() {
     setRange("custom");
   };
 
-  const hasMore = entries.length > 0 && entries.length % PAGE_SIZE === 0;
 
   const blocks = useMemo(() => foldTracebacks(entries), [entries]);
 
@@ -300,7 +308,8 @@ export default function LogsPage() {
     setContextLoading(true);
     try {
       // Agent/server rows carry no instance: scope the window by node instead.
-      const win = await api.logsContext(anchor.instance, anchor.node, anchor.time_ms, anchor.id, n, n);
+      // A line is a row of the member that keeps it: its window comes from there.
+      const win = await api.logsContext(anchor.instance, anchor.node, anchor.time_ms, anchor.id, n, n, anchor.member);
       setContext({ anchor, rows: win.items, matchIndex: win.match_index });
     } catch {
       setContext(null);
@@ -310,7 +319,7 @@ export default function LogsPage() {
   };
 
   const toggleContext = (anchor: LogEntry) => {
-    if (context && context.anchor.id === anchor.id && context.anchor.time_ms === anchor.time_ms) {
+    if (context && context.anchor.id === anchor.id && context.anchor.time_ms === anchor.time_ms && context.anchor.member === anchor.member) {
       setContext(null);
       return;
     }
@@ -360,6 +369,7 @@ export default function LogsPage() {
         }
       >
         <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          <MemberCoverageNotice coverages={[coverage.search, coverage.histogram]} />
           <LogsHistogram buckets={histogram} onPick={pickBucket} />
           <Input.Search
             placeholder={t("search.placeholder")}
@@ -483,7 +493,7 @@ export default function LogsPage() {
               <div style={{ fontFamily: "SFMono-Regular, Menlo, Consolas, monospace", fontSize: "var(--font-size-body)" }}>
                 {context.rows.map((e, i) => (
                   <div
-                    key={`${e.time_ms}-${e.id}`}
+                    key={`${e.member ?? ""}-${e.time_ms}-${e.id}`}
                     style={{
                       display: "flex", gap: 12, padding: "2px 8px", whiteSpace: "pre-wrap", wordBreak: "break-all",
                       background: i === context.matchIndex ? "#fffbe6" : undefined,
@@ -504,7 +514,7 @@ export default function LogsPage() {
               <div style={{ padding: 32, textAlign: "center", color: "rgba(0,0,0,0.45)" }}>{t("search.empty")}</div>
             )}
             {blocks.map(({ entry: e, block }) => {
-              const key = `${e.instance}-${e.time_ms}-${e.id}`;
+              const key = `${e.member ?? ""}-${e.instance}-${e.time_ms}-${e.id}`;
               return (
                 <div key={key}>
                   <div
@@ -551,7 +561,7 @@ export default function LogsPage() {
                           type="link"
                           style={{ marginLeft: "auto", flex: "none" }}
                           data-testid="context-button"
-                          loading={contextLoading && context?.anchor.id === e.id}
+                          loading={contextLoading && context?.anchor.id === e.id && context?.anchor.member === e.member}
                           onClick={() => toggleContext(e)}
                         >
                           {t("search.context")}
@@ -562,7 +572,7 @@ export default function LogsPage() {
                   {block && expandedBlocks.has(key) && (
                     <div style={{ background: "#fff7f6", borderBottom: "1px solid #f0f2f5", padding: "4px 12px 6px 60px", fontFamily: "SFMono-Regular, Menlo, Consolas, monospace", fontSize: "var(--font-size-body)" }}>
                       {block.frames.map((f) => (
-                        <div key={`${f.time_ms}-${f.id}`} style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", color: levelColor("error") }}>
+                        <div key={`${f.member ?? ""}-${f.time_ms}-${f.id}`} style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", color: levelColor("error") }}>
                           {f.line}
                         </div>
                       ))}

@@ -28,13 +28,13 @@ func TestQueryMetricsAnswersWireSeriesWithPointPairs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	o := &observability{obsingest.New(obsingest.Stores{TSDB: td})}
+	o := newObservability(obsingest.New(obsingest.Stores{TSDB: td}))
 
-	series, err := o.queryMetrics("gpu_util", map[string]string{"node": "gpu3"}, 0, 5000, 1000)
+	answer, err := o.queryMetrics(t.Context(), "gpu_util", map[string]string{"node": "gpu3"}, 0, 5000, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(dto.NewList(series))
+	raw, err := json.Marshal(dto.NewList(answer.Series))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,21 +45,21 @@ func TestQueryMetricsAnswersWireSeriesWithPointPairs(t *testing.T) {
 
 	// gpu4's only sample is outside the window: the series is listed with
 	// an empty points array, not null.
-	series, err = o.queryMetrics("gpu_util", map[string]string{"node": "gpu4"}, 0, 5000, 1000)
+	answer, err = o.queryMetrics(t.Context(), "gpu_util", map[string]string{"node": "gpu4"}, 0, 5000, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ = json.Marshal(dto.NewList(series))
+	raw, _ = json.Marshal(dto.NewList(answer.Series))
 	if string(raw) != `{"items":[{"labels":{"gpu":"0","node":"gpu4"},"points":[]}],"total":1}` {
 		t.Fatalf("empty-window wire JSON = %s", raw)
 	}
 
-	series, err = o.queryMetrics("no_such_metric", nil, 0, 5000, 1000)
-	if err != nil || series == nil || len(series) != 0 {
-		t.Fatalf("unknown metric = %#v err=%v, want empty non-nil", series, err)
+	answer, err = o.queryMetrics(t.Context(), "no_such_metric", nil, 0, 5000, 1000)
+	if err != nil || answer.Series == nil || len(answer.Series) != 0 || answer.Partial {
+		t.Fatalf("unknown metric = %#v err=%v, want empty non-nil and whole", answer, err)
 	}
 
-	if _, err := o.queryMetrics("gpu_util", nil, 0, 5000, 0); err == nil {
+	if _, err := o.queryMetrics(t.Context(), "gpu_util", nil, 0, 5000, 0); err == nil {
 		t.Fatal("a store error (non-positive step) must surface")
 	}
 }

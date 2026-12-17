@@ -128,7 +128,11 @@ Anyone who can create a deployment can therefore run the inference container pri
 - The amendment (decision 8, last item of decision 2) adds two refusal codes, `ENV_HOST_ACCESS_REFUSED` and `ENV_PLATFORM_OWNED_REFUSED`, and five warning codes, `ENV_HOST_ACCESS`, `ENV_PLATFORM_OWNED`, `ENV_IGNORED`, `ENV_VENDOR_RUNTIME_OPTION` and `DOCKER_ARG_ANNOTATION`; an annotation asking for CDI devices takes decision 2's existing `DOCKER_ARG_HOST_ACCESS_REFUSED`/`DOCKER_ARG_HOST_ACCESS`; a deployment that states card selection variables sees only the cards the platform granted from its next start.
 
 <!-- translation-source-sha256: 5d36746b368af73437dc0c8b1d3feeb743c8d190230369cc3b57ee29ca9ab96e # ADR 0129: Container Options a Deployment Writes Itself Cannot Take Host Access by Default; a Platform Administrator Can Allow Them in the Security Settings -->
+
 <!-- translation-source-sha256: 3bf7fe8ad1edbe78a4b7ebeb9f0cd47ecb628d76d55edfff403431d821185272 ## Background -->
+
 <!-- translation-source-sha256: 3012748fc563705470a2b380fe6c4cefd23736c032d1d909fef925df70cef866 ## Decision -->
+
 <!-- translation-source-sha256: f8171b0fa23c6487cf1b6f308c9425275fac0b79958da4f0f46456d5e8aa3a71 ## Trade-offs -->
+
 <!-- translation-source-sha256: 0f92f65fadfd450673332f113ae2b0581092ad2b7f4b79aa3308484f14c6f444 ## Consequences -->

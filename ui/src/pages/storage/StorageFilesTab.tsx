@@ -84,7 +84,7 @@ export default function StorageFilesTab({ storage, files, loading, error, isAdmi
         </Space>
       ),
     },
-    { key: "size_bytes", title: t("files.column.size"), width: 90, align: "right", sortValue: (f) => f.size_bytes, render: (_, f) => (f.size_bytes ? formatBytes(f.size_bytes) : "—") },
+    { key: "size_bytes", title: t("files.column.size"), width: 90, sortValue: (f) => f.size_bytes, render: (_, f) => (f.size_bytes ? formatBytes(f.size_bytes) : "—") },
     {
       key: "state",
       title: t("files.column.state"),

@@ -112,7 +112,7 @@ func TestClosedMaterialRefusalSaysItAwaitsTheUpgrade(t *testing.T) {
 				hold.awaitSchema()
 				pair, wantLabel = &f.unknownPair, ""
 			}
-			server, err := newClosedFactsEnrollmentServer(f.bundle, s, Config{}, slog.New(slog.DiscardHandler), hold)
+			server, err := newClosedFactsEnrollmentServer(f.bundle, s, Config{}, slog.New(slog.DiscardHandler), hold, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

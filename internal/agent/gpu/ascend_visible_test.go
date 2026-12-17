@@ -12,12 +12,20 @@ import (
 
 func TestAscendRootlessLogicalDeviceSelection(t *testing.T) {
 	const header = "NPU ID  Chip ID  Chip Logic ID  Chip Name\n"
+	info950DT := readNPUFixture(t, "npu-smi-info-950dt.txt")
+	mapping950DT := readNPUFixture(t, "npu-smi-info-m-950dt.txt")
 	for _, tc := range []struct {
 		name, info, mapping, want, fail string
 		indexes                         []int
 		queryErr                        error
 	}{
 		{name: "sparse bare host", info: ascendInfo26Sample, mapping: header + "2 0 2 Ascend 910B4\n2 1 - Mcu\n4 0 4 Ascend 910B4", indexes: []int{4, 2}, want: "2,4"},
+		{name: "single-space legacy header", info: ascendInfo26Sample, mapping: "NPU ID Chip ID Chip Logic ID Chip Name\n2 0 2 Ascend 910B4\n4 0 4 Ascend 910B4", indexes: []int{2, 4}, want: "2,4"},
+		{name: "mixed single and double spaces in header still reads Chip Logic ID", info: ascendInfo26Sample, mapping: "NPU ID  Chip ID Chip Logic ID  Chip Name\n2 0 0 Ascend 910B4\n4 0 1 Ascend 910B4", indexes: []int{2, 4}, want: "0,1"},
+		{name: "unrecognized header without Chip Logic ID or 950DT columns fails", info: ascendInfo26Sample, mapping: "NPU ID  Chip ID  Chip Name\n2 0 Ascend 910B4\n4 0 Ascend 910B4", indexes: []int{2, 4}, fail: "header"},
+		{name: "910C 5-column header with negative MCU row", info: readNPUFixture(t, "npu-smi-info-910c-sparse.txt"), mapping: "NPU ID  Chip ID  Chip Logic ID  Chip Phy-ID  Chip Name\n-1 0 - - Mcu\n7 0 6 14 Ascend910\n7 1 7 15 Ascend910", indexes: []int{15, 14}, want: "6,7"},
+		{name: "950DT real capture omits Chip Logic ID and shifts Chip ID after Slot ID", info: info950DT, mapping: mapping950DT, indexes: []int{7, 0, 3}, want: "0,3,7"},
+		{name: "950DT skips MCU row with dash Phy-ID", info: info950DT, mapping: "NPU ID  Slot ID  Chip ID  Chip Phy-ID  Chip Name\n0 0 0 0 Ascend950DT\n0 0 1 - Mcu\n2 2 0 2 Ascend950DT", indexes: []int{2, 0}, want: "0,2"},
 		{name: "VM compacts physical IDs", info: ascendInfo26Sample, mapping: header + "2 0 0 Ascend 910B4\n4 0 1 Ascend 910B4", indexes: []int{4}, want: "1"},
 		{name: "multi-chip physical IDs", info: readNPUFixture(t, "npu-smi-info-910c-sparse.txt"), mapping: header + "7 0 6 Ascend 910C\n7 1 7 Ascend 910C", indexes: []int{15, 14}, want: "6,7"},
 		// GWKS-418: physical dies 2, 3, 4 and 6 carry logical IDs 3, 4, 0 and

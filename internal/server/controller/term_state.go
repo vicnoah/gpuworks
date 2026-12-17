@@ -29,9 +29,13 @@ func (c *Controller) termMemories() []func() {
 		c.peerCool.reset,
 		c.evictions.Reset,
 		c.waits.Reset,
-		// The operator's queued nodes for the next replicas; the order lock
+		// The operator's queued nodes for the next replicas, and where a
+		// sleep's guard counts each wake in flight from; the order lock
 		// itself is not memory of a term.
-		c.orders.ForgetPlacementHints,
+		func() {
+			c.orders.ForgetPlacementHints()
+			c.orders.Sightings().Reset()
+		},
 		func() { c.nodeStatusDirty.Store(false) },
 		func() {
 			select {
@@ -55,7 +59,7 @@ func (c *Controller) beginTerm() {
 func (m *poolMemory) reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.refused, m.waiting = map[uint]map[uint]time.Time{}, map[uint]time.Time{}
+	m.refused, m.waiting, m.placed = map[uint]map[uint]time.Time{}, map[uint]time.Time{}, map[uint]time.Time{}
 }
 
 // reset moves the generation, so a reader that cached the placements by it

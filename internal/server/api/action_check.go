@@ -48,6 +48,27 @@ func ceilingGuard(scope auth.ActionScope, level auth.ActionLevel, refusal func(*
 	})
 }
 
+// levelGuard refuses, 403 ADMINISTRATOR_REQUIRED, a caller to whom an
+// action of scope and level is refused only for its level, and lets every
+// other request through: an extension route asks it where the administrator
+// check stood, and ceilingGuard after the feature gate, so a caller outside
+// the action's scope gets a hidden feature's 404 before its 403 (ADR 0101
+// decision 7) while the default tenant's answers stay as they were.
+func levelGuard(scope auth.ActionScope, level auth.ActionLevel, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := r.Context().Value(identityKey{}).(identity)
+		if !ok {
+			writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
+			return
+		}
+		if auth.RoleCeiling(id.claims.Role, id.claims.InDefaultTenant(), scope, level) == auth.CeilingAdministratorRequired {
+			writeErr(w, http.StatusForbidden, administratorRequired)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // actionGuard lets a request through when its caller may take core action
 // act (auth.Claims.Decide): the role ceiling, then the action restrictions
 // the identity carries (ADR 0101 decisions 4 to 6). It stands where
@@ -138,14 +159,6 @@ func writeCeilingRefusal(w http.ResponseWriter, ceiling auth.Ceiling, act auth.A
 		writeErr(w, http.StatusForbidden, actionNotAllowed(act.Name(), ""))
 	}
 	return false
-}
-
-// canRequest projects the current management identity onto a DTO's action
-// fields (ADR 0101 decision 11): whether it may take act, a write, now.
-// The route of the write checks the identity again when it is called.
-func canRequest(r *http.Request, act auth.Action) bool {
-	id, ok := r.Context().Value(identityKey{}).(identity)
-	return ok && id.claims.May(act) && tokenMayTake(id.token, act) && !isAssistantRead(r)
 }
 
 // coreRoutes registers core routes under prefix, binding each to the check

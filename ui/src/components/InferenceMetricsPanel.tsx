@@ -3,6 +3,7 @@ import { Alert } from "../pages/DeploymentControls";
 import { Activity, useCallback, useMemo, useState, type ReactNode } from "react";
 import { type MetricPoint, type MetricSeries } from "../api";
 import TimeSeriesChart, { autoValueFmt, defaultSeriesName } from "./TimeSeriesChart";
+import { MemberCoverageNotice } from "./MemberCoverageNotice";
 import { firstWindow, useInstanceMetricSeries, rateSeries } from "../instanceMetricSeries";
 import { StageCharts, useInstanceStages } from "./InstanceStagePanel";
 import { RangeHeader, useMetricRange, useMetricWindow } from "./MetricWindow";
@@ -110,6 +111,7 @@ export default function InferenceMetricsPanel({ instanceUuid, historical = false
         empty && <Alert type="info" showIcon role="status" style={{ marginBottom: 12 }}
           message={(historical || selection.kind === "custom") && settled ? t("metrics.emptyWindow") : t("instanceMetrics.waiting")}
           description={historical || selection.kind === "custom" ? undefined : t("instanceMetrics.waitingDescription")} />}
+      <MemberCoverageNotice className="mb-3" coverages={[running, waiting, cache, promptTokens, generationTokens, kvHits, kvQueries, kvHitRateInstant, specAcceptedTokens, specDraftTokens, specAcceptRateInstant].map((q) => q.data)} />
       {(historical || selection.kind === "custom") && [runningNow, waitingNow, cacheNow, promptNow, generationNow].some(v => v != null) && (
         <span className="text-fg-muted">{t("instanceMetrics.lastInWindow")}</span>
       )}

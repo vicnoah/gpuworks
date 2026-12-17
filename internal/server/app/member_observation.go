@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -39,13 +40,14 @@ var (
 
 // registerMemberObservation mounts the routes other members and the
 // cluster's commands ask every member: the quorum facts, the discovery of
-// the members, the upgrade steps, the storage stall warning and this
-// member's part of a diagnostics collection. Every listener of a member
+// the members, the upgrade steps, the storage stall warning, the cluster
+// generation (docs/adr/0137) and this member's part of a diagnostics
+// collection. Every listener of a member
 // mounts them through here, so a route added here is served by all of them.
 // The quorum routes are required; an upgrade, storage stall or diagnostics
 // route that cannot be built is left out and the reason logged, and the
 // member still starts.
-func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger) error {
+func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, session joinedRaftSession, requests *materialRequestTracker, agents func() (int, bool), local Config, log *slog.Logger, generation *clustergeneration.Watch) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -68,6 +70,13 @@ func registerMemberObservation(router chi.Router, bundle *enrollmentBundle, sess
 		log.Error("storage stall route is not served: this member cannot be asked its storage stall warning", "err", err)
 	} else {
 		router.Post(enrollment.ClusterStorageStallsPath, stalls)
+	}
+	if generation != nil {
+		if answer, err := clusterGenerationHandler(bundle, requests, generation); err != nil {
+			log.Error("cluster generation route is not served: other members cannot learn this member's generation", "err", err)
+		} else {
+			router.Post(enrollment.ClusterGenerationPath, answer)
+		}
 	}
 	registerClusterDiagnostics(router, bundle, requests, local, log)
 	return nil

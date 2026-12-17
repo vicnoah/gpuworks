@@ -1,9 +1,34 @@
 import { getJSON, listQueryString, sendJSON, type List, type ListQuery } from "../http";
 import type { TemplateWeightModels, WeightSourceProbe } from "../models";
-import type { DetectedTemplateChip, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OfficialInferenceCatalogResult, WeightSource } from "../inferenceTemplates";
+import type { DetectedTemplateChip, InferenceSpec, InferenceTemplate, InferenceTemplateChip, InferenceTemplateDetail, InferenceTemplateImportResult, InferenceTemplateIndex, InferenceTemplateOrganizations, InferenceTemplatePage, InferenceTemplateSummary, OnlineTemplates, OfficialInferenceCatalogResult, TemplateChipResolution, WeightSource } from "../inferenceTemplates";
 import { getText, sendFile } from "./transport";
+import { downloadFile } from "../../apiFiles";
+
+type OnlineSelection = { model_id: string; spec_name: string; package_digest: string };
+
+function channelURL(channel: string) {
+  return `/api/v1/inference-templates/channels/${encodeURIComponent(channel)}`;
+}
 
 export const inferenceTemplatesApi = {
+  templateChannels: (signal?: AbortSignal) =>
+    getJSON<{ channels: string[]; default_channel: string }>("/api/v1/inference-templates/channels", signal),
+  onlineTemplates: (channel: string, signal?: AbortSignal) =>
+    getJSON<OnlineTemplates>(channelURL(channel), signal),
+  onlineTemplateDetail: (channel: string, selection: OnlineSelection, signal?: AbortSignal) =>
+    getJSON<InferenceTemplate>(`${channelURL(channel)}/spec?${new URLSearchParams(selection)}`, signal),
+  importOnlineTemplate: (channel: string, selection: OnlineSelection, overwrite: boolean) =>
+    sendJSON<{ template_id: number; spec_name: string; channel: string; version: string }>(
+      "POST", channelURL(channel), { ...selection, overwrite },
+    ),
+  exportInferenceTemplate: (modelID: string, spec?: { source: string; name: string }) => {
+    const query = new URLSearchParams({ model_id: modelID });
+    if (spec) {
+      query.set("spec_source", spec.source);
+      query.set("spec_name", spec.name);
+    }
+    return downloadFile(`/api/v1/inference-templates/export?${query}`, { fallbackName: "template.gpuworks-catalog.tar.gz" });
+  },
   templateWeightModels: (templateID: number, specSource: string, specName: string) =>
     getJSON<TemplateWeightModels>(
       `/api/v1/inference-templates/weight-models?${new URLSearchParams({ template_id: String(templateID), spec_source: specSource, spec_name: specName })}`,
@@ -37,6 +62,18 @@ export const inferenceTemplatesApi = {
     ),
   inferenceTemplateChips: () =>
     getJSON<List<InferenceTemplateChip>>("/api/v1/inference-templates/chips"),
+  resolveInferenceTemplateChip: (
+    params?: { vendor?: string; name?: string; cc?: string; arch_id?: string },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.vendor) query.set("vendor", params.vendor);
+    if (params?.name) query.set("name", params.name);
+    if (params?.cc) query.set("cc", params.cc);
+    if (params?.arch_id) query.set("arch_id", params.arch_id);
+    const qs = query.toString();
+    return getJSON<TemplateChipResolution>(`/api/v1/inference-templates/chips/resolve${qs ? `?${qs}` : ""}`, signal);
+  },
   inferenceTemplateSchema: () =>
     getJSON<unknown>("/api/v1/inference-templates/schema"),
   detectedInferenceTemplateChips: () =>
@@ -49,11 +86,13 @@ export const inferenceTemplatesApi = {
     sourceModelID: string,
     modelID?: string,
     displayTitle?: string,
+    spec?: Pick<InferenceSpec, "source" | "name">,
   ) =>
     sendJSON<InferenceTemplate>("POST", "/api/v1/inference-templates/clone", {
       source_model_id: sourceModelID,
       model_id: modelID,
       display_title: displayTitle,
+      ...(spec && { spec_source: spec.source, spec_name: spec.name }),
     }),
   // The official catalog comes from the distribution channel; the request has no body.
   syncInferenceTemplates: () =>

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
@@ -88,7 +89,7 @@ func (r *targetsRig) targets(t *testing.T, dep *store.Deployment) ([]string, []s
 	if len(refused) == 0 {
 		t.Fatal("the wake fits: nothing to yield")
 	}
-	targets, blockers, err := YieldTargets(r.st, refused)
+	targets, blockers, err := YieldTargets(r.st, newSightings(), refused)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +176,72 @@ func TestYieldTargetsNameWhatCannotSleep(t *testing.T) {
 	got, blocked := r.targets(t, big)
 	if len(got) != 0 || !slices.Equal(blocked, []string{"fixed/" + sleep.CodeNotEnabled}) {
 		t.Fatalf("targets %v blockers %v, want fixed blocking once", got, blocked)
+	}
+}
+
+// An occupant woken whose engine has not reported it yet (WakeInFlight),
+// within WakeLandingLimit, is a target that is still waking: its report from before the wake stands, and
+// a sleep ordered over it would read as landed. Once it reports awake it is
+// a target like any other; one that never slept is never waking.
+func TestYieldTargetsMarkAnOccupantWhoseWakeHasNotLanded(t *testing.T) {
+	r := newTargetsRig(t)
+	pair := r.deployment(t, "pair", 2, true)
+	big := r.deployment(t, "big", 1, true)
+	r.instance(t, pair, "pair-1", "[0]", 1)
+	r.instance(t, pair, "pair-2", "[1]", 0)
+	r.instance(t, big, "big-1", "[0,1]", 1)
+	if err := r.st.OrderInstancesSleep(pair.ID, []string{"pair-1"}, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	ordered := &store.InstanceEvent{DeploymentID: pair.ID, Kind: store.EventKindLifecycle, Code: store.EventWakeOrdered,
+		Data: `{"instances":["pair-1"]}`, CreatedAt: time.Now().UTC().Add(-time.Minute)}
+	if err := r.st.DB().Create(ordered).Error; err != nil {
+		t.Fatal(err)
+	}
+	seen := newSightings()
+	waking := func() map[string]bool {
+		t.Helper()
+		insts, err := r.st.InstancesForDeployment(big.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match, err := DeploymentMatch(r.st, big, insts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, refused, err := AdmitWake(r.st, WakeGroups(match, Sleepers(insts)), false)
+		if err != nil || len(refused) == 0 {
+			t.Fatalf("refused %v err=%v, want the wake refused", refused, err)
+		}
+		targets, _, err := YieldTargets(r.st, seen, refused)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, target := range targets {
+			out[target.Instance.UUID] = target.Waking
+		}
+		return out
+	}
+	if got := waking(); len(got) != 2 || !got["pair-1"] || got["pair-2"] {
+		t.Fatalf("waking by target = %v, want pair-1 waking and pair-2 not", got)
+	}
+	// Past WakeLandingLimit from its order its wake has failed: it no longer
+	// holds a yield up, however lately this server first saw it waking.
+	if err := r.st.DB().Model(ordered).Update("created_at", time.Now().UTC().Add(-WakeLandingLimit-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	seen = newSightings()
+	if got := waking(); len(got) != 2 || got["pair-1"] {
+		t.Fatalf("waking by target, the order past the limit and first seen a moment ago = %v, want pair-1 no longer waking", got)
+	}
+	if err := r.st.DB().Model(ordered).Update("created_at", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "pair-1", State: proto.InstRunning, SleepLevel: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := waking(); len(got) != 2 || got["pair-1"] || got["pair-2"] {
+		t.Fatalf("waking by target once pair-1 reported awake = %v, want neither", got)
 	}
 }

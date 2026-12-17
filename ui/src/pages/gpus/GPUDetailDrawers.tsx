@@ -7,7 +7,7 @@ import {
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { rangeWindow } from "../../monitorRange";
-import { api, type DGPU, type MetricSeries, type PhysicalGPU } from "../../api";
+import { api, type DGPU, type MemberCoverage, type MetricSeries, type PhysicalGPU } from "../../api";
 import DetailDrawer from "../../components/detail/DetailDrawer";
 import DetailSection from "../../components/detail/DetailSection";
 import CardHealthTab from "../../components/cardHealth/CardHealthTab";
@@ -174,7 +174,7 @@ function LoadTiles({ gpu }: { gpu: PhysicalGPU }) {
     { icon: <DatabaseOutlined />, label: t("metric.vram"), value: gpu.load.memory_used_bytes == null ? "-" : `${fmtGiB(gpu.load.memory_used_bytes)} / ${formatGPUCapacity(gpu, fmtGiB)}` },
     { icon: <FireOutlined />, label: t("metric.temperature"), value: gpu.load.temperature_c == null ? "-" : `${gpu.load.temperature_c.toFixed(0)} °C` },
     { icon: <ThunderboltOutlined />, label: t("metric.power"), value: gpu.load.power_watts == null ? "-" : `${gpu.load.power_watts.toFixed(0)} W` },
-    { icon: <DashboardOutlined />, label: t("metric.smClock"), value: <GPUClockState clocks={gpu.load.clocks} align="start" /> },
+    { icon: <DashboardOutlined />, label: t("metric.smClock"), value: <GPUClockState clocks={gpu.load.clocks} /> },
     { icon: <AppstoreOutlined />, label: t("metric.fan"), value: optionalPercent(gpu.load.fan_speed_pct) },
     { icon: <ThunderboltOutlined />, label: "PCIe RX / TX", value: `${fmtRate(gpu.load.pcie_rx_bytes_per_sec)} / ${fmtRate(gpu.load.pcie_tx_bytes_per_sec)}` },
   ];
@@ -216,7 +216,7 @@ export function DGPUHistory({ gpu }: { gpu: DGPU }) {
 
 type ChartSpec = [string, string, string, (value: number) => string, ((series: MetricSeries[]) => MetricSeries[])?, [number, number]?];
 // window is the [startMS, endMS] the answered queries covered (a range ends when it was asked).
-type ChartModel = { title: string; unit: string; format: (value: number) => string; series: MetricSeries[]; yRange?: [number, number]; window?: [number, number] };
+type ChartModel = { title: string; unit: string; format: (value: number) => string; series: MetricSeries[]; yRange?: [number, number]; window?: [number, number]; coverage?: MemberCoverage };
 
 function useMetricCharts(specs: ChartSpec[], params: { node: string; gpu: string; instance?: string; range: keyof typeof ranges; step: string }): ChartModel[] {
   const [charts, setCharts] = useState<ChartModel[]>(() => specs.map(([title, , unit, format, , yRange]) => ({ title, unit, format, series: [], yRange })));
@@ -224,8 +224,9 @@ function useMetricCharts(specs: ChartSpec[], params: { node: string; gpu: string
     let alive = true;
     const queryWindow = rangeWindow(params.range);
     Promise.all(specs.map(async ([title, metric, unit, format, transform, yRange]) => {
-      const series = (await api.metricsQuery(metric, params)).items;
-      return { title, unit, format, series: transform ? transform(series) : series, yRange, window: queryWindow };
+      const answer = await api.metricsQuery(metric, params);
+      const series = answer.items;
+      return { title, unit, format, series: transform ? transform(series) : series, yRange, window: queryWindow, coverage: answer };
     }))
       .then((data) => { if (alive) setCharts(data); })
       .catch(() => { if (alive) setCharts(specs.map(([title, , unit, format, , yRange]) => ({ title, unit, format, series: [], yRange }))); });
@@ -236,7 +237,7 @@ function useMetricCharts(specs: ChartSpec[], params: { node: string; gpu: string
 }
 
 function ChartGrid({ charts }: { charts: ChartModel[] }) {
-  return <div className="gpu-chart-grid">{charts.map((chart) => <div className="gpu-chart" key={chart.title}><Typography.Text strong>{chart.title}</Typography.Text><TimeSeriesChart height={180} series={chart.series} unit={chart.unit} valueFmt={chart.format} yRange={chart.yRange} xRange={chart.window} /></div>)}</div>;
+  return <div className="gpu-chart-grid">{charts.map((chart) => <div className="gpu-chart" key={chart.title}><Typography.Text strong>{chart.title}</Typography.Text><TimeSeriesChart height={180} series={chart.series} unit={chart.unit} valueFmt={chart.format} yRange={chart.yRange} xRange={chart.window} coverage={[chart.coverage]} /></div>)}</div>;
 }
 
 const SM_AVERAGE_WINDOW_MS = 60_000;

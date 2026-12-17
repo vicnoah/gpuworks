@@ -17,21 +17,13 @@ import {
 } from "../api";
 import { apiErrorText } from "../apiError";
 import { systemLabelName, systemLabelValue } from "../components/SystemLabelTags";
-import { scheduleText } from "./deploy/deploySchedule";
+import { reasonWithFirst, scheduleText } from "./deploy/deploySchedule";
 import { PreparationLabel } from "./DeploymentPreparation";
 import { isModelFileReady } from "../storageTypes";
 
 const PAGE_SIZE = 50;
 
 type ClosestNode = { node?: string; name?: string; reason?: ScheduleMessage };
-
-// The controller's reason with the refusal it names already rendered: the
-// translation interpolates {{first}}, which the server sends as a code.
-export function reasonWithFirst(reason: ScheduleMessage, render: (value: ScheduleMessage) => string): ScheduleMessage {
-  const first = reason.params?.first_reason as ScheduleMessage | undefined;
-  if (!first) return reason;
-  return { ...reason, params: { ...reason.params, first: render(first) } };
-}
 
 // RequirementTags shows a deployment's node requirements, one tag per key with
 // its alternatives: as the node pages show them when the server described the

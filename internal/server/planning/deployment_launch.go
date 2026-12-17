@@ -24,19 +24,37 @@ import (
 
 // DeploymentAPIContract returns the contract used by the runtime launch.
 //
-// Model operations are the editable, current source of truth. An explicitly
-// non-empty value must therefore win over the API contract retained in an old
-// deployment template snapshot. A model with no operations (an empty column or
-// []) falls back to the snapshot, the same way a template deploy fills them.
-func DeploymentAPIContract(model *store.Model, legacy json.RawMessage) json.RawMessage {
+// Model operations are the editable, current source of truth for what the
+// deployment serves. An explicitly non-empty value must therefore win over the
+// operations retained in the deployment template snapshot. A model with no
+// operations (an empty column or []) falls back to the snapshot, the same way
+// a template deploy fills them.
+//
+// Everything else in the contract (the health endpoint and probe, the
+// engine's own routes, the tokenizer reference) describes the engine and is
+// not edited on the model, so it always comes from the snapshot: an engine
+// without /health stays reachable through the template's health_endpoint even
+// after its model's operations are set.
+func DeploymentAPIContract(model *store.Model, snapshot json.RawMessage) json.RawMessage {
+	raw := bytes.TrimSpace(snapshot)
+	hasSnapshot := len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 	if model != nil && !store.OperationsUnset(model.Operations) {
 		contract := inferenceapi.ModelContract(model)
+		if hasSnapshot {
+			var template inferenceapi.Contract
+			if json.Unmarshal(raw, &template) == nil {
+				template.Operations = contract.Operations
+				if normalized, err := inferenceapi.NormalizeContract(template); err == nil {
+					contract = normalized
+				}
+			}
+		}
 		encoded, err := json.Marshal(contract)
 		if err == nil {
 			return encoded
 		}
 	}
-	if raw := bytes.TrimSpace(legacy); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+	if hasSnapshot {
 		return append(json.RawMessage(nil), raw...)
 	}
 	return nil

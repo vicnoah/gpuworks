@@ -156,6 +156,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				count = 3
 			}
 			var files []MaterialFile
+			var items []materialBatchItem
 			local := map[string]string{}
 			for i := range count {
 				body := []byte(fmt.Sprintf("%s complete canonical receipt material %d", shape, i))
@@ -171,6 +172,7 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					t.Fatal(err)
 				}
 				files = append(files, MaterialFile{Class: MaterialAgentOverride, Path: source, SHA256: digest})
+				items = append(items, materialBatchItem{Digest: digest, Bytes: int64(len(body))})
 				local[digest] = source
 				old := shape != "mixed" || i != 1
 				if old {
@@ -182,6 +184,14 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 					}
 				}
 			}
+			// The sender pushes its manifest of the files first, as a pass
+			// does, so the receiver serves and takes them (ADR 0148
+			// decision 1); only the transfer after it is counted.
+			pushMaterialManifestForTest(t, client, f.bundles[1].info.PublicURL, expected.ClusterID, f.databases[0].ID, f.keys[0], items, target.ID)
+			mu.Lock()
+			batches = nil
+			heads, uploads, gets = 0, 0, 0
+			mu.Unlock()
 			if shape == "warm33" || shape == "mixed" {
 				files = append(files, files[0])
 			}
@@ -239,10 +249,10 @@ func TestNativeMaterialReceiptHintsPreserveFreshGrantsAndRepair(t *testing.T) {
 				if !slices.Equal(gotBatches, []int{32, 1}) || gotHeads != 0 || gotUploads != 0 || gotGets != 0 || changed || notices != 0 {
 					t.Errorf("warm counts batches=%v HEAD/POST/GET=%d/%d/%d notices=%d changed=%v", gotBatches, gotHeads, gotUploads, gotGets, notices, changed)
 				}
-				// Two batch reads, each one receiver grant, and one sender
-				// grant per group of 32 and 1 (ADR 0115).
-				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 4 {
-					t.Errorf("warm native grants=%d want 2 receiver + 2 sender group grants", delta)
+				// One sender grant per group of 32 and 1 (ADR 0115); the two
+				// batch reads take none (ADR 0148 decision 1).
+				if delta := after.MaterialGrantSequence - before.MaterialGrantSequence; delta != 2 {
+					t.Errorf("warm native grants=%d want 2 sender group grants", delta)
 				}
 			case "mixed":
 				if !slices.Equal(gotBatches, []int{1, 2}) || gotHeads != 0 || gotUploads != 1 || gotGets != 1 || !changed || notices != 1 {

@@ -445,11 +445,11 @@ func TestSharingStatsAreKeptPerWindow(t *testing.T) {
 	six, _ := windowOf(sharingWindows, "6h")
 	quarter, _ := windowOf(sharingWindows, "15m")
 	for i := 0; i < 5; i++ {
-		if _, err := a.cachedSharingTimeline(now, six); err != nil {
+		if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.cachedSharingTimeline(now, quarter); err != nil {
+	if _, err := a.cachedSharingTimeline(t.Context(), now, quarter); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.overview.sharing.reads.Load(); got != 2 {
@@ -458,7 +458,7 @@ func TestSharingStatsAreKeptPerWindow(t *testing.T) {
 	entry := a.overview.sharing.byKey["6h"]
 	entry.at = entry.at.Add(-sharingTTL)
 	a.overview.sharing.byKey["6h"] = entry
-	if _, err := a.cachedSharingTimeline(now, six); err != nil || a.overview.sharing.reads.Load() != 3 {
+	if _, err := a.cachedSharingTimeline(t.Context(), now, six); err != nil || a.overview.sharing.reads.Load() != 3 {
 		t.Fatalf("an old entry was not read again: %v", err)
 	}
 }

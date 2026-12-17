@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/launchd"
@@ -142,29 +141,13 @@ func (i *Installer) validateUninstall(paths []string, purge bool) error {
 func (i *Installer) validateUninstallUnit(unit []byte) error {
 	want := "ExecStart=" + systemdArgs([]string{i.layout.Binary(), "serve", "--config", i.layout.ConfigPath()})
 	var starts []string
-	legacyData := false
 	for _, line := range unitLines(unit) {
 		if strings.HasPrefix(line, "ExecStart=") {
 			starts = append(starts, line)
 		}
-		if value, ok := strings.CutPrefix(line, "Environment="); ok {
-			legacyData = legacyData || firstUnitWord(value) == "GPUWORKS_DATA_DIR="+i.layout.DataDir
-		}
 	}
 	if len(starts) == 1 && starts[0] == want {
 		return nil
-	}
-	// Before server.yaml, install.json and this exact environment assignment
-	// associated a unit with its data. Do not migrate merely to uninstall.
-	if len(starts) == 1 && legacyData && !fileExists(i.layout.ConfigPath()) && fileExists(i.layout.installJSONPath()) {
-		cfg, err := readInstallJSON(i.layout.installJSONPath())
-		if err != nil {
-			return err
-		}
-		legacy := "ExecStart=" + systemdArgs([]string{i.layout.Binary(), "serve", "--log-file", cfg.Log.File, "--log-max-size", cfg.Log.MaxSize, "--log-keep", strconv.Itoa(cfg.Log.Keep)})
-		if starts[0] == legacy {
-			return nil
-		}
 	}
 	return fmt.Errorf("service shares this binary with an unrecognized configuration; inspect %s", i.layout.UnitPath())
 }

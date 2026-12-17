@@ -51,7 +51,7 @@ make demo       # 起 server + agent，验证接入/心跳/重连
 
 ## 代码规约
 
-- **评测信息与报告契约**：修改评测负载、采集、聚合、存储、API、UI、CLI 或导出前，必须阅读并遵守 [评测信息与报告规范](docs/dev/benchmark-reporting-standard.md)。区分计划、观测与推导，保留会话/轮次/请求关联，明确来源、统计分母、有效样本和未知值；相关改动须验证受影响的口径，不得把尚未采集的信息写成已实现能力。
+- **评测信息与报告契约**：修改评测负载、采集、聚合、存储、API、UI、CLI 或导出前，必须阅读并遵守 [评测信息与报告规范](docs/dev/benchmark-reporting-standard.md)。区分计划、观测与推导，保留会话/轮次/请求关联，明确来源、统计分母、有效样本和未知值；相关改动须验证受影响的口径，不得把尚未采集的信息写成已实现能力。主仓库只收产品评测功能（评测负载、`gpuworks-agent bench`）的代码，一次性压测脚本与结果不进主仓库。
 - **规模目标 1000 节点 / 3000 实例**，fleet 用例（`make test-fleet-perf-processes`、`test-fleet-log-scale-processes`、`test-fleet-benchmark-processes`，以及 `TestFleetGatewayLoadAcrossProcesses`）是它的守门人；server 进程里跑的负载（server 发压评测等）与控制面共享 CPU 和内存，同样要有带 RSS/CPU 预算的规模用例。会被逐节点、逐实例、逐事件或逐请求触发的路径（controller reconcile、部署创建/详情 API、bus 事件订阅者、状态/心跳写入、路由表、日志/指标读、评测压测的逐请求回调与进度上报）不得每次全量读节点、实例或目录，不得每次对已累积的全部历史重新汇总或排序（进度、统计按时间节流或增量维护），也不得每条事件一个写事务：钉住节点就只读这些节点，高频事件做合并或批量，派生索引按版本缓存，SQL 先看 `EXPLAIN QUERY PLAN` 有没有全表排序。改动这些路径后，用 `GPUWORKS_FLEET_NODES=200` 跑 churn 用例，对比 server CPU-seconds 与改动前（2026-10 的累积退化就是这样漏进来的，见 `artifacts/archive/2026-10-04-l2-fleet-register-timeout/`）。
 - **加速卡厂商与运行时接入规范**：新增或修改加速卡厂商、设备授予或容器运行时驱动前，必须阅读并遵守[接入一个新的加速卡厂商](docs/dev/add-accelerator-vendor.md)，评审按其中的「评审规范」逐条核对。厂商是什么、支持什么只写在 `internal/accelerator` 里它自己的定义中，没声明就是不支持；驱动只产出带类型的 `runtime.DeviceGrant`，不写容器命令行选项；按 `runtime.Target` 的设备视图判断，不比较驱动名；不在运行时驱动里加厂商分支。
 - **批量操作规范**：新增或修改对多个资源做同一动作的接口或界面（批量删除、批量升级等）前，必须阅读并遵守[批量操作的实现规则](docs/dev/batch-operations.md)。范围只有所选或本页的 id，以及由 server 按筛选条件重新求值的当前筛选结果（带上限和 `expected_total`）；单条是只有一条的批量，逐条复用单条实现；部分失败逐条返回码加参数，不整批回滚；一个写事务、条目间用 savepoint；只有远端 I/O、长时间等待或需要跨重启时才做异步批次。
@@ -61,6 +61,7 @@ make demo       # 起 server + agent，验证接入/心跳/重连
   - controller 里按部署、节点或实例记的内存状态，收进自带锁的具名类型并实现纯内存的 `Forget`，不在 `Controller` 上直接放 map 和锁；带 I/O、会失败的清理不算 `Forget`，留在 reconcile 里显式调用并重试。
   - `planning` 是无状态的规则包：不放包级锁和可变变量；读库走本包声明的窄读接口（`*store.Store` 原样满足），不新增 `*store.Store` 形参；新规则先写不开库的测试。
   - `app` 只做装配：新功能的业务实现放自己的包，app 只留构造与适配；不往 `Run` 里直接加协程。
+- **兼容代码带支持窗口标记**（[ADR 0122](docs/adr/0122-compat-code-support-window.md)）：为旧版 agent、旧版 server 或旧安装形态保留的代码，在承载它的声明的文档注释里写 `compat: until vYY.M`（仍依赖它的最新一条发布线，须已登记在 `scripts/release-lines.txt`），并在 `scripts/compat-sites.txt` 加一行。支持窗口是 N-2，过期的兼容代码在登记新发布线的 PR 里删除；没有「永久」的写法，已落库的旧数据由迁移转换。由 `make check-compat-markers` 守护；清单的行只和它的代码一起删，删掉代码还在的行与放宽预算同等对待。
 - **新增持久化事实必须谨慎，存储形式不是豁免**：只有确实必要、且无法从现有数据推断/推导/计算得到时才新增。新增 JSON/text 列、往已有 JSON 里加 key，与加列加表同等对待。
 - **持久化默认用带类型的列/表**。JSON 列只用于整体读写的不透明快照（数据库不按其内部字段查询、排序、关联或局部更新），且必须：对应唯一一个具名 Go 类型并在列注释写明；不重复其他列已有的事实；形状变更同样要迁移或读时兼容，并带旧数据测试。禁止 `map[string]any` / `Extra` / `Meta` 式通用口袋，禁止一列多形态。
 - **为租户留门**（[ADR 0094](docs/adr/0094-tenant-as-ownership-scope.md) 决策 9 的四条约束，全文以 ADR 为准）：（1）核心实体在文档注释里写 `// Ownership: tenant.` 或 `// Ownership: platform.`，不存 `tenant_id`、从父行得出租户的子表写 `// Ownership: tenant, from <父类型>.`（两个父表时，两个外键各到一个父表写 `from P and Q`，一个外键、父行在两张表之一写 `from P or Q`；[ADR 0099](docs/adr/0099-resource-ownership-classified.md) 决策 2），新的核心实体类型同时加进决策 9 的清单之一（预算 `store_entities_without_ownership`）；（2）账号实体不新增全局唯一键（预算 `store_global_unique_account_keys`）；（3）租户数据上新的列表方法在表带上租户之后挂在租户句柄上，跨租户视图名字以 `AcrossTenants` 结尾，store 之外不拿 `*gorm.DB`；（4）扩展契约读写租户数据时范围以调用方为界，不给租户数据表的整表全量，新的总线主题若携带租户数据，事件带上租户 id。平台数据不受此限，现有表里属于平台数据的清单见 ADR 0094 决策 9。
@@ -77,6 +78,7 @@ make demo       # 起 server + agent，验证接入/心跳/重连
 - **特定模型/专用优化镜像不进系统镜像目录**：系统内置镜像目录（`catalog-seed.json`）只放面向一类硬件与引擎的通用底座镜像；专为某个特定模型或特定卡型打补丁/调优的镜像不应写进系统镜像目录，应在 `build/runner-images/matrix.yaml` 中标记 `catalog: false`，仅在对应推理模板里用 `image` 与公网 `image_sources`（Docker Hub / quay.io / 华为 SWR）直接引用。`seed` 的 `TestBuiltinTemplateSystemImagesResolveToImageCatalogRows` 会对 `catalog: false` 的镜像放行目录检查，并强制校验模板自身声明了 `image_sources`。
 - **内置推理模板的镜像必须能从公网直接拉取**：模板的 `image` 与 `image_sources` 只写 Docker Hub、quay.io、华为 SWR 这类普通用户无需内网即可拉取的地址，不写 `registry.zstack.ai` 等内网仓库（发布流程会推到那里，但不进模板；内网镜像由各站点自己配拉取源规则）。由 `seed` 的 `TestBuiltinTemplateImagesArePubliclyPullable` 守护。
 - **校验不过，改代码或数据，不改校验**：测试、lint、预算、生成器校验或 CI 门禁失败时，修被检查的东西，不放宽检查、不加绕过路径、不把约定改写成能通过的说法（`CLAUDE.md`、README 里的约定同样算）。确需放宽：单独一个提交，写明放宽了什么、为什么、什么条件下收回，并附决策记录；预算另按 `scripts/arch-constraints.md` 写 `- 放宽` 行。评审时把对校验、预算和约定文字的改动当作规则变更单独核对。
+- **目录内规约**：`build/runner-images/`（镜像矩阵的键与能力声明）与 `build/inference-templates/`（模板资产配方）各有自己的 `CLAUDE.md`，改这些目录前先读。
 - 敏感信息（云厂商 key、测试机地址等）放本地 `secrets/`（.gitignore），绝不进仓库。
 
 ## 文档与计划

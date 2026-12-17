@@ -108,9 +108,15 @@ The requirements the product owner set on 2026-11-13: only inference forwarding 
 - [ADR 0110](0110-session-migration.md) decision 10.9 (2026-12-08 amendment, GWKS-807) revises the `stale_session` half of this ADR's decision 3, "may still be refused after 3 seconds; the agent then falls back to the usual backoff": when a data lane dial that did not start inside the quick retries after a retirement is answered `stale_session`, the agent ends its control connection and registers again instead of only redialling the lane with backoff; a dial started inside the window is unchanged, and other refusals still back off.
 
 <!-- translation-source-sha256: 7887b4b732f608a5524077b3bc6c4a3f7da487abe94ec3c9a7e484d8a9f4361c # ADR 0096: A Replaced Data Lane Is Retired Instead of Closed, and Inference Streams in Flight Run to Their End -->
+
 <!-- translation-source-sha256: e57b607e7191e92c029e43e1f1cc497c7dbac85750ac6e2710f679e91fad6bd3 ## Background -->
+
 <!-- translation-source-sha256: a4397a73bcd6628ec03f9c0e989e2361d34a3fe194e0161bffa1dfef6373eecd ## Decision -->
+
 <!-- translation-source-sha256: fb461dce0b5dcc038b264333b9a40feed847f845bddff19fe9a696b28770caf1 ## Not in scope -->
+
 <!-- translation-source-sha256: d7c2980aa7fb6316ddd89dd591dfe6e7a151241c4e3bdc6221215414679816b7 ## Trade-offs -->
+
 <!-- translation-source-sha256: 1b4f30d25f46567fe80b946c3b29a62394a9cee211e0c3c177f739e2dfaec065 ## Verification -->
+
 <!-- translation-source-sha256: b04eba95f2c582efcb4c3e064e4b915a8191f759049b6d4a4e42d72260135f10 ## Consequences -->

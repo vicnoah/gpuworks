@@ -208,10 +208,17 @@ The product owner chose the following three points on 2026-12-06: failing fast c
    - L2 and L3 are left to CI; after the fix, the same scenario is verified again on real hardware.
 
 <!-- translation-source-sha256: 0903a2b604f0fb884d236bf3dc26860ff1dbd76747b7bc50391b6b27e114d2bb # ADR 0121: Inference Container CPU and Memory Limits Are a Typed Launch Fact: Deployment > Template > Site Default (per Card) > None, Enforced by the Runtime, and Nodes That Cannot Enforce Them Are Refused at Scheduling -->
+
 <!-- translation-source-sha256: 4f8200a7578fe221a27e835b056136fec10f2adef305dcdd7e324a320048d123 ## Background -->
+
 <!-- translation-source-sha256: a83aba28bf2643b73951142bbaef41a45417e61375bd57a42734c3d8f4f090bf ## Decision -->
+
 <!-- translation-source-sha256: 27b27b66f9d9403471128bc3d845ff47adbc088be780b498789ea26335aeefbc ## Trade-offs -->
+
 <!-- translation-source-sha256: 043c5932cf5517775a4b8ec4ce95d22ddb3043f484685cae64e7b3597ff1047a ## Consequences -->
+
 <!-- translation-source-sha256: 4b8bc69b5b2a4a9bc4021e48a737e94d0b724bd3ac5e62ff2578a4f8e01c3a42 ## Amendment (2026-12-04): The Deployment's Template Snapshot -->
+
 <!-- translation-source-sha256: 53f949ff64b66f8ce1bb1e56af1076fa9b84e5b5539a9c136254570a0b2f1d80 ## Amendment (2026-12-05): Process Overhead Counts as 0 Until the Engine Profile States It -->
+
 <!-- translation-source-sha256: 6d7c60b0b6698e201db8e353811e3cb6e571e77e7f87fd472d7113f7e4167c1d ## Amendment (2026-12-06): The Startup Prewarm Is an L1 Sleep the Server Decides On; an Engine That Dies During a Sleep Order Is Reported by Its Real Cause -->

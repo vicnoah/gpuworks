@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/pluginhost"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
@@ -30,6 +31,9 @@ type Caller struct {
 	LocalAdmin bool
 	// APIKeyID is the platform token's id, for kind token.
 	APIKeyID uint64
+	// TenantID is the tenant of the caller's account; the principal names
+	// it on a route whose package reads it (Route.CallerTenant).
+	TenantID uint64
 	// RequestID is the server's id of the request; one too long or not
 	// printable ASCII is clipped or replaced.
 	RequestID string
@@ -46,10 +50,20 @@ type Caller struct {
 // path, its headers already stripped of anything a client may not send.
 // The refusals are Call's.
 func (b *Bridge) Forward(ctx context.Context, r *Route, req *http.Request, c Caller) (*http.Response, error) {
+	if r.CallerTenant && c.Kind != extapi.PrincipalPublic && c.TenantID == 0 {
+		// A package of manifest schema 2 reads the caller's tenant from the
+		// principal; without one it could not tell whose data to serve, so
+		// the call is not made and the plugin is not started for it.
+		return nil, errCallerTenantUnknown
+	}
 	class := pluginhost.Class{Admin: r.Decl.Access == extapi.RouteAdmin || r.Decl.Access == extapi.RouteAdminSession,
 		Stream: r.Decl.Stream, Timeout: r.Timeout}
 	return b.CallSigned(ctx, r.Plugin, req, class, signerFor(r, c))
 }
+
+// errCallerTenantUnknown refuses a call that should name the caller's
+// tenant and has none.
+var errCallerTenantUnknown = messages.NewProductError(messages.ErrorInternal, "the caller's tenant is unknown", nil)
 
 // signerFor signs the principal of c on route r, expiring the route's
 // timeout plus extapi.PrincipalExpirySlackS after it is signed.
@@ -82,6 +96,9 @@ func principalFor(r *Route, c Caller) (*extapi.Principal, string) {
 		p.LocalAdmin = c.LocalAdmin && p.PlatformAdmin && c.Kind == extapi.PrincipalSession
 		if c.Kind == extapi.PrincipalToken {
 			p.APIKeyID = c.APIKeyID
+		}
+		if r.CallerTenant {
+			p.TenantID = c.TenantID
 		}
 	}
 	access := ""

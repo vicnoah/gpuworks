@@ -48,8 +48,13 @@ The chat page did not read `request_defaults` or `example_input`, and `openai.ch
 - This layer only affects the Playground and example code; the gateway does not rewrite requests that call the API directly. A model that needs server-side defaults declares them in its engine arguments (vLLM's `--override-generation-config`).
 
 <!-- translation-source-sha256: 9079aa0f4917955cfe08e85c8e6c60e3e07d6ada2fe1a0485dd8acd43ba0ffde # ADR 0015: Compose Playground Requests From Protocol Definitions × Catalog Declarations × Engine Discovery × User Overrides, With an Expert Mode for Direct Raw Request Editing -->
+
 <!-- translation-source-sha256: b791b15322e5c080b1e20fadb8a0c3ed60f2c798c559c83f03ef8d5c82ce3948 ## Context -->
+
 <!-- translation-source-sha256: 0f242772de074405d207e806cf62e21698484cdec4d89b6b06961de9f77cc5db ## Decision -->
+
 <!-- translation-source-sha256: a09afca0d4aa32b81ccde5bd9d747a6ebabbf1ff1add0a3a1ce5e394d1bc0bff ## Alternatives and Reasons for Rejection -->
+
 <!-- translation-source-sha256: e0b51e1e1905fd9a51c5436de898437146937421f4f9f0eed8f7910c6fe63120 ## Impact -->
+
 <!-- translation-source-sha256: 155380f35287c02324b02c8db1043da807e26f2c8c246f6a80b2ab04013397b1 ## Amendment (2026-12-01): The Chat Page Also Starts From Catalog Declarations -->

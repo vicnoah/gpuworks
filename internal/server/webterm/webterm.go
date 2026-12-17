@@ -27,6 +27,9 @@ const (
 	ReasonIdleTimeout  = "idle_timeout"
 	ReasonNodeGone     = "node_disconnected"
 	ReasonServerError  = "server_error"
+	// ReasonInputFailed: the agent ended the session because the shell's
+	// pty took no more input (proto.TermExitInputFailed).
+	ReasonInputFailed = "input_failed"
 )
 
 // Admission failures. Callers map these to status codes; the package does not

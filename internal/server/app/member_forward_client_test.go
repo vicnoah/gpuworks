@@ -56,6 +56,12 @@ func TestAForwardKeepsTheClientAnHTTPEntryNamed(t *testing.T) {
 		t.Fatalf("forwarded answer = %d served-by %q", resp.StatusCode, resp.Header.Get("X-Served-By"))
 	}
 	r := leaderSaw(t, leader)
+	// The browser arrived through the follower's trusted HTTP proxy.
+	r.Header.Set("Origin", "https://console.example:18800")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	if d := (auth.SessionPolicy{}).CheckManagementOrigin(r); !d.Allowed || !d.Secure {
+		t.Fatalf("trusted proxy on the follower: %+v", d)
+	}
 	// The leader's own trust lists the same peer and trusts this host: it
 	// still decides nothing again.
 	leaderTrust, _ := auth.NewProxyTrust("127.0.0.1", func() bool { return true })
@@ -109,6 +115,10 @@ func TestAForwardKeepsTheClientATCPEntryNamed(t *testing.T) {
 	for _, named := range []string{"198.51.100.20", "127.0.0.1"} {
 		entry.names(named)
 		req, _ := http.NewRequest(http.MethodGet, entry.url()+"/api/v1/nodes", nil)
+		req.Header.Add(memberForwardRemoteHeader, "192.0.2.20:1234")
+		req.Header.Add(memberForwardRemoteHeader, memberTrustedHTTPProxy)
+		req.Header.Set("Origin", "https://console.example:18800")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.Header.Set("X-Forwarded-For", "203.0.113.66")
 		req.Header.Set("X-Forwarded-Host", "evil.example")
 		req.Header.Set("X-Forwarded-Proto", "https")
@@ -121,6 +131,9 @@ func TestAForwardKeepsTheClientATCPEntryNamed(t *testing.T) {
 			t.Fatalf("forwarded answer = %d served-by %q", resp.StatusCode, resp.Header.Get("X-Served-By"))
 		}
 		r := leaderSaw(t, leader)
+		if (auth.SessionPolicy{}).CheckManagementOrigin(r).Allowed {
+			t.Fatal("TCP relay accepted a browser origin under HTTP proxy trust")
+		}
 		var leaderTrust *auth.ProxyTrust
 		if host, _, _ := net.SplitHostPort(r.RemoteAddr); host != named || leaderTrust.ClientAddr(r) != named {
 			t.Fatalf("leader remote %s client %s, want the client the header named, %s", r.RemoteAddr, leaderTrust.ClientAddr(r), named)

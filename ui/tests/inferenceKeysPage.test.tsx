@@ -27,7 +27,8 @@ const deployments = [
   { id: 9, name: "llama", served_name: "llama" },
 ] as unknown as import("../src/api.ts").Deployment[];
 function setup(items: import("../src/api.ts").ApiKey[] = []) {
-  api.apiKeys = async () => ({ items, total: items.length });
+  let keyReads = 0;
+  api.apiKeys = async () => { keyReads++; return { items, total: items.length }; };
   api.platformTokens = async () => ({ items: [], total: 0 });
   analyticsApi.keyUsage = async () => ({ items: [], time_zone: "UTC" });
   api.deployments = async () => ({ items: deployments, total: deployments.length });
@@ -37,7 +38,7 @@ function setup(items: import("../src/api.ts").ApiKey[] = []) {
     return { key: "gw-ONE_TIME_SECRET", name };
   };
   render(<MemoryRouter><I18nextProvider i18n={i18n}><APIKeysPage /></I18nextProvider></MemoryRouter>);
-  return { created, user: userEvent.setup() };
+  return { created, user: userEvent.setup(), keyReads: () => keyReads };
 }
 afterEach(() => { cleanup(); Object.assign(api, original); analyticsApi.keyUsage = originalKeyUsage; });
 after(() => closeChannels());
@@ -249,7 +250,7 @@ for (const closeWith of ["cancel", "Escape"] as const) {
   for (const draft of ["name", "validation"] as const) {
     test(`closing inference token creation with ${closeWith} clears ${draft} before reopening`, async () => {
       const { created, user } = setup();
-      await user.click(screen.getByRole("button", { name: k.create.button }));
+      await user.click(await screen.findByRole("button", { name: k.create.button }));
       const dialog = await screen.findByRole("dialog");
       if (draft === "name") {
         await user.type(within(dialog).getByRole("textbox"), "discarded-draft");
@@ -273,3 +274,31 @@ for (const closeWith of ["cancel", "Escape"] as const) {
     });
   }
 }
+
+test("a viewer the manifest lists no apikeys.read to sees only the platform tokens, and the keys are never read", async () => {
+  const manifestModule = await import("../src/consoleManifest.ts");
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  const originalManifest = manifestModule.consoleManifestApi.manifest;
+  try {
+    for (const c of [
+      { actions: ["platform_tokens.manage"], keys: false },
+      { actions: ["apikeys.read", "platform_tokens.manage"], keys: true },
+    ]) {
+      resetConsoleManifestForTest();
+      manifestModule.consoleManifestApi.manifest = async () => ({ edition: "community", features: [], nav: [], banners: [], actions: c.actions });
+      const { keyReads } = setup();
+      assert.ok(await screen.findByText(k.platform.title));
+      if (c.keys) {
+        assert.ok(await screen.findByText(k.gateway.title), "the inference tokens show with apikeys.read");
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(screen.queryByText(k.gateway.title) === null, "no inference tokens without apikeys.read");
+        assert.equal(keyReads(), 0, "the keys are not read, not even before the manifest answers");
+      }
+      cleanup();
+    }
+  } finally {
+    manifestModule.consoleManifestApi.manifest = originalManifest;
+    resetConsoleManifestForTest();
+  }
+});

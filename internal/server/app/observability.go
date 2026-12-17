@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -8,6 +10,8 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/logstore"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
+	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/obsingest"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
@@ -15,17 +19,28 @@ import (
 
 // observability is the server's metrics, log and request stores and their
 // ingestion (obsingest), with the reads the API, the automation and the AI
-// assistant make of them in the shapes they take.
-type observability struct{ *obsingest.Pipeline }
+// assistant make of them in the shapes they take. Every read of them goes
+// through fan, which on a control-plane cluster asks every member for its
+// part (ADR 0120 decision 4.2); the stores themselves are only written here.
+type observability struct {
+	*obsingest.Pipeline
+	fan *obsfan.Reader
+}
 
 // openObservability opens the metrics.db, logs.db and ux.db under the data
-// dir.
+// dir. Its reads cover this member alone until reachMembers.
 func openObservability(dataDir string) (*observability, error) {
 	p, err := obsingest.Open(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &observability{p}, nil
+	return newObservability(p), nil
+}
+
+// newObservability reads p's stores, this member's alone until
+// reachMembers.
+func newObservability(p *obsingest.Pipeline) *observability {
+	return &observability{Pipeline: p, fan: &obsfan.Reader{Logs: p.Logs(), Metrics: p.TSDB(), Requests: p.UX()}}
 }
 
 // proxyMetricsSink adapts an Accountant flush batch to the metrics ingest
@@ -43,14 +58,14 @@ func proxyMetricsSink(obs *observability) func([]tsdb.Sample) {
 }
 
 // queryMetrics answers a range query as wire series: one per label set, each
-// point a [unix ms, value] pair.
-func (o *observability) queryMetrics(metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error) {
-	series, err := o.TSDB().QueryRange(metric, matchers, startMS, endMS, stepMS)
+// point a [unix ms, value] pair, from every member's samples.
+func (o *observability) queryMetrics(ctx context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (api.MetricsAnswer, error) {
+	res, err := o.fan.QueryRange(ctx, metric, matchers, startMS, endMS, stepMS)
 	if err != nil {
-		return nil, err
+		return api.MetricsAnswer{}, err
 	}
-	out := make([]dto.MonitorSeries, 0, len(series))
-	for _, s := range series {
+	out := make([]dto.MonitorSeries, 0, len(res.Series))
+	for _, s := range res.Series {
 		points := make([]dto.Point, 0, len(s.Points))
 		for _, p := range s.Points {
 			points = append(points, dto.Point{float64(p.TimeMS), p.Value})
@@ -61,84 +76,100 @@ func (o *observability) queryMetrics(metric string, matchers map[string]string, 
 		}
 		out = append(out, dto.MonitorSeries{Labels: labels, Points: points})
 	}
-	return out, nil
+	return api.MetricsAnswer{Series: out, Coverage: coverageDTO(res.Coverage)}, nil
 }
 
-// hostMemory reads a node's host memory from the metrics store's newest
-// samples by planning.RecentHostMemory, the reader an operator's L1 sleep uses
-// too.
+// coverageDTO is which members a read covers, on the wire.
+func coverageDTO(c memberdata.Coverage) dto.Coverage {
+	return dto.Coverage{Partial: c.Partial, UnavailableMembers: c.Unavailable}
+}
+
+// hostMemory reads a node's host memory from the members' newest samples
+// by planning.RecentHostMemory, the reader an operator's L1 sleep uses too.
 func (o *observability) hostMemory() planning.HostMemory {
 	return planning.RecentHostMemory(func(metric, node string, sinceMS int64) (float64, bool) {
-		points, err := o.TSDB().QueryLatest(metric, map[string]string{"node": node}, sinceMS)
-		if err != nil || len(points) == 0 {
+		res, err := o.fan.LatestMetrics(context.Background(), metric, map[string]string{"node": node}, sinceMS)
+		if err != nil || len(res.Points) == 0 {
 			return 0, false
 		}
-		return points[0].Value, true
+		return res.Points[0].Value, true
 	}, time.Now)
 }
 
+// latestMetrics is each series' newest sample across the members. Its
+// callers read the last two minutes for a current value, and a value they
+// do not find reads as not known (a dash, a quota pending as unknown, no
+// host memory), never as zero: a member that does not answer leaves out
+// only the newest samples it holds, which the answer does not name.
 func (o *observability) latestMetrics(metric string, matchers map[string]string, sinceMS int64, asOfMS ...int64) ([]api.MetricLatest, error) {
-	points, err := o.TSDB().QueryLatest(metric, matchers, sinceMS, asOfMS...)
+	res, err := o.fan.LatestMetrics(context.Background(), metric, matchers, sinceMS, asOfMS...)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.MetricLatest, 0, len(points))
-	for _, point := range points {
+	out := make([]api.MetricLatest, 0, len(res.Points))
+	for _, point := range res.Points {
 		out = append(out, api.MetricLatest{Labels: point.Labels, Value: point.Value, TimeMS: point.TimeMS})
 	}
 	return out, nil
 }
 
-// logEntryDTO converts a store row into the api wire shape.
-func logEntryDTO(e logstore.Entry) api.LogEntry {
+// logEntryDTO converts a line into the api wire shape.
+func logEntryDTO(e obsfan.Entry) api.LogEntry {
 	return api.LogEntry{
 		ID: e.ID, Instance: e.Instance, Node: e.Node, Level: e.Level,
-		Source: e.Source, TimeMS: e.TimeMS, Line: e.Line,
+		Source: e.Source, TimeMS: e.TimeMS, Line: e.Line, Member: e.Member,
 	}
 }
 
-func (o *observability) searchLogs(f api.LogsFilter) (api.LogsPage, error) {
-	res, err := o.Logs().Search(logstore.Filter{
+func logsFilterOf(f api.LogsFilter) logstore.Filter {
+	return logstore.Filter{
 		Query: f.Query, Instance: f.Instance, Instances: f.Instances, Node: f.Node, Level: f.Level,
 		Source: f.Source, FromMS: f.FromMS, ToMS: f.ToMS,
 		CursorTS: f.CursorTS, CursorID: f.CursorID,
 		Limit: f.Limit, WithTotal: f.WithTotal,
-	})
+	}
+}
+
+func (o *observability) searchLogs(ctx context.Context, f api.LogsFilter) (api.LogsPage, error) {
+	res, err := o.fan.SearchLogs(ctx, logsFilterOf(f), f.Cursor)
+	if errors.Is(err, obsfan.ErrCursorInvalid) {
+		return api.LogsPage{}, api.ErrLogsCursorInvalid
+	}
 	if err != nil {
 		return api.LogsPage{}, err
 	}
-	page := api.LogsPage{Total: res.Total, TotalCapped: res.TotalCapped, Truncated: res.Truncated, Items: make([]api.LogEntry, 0, len(res.Entries))}
+	page := api.LogsPage{Total: res.Total, TotalCapped: res.TotalCapped, Truncated: res.More, Cursor: res.Cursor,
+		Coverage: coverageDTO(res.Coverage), Items: make([]api.LogEntry, 0, len(res.Entries))}
 	for _, e := range res.Entries {
 		page.Items = append(page.Items, logEntryDTO(e))
 	}
 	return page, nil
 }
 
-func (o *observability) contextLogs(instance, node string, ts, id int64, before, after int) (api.LogsWindow, error) {
-	rows, idx, err := o.Logs().Context(instance, node, ts, id, before, after)
+func (o *observability) contextLogs(ctx context.Context, a api.LogsAnchor) (api.LogsWindow, error) {
+	res, err := o.fan.ContextLogs(ctx, a.Member, obsfan.LogAnchor{Instance: a.Instance, Node: a.Node, TS: a.TS, ID: a.ID, Before: a.Before, After: a.After})
 	if err != nil {
 		return api.LogsWindow{}, err
 	}
-	window := api.LogsWindow{Items: make([]api.LogEntry, 0, len(rows)), MatchIndex: idx}
-	for _, e := range rows {
+	window := api.LogsWindow{Items: make([]api.LogEntry, 0, len(res.Entries)), MatchIndex: res.MatchIndex, Coverage: coverageDTO(res.Coverage)}
+	for _, e := range res.Entries {
 		window.Items = append(window.Items, logEntryDTO(e))
 	}
 	return window, nil
 }
 
-func (o *observability) histogramLogs(f api.LogsFilter, bucketMS int64) ([]api.LogsBucket, error) {
-	buckets, err := o.Logs().Histogram(logstore.Filter{
-		Query: f.Query, Instance: f.Instance, Instances: f.Instances, Node: f.Node, Level: f.Level,
-		Source: f.Source, FromMS: f.FromMS, ToMS: f.ToMS,
-	}, bucketMS)
+func (o *observability) histogramLogs(ctx context.Context, f api.LogsFilter, bucketMS int64) (api.LogsBuckets, error) {
+	filter := logsFilterOf(f)
+	filter.CursorTS, filter.CursorID, filter.Limit, filter.WithTotal = 0, 0, 0, false
+	res, err := o.fan.HistogramLogs(ctx, filter, bucketMS)
 	if err != nil {
-		return nil, err
+		return api.LogsBuckets{}, err
 	}
-	out := make([]api.LogsBucket, 0, len(buckets))
-	for _, b := range buckets {
-		out = append(out, api.LogsBucket{StartMS: b.StartMS, Counts: b.Counts})
+	items := make([]api.LogsBucket, 0, len(res.Buckets))
+	for _, b := range res.Buckets {
+		items = append(items, api.LogsBucket{StartMS: b.StartMS, Counts: b.Counts})
 	}
-	return out, nil
+	return api.LogsBuckets{List: dto.NewList(items), Coverage: coverageDTO(res.Coverage)}, nil
 }
 
 // agentRejectDTOs answers the hub's recent handshake refusals on the wire.

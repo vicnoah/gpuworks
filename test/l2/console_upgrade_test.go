@@ -250,3 +250,38 @@ func TestConsoleUpgradeRefusesAReleaseFromBeforeIt(t *testing.T) {
 		t.Fatalf("starts = %d; a refused upload must not restart the server", got)
 	}
 }
+
+// A release that would exit before its start guard - here it refuses an
+// argument the running server starts with - is caught by the start preflight
+// the running server runs before it stops (docs/adr/0040 amendment
+// 2026-12-09): the upload is refused with what the release printed, the
+// running server keeps serving and nothing is staged. Without the preflight
+// the service manager would restart the release for ever, its starts never
+// counted.
+//
+//	go test -tags=multiproc -run '^TestConsoleUpgradeRefusesAReleaseThatDoesNotStart$' -count=1 -v ./test/l2/
+func TestConsoleUpgradeRefusesAReleaseThatDoesNotStart(t *testing.T) {
+	real := buildServerRelease(t, "v2.0.0")
+	wrapper := "#!/bin/sh\ncase \"$1\" in\n  serve) exec " + real + " \"$@\" --retired-flag ;;\n  *) exec " + real + " \"$@\" ;;\nesac\n"
+	archive := releasePackage(t, "v2.0.0", []byte(wrapper))
+	fx := installControlPlane(t, "v1.2.3")
+	s := supervise(t, fx)
+	assertHealthVersion(t, fx.base, "v1.2.3")
+	token := loginWithPassword(t, fx.base, controlPlanePassword)
+
+	status, body := consoleUpload(t, fx.base, token, archive)
+	if status != http.StatusBadRequest || !strings.Contains(body, "SERVER_UPGRADE_START_PREFLIGHT_FAILED") ||
+		!strings.Contains(body, "flag provided but not defined: -retired-flag") {
+		t.Fatalf("upload of a release that does not start = %d %s", status, body)
+	}
+	assertHealthVersion(t, fx.base, "v1.2.3")
+	if _, err := os.Stat(filepath.Join(fx.dir, "tmp", "upgrade-pending.json")); !os.IsNotExist(err) {
+		t.Fatalf("a refused upload left a marker: %v", err)
+	}
+	if got := runTool(t, fx.bin, "version"); !strings.Contains(got, "v1.2.3") {
+		t.Fatalf("the installed binary reports %q after a refused upload", strings.TrimSpace(got))
+	}
+	if got := s.startCount(); got != 1 {
+		t.Fatalf("starts = %d; a refused upload must not restart the server", got)
+	}
+}

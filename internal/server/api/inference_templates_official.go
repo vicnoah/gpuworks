@@ -76,40 +76,49 @@ func (a *apiHandlers) applyOfficialInferenceCatalog(w http.ResponseWriter, raw [
 		writeOfficialCatalogRejected(w, err)
 		return
 	}
-	pkg, skipped, digest, created, err := a.d.CatalogPackages.PutOfficial(archive.FS)
-	if err != nil {
-		writeOfficialCatalogRejected(w, err)
-		return
-	}
-	models, err := a.importedStoreModels(pkg.Catalog)
-	if err != nil {
-		a.removeCatalogPackageOnFailure(digest, created)
-		writeOfficialCatalogRejected(w, err)
-		return
-	}
-	for index := range models {
-		models[index].Source = "upstream"
-		models[index].PackageDigest = digest
-		for specIndex := range models[index].Specs {
-			models[index].Specs[specIndex].Source = "upstream"
-			models[index].Specs[specIndex].PackageDigest = digest
+	var result dto.OfficialInferenceCatalogResult
+	var reconcileErr error
+	err = a.updateCatalog(func(change *catalogChange) error {
+		pkg, skipped, digest, created, err := change.packages.PutOfficial(archive.FS)
+		if err != nil {
+			return err
 		}
-	}
-	// What was skipped keeps the row this server already has, if any: an
-	// update must not take away a spec that works today.
-	keep := make([]store.InferenceCatalogKeep, len(skipped))
-	left := make([]dto.OfficialInferenceCatalogSkipped, len(skipped))
-	for index, item := range skipped {
-		keep[index] = store.InferenceCatalogKeep{ModelID: item.ModelID, Spec: item.Spec}
-		left[index] = dto.OfficialInferenceCatalogSkipped{ModelID: item.ModelID, Spec: item.Spec, Reason: item.Reason}
-	}
-	if err := a.d.Store.ReconcileInferenceCatalogKeeping(models, keep); err != nil {
-		a.removeCatalogPackageOnFailure(digest, created)
-		writeErr(w, http.StatusInternalServerError, err)
+		change.digest, change.created = digest, created
+		models, err := a.importedStoreModels(pkg.Catalog)
+		if err != nil {
+			return err
+		}
+		change.attach(models)
+		for i := range models {
+			models[i].Source = "upstream"
+			for j := range models[i].Specs {
+				models[i].Specs[j].Source = "upstream"
+			}
+		}
+		// What was skipped keeps the row this server already has, if any: an
+		// update must not take away a spec that works today.
+		keep := make([]store.InferenceCatalogKeep, len(skipped))
+		left := make([]dto.OfficialInferenceCatalogSkipped, len(skipped))
+		for index, item := range skipped {
+			keep[index] = store.InferenceCatalogKeep{ModelID: item.ModelID, Spec: item.Spec}
+			left[index] = dto.OfficialInferenceCatalogSkipped{ModelID: item.ModelID, Spec: item.Spec, Reason: item.Reason}
+		}
+		reconcileErr = a.d.Store.ReconcileInferenceCatalogKeeping(models, keep)
+		if reconcileErr != nil {
+			return reconcileErr
+		}
+		result = dto.OfficialInferenceCatalogResult{Models: len(models), PackageDigest: digest, Version: a.inferenceCatalogVersion(digest), Skipped: left}
+		return nil
+	})
+	if err != nil {
+		if reconcileErr == nil {
+			writeOfficialCatalogRejected(w, err)
+		} else {
+			writeErr(w, http.StatusInternalServerError, err)
+		}
 		return
 	}
-	a.pruneUnreferencedCatalogPackages()
-	writeJSON(w, http.StatusOK, dto.OfficialInferenceCatalogResult{Models: len(models), PackageDigest: digest, Version: a.inferenceCatalogVersion(digest), Skipped: left})
+	writeJSON(w, http.StatusOK, result)
 }
 
 // writeOfficialCatalogRejected reports an official package this server cannot

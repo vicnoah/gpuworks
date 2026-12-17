@@ -22,7 +22,7 @@ import (
 func publishProofLoadSources(t *testing.T, ctx context.Context, f *candidateGrantFixture) {
 	t.Helper()
 	for target := range f.databases {
-		f.put(t, ctx, target, []byte("shared tiny master"))
+		// No canonical copy of the master key, a secret (ADR 0148 decision 1).
 		f.put(t, ctx, target, []byte("tiny agent override"))
 		f.stores[target].NoteClusterSessionRoute(store.ClusterSessionRoute{ID: f.databases[target].ID, Secure: true})
 	}
@@ -133,7 +133,8 @@ func TestNativeCandidateProofConcurrentRingUsesDistributedRealGrants(t *testing.
 	defer mu.Unlock()
 	for pos, source := range order {
 		target := order[(pos+1)%len(order)]
-		completeBytes := int64(len("shared tiny master") + len("tiny agent override"))
+		// A peer serves no copy of the master key (ADR 0148 decision 1).
+		completeBytes := int64(len("tiny agent override"))
 		for index, pointer := range f.pointers {
 			if index != source {
 				completeBytes += pointer.Bytes
@@ -152,9 +153,9 @@ func TestNativeCandidateProofConcurrentRingUsesDistributedRealGrants(t *testing.
 		if metrics[source].RemoteBatch.VerifiedBytes != completeBytes {
 			t.Errorf("source%d remote verified bytes%d want full set%d", source, metrics[source].RemoteBatch.VerifiedBytes, completeBytes)
 		}
-		// Each full proof brackets all three source keys. Every HTTP request also
-		// commits exactly one private grant for its authenticated requester.
-		if got, want := after[source]-before[source], int64(6+requests[source]); got != want {
+		// Each full proof brackets all three source keys; its batch reads
+		// commit no grant (ADR 0148 decision 1).
+		if got, want := after[source]-before[source], int64(6); got != want {
 			t.Errorf("source%d committed sequence delta%d want%d", source, got, want)
 		}
 	}
@@ -179,9 +180,9 @@ func TestNativeCandidateProofRingSlowPrimaryUsesRealHedgeAndJoins(t *testing.T) 
 			return false
 		}
 		defer close(drained)
-		// Authenticate and actually commit the private grant before stalling. The
-		// backup must obtain its own grant and verify the entire canonical set.
-		authorizeEnrollmentMember(f.bundles[target], f.stores[target], false, func(w http.ResponseWriter, r *http.Request) {
+		// Pass the real holder gate before stalling (ADR 0148 decision 1). The
+		// backup must pass its own and verify the entire canonical set.
+		authorizeMaterialRead(f.bundles[target], f.stores[target], f.receivers[target], false, func(w http.ResponseWriter, r *http.Request) {
 			// Read the real batch body to EOF so net/http can observe the
 			// client's cancellation while the response is held.
 			if _, err := io.Copy(io.Discard, r.Body); err != nil {
@@ -214,7 +215,7 @@ func TestNativeCandidateProofRingSlowPrimaryUsesRealHedgeAndJoins(t *testing.T) 
 	select {
 	case <-admitted:
 	case <-ctx.Done():
-		t.Fatal("ring primary never obtained its actual grant", ctx.Err())
+		t.Fatal("ring primary never passed its holder gate", ctx.Err())
 	}
 	select {
 	case <-drained:
@@ -225,17 +226,16 @@ func TestNativeCandidateProofRingSlowPrimaryUsesRealHedgeAndJoins(t *testing.T) 
 	count := requests
 	mu.Unlock()
 	metrics := recorder.snapshot()
-	completeBytes := f.pointers[1].Bytes + f.pointers[2].Bytes + int64(len("shared tiny master")+len("tiny agent override"))
+	completeBytes := f.pointers[1].Bytes + f.pointers[2].Bytes + int64(len("tiny agent override"))
 	if !ready || err != nil || count != 2 || metrics.MembershipGrant.Calls != 2 || metrics.RemoteBatch.Calls != 2 || metrics.RemoteBatch.VerifiedBytes != completeBytes {
 		t.Fatalf("real slow-primary hedge: ready=%t err=%v HTTP=%d metrics=%+v want fullbytes%d", ready, err, count, metrics, completeBytes)
 	}
 	after := proofLoadSequences(t, ctx, f)
 	t.Logf("slow primary actual HTTP=%d outer grants=%d verified bytes=%d sequence deltas=%v", count, metrics.MembershipGrant.Calls, metrics.RemoteBatch.VerifiedBytes, []int64{after[0] - before[0], after[1] - before[1], after[2] - before[2]})
+	// Two outer grants per source key; the two batch reads commit none
+	// (ADR 0148 decision 1).
 	for i := range after {
 		want := int64(2)
-		if i == 0 {
-			want += 2
-		}
 		if got := after[i] - before[i]; got != want {
 			t.Errorf("source%d actual hedge grant delta%d want%d", i, got, want)
 		}

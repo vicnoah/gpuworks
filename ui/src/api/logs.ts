@@ -1,4 +1,4 @@
-import type { CursorPage } from "./http";
+import type { CursorPage, List, MemberCoverage } from "./http";
 
 export interface LogEntry {
   id: number;
@@ -8,6 +8,9 @@ export interface LogEntry {
   source: string;
   time_ms: number;
   line: string;
+  // member names the control-plane member that keeps the line (absent on
+  // a single server); its context window is read from that member.
+  member?: string;
 }
 
 export interface LogsFilter {
@@ -24,16 +27,21 @@ export interface LogsFilter {
   to?: number;
   cursor_ts?: number;
   cursor_id?: number;
+  // cursor is the previous page's cursor: where it left each member.
+  cursor?: string;
   limit?: number;
   with_total?: boolean;
 }
 
 // LogsPage is one newest-first page of GET /logs/search; total,
-// total_capped and truncated are omitted when zero/false.
-export interface LogsPage extends CursorPage<LogEntry> {
+// total_capped and truncated are omitted when zero/false. cursor asks for
+// the next page and is absent when there is none; a page can hold fewer
+// lines than asked for and still have a next one.
+export interface LogsPage extends CursorPage<LogEntry>, MemberCoverage {
   total?: number;
   total_capped?: boolean;
   truncated?: boolean;
+  cursor?: string;
 }
 
 export interface LogsBucket {
@@ -41,7 +49,9 @@ export interface LogsBucket {
   counts: Record<string, number>;
 }
 
-export interface LogsWindow {
+export type LogsBuckets = List<LogsBucket> & MemberCoverage;
+
+export interface LogsWindow extends MemberCoverage {
   items: LogEntry[];
   // Index of the anchor row in items, or -1 when the anchor is gone from
   // that partition (pruned by retention, or ts from another day). The

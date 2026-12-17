@@ -80,6 +80,16 @@ func (s *Store) DatabaseNodeLeader() cluster.NodeLeader {
 	return s.nodeLeader()
 }
 
+// ClusterMembershipNode is this member's own database node for a change of
+// the cluster membership (docs/adr/0137 decision 6); false on a store
+// without one.
+func (s *Store) ClusterMembershipNode() (cluster.MembershipNode, bool) {
+	if s == nil || s.storeState == nil || s.membershipNode == nil {
+		return cluster.MembershipNode{}, false
+	}
+	return *s.membershipNode, true
+}
+
 // DatabaseHandoverNode is this member's own database node for a handover of
 // the leadership (ADR 0125 decision 9); false on a store without one.
 func (s *Store) DatabaseHandoverNode() (cluster.HandoverNode, bool) {

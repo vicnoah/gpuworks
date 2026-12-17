@@ -98,12 +98,17 @@ func SyncImageCatalog(st *store.Store, log *slog.Logger) error {
 // outsideSources builds what the API reads from outside: one community
 // browser for the process, so its tag cache is shared by every request, and
 // the distribution channel of the edition's profile (the zero profile is the
-// community one on the built-in sources).
-func outsideSources(st *store.Store, readPrivateHosts func() []string, profile distribution.Profile) api.OutsideSources {
-	transport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
-	channelTransport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
-	channelTransport.TLSHandshakeTimeout = 10 * time.Second
-	channelTransport.ResponseHeaderTimeout = 15 * time.Second
+// community one on the built-in sources). A harness's transport (Config.
+// OutsideTransport) carries both in place of the server's outbound one.
+func outsideSources(st *store.Store, readPrivateHosts func() []string, profile distribution.Profile, harness http.RoundTripper) api.OutsideSources {
+	var transport, channel http.RoundTripper = harness, harness
+	if harness == nil {
+		transport = outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
+		channelTransport := outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)
+		channelTransport.TLSHandshakeTimeout = 10 * time.Second
+		channelTransport.ResponseHeaderTimeout = 15 * time.Second
+		channel = channelTransport
+	}
 	browser := community.NewBrowser(&http.Client{Transport: transport})
 	browser.Credentials = func(host string) (string, string, error) {
 		logins, err := st.SourceAuths()
@@ -119,7 +124,7 @@ func outsideSources(st *store.Store, readPrivateHosts func() []string, profile d
 	}
 	return api.OutsideSources{
 		Community: browser,
-		Channel:   profile.Client(&http.Client{Transport: channelTransport}),
+		Channel:   profile.Client(&http.Client{Transport: channel}),
 	}
 }
 

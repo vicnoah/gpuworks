@@ -269,7 +269,7 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 		since := c.now().Sub(last.CreatedAt)
 		same := sameRefusal(last.Data, reason, at) ||
 			(rewrite != nil && sameRefusal(last.Data, scheduler.Reason{Code: rewrite.code}, at))
-		if since < window && same {
+		if since < window && same && !c.placedSince(dep, last) {
 			c.q.addAfter(depKey(dep.ID), window-since)
 			return
 		}
@@ -277,6 +277,13 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 			c.q.addAfter(depKey(dep.ID), refusalChangeFloor-since)
 			return
 		}
+	}
+	if c.waitsForItsOwnLeaving(dep, reason, at) {
+		// The leaving instance queues the deployment again as it goes
+		// (drainPoll while it drains, settleRetiring and its stopped report
+		// while it is removed); retryBackoff only bounds the wait.
+		c.q.addAfter(depKey(dep.ID), c.retryBackoff)
+		return
 	}
 	if rewrite != nil {
 		reason = rewrite.rewrite(reason)
@@ -305,6 +312,17 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule,
 		store.EventDeploymentUnschedulable, payload)
 	c.q.addAfter(depKey(dep.ID), window)
+}
+
+// placedSince reports whether the deployment placed a replica after its last
+// recorded refusal: one of its instances was created since. That placement
+// ended the wait the record stands for, so the same refusal after it is a
+// new wait - a replica added by a scale-up that fits no better than the
+// first one did - and is written at once rather than held back as a repeat
+// for the rest of the window (GWKS-1114). It reads nothing: the pass noted
+// its newest instance from the rows it already had (reconcileUnits).
+func (c *Controller) placedSince(dep *store.Deployment, last store.InstanceEvent) bool {
+	return c.pool.placedAfter(dep.ID, last.CreatedAt)
 }
 
 // launchRequest is the part of a launch every instance of a deployment shares

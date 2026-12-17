@@ -112,8 +112,8 @@ func openAgentStreamRef(t *testing.T, data *yamux.Session, kind, ref string) *ya
 
 func TestServerHelloAdvertisesTelemetryStream(t *testing.T) {
 	h := newTestHub(t)
-	if caps := h.serverHello().Caps; !slices.Contains(caps, proto.CapTelemetryStream) {
-		t.Fatalf("server hello caps = %v, want %q", caps, proto.CapTelemetryStream)
+	if caps := h.serverHello().Caps; !slices.Contains(caps, proto.CapTelemetryStream) || !slices.Contains(caps, proto.CapLogtailEnd) {
+		t.Fatalf("server hello caps = %v, want %q and %q", caps, proto.CapTelemetryStream, proto.CapLogtailEnd)
 	}
 }
 

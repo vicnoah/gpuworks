@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -50,7 +53,7 @@ func (a *apiHandlers) debugSessionState(s diagnostics.DebugSession, ok bool) dto
 	}
 	session := dto.DebugSession{
 		ID: s.ID, StartedBy: s.StartedBy, StartedAt: s.StartedAt.UTC().Format(time.RFC3339), Until: s.Until.UTC().Format(time.RFC3339),
-		MaxBytes: s.MaxBytes, DeploymentIDs: s.DeploymentIDs, Nodes: []dto.DebugSessionNode{}, Open: s.Open, Ended: s.Ended,
+		MaxBytes: s.MaxBytes, DeploymentIDs: s.DeploymentIDs, Nodes: []dto.DebugSessionNode{}, Open: s.Open, Ended: string(s.Ended),
 		ServerLogBytes: s.ServerLogBytes, RequestBytes: s.RequestBytes, Requests: s.Requests,
 	}
 	if session.DeploymentIDs == nil {
@@ -125,24 +128,31 @@ func (a *apiHandlers) deleteDebugSession(w http.ResponseWriter, _ *http.Request)
 	writeJSON(w, http.StatusOK, a.debugSessionState(a.d.Diagnostics.DebugStatus()))
 }
 
-// DiagnosticsBundles builds and keeps diagnostics collections.
+// DiagnosticsBundles builds and keeps diagnostics collections. On a
+// control-plane cluster each member keeps the collections it made: the list
+// covers every member and a download is streamed from the member that keeps
+// the collection (ADR 0120 decision 3).
 type DiagnosticsBundles interface {
 	StartBundle(ctx context.Context, req diagnostics.BundleRequest) (diagnostics.Bundle, error)
-	Bundles() []diagnostics.Bundle
-	Bundle(id string) (diagnostics.Bundle, bool)
+	ListBundles(ctx context.Context) diagnostics.BundleListing
+	LocateBundle(ctx context.Context, id string) (diagnostics.KeptBundle, error)
+	// OpenBundle opens a ready collection this member keeps.
 	OpenBundle(id string) (*os.File, diagnostics.Bundle, error)
+	// OpenKeptBundle streams one another member keeps.
+	OpenKeptBundle(ctx context.Context, kept diagnostics.KeptBundle) (io.ReadCloser, int64, error)
 }
 
 const (
-	ErrorDiagnosticsBundleInvalid  = messages.ErrorDiagnosticsBundleInvalid
-	ErrorDiagnosticsBundleRunning  = messages.ErrorDiagnosticsBundleRunning
-	ErrorDiagnosticsBundleNotFound = messages.ErrorDiagnosticsBundleNotFound
+	ErrorDiagnosticsBundleInvalid           = messages.ErrorDiagnosticsBundleInvalid
+	ErrorDiagnosticsBundleRunning           = messages.ErrorDiagnosticsBundleRunning
+	ErrorDiagnosticsBundleNotFound          = messages.ErrorDiagnosticsBundleNotFound
+	ErrorDiagnosticsBundleMemberUnavailable = messages.ErrorDiagnosticsBundleMemberUnavailable
 )
 
 func bundleDTO(b diagnostics.Bundle) dto.DiagnosticsBundle {
 	out := dto.DiagnosticsBundle{ID: b.ID, RequestedBy: b.RequestedBy, CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339),
 		From: b.From.UTC().Format(time.RFC3339), To: b.To.UTC().Format(time.RFC3339), DeploymentIDs: b.Deployments,
-		InstanceUUIDs: b.Instances, NodeUUIDs: b.Nodes, Doctor: b.Doctor, State: b.State, Error: b.Error, SizeBytes: b.SizeBytes,
+		InstanceUUIDs: b.Instances, NodeUUIDs: b.Nodes, Doctor: b.Doctor, State: b.State, Code: b.Code, Error: b.Error, SizeBytes: b.SizeBytes,
 		Items: []dto.DiagnosticsBundleItem{}}
 	if b.FinishedAt != nil {
 		out.FinishedAt = b.FinishedAt.UTC().Format(time.RFC3339)
@@ -173,14 +183,35 @@ func diagnosticsBundlesLimits() dto.DiagnosticsBundlesLimits {
 	}
 }
 
-func (a *apiHandlers) getDiagnosticsBundles(w http.ResponseWriter, _ *http.Request) {
+func (a *apiHandlers) getDiagnosticsBundles(w http.ResponseWriter, r *http.Request) {
 	out := dto.DiagnosticsBundles{Bundles: []dto.DiagnosticsBundle{}, Limits: diagnosticsBundlesLimits()}
 	if a.d.Diagnostics != nil {
-		for _, b := range a.d.Diagnostics.Bundles() {
-			out.Bundles = append(out.Bundles, bundleDTO(b))
+		list := a.d.Diagnostics.ListBundles(r.Context())
+		for _, b := range list.Bundles {
+			out.Bundles = append(out.Bundles, keptBundleDTO(b))
 		}
+		out.Coverage = dto.Coverage{Partial: list.Partial, UnavailableMembers: list.Unavailable}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// keptBundleDTO is a collection with the member that keeps it.
+func keptBundleDTO(b diagnostics.KeptBundle) dto.DiagnosticsBundle {
+	out := bundleDTO(b.Bundle)
+	out.Member, out.ItemsOmitted = b.Member, b.ItemsOmitted
+	return out
+}
+
+// writeBundleNotKept answers a collection LocateBundle or OpenKeptBundle did
+// not give: 503 naming the member that did not answer, otherwise 404.
+func writeBundleNotKept(w http.ResponseWriter, id string, err error, notFound string) {
+	var silent *diagnostics.BundleMemberUnavailableError
+	if errors.As(err, &silent) {
+		writeProductError(w, http.StatusServiceUnavailable, ErrorDiagnosticsBundleMemberUnavailable,
+			"the collection is kept on a control-plane member that did not answer", map[string]any{"bundle": id, "member": strings.Join(silent.Members, ", ")})
+		return
+	}
+	writeProductError(w, http.StatusNotFound, ErrorDiagnosticsBundleNotFound, notFound, map[string]any{"bundle": id})
 }
 
 func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Request) {
@@ -220,6 +251,9 @@ func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Reque
 	switch {
 	case errors.As(err, &pe) && pe.Code() == ErrorDiagnosticsBundleRunning:
 		writeErr(w, http.StatusConflict, err)
+	case errors.As(err, &pe) && pe.Code() == messages.ErrorDiagnosticsCollectionTermEnded:
+		// This member does not lead now: the one that does takes it.
+		writeErr(w, http.StatusServiceUnavailable, err)
 	case errors.As(err, &pe):
 		writeErr(w, http.StatusBadRequest, err)
 	case err != nil:
@@ -231,29 +265,59 @@ func (a *apiHandlers) postDiagnosticsBundle(w http.ResponseWriter, r *http.Reque
 
 func (a *apiHandlers) getDiagnosticsBundle(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if a.d.Diagnostics != nil {
-		if b, ok := a.d.Diagnostics.Bundle(id); ok {
-			writeJSON(w, http.StatusOK, bundleDTO(b))
-			return
-		}
+	if a.d.Diagnostics == nil {
+		writeBundleNotKept(w, id, diagnostics.ErrBundleNotFound, "no such diagnostics collection")
+		return
 	}
-	writeProductError(w, http.StatusNotFound, ErrorDiagnosticsBundleNotFound, "no such diagnostics collection", map[string]any{"bundle": id})
+	kept, err := a.d.Diagnostics.LocateBundle(r.Context(), id)
+	if err != nil {
+		writeBundleNotKept(w, id, err, "no such diagnostics collection")
+		return
+	}
+	writeJSON(w, http.StatusOK, keptBundleDTO(kept))
 }
 
+// downloadDiagnosticsBundle serves a collection this member keeps from its
+// file (ranges included), and streams one another member keeps from it.
 func (a *apiHandlers) downloadDiagnosticsBundle(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	const notReady = "no such diagnostics collection ready to download"
 	if a.d.Diagnostics == nil {
-		writeProductError(w, http.StatusNotFound, ErrorDiagnosticsBundleNotFound, "no such diagnostics collection", map[string]any{"bundle": id})
+		writeBundleNotKept(w, id, diagnostics.ErrBundleNotFound, "no such diagnostics collection")
 		return
 	}
-	f, b, err := a.d.Diagnostics.OpenBundle(id)
+	header := func(b diagnostics.Bundle) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", `attachment; filename="gpuworks-diagnostics-`+b.ID+`.tar.gz"`)
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	if f, b, err := a.d.Diagnostics.OpenBundle(id); err == nil {
+		defer f.Close()
+		header(b)
+		http.ServeContent(w, r, "", b.CreatedAt, f)
+		return
+	}
+	kept, err := a.d.Diagnostics.LocateBundle(r.Context(), id)
+	if err == nil && (kept.Local() || kept.State != "ready") {
+		// Here but not ready, or gone since OpenBundle looked.
+		err = diagnostics.ErrBundleNotFound
+	}
 	if err != nil {
-		writeProductError(w, http.StatusNotFound, ErrorDiagnosticsBundleNotFound, "no such diagnostics collection ready to download", map[string]any{"bundle": id})
+		writeBundleNotKept(w, id, err, notReady)
 		return
 	}
-	defer f.Close()
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="gpuworks-diagnostics-`+b.ID+`.tar.gz"`)
-	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "", b.CreatedAt, f)
+	body, size, err := a.d.Diagnostics.OpenKeptBundle(r.Context(), kept)
+	if err != nil {
+		writeBundleNotKept(w, id, err, notReady)
+		return
+	}
+	defer body.Close()
+	header(kept.Bundle)
+	if size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	// The status is sent; a stream cut short ends the response early, which
+	// the client sees as a short download against Content-Length.
+	_, _ = io.Copy(w, body)
 }

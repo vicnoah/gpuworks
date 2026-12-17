@@ -1,5 +1,6 @@
-// Package topoparse parses `nvidia-smi topo -m` output into a topology model
-// used for scheduling and topology visualization.
+// Package topoparse parses accelerator topology output (`nvidia-smi topo -m`
+// and the vendor tools that copy its matrix, plus `hy-smi --showtopo`) into a
+// topology model used for scheduling and topology visualization.
 package topoparse
 
 import (
@@ -90,13 +91,13 @@ func ClassOf(token string) (LinkClass, int) {
 		return LinkSelf, 0
 	case "SYS":
 		return LinkSYS, 0
-	case "PHB":
+	case "PHB", "HPB":
 		return LinkPHB, 0
 	case "NODE":
 		return LinkNODE, 0
-	case "PXB":
+	case "PXB", "MPB":
 		return LinkPXB, 0
-	case "PIX":
+	case "PIX", "SPB":
 		return LinkPIX, 0
 	}
 	if strings.HasPrefix(t, "NV") {
@@ -113,6 +114,30 @@ func ClassOf(token string) (LinkClass, int) {
 	if t == "SIO" {
 		return LinkNVLink, 0
 	}
+	// HSW is a Hygon link through the HSL switches (hy-smi --showtopo): on an
+	// 8-card BW host every card has seven 8X HSL links, one to each switch.
+	if t == "HSW" {
+		return LinkNVLink, 0
+	}
+	// XL is Kunlun's XPULink (xpu-smi topo -m).
+	if t == "XL" || (strings.HasPrefix(t, "XL") && isDigits(t[2:])) {
+		bonds, _ := strconv.Atoi(t[2:])
+		return LinkNVLink, bonds
+	}
+	// UB (UnifiedBus) is the high-speed interconnect on Ascend 950 series
+	// (`npu-smi info -t topo` Legend: "UB = Connection traversing UB.").
+	if t == "UB" {
+		return LinkNVLink, 0
+	}
+	// Moore Threads (`mthreads-gmi topo -m`): MTx is a bonded set of x MTLinks,
+	// and INT is an internal link between two devices on a single card (e.g. S2000).
+	if t == "INT" {
+		return LinkNVLink, 0
+	}
+	if t == "MT" || (strings.HasPrefix(t, "MT") && isDigits(t[2:])) {
+		bonds, _ := strconv.Atoi(t[2:])
+		return LinkNVLink, bonds
+	}
 	if strings.HasPrefix(t, "ICN") {
 		bonds := 0
 		if n, err := strconv.Atoi(t[3:]); err == nil {
@@ -123,35 +148,49 @@ func ClassOf(token string) (LinkClass, int) {
 	return LinkUnknown, 0
 }
 
-// isGPULabel reports whether a header/row label denotes an accelerator
-// (e.g. GPU3 from nvidia-smi, NPU4 from npu-smi, PPU7 from ppu-smi, or
-// Phy-ID14 from npu-smi on cards with several chips, which numbers chips by
-// physical id).
-func isGPULabel(label string) (int, bool) {
-	label = strings.ToUpper(strings.TrimSpace(label))
-	prefix := ""
-	switch {
-	case strings.HasPrefix(label, "GPU"):
-		prefix = "GPU"
-	case strings.HasPrefix(label, "NPU"):
-		prefix = "NPU"
-	case strings.HasPrefix(label, "PPU"):
-		prefix = "PPU"
-	case strings.HasPrefix(label, "PHY-ID"):
-		prefix = "PHY-ID"
-	default:
-		return 0, false
+// gpuLabelPrefixes are the row/column labels that name an accelerator: GPU3
+// from nvidia-smi, NPU4 from npu-smi, PPU7 from ppu-smi, XPU1 from xpu-smi,
+// HCU[0] from hy-smi, and Phy-ID14 from npu-smi on cards with several chips,
+// which numbers chips by physical id.
+var gpuLabelPrefixes = []string{"GPU", "NPU", "PPU", "XPU", "HCU", "PHY-ID"}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
 	}
-	idx, err := strconv.Atoi(label[len(prefix):])
-	if err != nil {
-		return 0, false
-	}
-	return idx, true
+	return s != ""
 }
 
-// ParseAuto parses supported accelerator topology matrix outputs. It accepts
-// nvidia-smi topo -m and npu-smi HCCS matrix-like output.
+// isGPULabel reports whether a header/row label denotes an accelerator, and
+// its index.
+func isGPULabel(label string) (int, bool) {
+	label = strings.ToUpper(strings.TrimSpace(label))
+	for _, prefix := range gpuLabelPrefixes {
+		if !strings.HasPrefix(label, prefix) {
+			continue
+		}
+		number := label[len(prefix):]
+		if strings.HasPrefix(number, "[") && strings.HasSuffix(number, "]") {
+			number = number[1 : len(number)-1]
+		}
+		idx, err := strconv.Atoi(number)
+		if err != nil {
+			return 0, false
+		}
+		return idx, true
+	}
+	return 0, false
+}
+
+// ParseAuto parses supported accelerator topology outputs: the `topo -m`
+// matrix of nvidia-smi and of the tools that copy it (npu-smi, ppu-smi,
+// xpu-smi, mthreads-gmi), and the tables of `hy-smi --showtopo`.
 func ParseAuto(output string) (*Topology, error) {
+	if isHygonShowTopo(output) {
+		return parseHygonShowTopo(output)
+	}
 	return ParseMatrix(output)
 }
 

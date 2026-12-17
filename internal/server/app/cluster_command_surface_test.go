@@ -31,9 +31,19 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ error                                                                           = app.ErrClusterObservationTimeout
 		_                                                                                 = selfinstall.RenderUnit
 		_                                                                                 = selfinstall.UnitConfig{}
-		_                                                                                 = selfinstall.NewIO
+		// A member's unit, the installer's handover wait and an upgrade's
+		// stop-timeout drop-in all take the stop bound of the member's tier
+		// (ADR 0112 decision 10; enterprise ADR 0053 decision 10).
+		_ func(storagetier.Tier) time.Duration = app.MemberStopTimeout
+		_                                      = selfinstall.UnitConfig{}.StopTimeout
+		_ func(time.Duration) string           = selfinstall.StopTimeoutDropIn
+		_                                      = selfinstall.NewIO
 		_ *selfinstall.IO
 		_ error = selfinstall.ErrNoTerminal
+		// A cluster upgrade's precheck holds a target to this floor, not to
+		// ConsoleUpgradeProtocol (docs/adr/0040 amendment 2026-12-09).
+		_ int = selfinstall.ConsoleProtocolReplica
+		_ int = selfinstall.ConsoleUpgradeProtocol
 		// The backup commands read and prune archives in every build.
 		_ func(string) (app.ClusterBackup, error)   = app.InspectClusterBackup
 		_ func(string) ([]app.ClusterBackup, error) = app.ListClusterBackups
@@ -44,6 +54,9 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ error                                     = app.ErrClusterBackupInvalid
 		_                                           = dto.ClusterInvitationResponse{}
 	)
+	if selfinstall.ConsoleProtocolReplica > selfinstall.ConsoleUpgradeProtocol {
+		t.Fatalf("the cluster floor %d is above the protocol this build answers, %d", selfinstall.ConsoleProtocolReplica, selfinstall.ConsoleUpgradeProtocol)
+	}
 	if selfinstall.DefaultDir == "" {
 		t.Fatal("the default install directory is empty")
 	}

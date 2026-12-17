@@ -82,9 +82,9 @@ func TestOrderSleepWritesTheResolvedLevelOrNothing(t *testing.T) {
 
 	t.Run("an explicit L1 the host cannot hold is refused and writes nothing", func(t *testing.T) {
 		st, _, dep := residueFixture(t, 40<<30, "bfloat16")
-		level, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL1, Mode: proto.SleepModeWait, Held: true}, tight)
-		if err != nil || refusal == nil || refusal.Code != sleep.CodeHostMemoryInsufficient || level != 0 {
-			t.Fatalf("level %d refusal %+v err %v", level, refusal, err)
+		ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL1, Mode: proto.SleepModeWait, Held: true, Sightings: newSightings()}, tight)
+		if err != nil || refusal == nil || refusal.Code != sleep.CodeHostMemoryInsufficient || ordered.Level != 0 {
+			t.Fatalf("level %d refusal %+v err %v", ordered.Level, refusal, err)
 		}
 		if got, _ := intent(t, st); got != 0 {
 			t.Fatalf("a refused order wrote intent %d", got)
@@ -97,9 +97,9 @@ func TestOrderSleepWritesTheResolvedLevelOrNothing(t *testing.T) {
 
 	t.Run("auto falls back to L2 for the whole deployment, held", func(t *testing.T) {
 		st, _, dep := residueFixture(t, 40<<30, "bfloat16")
-		level, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelAuto, Mode: proto.SleepModeWait, Held: true}, tight)
-		if err != nil || refusal != nil || level != proto.SleepLevelL2 {
-			t.Fatalf("level %d refusal %+v err %v", level, refusal, err)
+		ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelAuto, Mode: proto.SleepModeWait, Held: true, Sightings: newSightings()}, tight)
+		if err != nil || refusal != nil || ordered.Level != proto.SleepLevelL2 {
+			t.Fatalf("level %d refusal %+v err %v", ordered.Level, refusal, err)
 		}
 		if got, held := intent(t, st); got != proto.SleepLevelL2 || !held {
 			t.Fatalf("intent %d held %v, want L2 held", got, held)
@@ -108,9 +108,9 @@ func TestOrderSleepWritesTheResolvedLevelOrNothing(t *testing.T) {
 
 	t.Run("a yield names its instances and is not held", func(t *testing.T) {
 		st, _, dep := residueFixture(t, 40<<30, "bfloat16")
-		level, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelAuto, Mode: proto.SleepModeAbort, Instances: []string{"residue-1"}}, nil)
-		if err != nil || refusal != nil || level != proto.SleepLevelL1 {
-			t.Fatalf("level %d refusal %+v err %v", level, refusal, err)
+		ordered, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelAuto, Mode: proto.SleepModeAbort, Instances: []string{"residue-1"}, Sightings: newSightings()}, nil)
+		if err != nil || refusal != nil || ordered.Level != proto.SleepLevelL1 {
+			t.Fatalf("level %d refusal %+v err %v", ordered.Level, refusal, err)
 		}
 		if got, held := intent(t, st); got != proto.SleepLevelL1 || held {
 			t.Fatalf("intent %d held %v, want L1 not held", got, held)
@@ -119,7 +119,7 @@ func TestOrderSleepWritesTheResolvedLevelOrNothing(t *testing.T) {
 
 	t.Run("an instance no longer the deployment's is the store's not found", func(t *testing.T) {
 		st, _, dep := residueFixture(t, 40<<30, "bfloat16")
-		_, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL2, Mode: proto.SleepModeWait, Instances: []string{"gone"}}, nil)
+		_, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: yieldpolicy.LevelL2, Mode: proto.SleepModeWait, Instances: []string{"gone"}, Sightings: newSightings()}, nil)
 		if refusal != nil || !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("refusal %+v err %v, want store.ErrNotFound", refusal, err)
 		}
@@ -129,7 +129,7 @@ func TestOrderSleepWritesTheResolvedLevelOrNothing(t *testing.T) {
 		st, _, dep := residueFixture(t, 40<<30, "bfloat16")
 		dep.Sleepable = false
 		for _, pref := range yieldpolicy.SleepLevels {
-			_, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: pref, Mode: proto.SleepModeWait}, nil)
+			_, refusal, err := OrderSleep(st, dep, SleepOrder{Pref: pref, Mode: proto.SleepModeWait, Sightings: newSightings()}, nil)
 			if err != nil || refusal == nil || refusal.Code != sleep.CodeNotEnabled {
 				t.Fatalf("%s: refusal %+v err %v", pref, refusal, err)
 			}

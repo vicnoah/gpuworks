@@ -18,6 +18,9 @@ type measuredReader struct {
 	progress   func(int64)
 	last       int64
 	lastReport time.Time
+	// failed is why reading the stream failed, other than at its end:
+	// ErrArchiveTooLarge or ErrReceiveInterrupted; nil while it has not.
+	failed error
 }
 
 func newMeasuredReader(r io.Reader, maxBytes int64, progress func(int64)) *measuredReader {
@@ -31,13 +34,17 @@ func (r *measuredReader) Read(p []byte) (int, error) {
 		r.bytes += int64(n)
 		_, _ = r.hash.Write(p[:n])
 		if r.maxBytes > 0 && r.bytes > r.maxBytes {
-			return n, fmt.Errorf("model sync archive exceeds %d-byte limit", r.maxBytes)
+			r.failed = ErrArchiveTooLarge
+			return n, classify(fmt.Errorf("model sync archive exceeds %d-byte limit", r.maxBytes), ErrArchiveTooLarge)
 		}
 		if r.progress != nil && (r.bytes-r.last >= 8<<20 || time.Since(r.lastReport) >= time.Second || err == io.EOF) {
 			r.last = r.bytes
 			r.lastReport = time.Now()
 			r.progress(r.bytes)
 		}
+	}
+	if err != nil && err != io.EOF && r.failed == nil {
+		r.failed = ErrReceiveInterrupted
 	}
 	return n, err
 }

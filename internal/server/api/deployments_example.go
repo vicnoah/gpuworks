@@ -17,7 +17,7 @@ import (
 // is not there is a 404 or a model without operations; a read that fails is
 // the server's error.
 func (a *apiHandlers) getDeploymentExample(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	dep, err := a.inTenant(r).Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {
@@ -33,7 +33,7 @@ func (a *apiHandlers) getDeploymentExample(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	example, err := deployment.RequestExample(dep, model, r.URL.Query().Get("base_url"))
+	example, err := deployment.RequestExample(a.d.Store, dep, model, r.URL.Query().Get("base_url"))
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return

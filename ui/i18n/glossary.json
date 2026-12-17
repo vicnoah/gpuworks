@@ -1501,6 +1501,12 @@
       }
     },
     {
+      "term_en": "Display Name",
+      "translations": {
+        "zh": "显示名"
+      }
+    },
+    {
       "term_en": "Tenant",
       "translations": {
         "zh": "租户"
@@ -1534,6 +1540,12 @@
       "term_en": "Tenant Child Table",
       "translations": {
         "zh": "租户子表"
+      }
+    },
+    {
+      "term_en": "Tenant Capacity",
+      "translations": {
+        "zh": "租户容量"
       }
     },
     {
@@ -2330,9 +2342,27 @@
       }
     },
     {
+      "term_en": "Cluster Generation",
+      "translations": {
+        "zh": "集群代际"
+      }
+    },
+    {
       "term_en": "Storage Stall Warning",
       "translations": {
         "zh": "存储停顿告警"
+      }
+    },
+    {
+      "term_en": "Deployment Address",
+      "translations": {
+        "zh": "部署地址"
+      }
+    },
+    {
+      "term_en": "Declared Route",
+      "translations": {
+        "zh": "声明路由"
       }
     },
     {

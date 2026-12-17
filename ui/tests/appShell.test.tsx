@@ -1,5 +1,6 @@
-// The console frame: top bar, side menu (ui/src/app/AppSidebar.tsx) and the
-// content panel of ui/src/App.tsx, mounted whole behind a signed-in session.
+// The console frame: top bar, side menu (ui/src/app/AppSidebar.tsx), the
+// start page the console opens on (ui/src/app/FirstPage.tsx) and the content
+// panel of ui/src/App.tsx, mounted whole behind a signed-in session.
 //
 // The server is a fetch stub that answers only the endpoints the frame itself
 // reads; every other request gets a 404 and is recorded, so a page reaching for
@@ -12,18 +13,39 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { dom, createI18n } from "./helpers/dom.ts";
+import { serverRouteActions } from "./helpers/serverRouteActions.ts";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 
 // App.tsx imports page stylesheets; under node they load as empty modules.
 register(pathToFileURL(new URL("./deploySleepableCssHook.mjs", import.meta.url).pathname));
 const closeChannels = trackMessageChannels();
-// Node's own, before the loop below replaces them: the Request bridge further down needs both.
+// Node's own, before the loop below replaces them: the Request bridge below needs both.
 const NodeAbortController = globalThis.AbortController;
 const NodeAbortSignal = globalThis.AbortSignal;
 // Zeron hooks pass an AbortSignal to window.addEventListener; jsdom accepts only its own.
 for (const name of ["KeyboardEvent", "PointerEvent", "MouseEvent", "FocusEvent", "Document", "HTMLAnchorElement", "HTMLDivElement", "HTMLSpanElement", "HTMLImageElement", "DocumentFragment", "Text", "Event", "CustomEvent", "AbortController", "AbortSignal"] as const) {
   if (dom.window[name]) Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
 }
+// Every data router (createMemoryRouter below) builds a Request for each
+// navigation, with a signal from the global AbortController, which in this file
+// is jsdom's. Node 22's Request accepts any signal-shaped object; Node 24's
+// checks that it is Node's own AbortSignal and throws ("Expected signal to be
+// an instance of AbortSignal"). A browser has one AbortSignal. Here the Request
+// that router code sees takes the jsdom signal and forwards its abort to a Node
+// one, for the whole file. (A Request made without a signal is fine: undici
+// creates its own and never validates it. Only a signal passed in is checked.)
+const NodeRequest = globalThis.Request;
+class RequestWithJsdomSignal extends NodeRequest {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    const foreign = init?.signal;
+    if (!foreign || foreign instanceof NodeAbortSignal) { super(input, init); return; }
+    const bridge = new NodeAbortController();
+    if (foreign.aborted) bridge.abort(foreign.reason);
+    else foreign.addEventListener("abort", () => bridge.abort(foreign.reason), { once: true });
+    super(input, { ...init, signal: bridge.signal });
+  }
+}
+Object.defineProperty(globalThis, "Request", { value: RequestWithJsdomSignal, configurable: true, writable: true });
 // jsdom has no Web Animations API; Base UI's ScrollArea asks which animations are running.
 if (!("getAnimations" in dom.window.Element.prototype)) {
   Object.defineProperty(dom.window.Element.prototype, "getAnimations", { configurable: true, value: () => [] });
@@ -93,12 +115,39 @@ const { resetAnimationFrameScheduler } = await import("@base-ui/utils/useAnimati
 const originalFetch = globalThis.fetch;
 type Route = () => Response;
 let unexpected: string[] = [];
+// The actions of the server's route table, with their level: an
+// administrator may take every one, a member the member ones, and an
+// administrator of another tenant only those of the tenant action allowlist
+// (internal/server/auth/action_tenants.go).
+const routeActions = new Map(serverRouteActions().map((route) => [route.action, route.level]));
+const adminActions = [...routeActions.keys()];
+const memberActions = [...routeActions].filter(([, level]) => level === "member").map(([action]) => action);
+const authSource = (file: string) => fs.readFileSync(new URL(`../../internal/server/auth/${file}`, import.meta.url), "utf8");
+const actionNames = new Map([...authSource("action_vocabulary.go").matchAll(/^\t(Action\w+):\s+\{"([a-z_]+\.[a-z_]+)"/gm)].map((m) => [m[1], m[2]]));
+const allowlist = authSource("action_tenants.go");
+const allowlistBlock = allowlist.slice(allowlist.indexOf("var tenantActions"), allowlist.indexOf("\n}\n", allowlist.indexOf("var tenantActions")));
+const tenantAdminActions = [...allowlistBlock.matchAll(/^\t(Action\w+):\s+true,/gm)].map((m) => actionNames.get(m[1])!);
+// Every line of the block that sets an entry was read, whatever follows it
+// on its line: the count is the block's own, not a floor that a line the
+// parse misses could slip under.
+const allowlistEntries = allowlistBlock.split("\n").filter((line) => /:\s+true,/.test(line)).length;
+// The manifest as the server writes it: tenants_available only when true
+// (omitempty), and only to a viewer whose actions include tenants.manage.
+const manifestOf = (actions: string[], tenantsAvailable = false) => {
+  // Checked where the fixture is built: inside the fetch stub a failed
+  // assertion would only read as a manifest that could not be read.
+  assert.ok(!tenantsAvailable || actions.includes("tenants.manage"), "the server offers the tenants page only with tenants.manage");
+  return () => Response.json({ edition: "community", features: [], nav: [], banners: [], actions, ...(tenantsAvailable ? { tenants_available: true } : {}) });
+};
 // The frame's own reads, answered the way the server does for a signed-in administrator.
 const frameRoutes: Record<string, Route> = {
   "/api/v1/auth/me": () => Response.json({ id: 1, username: "admin", role: "admin" }),
   "/api/v1/branding": () => Response.json({ product_name: "", console_title: "", login_description: "", logo: "" }),
   "/api/v1/notices": () => Response.json({ notices: [], unread: 0 }),
-  "/api/v1/console/manifest": () => Response.json({ edition: "community", features: [], nav: [], banners: [] }),
+  // A platform administrator may take every action, tenants.manage included,
+  // on an installation where a tenant can be created, so the server offers
+  // the tenants page.
+  "/api/v1/console/manifest": manifestOf(adminActions, true),
   // No update check result: the server could not reach the channel.
   "/api/v1/updates": () => Response.json({ code: "UPDATE_CHECK_FAILED", message: "channel unreachable" }, { status: 502 }),
 };
@@ -347,43 +396,15 @@ test("the old private cloud address opens the external platforms page on the pri
   assert.equal(within(menu()).getByRole("link", { name: common.navigation.platforms }).getAttribute("aria-current"), "page");
 });
 
-// A data router builds a Request for every navigation, with a signal from the
-// global AbortController, which in this file is jsdom's (see the top of the file);
-// Node's Request rejects it ("Expected signal to be an instance of AbortSignal").
-// A browser has one AbortSignal. Here the Request that router code sees takes the
-// jsdom signal and forwards its abort to a Node one, for the duration of a test.
-// (A Request made without a signal is fine: undici creates its own with the global
-// AbortController and never validates it. Only a signal passed in is checked.)
-function acceptJsdomAbortSignals(): () => void {
-  const NodeRequest = globalThis.Request;
-  class RequestWithJsdomSignal extends NodeRequest {
-    constructor(input: RequestInfo | URL, init?: RequestInit) {
-      const foreign = init?.signal;
-      if (!foreign || foreign instanceof NodeAbortSignal) { super(input, init); return; }
-      const bridge = new NodeAbortController();
-      if (foreign.aborted) bridge.abort(foreign.reason);
-      else foreign.addEventListener("abort", () => bridge.abort(foreign.reason), { once: true });
-      super(input, { ...init, signal: bridge.signal });
-    }
-  }
-  globalThis.Request = RequestWithJsdomSignal as typeof Request;
-  return () => { globalThis.Request = NodeRequest; };
-}
-
 test("going back from the old private cloud address returns to the page before it, not to the old address", async () => {
-  const restoreRequest = acceptJsdomAbortSignals();
-  try {
-    serve(platforms);
-    const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/zstack"], initialIndex: 1 });
-    render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
-    await screen.findByRole("heading", { level: 2, name: locale.providers.platforms.title });
-    assert.equal(router.state.location.pathname + router.state.location.search, "/providers?category=private_cloud");
-    await act(() => router.navigate(-1));
-    assert.equal(router.state.location.pathname, "/apikeys");
-    assert.ok(await screen.findByRole("heading", { level: 2, name: locale.apikeys.title }));
-  } finally {
-    restoreRequest();
-  }
+  serve(platforms);
+  const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/zstack"], initialIndex: 1 });
+  render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
+  await screen.findByRole("heading", { level: 2, name: locale.providers.platforms.title });
+  assert.equal(router.state.location.pathname + router.state.location.search, "/providers?category=private_cloud");
+  await act(() => router.navigate(-1));
+  assert.equal(router.state.location.pathname, "/apikeys");
+  assert.ok(await screen.findByRole("heading", { level: 2, name: locale.apikeys.title }));
 });
 
 test("the old Kubernetes address opens the external platforms page on what connects Kubernetes", async () => {
@@ -399,8 +420,7 @@ test("the old Kubernetes address opens the external platforms page on what conne
   assert.equal(within(menu()).getByRole("link", { name: common.navigation.platforms }).getAttribute("aria-current"), "page");
 });
 
-test("going back from the old Kubernetes address returns to the page before it, not to the old address", async (t) => {
-  t.after(acceptJsdomAbortSignals());
+test("going back from the old Kubernetes address returns to the page before it, not to the old address", async () => {
   serve(platforms);
   const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: ["/apikeys", "/kubernetes"], initialIndex: 1 });
   render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
@@ -440,4 +460,142 @@ test("a successful password change keeps its notice visible after the shell sign
   assert.ok(await screen.findByText(auth.done), "password success notice survives logout");
   const { message } = await import("../src/ui-kit/feedback/index.tsx");
   message.destroy();
+});
+
+/** The shell under a memory router whose address the test reads, signed in as /auth/me answers. */
+async function mountAt(path: string) {
+  const router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: [path] });
+  render(<I18nextProvider i18n={i18n}><ConfigProvider theme={{ token: { motion: false } }}><RouterProvider router={router} /></ConfigProvider></I18nextProvider>);
+  await screen.findByRole("complementary", { name: common.header.navigation });
+  return router;
+}
+
+async function signOut(account: string) {
+  const user = userEvent.setup({ delay: null });
+  await user.click(screen.getByRole("button", { name: `Account: ${account}` }));
+  await user.click(await screen.findByRole("menuitem", { name: common.header.logout }));
+  await screen.findByRole("textbox", { name: locale.auth.username });
+}
+
+test("a tenant's user who signs out lands on the tenant's sign-in page that /auth/me names", async () => {
+  serve({
+    "/api/v1/auth/me": () => Response.json({ id: 7, username: "chief", role: "admin", tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } }),
+    "/api/v1/auth/logout": () => Response.json({ ok: true }),
+    "/api/v1/auth/sign-in-options": () => Response.json({ local_password: "all", password_form: "shown", entries: [], tenant: { slug: "acme", name: "Acme Labs" } }),
+    "/api/v1/updates/prefetch": () => Response.json({}),
+  });
+  const router = await mountAt("/nodes/does-not-exist");
+  await signOut("chief");
+  assert.equal(router.state.location.pathname, "/t/acme/login");
+});
+
+test("the default tenant's user who signs out keeps the address, to come back to it", async () => {
+  serve({
+    "/api/v1/auth/me": () => Response.json({ id: 1, username: "admin", role: "admin", tenant: { id: 1, slug: "default", name: "Default", sign_in_path: "/login" } }),
+    "/api/v1/auth/logout": () => Response.json({ ok: true }),
+    "/api/v1/auth/sign-in-options": () => Response.json({ local_password: "all", password_form: "shown", entries: [] }),
+    "/api/v1/updates/prefetch": () => Response.json({}),
+  });
+  const router = await mountAt("/nodes/does-not-exist");
+  await signOut("admin");
+  assert.equal(router.state.location.pathname, "/nodes/does-not-exist");
+});
+
+test("a signed-in visit to a tenant's sign-in page opens the dashboard", async () => {
+  const router = await mountAt("/t/acme/login");
+  await waitFor(() => assert.equal(router.state.location.pathname, "/dashboard"));
+});
+
+test("the menu shows what the manifest lets each viewer use, and the console opens on its first entry", async () => {
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  assert.ok(memberActions.length > 20 && memberActions.length < adminActions.length, `${memberActions.length} member actions of ${adminActions.length}`);
+  assert.ok(allowlistEntries > 0 && tenantAdminActions.length === allowlistEntries && tenantAdminActions.every(Boolean),
+    `the tenant action allowlist: ${tenantAdminActions.length} of ${allowlistEntries} entries read: ${tenantAdminActions.join(", ")}`);
+  const label = (key: string) => i18n.t(navGroups.flatMap((group) => group.items).find((item) => item.key === key)!.labelKey);
+  const everyEntry = navGroups.flatMap((group) => group.items).map((item) => item.key);
+  for (const viewer of [
+    { name: "an administrator", role: "admin", tenant: 1, actions: adminActions, tenantsAvailable: true, entries: everyEntry, opens: "/dashboard" },
+    // tenants.manage alone does not show the entry: the server offers the
+    // page only while a tenant can be created or one besides the default
+    // exists, and says so with tenants_available.
+    { name: "an administrator not offered the tenants page", role: "admin", tenant: 1, actions: adminActions, entries: everyEntry.filter((key) => key !== "/tenants"), opens: "/dashboard" },
+    { name: "a member", role: "user", tenant: 1, actions: memberActions, entries: everyEntry.filter((key) => key !== "/tenants"), opens: "/dashboard" },
+    { name: "an administrator of another tenant", role: "admin", tenant: 2, actions: tenantAdminActions,
+      entries: ["/models", "/inference-templates", "/images", "/deployments", "/batches", "/evaluations", "/apikeys"], opens: "/models" },
+  ]) {
+    resetConsoleManifestForTest();
+    serve({
+      "/api/v1/auth/me": () => Response.json({ id: 7, username: "chief", role: viewer.role,
+        tenant: viewer.tenant === 1 ? { id: 1, slug: "default", name: "Default", sign_in_path: "/login" } : { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } }),
+      "/api/v1/console/manifest": manifestOf(viewer.actions, viewer.tenantsAvailable),
+    });
+    const router = await mountAt("/");
+    await waitFor(() => assert.equal(router.state.location.pathname, viewer.opens, `${viewer.name} opens on ${viewer.opens}`));
+    await waitFor(() => assert.deepEqual(within(menu()).getAllByRole("link").map((link) => link.textContent), viewer.entries.map(label), `${viewer.name}'s menu`));
+    cleanup();
+  }
+  resetConsoleManifestForTest();
+});
+
+test("signing in on a tenant's page opens the first page the manifest grants, not a refused dashboard", async () => {
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  resetConsoleManifestForTest();
+  serve({
+    "/api/v1/auth/me": () => Response.json({ id: 7, username: "chief", role: "admin", tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } }),
+    "/api/v1/console/manifest": manifestOf(tenantAdminActions),
+  });
+  const router = await mountAt("/t/acme/login");
+  await waitFor(() => assert.equal(router.state.location.pathname, "/models"));
+  assert.ok(within(menu()).queryByRole("link", { name: common.navigation.dashboard }) === null, "no dashboard entry");
+  resetConsoleManifestForTest();
+});
+
+test("a manifest that answers after its deadline: the console opens without it, then the menu and the start page follow the answer", async () => {
+  const { resetConsoleManifestForTest, setManifestDeadlineForTest } = await import("../src/extensions/featureAccess.ts");
+  resetConsoleManifestForTest();
+  setManifestDeadlineForTest(50);
+  try {
+    for (const followsALink of [false, true]) {
+      resetConsoleManifestForTest();
+      let answer: () => void = () => {};
+      serve({
+        "/api/v1/auth/me": () => Response.json({ id: 7, username: "chief", role: "admin", tenant: { id: 2, slug: "acme", name: "Acme Labs", sign_in_path: "/t/acme/login" } }),
+        "/api/v1/console/manifest": () => new Promise<Response>((resolve) => { answer = () => resolve(manifestOf(tenantAdminActions)()); }),
+      });
+      const router = await mountAt("/");
+      // Past the deadline: every reading entry shows and the console opens on the dashboard.
+      await waitFor(() => assert.equal(router.state.location.pathname, "/dashboard"));
+      await waitFor(() => assert.ok(within(menu()).getByRole("link", { name: common.navigation.nodes })));
+      // The viewer is on the page once it shows: the current menu entry says so.
+      const current = () => within(menu()).getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.getAttribute("href"));
+      await waitFor(() => assert.deepEqual(current(), ["/dashboard"]));
+      if (followsALink) {
+        const user = userEvent.setup({ delay: null });
+        await user.click(within(menu()).getByRole("link", { name: common.navigation.batches }));
+        await waitFor(() => assert.equal(router.state.location.pathname, "/batches"));
+        await waitFor(() => assert.deepEqual(current(), ["/batches"]));
+      }
+      answer();
+      // The answer comes: the menu keeps only what it grants ...
+      await waitFor(() => assert.ok(within(menu()).queryByRole("link", { name: common.navigation.nodes }) === null, "the nodes entry goes"));
+      assert.deepEqual(within(menu()).getAllByRole("link").map((link) => link.getAttribute("href")), ["/models", "/inference-templates", "/images", "/deployments", "/batches", "/evaluations", "/apikeys"]);
+      // ... and a start page chosen without it moves, unless the viewer has gone on.
+      await waitFor(() => assert.equal(router.state.location.pathname, followsALink ? "/batches" : "/models"));
+      cleanup();
+    }
+  } finally {
+    setManifestDeadlineForTest();
+    resetConsoleManifestForTest();
+  }
+});
+
+test("a manifest that cannot be read hides no page's entry but the tenants one, and the console opens on the dashboard", async () => {
+  const { resetConsoleManifestForTest } = await import("../src/extensions/featureAccess.ts");
+  resetConsoleManifestForTest();
+  serve({ "/api/v1/console/manifest": () => Response.json({ code: "SERVICE_UNAVAILABLE", error: "busy" }, { status: 503 }) });
+  const router = await mountAt("/");
+  await waitFor(() => assert.equal(router.state.location.pathname, "/dashboard"));
+  const keys = navGroups.flatMap((group) => group.items).filter((item) => item.key !== "/tenants").map((item) => i18n.t(item.labelKey));
+  await waitFor(() => assert.deepEqual(within(menu()).getAllByRole("link").map((link) => link.textContent), keys));
+  resetConsoleManifestForTest();
 });

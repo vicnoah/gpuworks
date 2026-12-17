@@ -95,6 +95,15 @@ func newMemRepo() *memRepo {
 	return &memRepo{files: map[string]File{}, batches: map[string]Batch{}, saves: map[string][]Progress{}}
 }
 
+// fileCount is how many files the repo holds now. A test whose executors
+// run reads it through here: a running batch writes its output and error
+// files from another goroutine.
+func (m *memRepo) fileCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.files)
+}
+
 func (m *memRepo) CreateFile(f File) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -496,7 +505,7 @@ func (r *rig) batchOf(n int) Batch {
 
 func (r *rig) batchFrom(content string) Batch {
 	r.t.Helper()
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(content))
+	f, err := r.svc.Upload(r.t.Context(), testOwner, "in.jsonl", strings.NewReader(content))
 	if err != nil {
 		r.t.Fatalf("upload: %v", err)
 	}

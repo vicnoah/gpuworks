@@ -32,6 +32,30 @@ func TestPackageReleaseRequiresReleaseNotes(t *testing.T) {
 		{"not listed", map[string]string{"docs/releases/README.md": "| [v26.11.8](v26.11.8.md) |\n", "docs/releases/" + id + ".md": page, "docs-en/releases/" + id + ".md": page}, "is not listed in docs/releases/README.md"},
 		{"complete", map[string]string{"docs/releases/README.md": row, "docs/releases/" + id + ".md": page, "docs-en/releases/" + id + ".md": page}, "unsupported release arch: none"},
 	}
+	// The release-line registry (ADR 0122): the tag's line is registered
+	// and is the line the tree builds; a tree without the file skips this.
+	notes := map[string]string{"docs/releases/README.md": row, "docs/releases/" + id + ".md": page, "docs-en/releases/" + id + ".md": page}
+	for _, rc := range []struct{ name, lines, want string }{
+		{"no registry", "", "scripts/release-lines.txt does not exist in this tree; the release-line check is skipped"},
+		{"line registered and built", "v26.11\nbuilding: v26.11\n", "unsupported release arch: none"},
+		{"line registered, spaces around", "  v26.11  \n  building:   v26.11  \n", "unsupported release arch: none"},
+		{"line not registered", "v26.12\nbuilding: v26.12\n", "release line v26.11 is not registered in scripts/release-lines.txt"},
+		{"master's registry", "v26.11\nv26.12\nbuilding: next\n", "says this tree builds 'next', not v26.11"},
+		{"another line built", "v26.1\nv26.11\nbuilding: v26.1\n", "says this tree builds 'v26.1', not v26.11"},
+	} {
+		files := map[string]string{}
+		for name, body := range notes {
+			files[name] = body
+		}
+		if rc.lines != "" {
+			files["scripts/release-lines.txt"] = rc.lines
+		}
+		cases = append(cases, struct {
+			name  string
+			files map[string]string
+			want  string
+		}{"registry: " + rc.name, files, rc.want})
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()

@@ -13,6 +13,8 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store"
+	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 )
 
 var overrideAt = time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC)
@@ -135,7 +137,8 @@ func TestPluginOverrideRoutesValidate(t *testing.T) {
 }
 
 // A refusal of the plugin host answers its status and keeps its code and
-// params: no such override 404, every rule of an override 422.
+// params: no such override 404, every rule of an override 422, a change
+// whose leadership term ended before it was saved 503.
 func TestPluginOverrideRoutesMapRefusals(t *testing.T) {
 	rejected := func(rule string) error {
 		return messages.NewProductError(messages.ErrorPluginOverrideRejected, "no",
@@ -154,6 +157,10 @@ func TestPluginOverrideRoutesMapRefusals(t *testing.T) {
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, rejected("not_looser"), 422, "rule", "not_looser"},
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, rejected("reason"), 422, "rule", "reason"},
 		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, fmt.Errorf("disk on fire"), 500, "", ""},
+		// The leader's term ended before the commit: nothing was written,
+		// and the leader takes it when sent again (GWKS-914).
+		{"POST", "/api/v1/plugins/overrides", holdOverrideBody, termEnded("node_holds"), 503, "kind", "node_holds"},
+		{"DELETE", "/api/v1/plugins/overrides/9", "", termEnded("node_holds"), 503, "kind", "node_holds"},
 	} {
 		rig := newPluginRig(t, &fakePlugins{err: tc.err})
 		rec := rig.do(rig.session, tc.method, tc.path, tc.body)
@@ -196,4 +203,12 @@ func TestPluginOverrideRoutesWithoutAHostAndForTheAssistant(t *testing.T) {
 	if rec.Code != http.StatusNotFound || len(withHost.plugins.recorded()) != 0 {
 		t.Fatalf("assistant read: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// termEnded is pushed state's refusal of a change whose leadership term
+// ended before the commit: the product error wrapping the store's fence
+// (pushstate's opRefusal).
+func termEnded(kind string) error {
+	return messages.WrapProductError(messages.ErrorPluginStateTermEnded, "the change was not saved: this server's leadership term ended; send it again",
+		map[string]any{"kind": kind}, fmt.Errorf("%w: %w", pstate.ErrTermEnded, store.ErrStaleSchedulingGeneration))
 }

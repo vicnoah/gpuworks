@@ -21,10 +21,11 @@ func (e *rpcRemoteError) Error() string { return e.detail }
 func (e *rpcRemoteError) Unwrap() error { return e.cause }
 
 // remoteRPCError is the read boundary for an agent's refusal. An agent that
-// sends a code is believed. An agent older than codes only ever sent text, and
-// mixed-version fleets are permanent, so its refusals are recognized here by
-// the exact sentences those agents send (external text: the older agent's
-// wire output) and nowhere downstream.
+// sends a code is believed. An agent older than codes only ever sent text;
+// while such agents are inside the support window (ADR 0122), their refusals
+// are recognized here by the exact sentences those agents send (external
+// text: the older agent's wire output, legacyRPCError) and nowhere
+// downstream.
 func remoteRPCError(method, code, detail string, params map[string]any) error {
 	if code == "" {
 		code, params = legacyRPCError(method, detail)
@@ -44,8 +45,14 @@ func remoteRPCError(method, code, detail string, params map[string]any) error {
 
 // storageFilesLegacyPrefix starts an older agent's storage-files refusal:
 // "storage_files:<code>: <detail>", possibly after a prefix of its own.
+//
+// compat: until v26.11 agents that send RPC refusals without a code
 const storageFilesLegacyPrefix = "storage_files:"
 
+// legacyRPCError is the code and params of an older agent's refusal, read
+// from its text; "" when the text is not one those agents send.
+//
+// compat: until v26.11 agents that send RPC refusals without a code
 func legacyRPCError(method, detail string) (string, map[string]any) {
 	text := strings.TrimSpace(detail)
 	if i := strings.Index(text, storageFilesLegacyPrefix); i >= 0 {
@@ -68,12 +75,20 @@ func legacyRPCError(method, detail string) (string, map[string]any) {
 }
 
 // upgradeStatusCode is the code of an agent.upgrade.status failure; an agent
-// older than codes said it only in words (external text: its wire output).
+// older than codes said it only in words (legacyUpgradeStatusCode).
 func upgradeStatusCode(status proto.AgentUpgradeStatus) string {
 	if code := proto.NormalizeCode(status.Code); code != "" {
 		return code
 	}
-	text := strings.TrimSpace(status.Error)
+	return legacyUpgradeStatusCode(status.Error)
+}
+
+// legacyUpgradeStatusCode reads the code of an older agent's upgrade failure
+// from its words (external text: its wire output).
+//
+// compat: until v26.11 agents whose upgrade status carries no code
+func legacyUpgradeStatusCode(text string) string {
+	text = strings.TrimSpace(text)
 	switch {
 	case strings.HasPrefix(text, "rolled back:"):
 		return proto.ErrorAgentUpgradeRolledBack

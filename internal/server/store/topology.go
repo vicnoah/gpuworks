@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"sort"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/topoparse"
@@ -21,7 +22,7 @@ func parseTopoJSON(raw string, reported ...[]proto.GPUInfo) string {
 		}
 		topo.NUMAGroups = map[int][]int{}
 		for i := range topo.GPUs {
-			if numa, ok := numaByIndex[topo.GPUs[i].Index]; ok {
+			if numa, ok := numaByIndex[topo.GPUs[i].Index]; ok && numa >= 0 {
 				topo.GPUs[i].NUMANode = numa
 			}
 			if topo.GPUs[i].NUMANode >= 0 {
@@ -34,6 +35,47 @@ func parseTopoJSON(raw string, reported ...[]proto.GPUInfo) string {
 		return ""
 	}
 	return string(b)
+}
+
+// numaOnlyTopoJSON is the topology the reported cards' NUMA nodes alone give,
+// for a node whose topology output does not parse (AMD reports only a PCI
+// and NUMA table, older hy-smi has no --showtopo): the cards and their NUMA
+// groups, with no matrix. Empty when no card's NUMA node is known.
+func numaOnlyTopoJSON(reported []proto.GPUInfo) string {
+	topo := topoparse.Topology{NUMAGroups: map[int][]int{}}
+	known := false
+	for _, g := range reported {
+		if g.Index < 0 { // not a card the vendor tool lists
+			continue
+		}
+		topo.GPUs = append(topo.GPUs, topoparse.GPU{Index: g.Index, NUMANode: g.NUMANode})
+		if g.NUMANode >= 0 {
+			known = true
+			topo.NUMAGroups[g.NUMANode] = append(topo.NUMAGroups[g.NUMANode], g.Index)
+		}
+	}
+	if !known {
+		return ""
+	}
+	sort.Slice(topo.GPUs, func(i, j int) bool { return topo.GPUs[i].Index < topo.GPUs[j].Index })
+	for k := range topo.NUMAGroups {
+		sort.Ints(topo.NUMAGroups[k])
+	}
+	b, err := json.Marshal(topo)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// topoJSONHasMatrix reports whether a stored topology carries a link matrix,
+// which a NUMA-only fallback must not replace.
+func topoJSONHasMatrix(stored string) bool {
+	if stored == "" {
+		return false
+	}
+	var t topoparse.Topology
+	return json.Unmarshal([]byte(stored), &t) == nil && len(t.Matrix) > 0
 }
 
 // NodeTopology returns the parsed topology for a node, or nil if none stored.

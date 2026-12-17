@@ -43,7 +43,7 @@ func TestHungMarkerReadDoesNotHoldTheDownloadLockOrPileUp(t *testing.T) {
 	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	task := proto.ModelFileTask{Key: "f1", StorageID: 1, TargetPath: "m", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
+	task := proto.ModelFileTask{Key: "f1", StorageID: 1, RelPath: "m", DesiredState: "present", Acquisition: proto.ModelAcquireCopy,
 		Source: "local", SourceID: "m"} // a copy without a source: it fails fast once the marker read is out of the way
 	done := make(chan struct{})
 	go func() {

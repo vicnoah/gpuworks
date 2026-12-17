@@ -80,15 +80,6 @@ func (m *Memory) Forget(cluster uint) {
 	}
 }
 
-// ListChanged forgets the digests of the entry's stored list after one of
-// its rows was removed outside a report (a node deleted), so the next report
-// stores the list whole again.
-func (m *Memory) ListChanged(cluster uint) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.reports, cluster)
-}
-
 // holds says whether anything is kept of the entry cluster; tests use it.
 func (m *Memory) holds(cluster uint) bool {
 	m.mu.Lock()

@@ -659,177 +659,6 @@ specs:
         deepinfer:time_to_first_token_seconds: ttft_seconds
         deepinfer:time_per_output_token_seconds: tpot_seconds
         deepinfer:e2e_request_latency_seconds: e2e_seconds
-- name: int8-vllm-ascend-a3-tp4-dp4
-  display_name_zh_cn: 910C (A3) · INT8 W8A8 · 8 卡（16 NPU） · Engram 卸载
-  display_name_en: 910C (A3) · INT8 W8A8 · 8 cards (16 NPUs) · Engram offload
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.2-a3-vllm0.30.0rc2-r1
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: Eco-Tech/DeepSeek-V4.1-Flash-1017-w8a8
-        revision: 12b85455a58c7df345c1abc43934624a76bac576
-  weight_bytes: 781477421602
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910C([^A-Za-z0-9]|$)
-  shm_bytes: 549755813888
-  memlock_unlimited: true
-  args:
-  - --trust-remote-code
-  - --quantization
-  - ascend
-  - --tensor-parallel-size
-  - '4'
-  - --data-parallel-size
-  - '4'
-  - --api-server-count
-  - '1'
-  - --max-model-len
-  - '150000'
-  - --max-num-batched-tokens
-  - '8192'
-  - --max-num-seqs
-  - '32'
-  - --enable-expert-parallel
-  - --tokenizer-mode
-  - deepseek_v41
-  - --reasoning-parser
-  - deepseek_v41
-  - --tool-call-parser
-  - deepseek_v41
-  - --enable-auto-tool-choice
-  - --safetensors-load-strategy
-  - lazy
-  - --block-size
-  - '128'
-  - --compilation-config
-  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
-  - --async-scheduling
-  - --engram-config
-  - '{"cpu_offload":true,"dp_shared_memory":true}'
-  - --additional-config
-  - '{"ascend_compilation_config":{"enable_npugraph_ex":true,"enable_static_kernel":false},"enable_cpu_binding":true,"enable_fused_mc2":1,"enable_dsa_cp":true,"enable_flashcomm1":true,"enable_shared_expert_dp":true}'
-  env:
-    VLLM_USE_V2_MODEL_RUNNER: '0'
-    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
-    HCCL_BUFFSIZE: '1024'
-    HCCL_OP_EXPANSION_MODE: AIV
-    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          if gpu.count != 16:
-              return reject("the A3 recipe requires exactly 16 logical devices")
-          if gpu.min_memory_gib < 64:
-              return reject("each device requires at least 64 GiB")
-          return {"GPU_COUNT": gpu.count, "TP_SIZE": 4, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-# Ascend 910B (A2), eight 64 GiB cards, TP8 with expert parallelism, W4A8.
-# Engram stays in host memory (--engram-config cpu_offload), so the checkpoint
-# does not have to fit on the cards: admission charges runtime_weight_bytes,
-# not weight_bytes. The host copy is read on every decode step, so place this
-# profile on a node whose container runtime is docker or containerd, where the
-# engine runs directly on the host's device nodes.
-# Both profiles were measured on two A2 machines, one 910B2 and one 910B3.
-# Speculative decoding (DSpark) was tried and is deliberately absent: it
-# accepted 2.2 to 2.7 tokens per iteration but lowered throughput on this
-# checkpoint, because the extra draft forwards cost more than the accepted
-# tokens save. A later 910B3 run confirmed it: with 3 draft tokens one stream
-# decoded 15% slower than without, and 32 or 64 concurrent requests were level.
-- name: w4a8-vllm-ascend-910b-tp8
-  display_name_zh_cn: 910B (A2) · W4A8 · 8 卡 · Engram 卸载 · 1M 上下文
-  display_name_en: 910B (A2) · W4A8 · 8 cards · Engram offload · 1M context
-  scenario: balanced
-  engine: vllm
-  image: quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
-  image_sources:
-  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
-  weights:
-    quantization: w4a8
-    sources:
-    - modelscope:
-        repo_id: Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8
-        revision: 2701ad74996ab465759ea37e2e7df132709716e9
-  weight_bytes: 528700435206
-  runtime_weight_bytes: 325313092174
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  shm_bytes: 34359738368
-  memlock_unlimited: true
-  start_timeout_sec: 10800
-  # The full 1M context with 64 concurrent sequences. The KV pool holds about
-  # 3.1M tokens (2.95 requests at the full length), so many concurrent
-  # near-1M requests preempt one another; short and mid-length traffic does
-  # not: on a 910B3 a 1,006,693-token request completed, 64 concurrent 4K/1K
-  # requests gave 741 output tok/s, and the context length did not change the
-  # short-request numbers measured at 256K. Going from 16 to 64 sequences
-  # roughly doubled output throughput at 32 and 64 concurrent requests with no
-  # measurable cost below 32. --async-scheduling is left out: without it one
-  # stream decoded slightly faster (39.3 against 37.8 tok/s).
-  args:
-  - --trust-remote-code
-  - --quantization
-  - ascend
-  - --tensor-parallel-size
-  - ${TP_SIZE}
-  - --enable-expert-parallel
-  - --max-model-len
-  - '1048576'
-  - --max-num-batched-tokens
-  - '8192'
-  - --max-num-seqs
-  - '64'
-  - --gpu-memory-utilization
-  - '0.92'
-  - --enable-prefix-caching
-  - --enable-prompt-tokens-details
-  - --block-size
-  - '128'
-  - --safetensors-load-strategy
-  - lazy
-  - --tokenizer-mode
-  - deepseek_v41
-  - --reasoning-parser
-  - deepseek_v41
-  - --tool-call-parser
-  - deepseek_v41
-  - --enable-auto-tool-choice
-  - --compilation-config
-  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
-  - --engram-config
-  - '{"cpu_offload":true}'
-  env:
-    VLLM_USE_V2_MODEL_RUNNER: '0'
-    VLLM_PLE_CPU_OFFLOAD: '1'
-    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
-    HCCL_BUFFSIZE: '1024'
-    HCCL_CONNECT_TIMEOUT: '1200'
-    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          if gpu.count != 8:
-              return reject("this recipe requires exactly 8 NPUs")
-          if gpu.min_memory_gib < 60:
-              return reject("each NPU requires at least 64 GiB")
-          return {"GPU_COUNT": gpu.count, "TP_SIZE": 8, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: fp8-pico-nvidia-gb10-tp4
   display_name_zh_cn: DGX Spark (GB10) ×4 · FP8 · pico TP4 · 交换机组网
   display_name_en: DGX Spark (GB10) ×4 · FP8 · pico TP4 · RoCE switch
@@ -1225,5 +1054,303 @@ specs:
         flare_free_kv_tokens: kv_free_tokens
         flare_verification_draft_tokens_total: spec_draft_tokens_total
         flare_accepted_draft_tokens_total: spec_accepted_tokens_total
+- name: int8-vllm-ascend-a3-tp4-dp4
+  display_name_zh_cn: 910C (A3) · INT8 W8A8 · 8 卡（16 NPU） · Engram 卸载
+  display_name_en: 910C (A3) · INT8 W8A8 · 8 cards (16 NPUs) · Engram offload
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cann9.2-a3-vllm0.30.0rc2-r1
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/DeepSeek-V4.1-Flash-1017-w8a8
+        revision: 12b85455a58c7df345c1abc43934624a76bac576
+  weight_bytes: 781477421602
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910C([^A-Za-z0-9]|$)
+  shm_bytes: 549755813888
+  memlock_unlimited: true
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --tensor-parallel-size
+  - '4'
+  - --data-parallel-size
+  - '4'
+  - --api-server-count
+  - '1'
+  - --max-model-len
+  - '150000'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '32'
+  - --enable-expert-parallel
+  - --tokenizer-mode
+  - deepseek_v41
+  - --reasoning-parser
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --safetensors-load-strategy
+  - lazy
+  - --block-size
+  - '128'
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --async-scheduling
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":true}'
+  - --additional-config
+  - '{"ascend_compilation_config":{"enable_npugraph_ex":true,"enable_static_kernel":false},"enable_cpu_binding":true,"enable_fused_mc2":1,"enable_dsa_cp":true,"enable_flashcomm1":true,"enable_shared_expert_dp":true}'
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: '0'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+    HCCL_BUFFSIZE: '1024'
+    HCCL_OP_EXPANSION_MODE: AIV
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 16:
+              return reject("the A3 recipe requires exactly 16 logical devices")
+          if gpu.min_memory_gib < 64:
+              return reject("each device requires at least 64 GiB")
+          return {"GPU_COUNT": gpu.count, "TP_SIZE": 4, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Ascend 910B (A2), eight 64 GiB cards, TP8 with expert parallelism, W4A8.
+# Engram stays in host memory (--engram-config cpu_offload), so the checkpoint
+# does not have to fit on the cards: admission charges runtime_weight_bytes,
+# not weight_bytes. The host copy is read on every decode step, so place this
+# profile on a node whose container runtime is docker or containerd, where the
+# engine runs directly on the host's device nodes.
+# Both profiles were measured on two A2 machines, one 910B2 and one 910B3.
+# Speculative decoding (DSpark) was tried and is deliberately absent: it
+# accepted 2.2 to 2.7 tokens per iteration but lowered throughput on this
+# checkpoint, because the extra draft forwards cost more than the accepted
+# tokens save. A later 910B3 run confirmed it: with 3 draft tokens one stream
+# decoded 15% slower than without, and 32 or 64 concurrent requests were level.
+- name: w4a8-vllm-ascend-910b-tp8
+  display_name_zh_cn: 910B (A2) · W4A8 · 8 卡 · Engram 卸载 · 1M 上下文
+  display_name_en: 910B (A2) · W4A8 · 8 cards · Engram offload · 1M context
+  scenario: balanced
+  engine: vllm
+  image: quay.io/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:28351d337b7f9367073344240fa4e28d99794d549d577eaf317689950064150a
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8
+        revision: 2701ad74996ab465759ea37e2e7df132709716e9
+  weight_bytes: 528700435206
+  runtime_weight_bytes: 325313092174
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  start_timeout_sec: 10800
+  # The full 1M context with 64 concurrent sequences. The KV pool holds about
+  # 3.1M tokens (2.95 requests at the full length), so many concurrent
+  # near-1M requests preempt one another; short and mid-length traffic does
+  # not: on a 910B3 a 1,006,693-token request completed, 64 concurrent 4K/1K
+  # requests gave 741 output tok/s, and the context length did not change the
+  # short-request numbers measured at 256K. Going from 16 to 64 sequences
+  # roughly doubled output throughput at 32 and 64 concurrent requests with no
+  # measurable cost below 32. --async-scheduling is left out: without it one
+  # stream decoded slightly faster (39.3 against 37.8 tok/s).
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --tensor-parallel-size
+  - ${TP_SIZE}
+  - --enable-expert-parallel
+  - --max-model-len
+  - '1048576'
+  - --max-num-batched-tokens
+  - '8192'
+  - --max-num-seqs
+  - '64'
+  - --gpu-memory-utilization
+  - '0.92'
+  - --enable-prefix-caching
+  - --enable-prompt-tokens-details
+  - --block-size
+  - '128'
+  - --safetensors-load-strategy
+  - lazy
+  - --tokenizer-mode
+  - deepseek_v41
+  - --reasoning-parser
+  - deepseek_v41
+  - --tool-call-parser
+  - deepseek_v41
+  - --enable-auto-tool-choice
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --engram-config
+  - '{"cpu_offload":true}'
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: '0'
+    VLLM_PLE_CPU_OFFLOAD: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+    HCCL_BUFFSIZE: '1024'
+    HCCL_CONNECT_TIMEOUT: '1200'
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("this recipe requires exactly 8 NPUs")
+          if gpu.min_memory_gib < 60:
+              return reject("each NPU requires at least 64 GiB")
+          return {"GPU_COUNT": gpu.count, "TP_SIZE": 8, "SP_DEGREE": 1}
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Eight Hygon BW (gfx936, 64 GiB/card) with W4A8 channelwise INT4 MoE / INT8
+# attention weights, 189 GiB Engram tables offloaded to host RAM (per_rank
+# HSA IPC layout), DP8+EP8 DeepEP + DeepGEMM + DSPARK (block size 5) on
+# gpuworks-runner:dtk26.04-sglang0.5.23-r3. Capping --max-total-tokens 524288
+# per rank (4.2M total KV tokens) and --cuda-graph-max-bs-decode 8 (8 per DP
+# rank = 64 concurrent requests covered by CUDA graphs under DP8, avoiding OOM
+# at bs=16 when --max-running-requests 128) leaves ~1.65 GiB free headroom for
+# both target/draft CUDA graphs and 64K sparse prefill. Setting
+# --chunked-prefill-size 8192 (1024 tokens/rank under DP8, inside LightOp
+# gfx936's 768 < rows <= 1536 4-lane window) lifts 8K-64K cold prefill by
+# 31%-37% (2,631-2,845 tok/s single, 17,264 tok/s at 16Kx8) and 64-conc decode
+# by 21.8% (1,563 tok/s, 29.0 tok/s/user median, 0 errors) vs 4096.
+- name: w4a8-sglang-hygon-bw-dp8-dspark
+  display_name_zh_cn: 海光 BW · W4A8 · 8 卡 · Engram 卸载 · DSPARK
+  display_name_en: Hygon BW · W4A8 · 8 cards · Engram offload · DSPARK
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  - quay.io/gpuworks/gpuworks-runner:dtk26.04-sglang0.5.23-r3
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: hygon/DeepSeek-V4.1-Flash-1017-Channel-INT4-w4a8
+        revision: 631ddd4d5b7f3ee7a55cc911c9cb9080e76cde79
+  weight_bytes: 492603599276
+  # Measured 48.34 GiB target + 1.68 GiB DSpark draft per card across 8 cards;
+  # the 189.13 GiB Engram tables live in host RAM.
+  runtime_weight_bytes: 429671196262
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])BW(?:[_ -]?[0-9]+)?([^A-Za-z0-9_-]|$)
+  shm_bytes: 274877906944
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --dp-size
+  - '8'
+  - --ep-size
+  - '8'
+  - --enable-dp-attention
+  - --enable-dp-lm-head
+  - --attention-backend
+  - dsv4
+  - --page-size
+  - '256'
+  - --skip-server-warmup
+  - --mem-fraction-static
+  - '0.89'
+  - --max-total-tokens
+  - '524288'
+  - --chunked-prefill-size
+  - '8192'
+  - --dist-timeout
+  - '1800'
+  - --max-running-requests
+  - '128'
+  - --cuda-graph-backend-prefill
+  - disabled
+  - --moe-runner-backend
+  - deep_gemm
+  - --moe-a2a-backend
+  - deepep
+  - --deepep-mode
+  - auto
+  - --cuda-graph-max-bs-decode
+  - '8'
+  - --speculative-algorithm
+  - DSPARK
+  - --speculative-dspark-block-size
+  - '5'
+  - --speculative-moe-a2a-backend
+  - deepep
+  - --speculative-moe-runner-backend
+  - deep_gemm
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    NCCL_IB_DISABLE: '1'
+    SGLANG_OPT_SWIGLU_CLAMP_FUSION: 'false'
+    SGLANG_USE_AITER: '0'
+    SGLANG_USE_AITER_AG: '0'
+    SGLANG_ROCM_USE_AITER_MOE: '0'
+    SGLANG_USE_LIGHTOP: '1'
+    SGLANG_USE_LIGHTOP_GROUP_FP8_QUANT: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_QUANT_K_CACHE: '1'
+    SGLANG_USE_DPSKV4_LIGHTOP_RMSNORM: '1'
+    SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+    SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
+    SGLANG_HCU_ENABLE_DSV41_W4A8_ENGRAM_LOAD_OPTIMIZATION: '1'
+    SGLANG_DSV4_SPLIT_PREFILL_DECODE_MLA: '1'
+    SGLANG_OPT_FLASHMLA_SPARSE_PREFILL: '1'
+    SGLANG_HCU_OPT_ENGRAM_GATE: '1'
+    SGLANG_USE_W4A8_MASKED_HIPC: '1'
+    SGLANG_USE_W4A8_CONTIGUOUS_HIPC: '1'
+    LIGHTOP_PREFILL_SPARSE_PREP_FUSION: '3'
+    SGLANG_DSV4_HC_BF16X3_MIN_ROWS: '4096'
+    SGLANG_DSV41_PAGED_MQA_LOGITS_FREE_MEM_FRACTION: '0.05'
+    SGLANG_KVALLOC_KERNEL: '0'
+    HSA_USERPTR_FOR_PAGED_MEM: '0'
+    SGLANG_HCU_FUSED_MHC_BOUNDARY: '1'
+  pre_start_script: |
+    . /opt/hyhal/env.sh
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8 or gpu.nnodes != 1:
+              return reject("this recipe runs on exactly 8 cards of one node")
+          if gpu.min_memory_gib < 63:
+              return reject("needs eight cards with at least 64 GB each")
+          return accept(gpu_memory_mib_per_device=56320, variables={"TP_SIZE": 8, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 readme_zh_cn: README.zh-CN.md
 readme_en: README.en.md

@@ -5,6 +5,9 @@ package dto
 // went within the range. The segments' means add up to the end-to-end mean,
 // so a bar drawn from them is the end-to-end time split.
 type MonitorLatency struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	FromMS int64 `json:"from_ms"`
 	ToMS   int64 `json:"to_ms"`
 	// Requests counts the whole replies in the range.

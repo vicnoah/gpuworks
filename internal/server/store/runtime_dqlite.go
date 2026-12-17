@@ -270,6 +270,8 @@ func bindNativeClusterIdentity(st *Store, db *cluster.Database, expected Cluster
 	st.bindInferenceMembership(expected, db.ID, db.Address, db.TransportMemberKey())
 	bindNativeActionLeader(st, db)
 	if db.ID != 0 {
+		node := db.MembershipNode()
+		st.membershipNode = &node
 		st.NoteClusterSessionRoute(sessionRouteFromMembers(db.ID, db.Address, membersOrEmpty(ctx, db)))
 	}
 }

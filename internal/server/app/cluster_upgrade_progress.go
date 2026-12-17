@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -179,7 +180,7 @@ func wantsUpgradePage(r *http.Request) bool {
 		return false
 	}
 	path := r.URL.Path
-	for _, prefix := range []string{"/api/", "/v1/", "/dl/", "/_"} {
+	for _, prefix := range []string{"/api/", "/v1/", serverconfig.ServePrefix, "/dl/", "/_"} {
 		if strings.HasPrefix(path, prefix) {
 			return false
 		}

@@ -395,3 +395,37 @@ func TestReloadTakesTheEpisodesTheStoreHasOpen(t *testing.T) {
 		t.Fatal("a flush after the reload reopened the episode another member closed")
 	}
 }
+
+// A deleted node is forgotten by id, as its deletion announces it: its
+// snapshot and its episodes go, so no later write carries them; another
+// node's stay. Ids of nodes it holds nothing of change nothing, not even
+// the generation.
+//
+//	go test -tags tenantguard -count=1 -run '^TestForgetNodesDropsOnlyTheDeletedNodes$' ./internal/server/cardhealth/
+func TestForgetNodesDropsOnlyTheDeletedNodes(t *testing.T) {
+	h := newHarness(t, 2)
+	failing := []proto.GPUInfo{{Index: 0, UUID: cardUUID(0), Vendor: "nvidia", Checks: []proto.CardCheck{{ID: accelerator.CheckVendorHealth, Status: proto.CheckFail, Code: accelerator.HealthMemoryUncorrectable}}}}
+	h.tr.Observe("node-2", 8, h.now, failing)
+	h.report(proto.CheckFail, nil)
+	g := h.tr.Generation()
+	h.tr.ForgetNodes([]uint{99, 100})
+	h.tr.ForgetNodes(nil)
+	if h.tr.Generation() != g {
+		t.Fatal("forgetting nodes it held nothing of moved the generation")
+	}
+	h.tr.ForgetNodes([]uint{7, 99})
+	if h.tr.Generation() == g {
+		t.Fatal("forgetting a node did not move the generation")
+	}
+	if _, ok := h.tr.Node("node-1"); ok {
+		t.Fatal("the deleted node's snapshot is kept")
+	}
+	if snap, ok := h.tr.Node("node-2"); !ok || len(snap.Cards) != 1 {
+		t.Fatalf("the other node's snapshot = %+v, %v", snap, ok)
+	}
+	h.flush(true)
+	rows := h.st.all()
+	if len(rows) != 1 || rows[0].NodeID != 8 {
+		t.Fatalf("rows written = %+v, want only the other node's episode", rows)
+	}
+}

@@ -100,9 +100,9 @@ func parseAscendChips(out string) []ascendChip {
 		fields := strings.Fields(strings.NewReplacer("|", " ", "/", " ").Replace(r.first))
 		mem := ascendMemoryBytes(fields)
 		if mem == 0 {
-			// npu-smi 26.x renders HBM as the final `used / total` pair
-			// without a unit in the table. The column is documented in MB.
-			if _, total, ok := parseSlashBytesWithDefaultUnit(r.row, 1<<20); ok {
+			// npu-smi renders HBM as the final `used / total` pair without a
+			// unit on the chip's second line. The column is documented in MB.
+			if _, total, ok := parseAscendMemorySlash(r.row); ok {
 				mem = int64(total)
 			}
 		}
@@ -199,7 +199,8 @@ func enrichAscendHealthDetails(ctx context.Context, chips []ascendChip, runner a
 		if gpu.HealthCode == "" {
 			continue
 		}
-		out, err := runner(ctx, "info", "-t", "health", "-i", strconv.Itoa(chips[i].npu), "-c", strconv.Itoa(chips[i].chip))
+		target := ascendChipTarget{npu: chips[i].npu, chip: chips[i].chip}
+		out, err := target.run(ctx, runner, "info", "health")
 		if IsCLIUnresponsive(err) || ctx.Err() != nil {
 			return // the remaining chips would each wait out the same stall
 		}
@@ -253,10 +254,7 @@ func parseAscendMetrics(out string) []Metric {
 		}
 		row, line := c.row, c.first
 		fields := strings.Fields(strings.ReplaceAll(line, "|", " "))
-		if used, total, ok := parseSlashBytes(row); ok {
-			m.Values["gpuworks_gpu_memory_used_bytes"] = used
-			m.Values["gpuworks_gpu_memory_total_bytes"] = total
-		} else if used, total, ok := parseSlashBytesWithDefaultUnit(row, 1<<20); ok {
+		if used, total, ok := parseAscendMemorySlash(row); ok {
 			m.Values["gpuworks_gpu_memory_used_bytes"] = used
 			m.Values["gpuworks_gpu_memory_total_bytes"] = total
 		} else if total := ascendMemoryBytes(fields); total > 0 {

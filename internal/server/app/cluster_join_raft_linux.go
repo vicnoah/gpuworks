@@ -31,6 +31,10 @@ type ClusterRaftSession struct {
 	err                 error
 	cancelAuthorization context.CancelFunc
 	authorizationDone   chan struct{}
+	// cancelMaterialHolders ends the attempts to open the listener's
+	// holder routes; materialHoldersDone closes when they end.
+	cancelMaterialHolders context.CancelFunc
+	materialHoldersDone   chan struct{}
 }
 
 // ID is the persisted Raft identity. An interrupted start reuses it.
@@ -61,6 +65,10 @@ func (s *ClusterRaftSession) WaitReady(ctx context.Context) error {
 func (s *ClusterRaftSession) Close() error {
 	if s == nil {
 		return nil
+	}
+	if s.cancelMaterialHolders != nil {
+		s.cancelMaterialHolders()
+		<-s.materialHoldersDone
 	}
 	if s.materialServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
@@ -196,7 +204,9 @@ func (h *clusterJoinHold) liveMembers(ctx context.Context) ([]cluster.Member, er
 		return nil, err
 	}
 	defer client.Close()
-	snapshot, err := client.FetchClusterMembership(ctx, []byte(h.snapshot.CertificatePEM), h.key)
+	snapshot, err := retryUnavailable(ctx, func() (enrollment.ClusterMembershipSnapshot, error) {
+		return client.FetchClusterMembership(ctx, []byte(h.snapshot.CertificatePEM), h.key)
+	})
 	if err != nil {
 		return nil, err
 	}

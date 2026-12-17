@@ -1,9 +1,9 @@
 import { useMemo, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "../ui-kit/Spinner";
-import { navGroups, type NavGroup } from "../navigation";
+import { navGroups, navGroupsFor, nonEmptyNavGroups, type NavGroup } from "../navigation";
 import { useSessionUser } from "../components/sessionUser";
-import { useFeatureResolver, type Availability } from "./featureAccess";
+import { useConsoleActions, useFeatureResolver, type Availability } from "./featureAccess";
 import { accountMenuItems, consoleExtensions, entryAvailability, extensionHeaderItems, mergeNavGroups, needsManifest, type AccountMenuEntry } from "./index";
 import { LockedFeature } from "./LockedFeature";
 import type { ExtensionRoute, LockedSlotProps, SlotProps } from "./types";
@@ -82,7 +82,8 @@ export function useConsoleNavGroups(): readonly NavGroup[] {
   const extensions = consoleExtensions();
   const availabilityOf = useFeatureResolver(needsManifest(extensions));
   const isAdmin = useViewerIsAdmin();
-  return useMemo(() => mergeNavGroups(navGroups, extensions, availabilityOf, isAdmin), [extensions, availabilityOf, isAdmin]);
+  const { manifest } = useConsoleActions();
+  return useMemo(() => nonEmptyNavGroups(mergeNavGroups(navGroupsFor(navGroups, manifest), extensions, availabilityOf, isAdmin)), [extensions, availabilityOf, isAdmin, manifest]);
 }
 
 /** useAccountMenuItems is the extensions' entries of the account menu, as the viewer may see them. */

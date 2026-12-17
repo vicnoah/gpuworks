@@ -43,7 +43,11 @@ A few things cannot change once released: the key reserved for extensions in `se
 - The contract and operational details are in [Extension Points](../dev/extensions.md).
 
 <!-- translation-source-sha256: b8fecb40cff6e148aae1cdaa63936a0a38500bbeba00f5db5c89c4b5d7cd5b4a # ADR 0070: Extension Tiers and the Edition Boundary: Open-Source Code Speaks Only of Availability, and a Separately Built Server Composes Through One Set of Interfaces -->
+
 <!-- translation-source-sha256: 81079e615d1e5ced18803a59711e776aae499369f36055db571ecb33f47d6c8f ## Context -->
+
 <!-- translation-source-sha256: 0f8e9eb9c1dee7591183d8a5a451b0e63e4aa07e7af68e36b2ff85245d1c0ae7 ## Decision -->
+
 <!-- translation-source-sha256: eccc5b5c6b27447ef0d6cbab7dcaccc195ffdc60c0a1398dd93db7e64111ab35 ## Trade-offs -->
+
 <!-- translation-source-sha256: f013bf9a0dcebae9fab704d53e428136cacfe14de6cd9d2582918924226963b1 ## Consequences -->

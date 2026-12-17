@@ -161,3 +161,34 @@ func TestProbeEngineHealthCancellationIsNotAnEngineFailure(t *testing.T) {
 		})
 	}
 }
+
+// A launch that takes any answer as ready (a service without a health
+// endpoint of its own) is ready on a 404 from the health path, and not on
+// a 5xx; the default probe still wants 200.
+func TestProbeEngineHealthRespondsTakesAnyAnswerBelow500(t *testing.T) {
+	for _, tc := range []struct {
+		probe     string
+		status    int
+		wantReady bool
+	}{
+		{"responds", http.StatusNotFound, true},
+		{"responds", http.StatusMethodNotAllowed, true},
+		{"responds", http.StatusOK, true},
+		{"responds", http.StatusServiceUnavailable, false},
+		{"", http.StatusNotFound, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+		}))
+		spec := runningSpec("responds", serverPort(t, server))
+		spec.HealthProbe = tc.probe
+		resp, err := probeEngineHealth(context.Background(), spec, server.Client(), 0, time.Millisecond)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		server.Close()
+		if (err == nil) != tc.wantReady {
+			t.Errorf("probe %q answered %d: ready=%v (err %v), want %v", tc.probe, tc.status, err == nil, err, tc.wantReady)
+		}
+	}
+}

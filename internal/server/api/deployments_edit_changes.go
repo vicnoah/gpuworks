@@ -53,6 +53,10 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 	objectChanges := func(prefix, before, after string) {
 		was, _ := storedObject(before)
 		now, _ := storedObject(after)
+		if prefix == "container_overrides" {
+			was = deployment.DraftContainerOverrides(was)
+			now = deployment.DraftContainerOverrides(now)
+		}
 		for _, key := range unionKeys(was, now) {
 			if prefix == "container_overrides" && key == "env" {
 				wasEnv, _ := was[key].(map[string]any)
@@ -82,7 +86,16 @@ func deploymentChanges(st *store.Store, dep *store.Deployment, reqs map[string][
 		add("sleepable", restart, dep.Sleepable, next.Sleepable)
 	}
 	if dep.PriorityScheduling != next.PriorityScheduling {
-		add("priority_scheduling", restart, dep.PriorityScheduling, next.PriorityScheduling)
+		layer := restart
+		// Correcting a stale flag omitted from the old launch needs no restart.
+		if dep.PriorityScheduling && st != nil {
+			if vendor, err := deployment.PriorityVendor(st, dep, reqs); err == nil && vendor != "" {
+				if enabled, err := deployment.StoredPriorityScheduling(dep, vendor, false); err == nil && !enabled {
+					layer = live
+				}
+			}
+		}
+		add("priority_scheduling", layer, dep.PriorityScheduling, next.PriorityScheduling)
 	}
 	if dep.VRAMLimitBytes != next.VRAMLimitBytes {
 		add("vram_limit_gib", restart, float64(dep.VRAMLimitBytes)/(1<<30), float64(next.VRAMLimitBytes)/(1<<30))

@@ -117,7 +117,7 @@ func applyCommand(spec *inferencecatalog.InferenceSpec, c Command, sourceManual 
 		spec.PreStartArgv, spec.PreStartScript = nil, ""
 	}
 	spec.ManualCommand = c.ManualCommand
-	if c.ManualCommand != strings.TrimSpace(sourceManual) {
+	if c.ManualCommand != strings.TrimSpace(sourceManual) && spec.MultiNode == nil && spec.PDMode == "" {
 		if spec.Placement, err = pinCards(spec.Placement, cards); err != nil {
 			return false, err
 		}

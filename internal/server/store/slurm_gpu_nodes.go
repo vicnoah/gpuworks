@@ -201,18 +201,6 @@ func (s *Store) OfflineCloudSlurmNodes(cutoff time.Time) ([]Node, error) {
 	return nodes, err
 }
 
-// forgetSlurmListedNode takes a node that left its cluster off the list its
-// entry's agents last reported, in the transaction that deletes it: the list
-// may be the last one an agent reported before the node went, and no agent
-// may be left to report a newer one. A node that is still in the cluster is
-// listed again by the next report.
-func forgetSlurmListedNode(tx *gorm.DB, n Node) error {
-	if n.SlurmClusterID == 0 || n.SlurmNode == "" {
-		return nil
-	}
-	return tx.Where("cluster_id = ? AND name = ?", n.SlurmClusterID, n.SlurmNode).Delete(&SlurmGPUNode{}).Error
-}
-
 // SlurmClustersWithSharedStorage are the entries some node of which has an
 // enabled shared storage (nfs, nfs_cache, shared_dir) applied to it, as the
 // node's storage states say, in one grouped query: an entry that has one is

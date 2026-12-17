@@ -39,12 +39,16 @@ type Installed struct {
 // and what it pushes is enforced as soon as it pushes. A package declaring
 // a key a compiled module or another installed package provides is
 // refused (PLUGIN_FEATURE_TAKEN), and one whose id names a compiled module
-// (PLUGIN_ID_TAKEN).
+// (PLUGIN_ID_TAKEN). On a cluster member nothing is read and the install
+// is refused (RefuseOnCluster).
 func (b *Bridge) Install(ctx context.Context, r io.Reader, req InstallRequest) (out *Installed, err error) {
 	id := ""
 	unlock := func() {}
 	defer func() { unlock() }()
 	defer func() { b.audit("install", id, req.By, err) }()
+	if b.cfg.ClusterMember {
+		return nil, RefuseOnCluster(ClusterActionInstall, "")
+	}
 	// The package is unpacked under the plugins directory's lock (refused
 	// while an upgrade of it is under way), and made current and its
 	// process changed under the lock of its id.

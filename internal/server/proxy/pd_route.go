@@ -104,6 +104,49 @@ func (r *pdRoute) withoutUnroutable(decode []candidate, instances []store.Instan
 	return keep(decode)
 }
 
+// serving reports whether a prefill instance may take new work: one of
+// prefill (running, awake, on a connected node, claimed by the placement)
+// that the gateway does not hold in its drain before a sleep.
+func (r *pdRoute) serving(draining map[string]bool) bool {
+	for _, c := range r.prefill {
+		if !draining[c.instanceUUID] {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeGaveUp reports whether no decode instance is coming: every decode
+// unit of the placement has no instance filling it and has spent its retry
+// budget (planning.AttemptsExhausted), so the controller launches it no more
+// until an operator retries it. A unit with no row yet, one between two
+// attempts and one starting are all still coming. A placement with no
+// decode unit has nothing that gave up. instances are the deployment's rows
+// the request already read; the match is the controller's own
+// (planning.MatchUnits, less the attempts KeptAttempts leaves behind, as its
+// reconcile pass counts them).
+//
+// The budget is planning.UnitAttempts, the default the controller starts
+// from. The controller's live budget is not read here; only tests change it
+// (App.SetControllerRetryPolicy). Under a harness that lowers it the gateway
+// answers "not ready" for a unit the controller has already given up; under
+// one that raises it the gateway answers that the unit gave up at
+// UnitAttempts failures while the controller still retries.
+func (r *pdRoute) decodeGaveUp(instances []store.Instance, nodes map[uint]string) bool {
+	match, _ := planning.MatchUnits(r.placement.UnitsOf(r.mode), instances, nodes, "").KeptAttempts(instances)
+	units := 0
+	for _, slot := range match.Slots {
+		if slot.Unit.Role != pdmode.RoleDecode {
+			continue
+		}
+		units++
+		if slot.Inst != nil || !planning.AttemptsExhausted(match.Failed[slot.Key], planning.UnitAttempts) {
+			return false
+		}
+	}
+	return units > 0
+}
+
 // admit files a ready instance under its role: decode instances are returned
 // for the ordinary candidate list, prefill ones kept here. An instance without
 // a role of this mode serves neither.

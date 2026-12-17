@@ -69,3 +69,14 @@ export function partlyAsleep(deployment: {
 }): boolean {
 	return effectiveDeploymentState(deployment) === "running" && (deployment.asleep_replicas ?? 0) > 0;
 }
+
+// lifecycleOrders says which lifecycle orders a deployment takes now, from
+// the state it was asked to be in: a stopped one can be started; any other
+// can be restarted and stopped, except while it is being deleted. The drawer
+// offers its buttons by it and a batch sends its orders by it; the server
+// still judges each order.
+export function lifecycleOrders(deployment: { desired_state?: string }): { start: boolean; stop: boolean; restart: boolean } {
+  const stopped = deployment.desired_state === "stopped";
+  const live = !stopped && deployment.desired_state !== "deleting";
+  return { start: stopped, stop: live, restart: live };
+}

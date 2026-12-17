@@ -174,6 +174,8 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		p.log.Warn("PD deployment not routed: placement cannot be read", "dep", dep.ID, "err", err)
 		return target{}, refuse(ErrorPDPlacementUnreadable, nil), false
 	}
+	// pdNodes are a PD deployment's instances' nodes, by node ID.
+	var pdNodes map[uint]string
 	// replicas and slotted count the running replicas and those whose launch
 	// states run slots, as the route snapshot does (rejectsBusy).
 	replicas, slotted := 0, 0
@@ -237,13 +239,13 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		adm = adm.waiting()
 	}
 	if pd != nil {
-		nodes := map[uint]string{}
+		pdNodes = map[uint]string{}
 		for _, in := range insts {
 			if node, err := p.store.NodeByID(in.NodeID); err == nil {
-				nodes[in.NodeID] = node.UUID
+				pdNodes[in.NodeID] = node.UUID
 			}
 		}
-		candidates = pd.withoutUnroutable(candidates, insts, nodes)
+		candidates = pd.withoutUnroutable(candidates, insts, pdNodes)
 	}
 	if routable := withoutDraining(candidates, draining); len(routable) < len(candidates) {
 		if len(routable) == 0 {
@@ -273,6 +275,19 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 	}
 	if instancesGaveUp(insts) {
 		return target{}, refuse(ErrorDeploymentStartFailed, map[string]any{"model": modelName}), false
+	}
+	// A PD deployment has a prefill instance serving - running, awake, on a
+	// connected node and in neither drain (pd.serving) - and its decode units
+	// have all given up: no decode instance is coming, which the deployment's
+	// own page shows. "Not ready" would send the caller to wait for a start
+	// the controller no longer attempts, or to the node connections
+	// (GWKS-1115). A decode unit with no instance yet, between two attempts
+	// or starting is an ordinary start and stays not ready; a sleeping or
+	// waking one was answered as asleep above. A serving prefill decides
+	// before an offline sibling does. Judged only here, for a request that
+	// is being refused.
+	if pd != nil && pd.serving(draining) && pd.decodeGaveUp(insts, pdNodes) {
+		return target{}, refuse(ErrorPDDecodeUnavailable, map[string]any{"model": modelName}), false
 	}
 	// The engine is up: telling the caller it may still be starting would
 	// send them to the deployment, which shows nothing wrong.

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net"
 	"sort"
 	"strings"
@@ -12,11 +13,15 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/clustersettings"
 	"gpuworks.ai/gpuworks/internal/server/distribution"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/storagerules"
 	"gpuworks.ai/gpuworks/internal/version"
+	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
 // serverSettings serves api.ServerSettings from the running configuration and
@@ -35,6 +40,23 @@ type serverSettings struct {
 	// which the new release copies into the snapshot at its first start
 	// (docs/adr/0108).
 	replicated bool
+	// clusterMember: this server is a member of a control plane cluster
+	// (haRuntime.clusterMember). Its listen addresses and its restart are
+	// its own, which the console cannot reach through the cluster: they are
+	// refused with SERVER_SETTING_PER_MEMBER (ADR 0120 decision 6.4).
+	clusterMember bool
+	// cluster holds the update channel, the automatic update checks, the
+	// usage report and the outbound policy of a cluster member in the
+	// replicated database instead of server.yaml (ADR 0120 decision 6);
+	// nil on a single server, which keeps them in server.yaml.
+	cluster *clustersettings.Settings
+	// markers reads the live database's version markers, which decide the
+	// releases a console upgrade may switch to (datafloor.CheckRelease); nil
+	// when there is no database.
+	markers func() ([]extapi.Marker, error)
+	// dataFileTenancy raises the tenancy records of this member's ux.db and
+	// stats.db (readyDataFiles); nil when serve opened none.
+	dataFileTenancy func(version int) error
 	// executablePath replaces os.Executable in tests.
 	executablePath string
 	// inSharedRoot is selfinstall.Layout.InSharedRoot; tests, which cannot
@@ -96,8 +118,9 @@ func (s *serverSettings) Listen() dto.ServerListen {
 	out := dto.ServerListen{
 		Console: nonNil(saved.Console), Agent: nonNil(saved.Agent), Gateway: nonNil(saved.Gateway),
 		ConfigPath: s.cfg.ConfigPath,
-		Editable:   s.cfg.ConfigPath != "" && !s.cfg.ListenOverridden,
+		Editable:   s.cfg.ConfigPath != "" && !s.cfg.ListenOverridden && !s.clusterMember,
 		Overridden: s.cfg.ListenOverridden,
+		PerMember:  s.clusterMember,
 		Running:    []dto.ServerBinding{},
 	}
 	for _, b := range s.cfg.bindings() {
@@ -107,27 +130,38 @@ func (s *serverSettings) Listen() dto.ServerListen {
 		out.RestartPending = !sameBindings(serverconfig.Bindings(saved), s.cfg.bindings())
 	}
 	out.RestartMode, out.RestartCommand = "command", s.restartCommand()
-	if s.restart != nil {
+	if s.restart != nil && !s.clusterMember {
 		out.RestartMode, out.RestartCommand = "self", ""
 	}
 	return out
 }
 
 // UpdateChannel is the channel update checks and upgrades read, and whether
-// the console may change it (only with a server.yaml to keep it in).
+// the console may change it (only with a server.yaml to keep it in, or on a
+// cluster member, which keeps it in the replicated database).
 func (s *serverSettings) UpdateChannel() (string, bool) {
 	s.mu.Lock()
 	channel := s.channel
 	s.mu.Unlock()
+	if s.cluster != nil {
+		channel = s.cluster.Current().UpdateChannel
+	}
 	if channel == "" {
 		channel = version.Channel
 	}
-	return channel, s.cfg.ConfigPath != ""
+	return channel, s.cluster != nil || s.cfg.ConfigPath != ""
 }
 
 // SetUpdateChannel saves update_channel in server.yaml and applies it at once:
 // unlike the listen addresses, nothing has to restart to read it.
 func (s *serverSettings) SetUpdateChannel(channel string) error {
+	if s.cluster != nil {
+		if !distribution.KnownChannel(channel) {
+			return &api.ServerSettingsError{Code: api.ErrorUpdateChannelInvalid,
+				Fallback: "unknown update channel " + channel, Params: map[string]any{"channel": channel}}
+		}
+		return s.cluster.SetUpdateChannel(channel)
+	}
 	if s.cfg.ConfigPath == "" {
 		return &api.ServerSettingsError{Code: api.ErrorUpdateChannelReadOnly,
 			Fallback: "the server was started without server.yaml, so its update channel cannot be changed here"}
@@ -148,6 +182,9 @@ func (s *serverSettings) SetUpdateChannel(channel string) error {
 // AutoCheckUpdates is whether the server checks the channel by itself, and
 // whether the console may change it (only with a server.yaml to keep it in).
 func (s *serverSettings) AutoCheckUpdates() (bool, bool) {
+	if s.cluster != nil {
+		return s.cluster.Current().AutoCheckUpdates, true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.manualChecks, s.cfg.ConfigPath != ""
@@ -156,6 +193,9 @@ func (s *serverSettings) AutoCheckUpdates() (bool, bool) {
 // SetAutoCheckUpdates saves auto_check_updates in server.yaml and applies it
 // at once.
 func (s *serverSettings) SetAutoCheckUpdates(on bool) error {
+	if s.cluster != nil {
+		return s.cluster.SetAutoCheckUpdates(on)
+	}
 	if s.cfg.ConfigPath == "" {
 		return &api.ServerSettingsError{Code: api.ErrorUpdateAutoCheckReadOnly,
 			Fallback: "the server was started without server.yaml, so automatic update checks cannot be changed here"}
@@ -174,6 +214,9 @@ func (s *serverSettings) SetAutoCheckUpdates(on bool) error {
 // installation (a server started with server.yaml) takes part: a server a
 // test or a developer starts without one never reports.
 func (s *serverSettings) UsageReport() (bool, bool) {
+	if s.cluster != nil {
+		return s.cluster.Current().UsageReport, true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	installed := s.cfg.ConfigPath != ""
@@ -182,6 +225,9 @@ func (s *serverSettings) UsageReport() (bool, bool) {
 
 // SetUsageReport saves usage_report in server.yaml and applies it at once.
 func (s *serverSettings) SetUsageReport(on bool) error {
+	if s.cluster != nil {
+		return s.cluster.SetUsageReport(on)
+	}
 	if s.cfg.ConfigPath == "" {
 		return &api.ServerSettingsError{Code: api.ErrorUsageReportReadOnly,
 			Fallback: "the server was started without server.yaml, so the usage report cannot be changed here"}
@@ -215,6 +261,9 @@ func (s *serverSettings) restartCommand() string {
 }
 
 func (s *serverSettings) UpdateListen(update dto.ServerListenUpdate, localAddr string) (dto.ServerListen, error) {
+	if s.clusterMember {
+		return dto.ServerListen{}, s.perMember("listen")
+	}
 	if s.cfg.ConfigPath == "" {
 		return dto.ServerListen{}, &api.ServerSettingsError{Code: api.ErrorServerListenReadOnly,
 			Fallback: "the server was started without server.yaml, so its addresses cannot be changed here"}
@@ -295,6 +344,9 @@ func keepsConsole(next serverconfig.Listen, localAddr string) bool {
 }
 
 func (s *serverSettings) Restart() error {
+	if s.clusterMember {
+		return s.perMember("restart")
+	}
 	if s.restart == nil {
 		return &api.ServerSettingsError{Code: api.ErrorServerRestartManual,
 			Fallback: "no service manager restarts this server; run " + s.restartCommand() + " on its host",
@@ -302,6 +354,36 @@ func (s *serverSettings) Restart() error {
 	}
 	s.restart()
 	return nil
+}
+
+// clusterServerSettings are a cluster member's business settings of
+// server.yaml, kept in the replicated database; nil on a single server.
+// This member's server.yaml values seed the rows the cluster lacks and stand
+// in for them until it has them.
+func clusterServerSettings(cfg Config, settings *replicated.Group, st *store.Store, ha haRuntime, log *slog.Logger) *clustersettings.Settings {
+	if ha == nil || !ha.clusterMember() {
+		return nil
+	}
+	return clustersettings.New(settings, st, clustersettings.Values{
+		UpdateChannel: cfg.UpdateChannel, AutoCheckUpdates: !cfg.ManualUpdateChecks,
+		// A server started without server.yaml never reports (UsageReport).
+		UsageReport: cfg.ConfigPath != "" && !cfg.UsageReportOff,
+		Outbound:    clustersettings.OutboundPolicy{RestrictPrivateHosts: cfg.OutboundRestrictPrivateHosts, AllowPrivateHosts: cfg.OutboundAllowPrivateHosts},
+	}, log)
+}
+
+// perMember refuses a change to setting ("listen" or "restart") of one
+// member of a control plane cluster. A console request reaches whichever
+// member serves business, not the member the operator means, so the change
+// is made on that member's host: listen in its server.yaml (configPath, the
+// path on this member; members are normally installed alike), then the
+// members restarted one at a time through their own service units, as the
+// cluster documentation describes (ADR 0120 decision 6.4, product decision 5).
+func (s *serverSettings) perMember(setting string) error {
+	return &api.ServerSettingsError{Code: api.ErrorServerSettingPerMember,
+		Fallback: "on a control plane cluster each member has its own " + setting +
+			"; edit the member's server.yaml on its host and restart the members one at a time as the cluster documentation describes",
+		Params: map[string]any{"setting": setting, "config_path": s.cfg.ConfigPath}}
 }
 
 func sameBindings(a, b []serverconfig.Binding) bool {

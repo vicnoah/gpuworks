@@ -185,8 +185,20 @@ func assemble(in assembleInput) (distribution.Index, error) {
 	if err != nil {
 		return distribution.Index{}, fmt.Errorf("image catalog: %w", err)
 	}
+	if images.SchemaVersion >= manifest.MooncakeSchema {
+		index.ImageCatalogV8, err = writeImageCatalog(in.OutDir, in.ImageCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+	}
+	if images.SchemaVersion >= manifest.CapabilitiesSchema {
+		index.ImageCatalogV7, err = writeProjectedCatalog(in.OutDir, in.ImageCatalog, manifest.CapabilitiesCatalog)
+		if err != nil {
+			return distribution.Index{}, err
+		}
+	}
 	if images.SchemaVersion >= manifest.OmniSchema {
-		index.ImageCatalogV6, err = writeImageCatalog(in.OutDir, in.ImageCatalog)
+		index.ImageCatalogV6, err = writeProjectedCatalog(in.OutDir, in.ImageCatalog, manifest.OmniCatalog)
 		if err != nil {
 			return distribution.Index{}, err
 		}

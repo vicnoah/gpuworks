@@ -28,6 +28,20 @@ PD 分离部署的请求另记一个 `pd` 对象（[第 6 节](#6-pd-分离部�
 
 ## 2. 阶段
 
+```mermaid
+flowchart LR
+  r["收到请求<br/>received_ms"] --> gw["gateway<br/>网关处理"]
+  gw --> pd["pd_prefill<br/>PD 顺序 Prefill（可选）"]
+  pd --> d["交给副本<br/>dispatch_ms"]
+  d --> pre["preprocess / queue / prefill<br/>（或合并为 waiting）"]
+  pre --> f["首个 token<br/>first_think / first_answer"]
+  f --> th["thinking<br/>思考（可选）"]
+  th --> ans["answering<br/>回答生成"]
+  ans --> l["最后一块<br/>last_chunk_ms"]
+  l --> tail["tail<br/>收尾与回写"]
+  tail --> e["结束<br/>end_ms"]
+```
+
 | 阶段 | 含义 |
 |---|---|
 | `gateway` 网关 | 收到 → 交给副本，扣掉 PD 的 prefill 阶段：读请求体、找模型、选副本、注入 usage 请求、改写交给 decode 的请求体 |
@@ -95,6 +109,7 @@ PD 分离部署的请求另记一个 `pd` 对象（[第 6 节](#6-pd-分离部�
 | PD prefill 实例、降级原因 | `pd.prefill_instance_uuid`、`pd.fallback` | `gpuworks.pd.prefill_instance`、`gpuworks.pd.fallback`（父 span 与 `pd.prefill` 子 span 都有） |
 | PD prefill 阶段 | `pd.prefill_ms`；`segments[]` 的 `pd_prefill` | 子 span `pd.prefill` 的时长 |
 | prefill 实例自报排队、Prefill | `pd.prefill_queue_ms`、`pd.prefill_compute_ms` | `pd.prefill` 子 span 上的 `gen_ai.latency.time_in_queue`、`time_in_model_prefill`（秒） |
+{.full-width}
 
 span 的其余属性见[导出请求 trace 到 OpenTelemetry](../how-to/export-request-traces.md#附录span-字段)，API 字段见 [REST API](api.md)。
 

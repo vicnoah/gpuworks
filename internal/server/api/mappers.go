@@ -78,6 +78,9 @@ func (a *apiHandlers) deploymentDTOWithInstances(rows deployment.Rows, d *store.
 		RoutingPolicy: policy, StartTimeoutSec: d.StartTimeoutSec, RestartRequestedAt: utcTimePtr(d.RestartRequestedAt),
 		LaunchConfigChangedAt: utcTimePtr(d.LaunchConfigChangedAt), OutdatedInstances: planning.OutdatedInstances(d, insts),
 	}
+	if image, ok := rows.TemplateSpecImage(d); ok {
+		out.ImageSourcesOutdated = deployment.ImageSourcesOutdated(d, image, true)
+	}
 	out.ExtraArgs = d.ExtraArgs
 	out.TokenizeEnabled = !d.TokenizeDisabled
 	out.PriorityScheduling = d.PriorityScheduling

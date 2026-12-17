@@ -20,6 +20,8 @@ const (
 	ReasonLaunchFeaturesUnknown              = "launch_features_unknown"
 	ReasonRuntimeUnreported                  = "runtime_unreported"
 	ReasonAcceleratorFeatureUnsupported      = "accelerator_feature_unsupported"
+	ReasonPDMooncakeImageUnsupported         = "pd_mooncake_image_unsupported"
+	ReasonDGPUQuotaImageUnsupported          = "dgpu_quota_image_unsupported"
 	ReasonAcceleratorDeviceSelectionRequired = "accelerator_device_selection_required"
 	ReasonServingUnavailable                 = "serving_unavailable"
 	ReasonDtypeUnsupported                   = "dtype_unsupported"
@@ -77,6 +79,7 @@ const (
 	ReasonNoHealthyGPU              = "no_healthy_gpu"
 	ReasonNoFreeGPU                 = "no_free_gpu"
 	ReasonFiltersPassed             = "filters_passed"
+	ReasonGPUUtilizationTooLow      = "gpu_memory_utilization_too_low"
 	ReasonNoFit                     = "no_fit"
 	ReasonSleepResidueBlocksStartup = "sleep_residue_blocks_startup"
 	ReasonTPHeadCountNotDivisible   = "tp_head_count_not_divisible"
@@ -104,12 +107,16 @@ const (
 	// until the tenant holds less or the limit rises. What runs is never
 	// stopped to make room.
 	ReasonCountLimitReached = "count_limit_reached"
-	ReasonTopologyNVLink    = "topology_nvlink"
-	ReasonTopologyNUMA      = "topology_numa"
-	ReasonTopologyCross     = "topology_cross"
-	ReasonTopologySingle    = "topology_single"
-	ReasonPacking           = "packing"
-	ReasonTightFit          = "tight_fit"
+	// ReasonTenantDisabled: the deployment's tenant is disabled (ADR 0100
+	// decision 5); nothing was started or reserved, and the replica waits
+	// until the tenant is enabled. What runs is never stopped.
+	ReasonTenantDisabled = "tenant_disabled"
+	ReasonTopologyNVLink = "topology_nvlink"
+	ReasonTopologyNUMA   = "topology_numa"
+	ReasonTopologyCross  = "topology_cross"
+	ReasonTopologySingle = "topology_single"
+	ReasonPacking        = "packing"
+	ReasonTightFit       = "tight_fit"
 	// ReasonPlacementPreference: the catalog's placement contract ranked this
 	// candidate above the others it accepted ({preference}, {count}). Emitted
 	// only when the contract stated a non-zero preference.
@@ -198,3 +205,16 @@ const (
 	// read-only, so nothing can be put there.
 	ReasonStorageDisabled = "storage_disabled"
 )
+
+// CardsTaken reports whether a node's refusal is for want of cards that
+// instances on it hold: none free, too few empty or shared, none with the
+// memory left, or the card a whole-card grant took. Cards given back by an
+// instance that leaves the node can lift it; nothing else about the node
+// changes.
+func CardsTaken(code string) bool {
+	switch code {
+	case ReasonNoFreeGPU, ReasonNoFit, ReasonInsufficientEmptyGPUs, ReasonInsufficientSharedGPUs, ReasonGPUWholeAllocated:
+		return true
+	}
+	return false
+}

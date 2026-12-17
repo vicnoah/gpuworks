@@ -274,3 +274,26 @@ func TestKillModeDropInIsTheUnitsKillMode(t *testing.T) {
 		t.Fatalf("the drop-in's line is not the unit's:\n%s", unit)
 	}
 }
+
+// RenderUnit writes the stop bound it is given, in whole seconds rounded up;
+// without one the unit is the 30 s it always was, so a single server and a
+// member on the standard or the slow-storage tier render byte for byte as
+// before (ADR 0112, decision 10).
+func TestRenderUnitWritesTheStopBoundItIsGiven(t *testing.T) {
+	base := UnitConfig{Binary: "/b", ConfigPath: "/c", DataDir: "/d", ServiceUser: "gpuworks"}
+	plain := RenderUnit(base)
+	for timeout, want := range map[time.Duration]string{0: "30", 30 * time.Second: "30", 105 * time.Second: "105", 66500 * time.Millisecond: "67"} {
+		cfg := base
+		cfg.StopTimeout = timeout
+		unit := RenderUnit(cfg)
+		if strings.Count(unit, "\nTimeoutStopSec=") != 1 || !strings.Contains(unit, "\nTimeoutStopSec="+want+"\n") {
+			t.Errorf("StopTimeout %s: want exactly one TimeoutStopSec=%s:\n%s", timeout, want, unit)
+		}
+		if want == "30" && unit != plain {
+			t.Errorf("StopTimeout %s changed the unit:\n%s\nwant:\n%s", timeout, unit, plain)
+		}
+		if want != "30" && strings.Replace(unit, "TimeoutStopSec="+want+"\n", "TimeoutStopSec=30\n", 1) != plain {
+			t.Errorf("StopTimeout %s changed more than the stop bound:\n%s", timeout, unit)
+		}
+	}
+}

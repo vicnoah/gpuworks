@@ -5,15 +5,28 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/clustersettings"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 var _ api.OutboundPolicyManager = (*serverSettings)(nil)
 
 func (s *serverSettings) OutboundPolicy() (dto.ServerOutboundPolicy, error) {
+	if s.cluster != nil {
+		return clusterOutboundPolicy(s.cluster), nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.outboundPolicyLocked()
+}
+
+// clusterOutboundPolicy is a cluster member's policy: the replicated one,
+// editable through any member (ADR 0120 decision 6).
+func clusterOutboundPolicy(cluster *clustersettings.Settings) dto.ServerOutboundPolicy {
+	policy := cluster.Current().Outbound
+	return dto.ServerOutboundPolicy{RestrictPrivateHosts: policy.RestrictPrivateHosts, AllowPrivateHosts: append([]string{}, policy.AllowPrivateHosts...), Editable: true,
+		Revision: serverconfig.OutboundPolicyRevision(policy.RestrictPrivateHosts, policy.AllowPrivateHosts)}
 }
 
 func (s *serverSettings) outboundPolicyLocked() (dto.ServerOutboundPolicy, error) {
@@ -30,18 +43,30 @@ func (s *serverSettings) outboundPolicyLocked() (dto.ServerOutboundPolicy, error
 }
 
 func (s *serverSettings) UpdateOutboundPolicy(update dto.ServerOutboundPolicyUpdate) (dto.ServerOutboundPolicy, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cfg.ConfigPath == "" {
-		return dto.ServerOutboundPolicy{}, &api.ServerSettingsError{Code: api.ErrorServerOutboundPolicyReadOnly, Fallback: "the server was started without an editable configuration file"}
-	}
 	if update.RestrictPrivateHosts == nil || update.AllowPrivateHosts == nil || update.Revision == "" {
 		return dto.ServerOutboundPolicy{}, &api.ServerSettingsError{Code: api.ErrorServerOutboundPolicyInvalid, Fallback: "provide a restriction mode, a private-host list and the current revision"}
+	}
+	if s.cfg.ConfigPath == "" && s.cluster == nil {
+		return dto.ServerOutboundPolicy{}, &api.ServerSettingsError{Code: api.ErrorServerOutboundPolicyReadOnly, Fallback: "the server was started without an editable configuration file"}
 	}
 	hosts, err := serverconfig.NormalizeOutboundPrivateHosts(update.AllowPrivateHosts)
 	if err != nil {
 		return dto.ServerOutboundPolicy{}, &api.ServerSettingsError{Code: api.ErrorServerOutboundPolicyInvalid, Fallback: "enter valid hostnames, IP addresses or CIDR ranges"}
 	}
+	if s.cluster != nil {
+		// Saved for every member, which each enforce within a follow period;
+		// a write the member cannot commit is the API's 503.
+		err := s.cluster.ReplaceOutbound(clustersettings.OutboundPolicy{RestrictPrivateHosts: *update.RestrictPrivateHosts, AllowPrivateHosts: hosts}, update.Revision)
+		if errors.Is(err, replicated.ErrChanged) {
+			return dto.ServerOutboundPolicy{}, outboundPolicyError(serverconfig.ErrOutboundPolicyConflict)
+		}
+		if err != nil {
+			return dto.ServerOutboundPolicy{}, err
+		}
+		return clusterOutboundPolicy(s.cluster), nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	revision, err := serverconfig.SaveOutboundPolicy(s.cfg.ConfigPath, *update.RestrictPrivateHosts, hosts, update.Revision)
 	if err != nil {
 		return dto.ServerOutboundPolicy{}, outboundPolicyError(err)

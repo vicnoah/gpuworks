@@ -21,6 +21,11 @@ const (
 	// EventYieldedForWake is on the deployment an operator's yielding wake
 	// put to sleep: params name the deployment woken and the level.
 	EventYieldedForWake = "YIELDED_FOR_WAKE"
+	// EventResidencyOverlap is on the holder of a card found charged more
+	// than it holds with another sharing deployment awake on it: params name
+	// the other (for_deployment), the node (node_id), the card (gpu) and
+	// the holder's instances there.
+	EventResidencyOverlap = "RESIDENCY_OVERLAP"
 )
 
 // Triggers say why the automation acted; TriggerOperator is a wait an
@@ -59,18 +64,23 @@ type Source interface {
 // each taking the lifecycle order lock.
 type Actions interface {
 	// Sleep puts the deployment's awake instances to sleep at level
-	// (LevelAuto: the platform's choice) and returns the level it ordered. A
-	// held sleep (a schedule's) is not woken by a request; one the platform
-	// chose is.
-	Sleep(deploymentID uint, level int, held bool) (int, error)
+	// (LevelAuto: the platform's choice), or the named ones when instances
+	// is not nil. A held sleep (a schedule's) is not woken by a request; one
+	// the platform chose is. An instance whose wake has not landed is held
+	// back and the others sleep (SleepResult); with every one held back it
+	// is refused with ErrWakeLanding.
+	Sleep(deploymentID uint, level int, held bool, instances []string) (SleepResult, error)
 	// Wake wakes the deployment's sleepers that fit and leaves the rest
 	// waiting for room. A held wake (a schedule's) wakes every sleeper and
 	// lifts their holds; one a request or a resume drives wakes only the
 	// sleepers a request wakes (store.Deployment.WakesOnRequest), and an
-	// operator's or a schedule's sleepers stay asleep.
-	Wake(deploymentID uint, held bool) (WakeResult, error)
-	// WakeWaiting wakes the named waiting instances that fit now.
-	WakeWaiting(deploymentID uint, instances []string) ([]string, error)
+	// operator's or a schedule's sleepers stay asleep. The order is written
+	// with its AUTO_WAKE entry, record and the instances woken, in one
+	// transaction: a sleep's guard reads when the wake was ordered from it.
+	Wake(deploymentID uint, held bool, record map[string]any) (WakeResult, error)
+	// WakeWaiting wakes the named waiting instances that fit now, written
+	// with their AUTO_WAKE entry as Wake is.
+	WakeWaiting(deploymentID uint, instances []string, record map[string]any) ([]string, error)
 	// EndWaiting gives up the named instances' wait.
 	EndWaiting(deploymentID uint, instances []string) error
 	// ScaleReplicas sets the deployment's replica count; of a PD deployment,
@@ -122,6 +132,9 @@ type Evaluator struct {
 	// limits is the server's limit, nil when nothing limits it
 	// (WithLimits).
 	limits Limits
+	// sleepsAwaiting are the schedules' sleeps carried out but for the
+	// instances whose wake had not landed (sleepsLanding), by schedule.
+	sleepsAwaiting map[uint]awaitingSleep
 }
 
 // New returns an evaluator. log may be nil.
@@ -147,8 +160,10 @@ func (e *Evaluator) Nudge() {
 }
 
 // Run evaluates on every tick, and looks at the waiting wakes once per
-// settle period while nudges arrive, until ctx ends.
+// settle period while nudges arrive, until ctx ends. What the term set on
+// this member's gateway and no one else can undo ends with it (endTerm).
 func (e *Evaluator) Run(ctx context.Context) {
+	defer e.endTerm()
 	e.started = e.now()
 	ticker := time.NewTicker(e.interval)
 	defer ticker.Stop()
@@ -212,6 +227,7 @@ func (e *Evaluator) Tick() {
 	}
 	e.waitingWakes(now)
 	e.residency(now)
+	e.settleOverlaps(now, true)
 	e.schedules(now)
 }
 
@@ -239,22 +255,21 @@ func (e *Evaluator) waitingWakesOf(now time.Time, only map[uint]bool) {
 			})
 			continue
 		}
-		woken, err := e.actions.WakeWaiting(w.DeploymentID, w.Instances)
+		trigger := TriggerWakeWaiting
+		if e.res != nil {
+			if why, ok := e.res.wakeTrigger[w.DeploymentID]; ok {
+				trigger = why
+			}
+		}
+		woken, err := e.actions.WakeWaiting(w.DeploymentID, w.Instances, map[string]any{"trigger": trigger})
 		if err != nil {
 			e.log.Warn("automation: wake waiting instances", "deployment", w.DeploymentID, "err", err)
 			continue
 		}
-		if len(woken) > 0 {
-			trigger := TriggerWakeWaiting
-			if e.res != nil {
-				if why, ok := e.res.wakeTrigger[w.DeploymentID]; ok {
-					trigger = why
-					delete(e.res.wakeTrigger, w.DeploymentID)
-				}
-				e.res.awakeAt[w.DeploymentID] = now
-				delete(e.res.preempted, w.DeploymentID)
-			}
-			e.actions.Record(w.DeploymentID, EventAutoWake, map[string]any{"trigger": trigger, "instances": woken})
+		if len(woken) > 0 && e.res != nil {
+			delete(e.res.wakeTrigger, w.DeploymentID)
+			e.res.awakeAt[w.DeploymentID] = now
+			delete(e.res.preempted, w.DeploymentID)
 		}
 	}
 }
@@ -270,6 +285,7 @@ func (e *Evaluator) schedules(now time.Time) {
 		at       time.Time
 	}
 	var run []due
+	e.sleepsLanding(now, schedules)
 	for _, s := range schedules {
 		at, ok, stale := s.due(now, e.catchUp)
 		if !ok {
@@ -307,6 +323,12 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 	if !claimed {
 		return
 	}
+	e.carry(s, at)
+}
+
+// carry carries out a claimed occurrence and records what it did.
+func (e *Evaluator) carry(s Schedule, at time.Time) {
+	var err error
 	params := map[string]any{"trigger": TriggerSchedule, "schedule_id": s.ID, "scheduled_at": at.UTC().Format(time.RFC3339)}
 	if code, skip := e.skipped(s); skip {
 		skipped := copyParams(params)
@@ -318,17 +340,10 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 	switch s.Action {
 	case "sleep":
 		params["level"] = s.SleepLevel
-		if _, err = e.actions.Sleep(s.DeploymentID, s.SleepLevel, true); err == nil {
-			e.actions.Record(s.DeploymentID, EventAutoSleep, params)
-		}
+		err = e.sleepScheduled(s, at, nil, params)
 	case "wake":
 		var result WakeResult
-		if result, err = e.actions.Wake(s.DeploymentID, true); err == nil {
-			if len(result.Woken) > 0 {
-				woke := copyParams(params)
-				woke["instances"] = result.Woken
-				e.actions.Record(s.DeploymentID, EventAutoWake, woke)
-			}
+		if result, err = e.actions.Wake(s.DeploymentID, true, copyParams(params)); err == nil {
 			if len(result.Waiting) > 0 {
 				waiting := copyParams(params)
 				waiting["instances"] = result.Waiting
@@ -346,6 +361,12 @@ func (e *Evaluator) fire(s Schedule, at time.Time) {
 	default:
 		return
 	}
+	e.carried(s, params, err)
+}
+
+// carried records a scheduled order that failed; one cut short by a new
+// leadership term is only logged.
+func (e *Evaluator) carried(s Schedule, params map[string]any, err error) {
 	if errors.Is(err, ErrOrderCut) {
 		e.log.Warn("automation: scheduled order cut short by a new leadership term", "schedule", s.ID, "deployment", s.DeploymentID, "action", s.Action, "err", err)
 		return
@@ -377,6 +398,11 @@ func copyParams(in map[string]any) map[string]any {
 // again: the occurrence was claimed, and the member that leads now places
 // what the deployment then asks for.
 var ErrOrderCut = errors.New("the order was cut short: another member's leadership term has begun")
+
+// ErrWakeLanding is the error of a sleep refused because a wake ordered for
+// the instances has not landed (SLEEP_WAKE_IN_FLIGHT): not a failure, the
+// sender tries again once the wake lands.
+var ErrWakeLanding = errors.New("a wake ordered for the instances has not landed")
 
 // coded is an error with a stable product code (messages.ProductError).
 type coded interface{ Code() string }

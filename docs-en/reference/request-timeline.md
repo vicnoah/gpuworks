@@ -28,6 +28,20 @@ The **first token** is the earlier of first reasoning and first answer. This def
 
 ## 2. Phases
 
+```mermaid
+flowchart LR
+  r["Received<br/>received_ms"] --> gw["gateway<br/>Gateway overhead"]
+  gw --> pd["pd_prefill<br/>Sequential PD prefill (optional)"]
+  pd --> d["Dispatched<br/>dispatch_ms"]
+  d --> pre["preprocess / queue / prefill<br/>(or combined waiting)"]
+  pre --> f["First token<br/>first_think / first_answer"]
+  f --> th["thinking<br/>Reasoning (optional)"]
+  th --> ans["answering<br/>Answer generation"]
+  ans --> l["Last chunk<br/>last_chunk_ms"]
+  l --> tail["tail<br/>Postprocessing"]
+  tail --> e["End<br/>end_ms"]
+```
+
 | Phase | Meaning |
 |---|---|
 | `gateway` Gateway | Received → dispatched to replica, minus the PD prefill phase: reading the request body, finding the model, selecting a replica, injecting the usage request, and rewriting the request body passed to decode |
@@ -95,6 +109,7 @@ Requests in progress (in-flight requests) use the same rules to break down the t
 | PD prefill instance, fallback reason | `pd.prefill_instance_uuid`, `pd.fallback` | `gpuworks.pd.prefill_instance`, `gpuworks.pd.fallback` (on both the parent span and the `pd.prefill` child span) |
 | PD prefill phase | `pd.prefill_ms`; `pd_prefill` in `segments[]` | Duration of the `pd.prefill` child span |
 | Queue and Prefill reported by the prefill instance | `pd.prefill_queue_ms`, `pd.prefill_compute_ms` | `gen_ai.latency.time_in_queue`, `time_in_model_prefill` (seconds) on the `pd.prefill` child span |
+{.full-width}
 
 For the remaining span attributes, see [Export Request Traces to OpenTelemetry](../how-to/export-request-traces.md#附录span-字段). For API fields, see [REST API](api.md).
 
@@ -122,9 +137,17 @@ When the prefill instance is unavailable and decode handles the request alone (`
 Engines do not export per-request KV transfer durations (vLLM's NIXL connector provides only aggregate metrics, and vllm-ascend's Mooncake connector writes only a line in the decode log), so there is no separate phase. Aggregate transfer statistics appear in the PD card on the service monitoring page (see [PD Disaggregated Deployments](../how-to/pd-disaggregation.md#运行中)).
 
 <!-- translation-source-sha256: 40020ba54b4f546dd23ce708b7137fdbff7b4b17d58a18610523620b6c057cfd # Request Timeline and Phase Breakdown -->
+
 <!-- translation-source-sha256: a3e77f190d03c6a88a37b09f3b830d7428c5bf690aae40f70062e591c87ab41e ## 1. Recorded Timestamps -->
-<!-- translation-source-sha256: 928a729d82c88fecab2c273fc357a9b873282bb9169e364666fab05e18d256eb ## 2. Phases -->
+
+<!-- translation-source-sha256: 7edff21465280b9d898247e2eab521b62054b3f7502eaeada912b45848449f8d ## 2. Phases -->
+
 <!-- translation-source-sha256: 4ceabe1a67c1afbfad6fc3a0b0cd97c1c057df9ec8de7ba1e52fcc4c22685672 ## 3. Breakdown Algorithm -->
+
 <!-- translation-source-sha256: ff2923560609eae95c673f325d2bb0c3408950d8b43f8b83b09d659391a2a52a ## 4. Aggregation: End-to-End Latency Breakdown and Speed -->
-<!-- translation-source-sha256: 6994ea5aa6552278bc09b2a907afe8058d0ee525a84d03a8c7e991dd59529efc ## 5. Field Name Mapping -->
+
+<!-- translation-source-sha256: 1531a9c400624f91e2cf45892a335db4f6c7a7ab2066ee8ed7aa31607fbd3260 ## 5. Field Name Mapping -->
+
 <!-- translation-source-sha256: 06329c71c15b46bab8f585f158fa318f473681d347f93dcd38441f53d6fd181d ## 6. PD Disaggregated Deployments -->
+
+<!-- translation-localized-code-block: 2fcb5679081b79048e7752e9544c27b6ed9d02070853fbd60f2baeb792844c7a a090a463e200f57b201ecb9401607523c5cd46db5809774fe29341a5bf973cf0 -->

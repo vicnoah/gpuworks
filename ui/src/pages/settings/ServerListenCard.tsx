@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Collapse, Form, Input, Space, Tag, Typography, message } from "antd";
+import { Alert, Button, Collapse, Form, Input, Space, Tag, Typography, message } from "antd";
 import { useTranslation } from "react-i18next";
 import { api, type ServerListen } from "../../api";
 import { apiErrorText } from "../../apiError";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import SettingsSection from "./SettingsSection";
 
 const { Text } = Typography;
 
@@ -107,7 +108,7 @@ export default function ServerListenCard() {
   const editable = listen?.editable ?? false;
 
   return (
-    <Card
+    <SettingsSection
       title={t("listen.title")}
       extra={<Button type="primary" loading={saving} disabled={!editable} onClick={() => void save()}>{t("common.save")}</Button>}
     >
@@ -115,7 +116,7 @@ export default function ServerListenCard() {
         <Text type="secondary">{t("listen.description")} <HelpTip content={t("listen.descriptionHelp")} /></Text>
         {loadError && <Alert type="error" showIcon message={loadError} />}
         {listen && !listen.editable && (
-          <Alert type="info" showIcon message={listen.overridden ? t("listen.overridden") : t("listen.noConfig")} />
+          <Alert type="info" showIcon message={listen.per_member ? t("listen.perMember") : listen.overridden ? t("listen.overridden") : t("listen.noConfig")} />
         )}
         {listen?.restart_pending && (
           <Alert
@@ -169,6 +170,6 @@ export default function ServerListenCard() {
           </div>
         )}
       </Space>
-    </Card>
+    </SettingsSection>
   );
 }

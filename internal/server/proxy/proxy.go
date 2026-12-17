@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"strconv"
+	"strings"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
@@ -202,6 +203,12 @@ type target struct {
 	// upstreamPath, when set, is the engine path the request goes to in
 	// place of its own (an auxiliary route, auxiliary.go).
 	upstreamPath string
+	// upstreamRawPath is upstreamPath escaped as the client escaped it,
+	// when a declared route could keep that (inferenceapi.RouteMatch).
+	upstreamRawPath string
+	// opaque marks a request on a declared route (custom_route.go): its
+	// body and reply pass through unread.
+	opaque bool
 }
 
 // Networks tells the gateway which nodes serve over a serving network of their
@@ -281,7 +288,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			r.URL.Host = fmt.Sprintf("127.0.0.1:%d", t.port)
 			r.Host = r.URL.Host
 			if t.upstreamPath != "" {
-				r.URL.Path, r.URL.RawPath = t.upstreamPath, ""
+				r.URL.Path, r.URL.RawPath = t.upstreamPath, t.upstreamRawPath
 			}
 			stripBrowserContext(r.Header)
 			setTraceHeaders(r.Context(), r.Header)
@@ -299,11 +306,18 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			if ob != nil {
 				ob.status, ob.declaredLen = resp.StatusCode, resp.ContentLength
 			}
-			if err := boundUpstreamError(resp); err != nil {
-				return err
+			// A declared route's reply is the service's own, errors
+			// included: it passes through unread (custom_route.go).
+			opaque := opaqueRequest(resp.Request.Context())
+			if !opaque {
+				if err := boundUpstreamError(resp); err != nil {
+					return err
+				}
 			}
-			wrapRealtimeModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context()))
-			if resp.StatusCode != http.StatusSwitchingProtocols && wrapReplyModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context())) && ob != nil {
+			if !opaque {
+				wrapRealtimeModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context()))
+			}
+			if !opaque && resp.StatusCode != http.StatusSwitchingProtocols && wrapReplyModel(resp, engineNameFor(resp.Request.Context()), publicNameFor(resp.Request.Context())) && ob != nil {
 				ob.declaredLen = -1
 			}
 			if ob == nil {
@@ -408,11 +422,25 @@ func (p *Proxy) serveAuthenticated(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A deployment's own address names the model in its path.
+	addressed := ""
+	if strings.HasPrefix(r.URL.Path, inferenceapi.ServePrefix) {
+		var handled bool
+		var cleanupAddressed func()
+		r, addressed, cleanupAddressed, handled = p.openServeAddress(w, r)
+		defer cleanupAddressed()
+		if handled {
+			return
+		}
+	}
 	if route, ok := inferenceapi.AuxiliaryRouteFor(r.URL.Path); ok {
-		p.serveAuxiliary(w, r, route)
+		p.serveAuxiliary(w, r, route, addressed)
 		return
 	}
-	modelName, cleanup, err := extractModel(r, p.maxBodyBytes)
+	modelName, cleanup, err := addressed, func() {}, error(nil)
+	if addressed == "" {
+		modelName, cleanup, err = extractModel(r, p.maxBodyBytes)
+	}
 	defer cleanup()
 	if err != nil {
 		writeRefusal(w, r, requestRefusal(err))
@@ -486,13 +514,15 @@ func (p *Proxy) serveSelectedTarget(w http.ResponseWriter, r *http.Request, publ
 // and its owner, received now. A request without a key is refused unless an
 // administrator turned open access on (open_access.go), in which case the
 // caller is anonymous. A missing or invalid key is answered 401, the key of
-// a disabled account 403 USER_DISABLED, and a key the store could not check
-// 503 with Retry-After.
+// a disabled tenant 403 TENANT_DISABLED, of a disabled account 403
+// USER_DISABLED, and a key the store could not check 503 with Retry-After.
 func (p *Proxy) authenticate(w http.ResponseWriter, r *http.Request) (uxrecord.Caller, store.APIKeyIdentity, bool) {
 	caller, identity, err := p.identifyKey(r)
 	switch {
 	case err == nil:
 		return caller, identity, true
+	case errors.Is(err, store.ErrTenantDisabled):
+		writeAPIError(w, r, ErrorTenantDisabled, nil)
 	case errors.Is(err, store.ErrUserDisabled):
 		writeAPIError(w, r, ErrorUserDisabled, nil)
 	case errors.Is(err, store.ErrInvalidAPIKey):

@@ -12,9 +12,11 @@ import (
 // serverBenchmarks is the server-side executor as the app builds it, over
 // these handlers' dependencies.
 func (a *apiHandlers) serverBenchmarks() *benchexec.Executor {
+	tokenizers := a.d.Benchmarks.Tokenizers
+	tokenizers.Dir = a.d.Benchmarks.ArtifactDir
 	return benchexec.New(benchexec.Deps{
 		Store: a.d.Store, Bus: a.d.Bus, NodeSync: a.d.NodeSync, Secretbox: a.d.AISecretbox,
-		ArtifactDir: a.d.Benchmarks.ArtifactDir, MetricsIngest: a.d.MetricsIngest,
+		ArtifactDir: a.d.Benchmarks.ArtifactDir, Tokenizers: tokenizers, MetricsIngest: a.d.MetricsIngest,
 		Transport:   func() http.RoundTripper { return a.outboundTransport() },
 		LoopbackURL: a.serverSettings().LoopbackURL,
 	})

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -22,11 +23,14 @@ func (a *apiHandlers) lockUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
 	var req dto.LockUserRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	tenant := a.callerTenant(r)
 	u, err := tenant.LockUser(id, req.Reason, req.Until)
 	switch {
 	case errors.Is(err, store.ErrStateReasonInvalid):
@@ -41,7 +45,7 @@ func (a *apiHandlers) lockUser(w http.ResponseWriter, r *http.Request) {
 	if writeAccountWriteError(w, id, err) {
 		return
 	}
-	a.logAccountChange(r, "lock", id, "")
+	a.logAccountChange(r, tenant, "lock", id, "")
 	writeUser(w, tenant, u)
 }
 
@@ -52,12 +56,15 @@ func (a *apiHandlers) unlockUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tenant := a.callerTenant(r)
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
 	u, err := tenant.UnlockUser(id)
 	if writeAccountWriteError(w, id, err) {
 		return
 	}
-	a.logAccountChange(r, "unlock", id, "")
+	a.logAccountChange(r, tenant, "unlock", id, "")
 	writeUser(w, tenant, u)
 }
 
@@ -68,12 +75,15 @@ func (a *apiHandlers) revokeUserAPIKeys(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	tenant := a.callerTenant(r)
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
 	u, n, err := tenant.RevokeUserAPIKeys(id)
 	if writeAccountWriteError(w, id, err) {
 		return
 	}
-	a.logAccountChange(r, "revoke_api_keys", id, "")
+	a.logAccountChange(r, tenant, "revoke_api_keys", id, "")
 	items, err := userDTOs(tenant, []store.User{*u})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

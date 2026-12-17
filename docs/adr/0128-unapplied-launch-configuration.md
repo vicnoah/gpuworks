@@ -2,6 +2,8 @@
 
 日期：2026-12-07 · 状态：已接受（GWKS-740；产品负责人 2026-12-07 选定方案 A 并合入），已实施
 
+> 2026-12-09：决策 2 的规则把已停止的实例也算作「不落后」，见文末 2026-12-09 修订。
+
 ## 背景
 
 GWKS-740：用 `apply=none` 编辑部署，改 `docker_args`。配置写进去了（draft 的 `revision` 变了），容器没有重启。随后把新 draft 原样带 `apply=all` 再提交一次，得到 400 `DEPLOYMENT_EDIT_APPLY_INVALID`（`options` 为 `none`）。报告人最后只好删掉部署重建。
@@ -90,3 +92,11 @@ GWKS-740：用 `apply=none` 编辑部署，改 `docker_args`。配置写进去�
   - 部署与实例 DTO 用字面 wire JSON 测字段和省略规则。
 - **控制台。** 用 RTL 测提示的显示与操作（有、无落后实例），以及编辑对话框在没有变化时的选项。
 - **迁移。** 测试见第 6 条。
+
+## 修订（2026-12-09）：已停止的退役行不算落后
+
+GWKS-881：滚动重启替换完最后一个旧副本后，`outdated_instances` 会短暂由 0 变成 1。退役中的实例在 agent 确认容器已删除时会回报 `stopped`，store 接受这个回报（`draining`、`removing` 都允许被 `stopped` 覆盖）。行在 controller 删掉它（`settleRetiring`）之前的一刻读作 `stopped`，而决策 2 的规则只把 `draining`、`pending-removal`、`removing` 当作退役，于是这一刻它又被算成落后。
+
+1. **规则补上 `stopped`。** 决策 2 的规则改为：实例不在退役中，也不是已停止（`draining`、`pending-removal`、`removing`、`stopped` 都不算）。依据：活动部署里的 `stopped` 行一定是 agent 已确认删除、controller 接着就删的行；停止的部署没有实例，再启动时新建的实例跑的就是新配置。
+2. **不改 store。** 不让 store 在 `removing` 上拒收 `stopped`：`settleRetiring` 正是靠这个 `stopped` 确认删除的。
+3. **验证。** planning 的推导规则补一条已停止的情形。

@@ -24,7 +24,6 @@ type CardHealth interface {
 	Node(nodeUUID string) (cardhealth.NodeSnapshot, bool)
 	LiveEpisodes(nodeID uint) []cardhealth.Episode
 	Detail(ctx context.Context, nodeUUID, ident, check string) (proto.CardCheckDetail, error)
-	ForgetNode(nodeUUID string, nodeID uint)
 }
 
 // ErrCardHealthUnavailable answers the card health routes of a server built

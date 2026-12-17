@@ -83,3 +83,21 @@ vLLM 原生 KV 卸载有内存层（`kv_offloading_size`）和磁盘层（`kv_di
 - 新增两个产品码 `KV_OFFLOAD_TIER_UNSUPPORTED_BY_IMAGE`、`KV_OFFLOAD_NEEDS_HMA_OFF`，一个调度原因 `kv_disk_kernel_too_old`，都要补中英文案。行为写进 `docs/dev/kv-offload-backends.md`，并同步 `docs-en`。
 - 部署表单暂时不在评估之前把不支持的层置灰：评估返回的字段错误已经指到具体的键。要提前提示，需要镜像 DTO 带上这些声明，另行处理。
 - 不处理启动失败原因重复时的无限重建（GWKS-592 评论）。那是通用行为，另行处理。
+
+## 2026-12-03 修订：dGPU 显存限额
+
+1. `capabilities.dgpu: false` 表示某个明确的镜像版本在真实推理中无法执行 dGPU 显存限额。声明由 runner 矩阵生成进系统目录。迁移 302 为镜像行增加可空布尔列，存量行默认无声明。省略字段时沿用节点能力判断，显式 `true` 也仍需通过节点能力校验。schema 6 的 Omni 声明由迁移 290 加入的镜像列持久化。镜像、硬件、内核来源、日期和现象按决策 9 记录。逐卡探针通过只说明它覆盖的路径通过，确认运行时超限还需推理 worker 日志或分配证据。
+2. 评估、创建和实例启动读同一个镜像事实。带显存限额的请求被拒绝时返回 `DGPU_QUOTA_IMAGE_UNSUPPORTED`，调度事件记录 `dgpu_quota_image_unsupported`。已运行的实例继续服务。重启、故障恢复、扩容或编辑需要创建新实例时应用该限制。自动选镜像继续遵循发布版本与设备兼容性规则。如果选中的镜像有该声明，评估提示更换镜像或关闭显存限额。未声明的旧镜像属于未知范围。
+3. 当带声明的 runner 被更新版本取代时，生成器仍保留该镜像行，把它标为 `manual`。这样引用旧版本或其已声明镜像源的部署仍能查到原有的限制。其他版本以各自的实测证据决定声明。
+4. schema 6 表示含 `vllm_omni` 的目录。schema 7 增加 `capabilities` 并通过签名索引 `image_catalog_v7` 发布完整目录。`image_catalog_v6` 投影去掉 `capabilities`，保留 Omni 和 KV 声明。schema 5 投影进一步剥离 Omni，schema 4 跳过 KV 卸载，schema 3 保留既有旧版选择语义。每份投影重算完整性哈希，并在版本上标记目标 schema。schema 7 的服务拒绝上传标记为旧版投影的目录，以免覆盖完整目录时丢失证据。
+
+## 2026-12-10 修订：矩阵里的镜像能力只写在 `capabilities` 下
+
+1. `build/runner-images/matrix.yaml` 里，一档镜像能做什么、不能做什么，只写在该档的 `capabilities` 下：`dgpu`、`vllm_omni`、`kv_offload` 三项。原来写在档顶层的 `vllm_omni` 和 `kv_offload` 块挪进 `capabilities`，取值和含义不变。决策 1 里“每一档的 `kv_offload` 块”指 `capabilities.kv_offload`。
+2. 只改矩阵这个构建输入。镜像目录（`catalog-seed.json`）的字段位置、schema 版本、各级投影和 `images` 表都不变：生成器把 `capabilities.vllm_omni`、`capabilities.kv_offload` 写回版本上原来的 `vllm_omni`、`kv_offload`，`capabilities.dgpu` 仍写进版本的 `capabilities`。迁移前后生成的目录逐字节相同。
+3. 生成器严格解码矩阵：`capabilities` 之外的能力键、`capabilities` 下未声明的键都报错。新增一项镜像能力，先在本 ADR 写修订，再在生成器的 `matrixCapabilities` 里声明，不在档顶层另起任何能力键。
+
+## 2026-12-14 修订 Mooncake 传输引擎校验
+
+1. `capabilities.mooncake` 声明镜像是否包含 Mooncake 传输引擎。迁移 320 新增可空列 `images.mooncake_supported`。只有显式 `false` 才拦截使用该传输引擎的 PD 模式。评估和创建返回 `PD_MOONCAKE_IMAGE_UNSUPPORTED`，已有部署在调度时也能看到拒绝原因。未声明时保持原行为。
+2. 签名索引通过 `image_catalog_v8` 发布 schema 8。schema 7 投影只去掉 `mooncake`，保留 `dgpu`。各级投影分别计算完整性哈希。

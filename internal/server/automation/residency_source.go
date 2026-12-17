@@ -34,6 +34,13 @@ type Holder struct {
 	// yet. Only the replica's own instances say so; another replica of its
 	// deployment starting or waiting to be placed does not.
 	Starting bool
+	// Waking says the replica's own wake has not landed: ordered awake, its
+	// engine has not reported it yet (planning.WakeInFlight), within the
+	// limit a wake has to land (planning.WakeHeldBack). It holds its
+	// cards whole, and has served nothing since it slept; a sleep ordered
+	// now would read as landed on its report from before the wake, and let
+	// the waiter wake on the cards it is waking on.
+	Waking bool
 }
 
 // Blocking is what keeps a waiting deployment's sleepers from waking: the
@@ -84,6 +91,23 @@ type ResidencySource interface {
 	// sleep for it, a request waking them, as the event log leaves them: the
 	// resume list of a server that has just started (Preemption).
 	Preempted() ([]Preemption, error)
+	// Overlaps are the cards charged more than they hold with replicas of
+	// two or more sleepable deployments that share cards by yield policy
+	// awake on them (Overlap). on nil looks at every card; otherwise only at
+	// the cards of on, and only at the deployments then on them.
+	Overlaps(on []Overlap) ([]Overlap, error)
+}
+
+// Overlap is a card charged more than it holds, with replicas of two or more
+// deployments that share cards by yield policy awake on it and no sleep
+// ordered for them: placement and wake admission keep that from happening,
+// so the arbiter corrects it by the yield rule (residency_overlap.go).
+type Overlap struct {
+	NodeID uint
+	GPU    int
+	// Holders are the awake replicas on the card, one per deployment, by
+	// deployment id: each with only its instances on the card.
+	Holders []Holder
 }
 
 // Preemption is a deployment whose latest sleep was a yield to another

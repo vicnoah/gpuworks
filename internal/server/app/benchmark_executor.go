@@ -15,11 +15,11 @@ import (
 
 // newBenchmarkExecutor builds the benchmark admission and server execution,
 // which run only in the leader's terms (the "benchmarks" worker).
-func newBenchmarkExecutor(st *store.Store, b *bus.Bus, sync benchexec.NodeSync, box *auth.Secretbox, artifactDir string,
+func newBenchmarkExecutor(st *store.Store, b *bus.Bus, sync benchexec.NodeSync, box *auth.Secretbox, tokenizers benchexec.TokenizerFiles,
 	ingest func(string, []proto.MetricSample), privateHosts func() []string, loopback func() string,
 	gatewayCredential func(string) error, log *slog.Logger) *benchexec.Executor {
 	return benchexec.New(benchexec.Deps{
-		Store: st, Bus: b, NodeSync: sync, Secretbox: box, ArtifactDir: artifactDir, MetricsIngest: ingest,
+		Store: st, Bus: b, NodeSync: sync, Secretbox: box, ArtifactDir: tokenizers.Dir, Tokenizers: tokenizers, MetricsIngest: ingest,
 		Transport: func() http.RoundTripper {
 			return outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, privateHosts)
 		},

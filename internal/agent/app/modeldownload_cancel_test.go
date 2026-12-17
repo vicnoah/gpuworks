@@ -14,7 +14,7 @@ func TestWithdrawDownloadStopsNetworkRequests(t *testing.T) {
 	n, _ := newEvictionRuntime(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); waitCanceledDownloadWorkers(t, n) })
-	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, TargetPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "download-1"}
+	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, RelPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "download-1"}
 	n.reconcileModelFile(ctx, task)
 	select {
 	case <-started:
@@ -53,7 +53,7 @@ func TestFullReplayWithdrawsDownloadMissingAfterWriterReassignment(t *testing.T)
 	n, _ := newEvictionRuntime(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); waitCanceledDownloadWorkers(t, n) })
-	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, TargetPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "old-writer"}
+	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, RelPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "old-writer"}
 	n.reconcileModelFile(ctx, task)
 	select {
 	case <-started:
@@ -77,7 +77,7 @@ func TestDownloadStopRPCAcknowledgesWorkerExitAndFencesReplay(t *testing.T) {
 	n, _ := newEvictionRuntime(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(func() { cancel(); waitCanceledDownloadWorkers(t, n) })
-	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, TargetPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "download-1"}
+	task := proto.ModelFileTask{Key: "f17", Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint, RelPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload, TransferID: "download-1"}
 	n.reconcileModelFile(ctx, task)
 	select {
 	case <-started:

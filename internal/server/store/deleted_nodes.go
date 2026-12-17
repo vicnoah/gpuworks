@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // DeletedNode remembers a deleted node's display name for the statistics and
@@ -20,12 +19,6 @@ type DeletedNode struct {
 
 func createDeletedNodes(db *gorm.DB) error {
 	return db.AutoMigrate(&DeletedNode{})
-}
-
-func rememberDeletedNode(tx *gorm.DB, n Node, at time.Time) error {
-	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&DeletedNode{
-		UUID: n.UUID, Name: n.DisplayName(), DeletedAt: at,
-	}).Error
 }
 
 // DeletedNodes returns the names deleted nodes left, by UUID.

@@ -84,7 +84,7 @@ func cardsWakeFixture(t *testing.T, replicas ...string) (*automationAdapter, *st
 // waits for room, and wakes once the placement is done.
 func TestAWakeLeavesAReplicaSpanningAPlacementsCardAsleepWhole(t *testing.T) {
 	adapter, st, dep, waits := cardsWakeFixture(t, "[0,1]")
-	result, err := adapter.Wake(dep.ID, true)
+	result, err := adapter.Wake(dep.ID, true, nil)
 	if err != nil || len(result.Woken) != 0 || !slices.Equal(result.Waiting, []string{"auto-1"}) {
 		t.Fatalf("wake = %+v err=%v, want auto-1 waiting", result, err)
 	}
@@ -95,11 +95,11 @@ func TestAWakeLeavesAReplicaSpanningAPlacementsCardAsleepWhole(t *testing.T) {
 		t.Fatal("a wake that waits left the sleep held")
 	}
 	// Still the placement's card: the waiting wake leaves it.
-	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || len(woken) != 0 {
+	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}, nil); err != nil || len(woken) != 0 {
 		t.Fatalf("waiting wake onto the placement's card = %v err=%v", woken, err)
 	}
 	waits.Done(waits.Waiting(time.Now())[0].DeploymentID)
-	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}); err != nil || !slices.Equal(woken, []string{"auto-1"}) {
+	if woken, err := adapter.WakeWaiting(dep.ID, []string{"auto-1"}, nil); err != nil || !slices.Equal(woken, []string{"auto-1"}) {
 		t.Fatalf("waiting wake once the placement is done = %v err=%v", woken, err)
 	}
 	if intentOf(t, st, "auto-1") != 0 {
@@ -111,7 +111,7 @@ func TestAWakeLeavesAReplicaSpanningAPlacementsCardAsleepWhole(t *testing.T) {
 // wakes now, that one waits for room.
 func TestAWakeWakesTheReplicaOffAPlacementsCard(t *testing.T) {
 	adapter, st, dep, _ := cardsWakeFixture(t, "[0]", "[1]")
-	result, err := adapter.Wake(dep.ID, true)
+	result, err := adapter.Wake(dep.ID, true, nil)
 	if err != nil || !slices.Equal(result.Woken, []string{"auto-1"}) || !slices.Equal(result.Waiting, []string{"auto-2"}) {
 		t.Fatalf("wake = %+v err=%v, want auto-1 woken and auto-2 waiting", result, err)
 	}

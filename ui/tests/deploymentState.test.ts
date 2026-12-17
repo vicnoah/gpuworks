@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { effectiveDeploymentState, partlyAsleep, stateLabel } from "../src/pages/state.ts";
+import { effectiveDeploymentState, lifecycleOrders, partlyAsleep, stateLabel } from "../src/pages/state.ts";
 
 test("deployment status uses the derived runtime state across list and detail views", () => {
 	const deployment = { desired_state: "active", runtime_state: "running" };
@@ -61,4 +61,11 @@ test("a partly slept deployment still serves, so only its count marks it", () =>
 	// all — a count of zero must not mark every row.
 	assert.equal(partlyAsleep({ ...partial, state: "asleep", asleep_replicas: 4 }), false);
 	assert.equal(partlyAsleep({ desired_state: "active", runtime_state: "running", state: "running", asleep_replicas: 0 }), false);
+});
+
+test("a stopped deployment takes Start only; any other takes Restart and Stop, unless it is being deleted", () => {
+  assert.deepEqual(lifecycleOrders({ desired_state: "stopped" }), { start: true, stop: false, restart: false });
+  // A failed deployment is still asked to run: it is restarted, not started.
+  assert.deepEqual(lifecycleOrders({ desired_state: "active" }), { start: false, stop: true, restart: true });
+  assert.deepEqual(lifecycleOrders({ desired_state: "deleting" }), { start: false, stop: false, restart: false });
 });

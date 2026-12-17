@@ -67,9 +67,9 @@ type countedSleeps struct {
 	orders *atomic.Int32
 }
 
-func (c countedSleeps) Sleep(uint, int, bool) (int, error) {
+func (c countedSleeps) Sleep(_ uint, level int, _ bool, _ []string) (automation.SleepResult, error) {
 	c.orders.Add(1)
-	return 1, nil
+	return automation.SleepResult{Level: level}, nil
 }
 
 // Before a leader change completes two members can both be running the

@@ -39,6 +39,8 @@ func ValidCheckStatus(s string) bool {
 // (ADR 0067). It is for the read boundary of reports from older agents, which
 // sent some codes in lower_snake; code that defines or compares codes uses the
 // constants directly.
+//
+// compat: until v26.11 agents that send lower_snake check and health codes
 func NormalizeCode(code string) string {
 	return strings.ToUpper(strings.TrimSpace(code))
 }

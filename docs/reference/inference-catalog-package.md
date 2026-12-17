@@ -44,6 +44,7 @@ models/<model-id>/assets/<small-file>
 | API contract（接口契约） | 启动后的服务提供哪些接口、如何调用 |
 
 spec 不写 `tp`/`nodes`；部署时根据实际分配的 GPU 推导并行度。
+内置模板的 `model.yaml` 里，同一厂商（`gpus.vendor`）的 spec 连续排列，新配方加在本厂商最后一个 spec 之后。这样给不同厂商加配方的 PR 改的是文件里不同的位置，不会都追加到列表末尾而互相冲突。匹配先按厂商排除，再只在同一厂商的 spec 之间比较具体程度；同样具体时部署要求显式指定 spec 名，目录顺序只影响列表排序和匹配说明里的提示。分组不改变同一厂商内的相对顺序，所以不改变选中哪个 spec。由 seed 包的 `TestBuiltinSpecsOfOneVendorAreContiguous` 守护。
 `pre_start_argv` 与 `pre_start_script` 二选一，脚本上限为 64 KiB。
 
 扁平结构和多文件包的设计依据分别见 [ADR 0009](../adr/0009-flat-spec-catalog.md) 与 [ADR 0010](../adr/0010-executable-inference-catalog-package.md)。导入、导出和同步接口见 [API 参考](api.md)。

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/server/extpkg"
+	"gpuworks.ai/gpuworks/internal/server/pluginbridge"
 )
 
 // Upgrade and rollback with the server stopped. A running server holds the
@@ -45,11 +46,14 @@ func (o Options) pluginUpgrade(log *slog.Logger, args []string, stdout io.Writer
 	if *file == "" {
 		return errors.New("plugin upgrade needs --file PKG.gwpkg")
 	}
-	h, _, done, err := o.openStoppedHost(p)
+	h, st, done, err := o.openStoppedHost(p)
 	if err != nil {
 		return offlineOnly(err, "<id>/upgrade")
 	}
 	defer done()
+	if err := refuseOnCluster(st, pluginbridge.ClusterActionUpgrade); err != nil {
+		return err
+	}
 	owners, err := installedFeatureOwners(h)
 	if err != nil {
 		return err

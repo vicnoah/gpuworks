@@ -119,7 +119,11 @@ type fakeStore struct {
 	raced     map[string]User
 	err       error
 	rereadErr error
-	calls     []string
+	// linkErr fails every LinkedAccount read.
+	linkErr error
+	calls   []string
+	// created is the display name of the last account created.
+	created string
 }
 
 func (f *fakeStore) find(subject string) (User, error) {
@@ -135,6 +139,9 @@ func (f *fakeStore) find(subject string) (User, error) {
 
 func (f *fakeStore) LinkedAccount(_, subject string) (User, uint, error) {
 	f.calls = append(f.calls, "linked")
+	if f.linkErr != nil {
+		return User{}, 0, f.linkErr
+	}
 	if f.rereadErr != nil && slices.Contains(f.calls, "create") {
 		return User{}, 0, f.rereadErr
 	}
@@ -145,7 +152,7 @@ func (f *fakeStore) LinkedAccount(_, subject string) (User, uint, error) {
 	return u, u.ID + 100, nil
 }
 
-func (f *fakeStore) CreateExternalUser(username, _, subject string) (User, uint, error) {
+func (f *fakeStore) CreateExternalUser(username, displayName, _, subject string) (User, uint, error) {
 	f.calls = append(f.calls, "create")
 	if f.err != nil {
 		if u, ok := f.raced[subject]; ok {
@@ -153,16 +160,39 @@ func (f *fakeStore) CreateExternalUser(username, _, subject string) (User, uint,
 		}
 		return User{}, 0, f.err
 	}
-	return User{ID: 9, Username: username}, 109, nil
+	f.created = displayName
+	return User{ID: 9, Username: username, DisplayName: displayName}, 109, nil
 }
 
+// SetLinkedAccountDisplayName refuses an administrator, as the core does
+// (IDENTITY_PROTECTED_USER), and otherwise answers the account renamed.
+func (f *fakeStore) SetLinkedAccountDisplayName(_, subject, displayName string) (User, error) {
+	f.calls = append(f.calls, "display_name:"+displayName)
+	u, err := f.find(subject)
+	if err != nil {
+		return User{}, err
+	}
+	if u.Admin {
+		return User{}, messages.NewProductError(messages.ErrorIdentityProtectedUser, "protected", nil)
+	}
+	u.DisplayName = displayName
+	f.linked[subject] = u
+	return u, nil
+}
+
+// RenameLinkedAccount refuses an administrator, as the core does
+// (IDENTITY_PROTECTED_USER), and otherwise answers the account renamed.
 func (f *fakeStore) RenameLinkedAccount(_, subject, username string) (User, error) {
 	f.calls = append(f.calls, "rename")
 	u, err := f.find(subject)
 	if err != nil {
 		return User{}, err
 	}
+	if u.Admin {
+		return User{}, messages.NewProductError(messages.ErrorIdentityProtectedUser, "protected", nil)
+	}
 	u.Username = username
+	f.linked[subject] = u
 	return u, nil
 }
 
@@ -211,55 +241,6 @@ func (f *fakeStore) IssueSignInTicket(_, _ uint, _, _ string, ttl time.Duration)
 		return "", errors.New("wrong lifetime")
 	}
 	return "ticket", nil
-}
-
-// A sign-in signs the linked account in without renaming it, creates an
-// account for an unlinked identity only when the site provisions accounts,
-// refuses a disabled or locked account with the refusal the store read, and
-// passes a store refusal on unchanged.
-func TestASignInFindsOrCreatesTheAccountAndNeverRenamesIt(t *testing.T) {
-	handle := strings.Repeat("a", 64)
-	st := &fakeStore{linked: map[string]User{"corp:1": {ID: 1, Username: "alice"}, "corp:2": {ID: 2, Username: "bob", Disabled: true, SignInRefusal: messages.UserDisabled()},
-		"corp:3": {ID: 3, Username: "dan", SignInRefusal: messages.AccountLocked("security", nil)}}}
-	r := NewRegistry(st, serverconfig.ProvisionAuto, nil)
-	if err := r.Declare("m", "acme"); err != nil {
-		t.Fatal(err)
-	}
-	a := r.For("m")
-	if _, err := a.SignIn("acme", "corp:1", Profile{Username: "alice.renamed"}, handle); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(st.calls, ",") != "linked,ticket" {
-		t.Fatalf("a linked sign-in asked the store %v, want no rename", st.calls)
-	}
-	st.calls = nil
-	if _, err := a.SignIn("acme", "corp:new", Profile{Username: "carol"}, handle); err != nil || strings.Join(st.calls, ",") != "linked,create,ticket" {
-		t.Fatalf("an unlinked sign-in under auto = %v, calls %v", err, st.calls)
-	}
-	st.calls = nil
-	if _, err := a.SignIn("acme", "corp:2", Profile{Username: "bob"}, handle); code(err) != messages.ErrorUserDisabled || strings.Join(st.calls, ",") != "linked" {
-		t.Fatalf("a disabled account's sign-in = %v, calls %v", err, st.calls)
-	}
-	st.calls = nil
-	var pe *messages.ProductError
-	if _, err := a.SignIn("acme", "corp:3", Profile{Username: "dan"}, handle); !errors.As(err, &pe) || pe.Code() != messages.ErrorAccountLocked ||
-		pe.Params()["reason"] != "security" || strings.Join(st.calls, ",") != "linked" {
-		t.Fatalf("a locked account's sign-in = %v, calls %v", err, st.calls)
-	}
-
-	refusal := messages.NewProductError(messages.ErrorIdentityUsernameTaken, "taken", map[string]any{"username": "carol"})
-	st.err, st.calls = refusal, nil
-	if _, err := a.SignIn("acme", "corp:new2", Profile{Username: "carol"}, handle); !errors.Is(err, refusal) {
-		t.Fatalf("a store refusal became %v", err)
-	}
-
-	existing := NewRegistry(&fakeStore{}, serverconfig.ProvisionExisting, nil)
-	if err := existing.Declare("m", "acme"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := existing.For("m").SignIn("acme", "corp:new", Profile{Username: "carol"}, handle); code(err) != messages.ErrorIdentityNotProvisioned {
-		t.Fatalf("an unlinked sign-in under existing = %v", err)
-	}
 }
 
 // A directory sync creates the account of an unlinked member whatever the
@@ -342,7 +323,7 @@ func TestConnectorAccountChangesAreLoggedWithoutTheSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("an upsert that renames", actionRename, 1)
-	if _, err := a.Upsert("acme", "corp:secret-1", Profile{Username: "alice"}); err != nil {
+	if _, err := a.Upsert("acme", "corp:secret-1", Profile{Username: "alice.a"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := lines(); got != nil {
@@ -379,52 +360,6 @@ func TestConnectorAccountChangesAreLoggedWithoutTheSubject(t *testing.T) {
 	}
 	if got := lines(); got != nil {
 		t.Fatalf("a list and a refused write logged %q", got)
-	}
-}
-
-// Two first sign-ins of one person that arrive together both sign in: the
-// one whose create is refused because the other linked the identity (or took
-// its username) meanwhile signs in to the account the other created.
-func TestAFirstSignInThatLosesARaceSignsInToTheWinnersAccount(t *testing.T) {
-	handle := strings.Repeat("a", 64)
-	for _, lost := range []string{messages.ErrorExternalIdentityTaken, messages.ErrorIdentityUsernameTaken} {
-		st := &fakeStore{
-			linked: map[string]User{},
-			raced:  map[string]User{"corp:new": {ID: 7, Username: "carol"}},
-			err:    messages.NewProductError(lost, "taken", map[string]any{"username": "carol"}),
-		}
-		r := NewRegistry(st, serverconfig.ProvisionAuto, nil)
-		if err := r.Declare("m", "acme"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.For("m").SignIn("acme", "corp:new", Profile{Username: "carol"}, handle); err != nil {
-			t.Fatalf("a sign-in that lost the race with %s = %v", lost, err)
-		}
-		if got := strings.Join(st.calls, ","); got != "linked,create,linked,ticket" {
-			t.Fatalf("a sign-in that lost the race with %s asked the store %s", lost, got)
-		}
-	}
-}
-
-// When the read after a lost race fails, the sign-in fails with that read's
-// error (shown as SERVICE_UNAVAILABLE), not with the collision it followed.
-func TestAFailedReadAfterALostRaceIsThatFailure(t *testing.T) {
-	broken := errors.New("database is locked")
-	st := &fakeStore{
-		linked:    map[string]User{},
-		err:       messages.NewProductError(messages.ErrorIdentityUsernameTaken, "taken", map[string]any{"username": "carol"}),
-		rereadErr: broken,
-	}
-	r := NewRegistry(st, serverconfig.ProvisionAuto, nil)
-	if err := r.Declare("m", "acme"); err != nil {
-		t.Fatal(err)
-	}
-	_, err := r.For("m").SignIn("acme", "corp:new", Profile{Username: "carol"}, strings.Repeat("a", 64))
-	if !errors.Is(err, broken) {
-		t.Fatalf("a failed read after a lost race = %v, want the read's error", err)
-	}
-	if out := OutcomeOf("", err); out.Refusal != messages.ErrorServiceUnavailable {
-		t.Fatalf("the sign-in page shows %s", out.Refusal)
 	}
 }
 
@@ -507,13 +442,14 @@ func TestConnectorAccountLogsNeverNameTheSubject(t *testing.T) {
 
 // A sign-in's outcome is a ticket, a sign-in refusal shown as it is with its
 // params, or SERVICE_UNAVAILABLE for any other error, including a profile the
-// connector built wrong; a refusal at the identity source names the label.
+// connector built wrong; each names the source it was computed for, and the
+// zero outcome reads as SERVICE_UNAVAILABLE for no source.
 func TestASignInOutcomeIsATicketOrARefusalThePageCanShow(t *testing.T) {
-	if out := OutcomeOf("t", nil); out.Ticket != "t" || out.Refusal != "" {
+	if out := outcomeOf("acme", "t", nil); out.Ticket() != "t" || out.Refusal() != "" || out.Source() != "acme" {
 		t.Fatalf("a ticket = %+v", out)
 	}
 	taken := messages.NewProductError(messages.ErrorIdentityUsernameTaken, "taken", map[string]any{"username": "alice"})
-	if out := OutcomeOf("", taken); out.Refusal != messages.ErrorIdentityUsernameTaken || out.Params["username"] != "alice" || out.Err != taken {
+	if out := outcomeOf("acme", "", taken); out.Refusal() != messages.ErrorIdentityUsernameTaken || out.Params()["username"] != "alice" || out.Err() != taken || out.Source() != "acme" {
 		t.Fatalf("a taken username = %+v", out)
 	}
 	for _, err := range []error{
@@ -521,14 +457,18 @@ func TestASignInOutcomeIsATicketOrARefusalThePageCanShow(t *testing.T) {
 		messages.NewProductError(messages.ErrorIdentitySourceConflict, "not yours", map[string]any{"source": "x"}),
 		errors.New("database is locked"),
 	} {
-		if out := OutcomeOf("", err); out.Refusal != messages.ErrorServiceUnavailable || out.Params != nil || out.Err != err {
+		if out := outcomeOf("acme", "", err); out.Refusal() != messages.ErrorServiceUnavailable || out.Params() != nil || out.Err() != err {
 			t.Fatalf("%v = %+v, want SERVICE_UNAVAILABLE", err, out)
 		}
 	}
 	for _, code := range []string{messages.ErrorIdentityNotProvisioned, messages.ErrorUserDisabled, messages.ErrorIdentityTicketInvalid} {
-		if out := OutcomeOf("", messages.NewProductError(code, code, nil)); out.Refusal != code {
+		if out := outcomeOf("acme", "", messages.NewProductError(code, code, nil)); out.Refusal() != code {
 			t.Fatalf("%s = %+v", code, out)
 		}
+	}
+	var zero SignInOutcome
+	if zero.Refusal() != messages.ErrorServiceUnavailable || zero.Ticket() != "" || zero.Source() != "" || zero.Params() != nil || zero.Err() != nil {
+		t.Fatalf("the zero outcome = %+v", zero)
 	}
 }
 
@@ -580,12 +520,12 @@ func TestARefusalNamesTheEntryOfTheOwnersSource(t *testing.T) {
 	cause := errors.New("state does not match")
 	for source, label := range map[string]string{"acme": "Acme ID", "corp": "corp"} {
 		out, owned := r.Refusal("m", source, cause)
-		if !owned || out.Refusal != messages.ErrorIdentitySignInFailed || out.Params["label"] != label || out.Params["source"] != source || out.Err != cause {
+		if !owned || out.Refusal() != messages.ErrorIdentitySignInFailed || out.Params()["label"] != label || out.Params()["source"] != source || out.Err() != cause || out.Source() != source {
 			t.Fatalf("refusal through %s = %+v %v", source, out, owned)
 		}
 	}
 	out, owned := r.Refusal("other", "acme", cause)
-	if owned || out.Refusal != messages.ErrorServiceUnavailable || out.Params != nil || out.Err != nil {
+	if owned || out.Refusal() != messages.ErrorServiceUnavailable || out.Params() != nil || out.Err() != nil || out.Source() != "" {
 		t.Fatalf("a refusal for another's source = %+v %v", out, owned)
 	}
 }

@@ -67,10 +67,18 @@ export default function DecisionAudioSection({
   const { t } = useTranslation("playground");
   const roleValues = rolesField?.options ?? [];
   const hasRoles = roleValues.length > 0;
-  const roleOptions = roleValues.map((option) => ({
-    value: option,
-    label: t(`decision.audioRoleOption.${option}`, { defaultValue: option }),
-  }));
+  const roleLabel = (option: string) => t(`decision.audioRoleOption.${option}`, { defaultValue: option });
+  const roleOptions = roleValues.map((option) => ({ value: option, label: roleLabel(option) }));
+  // The help lists the model's declared defaults per clip count, so it says
+  // what the role selects will do and changes with the catalog.
+  const roleDefaults = (rolesField?.defaults_by_count ?? [])
+    .map((roles, index) => (roles.length
+      ? t("decision.audioRoleDefaultsEntry", { count: index + 1, roles: roles.map(roleLabel).join(" / ") })
+      : ""))
+    .filter(Boolean);
+  const roleHelp = roleDefaults.length
+    ? t("decision.audioRoleHelp", { defaults: roleDefaults.join(t("decision.audioRoleDefaultsSeparator")) })
+    : "";
   const maxItems = audioField?.max_items && audioField.max_items > 0 ? audioField.max_items : undefined;
   const atLimit = maxItems !== undefined && clips.length + pendingCount >= maxItems;
   const formatLabels = formatDeclaredMediaLabels(audioField?.formats);
@@ -93,7 +101,7 @@ export default function DecisionAudioSection({
             {t("decision.audios")}
             {audioField?.required && <span className="ml-0.5 text-danger" aria-hidden="true">*</span>}
           </h5>
-          {hasRoles && <HelpTip content={t("decision.audioRoleHelp")} label={t("decision.audioRoleHelpLabel")} />}
+          {hasRoles && roleHelp && <HelpTip content={roleHelp} label={t("decision.audioRoleHelpLabel")} />}
         </div>
         {clips.length > 0 && (
           <span className="text-label text-fg-muted">{t("decision.audioCount", { count: clips.length })}</span>

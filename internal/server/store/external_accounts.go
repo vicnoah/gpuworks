@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"gpuworks.ai/gpuworks/internal/server/displayname"
 )
 
 // ErrUsernameTaken: another account already has the username.
@@ -14,11 +16,12 @@ var ErrUsernameTaken = errors.New("the username is taken")
 // source's connector sees it: the link's subject and the account's state,
 // never its password hash. Protected is User.IsAdmin.
 type SourceAccount struct {
-	Subject   string
-	UserID    uint
-	Username  string
-	Protected bool
-	Disabled  bool
+	Subject     string
+	UserID      uint
+	Username    string
+	DisplayName string
+	Protected   bool
+	Disabled    bool
 }
 
 // CreateExternalUser creates an account with role user and no local password,
@@ -30,14 +33,27 @@ func (s *Store) CreateExternalUser(username, source, subject string) (*User, *Us
 }
 
 // CreateExternalUser is Store.CreateExternalUser within the tenant: the
-// username and the pair need only be free in the tenant (ADR 0094).
+// username and the pair need only be free in the tenant (ADR 0094). The
+// account has no display name.
 func (t *TenantStore) CreateExternalUser(username, source, subject string) (*User, *UserIdentity, error) {
+	return t.CreateNamedExternalUser(username, "", source, subject)
+}
+
+// CreateNamedExternalUser is CreateExternalUser with the display name an
+// identity connector gave (ADR 0135 decision 3): it goes through
+// displayname.Clean, and a value outside the rule is ErrDisplayNameInvalid
+// with nothing created.
+func (t *TenantStore) CreateNamedExternalUser(username, displayName, source, subject string) (*User, *UserIdentity, error) {
 	if !identitySourcePattern.MatchString(source) || subject == "" || len(subject) > maxIdentitySubject {
 		return nil, nil, ErrInvalidIdentity
 	}
+	displayName, err := displayname.Clean(displayName)
+	if err != nil {
+		return nil, nil, err
+	}
 	var u User
 	var link UserIdentity
-	err := t.db().Transaction(func(tx *gorm.DB) error {
+	err = t.db().Transaction(func(tx *gorm.DB) error {
 		var n int64
 		if err := t.identities(tx).Where("source = ? AND subject = ?", source, subject).Count(&n).Error; err != nil {
 			return err
@@ -51,7 +67,7 @@ func (t *TenantStore) CreateExternalUser(username, source, subject string) (*Use
 		if n > 0 {
 			return ErrUsernameTaken
 		}
-		u = User{TenantID: t.id, Username: username, Role: "user"}
+		u = User{TenantID: t.id, Username: username, DisplayName: displayName, Role: "user"}
 		if err := createExternalUserRow(tx, &u); err != nil {
 			return err
 		}
@@ -262,10 +278,10 @@ func (t *TenantStore) RevokeLinkedAccountSessions(source, subject string) (*User
 			return err
 		}
 		out = u
-		if err := tx.Where("user_id = ?", u.ID).Find(&sessions).Error; err != nil {
+		if err := t.sessions(tx).Where("user_id = ?", u.ID).Find(&sessions).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", u.ID).Delete(&ManagementSession{}).Error
+		return t.sessions(tx).Where("user_id = ?", u.ID).Delete(&ManagementSession{}).Error
 	})
 	if err != nil {
 		return nil, 0, err
@@ -315,7 +331,7 @@ func (t *TenantStore) AccountsBySource(source string, after uint, limit int) (ac
 		if !ok {
 			continue
 		}
-		out = append(out, SourceAccount{Subject: l.Subject, UserID: u.ID, Username: u.Username,
+		out = append(out, SourceAccount{Subject: l.Subject, UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
 			Protected: u.IsAdmin(), Disabled: AccountStateOf(&u, now).State == AccountDisabled})
 	}
 	if len(links) < limit {

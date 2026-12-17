@@ -10,27 +10,32 @@ import (
 	"testing"
 )
 
-// Exercise the actual publisher and adopt command. Only object storage and
-// the build step are local fixtures; stop at assembly before any upload.
+// Exercise the actual publisher and adopt command. Simulate object storage
+// and the build. Stop at assembly before any upload.
 func TestPublishScriptRequiresDocsOnlyForUnpublishedReleases(t *testing.T) {
-	const id = "v26.11.9"
-	const archive = "gpuworks-" + id + "-linux-amd64.tar.gz"
 	const oldTime, newTime = "2026-11-01T00:00:00Z", "2026-11-10T00:00:00Z"
 	cases := []struct {
 		name                        string
 		published, oldDocs, newDocs bool
 		corrupt, laterSource        bool
+		nightly                     bool
 	}{
 		{name: "legacy release without rebuilt docs", published: true},
 		{name: "legacy release does not backfill rebuilt docs", published: true, newDocs: true},
 		{name: "published docs survive rebuild without docs", published: true, oldDocs: true},
 		{name: "new release without docs is refused"},
 		{name: "new release with docs proceeds", newDocs: true},
+		{name: "nightly proceeds without handbooks", nightly: true},
 		{name: "invalid published release is not adopted", published: true, corrupt: true},
 		{name: "legacy release on a later source", published: true, laterSource: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			channel, id := "release", "v26.11.9"
+			if tc.nightly {
+				channel, id = "nightly", "abcdef01"
+			}
+			archive := "gpuworks-" + id + "-linux-amd64.tar.gz"
 			repo, bin := t.TempDir(), t.TempDir()
 			for _, name := range []string{"publish_dist.sh", "dist_remotes.sh"} {
 				data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
@@ -69,7 +74,7 @@ func TestPublishScriptRequiresDocsOnlyForUnpublishedReleases(t *testing.T) {
 case "$*" in
   "run ./cmd/gpuworks database-migration") echo 230 ;;
   "run ./cmd/gpuworks database-migrations") echo '{"core":{"versions":[1,2,230],"digest":"00"}}' ;;
-  *) exit 97 ;;
+  *) echo "unexpected go command: $*" >&2; exit 97 ;;
 esac
 `)
 			wrapper := filepath.Join(bin, "dist-helper")
@@ -86,7 +91,7 @@ case "$1" in
       *) exit 97 ;;
     esac ;;
   copyto)
-    case "$2" in */release/index.json) exit 4 ;; *) exit 97 ;; esac ;;
+    case "$2" in */release/index.json|*/nightly/index.json) exit 4 ;; *) exit 97 ;; esac ;;
   cat) exit 3 ;;
   *) exit 97 ;;
 esac
@@ -100,7 +105,7 @@ esac
 			if tc.laterSource {
 				remote = "obs"
 			}
-			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), "release", dist)
+			cmd := exec.Command("sh", filepath.Join(repo, "scripts", "publish_dist.sh"), channel, dist)
 			cmd.Env = append(os.Environ(),
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RCLONE="+storage,
 				"DIST_TEST_PROCESS=1", "DIST_TEST_EXECUTABLE="+executable, "DIST_TEST_WRAPPER="+wrapper,
@@ -118,7 +123,10 @@ esac
 				t.Fatalf("expected a gate failure or the assembly sentinel: %v\n%s", err, out)
 			}
 			adopted := tc.published && !tc.corrupt
-			if !adopted && !tc.newDocs {
+			if strings.Contains(string(out), "unexpected go command:") {
+				t.Fatalf("unexpected command before assembly: %s", out)
+			}
+			if !tc.nightly && !adopted && !tc.newDocs {
 				if exit.ExitCode() != 1 || !strings.Contains(string(out), "formal releases require") {
 					t.Fatalf("missing-docs gate: exit=%d\n%s", exit.ExitCode(), out)
 				}

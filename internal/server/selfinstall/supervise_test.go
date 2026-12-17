@@ -115,6 +115,27 @@ func TestWithoutSuperviseFlag(t *testing.T) {
 	}
 }
 
+func TestSuperviseRequested(t *testing.T) {
+	for _, tc := range []struct {
+		in   []string
+		want bool
+	}{
+		{[]string{"--supervise", "--config", "a.yaml"}, true},
+		{[]string{"--config", "a.yaml", "-supervise"}, true},
+		{[]string{"--supervise=true"}, true},
+		{[]string{"--supervise=false", "--config", "a.yaml"}, false},
+		{[]string{"--supervise", "--supervise=0"}, false},
+		{[]string{"--supervise=maybe"}, false},
+		{[]string{"--config", "a.yaml", "--", "--supervise"}, false},
+		{[]string{"--supervisor-x"}, false},
+		{nil, false},
+	} {
+		if got := SuperviseRequested(tc.in); got != tc.want {
+			t.Errorf("SuperviseRequested(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestTakeSupervisedClearsTheVariable(t *testing.T) {
 	t.Setenv(SupervisedEnv, "1")
 	if !TakeSupervised() {

@@ -1,6 +1,6 @@
 # 文档站本地预览
 
-使用与 CI 一致的 Hugo extended 0.165.0，在仓库根目录运行：
+使用与 CI 一致的 Hugo 0.172.3（OINK v1.9.1 纯 CSS，无需 Extended 版），在仓库根目录运行：
 
 ```bash
 HUGO_BIN=/path/to/hugo bash docs-site/preview.sh
@@ -20,7 +20,7 @@ HUGO_BIN=/path/to/hugo python3 -m unittest discover -s docs-site -p 'test_*.py'
 
 ## 合并前构建检查
 
-在 Git checkout 中运行完整生产构建，需要 Bash、Git、Python 3.9+ 和 Hugo extended 0.165.0：
+在 Git checkout 中运行完整生产构建，需要 Bash、Git、Python 3.9+ 和 Hugo 0.172.3：
 
 ```bash
 HUGO_BIN=/path/to/hugo bash docs-site/build.sh
@@ -56,14 +56,14 @@ Mermaid 图的可见文字、纯文本公式、写作模板和目录说明也可
 逐块复核结构、路径及技术标识后，用 `--write docs/<路径>.md --approve-code-blocks` 把原块与英文块的 SHA-256 登记到该英文页末尾。
 检查只接受已复核的精确内容组合，后续修改任一块都需重新复核，不能用刷新哈希代替内容审阅。
 
-标记格式由 `translation_markers.py` 定义：英文页末尾连续的注释行，先按页面顺序每个一至三级小节一行
+标记格式由 `translation_markers.py` 定义：英文页末尾的注释行，每两行之间空一行，先按页面顺序每个一至三级小节一行
 `<!-- translation-source-sha256: <中文小节哈希> <英文标题> -->`，再是 `<!-- translation-localized-code-block: <原块> <译块> [理由] -->`。
-页末标记块以外（代码块除外）出现的标记行会被报错，它们多半是解决合并冲突时留下的。每页的复核事实只放在该页，两个分支只有改到同一页的同一小节或相邻小节才会在标记上冲突；`stage_docs.py` 暂存英文页时去掉这段标记，
-站点与 PDF 都不包含它；GitHub Release 的说明经 `python3 docs-site/translation_markers.py docs-en/releases/<tag>.md` 去掉标记后发布。
+页末标记块以外（代码块除外）出现的标记行会被报错，它们多半是解决合并冲突时留下的。每页的复核事实只放在该页，两个分支只有改到同一页的同一小节，或一边在另一边改过的小节旁边新增小节，才会在标记上冲突；`stage_docs.py` 暂存英文页时去掉这段标记，
+站点与 PDF 都不包含它；GitHub Release 的说明是 `scripts/github_release_body.sh` 生成的下载页，只取英文发布说明的引言段落，不含这段标记。
 
 ## Read the Docs 私有托管
 
-仓库根目录的 `.readthedocs.yaml` 让 readthedocs.com 上的私有项目复用 `build.sh` 构建：下载 Hugo extended 0.165.0，用 `DOCS_BASE_URL` 把 baseURL 换成项目根地址（`hugo.yaml` 中的 `/docs/` 不变），输出到 `$READTHEDOCS_OUTPUT/html`。主题默认从公开的 GitHub 仓库下载，不需要设置 `WEBSITE_REPO`；本地验证同样的构建：
+仓库根目录的 `.readthedocs.yaml` 让 Read the Docs 复用 `build.sh` 构建：下载 Hugo 0.172.3，用 `DOCS_BASE_URL` 把 baseURL 换成项目根地址（`hugo.yaml` 中的 `/docs/` 不变），输出到 `$READTHEDOCS_OUTPUT/html`。主题默认从公开的 GitHub 仓库拉取 `oink-1.9/`，不需要设置 `WEBSITE_REPO`；本地验证同样的构建：
 
 ```bash
 DOCS_BASE_URL=https://<项目>.readthedocs-hosted.com/ HUGO_BIN=/path/to/hugo bash docs-site/build.sh

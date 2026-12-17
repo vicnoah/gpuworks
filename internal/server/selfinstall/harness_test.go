@@ -160,7 +160,10 @@ func newHarness(t *testing.T, dir string) *harness {
 	h.run.output["ps -ww -axo pid=,command="] = "1 /sbin/init\n"
 	h.deps = Deps{
 		Run: h.run,
-		Now: func() time.Time { return h.now },
+		// The running server's command line, as the unit install writes
+		// starts it; the console upgrade's start preflight reuses it.
+		ServeArgs: []string{"serve", "--config", layout.ConfigPath()},
+		Now:       func() time.Time { return h.now },
 		Sleep: func(context.Context, time.Duration) {
 			// Sleeps are counted in attempts, so tests never wait.
 		},

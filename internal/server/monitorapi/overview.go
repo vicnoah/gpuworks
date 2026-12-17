@@ -14,25 +14,21 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
-// eventPageSize is how many folded timeline entries overviewEvents reads
-// per page when it pages a deployment's history looking for events inside
-// the requested range: small enough that a deployment with no history in
-// range costs one cheap page, large enough that a normally chatty
-// deployment's whole range fits in a handful of pages.
-const eventPageSize = 200
+// eventPageSize is how many folded timeline entries deploymentEventsInRange
+// asks for per page of a deployment's events in the requested range: the
+// largest page the timeline answers (store.NormalizeEventTimelineLimit), so
+// the range of almost every deployment is one read.
+const eventPageSize = 500
 
-// eventMaxPages bounds how many pages overviewEvents will read for one
+// eventMaxPages bounds how many pages deploymentEventsInRange reads for one
 // deployment: eventMaxPages * eventPageSize = 2000 folded timeline entries
-// is a deliberate bound on how much history one overview call scans per
-// deployment, not just a loop-termination guard. In the overwhelmingly
-// common case the loop already stops on its own the first time a page's
-// oldest entry falls outside the requested range (folding already
-// collapses runs of identical progress updates into one row each - see
-// store.DeploymentTimeline's doc comment - so a normal deployment's whole
-// range fits in far fewer than 2000 rows); a deployment whose in-range
-// folded milestones exceed this bound simply stops there rather than
-// reading an unbounded amount of history for one request.
-const eventMaxPages = 10
+// in the range is a deliberate bound on one request, not just a
+// loop-termination guard. Each page is a read of the range alone (the
+// timeline is read in the time window, Deps.DeploymentEvents), so neither
+// the deployment's history nor the pages before cost anything beyond the
+// range's own rows; a deployment whose in-range folded milestones exceed
+// the bound stops there, keeping the newest 2000.
+const eventMaxPages = 4
 
 // sparkPoints is how many of a signal's most recent buckets its spark
 // carries (plan §6's shared Signal shape).
@@ -322,24 +318,26 @@ func sortByHealth(rows []dto.MonitorServiceRow) {
 // changes; node online/offline is tracked purely as the current Node.State
 // column (store.SetNodeState), with no history table at all.
 //
-// Per deployment, it pages Deps.DeploymentEvents newest-first until either a
-// page's oldest entry falls before the requested range - the normal case -
-// or eventMaxPages is reached (a deliberate bound: see its doc comment).
-// This reads the range window server-side rather than a single flat
-// row-count cap, which could silently stop short of the range on a chatty
-// deployment while still reading pages nobody asked for on a quiet one.
+// It opens the requested range once (Deps.DeploymentEvents) and reads each
+// deployment's events through it (deploymentEventsInRange): the server cuts
+// the timeline to the window, so what one overview reads is each
+// deployment's events in the range, not its history, and the window's ids
+// are looked up once for all of them.
 func (s *Service) overviewEvents(ctx context.Context, inv monitor.Inventory, now time.Time, rng time.Duration) ([]dto.MonitorEvent, error) {
-	if s.deps.DeploymentEvents == nil {
+	if s.deps.DeploymentEvents == nil || len(inv.Deployments) == 0 {
 		return []dto.MonitorEvent{}, nil
 	}
-	sinceMS := now.Add(-rng).UnixMilli()
+	read, err := s.deps.DeploymentEvents(ctx, now.Add(-rng).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
 	names := make(map[uint]string, len(inv.Deployments))
 	for _, d := range inv.Deployments {
 		names[d.ID] = d.Name
 	}
 	var out []dto.MonitorEvent
 	for _, d := range inv.Deployments {
-		evs, err := s.deploymentEventsInRange(ctx, d.ID, sinceMS)
+		evs, err := deploymentEventsInRange(ctx, read, d.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -363,29 +361,20 @@ func (s *Service) overviewEvents(ctx context.Context, inv monitor.Inventory, now
 	return out, nil
 }
 
-// deploymentEventsInRange pages one deployment's folded timeline
-// (Deps.DeploymentEvents) newest-first and returns only the entries at or
-// after sinceMS, stopping as soon as a page's oldest entry falls before it.
-func (s *Service) deploymentEventsInRange(ctx context.Context, deploymentID uint, sinceMS int64) ([]EventRef, error) {
+// deploymentEventsInRange reads one deployment's folded timeline entries in
+// the window read was opened on, newest first: one read for almost every
+// deployment, and more pages of the same window only while they come back
+// full, up to eventMaxPages.
+func deploymentEventsInRange(ctx context.Context, read DeploymentEventsReader, deploymentID uint) ([]EventRef, error) {
 	var out []EventRef
 	var before uint
 	for page := 0; page < eventMaxPages; page++ {
-		evs, err := s.deps.DeploymentEvents(ctx, deploymentID, before, eventPageSize)
+		evs, err := read(ctx, deploymentID, before, eventPageSize)
 		if err != nil {
 			return nil, err
 		}
-		if len(evs) == 0 {
-			break
-		}
-		stop := false
-		for _, e := range evs {
-			if e.CreatedAtMS < sinceMS {
-				stop = true
-				break
-			}
-			out = append(out, e)
-		}
-		if stop || len(evs) < eventPageSize {
+		out = append(out, evs...)
+		if len(evs) < eventPageSize {
 			break
 		}
 		before = evs[len(evs)-1].ID

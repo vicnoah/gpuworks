@@ -64,6 +64,24 @@ var quirks = []quirk{
 		},
 	},
 	{
+		name: "ascend-loopback",
+		// Single-node vLLM-Ascend runs intra-node collectives over HCCL and
+		// tensor-parallel sockets; on multi-NIC or host-network nodes, leaving
+		// them unset lets HCCL pick a non-loopback or down interface and fail
+		// with HCCL error code 19. Multi-node and PD launches set their own
+		// host interfaces through computeNetworkEnv, vllmPDEnv, or agent-side
+		// interface resolution, so this applies only to single-node non-PD
+		// launches. Ascend has no NCCL to point anywhere.
+		match: func(p Params) bool {
+			return p.NNodes <= 1 && p.PD == nil && accelerator.NormalizeVendor(p.Vendor) == accelerator.VendorAscend
+		},
+		apply: func(_ *builder, _ Params, env map[string]string) {
+			env["HCCL_SOCKET_IFNAME"] = "lo"
+			env["TP_SOCKET_IFNAME"] = "lo"
+			delete(env, "NCCL_SOCKET_IFNAME")
+		},
+	},
+	{
 		name: "turing-no-bf16",
 		// NVIDIA cards below compute capability 8.0 lack native bf16 support.
 		// The decision comes from the probed hardware fact, never from an image

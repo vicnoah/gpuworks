@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance, MetricSeries } from "../api";
 import { useInstanceMetricSeries } from "../instanceMetricSeries";
+import { MemberCoverageNotice } from "./MemberCoverageNotice";
 import { useMetricWindow } from "./MetricWindow";
 import { ratioSeries } from "./InferenceMetricsPanel";
 import { colors } from "../theme/tokens";
@@ -58,6 +59,7 @@ export default function KVTierPanel({ params, instanceUuid, backend }: { params?
     <div style={{ marginTop: 12 }}>
       <span className="block mb-1.5 font-semibold">{t("kvTier.title")}</span>
       {error && <Notice tone="danger" title={t("metrics.loadFailed")}>{error.message}</Notice>}
+      <MemberCoverageNotice className="mb-2" coverages={[memoryHits, memoryQueries, diskHits, diskQueries, diskUsed, diskLimit, diskWriteFailures].map((query) => query.data)} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
         <Tier title={t("kvTier.gpu")}>
           <span className="text-fg-muted text-label">{t("kvTier.gpuDetail")}</span>

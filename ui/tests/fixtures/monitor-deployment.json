@@ -56,6 +56,7 @@
     }
   ],
   "log_instances": ["1111aaaa2222bbbb3333cccc4444dddd", "5555eeee6666ffff7777000088889999"],
+  "live_instances": ["1111aaaa2222bbbb3333cccc4444dddd", "5555eeee6666ffff7777000088889999"],
   "sources": { "ttft": "engine", "e2e": "engine", "prompt_tokens": "engine", "generation_tokens": "engine", "running": "engine" },
   "health": {
     "status": "ok", "threshold_sec": 60,

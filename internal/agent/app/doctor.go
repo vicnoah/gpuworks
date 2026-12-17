@@ -285,7 +285,7 @@ func doctorAccelerators(ctx context.Context, r *proto.DoctorReport, p gpu.Prober
 	// npu-smi cannot initialize, the gate turned eight 910B4 into "no
 	// accelerator tool found (CPU-only node)".
 	vendor := p.Vendor()
-	gpus, err := p.Probe(ctx)
+	gpus, _, err := gpu.ProbeWithTopology(ctx, p)
 	if held, ok := ctx.Value(doctorHeldFindingsKey{}).(func([]proto.GPUInfo)); ok && held != nil {
 		held(gpus)
 	}

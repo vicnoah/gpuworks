@@ -14,6 +14,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/memdb"
@@ -142,5 +143,69 @@ func TestTokenizerTransportFailurePersistsOnlySafeDiagnostic(t *testing.T) {
 	}
 	if persisted.State != "failed" || !strings.Contains(persisted.Verdict, `"kind":"failed"`) {
 		t.Fatalf("state=%q verdict=%q", persisted.State, persisted.Verdict)
+	}
+}
+
+// GWKS-796, ADR 0120 decisions 2.3 and 2.4 at execution: a server run whose
+// tokenizer another member took fetches it before the first request, keeps
+// the reference it was created with, and measures in exact mode; an older
+// run naming another member's absolute upload path resolves by name here.
+func TestServerBenchmarkResolvesAndFetchesAnArtifactTokenizer(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(fixture.Close)
+	st, err := store.Open(memdb.DSN(t, "benchmark_tokenizer_artifact_fetch"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	body := []byte(`{"model":{"vocab":{"a":0,"b":1}}}`)
+	name := benchexec.TokenizerName(body, ".json")
+	dir := benchmarkArtifactDir(t)
+	fetched := 0
+	h := &apiHandlers{d: Deps{Outside: OutsideSources{AllowPrivateHosts: []string{"127.0.0.1"}}, Store: st, Benchmarks: BenchmarkHooks{ArtifactDir: dir, Tokenizers: benchexec.TokenizerFiles{
+		Fetch: func(_ context.Context, asked string) ([]byte, error) {
+			fetched++
+			if asked != name {
+				return nil, fmt.Errorf("asked for %q", asked)
+			}
+			return body, nil
+		},
+	}}}}
+	for _, ref := range []string{"artifact://" + name, "/var/lib/another-member/benchmark-artifacts/" + name} {
+		t.Run(ref, func(t *testing.T) {
+			run, err := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{
+				Name: "artifact tokenizer", BaseURL: fixture.URL, Model: "m", LoadOrigin: "server",
+				Dataset: `{"kind":"random","input_tokens":2,"output_tokens":1}`,
+				Mode:    "grid", Search: `{"concurrency":[1],"isl":[2],"osl":[1],"requests_per_point_multiplier":1}`,
+				TokenizerRef: ref,
+			}, store.BenchmarkConflictStart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.runServerBenchmark(context.Background(), run)
+			persisted, err := st.GetBenchmarkRun(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.State != "done" || strings.Contains(persisted.Warnings, proto.BenchmarkWarningTokenizerLoad) {
+				t.Fatalf("run = state %q error %q warnings %q, want done without a tokenizer warning", persisted.State, persisted.Error, persisted.Warnings)
+			}
+			if persisted.TokenizerRef != ref {
+				t.Fatalf("stored tokenizer_ref = %q, want it unchanged %q", persisted.TokenizerRef, ref)
+			}
+		})
+	}
+	if fetched != 1 {
+		t.Fatalf("fetches = %d, want one: the first run stores the file, the second finds it", fetched)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != string(body) {
+		t.Fatalf("fetched copy = %q, %v", got, err)
 	}
 }

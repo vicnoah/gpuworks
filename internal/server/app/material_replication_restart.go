@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -22,20 +24,45 @@ import (
 // about material and must not close a proof made since.
 var errMaterialSourceUnpublished = errors.New("material source has published no manifest")
 
-// judgeOwnMaterialAgainstPublication compares this member's current
-// inventory with the manifest it publishes (raw is that manifest's bytes,
-// replicaRoot its canonical copies). A published path it lost, bytes the
-// publication does not list, or any other difference is a verdict (ADR 0095
-// decisions 1 and 3); unpublished reports a difference made only of entries
-// added or removed in a class that binds through publication, which is
-// pending work for the next publication (decision 2).
-func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInventory, manifest materialManifest, raw []byte, replicaRoot string, expected store.ClusterIdentity, memberID uint64, sourceKey string) (unpublished bool, err error) {
-	if err := checkMaterialPendingUnpublished(inventory.Pending, manifest); err != nil {
-		return false, err
+// errMaterialRestartAlone is the restart check's answer for a member that is
+// the only member of its configuration, as a seed restored from a backup
+// before anyone joins it (GWKS-1076). No peer can confirm what it installed,
+// so there is nothing to compare: the cycle replicates in full, and it is
+// not a finding about material. With two or more members the check still
+// needs the source and its peers.
+var errMaterialRestartAlone = errors.New("material restart has no peer to compare with")
+
+// judgeOwnMaterialAgainstPublication compares this member's current scan of
+// its trust roots with the manifest it publishes (raw is that manifest's
+// bytes, replicaRoot its canonical copies). A published path it lost, bytes
+// the publication does not list, or any other difference is a verdict (ADR
+// 0095 decisions 1 and 3, ADR 0148 decision 3).
+//
+// A difference is a finding only about stable bytes: when every file that
+// differs changed since the previous self-check saw it, the files are being
+// written and the answer is errMaterialOwnRewritten, pending (ADR 0148
+// decision 3, GWKS-884). A nil stability takes every difference as stable.
+func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInventory, manifest materialManifest, raw []byte, replicaRoot string, expected store.ClusterIdentity, memberID uint64, sourceKey string, stability *materialScanStability) error {
+	// Both sides take only what the current registry counts as material: a
+	// publication may still list a file that is now a derived trust root
+	// (ADR 0148 decision 3), which the scan no longer reads.
+	manifest, raw, err := materialManifestAsRegistered(manifest, raw)
+	if err != nil {
+		return err
 	}
-	unpublished, err = materialInventoryOnlyUnpublished(dataDir, inventory, manifest)
-	if err != nil || unpublished {
-		return unpublished, err
+	if stability != nil {
+		differing, err := materialFilesDifferingFromPublication(dataDir, inventory, manifest)
+		if err != nil {
+			return err
+		}
+		if len(differing) > 0 {
+			stable, _ := stability.judge(differing)
+			if len(stable) == 0 {
+				return errMaterialOwnRewritten
+			}
+		} else {
+			stability.judge(nil)
+		}
 	}
 	// Bytes the publication does not name have no canonical copy yet, as
 	// after an offline edit of this member's own files; that is the
@@ -47,26 +74,86 @@ func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInvent
 	paths := make(map[string]string, len(inventory.Files))
 	for _, file := range inventory.Files {
 		if !listed[file.SHA256] {
-			return false, fmt.Errorf("%w: unpublished %s material", errMaterialRestartUnpublishedBytes, file.Class)
+			return fmt.Errorf("%w: unpublished %s material", errMaterialRestartUnpublishedBytes, file.Class)
 		}
 		paths[file.SHA256] = filepath.Join(replicaRoot, file.SHA256[:2], file.SHA256)
 	}
 	current, err := buildMaterialManifest(dataDir, inventory, paths, expected, memberID, sourceKey)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !bytes.Equal(current, raw) {
-		return false, errors.New("material restart inventory differs from published bytes")
+		return errors.New("material restart inventory differs from published bytes")
 	}
-	return false, nil
+	return nil
 }
 
-// errMaterialInventoryUnpublished is the self-check's answer when the only
-// difference from this member's publication is references added or removed
-// in a class whose bytes bind through publication (ADR 0095), as when the
-// leader has just registered a model with a logo. Every published byte was
-// still checked; the full pass that follows republishes. It is pending work,
-// not a finding about material.
+// materialFilesDifferingFromPublication answers the files of this member's
+// scan that differ from its publication, by path relative to the data
+// directory, with what the scan saw of each: a file whose digest differs, a
+// file the publication does not list, and a published file the scan did not
+// find (absent).
+func materialFilesDifferingFromPublication(dataDir string, inventory MaterialInventory, manifest materialManifest) (map[string]materialScanFacts, error) {
+	root, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	published := make(map[string]string, len(manifest.Files))
+	for _, file := range manifest.Files {
+		published[file.Path] = file.SHA256
+	}
+	differing := map[string]materialScanFacts{}
+	seen := make(map[string]bool, len(inventory.Files))
+	for _, file := range inventory.Files {
+		rel, err := filepath.Rel(root, file.Path)
+		if err != nil {
+			return nil, err
+		}
+		rel = filepath.ToSlash(rel)
+		seen[rel] = true
+		if digest, ok := published[rel]; ok && digest == file.SHA256 {
+			continue
+		}
+		differing[rel] = materialScanFacts{digest: file.SHA256, size: file.ScanSize, modTime: file.ScanModTime}
+	}
+	for path := range published {
+		if !seen[path] {
+			differing[path] = materialScanFacts{absent: true}
+		}
+	}
+	return differing, nil
+}
+
+// materialManifestAsRegistered answers manifest without the entries whose
+// path the current registry no longer counts as material, and its canonical
+// bytes. A manifest with no such entry is answered as it is, raw included.
+func materialManifestAsRegistered(manifest materialManifest, raw []byte) (materialManifest, []byte, error) {
+	kept := make([]materialManifestFile, 0, len(manifest.Files))
+	for _, file := range manifest.Files {
+		if p, ok := memberdata.Lookup(file.Path); ok && p.Kind == memberdata.KindMaterial {
+			kept = append(kept, file)
+		}
+	}
+	if len(kept) == len(manifest.Files) {
+		return manifest, raw, nil
+	}
+	manifest.Files = kept
+	current, err := json.Marshal(manifest)
+	if err != nil {
+		return materialManifest{}, nil, err
+	}
+	return manifest, current, nil
+}
+
+// errMaterialInventoryUnpublished is the self-check's answer when this
+// member's publication is a manifest of an earlier version, which lists other
+// classes (ADR 0148 decision 2): there is nothing to compare, and the full
+// pass that follows republishes. It is pending work, not a finding about
+// material.
 var errMaterialInventoryUnpublished = errors.New("material inventory changed since its publication")
 
 // errMaterialRestartUnpublishedBytes is the restart check's verdict when this
@@ -75,28 +162,28 @@ var errMaterialInventoryUnpublished = errors.New("material inventory changed sin
 // from the publication; the full pass that follows republishes.
 var errMaterialRestartUnpublishedBytes = errors.New("material restart inventory differs from published bytes")
 
-// unpublishedMaterialClasses are the classes whose newly referenced bytes may
-// reach a member after the database reference does (ADR 0095 decisions 1, 2 and 13).
-var unpublishedMaterialClasses = map[MaterialClass]bool{MaterialModelLogo: true, MaterialBenchmarkDetail: true}
-
 // checkMaterialReplicationRestart restores scheduling observations only. It
 // never publishes material, installs consumers, or grants business readiness.
 // Public authorization/phase revisions and the full pointer detect intervening
 // public transitions. Like a normal replication cycle, this does not promise
 // detection of native configuration ABA or restoration by arbitrary raw SQL.
-func checkMaterialReplicationRestart(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember) (store.MaterialManifestRecord, error) {
-	return checkMaterialReplicationRestartWithGrant(ctx, dataDir, st, bundle, sourceID, sourceKey, expected, members, func(ctx context.Context) (uint64, []store.ClusterTransportMember, error) {
+func checkMaterialReplicationRestart(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, stability *materialScanStability) (store.MaterialManifestRecord, error) {
+	return checkMaterialReplicationRestartWithGrant(ctx, dataDir, st, bundle, sourceID, sourceKey, expected, members, stability, func(ctx context.Context) (uint64, []store.ClusterTransportMember, error) {
 		return st.GrantClusterMembership(ctx, expected, sourceKey)
 	})
 }
 
-func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, grant func(context.Context) (uint64, []store.ClusterTransportMember, error)) (result store.MaterialManifestRecord, err error) {
+func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, stability *materialScanStability, grant func(context.Context) (uint64, []store.ClusterTransportMember, error)) (result store.MaterialManifestRecord, err error) {
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if st == nil || sourceID == 0 || len(members) < 2 || grant == nil || !slices.ContainsFunc(members, func(m store.ClusterTransportMember) bool {
+	isSource := func(m store.ClusterTransportMember) bool {
 		return m.ID == sourceID && m.KeyFingerprint == sourceKey && bundle != nil && m.EnrollmentOrigin == bundle.info.PublicURL
-	}) {
+	}
+	if st != nil && sourceID != 0 && grant != nil && len(members) == 1 && isSource(members[0]) {
+		return result, errMaterialRestartAlone
+	}
+	if st == nil || sourceID == 0 || len(members) < 2 || grant == nil || !slices.ContainsFunc(members, isSource) {
 		return result, errors.New("material restart requires the current source and peers")
 	}
 	root, err := os.OpenRoot(dataDir)
@@ -119,8 +206,11 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err != nil {
 		return result, err
 	}
-	if revision == 0 || !slices.Equal(current, members) {
+	if revision == 0 {
 		return result, errors.New("material restart membership differs from observation")
+	}
+	if !slices.Equal(current, members) {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, current)
 	}
 	phase, err := st.ReadMaintenancePhase(ctx)
 	if err != nil {
@@ -147,7 +237,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err != nil {
 		return result, err
 	}
-	if err := checkLocalRestartMaterial(ctx, dataDir, st, receiver, expected, pointer); err != nil {
+	if err := checkLocalRestartMaterial(ctx, dataDir, st, receiver, expected, pointer, stability); err != nil {
 		return result, err
 	}
 	// No SQL snapshot/transaction is kept open while a peer verifies its own
@@ -155,7 +245,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	// Every member is asked before anything is decided: a partitioned or
 	// pending member is no evidence about these bytes and the repair run that
 	// follows handles it, but it must not hide a later member's verdict.
-	if err := confirmMaterialMembers(ctx, st, pointer, sourceID, members, materialActionInstalled, func(member store.ClusterTransportMember) error {
+	if err := confirmMaterialMembers(ctx, pointer, sourceID, members, materialActionInstalled, func(member store.ClusterTransportMember) error {
 		client, err := memberMaterialClient(bundle, member.EnrollmentOrigin, member.KeyFingerprint)
 		if err != nil {
 			return err
@@ -167,7 +257,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	}
 	// Repeat every local validation after HTTP; a successful earlier parse or
 	// hash is not evidence that mutable source/consumer files stayed unchanged.
-	if err := checkLocalRestartMaterial(ctx, dataDir, st, receiver, expected, pointer); err != nil {
+	if err := checkLocalRestartMaterial(ctx, dataDir, st, receiver, expected, pointer, stability); err != nil {
 		return result, err
 	}
 	finalRevision, finalMembers, err := grant(ctx)
@@ -182,13 +272,19 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if err != nil {
 		return result, err
 	}
-	if finalRevision != revision || !slices.Equal(finalMembers, members) || finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
-		return result, errors.New("material restart authorization, phase or pointer changed")
+	// The authorization revision is the membership snapshot's revision: a
+	// member claiming its admission advances it before the list shows the
+	// member. Either is the next check's work (decision 16).
+	if finalRevision != revision || !sameMembersAsideFromRoles(finalMembers, members) {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalMembers)
+	}
+	if finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
+		return result, errors.New("material restart phase or pointer changed")
 	}
 	return pointer, nil
 }
 
-func checkLocalRestartMaterial(ctx context.Context, dataDir string, st *store.Store, receiver *materialReceiver, expected store.ClusterIdentity, pointer store.MaterialManifestRecord) error {
+func checkLocalRestartMaterial(ctx context.Context, dataDir string, st *store.Store, receiver *materialReceiver, expected store.ClusterIdentity, pointer store.MaterialManifestRecord, stability *materialScanStability) error {
 	manifestPath := filepath.Join(receiver.root, pointer.Digest[:2], pointer.Digest)
 	if err := checkReceivedMaterialRow(ctx, st, receiver, pointer.Digest, manifestPath); err != nil {
 		return err
@@ -198,102 +294,42 @@ func checkLocalRestartMaterial(ctx context.Context, dataDir string, st *store.St
 		return err
 	}
 	manifest, err := parseMaterialManifest(raw, expected, receiver.memberID, pointer.SourceKey)
+	if errors.Is(err, errMaterialManifestVersion) {
+		// Published by an earlier version: nothing to compare until the next
+		// full pass publishes again (ADR 0148 decision 2).
+		return errMaterialInventoryUnpublished
+	}
 	if err != nil {
 		return err
 	}
-	inventory, err := InspectRequiredMaterials(ctx, dataDir, st)
+	inventory, err := inspectTrustRootMaterials(ctx, dataDir, st)
 	if err != nil {
 		return err
 	}
-	unpublished, err := judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, receiver.root, expected, receiver.memberID, pointer.SourceKey)
-	if err != nil {
+	if err := judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, receiver.root, expected, receiver.memberID, pointer.SourceKey, stability); err != nil {
 		return err
 	}
+	// The master key and the member identity have no canonical copy (ADR
+	// 0148 decision 1); the judge above compared them at their paths.
+	copied := copiedMaterialFiles(manifest)
 	digests := []string{pointer.Digest}
-	verified := map[string]bool{pointer.Digest: true}
-	for _, file := range manifest.Files {
-		if !verified[file.SHA256] {
-			verified[file.SHA256] = true
+	for _, file := range copied {
+		if file.SHA256 != pointer.Digest {
 			digests = append(digests, file.SHA256)
 		}
 	}
 	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
 		return err
 	}
-	clear(verified)
-	for _, file := range manifest.Files {
-		if verified[file.SHA256] {
-			continue
-		}
+	for _, file := range copied {
 		if err := verifyReceivedMaterial(ctx, filepath.Join(receiver.root, file.SHA256[:2], file.SHA256), file.SHA256, file.Bytes); err != nil {
 			return err
 		}
-		verified[file.SHA256] = true
-	}
-	if err := checkMaterialConsumerReferences(ctx, st, receiver, manifest); err != nil {
-		return err
 	}
 	if err := checkInstalledMaterialManifest(ctx, receiver, manifest); err != nil {
 		return err
 	}
-	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
-		return err
-	}
-	if unpublished {
-		return errMaterialInventoryUnpublished
-	}
-	return nil
-}
-
-// checkMaterialPendingUnpublished rejects a pending reference this member's
-// own published manifest already lists. Such a path is published material
-// that this member lost, which stays a verdict (ADR 0095 decision 1).
-func checkMaterialPendingUnpublished(pending []string, published materialManifest) error {
-	if len(pending) == 0 {
-		return nil
-	}
-	listed := make(map[string]MaterialClass, len(published.Files))
-	for _, file := range published.Files {
-		listed[file.Path] = file.Class
-	}
-	for _, path := range pending {
-		if class, ok := listed[path]; ok {
-			return fmt.Errorf("published %s material %s is missing locally", class, path)
-		}
-	}
-	return nil
-}
-
-// checkOwnPublishedMaterialPending applies checkMaterialPendingUnpublished to
-// the manifest this source currently publishes. It reads that manifest only
-// when something is pending; without a publication nothing can be lost.
-func checkOwnPublishedMaterialPending(ctx context.Context, dataDir string, st *store.Store, sourceID uint64, sourceKey string, expected store.ClusterIdentity, pending []string) error {
-	if len(pending) == 0 {
-		return nil
-	}
-	pointer, err := st.MaterialManifestBySource(ctx, int64(sourceID))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if pointer.ClusterID != expected.ClusterID || pointer.SourceKey != sourceKey || !validMaterialDigest(pointer.Digest) || pointer.Bytes <= 0 || pointer.Bytes > maxMaterialManifestBytes {
-		return errors.New("published material manifest differs from current sender")
-	}
-	root, err := filepath.EvalSymlinks(dataDir)
-	if err != nil {
-		return err
-	}
-	raw, err := readReceivedMaterial(ctx, filepath.Join(root, "material-replicas", pointer.Digest[:2], pointer.Digest), pointer.Digest, pointer.Bytes)
-	if err != nil {
-		return fmt.Errorf("read own published material manifest: %w", err)
-	}
-	manifest, err := parseMaterialManifest(raw, expected, sourceID, sourceKey)
-	if err != nil {
-		return err
-	}
-	return checkMaterialPendingUnpublished(pending, manifest)
+	return checkReceivedMaterialRows(ctx, st, receiver, digests)
 }
 
 // checkOwnPublishedMaterial judges a full pass's scan against the manifest
@@ -301,10 +337,9 @@ func checkOwnPublishedMaterialPending(ctx context.Context, dataDir string, st *s
 // 3). The cycle runs it on the passes the periodic check skips (a forced
 // installation, a changed membership), so that a difference in this member's
 // own material is a verdict there too instead of being republished
-// unnoticed. Without a publication of this member there is nothing to
-// compare. A difference only of entries in a class that binds through
-// publication is pending work, not a verdict.
-func checkOwnPublishedMaterial(ctx context.Context, dataDir string, st *store.Store, sourceID uint64, sourceKey string, expected store.ClusterIdentity, inventory MaterialInventory) error {
+// unnoticed. Without a publication of this member, or with one of an
+// earlier manifest version, there is nothing to compare.
+func checkOwnPublishedMaterial(ctx context.Context, dataDir string, st *store.Store, sourceID uint64, sourceKey string, expected store.ClusterIdentity, inventory MaterialInventory, stability *materialScanStability) error {
 	pointer, err := st.MaterialManifestBySource(ctx, int64(sourceID))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
@@ -329,57 +364,13 @@ func checkOwnPublishedMaterial(ctx context.Context, dataDir string, st *store.St
 		return fmt.Errorf("read own published material manifest: %w", err)
 	}
 	manifest, err := parseMaterialManifest(raw, expected, sourceID, sourceKey)
+	if errors.Is(err, errMaterialManifestVersion) {
+		// Published by an earlier version: nothing to compare; this pass
+		// publishes again (ADR 0148 decision 2).
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	_, err = judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, replicas, expected, sourceID, sourceKey)
-	return err
-}
-
-// materialInventoryOnlyUnpublished reports whether the current inventory
-// differs from the published manifest, and only by whole entries of the
-// classes in unpublishedMaterialClasses added or removed. Any other
-// difference, or the same path with other bytes, answers false and leaves the
-// verdict to the exact comparison.
-func materialInventoryOnlyUnpublished(dataDir string, inventory MaterialInventory, manifest materialManifest) (bool, error) {
-	root, err := filepath.EvalSymlinks(dataDir)
-	if err != nil {
-		return false, err
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		return false, err
-	}
-	type entry struct {
-		class MaterialClass
-		path  string
-	}
-	published := make(map[entry]string, len(manifest.Files))
-	for _, file := range manifest.Files {
-		published[entry{file.Class, file.Path}] = file.SHA256
-	}
-	differs := false
-	for _, file := range inventory.Files {
-		rel, err := filepath.Rel(root, file.Path)
-		if err != nil {
-			return false, err
-		}
-		key := entry{file.Class, filepath.ToSlash(rel)}
-		digest, ok := published[key]
-		delete(published, key)
-		if ok && digest == file.SHA256 {
-			continue
-		}
-		if ok || !unpublishedMaterialClasses[file.Class] {
-			return false, nil
-		}
-		differs = true
-	}
-	for key := range published {
-		if !unpublishedMaterialClasses[key.class] {
-			return false, nil
-		}
-		differs = true
-	}
-	return differs, nil
+	return judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, replicas, expected, sourceID, sourceKey, stability)
 }

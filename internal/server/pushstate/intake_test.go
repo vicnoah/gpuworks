@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
+	"gpuworks.ai/gpuworks/internal/server/store/pstate"
 	"gpuworks.ai/gpuworks/pkg/extapi"
 )
 
@@ -191,7 +192,9 @@ func (h Hold) held() bool { return h.Code != "" }
 func TestAFailedCommitAppliesNothingAndTheRetryDoes(t *testing.T) {
 	st := openStore(t, "")
 	h := newHarness(t, st, newFakeClock("2026-12-01T00:00:00Z")).load().run()
-	st.failWrites.Store(1)
+	// The term's first tick writes the version markers on its own; the
+	// failure is the push's, whichever tick carries it.
+	st.failTable.Store(&pstate.OwnerKind{Owner: acmeAuthority.ID, Kind: extapi.KindAvailability})
 	_, w := h.try(pusherOf(acmeAuthority), extapi.KindAvailability, 1, backupFull)
 	if w == nil || w.Code != messages.ErrorPluginStateNotSaved || w.Reason != extapi.ReasonUnavailable || w.RetryAfterMS == 0 {
 		t.Fatalf("failed commit = %+v", w)

@@ -137,3 +137,44 @@ test("openLiveStream asks refusedDelay about refusals without Retry-After and gi
   assert.equal(server.requests.length, 3);
   stream.close();
 });
+
+test("openLiveStream reads the server's end event: retry false stops with the reason, retry true follows again with it", async () => {
+  const server = sseServer("/s");
+  globalThis.fetch = server.fetch;
+  const events: string[] = [];
+  const states: Array<[LiveStreamState, string | undefined]> = [];
+  const stream = openLiveStream({
+    url: "/s", endEvent: "end",
+    onEvent: (event, data) => events.push(`${event}:${data}`),
+    onState: (state, _refusal, end) => states.push([state, end?.code]),
+  });
+  await until(() => server.connections.length === 1);
+  server.latest().send("line");
+  server.latest().send(JSON.stringify({ code: "LOG_FOLLOW_UNAVAILABLE", error: "the container's log could not be opened through docker", params: { runtime: "docker" }, retry: true }), "end");
+  server.latest().end();
+  await until(() => server.connections.length === 2);
+  assert.deepEqual(events, ["message:line"], "the end event is not a line");
+  assert.deepEqual(states.slice(0, 2), [["open", undefined], ["retrying", "LOG_FOLLOW_UNAVAILABLE"]]);
+  server.latest().send(JSON.stringify({ code: "LOG_FOLLOW_CONTAINER_STOPPED", error: "the instance's container is not running", retry: false }), "end");
+  server.latest().end();
+  await until(() => states.at(-1)?.[0] === "ended");
+  assert.deepEqual(states.at(-1), ["ended", "LOG_FOLLOW_CONTAINER_STOPPED"]);
+  await new Promise((resolve) => setTimeout(resolve, LIVE_STREAM_NETWORK_RETRY_MS + 200));
+  assert.equal(server.requests.length, 2, "a stream the server ended is not asked again by itself");
+  stream.retryNow();
+  await until(() => server.connections.length === 3);
+  stream.close();
+});
+
+test("openLiveStream follows again after an end event it cannot read, like a stream that ended without one", async () => {
+  const server = sseServer("/s");
+  globalThis.fetch = server.fetch;
+  const states: Array<[LiveStreamState, string | undefined]> = [];
+  const stream = openLiveStream({ url: "/s", endEvent: "end", onEvent: () => {}, onState: (state, _refusal, end) => states.push([state, end?.code]) });
+  await until(() => server.connections.length === 1);
+  server.latest().send("{not json", "end");
+  server.latest().end();
+  await until(() => server.connections.length === 2);
+  assert.deepEqual(states.slice(0, 2), [["open", undefined], ["retrying", undefined]]);
+  stream.close();
+});

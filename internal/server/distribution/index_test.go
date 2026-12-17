@@ -314,6 +314,8 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	raw := `{"schema":1,"channel":"nightly","published_at":"2026-12-02T02:00:00Z",
 	  "server":{"release_id":"abc1234","commit":"abc1234def","built_at":"2026-12-02T01:00:00Z",
 	    "files":[{"os":"linux","arch":"amd64","path":"releases/abc1234/x.tar.gz","size":10,"sha256":"` + goodSHA + `"}]},
+	  "image_catalog_v8":{"version":"v8","path":"catalog/images/v8.json","size":1,"sha256":"` + goodSHA + `"},
+	  "image_catalog_v7":{"version":"v7","path":"catalog/images/v7.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v6":{"version":"v6","path":"catalog/images/v6.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v5":{"version":"v5","path":"catalog/images/v5.json","size":1,"sha256":"` + goodSHA + `"},
 	  "image_catalog_v4":{"version":"v4","path":"catalog/images/v4.json","size":1,"sha256":"` + goodSHA + `"},
@@ -322,6 +324,14 @@ func TestCurrentImageCatalogPrefersTheNewestSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := index.CurrentImageCatalog(); got.Version != "v8" {
+		t.Fatalf("current = %+v", got)
+	}
+	index.ImageCatalogV8 = nil
+	if got := index.CurrentImageCatalog(); got.Version != "v7" {
+		t.Fatalf("current = %+v", got)
+	}
+	index.ImageCatalogV7 = nil
 	if got := index.CurrentImageCatalog(); got.Version != "v6" {
 		t.Fatalf("current = %+v", got)
 	}

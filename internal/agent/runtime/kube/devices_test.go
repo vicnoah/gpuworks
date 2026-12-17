@@ -82,3 +82,18 @@ func TestParseDevice(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanDevicesHandlesExpanded950DTSharedNodes(t *testing.T) {
+	shared := []string{"/dev/davinci_manager", "/dev/ummu/tid", "/dev/uburma/udmac0", "/dev/uburma/udmac1"}
+	plan, err := planDevices(map[int][]string{
+		0: append([]string{"/dev/davinci0"}, shared...),
+		1: append([]string{"/dev/davinci1"}, shared...),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs, uncovered, err := plan.requests(append([]string{"/dev/davinci0"}, shared...), []int{0})
+	if err != nil || uncovered || !maps.Equal(reqs, map[string]string{"gpuworks.ai/accelerator-0": "1", "gpuworks.ai/accelerator-shared": "1"}) {
+		t.Fatalf("requests = %v %v %v", reqs, uncovered, err)
+	}
+}

@@ -252,205 +252,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-# T-Head PPU ZW810E (96 GB), the SGLang cookbook's PPU setting with its
-# SAIL image (SGLang 0.5.23+qwen4, PPU SDK 2.2.1): BF16 weights, the FA3
-# attention backend, 128K context, tensor parallel over the cards given (one
-# or two). SGLang offloads the n-gram table to pinned host memory by default.
-# Measured on 810E: one card holds 66.7 GB of weights, a BF16 KV pool of
-# 394,112 tokens and up to 22 running requests; two cards hold 34 GB each,
-# 2.43M KV tokens and up to 148 requests. The image has no qwen4 tool-call
-# parser; `auto` resolves to Qwen4's format. The first start captures prefill
-# CUDA graphs for about 6.5 minutes (about 9 minutes to ready).
-- name: bf16-sglang-ppu-810e
-  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡
-  display_name_en: PPU 810E · BF16 · 1–2 cards
-  scenario: balanced
-  engine: sglang
-  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
-  weights:
-    quantization: bf16
-    sources:
-    - modelscope:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
-    - huggingface:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
-  weight_bytes: 113664855284
-  gpus:
-    vendor: ppu
-    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --tp-size
-  - '${TP_SIZE}'
-  - --attention-backend
-  - fa3
-  - --mem-fraction-static
-  - '0.85'
-  - --context-length
-  - '131072'
-  - --reasoning-parser
-  - qwen4
-  - --tool-call-parser
-  - auto
-  - --enable-metrics
-  - --enable-cache-report
-  env:
-    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
-    SGLANG_SAIL_PLA_CUDA: '1'
-    # This SGLang build's detokenizer process calls logging.config without
-    # importing it, so the platform-provided logging config crashes it; an
-    # explicit empty value keeps SGLang on its default logging.
-    SGLANG_LOGGING_CONFIG_PATH: ''
-  start_timeout_sec: 3600
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          # Two KV heads: tensor parallel 1 or 2, one card per rank.
-          if gpu.nnodes != 1 or gpu.count > 2:
-              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
-          if gpu.min_memory_gib < 90:
-              return reject("needs 96 GB PPU-ZW810E cards")
-          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-# The same recipe on two cards with the native 1M context: tensor parallel 2
-# leaves a 2.43M-token BF16 KV pool (measured), so two full 1M requests fit.
-- name: bf16-sglang-ppu-810e-tp2-1m
-  display_name_zh_cn: PPU 810E · BF16 · 2 卡 · 1M 上下文
-  display_name_en: PPU 810E · BF16 · 2 cards · 1M context
-  scenario: balanced
-  engine: sglang
-  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
-  weights:
-    quantization: bf16
-    sources:
-    - modelscope:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
-    - huggingface:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
-  weight_bytes: 113664855284
-  gpus:
-    vendor: ppu
-    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --tp-size
-  - '${TP_SIZE}'
-  - --attention-backend
-  - fa3
-  - --mem-fraction-static
-  - '0.85'
-  - --context-length
-  - '1048576'
-  - --reasoning-parser
-  - qwen4
-  - --tool-call-parser
-  - auto
-  - --enable-metrics
-  - --enable-cache-report
-  env:
-    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
-    SGLANG_SAIL_PLA_CUDA: '1'
-    # This SGLang build's detokenizer process calls logging.config without
-    # importing it, so the platform-provided logging config crashes it; an
-    # explicit empty value keeps SGLang on its default logging.
-    SGLANG_LOGGING_CONFIG_PATH: ''
-  start_timeout_sec: 3600
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          if gpu.nnodes != 1 or gpu.count != 2:
-              return reject("this recipe runs tensor parallel over exactly 2 cards on one node")
-          if gpu.min_memory_gib < 90:
-              return reject("needs 96 GB PPU-ZW810E cards")
-          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-# The same recipe with MTP (NEXTN, 3 steps, 4 draft tokens). Measured on one
-# card: accept length 2.9 on GSM8K text and single-stream decoding about 1.7x
-# faster; the MTP state caps one card at 9 running requests and startup takes
-# about 12 minutes.
-- name: bf16-sglang-ppu-810e-mtp
-  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡 · MTP
-  display_name_en: PPU 810E · BF16 · 1–2 cards · MTP
-  scenario: latency
-  engine: sglang
-  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
-  weights:
-    quantization: bf16
-    sources:
-    - modelscope:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
-    - huggingface:
-        repo_id: Qwen/Qwen4-35B-A3B
-        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
-  weight_bytes: 113664855284
-  gpus:
-    vendor: ppu
-    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --tp-size
-  - '${TP_SIZE}'
-  - --attention-backend
-  - fa3
-  - --mem-fraction-static
-  - '0.85'
-  - --context-length
-  - '131072'
-  - --reasoning-parser
-  - qwen4
-  - --tool-call-parser
-  - auto
-  - --enable-metrics
-  - --enable-cache-report
-  - --speculative-algorithm
-  - NEXTN
-  - --speculative-num-steps
-  - '3'
-  - --speculative-eagle-topk
-  - '1'
-  - --speculative-num-draft-tokens
-  - '4'
-  env:
-    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
-    SGLANG_SAIL_PLA_CUDA: '1'
-    # This SGLang build's detokenizer process calls logging.config without
-    # importing it, so the platform-provided logging config crashes it; an
-    # explicit empty value keeps SGLang on its default logging.
-    SGLANG_LOGGING_CONFIG_PATH: ''
-  start_timeout_sec: 3600
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          # Two KV heads: tensor parallel 1 or 2, one card per rank.
-          if gpu.nnodes != 1 or gpu.count > 2:
-              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
-          if gpu.min_memory_gib < 90:
-              return reject("needs 96 GB PPU-ZW810E cards")
-          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 # DFlash2 speculative decoding with RadixArk's block-diffusion draft
 # (5 layers, 395M parameters, block size 8; it reads hidden states of the
 # target's middle layers). Measured on one RTX PRO 6000 96 GB: accept length
@@ -752,6 +553,1069 @@ specs:
           if gpu.min_memory_gib < 31:
               return reject("needs GPUs with at least 32 GB")
           return accept(gpu_memory_mib_per_device=27648, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Basalt (https://github.com/jesdga95/basalt, MIT): a single-card engine for
+# Blackwell (sm_120) that serves Qwen4-35B-A3B from its own one-file pack:
+# calibrated NVFP4 routed experts, int8 dense projections and output head, FP8
+# hyper-connections, an IQ4_NL n-gram table, the vision tower and both drafters
+# (the model's MTP layer and RadixArk's DFlash 2, the default on one card).
+# Drafted tokens are verified: greedy output is bitwise the same with drafting
+# on or off. The image is the official 0.7.0 release archive on the CUDA 13.0
+# runtime (build/basalt-runner); the pack's ModelScope copy is an older format
+# that 0.7.0 does not read, so the weights come from Hugging Face only.
+#   --kv int8      the engine's recommended KV format;
+#   --ple-io ram   the n-gram table's rows from host RAM (about 11 GiB) instead
+#                  of reading them from the pack on disk, as upstream measures;
+#   --max-context  262144 (default 8192): KV cells come from one pool that grows
+#                  with each conversation, so the cap costs no memory up front;
+#   --vision dynamic  image input (off by default: requests with images get a
+#                  400). The engine encodes each image on the main card in
+#                  expert-cache slots it borrows and refills afterwards, so it
+#                  costs no GPU memory at rest, only some pinned host RAM.
+#                  Measured on an RTX 5090: reads the text in a test image
+#                  correctly, single-stream speed unchanged.
+- name: nvfp4-basalt-nvidia-rtx5090
+  display_name_zh_cn: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
+  display_name_en: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: jesdga/Qwen4-35B-A3B-Basalt
+        revision: 6c7102b35b5ab96076652f771ad25fb6df8d5062
+  weight_bytes: 34386959675
+  gpus:
+    vendor: nvidia
+    cc: '12.0'
+  entrypoint:
+  - /opt/basalt/bin/basalt
+  - serve
+  args:
+  - ${GPUWORKS_MODEL_PATH}/Qwen4-35B-A3B-NVFP4.basalt
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --alias
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --kv
+  - int8
+  - --ple-io
+  - ram
+  - --max-context
+  - '262144'
+  - --vision
+  - dynamic
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("Basalt serves Qwen4-35B-A3B on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a 32 GB card to keep every expert resident")
+          return accept(gpu_memory_mib_per_device=28672)
+  api:
+    # The pack carries its own tokenizer; benchmarks read the checkpoint's.
+    tokenizer_ref: hf://Qwen/Qwen4-35B-A3B@c06f0c19d9411aba77f8d5948f69ae825c7161cb
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    # /metrics answers Prometheus text under basalt_* names when the scraper
+    # asks for text/plain (JSON for the server's own stats page otherwise).
+    metrics:
+      endpoint: /metrics
+      map:
+        basalt_requests_running: requests_running
+        basalt_requests_waiting: requests_waiting
+        basalt_requests_finished_total: requests_success_total
+        basalt_prompt_tokens_total: prompt_tokens_total
+        basalt_generation_tokens_total: generation_tokens_total
+        basalt_prefix_cache_query_tokens_total: kv_queries_total
+        basalt_prefix_cache_hit_tokens_total: kv_hits_total
+        basalt_draft_tokens_total: spec_draft_tokens_total
+        basalt_draft_tokens_accepted_total: spec_accepted_tokens_total
+        basalt_time_to_first_token_seconds: ttft_seconds
+        basalt_time_per_output_token_seconds: tpot_seconds
+        basalt_request_duration_seconds: e2e_seconds
+    # The last event of every reply carries llama.cpp-style timings beside
+    # usage: prompt_ms is the prompt's reading, predicted_ms the generation.
+    request_stats:
+      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
+      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
+# qwen4_fast (https://github.com/chenwainuo/qwen4_fast, Apache-2.0): a single-card
+# C++/CUDA engine for this model with DFlash2 speculative decoding, served by the
+# project's own OpenAI-compatible server (tools/serve.py). The image is the
+# official v0.4.0 release binaries on the CUDA 12.8 runtime
+# (build/qwen4fast-runner). The server drives one engine process and answers
+# one request at a time: further requests wait their turn, so this is a
+# single-user profile. No image input.
+# The weights are the author's pre-packed repository (ModelScope copy under
+# gpuworks, unmodified); each profile mounts only its own folder:
+#   nvfp4/   the Blackwell pack: NVFP4 experts, MXFP6/MXFP8 attention and shared
+#            weights with --fp6 (the author's zero-loss setting), an exact BF16
+#            output head, DFlash2, and the n-gram table as FP8 shards that the
+#            engine pins in host RAM (20.5 GB);
+#   --kv fp8 with --max-seq 262144: the author's recommended long-context
+#            setting on 32 GB. Weights, KV and CUDA graphs are allocated up
+#            front: the engine reports 29.4 of 31.4 GiB in use, so the profile
+#            asks for 28.5 GiB, within the default utilization of a 32 GB card,
+#            and needs the card to itself.
+- name: nvfp4-qwen4fast-nvidia-rtx5090
+  display_name_zh_cn: RTX 5090 · NVFP4 · qwen4_fast · DFlash2 · 单用户
+  display_name_en: RTX 5090 · NVFP4 · qwen4_fast · DFlash2 · single user
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda12.8-qwen4fast0.4.0-r1
+  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
+  # without a proxy, then the image itself.
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-qwen4fast0.4.0-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+        revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+        subfolder: nvfp4
+    - huggingface:
+        repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+        revision: 19470ce0e2f23c891123b288879d9396980a437e
+        subfolder: nvfp4
+  weight_bytes: 44569625832
+  gpus:
+    vendor: nvidia
+    cc: '12.0'
+  entrypoint:
+  - /opt/qwen4_fast/.venv/bin/python3
+  - /opt/qwen4_fast/tools/serve.py
+  args:
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --model-id
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --models-dir
+  - ${GPUWORKS_MODEL_PATH}
+  - --tokenizer
+  - /models/tokenizer/tokenizer-compat
+  - --track
+  - nvfp4
+  - --fp6
+  - --kv
+  - fp8
+  - --max-seq
+  - '262144'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: nvfp4
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: nvfp4
+    weight_bytes: 44569625832
+    mount_path: /models/qwen4_fast
+  - name: tokenizer
+    role: auxiliary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: tokenizer-compat
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: tokenizer-compat
+    weight_bytes: 23897466
+    mount_path: /models/tokenizer
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("qwen4_fast serves Qwen4-35B-A3B on exactly 1 GPU")
+          if gpu.min_memory_gib < 31:
+              return reject("needs a 32 GB card to keep every expert resident")
+          return accept(gpu_memory_mib_per_device=29184)
+  api:
+    tokenizer_ref: hf://Qwen/Qwen4-35B-A3B@c06f0c19d9411aba77f8d5948f69ae825c7161cb
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same engine for 24 GB Ampere and Ada cards (RTX 3090, RTX 4090, A10,
+# L4, ...): qwen4_fast_iq (sm_86 / sm_89) reads the author's 4-bit GGUF
+# I-quant pack ud_iq4_xs/ (every expert resident, 20.6 GB), the IQ4_NL
+# n-gram table from iq3_xxs/ in pinned host RAM (11.5 GB), DFlash2 quantized
+# to Q4 and INT8 KV for 128K context (21.5 of 23.5 GiB on an RTX 4090; INT4
+# KV reaches 256K but let a stray </think> into an answer). The files live in
+# different folders of the repository, so each is its own component and the
+# engine command is given whole through --engine-cmd; serve.py still adds
+# --allow-sampling. One request at a time, as above.
+- name: iq4xs-qwen4fast-nvidia-24g
+  display_name_zh_cn: 24 GB 卡 · IQ4_XS · qwen4_fast · DFlash2 · 单用户
+  display_name_en: 24 GB cards · IQ4_XS · qwen4_fast · DFlash2 · single user
+  scenario: latency
+  engine: callable
+  image: quay.io/gpuworks/gpuworks-runner:cuda12.8-qwen4fast0.4.0-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-qwen4fast0.4.0-r1
+  weights:
+    quantization: gguf
+    sources:
+    - modelscope:
+        repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+        revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+        subfolder: ud_iq4_xs
+    - huggingface:
+        repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+        revision: 19470ce0e2f23c891123b288879d9396980a437e
+        subfolder: ud_iq4_xs
+  weight_bytes: 20583333184
+  gpus:
+    vendor: nvidia
+    cc: 8.6..8.9
+  entrypoint:
+  - /opt/qwen4_fast/.venv/bin/python3
+  - /opt/qwen4_fast/tools/serve.py
+  args:
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --model-id
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --tokenizer
+  - /models/tokenizer/tokenizer-compat
+  - --engine-cmd
+  - /opt/qwen4_fast/qwen4_fast_iq --model ${GPUWORKS_MODEL_PATH}/ud_iq4_xs/qwen4_ud_iq4xs.q4iq --ple-gguf /models/ngram/iq3_xxs/Qwen4-35B-A3B-ngram-IQ4_NL.gguf --dflash /models/dflash2/iq3_xxs/dflash2_q4.q4iq --max-seq 131072 --kv int8 --serve-stdin
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: gguf
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: ud_iq4_xs
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: ud_iq4_xs
+    weight_bytes: 20583333184
+    mount_path: /models/qwen4_fast
+  - name: ngram
+    role: auxiliary
+    weights:
+      quantization: gguf
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: iq3_xxs/Qwen4-35B-A3B-ngram-IQ4_NL.gguf
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: iq3_xxs/Qwen4-35B-A3B-ngram-IQ4_NL.gguf
+    weight_bytes: 11520258240
+    mount_path: /models/ngram
+  - name: dflash2
+    role: auxiliary
+    weights:
+      quantization: gguf
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: iq3_xxs/dflash2_q4.q4iq
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: iq3_xxs/dflash2_q4.q4iq
+    weight_bytes: 421546496
+    mount_path: /models/dflash2
+  - name: tokenizer
+    role: auxiliary
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-qwen4_fast
+          revision: a0c4d7ce7ecd25a3aba918aa8aa2cea7722bdee9
+          subfolder: tokenizer-compat
+      - huggingface:
+          repo_id: chenwainuo/Qwen4-35B-A3B-qwen4_fast
+          revision: 19470ce0e2f23c891123b288879d9396980a437e
+          subfolder: tokenizer-compat
+    weight_bytes: 23897466
+    mount_path: /models/tokenizer
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("qwen4_fast serves Qwen4-35B-A3B on exactly 1 GPU")
+          if gpu.min_memory_gib < 22:
+              return reject("needs a 24 GB card to keep every expert resident")
+          return accept(gpu_memory_mib_per_device=21504)
+  api:
+    tokenizer_ref: hf://Qwen/Qwen4-35B-A3B@c06f0c19d9411aba77f8d5948f69ae825c7161cb
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-vllm-h20-3e-tp1-1m-dflash2
+  display_name_zh_cn: H20-3e · 单卡 · 1M · FP8 KV · vLLM DFlash2
+  display_name_en: H20-3e · Single GPU · 1M · FP8 KV · vLLM DFlash2
+  scenario: latency
+  engine: vllm
+  image: vllm/vllm-openai@sha256:5db74326d369be645e368454e81e0fd46e5bc0b383996254838bd776ebcd88ae
+  weights:
+    quantization: fp8
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+  weight_bytes: 60183664954
+  gpus:
+    vendor: nvidia
+    name: '(^|[^A-Za-z0-9])H20[- ]3e([^A-Za-z0-9]|$)'
+  args:
+  - --max-model-len
+  - '1048576'
+  # The 12-token QSA indexer ring must divide the attention block size.
+  - --block-size
+  - '2304'
+  - --max-num-seqs
+  - '8'
+  - --gpu-memory-utilization
+  - '0.88'
+  - --max-num-batched-tokens
+  - '8192'
+  - --enable-prefix-caching
+  - --kv-cache-dtype
+  - fp8
+  - --attention-config.indexer_kv_dtype
+  - fp8
+  - --trust-remote-code
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - qwen4
+  - --enable-auto-tool-choice
+  - --speculative-config
+  - '{"method":"dflash","model":"/models/draft","num_speculative_tokens":7}'
+  env:
+    VLLM_USE_RUST_FRONTEND: '1'
+    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: fp8
+      sources:
+      - modelscope:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+      - huggingface:
+          repo_id: Qwen/Qwen4-35B-A3B-FP8
+          revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    weight_bytes: 60183664954
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  assets:
+  - file: assets/qwen4-vllm-dflash2.tar.gz
+    sha256: f023d6323610bd969fd84d191904622f001999a23b6d13a44857345480f35169
+    size_bytes: 3193
+    unpack_to: /opt/gpuworks/qwen4-vllm-dflash2
+  pre_start_script: python3 /opt/gpuworks/qwen4-vllm-dflash2/apply.py
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this recipe runs on one H20-3e on one node")
+          # A 140 GiB card at 0.88 has just over 123 GiB in the planner.
+          return accept(gpu_memory_mib_per_device=125952, variables={"TP_SIZE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Atlas (https://github.com/Atlas-Inf/atlas, AGPL-3.0-only): a ~75 MB pure Rust
+# + CUDA/HIP inference engine with zero Python dependencies, built for NVIDIA
+# DGX Spark / RTX Spark (GB10, sm_121) and AMD Ryzen AI Max (Strix Halo,
+# gfx1151). Cold start to /health takes ~18-25 s (no Python warmup or JIT).
+#
+# Single-node NVIDIA GB10 (DGX Spark / RTX Spark N1X, 128 GB unified memory):
+# RadixArk's NVFP4 checkpoint paired with RadixArk/Qwen4-35B-A3B-Dflash2
+# (gamma=8, window=2048), pure BF16 KV cache, 128K context, up to 32 concurrent
+# sequences. Atlas sha-9952656 applies the verified GB10 auto-profile at
+# startup with zero ATLAS_* environment variables required.
+- name: nvfp4-atlas-nvidia-gb10-dflash2
+  display_name_zh_cn: DGX Spark (GB10) · NVFP4 · Atlas · DFlash2
+  display_name_en: DGX Spark (GB10) · NVFP4 · Atlas · DFlash2
+  scenario: latency
+  engine: callable
+  image: ghcr.io/atlas-inf/atlas-gb10:sha-9952656@sha256:339657e5eda715b54eea7ae8067ba2579b66b0cc48453da4124a97ae291440ea
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    name: (?:DGX[ _-]?Spark|GB10|RTX[ _-]?Spark)
+  entrypoint:
+  - spark
+  - serve
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --kernel-target
+  - qwen4-35b-a3b
+  - --gpu-memory-utilization
+  - '0.85'
+  - --oom-guard-mb
+  - '4096'
+  - --kv-cache-dtype
+  - bf16
+  - --lm-head-dtype
+  - fp8
+  - --max-seq-len
+  - '131072'
+  - --max-prefill-tokens
+  - '16384'
+  - --max-num-seqs
+  - '32'
+  - --max-batch-size
+  - '32'
+  - --ssm-cache-slots
+  - '32'
+  - --enable-prefix-caching=true
+  - --fast-load-prefetch-shards
+  - --dflash
+  - --draft-model
+  - /models/draft
+  - --dflash-gamma
+  - '8'
+  - --dflash-window-size
+  - '2048'
+  - --request-timeout
+  - '3600'
+  - --no-tui
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790326352
+    mount_path: /models/draft
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this Atlas recipe runs on 1 GB10 / RTX Spark node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs a 128 GB unified-memory GB10 / RTX Spark node")
+          return accept(gpu_memory_mib_per_device=73728)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        atlas_requests_active: requests_running
+        atlas_requests_total: requests_success_total
+        atlas_prompt_tokens_total: prompt_tokens_total
+        atlas_decoded_tokens_total: generation_tokens_total
+        atlas_time_to_first_token_seconds: ttft_seconds
+        atlas_prefix_cache_hit_rate: kv_hit_rate_instant
+        atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
+        'vllm:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
+        'vllm:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
+# Single-node NVIDIA GB10 (DGX Spark / RTX Spark N1X) with Qwen4's native MTP
+# head (K=2, --num-drafts 2) instead of an external DFlash2 drafter: no second
+# weight repository required, same zero-env GB10 auto-profile, up to 32
+# concurrent sequences.
+- name: nvfp4-atlas-nvidia-gb10
+  display_name_zh_cn: DGX Spark (GB10) · NVFP4 · Atlas · MTP
+  display_name_en: DGX Spark (GB10) · NVFP4 · Atlas · MTP
+  scenario: balanced
+  engine: callable
+  image: ghcr.io/atlas-inf/atlas-gb10:sha-9952656@sha256:339657e5eda715b54eea7ae8067ba2579b66b0cc48453da4124a97ae291440ea
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    name: (?:DGX[ _-]?Spark|GB10|RTX[ _-]?Spark)
+  entrypoint:
+  - spark
+  - serve
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --kernel-target
+  - qwen4-35b-a3b
+  - --gpu-memory-utilization
+  - '0.85'
+  - --oom-guard-mb
+  - '4096'
+  - --kv-cache-dtype
+  - bf16
+  - --lm-head-dtype
+  - fp8
+  - --max-seq-len
+  - '131072'
+  - --max-prefill-tokens
+  - '16384'
+  - --max-num-seqs
+  - '32'
+  - --max-batch-size
+  - '32'
+  - --ssm-cache-slots
+  - '32'
+  - --enable-prefix-caching=true
+  - --fast-load-prefetch-shards
+  - --speculative
+  - --num-drafts
+  - '2'
+  - --request-timeout
+  - '3600'
+  - --no-tui
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this Atlas recipe runs on 1 GB10 / RTX Spark node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs a 128 GB unified-memory GB10 / RTX Spark node")
+          return accept(gpu_memory_mib_per_device=73728)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        atlas_requests_active: requests_running
+        atlas_requests_total: requests_success_total
+        atlas_prompt_tokens_total: prompt_tokens_total
+        atlas_decoded_tokens_total: generation_tokens_total
+        atlas_time_to_first_token_seconds: ttft_seconds
+        atlas_prefix_cache_hit_rate: kv_hit_rate_instant
+        atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
+# Single-node NVIDIA GB10 (DGX Spark / RTX Spark N1X, 128 GB unified memory):
+# ALDRISE Engine V8.1 (Apache-2.0, Aldrise/aldrise-qwen4-spark c8e2537f), the
+# fastest single-Spark Qwen4-35B-A3B engine on SparkModelBench as of
+# 2026-12-14. It changes the arithmetic: RadixArk's NVFP4 checkpoint for
+# prefill; for decode the OSAQ-295 QTIP expert pair, K7 dense projections, a
+# 4-bit PLE table, a PCA-32 lm-head certificate and Top-12 routing while the
+# model reasons (Top-8 for prompts and answers); FP8 KV; four DSpark-24
+# drafters plus SAM/Spancast proposals. One C++/CUDA engine process and the
+# release's Python HTTP front end (OpenAI and Anthropic APIs, images, tools)
+# share a Unix socket in this container; 1M context, 8 sequences. Steady state
+# after start is about 68 GB; the KV cache is mapped on demand (about 10 GB
+# per 1M tokens). Measured on one DGX Spark (see README): 32K cold prefill
+# 15.1K tok/s, code decode 247-315 tok/s at concurrency 1.
+- name: nvfp4-aldrise-nvidia-gb10
+  display_name_zh_cn: DGX Spark (GB10) · NVFP4 + QTIP · ALDRISE · 有损加速
+  display_name_en: DGX Spark (GB10) · NVFP4 + QTIP · ALDRISE · lossy speed-up
+  scenario: latency
+  engine: callable
+  image: gpuworks/aldrise-qwen4-spark:c8e2537f-r1
+  image_sources:
+  - docker.io/gpuworks/aldrise-qwen4-spark:c8e2537f-r1
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/aldrise-qwen4-spark:c8e2537f-r1
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: nvidia
+    name: (?:DGX[ _-]?Spark|GB10|RTX[ _-]?Spark)
+  memlock_unlimited: true
+  docker_args:
+  # The engine and the HTTP front end meet on a Unix socket under /dev/shm.
+  - --ipc=host
+  entrypoint:
+  - bash
+  - /opt/aldrise/serve.sh
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - /cal
+  - ${GPUWORKS_API_HOST}
+  - ${GPUWORKS_API_PORT}
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  components:
+  - name: target
+    role: primary
+    weights:
+      quantization: nvfp4
+      sources:
+      - huggingface:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
+    mount_path: /model
+  # ALDRISE's V8 sidecars. The ModelScope mirror holds the 36 files this
+  # launcher reads (osaq295 expert pair, PLE, K7 dense, PCA-32, the four
+  # DSpark-24 specialists), each matching the release's SHA256SUMS; the
+  # Hugging Face release also carries the osaq10/mip1 pairs and a BF16 dense
+  # copy (about 82 GB in all).
+  - name: sidecars
+    role: auxiliary
+    weights:
+      quantization: qtip
+      sources:
+      - modelscope:
+          repo_id: gpuworks/Qwen4-35B-A3B-ALDRISE-SM121
+          revision: 6c057d848c11bac688977713edf55bf65c1f38aa
+      - huggingface:
+          repo_id: ALDRISE/Qwen4-35B-A3B-ALDRISE-SM121
+          revision: c3ec3195aad055550da53d7508ea34936b79fd0b
+    weight_bytes: 36802566396
+    mount_path: /cal
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      # The engine's own preflight plans 78.8 GiB at 1M context and 8
+      # sequences (43.9 weights, 11.1 FP8 KV, 4.0 drafters, the rest
+      # scratch, graphs and state); about 68 GB is resident right after start.
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("ALDRISE runs Qwen4-35B-A3B on 1 GB10 / RTX Spark node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs a 128 GB unified-memory GB10 / RTX Spark node")
+          return accept(gpu_memory_mib_per_device=81920)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      inherit: vllm
+      map:
+        q4_batch:active_requests: requests_running
+        q4_batch:waiting_requests: requests_waiting
+# https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B#24-zhenwu-ppu-m890--810e
+# Estimated startup per device: 57 GiB rounded-up FP8 weights plus 8 GiB overhead.
+- name: fp8-sglang-ppu-m890p
+  display_name_zh_cn: PPU M890P · FP8 · 1–2 卡 · 128K
+  display_name_en: PPU M890P · FP8 · 1–2 cards · 128K
+  scenario: balanced
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1@sha256:c152a364848383beb297702d9a47fb01849f5f20abaa407372ad9e3ce6d4d39b
+  weights:
+    quantization: fp8
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+  weight_bytes: 60183664954
+  gpus:
+    vendor: ppu
+    name: '(^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)'
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - auto
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Each routed expert has four 128-wide FP8 scale blocks across its 512-wide intermediate dimension.
+          if gpu.nnodes != 1 or gpu.count not in (1, 2):
+              return reject("requires one or two M890P cards on one node")
+          if gpu.min_memory_gib < 128:
+              return reject("requires at least 128 GiB per M890P")
+          return accept(gpu_memory_mib_per_device=66560, variables={"TP_SIZE": gpu.count})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=m890&variant=default
+- name: fp8-vllm-ppu-m890p
+  display_name_zh_cn: PPU M890P · FP8 · 1–2 卡 · MTP 3
+  display_name_en: PPU M890P · FP8 · 1–2 cards · MTP 3
+  scenario: balanced
+  engine: vllm
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/vllm:sail-qwen4-35b-a3b@sha256:cd8a4432dc1b6f9eeb6457d5de61c76281c3619568c4f9c9cee0b26da999a335
+  weights:
+    quantization: fp8
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+  weight_bytes: 60183664954
+  gpus:
+    vendor: ppu
+    name: '(^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)'
+  entrypoint: [bash, /opt/fly-tiger/entrypoint.sh, vllm, serve]
+  args:
+  - --trust-remote-code
+  - --enable-prefix-caching
+  - --tensor-parallel-size
+  - '${TP_SIZE}'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --speculative-config
+  - '{"method":"mtp","num_speculative_tokens":3}'
+  env:
+    VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+    VLLM_USE_RUST_FRONTEND: '1'
+  memlock_unlimited: true
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Each routed expert has four 128-wide FP8 scale blocks across its 512-wide intermediate dimension.
+          if gpu.nnodes != 1 or gpu.count not in (1, 2):
+              return reject("requires one or two M890P cards on one node")
+          if gpu.min_memory_gib < 128:
+              return reject("requires at least 128 GiB per M890P")
+          return accept(gpu_memory_mib_per_device=66560, variables={"TP_SIZE": gpu.count})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# T-Head PPU ZW810E (96 GB), the SGLang cookbook's PPU setting with its
+# SAIL image (SGLang 0.5.23+qwen4, PPU SDK 2.2.1): BF16 weights, the FA3
+# attention backend, 128K context, tensor parallel over the cards given (one
+# or two). SGLang offloads the n-gram table to pinned host memory by default.
+# Measured on 810E: one card holds 66.7 GB of weights, a BF16 KV pool of
+# 394,112 tokens and up to 22 running requests; two cards hold 34 GB each,
+# 2.43M KV tokens and up to 148 requests. The image has no qwen4 tool-call
+# parser; `auto` resolves to Qwen4's format. The first start captures prefill
+# CUDA graphs for about 6.5 minutes (about 9 minutes to ready).
+- name: bf16-sglang-ppu-810e
+  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡
+  display_name_en: PPU 810E · BF16 · 1–2 cards
+  scenario: balanced
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same recipe on two cards with the native 1M context: tensor parallel 2
+# leaves a 2.43M-token BF16 KV pool (measured), so two full 1M requests fit.
+- name: bf16-sglang-ppu-810e-tp2-1m
+  display_name_zh_cn: PPU 810E · BF16 · 2 卡 · 1M 上下文
+  display_name_en: PPU 810E · BF16 · 2 cards · 1M context
+  scenario: balanced
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '1048576'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs tensor parallel over exactly 2 cards on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# The same recipe with MTP (NEXTN, 3 steps, 4 draft tokens). Measured on one
+# card: accept length 2.9 on GSM8K text and single-stream decoding about 1.7x
+# faster; the MTP state caps one card at 9 running requests and startup takes
+# about 12 minutes.
+- name: bf16-sglang-ppu-810e-mtp
+  display_name_zh_cn: PPU 810E · BF16 · 1–2 卡 · MTP
+  display_name_en: PPU 810E · BF16 · 1–2 cards · MTP
+  scenario: latency
+  engine: sglang
+  image: egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/sglang:sail-qwen4-35b-a3b-ppu2.2.1
+  weights:
+    quantization: bf16
+    sources:
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: b8b2194032c3a557c617217f12fa0cad4d9ca46a
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B
+        revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+  weight_bytes: 113664855284
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?810E([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --attention-backend
+  - fa3
+  - --mem-fraction-static
+  - '0.85'
+  - --context-length
+  - '131072'
+  - --reasoning-parser
+  - qwen4
+  - --tool-call-parser
+  - auto
+  - --enable-metrics
+  - --enable-cache-report
+  - --speculative-algorithm
+  - NEXTN
+  - --speculative-num-steps
+  - '3'
+  - --speculative-eagle-topk
+  - '1'
+  - --speculative-num-draft-tokens
+  - '4'
+  env:
+    SGLANG_JIT_DEEPGEMM_PRECOMPILE: '0'
+    SGLANG_SAIL_PLA_CUDA: '1'
+    # This SGLang build's detokenizer process calls logging.config without
+    # importing it, so the platform-provided logging config crashes it; an
+    # explicit empty value keeps SGLang on its default logging.
+    SGLANG_LOGGING_CONFIG_PATH: ''
+  start_timeout_sec: 3600
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          # Two KV heads: tensor parallel 1 or 2, one card per rank.
+          if gpu.nnodes != 1 or gpu.count > 2:
+              return reject("Qwen4-35B-A3B has 2 KV heads; this recipe runs tensor parallel 1 or 2 on one node")
+          if gpu.min_memory_gib < 90:
+              return reject("needs 96 GB PPU-ZW810E cards")
+          return accept(gpu_memory_mib_per_device=81920, variables={"TP_SIZE": gpu.count, "SP_DEGREE": 1})
   api:
     health_endpoint: /health
     operations:
@@ -1758,10 +2622,36 @@ specs:
   - '{"cpu_offload":true,"dp_shared_memory":false}'
   - --additional-config
   - '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"enable_shared_expert_dp":true}'
-  # The W4A8 repository ships no chat template; without this every chat request
-  # is rejected with 400. The asset is the official Qwen4 template.
-  - --chat-template
-  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
+  # The pinned 910B image selects native Qwen4 chat encoding for
+  # Qwen4MoeForConditionalGeneration and rejects an explicit template in that
+  # mode. The older Qwen4ExpForConditionalGeneration checkpoint needs Jinja.
+  # GPUWorks may reuse either revision, so read the mounted checkpoint.
+  entrypoint: &qwen4_910b_chat_entrypoint
+  - python3
+  - -c
+  - |
+    import json
+    import os
+    import sys
+    from pathlib import Path
+
+    model_path, *engine_args = sys.argv[1:]
+    # An engine Cmd override can supply only flags. The mounted model path
+    # is still available even when the engine-generated argv was replaced.
+    if engine_args and not engine_args[0].startswith("-"):
+        model_path, *engine_args = engine_args
+
+    with (Path(model_path) / "config.json").open(encoding="utf-8") as config:
+        architectures = json.load(config).get("architectures") or []
+
+    if architectures[:1] == ["Qwen4ExpForConditionalGeneration"] and not any(
+        arg.partition("=")[0].replace("_", "-") == "--chat-template"
+        for arg in engine_args
+    ):
+        engine_args.extend(("--chat-template", "/opt/gpuworks/qwen4-35b-a3b/chat_template.txt"))
+
+    os.execvp("vllm", ["vllm", "serve", model_path, *engine_args])
+  - ${GPUWORKS_MODEL_PATH}
   # Delivered as one archive unpacked to a directory: a single-file mount is not
   # reliable on udocker nodes.
   assets:
@@ -1799,8 +2689,8 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-# The same Ascend recipe with the community DFlash2 draft (RadixArk) instead
-# of MTP. The 0-day image registers the dflash method but refuses it for this
+# Use the community DFlash2 draft (RadixArk) with the 910B 0-day image.
+# The image registers the dflash method but refuses it for this
 # model and gives the drafter no KV bank of its own, so the recipe overlays four
 # files of the pinned image - the upstream patches ported to it. (The fifth
 # patch of the outer-image set has no counterpart here: this image's indexer has
@@ -1820,8 +2710,8 @@ specs:
     sources:
     - modelscope:
         repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
-        revision: f754bbe11ea036bd9f7860334b657d924e908c58
-  weight_bytes: 48891416680
+        revision: 38624b4d86e3a9ee769016d2336d23a7b4851793
+  weight_bytes: 48915313771
   # Measured on this image: 13.97 GiB of weights per card for the target plus the
   # draft. planning counts the draft again from its component weight_bytes, so
   # this states the target alone: 13.97 GiB less the draft's 0.37 GiB share.
@@ -1864,13 +2754,9 @@ specs:
   - '{"cpu_offload":true,"dp_shared_memory":false}'
   - --additional-config
   - '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"enable_shared_expert_dp":true}'
-  # The W4A8 repository ships no chat template; without this every chat request
-  # is rejected with 400. The asset is the official Qwen4 template.
-  - --chat-template
-  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
-  # One archive, unpacked to a directory: the chat template, the four overlay
-  # files and the installer that puts them over the image's own sources. One
-  # single-file mount per overlay file would not survive udocker nodes, where
+  entrypoint: *qwen4_910b_chat_entrypoint
+  # Ship the chat template, four overlay files and installer in one directory.
+  # A single-file mount per overlay file would not survive udocker nodes, where
   # only directory mounts are reliable. The installer checks every
   # target against the digest the pinned image ships, so an image change fails
   # the start instead of running a half-patched engine.
@@ -1890,8 +2776,8 @@ specs:
       sources:
       - modelscope:
           repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
-          revision: f754bbe11ea036bd9f7860334b657d924e908c58
-    weight_bytes: 48891416680
+          revision: 38624b4d86e3a9ee769016d2336d23a7b4851793
+    weight_bytes: 48915313771
     mount_path: /model
   - name: draft
     role: speculative_draft
@@ -1901,7 +2787,7 @@ specs:
       sources:
       - modelscope:
           repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
-          revision: c26c07b19f3df0b45ca6bdf92b43ed3b2a102dd5
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
     weight_bytes: 790334473
     mount_path: /draft
   env:
@@ -1928,6 +2814,122 @@ specs:
           # (59,649 MiB on card 0, 59,593 MiB on card 1) because torch's reserved pool
           # fragments; the engine still runs.
           return accept(gpu_memory_mib_per_device=58900, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+# Ascend 910B4 32 GiB DFlash2 profile for 128K context.
+- name: w4a8-vllm-ascend-910b-tp2-dflash2-32g
+  display_name_zh_cn: 910B4 (A2) · 32 GiB × 2 · W4A8 · DFlash2 · 128K
+  display_name_en: 910B4 (A2) · 32 GiB × 2 · W4A8 · DFlash2 · 128K
+  scenario: latency
+  engine: vllm
+  image: quay.io/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  image_sources:
+  - quay.nju.edu.cn/ascend/vllm-ascend@sha256:bd18973e7c9131dc6ce75437fb41178314becddecdcb71f313190c12d325ddd1
+  weights:
+    quantization: w4a8
+    sources:
+    - modelscope:
+        repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+        revision: 38624b4d86e3a9ee769016d2336d23a7b4851793
+  weight_bytes: 48915313771
+  # Measured on this image: 13.97 GiB of weights per card for the target plus the
+  # draft. planning counts the draft again from its component weight_bytes, so
+  # this states the target alone: 13.97 GiB less the draft's 0.37 GiB share.
+  runtime_weight_bytes: 29210072580
+  gpus:
+    vendor: ascend
+    # Some agents report only the 910B family. Placement checks both cards' capacity.
+    name: (^|[^A-Za-z0-9])910B4?([^A-Za-z0-9]|$)
+  # The engine pins the offloaded n-gram table in host memory.
+  shm_bytes: 34359738368
+  memlock_unlimited: true
+  # The floor for the wait; the env below raises it to the engine's own deadline
+  # plus a 30 s probe margin (see the MTP tier above).
+  start_timeout_sec: 10800
+  args:
+  - --trust-remote-code
+  - --quantization
+  - ascend
+  - --tensor-parallel-size
+  - '2'
+  - --enable-expert-parallel
+  - --max-model-len
+  - '131072'
+  - --max-num-seqs
+  - '16'
+  - --max-num-batched-tokens
+  - '4096'
+  - --gpu-memory-utilization
+  - '0.90'
+  - --enable-prefix-caching
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --compilation-config
+  - '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+  - --speculative-config
+  - '{"method":"dflash","model":"/draft","num_speculative_tokens":7}'
+  - --engram-config
+  - '{"cpu_offload":true,"dp_shared_memory":false}'
+  - --additional-config
+  - '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"enable_shared_expert_dp":true}'
+  entrypoint: *qwen4_910b_chat_entrypoint
+  pre_start_argv:
+  - /bin/bash
+  - /opt/gpuworks/qwen4-35b-a3b/install.sh
+  assets:
+  - file: assets/qwen4-35b-a3b-dflash2-runtime.tar.gz
+    sha256: 2bce1ab6fa9b827492ad07fc385230c9934fb0c8b3f7970b15573a365a669b45
+    size_bytes: 66640
+    unpack_to: /opt/gpuworks/qwen4-35b-a3b
+  components:
+  - name: primary
+    role: primary
+    weights:
+      quantization: w4a8
+      sources:
+      - modelscope:
+          repo_id: Eco-Tech/Qwen4-35B-A3B-w4a8
+          revision: 38624b4d86e3a9ee769016d2336d23a7b4851793
+    weight_bytes: 48915313771
+    mount_path: /model
+  - name: draft
+    role: speculative_draft
+    model_id: radixark/qwen4-35b-a3b-dflash2
+    weights:
+      quantization: bf16
+      sources:
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-Dflash2
+          revision: 16015839bf4aeba5744c1e8124d600c957d67210
+    weight_bytes: 790334473
+    mount_path: /draft
+  env:
+    HCCL_BUFFSIZE: '1024'
+    HCCL_OP_EXPANSION_MODE: AIV
+    PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+    OMP_PROC_BIND: 'false'
+    OMP_NUM_THREADS: '1'
+    OPENBLAS_NUM_THREADS: '1'
+    TASK_QUEUE_ENABLE: '1'
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '3000'
+    VLLM_ENGINE_READY_TIMEOUT_S: '36000'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.nnodes != 1 or gpu.count != 2:
+              return reject("this recipe runs on exactly 2 NPUs of one node")
+          if gpu.memories_gib != [32.0, 32.0]:
+              return reject("both NPUs must have 32 GiB")
+          # Keep the reservation below 90% of a 32 GiB device.
+          return accept(gpu_memory_mib_per_device=29400, variables={"GPU_COUNT": gpu.count, "TP_SIZE": 2, "SP_DEGREE": 1})
   api:
     health_endpoint: /health
     operations:
@@ -3501,7 +4503,7 @@ specs:
 # that image is a v6 code object (EI_ABIVERSION 4) while the driver on the BW
 # box we have (6.3.31-V1.5.3.beta) loads only v5, so each forward dies with
 # hipErrorNoBinaryForGpu -- see the README. It needs a node whose driver ships
-# with DTK 26.10; on the older driver use the SGLang int8 recipes below, which
+# with DTK 26.10; on the older driver use the SGLang int8 recipes above, which
 # are measured.
 #
 # Why W4A8 is a memory recipe and not a compute one on this card: of the 35B
@@ -3830,157 +4832,117 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-# Basalt (https://github.com/jesdga95/basalt, MIT): a single-card engine for
-# Blackwell (sm_120) that serves Qwen4-35B-A3B from its own one-file pack:
-# calibrated NVFP4 routed experts, int8 dense projections and output head, FP8
-# hyper-connections, an IQ4_NL n-gram table, the vision tower and both drafters
-# (the model's MTP layer and RadixArk's DFlash 2, the default on one card).
-# Drafted tokens are verified: greedy output is bitwise the same with drafting
-# on or off. The image is the official 0.7.0 release archive on the CUDA 13.0
-# runtime (build/basalt-runner); the pack's ModelScope copy is an older format
-# that 0.7.0 does not read, so the weights come from Hugging Face only.
-#   --kv int8      the engine's recommended KV format;
-#   --ple-io ram   the n-gram table's rows from host RAM (about 11 GiB) instead
-#                  of reading them from the pack on disk, as upstream measures;
-#   --max-context  262144 (default 8192): KV cells come from one pool that grows
-#                  with each conversation, so the cap costs no memory up front.
-- name: nvfp4-basalt-nvidia-rtx5090
-  display_name_zh_cn: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
-  display_name_en: RTX 5090 / RTX PRO 6000 · NVFP4 · Basalt · DFlash2
+# AMD Ryzen AI Max (Strix Halo, gfx1151, 64 GB or 128 GB unified memory):
+# Atlas's published native HIP image (~497 MB compressed, zero Python
+# dependencies); GPUWorks does not build or publish it. Demand-pages the 20B
+# n-gram PLE table with a 2 GiB cache and uses the memory-neutral unified MoE
+# layout (ATLAS_MOE_TRANSPOSE_SAFETY_MB=20480) so the full NVFP4 backbone + DFlash2 drafter + 40K BF16 KV cache fit inside
+# 64 GB and 128 GB hosts alike. Prefix caching stays off under DFlash2 so the
+# drafter keeps full acceptance across repeated prefixes.
+- name: nvfp4-atlas-amd-ryzen-ai-max-dflash2
+  display_name_zh_cn: Ryzen AI Max 系列 · NVFP4 · Atlas · DFlash2
+  display_name_en: Ryzen AI Max series · NVFP4 · Atlas · DFlash2
   scenario: latency
   engine: callable
-  image: quay.io/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
-  # Pulled in this order (ADR 0038): SWR first, reachable from the mainland
-  # without a proxy, then the image itself.
-  image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda13.0-basalt0.7.0-r1
+  image: ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940
   weights:
     quantization: nvfp4
     sources:
     - huggingface:
-        repo_id: jesdga/Qwen4-35B-A3B-Basalt
-        revision: 6c7102b35b5ab96076652f771ad25fb6df8d5062
-  weight_bytes: 34386959675
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
   gpus:
-    vendor: nvidia
-    cc: '12.0'
+    vendor: amd
+    arch_id: gfx1151
   entrypoint:
-  - /opt/basalt/bin/basalt
+  - spark
   - serve
   args:
-  - ${GPUWORKS_MODEL_PATH}/Qwen4-35B-A3B-NVFP4.basalt
+  - ${GPUWORKS_MODEL_PATH}
   - --host
   - ${GPUWORKS_API_HOST}
   - --port
   - ${GPUWORKS_API_PORT}
-  - --alias
+  - --model-name
   - ${GPUWORKS_SERVED_MODEL_NAME}
-  - --kv
-  - int8
-  - --ple-io
-  - ram
-  - --max-context
-  - '262144'
-  start_timeout_sec: 1800
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          if gpu.count != 1 or gpu.nnodes != 1:
-              return reject("Basalt serves Qwen4-35B-A3B on exactly 1 GPU")
-          if gpu.min_memory_gib < 31:
-              return reject("needs a 32 GB card to keep every expert resident")
-          return accept(gpu_memory_mib_per_device=28672)
-  api:
-    # The pack carries its own tokenizer; benchmarks read the checkpoint's.
-    tokenizer_ref: hf://Qwen/Qwen4-35B-A3B@c06f0c19d9411aba77f8d5948f69ae825c7161cb
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-    # /metrics answers Prometheus text under basalt_* names when the scraper
-    # asks for text/plain (JSON for the server's own stats page otherwise).
-    metrics:
-      endpoint: /metrics
-      map:
-        basalt_requests_running: requests_running
-        basalt_requests_waiting: requests_waiting
-        basalt_requests_finished_total: requests_success_total
-        basalt_prompt_tokens_total: prompt_tokens_total
-        basalt_generation_tokens_total: generation_tokens_total
-        basalt_prefix_cache_query_tokens_total: kv_queries_total
-        basalt_prefix_cache_hit_tokens_total: kv_hits_total
-        basalt_draft_tokens_total: spec_draft_tokens_total
-        basalt_draft_tokens_accepted_total: spec_accepted_tokens_total
-        basalt_time_to_first_token_seconds: ttft_seconds
-        basalt_time_per_output_token_seconds: tpot_seconds
-        basalt_request_duration_seconds: e2e_seconds
-    # The last event of every reply carries llama.cpp-style timings beside
-    # usage: prompt_ms is the prompt's reading, predicted_ms the generation.
-    request_stats:
-      timings.prompt_ms: {to: prefill_seconds, scale: 0.001}
-      timings.predicted_ms: {to: decode_seconds, scale: 0.001}
-- name: fp8-vllm-h20-3e-tp1-1m-dflash2
-  display_name_zh_cn: H20-3e · 单卡 · 1M · FP8 KV · vLLM DFlash2
-  display_name_en: H20-3e · Single GPU · 1M · FP8 KV · vLLM DFlash2
-  scenario: latency
-  engine: vllm
-  image: vllm/vllm-openai@sha256:5db74326d369be645e368454e81e0fd46e5bc0b383996254838bd776ebcd88ae
-  weights:
-    quantization: fp8
-    sources:
-    - modelscope:
-        repo_id: Qwen/Qwen4-35B-A3B-FP8
-        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
-    - huggingface:
-        repo_id: Qwen/Qwen4-35B-A3B-FP8
-        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
-  weight_bytes: 60183664954
-  gpus:
-    vendor: nvidia
-    name: '(^|[^A-Za-z0-9])H20[- ]3e([^A-Za-z0-9]|$)'
-  args:
-  - --max-model-len
-  - '1048576'
-  # The 12-token QSA indexer ring must divide the attention block size.
-  - --block-size
-  - '2304'
-  - --max-num-seqs
-  - '8'
+  - --kernel-target
+  - qwen4-35b-a3b
   - --gpu-memory-utilization
-  - '0.88'
-  - --max-num-batched-tokens
-  - '8192'
-  - --enable-prefix-caching
+  - '0.75'
   - --kv-cache-dtype
+  - bf16
+  - --lm-head-dtype
   - fp8
-  - --attention-config.indexer_kv_dtype
-  - fp8
-  - --trust-remote-code
-  - --reasoning-parser
-  - qwen4
-  - --tool-call-parser
-  - qwen4
-  - --enable-auto-tool-choice
-  - --speculative-config
-  - '{"method":"dflash","model":"/models/draft","num_speculative_tokens":7}'
+  - --max-seq-len
+  - '40960'
+  - --max-prefill-tokens
+  - '2048'
+  - --max-batch-size
+  - '4'
+  - --ssm-cache-slots
+  - '10'
+  - --ssm-checkpoint-interval
+  - '2048'
+  - --dflash
+  - --draft-model
+  - /models/draft
+  - --dflash-gamma
+  - '8'
+  - --dflash-window-size
+  - '2048'
+  - --request-timeout
+  - '3600'
+  - --no-tui
   env:
-    VLLM_USE_RUST_FRONTEND: '1'
-    VLLM_ENGINE_READY_TIMEOUT_S: '1800'
+    ATLAS_QWEN4EXP_FP8_GDN: '0'
+    ATLAS_QWEN4EXP_BF16_GDN: '0'
+    ATLAS_QWEN4EXP_NVFP4_GDN_DECODE: '1'
+    ATLAS_QWEN4EXP_FP8_MHC: '1'
+    ATLAS_QWEN4EXP_BATCH_FAST: '1'
+    ATLAS_MTP_SPEC_THINK: '1'
+    ATLAS_QWEN4EXP_DRAFT_HEAD_NVFP4: '1'
+    ATLAS_QWEN4EXP_HC_FAST: '1'
+    ATLAS_QWEN4EXP_DECODE_GRAPH: '1'
+    ATLAS_QWEN4EXP_DECODE_GRAPH_WIDE: '1'
+    ATLAS_QWEN4EXP_DECODE_FUSE: '1'
+    ATLAS_QWEN4EXP_DECODE_FUSE_MASK: '5'
+    ATLAS_GEMV_VL2: '0'
+    ATLAS_PLE_FAULT_POOL: '1'
+    ATLAS_PLE_CACHE_GB: '2'
+    ATLAS_QWEN4EXP_PREFILL_HC: '1'
+    ATLAS_HIP_MOE_GROUPED_MIN_TOKENS: '32'
+    ATLAS_MOE_TRANSPOSE_SAFETY_MB: '20480'
+    ATLAS_FFN_SMALLM: '0'
+    ATLAS_W4A16_VARIANT: v1
+    ATLAS_W4A16_DP4A: '1'
+    ATLAS_SSM_TAIL_MIDCHUNK: '1'
+    ATLAS_MTP_GATE_REPROBE: '64'
+    ATLAS_KV_EXTERNAL_RESERVE_GB: '0'
+    ATLAS_DFLASH_SPEC_THINK: '1'
+    ATLAS_DFLASH_CTX_ASYNC_POS: '1'
+    ATLAS_DFLASH_ASYNC_UPLOADS: '1'
+    ATLAS_DFLASH_NVFP4_HEAD: '1'
+    ATLAS_DFLASH_CTX_NVFP4: '1'
+    ATLAS_DFLASH_CONV_TWIN: nvfp4
+    ATLAS_DFLASH_BATCH_DEPTH: '1:7,2:0'
+    ATLAS_DFLASH_OPTION_B: '1'
   components:
   - name: target
     role: primary
     weights:
-      quantization: fp8
+      quantization: nvfp4
       sources:
-      - modelscope:
-          repo_id: Qwen/Qwen4-35B-A3B-FP8
-          revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
       - huggingface:
-          repo_id: Qwen/Qwen4-35B-A3B-FP8
-          revision: 7e689cc8aa1658cac9c3186dacd502852f312385
-    weight_bytes: 60183664954
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+      - modelscope:
+          repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+          revision: bccb3d957c23761ea00833b7c3912af3de71a805
+    weight_bytes: 46909757337
     mount_path: /model
   - name: draft
     role: speculative_draft
@@ -3996,21 +4958,198 @@ specs:
           revision: 16015839bf4aeba5744c1e8124d600c957d67210
     weight_bytes: 790326352
     mount_path: /models/draft
-  assets:
-  - file: assets/qwen4-vllm-dflash2.tar.gz
-    sha256: f023d6323610bd969fd84d191904622f001999a23b6d13a44857345480f35169
-    size_bytes: 3193
-    unpack_to: /opt/gpuworks/qwen4-vllm-dflash2
-  pre_start_script: python3 /opt/gpuworks/qwen4-vllm-dflash2/apply.py
   start_timeout_sec: 1800
   placement:
     language: starlark
     resolver: |
       def resolve(gpu):
           if gpu.count != 1 or gpu.nnodes != 1:
-              return reject("this recipe runs on one H20-3e on one node")
-          # A 140 GiB card at 0.88 has just over 123 GiB in the planner.
-          return accept(gpu_memory_mib_per_device=125952, variables={"TP_SIZE": 1})
+              return reject("this Atlas recipe runs on 1 Ryzen AI Max (gfx1151) node")
+          if gpu.min_memory_gib < 48:
+              return reject("needs at least 48 GiB unified GPU memory (64 GB+ Ryzen AI Max)")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        atlas_requests_active: requests_running
+        atlas_requests_total: requests_success_total
+        atlas_prompt_tokens_total: prompt_tokens_total
+        atlas_decoded_tokens_total: generation_tokens_total
+        atlas_time_to_first_token_seconds: ttft_seconds
+        'vllm:spec_decode_num_draft_tokens_total': spec_draft_tokens_total
+        'vllm:spec_decode_num_accepted_tokens_total': spec_accepted_tokens_total
+# AMD Ryzen AI Max (Strix Halo, gfx1151, 64 GB or 128 GB unified memory) with
+# Qwen4's native MTP head (K=2, --num-drafts 1), BF16 lm_head, FP8 GDN decode,
+# and prefix caching enabled: highest accuracy tier (BFCL ST-995 85.53) with
+# no external drafter download required.
+- name: nvfp4-atlas-amd-ryzen-ai-max
+  display_name_zh_cn: Ryzen AI Max 系列 · NVFP4 · Atlas · MTP
+  display_name_en: Ryzen AI Max series · NVFP4 · Atlas · MTP
+  scenario: balanced
+  engine: callable
+  image: ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656@sha256:e6663ac07d21066478ff8d43d1f6b178068927b634e1992b7191f5253d5d6940
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+    - modelscope:
+        repo_id: RadixArk/Qwen4-35B-A3B-NVFP4
+        revision: bccb3d957c23761ea00833b7c3912af3de71a805
+  weight_bytes: 46909757337
+  gpus:
+    vendor: amd
+    arch_id: gfx1151
+  entrypoint:
+  - spark
+  - serve
+  args:
+  - ${GPUWORKS_MODEL_PATH}
+  - --host
+  - ${GPUWORKS_API_HOST}
+  - --port
+  - ${GPUWORKS_API_PORT}
+  - --model-name
+  - ${GPUWORKS_SERVED_MODEL_NAME}
+  - --kernel-target
+  - qwen4-35b-a3b
+  - --gpu-memory-utilization
+  - '0.75'
+  - --kv-cache-dtype
+  - bf16
+  - --lm-head-dtype
+  - bf16
+  - --max-seq-len
+  - '40960'
+  - --max-prefill-tokens
+  - '2048'
+  - --max-batch-size
+  - '4'
+  - --ssm-cache-slots
+  - '10'
+  - --ssm-checkpoint-interval
+  - '2048'
+  - --enable-prefix-caching=true
+  - --speculative
+  - --num-drafts
+  - '1'
+  - --request-timeout
+  - '3600'
+  - --no-tui
+  env:
+    ATLAS_QWEN4EXP_FP8_GDN: '1'
+    ATLAS_QWEN4EXP_FP8_MHC: '1'
+    ATLAS_QWEN4EXP_BATCH_FAST: '1'
+    ATLAS_QWEN4EXP_BATCH_SMALL: '1'
+    ATLAS_MTP_SPEC_THINK: '1'
+    ATLAS_QWEN4EXP_DRAFT_HEAD_NVFP4: '1'
+    ATLAS_QWEN4EXP_HC_FAST: '1'
+    ATLAS_QWEN4EXP_DECODE_GRAPH: '1'
+    ATLAS_QWEN4EXP_DECODE_GRAPH_WIDE: '1'
+    ATLAS_QWEN4EXP_DECODE_FUSE: '1'
+    ATLAS_QWEN4EXP_DECODE_FUSE_MASK: '5'
+    ATLAS_GEMV_VL2: '0'
+    ATLAS_PLE_FAULT_POOL: '1'
+    ATLAS_PLE_CACHE_GB: '2'
+    ATLAS_QWEN4EXP_PREFILL_HC: '1'
+    ATLAS_HIP_MOE_GROUPED_MIN_TOKENS: '32'
+    ATLAS_MOE_TRANSPOSE_SAFETY_MB: '20480'
+    ATLAS_FFN_SMALLM: '0'
+    ATLAS_W4A16_VARIANT: v1
+    ATLAS_W4A16_DP4A: '1'
+    ATLAS_SSM_TAIL_MIDCHUNK: '1'
+    ATLAS_MTP_GATE_REPROBE: '64'
+    ATLAS_KV_EXTERNAL_RESERVE_GB: '0'
+  start_timeout_sec: 1800
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("this Atlas recipe runs on 1 Ryzen AI Max (gfx1151) node")
+          if gpu.min_memory_gib < 48:
+              return reject("needs at least 48 GiB unified GPU memory (64 GB+ Ryzen AI Max)")
+          return accept(gpu_memory_mib_per_device=40960)
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+    metrics:
+      endpoint: /metrics
+      map:
+        atlas_requests_active: requests_running
+        atlas_requests_total: requests_success_total
+        atlas_prompt_tokens_total: prompt_tokens_total
+        atlas_decoded_tokens_total: generation_tokens_total
+        atlas_time_to_first_token_seconds: ttft_seconds
+        atlas_prefix_cache_hit_rate: kv_hit_rate_instant
+        atlas_prefix_cache_hit_tokens_total: prompt_tokens_cache_hit_total
+- name: fp8-vllm-mthreads-s4000-tp2
+  display_name_zh_cn: MTT S4000 · FP8 · 2 卡
+  display_name_en: MTT S4000 · FP8 · 2 GPUs
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:musa5.1.0-s4000-vllm0.28.1.dev29-r2
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 7e689cc8aa1658cac9c3186dacd502852f312385
+    - modelscope:
+        repo_id: Qwen/Qwen4-35B-A3B-FP8
+        revision: 4b9b611fcf2de6533970ecb8f950b719648b5053
+  weight_bytes: 60183664954
+  gpus:
+    vendor: mthreads
+    name: (^|[^A-Za-z0-9])MTT[ _-]?S4000([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --no-enable-prefix-caching
+  - --enforce-eager
+  - --gpu-memory-utilization
+  - '0.85'
+  - --max-model-len
+  - '16384'
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen4
+  - --reasoning-parser
+  - qwen4
+  - --chat-template
+  - /opt/gpuworks/qwen4-35b-a3b/chat_template.txt
+  performance_tradeoffs:
+  - param: --no-enable-prefix-caching
+    reason: model_architecture_requires
+    detail_en: Qwen4Exp hybrid QSA/GDN circular-buffer KV cache on MUSA vLLM 0.28.1 requires disabling automatic prefix caching.
+    detail_zh: MUSA vLLM 0.28.1 上 Qwen4Exp 的 QSA/GDN 混合循环缓冲 KV Cache 需要关闭自动前缀缓存。
+  - param: --enforce-eager
+    reason: memory_fit
+    detail_en: On 2x48 GiB MTT S4000 cards (28.65 GiB weights/card), eager execution preserves KV cache headroom (252K tokens at 0.85 utilization) instead of reserving MUSA Graph capture pools.
+    detail_zh: 在 2×48 GiB MTT S4000（单卡权重 28.65 GiB）上采用 eager 模式以保留充足 KV Cache 空间（0.85 利用率下 252K tokens），避免 MUSA Graph 捕获池占满显存。
+  assets:
+  - file: assets/qwen4-35b-a3b-chat-template.tar.gz
+    sha256: c6bfd00dfe01b8456401a0fe7c7615504059b1660c8bb104d3673875e8f0706d
+    size_bytes: 3099
+    unpack_to: /opt/gpuworks/qwen4-35b-a3b
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count < 2:
+              return reject("needs at least 2 MTT S4000 GPUs (28.65 GiB weights/card at TP=2)")
+          if gpu.min_memory_gib < 44:
+              return reject("each MTT S4000 GPU requires 48 GiB memory")
+          return accept(gpu_memory_mib_per_device=41000, variables={"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1})
   api:
     health_endpoint: /health
     operations:

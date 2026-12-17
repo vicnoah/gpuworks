@@ -23,7 +23,8 @@ const (
 // Finding codes, UPPER_SNAKE (ADR 0067). A card carries at most one code, the
 // most severe finding; the evidence carries every field that contributed. An
 // older agent sent them in lower_snake; the server folds them as a report
-// arrives (proto.NormalizeGPUReport).
+// arrives (proto.NormalizeGPUReport, through proto.NormalizeCode, which
+// carries the compatibility marker of ADR 0122).
 const (
 	// HealthMemoryRepairPending: a memory row or page is marked for replacement
 	// and the replacement takes effect at the next reset of the card.

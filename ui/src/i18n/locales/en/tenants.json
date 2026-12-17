@@ -1,0 +1,64 @@
+{
+  "menu": "Tenants",
+  "title": "Tenants",
+  "description": "Each tenant has its own accounts, and its users sign in on its own page.",
+  "create": "Create tenant",
+  "loadFailed": "Could not load the tenants.",
+  "column": {
+    "name": "Name",
+    "slug": "Slug",
+    "signInPage": "Sign-in page",
+    "state": "State",
+    "created": "Created",
+    "actions": "Actions"
+  },
+  "state": {
+    "enabled": "Enabled",
+    "disabled": "Disabled"
+  },
+  "rename": "Rename",
+  "renameTenant": "Rename {{name}}",
+  "createDialog": {
+    "title": "Create tenant",
+    "slug": "Slug",
+    "slugHint": "Part of the tenant's sign-in page address. It cannot be changed later.",
+    "name": "Name",
+    "admin": "First administrator",
+    "adminHint": "Optional. Leave the username empty to add an administrator later.",
+    "username": "Username",
+    "password": "Password",
+    "passwordHint": "Optional. Without one, the administrator signs in through a linked identity.",
+    "displayName": "Display name",
+    "submit": "Create"
+  },
+  "created": "{{name}} created. Its users sign in at {{path}}.",
+  "renameDialog": {
+    "title": "Rename tenant",
+    "name": "Name",
+    "submit": "Save"
+  },
+  "renamed": "Tenant renamed.",
+  "disable": "Disable",
+  "disableTenant": "Disable {{name}}",
+  "enable": "Enable",
+  "enableTenant": "Enable {{name}}",
+  "reason": {
+    "admin": "Administrator",
+    "policy": "Policy",
+    "security": "Security"
+  },
+  "disabledSince": "{{reason}}, since {{time}}",
+  "disableDialog": {
+    "title": "Disable {{name}}",
+    "effect": "Its users are signed out at once, their credentials are refused, and it starts no new work; what runs keeps running.",
+    "replicas": "A replica lost to a node failure is not replaced until the tenant is enabled again.",
+    "reason": "Reason",
+    "submit": "Disable"
+  },
+  "disabled": "{{name}} disabled.",
+  "enableConfirm": {
+    "title": "Enable {{name}}?",
+    "effect": "Its users can sign in again, their credentials work again, and its waiting replicas are placed."
+  },
+  "enabled": "{{name}} enabled."
+}

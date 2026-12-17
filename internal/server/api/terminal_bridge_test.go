@@ -266,3 +266,24 @@ func TestTerminalRevocationEndsTheSessionWhileTheBrowserStalls(t *testing.T) {
 		t.Fatalf("the bridge did not end the revoked session while the browser stalled (%d bytes flooded)", written.Load())
 	}
 }
+
+// An agent whose pty took no more input ends the session with an exit frame
+// that says so (proto.TermExitInputFailed). The browser is told the shell's
+// side ended the session, as a coded cause, not that the connection to the
+// node was cut, and the audit records the input failure (GWKS-798).
+func TestTerminalInputFailureIsNotAnAgentDisconnect(t *testing.T) {
+	reason, _, payloads := bridge(t, webterm.New(&bridgeSessions{}), always, func(stream net.Conn) {
+		_ = proto.WriteTermFrame(stream, proto.TermExit, proto.EncodeExit(-1, proto.TermExitInputFailed))
+		_ = stream.Close()
+	})
+	if reason != "input_failed" {
+		t.Fatalf("audited close reason = %q, want input_failed", reason)
+	}
+	if len(payloads) != 1 {
+		t.Fatalf("browser got %q", payloads)
+	}
+	want := `{"type":"exit","code":-1,"cause":{"code":"TERMINAL_INPUT_FAILED","message":"the shell on the node stopped taking input, so the terminal session ended; reconnecting opens a new shell"}}`
+	if string(payloads[0]) != want {
+		t.Fatalf("exit message = %s\nwant %s", payloads[0], want)
+	}
+}

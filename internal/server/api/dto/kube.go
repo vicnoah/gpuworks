@@ -62,6 +62,15 @@ type KubeCluster struct {
 	// stalled_after_seconds (GET /kube/defaults), so it is worth looking at
 	// why. Never for a revoked cluster or one a node joined.
 	Stalled bool `json:"stalled"`
+	// StalledReason explains why a stalled cluster has no joined nodes when
+	// the control plane has direct evidence (such as node_conflict). Empty
+	// when the entry is not stalled or no specific cause has been reported.
+	StalledReason string `json:"stalled_reason,omitempty"`
+	// Conflicts lists nodes currently blocked from joining this cluster
+	// (host-agent state-directory conflict, state-directory lock, node taken
+	// by another entry, cluster mismatch, or cross-source GPU conflict).
+	// Held in memory with a TTL and cleared once the node joins cleanly.
+	Conflicts []KubeNodeConflict `json:"conflicts,omitempty"`
 	// State is where the entry stands, the one value a client shows and
 	// filters by: revoked, stalled (no node joined for too long), pending (no
 	// node yet) or active (a node joined).
@@ -143,6 +152,7 @@ type KubePrecheckRequest struct {
 	AgentImageSource string `json:"agent_image_source,omitempty"`
 	NodeSelector     string `json:"node_selector,omitempty"`
 	ImagePullSecret  string `json:"image_pull_secret,omitempty"`
+	StateDir         string `json:"state_dir,omitempty"`
 }
 
 // KubePrecheck is the pre-check script, to run with bash where kubectl
@@ -253,6 +263,34 @@ type KubeEnrollResponse struct {
 	NodeUUID          string `json:"node_uuid"`
 	NodeToken         string `json:"node_token"`
 	IdleReturnSeconds int    `json:"idle_return_seconds"`
+}
+
+// Closed enum values for KubeNodeConflict.Reason and KubeCluster.StalledReason.
+const (
+	KubeConflictHostAgentConf     = "host_agent_conf"
+	KubeConflictStateDirLocked    = "state_dir_locked"
+	KubeConflictNodeTaken         = "node_taken"
+	KubeConflictOtherCluster      = "other_cluster"
+	KubeConflictGPUSerial         = "gpu_serial_conflict"
+	KubeStalledReasonNodeConflict = "node_conflict"
+	KubeRemediationHostUninstall  = "gpuworks-agent uninstall"
+)
+
+// KubeNodeConflict describes one Kubernetes node blocked from joining an entry.
+type KubeNodeConflict struct {
+	NodeName           string    `json:"node_name"`
+	Reason             string    `json:"reason"`
+	ConflictingEntry   string    `json:"conflicting_entry,omitempty"`
+	RemediationCommand string    `json:"remediation_command,omitempty"`
+	ReportedAt         time.Time `json:"reported_at"`
+}
+
+// KubeConflictReportRequest is what a DaemonSet agent posts before exiting on
+// a local host-agent startup conflict, authenticated by the enrollment token.
+type KubeConflictReportRequest struct {
+	Token    string `json:"token"`
+	NodeName string `json:"node_name"`
+	Reason   string `json:"reason"`
 }
 
 // KubeClusterSource is the cloud account cluster an entry was made from.

@@ -11,6 +11,9 @@ package dto
 // served, not what each instance did. Every list is present, empty when
 // there is no data, never null.
 type MonitorDeploymentSignals struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	StartMS int64 `json:"start_ms"`
 	EndMS   int64 `json:"end_ms"`
 	// StepMS is the bucket width actually used: the requested step, raised

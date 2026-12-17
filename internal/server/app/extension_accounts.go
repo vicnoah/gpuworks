@@ -32,10 +32,39 @@ func (h *Host) Accounts() *accounts.Accounts { return h.reg.accounts.For(h.name)
 // CompleteSignIn ends a connector's callback for a sign-in it verified: the
 // core finds or creates the account (Accounts().SignIn), then sends the
 // browser to the core's completion with the ticket, or to the sign-in page
-// with the refusal, which the page shows (ADR 0085 decision 6). A callback
-// ends in CompleteSignIn or RefuseSignIn and writes nothing after it.
+// with the refusal, which the page shows (ADR 0085 decision 6). The browser
+// ends where FinishSignIn of Accounts().Outcome sends it. A callback ends in
+// exactly one of CompleteSignIn, FinishSignIn or RefuseSignIn and writes
+// nothing after it.
 func (h *Host) CompleteSignIn(w http.ResponseWriter, r *http.Request, source, subject string, p accounts.Profile, handle string) {
 	h.finishSignIn(w, r, source, h.Accounts().Outcome(source, subject, p, handle))
+}
+
+// FinishSignIn ends a connector's callback with an outcome the core computed
+// for the module: Accounts().Outcome, which creates the account of an
+// unlinked identity when the site provisions accounts, or
+// Accounts().OutcomeWithoutProvisioning, which never does (ADR 0135 decision
+// 6). The browser goes to the core's completion with the ticket, or to the
+// sign-in page with the refusal, as CompleteSignIn sends it. A connector
+// that must not create accounts now, such as while its availability is
+// read-only, picks the outcome by the availability it reads; the core does
+// not judge that for it. A callback ends in exactly one of CompleteSignIn,
+// FinishSignIn or RefuseSignIn and writes nothing after it.
+//
+// Only package accounts makes an outcome, so its ticket, refusal and params
+// are the core's. An outcome computed for another source than source, the
+// zero outcome, or a source the module did not declare is logged, and the
+// browser lands on the sign-in page with SERVICE_UNAVAILABLE, naming no
+// source.
+func (h *Host) FinishSignIn(w http.ResponseWriter, r *http.Request, source string, out accounts.SignInOutcome) {
+	if !h.reg.accounts.Owns(h.name, source) || out.Source() != source {
+		if h.log != nil {
+			h.log.Error("an extension finished a sign-in with an outcome that is not its source's",
+				"source", source, "outcome_source", out.Source())
+		}
+		out = accounts.SignInOutcome{}
+	}
+	h.finishSignIn(w, r, source, out)
 }
 
 // RefuseSignIn ends a connector's callback for a sign-in its identity source
@@ -68,7 +97,7 @@ func (h *Host) finishSignIn(w http.ResponseWriter, r *http.Request, source strin
 		http.Error(w, "this server offers no sign-in through an identity source", http.StatusNotFound)
 		return
 	}
-	finish(w, r, source, out.Ticket, out.Refusal, out.Params, out.Err)
+	finish(w, r, source, out.Ticket(), out.Refusal(), out.Params(), out.Err())
 }
 
 // DeclareIdentitySources claims identity source names (user_identities.source)
@@ -103,7 +132,7 @@ type accountStore struct{ st *store.Store }
 func accountUser(u *store.User) accounts.User {
 	now := time.Now().UTC()
 	state := store.AccountStateOf(u, now)
-	out := accounts.User{ID: u.ID, Username: u.Username, Admin: u.IsAdmin(), Disabled: state.State == store.AccountDisabled}
+	out := accounts.User{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Admin: u.IsAdmin(), Disabled: state.State == store.AccountDisabled}
 	if pe, refused := store.AccountRefusalError(store.AccountRefusalWithLock(u, store.AccountUseSignIn, now)); refused {
 		out.SignInRefusal = pe
 	}
@@ -121,8 +150,10 @@ func (s accountStore) LinkedAccount(source, subject string) (accounts.User, uint
 	return accountUser(u), link.ID, nil
 }
 
-func (s accountStore) CreateExternalUser(username, source, subject string) (accounts.User, uint, error) {
-	u, link, err := s.st.CreateExternalUser(username, source, subject)
+func (s accountStore) CreateExternalUser(username, displayName, source, subject string) (accounts.User, uint, error) {
+	// A connector creates in the default tenant until ADR 0094's step 3
+	// gives Host.Accounts a tenant.
+	u, link, err := s.st.InTenant(store.DefaultTenantID).CreateNamedExternalUser(username, displayName, source, subject)
 	if err != nil {
 		return accounts.User{}, 0, accountError(err, username)
 	}
@@ -133,6 +164,14 @@ func (s accountStore) RenameLinkedAccount(source, subject, username string) (acc
 	u, err := s.st.RenameLinkedAccount(source, subject, username)
 	if err != nil {
 		return accounts.User{}, accountError(err, username)
+	}
+	return accountUser(u), nil
+}
+
+func (s accountStore) SetLinkedAccountDisplayName(source, subject, displayName string) (accounts.User, error) {
+	u, err := s.st.InTenant(store.DefaultTenantID).SetLinkedAccountDisplayName(source, subject, displayName)
+	if err != nil {
+		return accounts.User{}, accountError(err, "")
 	}
 	return accountUser(u), nil
 }
@@ -204,13 +243,15 @@ func (s accountStore) AccountsBySource(source string, after uint, limit int) ([]
 	}
 	out := make([]accounts.Account, len(rows))
 	for i, r := range rows {
-		out[i] = accounts.Account{Subject: r.Subject, UserID: r.UserID, Username: r.Username, Protected: r.Protected, Disabled: r.Disabled}
+		out[i] = accounts.Account{Subject: r.Subject, UserID: r.UserID, Username: r.Username, DisplayName: r.DisplayName, Protected: r.Protected, Disabled: r.Disabled}
 	}
 	return out, next, nil
 }
 
 func (s accountStore) IssueSignInTicket(userID, linkID uint, source, handle string, ttl time.Duration) (string, error) {
-	return s.st.IssueSignInTicket(userID, linkID, source, handle, ttl)
+	// A connector signs in to the default tenant until Host.Accounts takes
+	// a tenant (ADR 0094 step 3); the ticket records it.
+	return s.st.InTenant(store.DefaultTenantID).IssueSignInTicket(userID, linkID, source, handle, ttl)
 }
 
 // accountError turns the store's account errors into the product errors a
@@ -223,7 +264,7 @@ func accountError(err error, username string) error {
 		return messages.WrapProductError(messages.ErrorExternalIdentityNotFound, "no account is linked to this identity", nil, err)
 	case errors.Is(err, store.ErrProtectedAccount):
 		return messages.WrapProductError(messages.ErrorIdentityProtectedUser,
-			"an identity connector cannot disable, enable, lock, unlock, rename or sign out an administrator", nil, err)
+			"an identity connector cannot disable, enable, lock, unlock, rename, set the display name of or sign out an administrator", nil, err)
 	case errors.Is(err, store.ErrUsernameTaken):
 		return messages.WrapProductError(messages.ErrorIdentityUsernameTaken, "another account already has this username",
 			map[string]any{"username": username}, err)
@@ -231,6 +272,8 @@ func accountError(err error, username string) error {
 		return messages.WrapProductError(messages.ErrorExternalIdentityTaken, "the external identity is already linked", nil, err)
 	case errors.Is(err, store.ErrInvalidIdentity):
 		return messages.WrapProductError(messages.ErrorExternalIdentityInvalid, "the source or subject is not a valid external identity", nil, err)
+	case errors.Is(err, store.ErrDisplayNameInvalid):
+		return messages.WrapProductError(messages.ErrorExternalIdentityInvalid, "the profile's display name is not a valid display name", nil, err)
 	}
 	return err
 }

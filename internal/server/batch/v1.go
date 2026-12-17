@@ -23,7 +23,8 @@ import (
 // account (its role, tenant and the action restrictions in force), which
 // every route's action is checked against (V1RouteActions, ADR 0101
 // decision 2). The error is ErrInvalidAPIKey when the key is missing or
-// invalid, ErrUserDisabled when its account is disabled, and any other
+// invalid, ErrTenantDisabled when its tenant is disabled, ErrUserDisabled
+// when its account is disabled, and any other
 // error when the key could not be checked; the response has not been
 // written.
 type Authenticate func(r *http.Request) (Owner, auth.Claims, error)
@@ -34,6 +35,15 @@ var ErrInvalidAPIKey = errors.New("invalid or missing API key")
 // ErrUserDisabled is Authenticate's answer for a valid key whose account is
 // disabled (ADR 0085 decision 7).
 var ErrUserDisabled = errors.New("the API key's account is disabled")
+
+// ErrTenantDisabled is Authenticate's answer for a valid key whose tenant is
+// disabled, and the repository's for a batch created in a disabled tenant
+// (ADR 0100 decision 5).
+var ErrTenantDisabled = errors.New("the tenant is disabled")
+
+// tenantDisabled is CreateBatch's refusal in a disabled tenant: no new batch
+// is admitted, and the ones admitted before run on.
+var tenantDisabled = &Error{Status: 409, Type: "invalid_request_error", Code: CodeTenantDisabled, Message: "this tenant is disabled; ask a platform administrator to enable it"}
 
 // keyCheckRetryAfter is the Retry-After, in seconds, of a request whose key
 // could not be checked, as the gateway answers it.
@@ -134,6 +144,10 @@ func (h *v1) authenticate(next http.Handler) http.Handler {
 			writeV1Error(w, &Error{Status: 401, Type: "invalid_request_error", Code: "invalid_api_key", Message: "invalid or missing API key"})
 			return
 		}
+		if errors.Is(err, ErrTenantDisabled) {
+			writeV1Error(w, &Error{Status: 403, Type: "permission_error", Code: CodeTenantDisabled, Message: "this tenant is disabled; ask a platform administrator to enable it"})
+			return
+		}
 		if errors.Is(err, ErrUserDisabled) {
 			writeV1Error(w, &Error{Status: 403, Type: "permission_error", Code: "user_disabled", Message: "this account is disabled; ask an administrator to enable it"})
 			return
@@ -205,7 +219,7 @@ func (h *v1) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeV1Error(w, invalid("invalid_multipart", "", "the multipart body cannot be read: "+err.Error()))
 		return
 	}
-	file, err := h.s.UploadMultipart(h.owner(r), mr)
+	file, err := h.s.UploadMultipart(r.Context(), h.owner(r), mr)
 	if err != nil {
 		finishRejectedBatchUpload(w, r)
 		h.fail(w, r, err)
@@ -216,7 +230,7 @@ func (h *v1) uploadFile(w http.ResponseWriter, r *http.Request) {
 
 // UploadMultipart reads a multipart upload with a file and a purpose of
 // "batch", in either order, and stores the file.
-func (s *Service) UploadMultipart(owner Owner, mr *multipart.Reader) (File, error) {
+func (s *Service) UploadMultipart(ctx context.Context, owner Owner, mr *multipart.Reader) (File, error) {
 	var (
 		purpose string
 		saved   *File
@@ -243,7 +257,7 @@ func (s *Service) UploadMultipart(owner Owner, mr *multipart.Reader) (File, erro
 				s.discard(owner, saved)
 				return File{}, invalid("invalid_multipart", "file", "the request has more than one file")
 			}
-			f, err := s.Upload(owner, part.FileName(), part)
+			f, err := s.Upload(ctx, owner, part.FileName(), part)
 			if err != nil {
 				return File{}, err
 			}
@@ -323,7 +337,7 @@ func (h *v1) getFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *v1) fileContent(w http.ResponseWriter, r *http.Request) {
-	f, fh, err := h.s.OpenFile(h.owner(r), chi.URLParam(r, "id"))
+	f, fh, err := h.s.OpenFile(r.Context(), h.owner(r), chi.URLParam(r, "id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return

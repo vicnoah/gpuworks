@@ -19,6 +19,10 @@ func (f *memberForward) serveOwn(w http.ResponseWriter, r *http.Request) {
 		// A file a peer streams is kept by the member it reaches
 		// (member_files_route.go).
 		f.serveFile(w, r)
+	case strings.HasPrefix(path, memberBundleStreamPrefix):
+		// A diagnostics collection kept here, streamed to the member a
+		// client asked (member_diagnostics_stream.go).
+		f.serveBundleStream(w, r)
 	case path == memberReachPath:
 		// The probe of the route.
 		f.serveReach(w, r)

@@ -162,7 +162,7 @@ func (c *Controller) syncModelWithin(ctx context.Context, dstNode *store.Node, m
 		return true, nil
 	}
 	if dstMF.TransferSourceNodeID != 0 {
-		_ = c.store.SetModelSyncDownloadRequired(refOf(dstMF), dstMF.TransferID, "selected source node is offline, no longer has a complete model, or shares no storage-sync network with this node")
+		_ = c.store.SetModelSyncDownloadRequiredCode(refOf(dstMF), dstMF.TransferID, "selected source node is offline, no longer has a complete model, or shares no storage-sync network with this node", messages.ErrorPeerSourceUnavailable)
 		return true, nil
 	}
 	return c.fallbackModelDownload(model, dstNode, dstMF)
@@ -350,10 +350,10 @@ func (c *Controller) fallbackModelDownload(model *store.Model, node *store.Node,
 			}
 			return true, c.pushModelFile(node, mf, model)
 		}
-		_ = c.store.SetModelSyncDownloadRequired(ref, "", "public model download unavailable: "+err.Error())
+		_ = c.store.SetModelSyncDownloadRequiredCode(ref, "", "public model download unavailable: "+err.Error(), messages.ErrorPeerPublicDownloadUnavailable)
 		return true, nil
 	}
-	_ = c.store.SetModelSyncDownloadRequired(ref, "", "source_required: no online peer has this model and no public source is configured")
+	_ = c.store.SetModelSyncDownloadRequiredCode(ref, "", "source_required: no online peer has this model and no public source is configured", messages.ErrorPeerNoSource)
 	return true, nil
 }
 
@@ -435,7 +435,11 @@ func (c *Controller) runModelSync(ctx context.Context, key string, run *modelSyn
 		if run.automatic && c.automaticSyncFallback(dstNode, dstMF, run.transferID) {
 			return
 		}
-		_ = c.store.SetModelSyncDownloadRequired(refOf(dstMF), run.transferID, message)
+		// The code is the copy's outcome when it carries one (a source whose
+		// session ended, a direct dial that failed, a source or target gone
+		// between relay-busy retries), PEER_TRANSFER_FAILED when it does not;
+		// message is its English fallback and evidence.
+		_ = c.store.SetModelSyncDownloadRequiredCode(refOf(dstMF), run.transferID, message, messages.PeerTransferFailureCode(err))
 		return
 	}
 	if result.InProgress {

@@ -1,4 +1,4 @@
-import { vendorName } from "../vendorName";
+import { useVendorName } from "../vendorName";
 import { ExclamationCircleFilled, InfoCircleFilled } from "@ant-design/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,11 +14,6 @@ type AcceleratorNode = Pick<Node, "uuid" | "gpu_vendor" | "accelerator_preferenc
  */
 export function hasAcceleratorChoice(node: Pick<Node, "accelerator_vendors">): boolean {
   return (node.accelerator_vendors?.filter((v) => v.cards > 0).length ?? 0) > 1;
-}
-
-function useVendorName() {
-  const { t } = useTranslation("common");
-  return (vendor?: string) => vendorName(vendor, t);
 }
 
 /**

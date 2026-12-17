@@ -49,16 +49,58 @@ var launchEnv = []struct {
 	{"GPUWORKS_SLURM_NODE", func(c *agentconf.Config) *string { return &c.SlurmNode }},
 }
 
+func (l *launchFlags) stateDir() string {
+	if l.state != "" {
+		return l.state
+	}
+	return defaultStateDir()
+}
+
+// explicitToken reports whether a node token was supplied directly via
+// --token or GPUWORKS_TOKEN (as opposed to being read from gpuworks-agent.conf),
+// following the same flag-over-environment precedence as resolve.
+func (l *launchFlags) explicitToken(getenv func(string) string) bool {
+	tok := getenv("GPUWORKS_TOKEN")
+	l.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "token" {
+			tok = l.conf.Token
+		}
+	})
+	return strings.TrimSpace(tok) != ""
+}
+
+// explicitDriver returns the runtime driver supplied directly via --driver or
+// GPUWORKS_RUNTIME_DRIVER, following the same precedence as resolve.
+func (l *launchFlags) explicitDriver(getenv func(string) string) string {
+	driver := getenv("GPUWORKS_RUNTIME_DRIVER")
+	l.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "driver" {
+			driver = l.conf.RuntimeDriver
+		}
+	})
+	return strings.TrimSpace(driver)
+}
+
+// explicitServer returns the server URL supplied directly via --server or
+// GPUWORKS_SERVER (without reading gpuworks-agent.conf), following the same
+// flag-over-environment precedence as resolve.
+func (l *launchFlags) explicitServer(getenv func(string) string) string {
+	server := getenv("GPUWORKS_SERVER")
+	l.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "server" {
+			server = l.conf.Server
+		}
+	})
+	return strings.TrimSpace(server)
+}
+
 // resolve is the configuration an agent command runs with: the state
 // directory's file, overridden by the environment, overridden by flags given
 // on the command line. A missing file is no error: agents installed before it
 // existed carry everything as flags. fromFile reports whether the file was
 // read.
 func (l *launchFlags) resolve(getenv func(string) string) (conf agentconf.Config, stateDir string, fromFile bool, err error) {
-	stateDir = l.state
-	if stateDir == "" {
-		stateDir = defaultStateDir()
-	}
+	stateDir = l.stateDir()
 	conf, err = agentconf.Load(stateDir)
 	switch {
 	case err == nil:

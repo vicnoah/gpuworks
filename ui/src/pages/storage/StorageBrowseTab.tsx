@@ -155,7 +155,7 @@ export default function StorageBrowseTab({ storage }: { storage: Storage }) {
         );
       },
     },
-    { key: "size", title: t("browse.column.size"), width: 100, align: "right", render: (_, item) => (item.dir ? "—" : formatBytes(item.size)) },
+    { key: "size", title: t("browse.column.size"), width: 100, render: (_, item) => (item.dir ? "—" : formatBytes(item.size)) },
     // The region directories the agent adds itself (files/, .gpuworks/apps/)
     // carry no time and arrive as Go's zero time, which would read "1-01-01".
     { key: "mtime", title: t("browse.column.mtime"), width: 150, render: (_, item) => (!item.mtime || item.mtime.startsWith("0001-") ? "—" : formatTime(item.mtime)) },

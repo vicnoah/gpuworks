@@ -103,7 +103,7 @@ func TestFailImageSyncIfActiveIgnoresStaleTransfer(t *testing.T) {
 	if _, err := st.UpsertImageNode(&ImageNode{ImageID: image.ID, NodeID: node.ID, State: ImageStateSyncing, TransferID: "current"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.FailImageSyncIfActive(image.ID, node.ID, "stale", "timeout"); err != nil {
+	if err := st.FailImageSyncIfActiveCode(image.ID, node.ID, "stale", "timeout", "PEER_TARGET_UNCONFIRMED"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := st.ImageNode(image.ID, node.ID)

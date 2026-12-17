@@ -12,8 +12,8 @@ import (
 func (s *Store) TransportAuthorizationEnabled() bool { return s.refreshTransportAuthorization != nil }
 
 // RefreshTransportAuthorization obtains a committed authorization snapshot for
-// the bound local member. Its transport owner separately enforces additive-only
-// live changes; removal and revocation require an explicit offline operation.
+// the bound local member. Its transport owner applies only tightening live
+// changes: keys are added or revoked, and a revocation is never lifted.
 func (s *Store) RefreshTransportAuthorization(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

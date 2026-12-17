@@ -3,6 +3,7 @@ import { Alert, Button, Tooltip, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { api, usePolling, type MonitorRange } from "../../api";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 import type {
   MonitorLatency,
   MonitorLatencySegment,
@@ -97,6 +98,7 @@ export default function LatencyBreakdown({
   return (
     <div className="monitor-latency" aria-busy={loading && !data}>
       <InfoTitle title={t("latency.title")} help={t("latency.help")} />
+      <MemberCoverageNotice coverages={[data]} className="monitor-coverage-notice" />
       {error && (
         <Alert
           type="error"

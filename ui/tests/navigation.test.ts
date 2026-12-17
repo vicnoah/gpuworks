@@ -24,7 +24,7 @@ test("the overview sits above the groups, which run from monitoring through reso
   // Kubernetes clusters are listed with the external platforms: no entry of their own.
   assert.deepEqual(keysIn("navigation.groups.compute"), ["/providers", "/nodes", "/gpus", "/storage", "/networks"]);
   assert.deepEqual(keysIn("navigation.groups.observability"), ["/monitor", "/scheduling", "/analytics"]);
-  assert.deepEqual(keysIn("navigation.groups.admin"), ["/apikeys", "/logs", "/settings"]);
+  assert.deepEqual(keysIn("navigation.groups.admin"), ["/apikeys", "/logs", "/settings", "/tenants"]);
 });
 
 // The group leads the menu, so it is capped: further views become tabs.

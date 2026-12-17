@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 
-import type { InstanceEvent } from "../api";
+import type { InstanceEvent, ScheduleMessage } from "../api";
 import { isNodeReplacementEvent, nodeReplacementEventText } from "./nodeReplacementEvents.ts";
 import { automationEventText, isAutomationEvent, type DeploymentLabel } from "./automationEvents.ts";
 import { isOperatorEvent, operatorEventText } from "./operatorEvents.ts";
@@ -8,6 +8,8 @@ import { stateLabel } from "./state.ts";
 import { formatBytes as formatSize } from "../format";
 import { storageStateLabel } from "../storageDisplay";
 import { attemptFailureText, isProductMessage, runtimeFailureText } from "../runtimeFailure";
+import { reasonWithFirst, scheduleText } from "./deploy/deploySchedule";
+import { productMessageText } from "../apiError";
 
 export const instanceEventCodes = [
   "INSTANCE_CREATED",
@@ -30,7 +32,8 @@ const knownInstanceEventCodes = new Set<string>(instanceEventCodes);
  * after its retry budget or being retried (ADR 0029) or rebuilt within it, and a rolling restart waiting on a replica that gave
  * up, and the shared storage the deployment reads its weights from becoming
  * unavailable on an instance's node or recovering, and a replica placed below
- * the driver floor of a user's CUDA image because no node met it. PD_GROUP_RESTARTED is
+ * the driver floor of a user's CUDA image because no node met it, and an
+ * operator taking the template's current image sources. PD_GROUP_RESTARTED is
  * what restarts wrote before they covered every deployment shape.
  */
 export const lifecycleEventCodes = [
@@ -52,6 +55,7 @@ export const lifecycleEventCodes = [
   "STORAGE_UNAVAILABLE",
   "STORAGE_RECOVERED",
   "DEPLOYMENT_DRIVER_BELOW_FLOOR",
+  "DEPLOYMENT_IMAGE_SOURCES_REFRESHED",
 ] as const;
 
 const knownLifecycleEventCodes = new Set<string>(lifecycleEventCodes);
@@ -90,10 +94,14 @@ function lifecycleEventText(t: TFunction<"deployments">, tCommon: TFunction<"com
     component: paramText(event, "component"),
     model: paramText(event, "model"),
     fields: paramText(event, "fields"),
-    count: numberParam(event, "count") ?? "",
+    // An entry's own count, else its failed attempts: what a text that names
+    // them takes its number form by (one failed attempt, three failed attempts).
+    count: numberParam(event, "count") ?? numberParam(event, "attempts") ?? "",
     apply: paramText(event, "apply") ? t(`instance.editApply.${paramText(event, "apply")}`, { defaultValue: paramText(event, "apply") }) : "",
     state: storageStateLabel(t as unknown as TFunction, paramText(event, "state")),
     priorityReason: priorityReasonText(tCommon, event),
+    before: paramText(event, "before") || t("instance.imageSourcesNone"),
+    after: paramText(event, "after") || t("instance.imageSourcesNone"),
     defaultValue: "",
   });
   return text || event.message?.trim() || code;
@@ -192,6 +200,28 @@ export function instanceEventText(
   return actor && options.withActor !== false ? text + t("instance.actorNote", { actor }) : text;
 }
 
+// unschedulableEventText words the scheduler's refusal to place a
+// deployment with the reason it gave (params.scheduler, a code and params,
+// rendered as the placement status renders it: the refusal a pool_no_fit
+// names is rendered into it); "" when the entry carries no reason.
+function unschedulableEventText(t: TFunction<"deployments">, event: InstanceEvent): string {
+  const reason = event.params?.scheduler;
+  if (!reason || typeof reason !== "object") return "";
+  const tDeploy = ((key: string, options: Record<string, unknown> = {}) => t(key, { ns: "deploy", ...options })) as unknown as TFunction<"deploy">;
+  const render = (value: ScheduleMessage) => scheduleText(tDeploy, value);
+  const why = render(reasonWithFirst(reason as ScheduleMessage, (first) => render(first).replace(/[。.]$/, "")));
+  return why ? t("instance.event.DEPLOYMENT_UNSCHEDULABLE", { reason: why }) : "";
+}
+
+// scheduleActionText words a timeline code this file has no sentence for -
+// a schedule entry such as DEPLOYMENT_UNSCHEDULABLE - by the name the
+// scheduling history gives the same code, so a timeline never shows a bare
+// code where a name exists; "" when there is none.
+function scheduleActionText(t: TFunction<"deployments">, code: string): string {
+  if (!code) return "";
+  return t(`history.action.${code}`, { ns: "scheduling", defaultValue: "" });
+}
+
 function eventBodyText(
   t: TFunction<"deployments">,
   tCommon: TFunction<"common">,
@@ -203,7 +233,11 @@ function eventBodyText(
   if (knownLifecycleEventCodes.has(code)) return lifecycleEventText(t, tCommon, event, code);
   if (isNodeReplacementEvent(code)) return nodeReplacementEventText(t, event, code);
   if (isAutomationEvent(code)) return automationEventText(t, event, code, deploymentLabel);
-  if (!knownInstanceEventCodes.has(code)) return event.message?.trim() || code;
+  if (code === "DEPLOYMENT_UNSCHEDULABLE") return unschedulableEventText(t, event) || scheduleActionText(t, code);
+  // A notice about the collection of the instance's log carries the code and
+  // parameters of the live log's end, and reads the same.
+  if (event.kind === "log") return productMessageText(tCommon, { code, params: event.params, message: event.message?.trim() || code });
+  if (!knownInstanceEventCodes.has(code)) return scheduleActionText(t, code) || event.message?.trim() || code;
 
   const rawState = paramText(event, "state");
   const state = translatedState(tCommon, rawState);

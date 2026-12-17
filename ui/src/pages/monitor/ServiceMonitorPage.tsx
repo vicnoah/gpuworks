@@ -21,6 +21,7 @@ import TimeRangeControl, { PickedRangeNote, TimeRangeProvider, useTimeRange } fr
 import { DistributionState, InputOutputHeatmap, UncachedTTFTHeatmap } from "./RequestShapeCards";
 import RequestView from "./RequestView";
 import { useMonitorDeployment, useMonitorDistributions } from "./useMonitor";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 
 const CHART_KEYS: Array<keyof MonitorDeploymentCharts> = ["latency", "tpot", "concurrency", "kv", "throughput", "stage_time", "preemptions"];
 // Height of a chart card's body, shared by the chart and its empty state so a
@@ -147,6 +148,7 @@ function ServiceMonitorPageContent() {
           </>
         }
       />
+      <MemberCoverageNotice coverages={[data, distributions.data]} className="monitor-coverage-notice" />
 
       {deletedName !== undefined && (
         <Alert
@@ -262,7 +264,7 @@ function ServiceMonitorPageContent() {
               </Card>
 
               <Card style={{ marginTop: 16 }} title={t("deployment.logs.title")}>
-                <ServiceLogStream deploymentId={deploymentId} logInstances={layoutData.log_instances ?? []} range={range} />
+                <ServiceLogStream deploymentId={deploymentId} logInstances={layoutData.log_instances ?? []} liveInstances={layoutData.live_instances ?? []} range={range} />
               </Card>
             </>
           )}

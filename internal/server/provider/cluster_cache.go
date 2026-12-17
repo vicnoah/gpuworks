@@ -166,4 +166,5 @@ func (s *Service) CachedHPCClusters(ctx context.Context, providerID uint, maxAge
 func (s *Service) ForgetAccount(providerID uint) {
 	s.clusterLists.evict(providerID)
 	s.hpcLists.evict(providerID)
+	s.clusterIssues.clear(providerID)
 }

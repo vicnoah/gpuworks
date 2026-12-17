@@ -1,6 +1,8 @@
 package planning
 
 import (
+	"time"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -63,9 +65,11 @@ func Sleepers(insts []store.Instance) []store.Instance {
 // deployment: when all of them wake, the deployment-wide sleep order is
 // withdrawn with them; otherwise only the woken instances' intents change
 // (a wake of some instances withdraws the deployment-wide order too, as
-// store.OrderInstancesSleep does). The caller holds the server's order lock
-// (lifecycle.Orders.Lock).
-func OrderWake(st *store.Store, dep *store.Deployment, match UnitMatch, named []store.Instance, partial, whole bool) ([]store.Instance, []WakeRefusal, error) {
+// store.OrderInstancesSleep does). rec is the timeline entry the order is
+// written with, in the same transaction, naming the instances woken
+// (store.OrderWake): a sleep's guard reads when the wake was ordered from it.
+// The caller holds the server's order lock (lifecycle.Orders.Lock).
+func OrderWake(st *store.Store, dep *store.Deployment, match UnitMatch, named []store.Instance, partial, whole bool, rec store.WakeRecord) ([]store.Instance, []WakeRefusal, error) {
 	woken, refused, err := AdmitWake(st, WakeGroups(match, named), partial)
 	if err != nil {
 		return nil, nil, err
@@ -73,10 +77,11 @@ func OrderWake(st *store.Store, dep *store.Deployment, match UnitMatch, named []
 	if len(refused) > 0 && (!partial || len(woken) == 0) {
 		return nil, refused, nil
 	}
-	if whole && len(refused) == 0 {
-		err = st.SetDeploymentSleep(dep.ID, 0)
-	} else if len(woken) > 0 {
-		err = st.OrderInstancesSleep(dep.ID, instanceUUIDs(woken), 0, "")
+	if len(woken) == 0 {
+		rec = store.WakeRecord{} // an order that woke none has no entry: nothing was ordered awake
+	}
+	if len(woken) > 0 || (whole && len(refused) == 0) {
+		err = st.OrderWake(dep, instanceUUIDs(woken), whole && len(refused) == 0, rec)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -100,6 +105,12 @@ type YieldTarget struct {
 	// Members are the instances of the replica it leads, leader first
 	// (ReplicaMembers): a sleep order for it is written on every one.
 	Members []store.Instance
+	// Waking says the replica's own wake has not landed, within
+	// WakeLandingLimit (WakeHeldBack of its leader): it holds its cards
+	// whole, and a sleep ordered before it reports awake would read as
+	// landed on its report from before the wake. The residency arbiter puts
+	// it to sleep only once it serves.
+	Waking bool
 }
 
 // YieldBlocker is an occupant a yielding wake cannot put to sleep, and why:
@@ -121,8 +132,10 @@ type YieldBlocker struct {
 // proceeds only when there are no blockers: putting some occupants to sleep
 // and not others would take service away without making room. An occupant
 // already ordered to sleep is no target: the wake waits for that sleep, and
-// it is not ordered or counted as a yield again.
-func YieldTargets(st *store.Store, refusals []WakeRefusal) ([]YieldTarget, []YieldBlocker, error) {
+// it is not ordered or counted as a yield again. sightings is the server's
+// (lifecycle.Orders.Sightings), for whether an occupant's wake is in flight
+// (WakeHeldBack).
+func YieldTargets(st *store.Store, sightings WakeSightings, refusals []WakeRefusal) ([]YieldTarget, []YieldBlocker, error) {
 	var targets []YieldTarget
 	var blockers []YieldBlocker
 	seen := map[string]bool{}
@@ -170,9 +183,13 @@ func YieldTargets(st *store.Store, refusals []WakeRefusal) ([]YieldTarget, []Yie
 					blockers = append(blockers, YieldBlocker{Deployment: dep.Name, Code: refusal.Code, DeploymentID: dep.ID, Tenant: dep.TenantID})
 					continue
 				}
+				stillWaking, err := WakeHeldBack(st, sightings, dep.ID, insts, &inst, time.Now())
+				if err != nil {
+					return nil, nil, err
+				}
 				// A target has a slot: an instance without one is refused
 				// its sleep (InstanceSleepRefusal) and is a blocker above.
-				targets = append(targets, YieldTarget{Deployment: dep, Instance: inst, Members: ReplicaMembers(slot)})
+				targets = append(targets, YieldTarget{Deployment: dep, Instance: inst, Members: ReplicaMembers(slot), Waking: stillWaking})
 			}
 		}
 	}

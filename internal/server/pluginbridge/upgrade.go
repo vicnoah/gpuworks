@@ -60,8 +60,14 @@ type Upgraded struct {
 // package, or one without a server part, has nothing to gate. The upgrade
 // runs to its end even when the request is cancelled; it holds only the
 // lock of id, and a disable or uninstall of id waiting more than 10 s ends
-// its gate.
+// its gate. On a cluster member nothing is read and the upgrade is refused
+// (RefuseOnCluster).
 func (b *Bridge) Upgrade(ctx context.Context, id string, r io.Reader, req UpgradeRequest) (out *Upgraded, err error) {
+	if b.cfg.ClusterMember {
+		err := RefuseOnCluster(ClusterActionUpgrade, id)
+		b.audit("upgrade", id, req.By, err)
+		return nil, err
+	}
 	ctx = context.WithoutCancel(ctx)
 	b.mu.Lock()
 	if b.stopping {

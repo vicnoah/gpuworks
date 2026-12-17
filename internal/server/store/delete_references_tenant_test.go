@@ -2,7 +2,10 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Run with the tag that compiles the dynamic check in, as make test does:
@@ -32,11 +35,22 @@ func referencedByTwoTenants(t *testing.T, st *Store, place func(*Deployment)) (m
 	return mine, theirs
 }
 
-// tenantsOf is the tenant of each reference, in order.
+// referenceTenants is the tenant of each reference, in order.
 func referenceTenants(refs []DeploymentReference) []TenantID {
 	out := make([]TenantID, len(refs))
 	for i, ref := range refs {
 		out[i] = ref.TenantID
+	}
+	return out
+}
+
+// referrerTenants is the tenant of each deployment a refusal names, every
+// tenant's, in order.
+func referrerTenants(e *InUseError) []TenantID {
+	g, _ := e.Group("deployment")
+	out := make([]TenantID, len(g.Items))
+	for i, item := range g.Items {
+		out[i] = item.Tenant
 	}
 	return out
 }
@@ -77,26 +91,26 @@ func TestDeletingPlatformDataWithIdleDeploymentsOfAnotherTenantNeedsAPlatformAdm
 			t.Fatal(err)
 		}
 		mine, theirs := referencedByTwoTenants(t, st, func(d *Deployment) { d.ModelID = model.ID })
-		var refused *ModelReferenceError
 		_, err = st.DeleteModel(model.ID, false, defaultTenantMember)
-		if !errors.As(err, &refused) || len(refused.Deployments) != 2 {
-			t.Fatalf("err = %v, want both tenants' deployments referenced", err)
-		}
-		if got := referenceTenants(refused.Deployments); got[0] != DefaultTenantID || got[1] != 2 {
+		refused := inUseOf(t, err, messages.ErrorModelInUse)
+		if got := referrerTenants(refused); !slices.Equal(got, []TenantID{DefaultTenantID, 2}) {
 			t.Fatalf("references' tenants = %v, want [1 2]", got)
 		}
-		if !refused.AllIdle() || defaultTenantMember.MayDeleteWith(refused.Deployments) || !platformAdmin.MayDeleteWith(refused.Deployments) {
-			t.Fatalf("idle %v; a member may delete them %v, a platform administrator %v", refused.AllIdle(),
-				defaultTenantMember.MayDeleteWith(refused.Deployments), platformAdmin.MayDeleteWith(refused.Deployments))
+		if deletableWith(refused) {
+			t.Fatal("a member may delete another tenant's deployments with the model")
+		}
+		_, err = st.DeleteModel(model.ID, false, platformAdmin)
+		if !deletableWith(inUseOf(t, err, messages.ErrorModelInUse)) {
+			t.Fatal("a platform administrator may not delete the idle deployments with the model")
 		}
 
-		if _, err := st.DeleteModel(model.ID, true, defaultTenantMember); !errors.As(err, &refused) {
-			t.Fatalf("a member's deletion with the deployments = %v, want the refusal", err)
-		}
+		_, err = st.DeleteModel(model.ID, true, defaultTenantMember)
+		inUseOf(t, err, messages.ErrorModelInUse)
 		out, err := st.DeleteModels([]uint{model.ID}, true, defaultTenantMember)
-		if err != nil || !errors.As(out[0].Err, &refused) {
+		if err != nil || len(out) != 1 {
 			t.Fatalf("a member's batch deletion with the deployments = %+v, %v; want the refusal", out, err)
 		}
+		inUseOf(t, out[0].Err, messages.ErrorModelInUse)
 		if _, err := st.GetModel(model.ID); err != nil {
 			t.Fatalf("a refused deletion removed the model: %v", err)
 		}
@@ -123,9 +137,9 @@ func TestDeletingPlatformDataWithIdleDeploymentsOfAnotherTenantNeedsAPlatformAdm
 		if err != nil || len(refs) != 2 || referenceTenants(refs)[1] != 2 {
 			t.Fatalf("references = %+v, %v; want both tenants' deployments", refs, err)
 		}
-		var refused *NodeReferenceError
-		if _, err := st.DeleteNodeAndDeployments(node.UUID, true, defaultTenantMember); !errors.As(err, &refused) || len(refused.Deployments) != 2 {
-			t.Fatalf("a member's deletion with the deployments = %v, want the refusal", err)
+		_, err = st.DeleteNodeAndDeployments(node.UUID, true, defaultTenantMember)
+		if refused := inUseOf(t, err, messages.ErrorNodeInUse); deletableWith(refused) || len(referrerTenants(refused)) != 2 {
+			t.Fatalf("a member's deletion with the deployments: refusal %+v, want both deployments and no deletion offered", refused)
 		}
 		if _, err := st.NodeByUUID(node.UUID); err != nil {
 			t.Fatalf("a refused deletion removed the node: %v", err)

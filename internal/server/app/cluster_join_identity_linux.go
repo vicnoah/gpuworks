@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -50,7 +51,13 @@ func (s *ClusterRaftSession) installJoinedEnrollmentIdentity(ctx context.Context
 	if err := installJoinedMasterSecret(masterPath, master); err != nil {
 		return err
 	}
-	info := EnrollmentInfo{ClusterID: s.info.ClusterID, CAFingerprint: s.info.CAFingerprint, Protocol: store.ClusterProtocolVersion, ListenAddress: s.info.EnrollmentListen, PublicURL: s.info.EnrollmentOrigin, StorageTier: s.snapshot.StorageTier}
+	// The member keeps the cluster generation of the data it joined
+	// (docs/adr/0137-membership-and-cluster-generation.md).
+	generation, err := s.clusterGeneration(ctx)
+	if err != nil {
+		return err
+	}
+	info := EnrollmentInfo{ClusterID: s.info.ClusterID, CAFingerprint: s.info.CAFingerprint, Protocol: store.ClusterProtocolVersion, ListenAddress: s.info.EnrollmentListen, PublicURL: s.info.EnrollmentOrigin, StorageTier: s.snapshot.StorageTier, Generation: generation}
 	verify := func() error {
 		bundle, err := readEnrollmentBundle(root, false)
 		if err != nil || bundle == nil {
@@ -105,6 +112,15 @@ func (s *ClusterRaftSession) installJoinedEnrollmentIdentity(ctx context.Context
 		return err
 	}
 	return verify()
+}
+
+// clusterGeneration is the cluster generation the joined database records.
+func (s *ClusterRaftSession) clusterGeneration(ctx context.Context) (uint64, error) {
+	st, err := store.OpenJoinedMemberStore(ctx, s.Database(), bus.New())
+	if err != nil {
+		return 0, err
+	}
+	return st.ClusterGeneration(ctx)
 }
 
 func installJoinedMasterSecret(path string, master []byte) error {

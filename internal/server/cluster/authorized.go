@@ -11,9 +11,9 @@ import (
 // StartAuthorizedDatabase loads a durable local authorization projection before
 // starting Raft. It never queries that Raft database to authorize a handshake.
 // The owner must hold its runtime lease and install the policy only through an
-// authorized initialization/join operation. Only additive source snapshots can
-// be applied while running; revocation requires a separate operation that also
-// terminates established connections.
+// authorized initialization/join operation. While running, source snapshots
+// may add keys and revoke keys, never lift a revocation (docs/adr/0137);
+// connections already established with a key revoked later are not cut.
 func StartAuthorizedDatabase(ctx context.Context, cfg DatabaseConfig, policyPath string, trust *identity.Trust, certificate, key []byte) (result *Database, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

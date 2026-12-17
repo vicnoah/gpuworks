@@ -130,14 +130,15 @@ afterEach(() => {
 test("flat catalog exposes loading, success, keyboard navigation, and chip filtering", async () => {
   let resolvePage!: (value: never) => void;
   api.inferenceTemplates = (() => new Promise((resolve) => { resolvePage = resolve as never; })) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
-  api.inferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: 9, category: "Data Center", architecture: "Hopper" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
+  api.inferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: 9, category: "Data Center", architecture: "Hopper" }])) as never;
   const { container } = renderList();
   assert.ok(screen.getByRole("status"));
   const importButton = screen.getByRole("button", { name: "Import Templates" });
+  assert.equal(screen.queryAllByRole("button", { name: "View template package download links" }).length, 0);
   assert.ok(importButton.classList.contains("text-fg-on-primary-action"));
-  assert.ok(importButton.querySelector('[data-slot="button-leading-icon"]'));
-  assert.ok(screen.getByRole("button", { name: "Edit chips" }).classList.contains("text-fg-default"));
+  assert.equal(Boolean(importButton.querySelector('[data-slot="button-leading-icon"]')), true);
+  assert.ok(screen.getByRole("button", { name: "Manage watched chips" }).classList.contains("text-fg-default"));
   resolvePage({ items: [upstreamModel], page: 1, page_size: 200, total: 1 } as never);
   assert.equal((await screen.findByText("DeepSeek Model")).textContent, "DeepSeek Model");
   const open = screen.getByRole("link", { name: "DeepSeek Model" });
@@ -155,7 +156,7 @@ test("catalog starts unfiltered, keeps organization logos and cross-organization
   api.inferenceTemplates = (async (query) => query.extra?.gpu
     ? { items: [{ ...upstreamModel, specs: [h100Spec] }], page: 1, page_size: 200, total: 1 }
     : { items: [upstreamModel, qwen], page: 1, page_size: 200, total: 2 }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   const { container } = renderList();
 
@@ -180,7 +181,7 @@ test("catalog starts unfiltered, keeps organization logos and cross-organization
 
 test("catalog filters are labelled, start expanded, and retain chip and task choices when collapsed", async () => {
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
@@ -202,7 +203,7 @@ test("catalog filters are labelled, start expanded, and retain chip and task cho
 
 test("the filter header summarizes choices when open or closed and clears only the panel without toggling it", async () => {
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
@@ -285,10 +286,10 @@ test("an organization logo that fails to load falls back to colored initials, an
 test("my chips use short GPU names and reserve compute capability for an unknown vGPU model", async () => {
   api.inferenceTemplates = (async () => ({ items: [upstreamModel], page: 1, page_size: 200, total: 1 })) as never;
   api.detectedInferenceTemplateChips = (async () => list([
-    { vendor: "nvidia", name: "NVIDIA GeForce RTX 2080 Ti", cc: "7.5" },
-    { vendor: "nvidia", name: "Quadro RTX 8000", cc: "7.5" },
-    { vendor: "nvidia", name: "NVIDIA A40", cc: "8.6" },
-    { vendor: "nvidia", name: "NVIDIA vGPU-32GB", cc: "8.9" },
+    { vendor: "nvidia", name: "NVIDIA GeForce RTX 2080 Ti", display_name: "RTX 2080 Ti", cc: "7.5" },
+    { vendor: "nvidia", name: "Quadro RTX 8000", display_name: "RTX 8000", cc: "7.5" },
+    { vendor: "nvidia", name: "NVIDIA A40", display_name: "A40", cc: "8.6" },
+    { vendor: "nvidia", name: "NVIDIA vGPU-32GB", display_name: "vGPU 32GB · CC 8.9", cc: "8.9" },
   ])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
@@ -301,6 +302,29 @@ test("my chips use short GPU names and reserve compute capability for an unknown
   assert.equal(screen.queryByRole("button", { name: /RTX 2080 Ti.*CC/ }) === null, true);
 });
 
+test("shared ?chip= URL for an unwatched catalog card renders a transient filter pill without polluting localStorage", async () => {
+  const h20Catalog = {
+    key: "v1~nvidia~aDIw~9~",
+    vendor: "nvidia",
+    name: "NVIDIA H20",
+    display_name: "H20",
+    cc: 9,
+    category: "data-center",
+    architecture: "Hopper",
+  };
+  api.inferenceTemplates = (async () => ({ items: [upstreamModel], page: 1, page_size: 200, total: 1 })) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([h20Catalog])) as never;
+  renderCatalogFlow("/inference-templates?chip=" + encodeURIComponent(h20Catalog.key));
+
+  await screen.findByText("DeepSeek Model");
+  assert.ok(await screen.findByRole("button", { name: "H20" }), "unwatched shared catalog chip should be visible in filter bar");
+  assert.equal(screen.queryByText("No chip models"), null);
+  assert.equal(screen.queryByText(/no longer in your environment/i), null);
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips"), null);
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.customChips"), null);
+});
+
 test("operation counts intersect with the selected chip and engine", async () => {
   const multimodal = { ...upstreamModel, specs: [{ ...h100Spec, api: { operations: [{ type: "openai.image.generate", endpoint: "/v1/images", mode: "sync", request_encodings: ["json"], renderer: "image", response: "image" }] } }] };
   const text = { ...upstreamModel, id: 8, model_id: "qwen/text", display_title: "Text Model", specs: [ascendSpec] };
@@ -309,8 +333,8 @@ test("operation counts intersect with the selected chip and engine", async () =>
     ? { items: [multimodal, vector], page: 1, page_size: 200, total: 2 }
     : { items: [multimodal, text, vector], page: 1, page_size: 200, total: 3 }) as never;
   api.detectedInferenceTemplateChips = (async () => list([
-    { vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" },
-    { vendor: "ascend", name: "Ascend 910B4" },
+    { vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" },
+    { vendor: "ascend", name: "Ascend 910B4", display_name: "910B4" },
   ])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
@@ -358,7 +382,7 @@ test("returning from any model detail restores the catalog organization and filt
     assert.equal(id, paddle.model_id);
     return paddle;
   }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   const { container } = renderCatalogFlow();
 
@@ -486,7 +510,11 @@ test("template import accepts a catalog package next to YAML and sends it as gzi
   assert.equal(uploaded.length, 2, "a file outside the catalog formats is not offered");
   assert.ok((await screen.findAllByText("Templates imported")).length > 0);
   await user.hover(button);
-  assert.ok(await screen.findByText(/\.gpuworks-catalog\.tar\.gz package/));
+  const hints = await screen.findAllByText(/online template.*YAML.*\.gpuworks-catalog\.tar\.gz package/i);
+  assert.equal(hints.length, 1, "import options missing on hover");
+  await user.click(button);
+  assert.equal((await screen.findAllByRole("menuitem", { name: "Online templates" })).length, 1);
+  assert.equal(screen.getAllByRole("menuitem", { name: "Local file" }).length, 1);
 
   const requests: Array<{ url: string; type: string | null }> = [];
   const originalFetch = globalThis.fetch;
@@ -641,9 +669,29 @@ test("the spec drawer lists the template's image sources in declared order, and 
   renderDetail();
   await screen.findAllByText("H100 · FP8 spec");
   await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
-  await screen.findByText("Weight sources");
+  await screen.findByText("Primary model weight sources");
   assert.equal(screen.queryByText("Image sources") === null, true, "a spec without sources has no such row");
   assert.ok(screen.getByText("NVIDIA · CC 9.0 · H100"), "the GPU row shows the predicate the spec really matches, not its name");
+});
+
+test("runtime configuration keeps declared values in the original two-column layout and preserves argument boundaries", async () => {
+  const env = { MODEL_PATH: "/a b", EMPTY: "" };
+  const preStart = ["prepare", "/a b"];
+  api.inferenceTemplate = (async () => ({ ...upstreamModel, specs: [{
+    ...h100Spec, env, pre_start_argv: preStart, image_sources: ["registry/image"],
+    api: { ...h100Spec.api, health_endpoint: "/health" },
+  }] })) as never;
+  api.evaluate = (async () => ({ ok: true, entrypoint: ["serve"], argv: ["--model", "/a b"] })) as never;
+  renderDetail();
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Details" }));
+  const runtime = within(screen.getByRole("tabpanel", { name: "Launch Configuration" }));
+  const table = within(runtime.getByRole("table", { name: "Launch Configuration" }));
+  assert.deepEqual(table.getAllByRole("rowheader").map(header => header.textContent),
+    ["Spec ID", "Applicable GPU", "Health endpoint", "Image sources", "Primary model weight sources", "env", "pre_start"]);
+  const valueFor = (label: string) => within(table.getByRole("rowheader", { name: label }).closest("tr")!).getByRole("cell").textContent;
+  assert.equal(valueFor("env"), JSON.stringify(env, null, 2));
+  assert.equal(valueFor("pre_start"), JSON.stringify(preStart, null, 2));
+  assert.equal((await runtime.findByLabelText("Server command preview")).textContent, JSON.stringify(["serve", "--model", "/a b"], null, 2));
 });
 
 test("detail previews an explicit spec without an online matching node", async () => {
@@ -703,9 +751,23 @@ test("detail usage opens the declared operation in Playground with template and 
 
   await screen.findByText("H100 · FP8 spec");
   await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
+  const launch = screen.getByRole("tabpanel", { name: "Launch Configuration" });
+  assert.match(within(launch).getByText("/health").closest("tr")!.textContent!, /Health endpoint/);
   await userEvent.setup().click(await screen.findByText("Usage"));
-  assert.ok(await screen.findByText("/v1/videos"));
-  assert.ok(screen.getByText("curl video"));
+  const usage = await screen.findByRole("region", { name: "Video generation" });
+  assert.ok(within(usage).getByText("/v1/videos"));
+  assert.ok(within(usage).getByText("Asynchronous", { exact: true }));
+  assert.ok(within(usage).getByText("curl video"));
+  assert.equal(within(screen.getByRole("tabpanel", { name: "Usage" })).queryByText("/health"), null);
+  await userEvent.setup().click(within(usage).getByRole("tab", { name: "Python" }));
+  assert.ok(within(usage).getByText("requests.post('video')"));
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Template monitoring" }));
+  const monitoring = screen.getByRole("tabpanel", { name: "Template monitoring" });
+  assert.ok(within(monitoring).getByText("This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
+  assert.equal(within(monitoring).queryByText("/health"), null);
+  assert.equal(screen.queryByText("/metrics"), null, "a health probe alone does not declare metric collection");
+  assert.equal(screen.queryByRole("button", { name: "About engine metric mappings" }), null);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Usage" }));
   await userEvent.setup().click(screen.getByRole("button", { name: "Open in Playground" }));
   assert.equal((await screen.findByText("/playground/video?template_id=7&spec_source=upstream&spec=video-diffusion&operation=openai.video.generate")).textContent, "/playground/video?template_id=7&spec_source=upstream&spec=video-diffusion&operation=openai.video.generate");
 });
@@ -823,14 +885,11 @@ test("editor confirms before discarding unsaved changes and reset restores the s
   assert.notEqual(editor.value, baseline);
 
   await user.click(screen.getByRole("button", { name: "Close" }));
-  // antd Modal.confirm renders the title twice (modal title + confirm title)
-  assert.ok((await screen.findAllByText("Discard unsaved changes?")).length >= 1, "closing with edits asks before discarding");
-  // Take the OK path only: canceling a static confirm leaves jsdom without
-  // motion events, and its never-finishing close keeps the process alive.
-  await user.click(screen.getByRole("button", { name: "Discard changes" }));
-  // The dismissed confirm keeps its (doubled) title nodes mounted under
-  // jsdom, so compare against the lingering count instead of zero.
-  const lingering = screen.queryAllByText("Discard unsaved changes?").length;
+  const confirmation = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+  await user.click(within(confirmation).getByRole("button", { name: "Keep editing" }));
+  assert.notEqual(editor.value, baseline);
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
 
   await user.click(await screen.findByRole("button", { name: /Edit$/ }));
   const reopened = (await screen.findByRole("textbox", { name: "Edit flat YAML" })) as HTMLTextAreaElement;
@@ -839,8 +898,7 @@ test("editor confirms before discarding unsaved changes and reset restores the s
   await waitFor(() => assert.equal((screen.getByRole("textbox", { name: "Edit flat YAML" }) as HTMLTextAreaElement).value, baseline));
 
   await user.click(screen.getByRole("button", { name: "Close" }));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(screen.queryAllByText("Discard unsaved changes?").length, lingering, "closing without edits must not ask to discard");
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null, "closing without edits returns directly to the model"));
 });
 
 test("editor saves an unchanged model_id without any overwrite confirmation", async () => {
@@ -873,7 +931,7 @@ test("user specs expose an in-place delete that removes the spec or the whole te
     serving = { ...upstreamModel, specs: [h100Spec] };
     return { deleted: true, model_deleted: false };
   }) as never;
-  renderDetail();
+  const firstPage = renderDetail();
   await screen.findAllByText("H100 · FP8 spec");
   await userEvent.setup().click(await screen.findByRole("button", { name: "Delete user spec my-tuned" }));
   await userEvent.setup().click(await screen.findByRole("button", { name: "Delete", exact: true }));
@@ -884,7 +942,7 @@ test("user specs expose an in-place delete that removes the spec or the whole te
   // The first page must be gone before the second renders: left mounted, its
   // "H100 · FP8 spec" text satisfies the wait below while the second page
   // is still loading, and the delete button is looked up before it exists.
-  cleanup();
+  firstPage.unmount();
   let modelOnly = { ...upstreamModel, source: "user", model_id: "custom/model", specs: [userSpec] };
   api.inferenceTemplate = (async () => modelOnly) as never;
   api.deleteInferenceTemplateSpec = (async () => { modelOnly = { ...modelOnly, specs: [] }; return { deleted: true, model_deleted: true }; }) as never;
@@ -932,6 +990,27 @@ test("whole-template deletion is hidden unless the detail response grants it", a
     assert.equal(screen.queryByRole("button", { name: "Delete template" }), null);
     cleanup();
   }
+});
+
+test("clone requires the chosen source when two installed specs share a name", async () => {
+  const local = { ...h100Spec, id: 3, source: "user", catalog_channel: "nightly", catalog_version: "v2" };
+  const mixed = { ...upstreamModel, export_single_only: true, specs: [h100Spec, local] };
+  const copy = { ...upstreamModel, source: "user", model_id: "deepseek-ai/model-copy", specs: [local] };
+  api.inferenceTemplate = (async (id: string) => (id === copy.model_id ? copy : mixed)) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  const calls: unknown[][] = [];
+  api.cloneInferenceTemplate = async (id, _name, _title, spec) => {
+    calls.push([id, spec?.name, spec?.source]);
+    return copy as never;
+  };
+  renderCatalogFlow("/inference-templates/deepseek-ai/model");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Clone" }));
+  assert.equal(calls.length, 0);
+  assert.equal((await screen.findAllByRole("menuitem", { name: /Built-in.*h100-fp8/ })).length, 1);
+  await user.click(await screen.findByRole("menuitem", { name: /User.*h100-fp8.*nightly/ }));
+  await screen.findByRole("textbox", { name: "Edit flat YAML" });
+  assert.deepEqual(calls, [[upstreamModel.model_id, "h100-fp8", "user"]]);
 });
 
 test("clone opens the editor without a remount via edit=1", async () => {
@@ -1053,12 +1132,12 @@ test("saving a template in the editor shows the warnings the import returned", a
 test("a hypothetical AMD chip retains its architecture selector", async () => {
   api.inferenceTemplates = (async () => ({ items: [], page: 1, page_size: 200, total: 0 })) as never;
   api.detectedInferenceTemplateChips = (async () => list([])) as never;
-  api.inferenceTemplateChips = (async () => list([{ vendor: "amd", name: "AMD Radeon 8060S", category: "workstation-consumer", architecture: "RDNA 3.5", arch_id: "gfx1151" }])) as never;
+  api.inferenceTemplateChips = (async () => list([{ vendor: "amd", name: "AMD Radeon 8060S", display_name: "Radeon 8060S · gfx1151", category: "workstation-consumer", architecture: "RDNA 3.5", arch_id: "gfx1151" }])) as never;
   render(<I18nextProvider i18n={i18n}><MemoryRouter><InferenceTemplatesPage /></MemoryRouter></I18nextProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: /Edit chips/ }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit chips" });
+  fireEvent.click(await screen.findByRole("button", { name: /Manage watched chips/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Manage watched chips" });
   await userEvent.setup().click(within(dialog).getByRole("checkbox", { name: /gfx1151/ }));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save selection", exact: true }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save", exact: true }));
   const { loadHypotheticalChips } = await import("../src/pages/InferenceTemplatesPage.tsx");
   await waitFor(() => assert.equal(loadHypotheticalChips().some((chip) => chip.vendor === "amd" && chip.arch_id === "gfx1151"), true));
 });
@@ -1071,7 +1150,7 @@ test("chip filtering sends architecture to the server and accepts Go-only predic
     requested = query.extra;
     return { items: [model], page: 1, page_size: 200, total: 1 };
   }) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "amd", name: "Radeon 8060S", arch_id: "gfx1151" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "amd", name: "Radeon 8060S", display_name: "Radeon 8060S · gfx1151", arch_id: "gfx1151" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("Go regex model");
@@ -1106,23 +1185,23 @@ test("detail displays server support warnings and preferred engine without re-ev
 });
 
 test("removing the selected hypothetical chip clears its filter, persists removal, and preserves detected chips", async () => {
-  const hypothetical = { vendor: "amd", name: "AMD Radeon 8060S", arch_id: "gfx1151" };
+  const hypothetical = { vendor: "amd", name: "AMD Radeon 8060S", display_name: "Radeon 8060S · gfx1151", arch_id: "gfx1151" };
   localStorage.setItem("gpuworks.inferenceTemplates.hypotheticalChips", JSON.stringify([hypothetical]));
   api.inferenceTemplates = (async () => list([upstreamModel])) as never;
-  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", cc: "9.0" }])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([{ vendor: "nvidia", name: "NVIDIA H100", display_name: "H100", cc: "9.0" }])) as never;
   api.inferenceTemplateChips = (async () => list([])) as never;
   renderList();
   await screen.findByText("DeepSeek Model");
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /Radeon 8060S/ }));
   assert.ok(screen.getByRole("button", { name: /Filters.*8060S/ }));
-  await user.click(screen.getByRole("button", { name: "Edit chips", exact: true }));
-  const picker = within(screen.getByRole("dialog", { name: "Edit chips" }));
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
   assert.equal(picker.getByRole("checkbox", { name: /H100/ }).getAttribute("aria-disabled"), "true");
   await user.click(picker.getByRole("button", { name: "AMD", exact: true }));
   await user.click(picker.getByRole("checkbox", { name: /gfx1151/ }));
-  await user.click(picker.getByRole("button", { name: "Save selection" }));
-  await waitFor(() => assert.ok(screen.queryByRole("dialog", { name: "Edit chips" }) === null));
+  await user.click(picker.getByRole("button", { name: "Save" }));
+  await waitFor(() => assert.ok(screen.queryByRole("dialog", { name: "Manage watched chips" }) === null));
   assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips")!), []);
   assert.ok(screen.queryByRole("button", { name: /8060S/ }) === null);
   assert.ok(screen.getByRole("button", { name: "Filters", exact: true }));
@@ -1132,4 +1211,254 @@ test("removing the selected hypothetical chip clears its filter, persists remova
   await screen.findByText("DeepSeek Model");
   assert.ok(screen.queryByRole("button", { name: /8060S/ }) === null);
   assert.ok(screen.getByRole("button", { name: "H100", exact: true }));
+});
+
+test("unwatching a custom chip removes it from the filter bar while keeping it in the picker until explicitly deleted", async () => {
+  const customChip = {
+    key: "v1~ascend~OTEwYzM~~",
+    vendor: "ascend",
+    name: "910C3",
+    display_name: "910C3",
+    source: "custom" as const,
+  };
+  localStorage.setItem("gpuworks.inferenceTemplates.hypotheticalChips", JSON.stringify([customChip]));
+  api.inferenceTemplates = (async () => list([upstreamModel])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([
+    { key: "v1~ascend~OTEwYg~~", vendor: "ascend", name: "Ascend 910B", display_name: "910B", category: "domestic", architecture: "Ascend" },
+  ])) as never;
+  renderList();
+  await screen.findByText("DeepSeek Model");
+  assert.ok(screen.getByRole("button", { name: "910C3" }));
+
+  const user = userEvent.setup();
+  // Unwatch 910C3 and save -> disappears from filter bar, stays in customChips storage.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker1 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  await user.click(picker1.getByRole("checkbox", { name: /910C3/ }));
+  await user.click(picker1.getByRole("button", { name: "Save", exact: true }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Manage watched chips" }), null));
+  assert.equal(screen.queryByRole("button", { name: "910C3" }), null);
+  assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips")!), []);
+  assert.equal(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!).length, 1);
+
+  // Reopen picker -> 910C3 is still present (unchecked) and can be explicitly deleted.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker2 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  assert.equal(picker2.getByRole("checkbox", { name: /910C3/ }).getAttribute("aria-checked"), "false");
+  await user.click(picker2.getByRole("button", { name: "Delete 910C3" }));
+  await user.click(picker2.getByRole("button", { name: "Save", exact: true }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog", { name: "Manage watched chips" }), null));
+  assert.deepEqual(JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!), []);
+
+  // Reopen picker again -> 910C3 is completely gone.
+  await user.click(screen.getByRole("button", { name: "Manage watched chips", exact: true }));
+  const picker3 = within(screen.getByRole("dialog", { name: "Manage watched chips" }));
+  assert.equal(picker3.queryByRole("checkbox", { name: /910C3/ }), null);
+});
+
+test("saved custom chips promoted into the official catalog are pruned on load, and shared ?chip= resolves unwatched custom chips", async () => {
+  const promotedH20 = {
+    key: "v1~nvidia~aDIw~9~",
+    vendor: "nvidia",
+    name: "NVIDIA H20",
+    display_name: "H20",
+    cc: "9",
+    source: "custom" as const,
+  };
+  const unwatchedCustom = {
+    key: "v1~ascend~OTEwYzM~~",
+    vendor: "ascend",
+    name: "910C3",
+    display_name: "910C3",
+    source: "custom" as const,
+  };
+  localStorage.setItem("gpuworks.inferenceTemplates.customChips", JSON.stringify([promotedH20, unwatchedCustom]));
+  api.inferenceTemplates = (async () => list([upstreamModel])) as never;
+  api.detectedInferenceTemplateChips = (async () => list([])) as never;
+  api.inferenceTemplateChips = (async () => list([
+    { key: "v1~nvidia~aDIw~9~", vendor: "nvidia", name: "NVIDIA H20", display_name: "H20", cc: 9, category: "data-center", architecture: "Hopper" },
+  ])) as never;
+
+  renderCatalogFlow("/inference-templates?chip=" + encodeURIComponent(unwatchedCustom.key));
+  await screen.findByText("DeepSeek Model");
+  assert.ok(await screen.findByRole("button", { name: "910C3" }), "shared ?chip= should show unwatched saved custom chip pill");
+  assert.equal(localStorage.getItem("gpuworks.inferenceTemplates.hypotheticalChips"), null);
+  const prunedCustom = JSON.parse(localStorage.getItem("gpuworks.inferenceTemplates.customChips")!);
+  assert.deepEqual(prunedCustom.map((c: { key: string }) => c.key), [unwatchedCustom.key]);
+});
+
+test("empty detail tabs keep the same compact illustration and explain what each tab lacks", async () => {
+  api.inferenceTemplate = (async () => ({ ...upstreamModel, specs: [ascendSpec] })) as never;
+  api.evaluate = (async () => ({ ok: true, argv: [] })) as never;
+  renderDetail();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Details" }));
+  const drawer = within(screen.getByRole("dialog", { name: ascendSpec.display_name_en }));
+  for (const [tab, message] of [
+    ["Usage", "This spec has no Playground operation"],
+    ["Template monitoring", "This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."],
+    ["Model Guide", "This model does not include a localized guide"],
+  ]) {
+    await user.click(drawer.getByRole("tab", { name: tab, exact: true }));
+    const description = within(drawer.getByRole("tabpanel")).getByText(message);
+    const empty = description.closest('[data-slot="empty"][data-density="compact"][data-scope="inline"]');
+    assert.equal(description.getAttribute("data-slot"), "empty-description", tab);
+    assert.ok(empty?.querySelector('[data-slot="empty-illustration"][data-variant="general"]'), tab);
+  }
+});
+
+test("mapping-only and empty contracts never imply an engine endpoint, format or port", async () => {
+  for (const [apiFields, table] of [
+    [{ metrics: { map: { queued: "requests_waiting" } } }, "Engine metric mappings"],
+    [{ request_stats: { prefill: "prefill_seconds" } }, "Per-request statistic mappings"],
+    [{ metrics: { map: {} }, request_stats: {} }, null],
+  ] as const) {
+    api.inferenceTemplate = (async () => ({ ...upstreamModel, specs: [{ ...h100Spec, api: { ...h100Spec.api, ...apiFields } }] })) as never;
+    api.evaluate = (async () => ({ ok: true, argv: [] })) as never;
+    renderDetail();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    await user.click(screen.getByRole("tab", { name: "Template monitoring" }));
+    const panel = within(screen.getByRole("tabpanel", { name: "Template monitoring" }));
+    if (table) assert.ok(panel.getByRole("table", { name: table }));
+    else assert.ok(panel.getByText(/inference engine’s default rules/));
+    assert.equal(panel.queryByRole("region"), null);
+    assert.equal(panel.queryByText("/metrics"), null);
+    cleanup();
+  }
+});
+
+test("spec details keep declared monitoring, packaged files and component weights with their own spec", async () => {
+  const primary = { name: "main", role: "primary", mount_path: "/model", weight_bytes: 4096, weights: { quantization: "fp8", sources: h100Spec.weight_sources } };
+  const rich = {
+    ...h100Spec,
+    api: {
+      ...h100Spec.api,
+      health_endpoint: "/ready",
+      metrics: { endpoint: "/internal/metrics", port: "separate", inherit: "vllm", map: { "engine:queue": "queue_depth" } },
+      request_stats: { "timings.prefill_ms": { to: "prefill_seconds", scale: 0.001 } },
+    },
+    assets: [
+      { file: "assets/config.yaml", sha256: "ab".repeat(32), unpack_to: "/weights/config.yaml" },
+      { file: "patches/config.yaml", sha256: "cd".repeat(32), size_bytes: 2048 },
+    ],
+    components: [
+      primary,
+      { name: "draft", role: "speculative_draft", model_id: "org/draft", mount_path: "/draft", weight_bytes: 2048, weights: { sources: [{ provider: "local", repo_id: "draft-copy" }] } },
+      ...["encoder", "vocoder"].map(name => ({ name, role: "auxiliary", mount_path: "/" + name, weight_bytes: 1024, weights: { sources: [] } })),
+    ],
+  };
+  const primaryOnly = { ...h100Spec, id: 10, name: "primary-only", display_name_en: "Primary only", components: [primary], api: { ...h100Spec.api, metrics: { format: "json" } } };
+  api.inferenceTemplate = (async () => ({
+    ...upstreamModel, architecture: "FullArchitectureForCausalLM", parameter_count: "32B (3B active)",
+    release_date: "2026-08-10", specs: [rich, primaryOnly, { ...h100Spec, id: 9, name: "other", display_name_en: "Other spec" }],
+  })) as never;
+  api.evaluate = (async () => ({ ok: true, argv: [] })) as never;
+  renderDetail();
+  await screen.findByText("FullArchitectureForCausalLM");
+  assert.ok(screen.getByText("32B (3B active)"));
+  assert.ok(screen.getByText("2026-08-10"));
+  const user = userEvent.setup();
+  const open = async (name: string) => {
+    const card = screen.getByText(name, { exact: true }).closest("article")!;
+    await user.click(within(card).getByRole("button", { name: "Details" }));
+  };
+  await open("H100 · FP8 spec");
+  assert.ok(within(screen.getByRole("tabpanel", { name: "Launch Configuration" })).getByText("/ready"));
+  await user.click(screen.getByRole("tab", { name: "Usage" }));
+  assert.ok(await screen.findByRole("heading", { name: "Chat", exact: true }));
+  assert.equal(within(screen.getByRole("tabpanel", { name: "Usage" })).queryByText("/ready"), null);
+  const chat = within(screen.getByRole("region", { name: "Chat" }));
+  assert.ok(chat.getByText("Synchronous", { exact: true }));
+  assert.ok(chat.getByText("/v1/chat/completions", { exact: true }));
+  assert.equal(chat.queryByText("JSON", { exact: true }), null, "the usage summary only labels the mode and endpoint");
+  await user.click(screen.getByRole("tab", { name: "Template monitoring" }));
+  const endpoints = await screen.findByRole("region", { name: "Metrics endpoint" });
+  assert.ok(within(endpoints).getByText("/internal/metrics"));
+  assert.equal(within(screen.getByRole("tabpanel", { name: "Template monitoring" })).queryByText("/ready"), null);
+  assert.ok(within(endpoints).getByText("Separate metrics port"));
+  assert.ok(within(endpoints).getByText("Inherits vllm mappings"));
+  assert.ok(screen.getByText("queue_depth"));
+  const readHint = async (button: HTMLElement) => {
+    await user.hover(button);
+    const text = (await screen.findByRole("tooltip")).textContent!;
+    await user.unhover(button);
+    await waitFor(() => assert.equal(screen.queryByRole("tooltip"), null));
+    return text;
+  };
+  assert.equal(within(endpoints).queryByText("Metrics format"), null);
+  assert.equal(within(endpoints).queryByRole("button", { name: "About the metrics format" }), null);
+  for (const [tableName, titleHelpLabel, sourceExample, targetExample, scaleExample] of [
+    ["Engine metric mappings", "About engine metric mappings", "tensorfold:requests_waiting", "requests_waiting", "0.01"],
+    ["Per-request statistic mappings", "About per-request statistic mappings", "tensorfold.prefill_s", "prefill_seconds", "0.001"],
+  ]) {
+    const overview = await readHint(screen.getByRole("button", { name: titleHelpLabel }));
+    assert.doesNotMatch(overview, /Scale|Prometheus|JSON|0\.0/);
+    const table = within(screen.getByRole("table", { name: tableName }));
+    for (const [column, example] of [["Source field", sourceExample], ["Platform metric", targetExample], ["Scale", scaleExample]]) {
+      const header = table.getByRole("columnheader", { name: column, exact: true });
+      const hint = await readHint(within(header).getByRole("button", { name: `About ${column} in ${tableName}` }));
+      assert.ok(hint.includes(example), `${tableName} / ${column}`);
+    }
+  }
+  assert.match(screen.getByText("timings.prefill_ms").closest("tr")!.textContent!, /prefill_seconds.*0\.001/);
+  await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
+  const dependencyToggle = (label: string) => within(screen.getByRole("rowheader", { name: label }).closest("tr")!).getByRole("button");
+  const runtime = within(screen.getByRole("tabpanel", { name: "Launch Configuration" }));
+  const section = runtime.getByRole("region", { name: "Packaged files" });
+  const command = runtime.getByLabelText(i18n.t("flat.commandPreview", { ns: "inferenceTemplates" }), { selector: "pre" });
+  assert.ok(command.compareDocumentPosition(section) & command.DOCUMENT_POSITION_FOLLOWING, "packaged files follow the evaluated command");
+  const file = within(section).getByRole("table", { name: "Packaged files" });
+  const list = within(file);
+  assert.deepEqual(list.getAllByRole("columnheader").map(header => header.textContent), ["File path", "File size", "SHA-256", "Extraction path"]);
+  const rows = list.getAllByRole("row").slice(1);
+  assert.deepEqual(rows.map(row => within(row).getAllByRole("cell").map(cell => cell.textContent)), [
+    ["assets/config.yaml", "—", "ab".repeat(32), "/weights/config.yaml"],
+    ["patches/config.yaml", "2.0 KiB", "cd".repeat(32), "—"],
+  ]);
+  assert.equal(runtime.queryByRole("rowheader", { name: "Primary model", exact: true }), null);
+  const sources = runtime.getByRole("rowheader", { name: "Primary model weight sources" }).closest("tr")!;
+  assert.ok(within(sources).getByText("deepseek-ai/model"));
+  assert.equal(dependencyToggle("Draft model").getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("table", { name: "Draft model · draft" }), null);
+  await user.click(dependencyToggle("Draft model"));
+  assert.equal(runtime.getAllByText("draft", { exact: true }).length, 1);
+  assert.equal(runtime.queryByRole("heading", { name: /draft/i }), null);
+  const component = screen.getByRole("table", { name: "Draft model · draft" });
+  assert.equal(within(component).getByRole("rowheader", { name: "Model ID" }).nextElementSibling?.textContent, "org/draft");
+  assert.ok(within(component).getByText("draft-copy"));
+  assert.ok(within(component).getByText("2.0 KiB"));
+  const auxiliary = dependencyToggle("Auxiliary model");
+  assert.equal(auxiliary.getAttribute("aria-expanded"), "false");
+  assert.ok(within(auxiliary.closest("tr")!).getByText("2 models"));
+  await user.click(auxiliary);
+  for (const name of ["encoder", "vocoder"]) {
+    assert.ok(runtime.getByRole("heading", { name, exact: true }));
+    const detail = screen.getByRole("table", { name: `Auxiliary model · ${name}` });
+    assert.ok(within(detail).getByText("/" + name));
+  }
+  await user.click(within(file.closest<HTMLElement>('[role="dialog"]')!).getByRole("button", { name: "Close", exact: true }));
+  await open("Primary only");
+  const only = within(screen.getByRole("tabpanel", { name: "Launch Configuration" }));
+  assert.ok(only.getByRole("rowheader", { name: "Primary model weight sources" }));
+  assert.equal(only.queryByRole("button", { name: "Show details" }), null);
+  await user.click(screen.getByRole("tab", { name: "Template monitoring" }));
+  const jsonCollection = within(screen.getByRole("region", { name: "Metric collection" }));
+  assert.ok(jsonCollection.getByText("JSON"));
+  assert.equal(jsonCollection.queryByText("/metrics"), null);
+  assert.equal(jsonCollection.queryByText("Shares inference API port"), null);
+  assert.equal(jsonCollection.queryByText(/^Inherits /), null);
+  assert.match(await readHint(jsonCollection.getByRole("button", { name: "About the metrics format" })), /JSON/);
+  await user.click(within(screen.getByRole("dialog", { name: "Primary only" })).getByRole("button", { name: "Close", exact: true }));
+  await open("Other spec");
+  await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
+  assert.equal(within(screen.getByRole("tabpanel", { name: "Launch Configuration" })).queryByText("Health endpoint"), null);
+  await user.click(screen.getByRole("tab", { name: "Template monitoring" }));
+  assert.ok(await screen.findByText("This spec has no monitoring overrides. At deployment, the platform collects metrics using the inference engine’s default rules."));
+  assert.equal(within(screen.getByRole("tabpanel")).queryByText("/ready"), null);
+  assert.equal(within(screen.getByRole("tabpanel")).queryByText("/internal/metrics"), null);
+  await user.click(screen.getByRole("tab", { name: "Launch Configuration" }));
+  assert.equal(screen.queryByRole("region", { name: "Packaged files" }), null);
+  assert.equal(screen.queryByRole("rowheader", { name: "Draft model" }), null);
 });

@@ -190,7 +190,7 @@ func TestDebugSessionEndsAtItsDeadline(t *testing.T) {
 // Public closed status precedes the final manifest rename. Wait for both
 // observations before TempDir cleanup so the asynchronous publisher has
 // finished its last filesystem operation for this exact session.
-func waitDebugSessionEnded(t *testing.T, m *Manager, id, reason string) {
+func waitDebugSessionEnded(t *testing.T, m *Manager, id string, reason EndReason) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	var readErr error

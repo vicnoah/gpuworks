@@ -67,7 +67,6 @@ func (s *Store) modelFileTask(mf *ModelFile, model *Model, ctx *taskContext) (pr
 		SourceID:     model.SourceID,
 		Revision:     model.Revision,
 		Subfolder:    model.ArtifactSubfolder,
-		TargetPath:   mf.Path, // for agents that predate Path/RelPath
 		DesiredState: "present",
 		RateLimitKBs: mf.RateLimit,
 		Acquisition:  mf.Acquisition,

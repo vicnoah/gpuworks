@@ -1,0 +1,1 @@
+{"exp":"2026-12-01T00:01:05Z","kind":"session","request_id":"gw-01/9f2c4e7a-000045","roles":["user"],"route":"/jobs","route_action":"acme_backup.jobs_list","tenant_id":2,"user_id":31,"username":"dave"}

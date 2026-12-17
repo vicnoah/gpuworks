@@ -165,6 +165,7 @@ func run(rosterPath, nextRosterPath, server, stateRoot, modelDir, readyPath, log
 				return fmt.Errorf("create agent state for %s: %w", n.Name, err)
 			}
 			agent := agentapp.New(agentapp.Config{
+				NodeLogs:  agentapp.NoNodeLogs,
 				ServerURL: server, Token: n.Token, StateDir: state,
 				Driver: driver, ForceDriver: driverName, Prober: prober, DataLane: true,
 				NetworkInterfaceResolver: func(address string) (string, error) {

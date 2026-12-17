@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,15 +38,17 @@ type fakeRequests struct {
 	lookupErr  error
 	lookupArgs []LookupQuery
 	depNames   map[uint]DeploymentName
+	// silent is the members every read names as not answering.
+	silent dto.Coverage
 }
 
-func (f *fakeRequests) Lookup(_ context.Context, q LookupQuery) ([]uxrecord.Request, error) {
+func (f *fakeRequests) Lookup(_ context.Context, q LookupQuery) ([]uxrecord.Request, dto.Coverage, error) {
 	f.lookupArgs = append(f.lookupArgs, q)
 	var out []uxrecord.Request
 	if i := len(f.lookupArgs) - 1; i < len(f.lookups) {
 		out = f.lookups[i]
 	}
-	return out, f.lookupErr
+	return out, f.silent, f.lookupErr
 }
 
 func (f *fakeRequests) DeploymentNames(ids []uint) map[uint]DeploymentName {
@@ -69,23 +72,23 @@ func (f *fakeRequests) Live(id uint, limit int) uxrecord.LiveSnapshot {
 	return out
 }
 
-func (f *fakeRequests) History(_ context.Context, q HistoryQuery) ([]uxrecord.Request, string, error) {
+func (f *fakeRequests) History(_ context.Context, q HistoryQuery) ([]uxrecord.Request, string, dto.Coverage, error) {
 	f.historyArgs = append(f.historyArgs, q)
-	return f.history, f.next, f.historyErr
+	return f.history, f.next, f.silent, f.historyErr
 }
 
-func (f *fakeRequests) Grid(_ context.Context, id uint, kind string, fromMS, toMS int64) ([]uxrecord.Cell, error) {
+func (f *fakeRequests) Grid(_ context.Context, id uint, kind string, fromMS, toMS int64) ([]uxrecord.Cell, dto.Coverage, error) {
 	f.gridArgs = append(f.gridArgs, fmt.Sprintf("%d/%s/%d", id, kind, toMS-fromMS))
-	return f.grids[kind], f.gridErr
+	return f.grids[kind], f.silent, f.gridErr
 }
 
-func (f *fakeRequests) Latency(_ context.Context, id uint, fromMS, toMS int64) (uxrecord.LatencySums, error) {
+func (f *fakeRequests) Latency(_ context.Context, id uint, fromMS, toMS int64) (uxrecord.LatencySums, dto.Coverage, error) {
 	f.latencyArgs = append(f.latencyArgs, fmt.Sprintf("%d/%d", id, toMS-fromMS))
-	return f.latency, f.latencyErr
+	return f.latency, f.silent, f.latencyErr
 }
 
-func (f *fakeRequests) Coverage(context.Context, uint, int64, int64) (int64, int64, int64, error) {
-	return f.coverage[0], f.coverage[1], f.coverage[2], f.coverageErr
+func (f *fakeRequests) Counts(context.Context, uint, int64, int64) (RequestCounts, dto.Coverage, error) {
+	return RequestCounts{Total: f.coverage[0], WithUsage: f.coverage[1], WithCache: f.coverage[2]}, f.silent, f.coverageErr
 }
 
 func (f *fakeRequests) KeyNames() map[uint]string { return f.names }
@@ -407,5 +410,42 @@ func TestRequestQueueTimingWirePreservesUnknownZeroAndMeasured(t *testing.T) {
 		if string(fields["engine_queue_ms"]) != want || string(fields["engine_prefill_ms"]) != "null" {
 			t.Fatalf("queue %d: wire queue=%s prefill=%s", queue, fields["engine_queue_ms"], fields["engine_prefill_ms"])
 		}
+	}
+}
+
+// ADR 0120 decision 4.2: every request view names the control-plane
+// members whose records it lacks, so a member that did not answer is shown
+// as a gap, never as no requests.
+func TestRequestViewsNameTheMembersThatDidNotAnswer(t *testing.T) {
+	silent := dto.Coverage{Partial: true, UnavailableMembers: []string{"m3:9001"}}
+	src := &fakeRequests{deployments: map[uint]bool{7: true}, silent: silent,
+		lookups: [][]uxrecord.Request{{{ID: "r1", DeploymentID: 7, ReceivedMS: requestsNow.UnixMilli() - 1000}}}}
+	svc := requestsService(src)
+	ctx := context.Background()
+	history, err := svc.Requests(ctx, 7, dto.MonitorRequestsQuery{View: "history", RangeMS: time.Hour.Milliseconds()})
+	if err != nil || !reflect.DeepEqual(history.Coverage, silent) {
+		t.Fatalf("history coverage = %+v, %v", history.Coverage, err)
+	}
+	distributions, err := svc.Distributions(ctx, 7, time.Hour)
+	if err != nil || !reflect.DeepEqual(distributions.MemberCoverage, silent) {
+		t.Fatalf("distributions coverage = %+v, %v", distributions.MemberCoverage, err)
+	}
+	latency, err := svc.Latency(ctx, 7, time.Hour)
+	if err != nil || !reflect.DeepEqual(latency.Coverage, silent) {
+		t.Fatalf("latency coverage = %+v, %v", latency.Coverage, err)
+	}
+	lookup, err := svc.LookupRequests(ctx, 1, dto.MonitorRequestLookupQuery{RequestID: "r1"})
+	if err != nil || !reflect.DeepEqual(lookup.Coverage, silent) {
+		t.Fatalf("lookup coverage = %+v, %v", lookup.Coverage, err)
+	}
+	raw, err := json.Marshal(history)
+	if err != nil || !strings.Contains(string(raw), `"partial":true,"unavailable_members":["m3:9001"]`) {
+		t.Fatalf("history wire = %s, %v", raw, err)
+	}
+	// Every member answered: the wire carries neither key.
+	src.silent = dto.Coverage{}
+	whole, _ := svc.Requests(ctx, 7, dto.MonitorRequestsQuery{View: "history", RangeMS: time.Hour.Milliseconds()})
+	if raw, _ := json.Marshal(whole); strings.Contains(string(raw), "partial") || strings.Contains(string(raw), "unavailable_members") {
+		t.Fatalf("whole history wire = %s", raw)
 	}
 }

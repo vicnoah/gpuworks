@@ -6,13 +6,15 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// Secrets stay off the target's consumer paths. Benchmark input and detail,
-// the SSH host-key file, and a custom agent binary are copied from the
-// manifest. A secret class pointed at another location is refused.
+// Secrets stay off the target's consumer paths. The SSH host-key files and
+// custom agent binaries are copied from the manifest. A secret class pointed
+// at another location is refused, and so is a data class: a manifest lists
+// the trust roots only (ADR 0148 decision 2).
 func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *testing.T) {
 	target := t.TempDir()
 	replicaRoot := filepath.Join(target, "material-replicas")
@@ -53,24 +55,52 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 		t.Fatal("refused identity path was created")
 	}
 
-	sourceCA := []byte("source-member-ca-private-key")
-	sourceMemberKey := []byte("source-member-private-key")
 	benchmarkInput := []byte("benchmark input bytes for class copy")
 	benchmarkDetail := []byte("benchmark detail bytes for class copy")
-	hostKeys := []byte("ssh host key bytes for class copy")
 	agent := []byte("custom agent binary bytes for class copy")
-	files := []materialManifestFile{
+	for _, body := range [][]byte{benchmarkInput, benchmarkDetail, agent} {
+		if _, err := receiver.receive(t.Context(), materialTestDigest(body), bytes.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataClasses := materialManifest{SourceMemberID: 7, Files: []materialManifestFile{
 		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-amd64", agent),
 		manifestFile(MaterialBenchmarkDetail, "benchmark-artifacts/detail.jsonl.gz", benchmarkDetail),
 		manifestFile(MaterialBenchmarkInput, "benchmark-artifacts/tokenizer-class.json", benchmarkInput),
+	}}
+	if err := materializeReceivedManifest(t.Context(), receiver, dataClasses); err == nil || !strings.Contains(err.Error(), "not a trust root") {
+		t.Fatalf("data classes installed through a manifest: %v", err)
+	}
+	for _, name := range []string{"benchmark-artifacts", "dl"} {
+		if _, err := os.Lstat(filepath.Join(target, name)); !os.IsNotExist(err) {
+			t.Fatalf("refused manifest installed under %s: %v", name, err)
+		}
+	}
+
+	sourceCA := []byte("source-member-ca-private-key")
+	sourceMemberKey := []byte("source-member-private-key")
+	hostKeys := []byte("ssh host key bytes for class copy")
+	armAgent := []byte("custom arm64 agent binary bytes for class copy")
+	bodies := map[string][]byte{
+		"dl/gpuworks-agent-linux-amd64": agent,
+		"dl/gpuworks-agent-linux-arm64": armAgent,
+		"master.key":                    master,
+		"cluster-enrollment/ca.key":     sourceCA,
+		"gpuworks.db.join/member.key":   sourceMemberKey,
+		"ssh-hostkeys.json":             hostKeys,
+		"compshare-hostkeys.json":       []byte(compshareHostKeysForClassCopy),
+	}
+	files := []materialManifestFile{
+		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-amd64", agent),
+		manifestFile(MaterialAgentOverride, "dl/gpuworks-agent-linux-arm64", armAgent),
 		manifestFile(MaterialMasterSecret, "master.key", master),
 		manifestFile(MaterialMemberIdentity, "cluster-enrollment/ca.key", sourceCA),
 		manifestFile(MaterialMemberIdentity, "gpuworks.db.join/member.key", sourceMemberKey),
+		manifestFile(MaterialSSHHostKeys, "compshare-hostkeys.json", []byte(compshareHostKeysForClassCopy)),
 		manifestFile(MaterialSSHHostKeys, "ssh-hostkeys.json", hostKeys),
 	}
 	for _, file := range files {
-		body := bodyForManifest(file, master, sourceCA, sourceMemberKey, benchmarkInput, benchmarkDetail, hostKeys, agent)
-		if _, err := receiver.receive(t.Context(), file.SHA256, bytes.NewReader(body)); err != nil {
+		if _, err := receiver.receive(t.Context(), file.SHA256, bytes.NewReader(bodies[file.Path])); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,10 +137,10 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 		t.Fatal("source member key was installed")
 	}
 	for path, want := range map[string][]byte{
-		"benchmark-artifacts/tokenizer-class.json": benchmarkInput,
-		"benchmark-artifacts/detail.jsonl.gz":      benchmarkDetail,
-		"ssh-hostkeys.json":                        hostKeys,
-		"dl/gpuworks-agent-linux-amd64":            agent,
+		"ssh-hostkeys.json":             hostKeys,
+		"compshare-hostkeys.json":       []byte(compshareHostKeysForClassCopy),
+		"dl/gpuworks-agent-linux-amd64": agent,
+		"dl/gpuworks-agent-linux-arm64": armAgent,
 	} {
 		got, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(path)))
 		if err != nil || !bytes.Equal(got, want) {
@@ -140,29 +170,25 @@ func TestMaterialInstallCopiesListedClassesAndKeepsSecretsOffConsumerPaths(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The installed check refuses a data class too, even where its bytes are
+	// at the consumer path.
+	detail := filepath.Join(target, "benchmark-artifacts", "detail.jsonl.gz")
+	if err := os.MkdirAll(filepath.Dir(detail), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(detail, benchmarkDetail, 0600); err != nil {
+		t.Fatal(err)
+	}
+	withData := materialManifest{SourceMemberID: 7, Files: append(slices.Clone(files), manifestFile(MaterialBenchmarkDetail, "benchmark-artifacts/detail.jsonl.gz", benchmarkDetail))}
+	if err := checkInstalledMaterialManifest(t.Context(), receiver, withData); err == nil || !strings.Contains(err.Error(), "not a trust root") {
+		t.Fatalf("installed check accepted a data class: %v", err)
+	}
 }
 
 func manifestFile(class MaterialClass, path string, body []byte) materialManifestFile {
 	return materialManifestFile{Class: class, Path: path, SHA256: materialTestDigest(body), Bytes: int64(len(body))}
 }
 
-func bodyForManifest(file materialManifestFile, master, sourceCA, sourceMemberKey, benchmarkInput, benchmarkDetail, hostKeys, agent []byte) []byte {
-	switch file.Path {
-	case "master.key":
-		return master
-	case "cluster-enrollment/ca.key":
-		return sourceCA
-	case "gpuworks.db.join/member.key":
-		return sourceMemberKey
-	case "benchmark-artifacts/tokenizer-class.json":
-		return benchmarkInput
-	case "benchmark-artifacts/detail.jsonl.gz":
-		return benchmarkDetail
-	case "ssh-hostkeys.json":
-		return hostKeys
-	case "dl/gpuworks-agent-linux-amd64":
-		return agent
-	default:
-		return nil
-	}
-}
+// compshareHostKeysForClassCopy is the CompShare provider's host pins, the
+// second path of the ssh-host-keys class (ADR 0120 decision 7.3).
+const compshareHostKeysForClassCopy = "compshare host key bytes for class copy"

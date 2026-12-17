@@ -301,3 +301,42 @@ func TestTenantGuardChecksNoticeReadAccounts(t *testing.T) {
 	refused(t, "a read of marks without the account", h.Where("notice_id = ?", "a").Find(&[]NoticeRead{}).Error)
 	passed(t, "a read of the account's marks", h.Where("user_id = ?", dora.ID).Find(&[]NoticeRead{}).Error)
 }
+
+// A management session, platform token or sign-in ticket is inserted in its
+// account's tenant (ADR 0094 decision 6), and read or deleted only with its
+// tenant's predicate or through the cross-tenant handle's lookups by hash.
+//
+//	CGO_ENABLED=0 go test -tags tenantguard -run TestTenantGuardKeepsCredentialsInTheirAccountsTenant ./internal/server/store/
+func TestTenantGuardKeepsCredentialsInTheirAccountsTenant(t *testing.T) {
+	st := newTestStore(t)
+	first, second := probe(t, st)
+	dora, doraLink, err := first.CreateExternalUser("dora", "acme", "corp:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, carolLink, err := second.CreateExternalUser("carol", "acme", "corp:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, other := probeTenantGuard(first.db()), probeTenantGuard(second.db())
+	later := time.Now().UTC().Add(time.Hour)
+
+	refused(t, "a session in the default tenant for another tenant's account", h.Create(&ManagementSession{TokenHash: "s1", TenantID: DefaultTenantID, UserID: carol.ID, ExpiresAt: later, AbsoluteExpiresAt: later}).Error)
+	refused(t, "a token in the default tenant for another tenant's account", h.Create(&PlatformToken{TenantID: DefaultTenantID, UserID: carol.ID, Hash: "t1", Scope: PlatformTokenRead}).Error)
+	refused(t, "a ticket in the default tenant for another tenant's account", h.Create(&SignInTicket{TenantID: DefaultTenantID, TokenHash: "k1", UserID: carol.ID, IdentityID: carolLink.ID, Source: "acme", Handle: testHandle, ExpiresAt: later}).Error)
+	refused(t, "a session that names another tenant than its handle's", h.Create(&ManagementSession{TokenHash: "s2", TenantID: 2, UserID: carol.ID, ExpiresAt: later, AbsoluteExpiresAt: later}).Error)
+	passed(t, "a session of an account of its tenant", other.Create(&ManagementSession{TokenHash: "s3", TenantID: 2, UserID: carol.ID, ExpiresAt: later, AbsoluteExpiresAt: later}).Error)
+	passed(t, "a token of an account of its tenant", h.Create(&PlatformToken{TenantID: DefaultTenantID, UserID: dora.ID, Hash: "t2", Scope: PlatformTokenRead}).Error)
+	passed(t, "a ticket of an account of its tenant", h.Create(&SignInTicket{TenantID: DefaultTenantID, TokenHash: "k2", UserID: dora.ID, IdentityID: doraLink.ID, Source: "acme", Handle: testHandle, ExpiresAt: later}).Error)
+
+	refused(t, "a read of sessions without the tenant", h.Where("user_id = ?", carol.ID).Find(&[]ManagementSession{}).Error)
+	refused(t, "a delete of tokens without the tenant", h.Where("user_id = ?", dora.ID).Delete(&PlatformToken{}).Error)
+	refused(t, "a read of another tenant's sessions", second.sessions(h).Find(&[]ManagementSession{}).Error)
+	refused(t, "a read of tickets from the store's own handle", probeTenantGuard(st.db).Where("token_hash = ?", "k2").Find(&[]SignInTicket{}).Error)
+	passed(t, "a read of the tenant's sessions", second.sessions(other).Where("user_id = ?", carol.ID).Find(&[]ManagementSession{}).Error)
+	var found SignInTicket
+	passed(t, "a ticket found by its hash across tenants", signInTicketByHash(probeTenantGuard(st.db), "k2", &found))
+	if found.UserID != dora.ID {
+		t.Fatalf("the ticket found by hash = %+v", found)
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 
@@ -52,14 +51,14 @@ func OpenSingleDatabaseAs(ctx context.Context, dir, name string, as *HelperAccou
 		if len(entries) != 0 {
 			return nil, errors.New("database identity is missing from a nonempty directory; explicit recovery is required")
 		}
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		// The database process binds the address after it starts; it is
+		// held for it until then (database_port.go).
+		address, release, err := reserveDatabaseAddress()
 		if err != nil {
 			return nil, err
 		}
-		info.Address = listener.Addr().String()
-		if err := listener.Close(); err != nil {
-			return nil, err
-		}
+		defer release()
+		info.Address = address
 	default:
 		return nil, err
 	}

@@ -76,6 +76,8 @@ func warmYieldLaterProof(t *testing.T, ctx context.Context) (*materialEligibilit
 func TestMaterialWarmBatchYieldRenewalStartingDuringBatchRead(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 33)
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	e, proofEntered, release := warmYieldLaterProof(t, ctx)
@@ -171,6 +173,8 @@ func TestMaterialWarmBatchYieldRenewalStartingDuringBatchRead(t *testing.T) {
 func TestMaterialWarmBatchYieldChecksBeforeEveryFreshGrant(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 33)
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	e, release, proofDone := warmYieldActiveProof(t)
 	var yields, checks atomic.Int32
 	entered := make(chan struct{}, 1)
@@ -239,6 +243,9 @@ func TestMaterialWarmBatchYieldFailedHintsYieldBeforeEachFallback(t *testing.T) 
 		t.Run(mode, func(t *testing.T) {
 			f := newCandidateRemoteSetFixture(t, 7)
 			items := negotiatedMaterialItems(t, f, 2)
+			// Published, so only the fault below fails the batch (ADR 0148
+			// decision 1).
+			f.publish(items)
 			member := f.memberID
 			name := filepath.Join(f.root, items[0].Digest[:2], items[0].Digest)
 			switch mode {
@@ -322,6 +329,8 @@ func TestMaterialWarmBatchYieldCallerErrorPreventsFreshChecks(t *testing.T) {
 func TestMaterialWarmBatchYieldAtFullByteLimit(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := []materialBatchItem{f.put(bytes.Repeat([]byte("a"), 4<<20)), f.put(bytes.Repeat([]byte("b"), 4<<20))}
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	var checks, repairs, yields int
 	check := func(materialBatchItem) error { checks++; return nil }
 	repair := func(materialBatchItem) error { repairs++; return nil }

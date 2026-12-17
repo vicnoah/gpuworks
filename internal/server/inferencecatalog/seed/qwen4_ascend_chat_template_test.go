@@ -8,17 +8,22 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/pkg/catalogasset"
 )
 
-// The Ascend 910B recipes for Qwen4-35B-A3B run the Eco-Tech W4A8 checkpoint,
+// The Ascend 910B MTP recipe for Qwen4-35B-A3B pins the older Eco-Tech W4A8 checkpoint,
 // whose repository ships no chat template at all: without one the engine answers
 // /health and still rejects every /v1/chat/completions request with 400. The
-// recipes therefore deliver the official Qwen4 template as an asset and pass
-// --chat-template explicitly. It travels as one archive unpacked to a directory,
+// recipe therefore delivers the official Qwen4 template as an asset. The
+// launcher passes --chat-template only when the mounted weights use the older
+// architecture. The template travels as an archive unpacked to a directory,
 // because a single-file mount is not reliable on udocker nodes; the
 // file inside carries a .txt suffix because that is what pkg/catalogasset
 // accepts, and vLLM reads --chat-template by opening the path, whatever it is
@@ -99,9 +104,6 @@ func TestQwen4AscendSpecShipsTheOfficialChatTemplate(t *testing.T) {
 	if asset.File != qwen4AscendChatAsset || asset.UnpackTo != qwen4AscendChatDir {
 		t.Errorf("spec %s asset=%+v, want %s unpacked to %s", spec.Name, asset, qwen4AscendChatAsset, qwen4AscendChatDir)
 	}
-	if !slices.Contains(spec.Args, "--chat-template") || !slices.Contains(spec.Args, qwen4AscendChatPath) {
-		t.Errorf("spec %s args=%v, want --chat-template %s", spec.Name, spec.Args, qwen4AscendChatPath)
-	}
 	assertAssetMatchesShippedFile(t, spec.Name, asset.File, asset.SHA256, asset.SizeBytes)
 
 	entries := readCatalogArchive(t, asset.File)
@@ -114,5 +116,109 @@ func TestQwen4AscendSpecShipsTheOfficialChatTemplate(t *testing.T) {
 	}
 	if len(template) != qwen4AscendChatBytes {
 		t.Errorf("shipped chat template is %d bytes, want %d", len(template), qwen4AscendChatBytes)
+	}
+}
+
+func TestQwen4AscendLaunchUsesMountedModelChatEncoding(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		if os.Getenv("GPUWORKS_TEST_STRICT") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip("python3 is required to run the catalog launcher")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "vllm"), []byte("#!/bin/sh\nprintf '%s\\000' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// The mounted config of f754bbe1 names Qwen4Exp. The configs of 7c3c16e
+	// and 38624b4d both name Qwen4Moe, which enables the image's native renderer.
+	const legacyConfig = `{"architectures":["Qwen4ExpForConditionalGeneration"]}`
+	const nativeConfig = `{"architectures":["Qwen4MoeForConditionalGeneration"]}`
+	for _, tc := range []struct {
+		name       string
+		configJSON string
+		cmd        []string
+		extra      []string
+		chatArgs   []string
+	}{
+		{"legacy", legacyConfig, nil, nil, []string{"--chat-template", qwen4AscendChatPath}},
+		{"native", nativeConfig, nil, nil, nil},
+		{"legacy-cmd-override", legacyConfig, []string{"--port", "30000"}, nil, []string{"--chat-template", qwen4AscendChatPath}},
+		{"native-cmd-override", nativeConfig, []string{"--port", "30000"}, nil, nil},
+		{"legacy-custom-template-in-cmd", legacyConfig, []string{"--port", "30000", "--chat-template", "/custom template.jinja"}, nil, nil},
+		{"legacy-custom-template-equals", legacyConfig, nil, []string{"--chat-template=/custom template.jinja"}, nil},
+		{"legacy-custom-template-underscore", legacyConfig, nil, []string{"--chat_template", "/custom template.jinja"}, nil},
+		{"legacy-custom-template-underscore-equals", legacyConfig, nil, []string{"--chat_template=/custom template.jinja"}, nil},
+		{"config-without-architectures", "{}", nil, nil, nil},
+		{"missing-config", "", nil, nil, nil},
+	} {
+		for _, specName := range []string{qwen4AscendSpecName, qwen4DFlash2Spec, qwen4DFlash2Spec32} {
+			t.Run(tc.name+"/"+specName, func(t *testing.T) {
+				_, spec := catalogSpec(t, qwen4AscendModelID, specName)
+				model := filepath.Join(t.TempDir(), "mounted model")
+				if err := os.Mkdir(model, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if tc.configJSON != "" {
+					if err := os.WriteFile(filepath.Join(model, "config.json"), []byte(tc.configJSON), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				engine, err := deploy.SelectEngine(spec.Engine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				launch, err := deploy.ResolveLaunch(deploy.ResolveLaunchInput{
+					Engine: engine,
+					Params: deploy.Params{
+						ModelPath: model, APIPort: 30000, AssignedGPUs: 2,
+						TensorParallel: 2, TemplateArgs: spec.Args, TemplateEnv: spec.Env, ExtraArgs: tc.extra,
+					},
+					ComponentModelMount: model,
+					Entrypoint:          spec.Entrypoint,
+					ContainerOverrides:  deploy.ContainerOverrides{CmdDisplay: deploy.FormatArgsText(tc.cmd)},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(launch.Entrypoint) != 4 || launch.Entrypoint[0] != "python3" || launch.Entrypoint[3] != model {
+					t.Fatal("launcher must receive the model mount even when Cmd replaces the generated argv")
+				}
+				cmd := exec.CommandContext(t.Context(), python, append(launch.Entrypoint[1:], launch.Argv...)...)
+				out, err := cmd.CombinedOutput()
+				if tc.configJSON == "" {
+					if err == nil || !bytes.Contains(out, []byte("FileNotFoundError")) || !bytes.Contains(out, []byte("config.json")) {
+						t.Fatalf("launcher should fail on missing config.json, got %v and %q", err, out)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("run launcher: %v: %s", err, out)
+				}
+				words := bytes.Split(bytes.TrimSuffix(out, []byte{0}), []byte{0})
+				got := make([]string, 0, len(words))
+				for _, word := range words {
+					got = append(got, string(word))
+				}
+				engineArgs := tc.cmd
+				if engineArgs == nil {
+					if len(launch.Argv) == 0 || launch.Argv[0] != model || slices.Contains(launch.Argv, "--chat-template") {
+						t.Fatal("default engine argv must contain the model and leave chat template selection to the launcher")
+					}
+					engineArgs = launch.Argv[1:]
+					if len(engineArgs) < len(tc.extra) || !slices.Equal(engineArgs[len(engineArgs)-len(tc.extra):], tc.extra) {
+						t.Fatal("user arguments must reach the launcher")
+					}
+				}
+				want := append([]string{"serve", model}, engineArgs...)
+				want = append(want, tc.chatArgs...)
+				if !slices.Equal(got, want) {
+					t.Errorf("vLLM argv = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }

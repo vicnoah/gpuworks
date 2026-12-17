@@ -92,7 +92,7 @@ func TestNetworkUpdateChangesSubsequentDownloads(t *testing.T) {
 			task = urlTask(proxiedEndpoint)
 		}
 		task.Key = fmt.Sprintf("31-%d", i+1)
-		task.TargetPath = fmt.Sprintf("model-%d", i)
+		task.RelPath = fmt.Sprintf("model-%d", i)
 		node.OnStateUpdate(ctx, proto.StateUpdate{ModelFiles: []proto.ModelFileTask{task}})
 		select {
 		case status := <-final:
@@ -106,7 +106,7 @@ func TestNetworkUpdateChangesSubsequentDownloads(t *testing.T) {
 			t.Fatalf("step %d used proxy=%v, want %v", i, used, step.proxied)
 		}
 		for name, file := range files {
-			got, err := os.ReadFile(filepath.Join(root, task.TargetPath, name))
+			got, err := os.ReadFile(filepath.Join(root, task.RelPath, name))
 			if err != nil || string(got) != file.body {
 				t.Fatalf("step %d file %s = %q, err=%v", i, name, got, err)
 			}

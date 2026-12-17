@@ -35,10 +35,11 @@ var ErrDropInContent = errors.New("drop-in content is outside what the product w
 // installation's (CheckUninstallServiceOverrides).
 var ErrServiceOverrides = errors.New("cannot establish service ownership with systemd overrides")
 
-// legacyServeEnv are the settings `serve` reads from its environment when
-// there is no server.yaml (cli's applyLegacyEnv), which units older than
-// server.yaml passed with Environment=: a product drop-in may not set them,
-// since they change which data the unit's server serves.
+// legacyServeEnv are the settings units older than server.yaml passed to
+// `serve` with Environment=. serve no longer reads them and refuses to start
+// without --config while one is set (cli's refusePreServerYAMLEnv), so a
+// product drop-in may not set them: on the unit install writes they would
+// only look like a setting.
 var legacyServeEnv = []string{"GPUWORKS_DATA_DIR", "GPUWORKS_ADDR", "GPUWORKS_TRUSTED_PROXIES"}
 
 // envName is the variable names an Environment= word of a product drop-in
@@ -173,6 +174,10 @@ func checkDropInLines(lines []dropInLine) error {
 		}
 		switch key = strings.TrimSpace(key); key {
 		case "ExecStartPre", "KillMode":
+		case "TimeoutStopSec":
+			if !dropInStopTimeout(strings.TrimSpace(value)) {
+				return refuse("is not one to four digits of whole seconds followed by \"s\", the stop bound a product drop-in writes")
+			}
 		case "Environment":
 			if err := checkDropInEnvironment(strings.TrimSpace(value)); err != nil {
 				return refuse(err.Error())
@@ -182,6 +187,24 @@ func checkDropInLines(lines []dropInLine) error {
 		}
 	}
 	return nil
+}
+
+// dropInStopTimeout reports whether value is a stop bound as
+// StopTimeoutDropIn writes it: a positive whole number of seconds, one to
+// four digits without a leading zero, followed by "s". Zero, which systemd
+// reads as no limit, and a bound long enough to amount to none are refused,
+// as is every other way systemd could read a time span.
+func dropInStopTimeout(value string) bool {
+	digits, ok := strings.CutSuffix(value, "s")
+	if !ok || len(digits) < 1 || len(digits) > 4 || digits[0] == '0' {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // checkDropInEnvironment refuses an Environment= value that is not one or
@@ -202,7 +225,7 @@ func checkDropInEnvironment(value string) error {
 			return fmt.Errorf("holds %q, which is not NAME=value", word)
 		}
 		if slices.Contains(legacyServeEnv, name) {
-			return fmt.Errorf("sets %s, which serve reads when there is no server.yaml", name)
+			return fmt.Errorf("sets %s, which only units written before server.yaml passed to serve", name)
 		}
 	}
 	return nil

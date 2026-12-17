@@ -7,9 +7,8 @@ import (
 	"reflect"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
-	"gpuworks.ai/gpuworks/internal/server/provision"
-	"gpuworks.ai/gpuworks/internal/server/recovery"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -51,9 +50,9 @@ func TestNodeDTORecoveryCodeWire(t *testing.T) {
 // The probe endpoint's outcome carries skipped_code and error_code beside
 // their English text, under exactly these keys.
 func TestRecoveryProbeOutcomeWire(t *testing.T) {
-	trigger := &recoveryTriggerStub{outcome: recovery.Outcome{
+	trigger := &recoveryTriggerStub{outcome: dto.NodeRecoveryOutcome{
 		NodeUUID: "node-1", Action: "probe", Phase: store.RecoveryPhaseUnreachable,
-		Probe:     provision.ProbeResult{Detail: "ssh dial: connection refused"},
+		Probe:     dto.NodeRecoveryProbe{Detail: "ssh dial: connection refused"},
 		ErrorCode: messages.ErrorSSHUnreachable, Error: "ssh dial: connection refused",
 	}}
 	h := apiHandlers{d: Deps{Recovery: trigger}}
@@ -64,12 +63,12 @@ func TestRecoveryProbeOutcomeWire(t *testing.T) {
 	if rec.Code != http.StatusOK || compactJSON(t, rec.Body.Bytes()) != want {
 		t.Fatalf("status=%d body=%s\nwant %s", rec.Code, rec.Body, want)
 	}
-	var back recovery.Outcome
+	var back dto.NodeRecoveryOutcome
 	if err := json.Unmarshal(rec.Body.Bytes(), &back); err != nil || back.ErrorCode != messages.ErrorSSHUnreachable || back.Error != trigger.outcome.Error {
 		t.Fatalf("round trip = %+v (%v)", back, err)
 	}
 
-	trigger.outcome = recovery.Outcome{NodeUUID: "node-1", Action: "skipped", SkippedCode: messages.RecoverySkippedNoSSHCredential, SkippedReason: "ssh credential is not configured"}
+	trigger.outcome = dto.NodeRecoveryOutcome{NodeUUID: "node-1", Action: "skipped", SkippedCode: messages.RecoverySkippedNoSSHCredential, SkippedReason: "ssh credential is not configured"}
 	rec = httptest.NewRecorder()
 	h.probeNodeRecovery(rec, req)
 	want = `{"node_uuid":"node-1","action":"skipped","probe":{"reachable":false,"agent_running":false,"agent_installed":false},"recovered":false,"skipped_code":"RECOVERY_SKIPPED_NO_SSH_CREDENTIAL","skipped_reason":"ssh credential is not configured"}`

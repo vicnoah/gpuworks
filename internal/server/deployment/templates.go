@@ -223,6 +223,10 @@ func applyCurrentModelAPIContract(selection *templateSelection, model *store.Mod
 		if templateContract.Metrics != nil && templateContract.Metrics.Port != "" {
 			contract.Metrics = &inferenceapi.Metrics{Port: templateContract.Metrics.Port}
 		}
+		// Routes and the health endpoint and probe are the service's, which the
+		// model row does not describe: they stay as the template declares (ADR 0139).
+		contract.Routes = templateContract.Routes
+		contract.HealthEndpoint, contract.HealthProbe = templateContract.HealthEndpoint, templateContract.HealthProbe
 	}
 	encoded, err := json.Marshal(contract)
 	if err == nil {
@@ -529,15 +533,15 @@ func nodeReadyWeightModel(models []store.Model, source weightSource, ready map[u
 	return nil
 }
 
-// snapshotTemplateSelection renders the catalog selection the deployment was
-// created from. The snapshot is one typed document (deploy.CatalogSelection)
-// rather than a bag of JSON: four packages read it, and the one that decoded a
-// field the others did not was how a template field went missing.
+// snapshotTemplateSelection captures the selected spec, publication and launch
+// inputs at creation. Every reader uses the same typed deploy.CatalogSelection.
 func snapshotTemplateSelection(selection templateSelection, image string) deploy.CatalogSelection {
 	if selection.Model == nil || selection.Spec == nil {
 		return deploy.CatalogSelection{}
 	}
 	return deploy.CatalogSelection{
+		CatalogChannel: selection.Spec.CatalogChannel, CatalogVersion: selection.Spec.CatalogVersion,
+
 		TemplateID: selection.Model.ID, ModelID: selection.Model.ModelID, SpecSource: selection.Spec.Source, SpecName: selection.Spec.Name,
 		Scenario: selection.Spec.Scenario, Engine: selection.Spec.Engine, Image: image, TemplateImage: overriddenTemplateImage(selection, image),
 		Quantization: selection.Spec.Quantization, WeightProvider: selection.Weight.Provider,

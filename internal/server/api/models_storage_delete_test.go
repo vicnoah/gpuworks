@@ -122,7 +122,7 @@ func TestStorageNameConflictAndRefusedDeleteKeepTheHeartbeat(t *testing.T) {
 		t.Fatalf("duplicate name = %v", err)
 	}
 	rec := httptest.NewRecorder()
-	writeStoreErr(rec, fmt.Errorf("wrapped: %w", store.ErrStorageNameTaken))
+	writeStoreErr(rec, httptest.NewRequest(http.MethodPost, "/api/v1/storages", nil), fmt.Errorf("wrapped: %w", store.ErrStorageNameTaken))
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"`+ErrorStorageNameTaken+`"`) {
 		t.Fatalf("duplicate name response = %d %s", rec.Code, rec.Body.String())
 	}

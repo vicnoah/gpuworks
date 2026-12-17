@@ -9,10 +9,51 @@ import (
 	"strings"
 	"testing"
 
+	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func TestPDAdmissionChecksHardwareBeforeFailurePolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name, vendor, fallback, kv, code, field string
+	}{
+		{"unsupported with both policies invalid", "ascend", "decode", "fail", messages.ErrorPDVendorUnsupported, "placement.pd.mode"},
+		{"unsupported with only KV policy invalid", "ascend", "fail", "fail", messages.ErrorPDVendorUnsupported, "placement.pd.mode"},
+		{"supported with both policies invalid", "hygon", "decode", "fail", messages.ErrorPDFallbackInvalid, "placement.pd.fallback"},
+		{"supported with only KV policy invalid", "hygon", "fail", "fail", messages.ErrorPDKVLoadFailureInvalid, "placement.pd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, modelID, st := pdAPIFixture(t)
+			for _, uuid := range []string{"pd-a", "pd-b"} {
+				status := proto.NodeStatus{
+					Sys:  proto.SysInfo{Hostname: uuid, GPUVendor: tc.vendor},
+					GPUs: []proto.GPUInfo{{Index: 0, Vendor: tc.vendor, Healthy: true, MemoryTotalBytes: 32 << 30}},
+				}
+				if err := st.UpdateNodeStatus(uuid, status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := fmt.Sprintf(`{"name":"pd","model_id":%d,"engine":"sglang","placement":{"pd":{"mode":"sglang-mooncake","fallback":%q,"kv_load_failure":%q,"roles":{"prefill":{"units":[{"node_uuid":"pd-a"}]},"decode":{"units":[{"node_uuid":"pd-b"}]}}}}}`, modelID, tc.fallback, tc.kv)
+			rec := httptest.NewRecorder()
+			h.evaluate(rec, httptest.NewRequest(http.MethodPost, "/api/v1/evaluate", strings.NewReader(body)))
+			var out dto.EvaluateResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || out.OK || len(out.Errors) != 1 || out.Errors[0].Code != tc.code || out.Errors[0].Field != tc.field {
+				t.Fatalf("evaluate = %d ok=%t errors=%+v", rec.Code, out.OK, out.Errors)
+			}
+			rec = httptest.NewRecorder()
+			h.createDeployment(rec, asDeploymentCaller(httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))))
+			got := decodeRefusal(t, rec.Body.String())
+			if rec.Code != http.StatusBadRequest || got.Code != tc.code {
+				t.Fatalf("create = %d %+v", rec.Code, got)
+			}
+		})
+	}
+}
 
 func TestPDTemplateRequestReportsTheRejectedField(t *testing.T) {
 	h, modelID, st := pdAPIFixture(t)

@@ -19,9 +19,6 @@ const (
 	// verdict (not started, no grant, lost database or stream). The sender
 	// treats the member as unreachable.
 	ErrorMaterialManifestInterrupted = "MATERIAL_MANIFEST_INTERRUPTED"
-	// ErrorMaterialManifestReferencesNotPortable: a database reference to
-	// {source}'s material on {member} does not resolve to a managed path.
-	ErrorMaterialManifestReferencesNotPortable = "MATERIAL_MANIFEST_REFERENCES_NOT_PORTABLE"
 	// ErrorMaterialManifestInstallFailed: {member} could not install the
 	// consumer paths of {source}'s manifest {digest}.
 	ErrorMaterialManifestInstallFailed = "MATERIAL_MANIFEST_INSTALL_FAILED"
@@ -32,3 +29,35 @@ const (
 	// {action} changed before it could answer.
 	ErrorMaterialManifestChangedDuringCheck = "MATERIAL_MANIFEST_CHANGED_DURING_CHECK"
 )
+
+// ErrorMaterialReceiverFull: a member refused a copy of a material file
+// because its data directory would keep less free space than the storage
+// policy's reserve after it (ADR 0120 decision 1.1). The member sends it in
+// the X-Gpuworks-Material-Manifest-Refusal header of its 507; the sender
+// counts that member as not holding the file.
+const ErrorMaterialReceiverFull = "MATERIAL_RECEIVER_FULL"
+
+// ErrorMaterialReadForbidden: a member refused to serve bytes on one of the
+// routes that read its copies, because the caller may not read them (no
+// admission, a revoked one, or a joiner past its invitation's lifetime) or
+// because the digest belongs to no class it serves, the master key and the
+// member identity among them (ADR 0148 decision 1). The member sends it in
+// the X-Gpuworks-Material-Manifest-Refusal header of its 403; both cases
+// answer the same. The reader asks the next holder.
+const ErrorMaterialReadForbidden = "MATERIAL_READ_FORBIDDEN"
+
+// ErrorMaterialTransferForbidden: a member refused bytes pushed to it,
+// {digest}, because they are neither the sender's manifest, nor a non-secret
+// trust-root entry of a manifest it received from that sender, nor a copy
+// held for a majority write (ADR 0148 decision 1). It writes nothing. The
+// member sends it in the X-Gpuworks-Material-Manifest-Refusal header of its
+// 403; the sender takes it as the member's verdict.
+const ErrorMaterialTransferForbidden = "MATERIAL_TRANSFER_FORBIDDEN"
+
+// ErrorMaterialTransferInterrupted: a member stopped taking bytes pushed to
+// it, {digest}, before it answered: it is stopping, or it withdrew its
+// material requests (ADR 0148 decision 9). It reached no verdict on them.
+// The member sends it in the X-Gpuworks-Material-Manifest-Refusal header of
+// its 503, labelled as reaching no verdict; the sender treats the member as
+// unreachable for the pass.
+const ErrorMaterialTransferInterrupted = "MATERIAL_TRANSFER_INTERRUPTED"

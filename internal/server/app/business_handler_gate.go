@@ -83,6 +83,9 @@ func (g *businessHandlerGate) serveClosed(w http.ResponseWriter, r *http.Request
 		return
 	}
 	g.refusals.mark(w, r, reason)
+	if answerSuperseded(w, reason, g.materialEligibility.Load()) {
+		return
+	}
 	answerNotReady(w)
 }
 

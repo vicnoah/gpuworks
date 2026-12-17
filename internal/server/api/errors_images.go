@@ -12,7 +12,7 @@ const (
 	ErrorImageSeriesPatchEmpty           = "IMAGE_SERIES_PATCH_EMPTY"
 	ErrorImageVersionPatchInvalid        = "IMAGE_VERSION_PATCH_INVALID"
 	ErrorImageVersionPatchEmpty          = "IMAGE_VERSION_PATCH_EMPTY"
-	ErrorImageInUse                      = "IMAGE_IN_USE"
+	ErrorImageInUse                      = messages.ErrorImageInUse
 	ErrorOfficialImageDeleteForbidden    = "OFFICIAL_IMAGE_DELETE_FORBIDDEN"
 	ErrorImageSyncUnavailable            = "IMAGE_SYNC_UNAVAILABLE"
 	ErrorImageRetryUnavailable           = "IMAGE_RETRY_UNAVAILABLE"

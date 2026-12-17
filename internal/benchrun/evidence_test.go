@@ -3,6 +3,7 @@ package benchrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -144,36 +145,50 @@ func TestRecordedSeedReproducesSamplesAndKeepsExistingCumulativeRule(t *testing.
 	}
 }
 
+// A request in flight when the run is canceled is counted canceled, not
+// failed, however the context was canceled: the server's executor cancels a
+// run's context with a cause (context.WithCancelCause), and net/http then
+// ends the request with that cause rather than context.Canceled (GWKS-1044).
 func TestCancellationDuringHTTPPreservesAttemptAndUnstartedCounts(t *testing.T) {
-	started := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		close(started)
-		<-r.Context().Done()
-	}))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	rec := &recorder{}
-	done := make(chan struct{})
-	go func() {
-		Execute(ctx, Run{TokenizerRef: testTokenizerRef(t), ID: 21, Model: "m", Client: loadgen.Client{BaseURL: srv.URL}, Dataset: json.RawMessage(`{"kind":"random"}`), Search: json.RawMessage(`{"concurrency":1,"isl":[8],"osl":[3],"requests_per_point_multiplier":3}`)}, rec.hooks())
-		close(done)
-	}()
-	<-started
-	cancel()
-	<-done
-	points := rec.points(t)
-	if len(points) != 1 || points[0].State != "canceled" {
-		t.Fatalf("canceled points = %+v", points)
-	}
-	var tail LongTailDoc
-	if err := json.Unmarshal(points[0].LongTail, &tail); err != nil {
-		t.Fatal(err)
-	}
-	e := tail.Evidence
-	if e.All.Attempted != 1 || e.All.Canceled != 1 || e.All.Failed != 0 || e.Outcomes.CanceledBeforeStart != 2 || e.Outcomes.CanceledSessions != 3 || e.Timing.StartedAt == nil || e.Timing.FinishedAt == nil {
-		t.Fatalf("all=%+v outcomes=%+v timing=%+v", e.All, e.Outcomes, e.Timing)
+	for _, tc := range []struct {
+		name   string
+		cancel func(context.CancelCauseFunc)
+	}{
+		{"canceled", func(cancel context.CancelCauseFunc) { cancel(nil) }},
+		{"canceled with a cause", func(cancel context.CancelCauseFunc) { cancel(errors.New("benchmark canceled")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				close(started)
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			rec := &recorder{}
+			done := make(chan struct{})
+			go func() {
+				Execute(ctx, Run{TokenizerRef: testTokenizerRef(t), ID: 21, Model: "m", Client: loadgen.Client{BaseURL: srv.URL}, Dataset: json.RawMessage(`{"kind":"random"}`), Search: json.RawMessage(`{"concurrency":1,"isl":[8],"osl":[3],"requests_per_point_multiplier":3}`)}, rec.hooks())
+				close(done)
+			}()
+			<-started
+			tc.cancel(cancel)
+			<-done
+			points := rec.points(t)
+			if len(points) != 1 || points[0].State != "canceled" {
+				t.Fatalf("canceled points = %+v", points)
+			}
+			var tail LongTailDoc
+			if err := json.Unmarshal(points[0].LongTail, &tail); err != nil {
+				t.Fatal(err)
+			}
+			e := tail.Evidence
+			if e.All.Attempted != 1 || e.All.Canceled != 1 || e.All.Failed != 0 || e.Outcomes.CanceledBeforeStart != 2 || e.Outcomes.CanceledSessions != 3 || e.Timing.StartedAt == nil || e.Timing.FinishedAt == nil {
+				t.Fatalf("all=%+v outcomes=%+v timing=%+v", e.All, e.Outcomes, e.Timing)
+			}
+		})
 	}
 }
 

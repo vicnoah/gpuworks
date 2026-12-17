@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,6 +34,8 @@ var logSources = map[string]bool{logSourceInstance: true, logSourceNode: true, l
 
 // LogEntry is one line as served over the wire.
 type LogEntry struct {
+	// ID is the line's row in the logs of the member that keeps it: a line
+	// is named by its member and ID.
 	ID       int64  `json:"id"`
 	Instance string `json:"instance"`
 	Node     string `json:"node"`
@@ -40,6 +43,9 @@ type LogEntry struct {
 	Source   string `json:"source"`
 	TimeMS   int64  `json:"time_ms"`
 	Line     string `json:"line"`
+	// Member names the control-plane member that keeps the line; absent on
+	// a single server. A context window around the line names it back.
+	Member string `json:"member,omitempty"`
 }
 
 // LogsPage is one newest-first page of log lines with optional totals.
@@ -47,22 +53,47 @@ type LogsPage struct {
 	Items       []LogEntry `json:"items"`
 	Total       int64      `json:"total,omitempty"`
 	TotalCapped bool       `json:"total_capped,omitempty"`
-	// Truncated marks a full page with more matching rows behind it - the
+	// Truncated marks a page with more matching rows behind it - the
 	// store's own call (logstore.Result.Truncated), surfaced as
-	// X-Logs-Truncated.
+	// X-Logs-Truncated. On a control-plane cluster a page can hold fewer
+	// rows than asked for and still be truncated: every member's rows are
+	// merged in time order up to where some member's next rows are not yet
+	// read.
 	Truncated bool `json:"truncated,omitempty"`
+	// Cursor asks for the next page (cursor=...): where the page left each
+	// member, a member that did not answer where it was. Absent when no
+	// member holds more and every member answered.
+	Cursor string `json:"cursor,omitempty"`
+	dto.Coverage
 }
 
 // LogsWindow is a context window: chronological lines around one match.
 type LogsWindow struct {
 	Items      []LogEntry `json:"items"`
 	MatchIndex int        `json:"match_index"`
+	dto.Coverage
+}
+
+// LogsAnchor is the line a context window is around: the member that keeps
+// it ("" on a single server), its instance or node, time and row, and how
+// many lines the window takes on each side.
+type LogsAnchor struct {
+	Member, Instance, Node string
+	TS, ID                 int64
+	Before, After          int
 }
 
 // LogsBucket is one histogram time bucket keyed by severity.
 type LogsBucket struct {
 	StartMS int64            `json:"start_ms"`
 	Counts  map[string]int64 `json:"counts"`
+}
+
+// LogsBuckets is a histogram, newest bucket first, summed over the members
+// that answered.
+type LogsBuckets struct {
+	dto.List[LogsBucket]
+	dto.Coverage
 }
 
 // logsInstancesMax bounds the "instances" query parameter. It deliberately
@@ -90,6 +121,10 @@ type LogsFilter struct {
 	ToMS      int64
 	CursorTS  int64
 	CursorID  int64
+	// Cursor is a page's cursor (LogsPage.Cursor): where to go on with each
+	// member. It takes precedence over CursorTS/CursorID, which start
+	// every member at one line's time and row.
+	Cursor    string
 	Limit     int
 	WithTotal bool
 	// SourceSet records whether the query carried a source parameter at all:
@@ -122,6 +157,7 @@ func parseLogsFilter(q map[string][]string) (LogsFilter, bool) {
 		ToMS:      intOf("to"),
 		CursorTS:  intOf("cursor_ts"),
 		CursorID:  intOf("cursor_id"),
+		Cursor:    get("cursor"),
 		WithTotal: get("with_total") == "1" || get("with_total") == "true",
 	}
 	f.SourceSet = func() bool { _, ok := q["source"]; return ok }()
@@ -144,6 +180,13 @@ func parseLogsFilter(q map[string][]string) (LogsFilter, bool) {
 	}
 	return f, true
 }
+
+// ErrLogsCursorInvalid: LogsSearch was given a cursor no page gave.
+var ErrLogsCursorInvalid = errors.New("the logs cursor is not one a page gave")
+
+// logsCursorMaxBytes bounds the cursor parameter: a cursor holds one
+// position per member.
+const logsCursorMaxBytes = 4096
 
 const (
 	logsSearchDefaultLimit = 200
@@ -244,7 +287,15 @@ func (a *apiHandlers) logsSearch(w http.ResponseWriter, r *http.Request) {
 	// only way to get this right at the MaxLimit boundary - a limit+1 probe
 	// done here, on top of the store's own clamp, could get silently
 	// clamped right back down and lose the signal.
-	page, err := a.d.LogsSearch(f)
+	if len(f.Cursor) > logsCursorMaxBytes {
+		writeProductError(w, http.StatusBadRequest, ErrorLogsCursorInvalid, "the cursor is not one a page gave", nil)
+		return
+	}
+	page, err := a.d.LogsSearch(r.Context(), f)
+	if errors.Is(err, ErrLogsCursorInvalid) {
+		writeProductError(w, http.StatusBadRequest, ErrorLogsCursorInvalid, "the cursor is not one a page gave", nil)
+		return
+	}
 	if err != nil {
 		a.writeLogQueryError(w, err)
 		return
@@ -267,6 +318,7 @@ func (a *apiHandlers) logsContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	member := q.Get("member")
 	instance := q.Get("instance")
 	node := q.Get("node")
 	ts, _ := strconv.ParseInt(q.Get("ts"), 10, 64)
@@ -281,7 +333,7 @@ func (a *apiHandlers) logsContext(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, http.StatusBadRequest, ErrorLogsContextInvalid, "context needs a row reference (instance or node), ts, id and a 0-1000 before/after window", nil)
 		return
 	}
-	window, err := a.d.LogsContext(instance, node, ts, id, before, after)
+	window, err := a.d.LogsContext(r.Context(), LogsAnchor{Member: member, Instance: instance, Node: node, TS: ts, ID: id, Before: before, After: after})
 	if err != nil {
 		a.writeLogQueryError(w, err)
 		return
@@ -300,7 +352,7 @@ func (a *apiHandlers) logsHistogram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.LogsHistogram == nil {
-		writeJSON(w, http.StatusOK, dto.NewList[LogsBucket](nil))
+		writeJSON(w, http.StatusOK, LogsBuckets{List: dto.NewList[LogsBucket](nil)})
 		return
 	}
 	f, _ := parseLogsFilter(r.URL.Query())
@@ -319,15 +371,13 @@ func (a *apiHandlers) logsHistogram(w http.ResponseWriter, r *http.Request) {
 	if bucket < 1000 || bucket > 24*60*60*1000 {
 		bucket = 60_000
 	}
-	buckets, err := a.d.LogsHistogram(f, bucket)
+	buckets, err := a.d.LogsHistogram(r.Context(), f, bucket)
 	if err != nil {
 		a.writeLogQueryError(w, err)
 		return
 	}
-	if buckets == nil {
-		buckets = []LogsBucket{}
-	}
-	writeJSON(w, http.StatusOK, dto.NewList(buckets))
+	buckets.List = dto.NewList(buckets.Items)
+	writeJSON(w, http.StatusOK, buckets)
 }
 
 // Backend details belong in server logs, never in a log-query response.

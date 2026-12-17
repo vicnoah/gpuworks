@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -274,8 +275,8 @@ func TestStorageInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var inUse *StorageInUseError
-	if err := st.DeleteStorage(f.local.ID); !errors.As(err, &inUse) || len(inUse.DeploymentIDs) != 1 || inUse.DeploymentIDs[0] != pinned.ID {
+	var inUse *InUseError
+	if err := st.DeleteStorage(f.local.ID); !errors.As(err, &inUse) || !slices.Equal(referrerIDs(inUse, "deployment"), []uint{pinned.ID}) || !errors.Is(err, ErrStorageInUse) {
 		t.Fatalf("delete a storage a deployment is limited to = %v", err)
 	}
 	if ids, err := st.DeploymentsUsingStorage(f.local.ID); err != nil || len(ids) != 1 || ids[0] != pinned.ID {
@@ -340,7 +341,7 @@ func TestModelFileTasksForNodeIncludeWriterRowsWithStaging(t *testing.T) {
 	}
 	task := tasks[0]
 	identity := controlPlaneIdentityOf(t, st)
-	if task.Key != ModelFileKey(row.ID) || task.StorageID != f.nfs.ID || task.TargetPath != "Qwen/Qwen3-8B" ||
+	if task.Key != ModelFileKey(row.ID) || task.StorageID != f.nfs.ID || task.RelPath != "Qwen/Qwen3-8B" ||
 		task.Staging != ".gpuworks/incoming/"+identity.ID+"/Qwen/Qwen3-8B" || task.Cache {
 		t.Fatalf("writer task = %+v", task)
 	}

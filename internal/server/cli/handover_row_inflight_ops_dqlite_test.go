@@ -244,40 +244,83 @@ type nodeFile struct {
 // lead move: a node's file downloads through the cluster with 200 and its
 // bytes at +1, +5 and +20 s after the new leader is seen, through the entry
 // and, at +20 s, on each live member (GWKS-645: a download right after the
-// move could find the agent's data lane closed instead of retired).
+// move could find the agent's data lane closed instead of retired). When the
+// entry's pool was empty as the new leader was seen, +1 and +5 s are timed
+// from the first member back in the pool and the time until a member's
+// readyz answered 200 is judged on its own (downloadAnchor).
 func (c *handoverCluster) downloadsAfterTheEvent(t *testing.T) func(t *testing.T) error {
 	f := c.nodeFile(t)
 	// The downloads are timed from the new leader being seen, which comes
 	// before the scale-up and the other checks settle: they run on their
 	// own and the check waits for them.
 	led := c.led
-	done := make(chan []string, 1)
+	type result struct{ notes, problems []string }
+	done := make(chan result, 1)
 	go func() {
-		var problems []string
+		var r result
 		select {
 		case <-led:
 		case <-time.After(5 * time.Minute):
-			done <- []string{"no new leader was seen within 5 minutes"}
+			r.problems = []string{"no new leader was seen within 5 minutes"}
+			done <- r
 			return
 		}
-		for _, at := range []time.Duration{time.Second, 5 * time.Second, 20 * time.Second} {
-			time.Sleep(time.Until(c.ledAt.Add(at)))
+		ledAt := c.ledAt
+		fetch := func(name string) {
 			if err := c.downloadOn(c.entry.url(), f); err != nil {
-				problems = append(problems, fmt.Sprintf("+%s through the entry: %v", at, err))
+				r.problems = append(r.problems, fmt.Sprintf("%s through the entry: %v", name, err))
+			}
+		}
+		// The anchor is known at once unless the pool was empty; then the
+		// +20 s download does not wait for it.
+		anchor := anchorAt(c.entry.seen(), c.entry.members, ledAt)
+		for !anchor.settled() && time.Now().Before(ledAt.Add(20*time.Second)) {
+			time.Sleep(50 * time.Millisecond)
+			anchor = anchorAt(c.entry.seen(), c.entry.members, ledAt)
+		}
+		var plan []download
+		if anchor.settled() {
+			plan = anchor.downloads(ledAt)
+		} else {
+			time.Sleep(time.Until(ledAt.Add(20 * time.Second)))
+			fetch("+20s from the new leader seen")
+			for !anchor.settled() && time.Now().Before(ledAt.Add(3*time.Minute)) {
+				time.Sleep(50 * time.Millisecond)
+				anchor = anchorAt(c.entry.seen(), c.entry.members, ledAt)
+			}
+			if !anchor.settled() {
+				r.problems = append(r.problems, "the entry's pool was empty as the new leader was seen and no member was back in it within 3 minutes")
+			} else {
+				plan = slices.DeleteFunc(anchor.downloads(ledAt), func(d download) bool { return d.at.Equal(ledAt.Add(20 * time.Second)) })
+			}
+		}
+		for _, d := range plan {
+			time.Sleep(time.Until(d.at))
+			fetch(d.name)
+		}
+		if note, problem := anchor.movedSpan(ledAt, movedSpanBound(c.entry.check)); note != "" || problem != "" {
+			if note != "" {
+				r.notes = append(r.notes, note)
+			}
+			if problem != "" {
+				r.problems = append(r.problems, problem)
 			}
 		}
 		for _, m := range c.live() {
 			if err := c.downloadOn("http://"+m.http, f); err != nil {
-				problems = append(problems, fmt.Sprintf("+20s on %s: %v", m.name, err))
+				r.problems = append(r.problems, fmt.Sprintf("+20s on %s: %v", m.name, err))
 			}
 		}
-		done <- problems
+		done <- r
 	}()
 	return func(t *testing.T) error {
 		select {
-		case problems := <-done:
-			if len(problems) > 0 {
-				return fmt.Errorf("node file downloads after the event: %s", strings.Join(problems, "; "))
+		case r := <-done:
+			for _, note := range r.notes {
+				t.Logf("node file downloads after the event: %s", note)
+			}
+			if len(r.problems) > 0 {
+				return fmt.Errorf("node file downloads after the event: %s", strings.Join(r.problems, "; "))
 			}
 			return nil
 		case <-time.After(3 * time.Minute):

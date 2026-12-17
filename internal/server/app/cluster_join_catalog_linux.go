@@ -106,8 +106,12 @@ func ReceiveClusterCatalog(ctx context.Context, cfg Config, target ClusterJoinTa
 
 // A member that serves the catalog answers 503 while it cannot read its
 // references or pack a package right now, which a member on slow storage does
-// for seconds at a time. The receipt asks again for this long, the join's own
-// deadline permitting, before it gives up.
+// for seconds at a time; the membership, transport policy and origin routes
+// answer 503 while their authorization write cannot commit. The join's
+// idempotent member requests (the catalog, the transport policy, the
+// membership, the origin registration) ask again for this long, the join's own
+// deadline permitting, before they give up (GWKS-1036). The material receipt,
+// which consumes the invitation, does not.
 var (
 	joinCatalogRetryFor     = 90 * time.Second
 	joinCatalogRetryInitial = 500 * time.Millisecond

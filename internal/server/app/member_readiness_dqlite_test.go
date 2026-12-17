@@ -166,6 +166,14 @@ func TestMemberReadyzBeforeItsReadsRunIsNotReady(t *testing.T) {
 // the member route, so it has no background reader: its readyz goes to the
 // handler behind, as a server that is no member does, and never answers 503
 // with no code. A member with its bundle and a noted route has the reader.
+//
+// The same holds for the reconnect grace, which reads the leader observation
+// the route's server runs: an unrouted server writes an ended session's node
+// offline at the end. Before GWKS-981 every member's hub had the grace, and on
+// an unrouted one no observation ever answered, so every due offline write
+// was dropped and an agent gone for good stayed online until the stale sweep.
+//
+//	GPUWORKS_DQLITE_BIN=/path/to/gpuworks-dqlite go test -tags dqlite,nosqlite3 -count=1 -run '^TestUnroutedServerReadyzAnswersAsAServerDoes$' ./internal/server/app/
 func TestUnroutedServerReadyzAnswersAsAServerDoes(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -199,6 +207,9 @@ func TestUnroutedServerReadyzAnswersAsAServerDoes(t *testing.T) {
 			}
 			if got := runtime.forward.readiness != nil; got != tc.reader {
 				t.Fatalf("reader present %t, want %t", got, tc.reader)
+			}
+			if got := a.hub.DefersOfflineWrites(); got != tc.reader {
+				t.Fatalf("reconnect grace on %t, want %t: the grace waits for the observation only the route runs", got, tc.reader)
 			}
 			var reached atomic.Bool
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -35,13 +35,14 @@ const (
 	RefusalIdentityConflict = "cluster_identity_conflict" // the database is another cluster's, or its protocol is not this program's
 	RefusalTargetNotCurrent = "target_not_current"        // the member runs a version that is not the cluster's current one
 	RefusalPeerNotAdmitted  = "forward_peer_not_admitted" // the forwarding member is not admitted (a 403)
+	RefusalDataSuperseded   = "cluster_data_superseded"   // the member's data is from before a restore of its cluster
 )
 
 // RefusalPersists reports a refusal code of a state that does not end by
 // itself.
 func RefusalPersists(code string) bool {
 	switch code {
-	case RefusalMemberRevoked, RefusalIdentityConflict, RefusalTargetNotCurrent, RefusalPeerNotAdmitted:
+	case RefusalMemberRevoked, RefusalIdentityConflict, RefusalTargetNotCurrent, RefusalPeerNotAdmitted, RefusalDataSuperseded:
 		return true
 	}
 	return false

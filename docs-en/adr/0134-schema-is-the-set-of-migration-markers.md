@@ -55,8 +55,13 @@ Three places treated "the schema" as one number:
 - `internal/server/cli/database_migrations_test.go`, `cmd/gpuworks-dist/database_migrations_test.go`, `internal/server/distribution/index_test.go`, `internal/server/api/server_versions_migrations_test.go`: the subcommand's wire format, the release index's list and both ways of judging `downgrades_schema`.
 
 <!-- translation-source-sha256: 5b10e17622de7f8d4ce0299bb88b8588c9ac639e64d49b830cd14d6084f2013a # ADR 0134: A Database's Schema Is the Set of Migration Markers It Records, Not Their Count or Highest Version -->
+
 <!-- translation-source-sha256: 27fe3376ae758439af27ef77a2588fbb5d182a7b61bbf7cf6b5ede1fc8c783b1 ## Context -->
+
 <!-- translation-source-sha256: 65ab2db187ebfb77edb515531ae35393bd629142f36ff0fe9b4a1dfd5f34577d ## Decision -->
+
 <!-- translation-source-sha256: d088db4d1110c03ee857c6977af53b7eec5ad8c5fd2c34e27ff31614346ccb37 ## Trade-offs -->
+
 <!-- translation-source-sha256: 42a0275058734a3749acf938ceb2ff066f3ced39932ab4ce53ee777a7ceabdde ## Consequences -->
+
 <!-- translation-source-sha256: 2654ad5d2f7765552e22b47cf0603de3bde84f3e5ff77f36270f7955a05e59c8 ## Verification -->

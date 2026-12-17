@@ -66,14 +66,23 @@ func (s *Store) AuthenticateUser(username, password string) (*User, error) {
 func (t *TenantStore) AuthenticateUser(username, password string) (*User, error) {
 	var u User
 	if err := t.users(t.db()).Where("username = ?", username).First(&u).Error; err != nil {
-		return nil, sessionLookupError(err)
+		err = sessionLookupError(err)
+		if errors.Is(err, ErrNotFound) {
+			// An unknown username takes as long as a wrong password.
+			auth.RefusePassword(password)
+		}
+		return nil, err
 	}
 	if !auth.VerifyPassword(password, u.PasswordHash) {
 		return nil, ErrNotFound
 	}
-	// Checked after the password, so a disabled or locked account is told
-	// apart only for someone who already proved they hold its password
-	// (ADR 0100 decision 1).
+	// Checked after the password, so a disabled tenant, a disabled or a
+	// locked account is told apart only for someone who already proved they
+	// hold its password (ADR 0100 decisions 1 and 5). The tenant's state is
+	// read from its row, so a disable in any process refuses at once.
+	if err := tenantRefusalTx(t.s.reader(), u.TenantID); err != nil {
+		return nil, err
+	}
 	if err := AccountRefusalWithLock(&u, AccountUseSignIn, time.Now().UTC()); err != nil {
 		return nil, err
 	}
@@ -124,11 +133,19 @@ func (s *Store) SetUserPassword(username, password string) error {
 	return s.defaultTenant().setUserPassword(username, password, false)
 }
 
+// SetUserPassword replaces the password hash of the tenant's account named
+// username and ends its sessions.
+func (t *TenantStore) SetUserPassword(username, password string) error {
+	return t.setUserPassword(username, password, false)
+}
+
 // RecoverUserPassword is SetUserPassword for the offline reset-password
 // command: it also restores the break-glass floor (User.LocalAdmin) of an
 // administrator, so whoever can run the server's binary on its host can
 // always manage plugins again. A user who is not an administrator keeps the
-// flag as it was; it counts only for administrators.
+// flag as it was; it counts only for administrators. It removes the
+// account's second factors too (ADR 0143 decision 6): whoever lost them
+// signs in with the new password alone and adds them again.
 func (s *Store) RecoverUserPassword(username, password string) error {
 	return s.defaultTenant().setUserPassword(username, password, true)
 }
@@ -154,7 +171,15 @@ func (t *TenantStore) setUserPassword(username, password string, restoreFloor bo
 				return err
 			}
 		}
-		return tx.Where("user_id = ?", user.ID).Delete(&ManagementSession{}).Error
+		if restoreFloor {
+			if _, err := t.deleteFactorsOfTx(tx, user.ID); err != nil {
+				return err
+			}
+		}
+		if err := t.endMFAChallengesTx(tx, user.ID); err != nil {
+			return err
+		}
+		return t.sessions(tx).Where("user_id = ?", user.ID).Delete(&ManagementSession{}).Error
 	})
 	if err != nil {
 		return err
@@ -165,7 +190,7 @@ func (t *TenantStore) setUserPassword(username, password string, restoreFloor bo
 
 // ListAPIKeysAcrossTenants is every tenant's keys (never their secrets),
 // revoked keys included, newest first: the whole installation's, for the
-// monitor's key names and the startup hint (ADR 0094 decision 5, kind a).
+// monitor's key names and the startup hint (ADR 0094 decision 5, kind 1).
 func (s *Store) ListAPIKeysAcrossTenants() ([]APIKey, error) {
 	var ks []APIKey
 	err := acrossTenants(s.reader()).db.Model(&APIKey{}).Order("id desc").Find(&ks).Error
@@ -206,6 +231,11 @@ var ErrInvalidAPIKey = errors.New("invalid API key")
 // secret's holder learns it: it is given after the hash verified.
 var errAPIKeyOwnerDisabled = fmt.Errorf("%w: %w", ErrInvalidAPIKey, ErrUserDisabled)
 
+// errAPIKeyTenantDisabled is ResolveAPIKey's answer for a key of a disabled
+// tenant: a refused key that says why (ErrTenantDisabled, answered as
+// TENANT_DISABLED, ADR 0100 decision 5).
+var errAPIKeyTenantDisabled = fmt.Errorf("%w: %w", ErrInvalidAPIKey, ErrTenantDisabled)
+
 // VerifyAPIKey validates a presented key (prefix lookup + argon2id verify) and
 // touches LastUsed. False when the key is invalid or could not be checked.
 func (s *Store) VerifyAPIKey(presented string) bool {
@@ -217,26 +247,36 @@ func (s *Store) VerifyAPIKey(presented string) bool {
 // secret belongs to; the gateway attributes each request to them. A refused
 // credential is ErrInvalidAPIKey; a failed read is returned wrapped, so the
 // caller can tell "send another key" from "send the request again". The key
-// of a disabled owner is also ErrUserDisabled. None of them is cached.
+// of a disabled owner is also ErrUserDisabled, and the key of a disabled
+// tenant ErrTenantDisabled. None of them is cached.
 func (s *Store) ResolveAPIKey(presented string) (APIKeyIdentity, error) {
-	digest := sha256.Sum256([]byte(presented))
-	if cached, ok, due := s.apiKeys.lookup(digest); ok {
-		if due {
-			identity, refused := s.recheckAPIKey(digest, cached)
-			if refused != nil {
-				return APIKeyIdentity{}, refused
-			}
-			cached.identity = identity
+	identity, err := s.resolveAPIKey(presented)
+	if err != nil {
+		return APIKeyIdentity{}, err
+	}
+	// The key's tenant, from the snapshot whether the key was cached or not:
+	// a cached key needs no forgetting when its tenant is disabled (ADR 0100
+	// decision 7).
+	if err := s.TenantRefusal(TenantID(identity.TenantID)); err != nil {
+		if errors.Is(err, ErrTenantDisabled) {
+			return APIKeyIdentity{}, errAPIKeyTenantDisabled
 		}
-		s.touchAPIKey(cached.identity)
-		return cached.identity, nil
+		return APIKeyIdentity{}, err
+	}
+	s.touchAPIKey(identity)
+	return identity, nil
+}
+
+// resolveAPIKey is ResolveAPIKey before the tenant's state: the key from the
+// cache, or checked once for every caller presenting the same secret.
+func (s *Store) resolveAPIKey(presented string) (APIKeyIdentity, error) {
+	digest := sha256.Sum256([]byte(presented))
+	if cached, use := s.apiKeys.lookup(digest); use != cachedKeyMissing {
+		return s.cachedAPIKey(digest, cached, use)
 	}
 	call, leader := s.apiKeys.join(digest)
 	if !leader {
 		<-call.done
-		if call.err == nil {
-			s.touchAPIKey(call.identity)
-		}
 		return call.identity, call.err
 	}
 	defer s.apiKeys.finish(digest, call)
@@ -271,13 +311,12 @@ func (s *Store) checkAPIKey(presented string, digest [sha256.Size]byte) (APIKeyI
 		return APIKeyIdentity{}, err
 	}
 	s.apiKeys.remember(generation, digest, identity, k.Prefix)
-	s.touchAPIKey(identity)
 	return identity, nil
 }
 
 // apiKeyByPrefix is db on the unrevoked key with prefix, found across
 // tenants: a request presents a key before its tenant is known (ADR 0094
-// decision 5, kind b).
+// decision 5, kind 2).
 func apiKeyByPrefix(db *gorm.DB, prefix string) *gorm.DB {
 	return acrossTenants(db).db.Model(&APIKey{}).Where("prefix = ? AND revoked_at IS NULL", prefix)
 }

@@ -65,6 +65,64 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-30B-A3B
+        revision: ad44e777bcd18fa416d9da3bd8f70d33ebb85d39
+    - modelscope:
+        repo_id: Qwen/Qwen3-30B-A3B
+        revision: 8143878278a202cc0ff9ef1bbe00b2abb1adf86d
+  weight_bytes: 61084187391
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-30B-A3B-FP8
+        revision: d206ba732169f29bb77fbf80fc2c4b81d4d30782
+    - modelscope:
+        repo_id: Qwen/Qwen3-30B-A3B-FP8
+        revision: 61a426eb83d13db3645760f8b9659ac88586e5e9
+  weight_bytes: 32468972422
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-ascend-5674b435
   display_name_zh_cn: 910B (A2) · BF16
   display_name_en: 910B (A2) · BF16
@@ -163,95 +221,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-vllm-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-30B-A3B
-        revision: ad44e777bcd18fa416d9da3bd8f70d33ebb85d39
-    - modelscope:
-        repo_id: Qwen/Qwen3-30B-A3B
-        revision: 8143878278a202cc0ff9ef1bbe00b2abb1adf86d
-  weight_bytes: 61084187391
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-amd-mi300
-  display_name_zh_cn: Instinct MI300 系列 · BF16
-  display_name_en: Instinct MI300 series · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-30B-A3B
-        revision: ad44e777bcd18fa416d9da3bd8f70d33ebb85d39
-    - modelscope:
-        repo_id: Qwen/Qwen3-30B-A3B
-        revision: 8143878278a202cc0ff9ef1bbe00b2abb1adf86d
-  weight_bytes: 61084187391
-  gpus:
-    vendor: amd
-    arch_id: gfx942
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-30B-A3B-FP8
-        revision: d206ba732169f29bb77fbf80fc2c4b81d4d30782
-    - modelscope:
-        repo_id: Qwen/Qwen3-30B-A3B-FP8
-        revision: 61a426eb83d13db3645760f8b9659ac88586e5e9
-  weight_bytes: 32468972422
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: int8-sglang-ascend-c61ff295
   display_name_zh_cn: 910B (A2) · INT8 W8A8
   display_name_en: 910B (A2) · INT8 W8A8
@@ -330,46 +299,6 @@ specs:
               return reject("the weights and a minimal KV pool need 33 GiB; these cards offer less")
           if gpu.min_memory_gib < 32: return reject("each GPU requires at least 32 GiB")
           return {"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: int8-vllm-hygon-d38b3b0d
-  display_name_zh_cn: K100 / BW · INT8 W8A8
-  display_name_en: K100 / BW · INT8 W8A8
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: hygon/Qwen3-30B-A3B-Channel-INT8-w8a8
-        revision: 3713df3a9295b88071fe0668f839157e088bab1a
-  weight_bytes: 31235925963
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - auto
-  - --trust-remote-code
-  - --disable-custom-all-reduce
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
-  env:
-    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
-  pre_start_argv:
-  - vllm-hcu-apply-patches
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:
@@ -489,6 +418,77 @@ specs:
   placement:
     language: starlark
     resolver: "def resolve(gpu):\n    if gpu.count != 4: return reject(\"the published recipe runs exactly 4 devices\")\n    if gpu.min_memory_gib < 32: return reject(\"each device requires at least 32 GiB\")\n    return {\"GPU_COUNT\": 4, \"TP_SIZE\": 4, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-amd-mi300
+  display_name_zh_cn: Instinct MI300 系列 · BF16
+  display_name_en: Instinct MI300 series · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-30B-A3B
+        revision: ad44e777bcd18fa416d9da3bd8f70d33ebb85d39
+    - modelscope:
+        repo_id: Qwen/Qwen3-30B-A3B
+        revision: 8143878278a202cc0ff9ef1bbe00b2abb1adf86d
+  weight_bytes: 61084187391
+  gpus:
+    vendor: amd
+    arch_id: gfx942
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: int8-vllm-hygon-d38b3b0d
+  display_name_zh_cn: K100 / BW · INT8 W8A8
+  display_name_en: K100 / BW · INT8 W8A8
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: hygon/Qwen3-30B-A3B-Channel-INT8-w8a8
+        revision: 3713df3a9295b88071fe0668f839157e088bab1a
+  weight_bytes: 31235925963
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - auto
+  - --trust-remote-code
+  - --disable-custom-all-reduce
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
+  env:
+    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: 'false'
+  pre_start_argv:
+  - vllm-hcu-apply-patches
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

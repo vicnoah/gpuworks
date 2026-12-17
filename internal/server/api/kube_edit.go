@@ -107,7 +107,7 @@ func (a *apiHandlers) updateKubeCluster(w http.ResponseWriter, r *http.Request) 
 		a.d.Log.Info("kubernetes cluster edited", "cluster", updated.Name, "changed", strings.Join(changed, ","))
 	}
 	a.pushKubeLiveSettings(updated.ID, changed)
-	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*updated}, true)
+	views, err := a.kubeEntryViews(r.Context(), []store.KubeCluster{*updated}, true, a.enrollmentOffered(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -125,7 +125,9 @@ func (a *apiHandlers) updateKubeCluster(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if out.Reapply && updated.ProviderID == nil && updated.RevokedAt == nil {
+	// Without the enrollment token (a token that may edit but not hand it
+	// out) there is no apply command to give; Reapply still says one is due.
+	if out.Reapply && updated.ProviderID == nil && updated.RevokedAt == nil && out.Cluster.ApplyCommand != "" {
 		// The PriorityClass goes first whatever this edit changed: an earlier
 		// edit of its value may not have been applied, and Kubernetes does not
 		// change it in place. One line, so no time passes without the class

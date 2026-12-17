@@ -4,7 +4,7 @@
 
 ## 开关
 
-- 设置 → 通用 →「版本与更新」里的「用户体验改进计划」开关，写入 `server.yaml` 的 `usage_report` 并立即生效（[配置](configuration.md#server-配置文件-serveryaml)）。
+- 设置 →「版本与更新」里的「用户体验改进计划」开关，写入 `server.yaml` 的 `usage_report` 并立即生效（[配置](configuration.md#server-配置文件-serveryaml)）。
 - **私有化交付**在 server 首次启动前手动写入 `usage_report: false`。
 - 退出后：不发送日报；自动检查更新时不再附带节点数与 GPU 型号，但仍附带安装标识、server 与 agent 版本（用于统计装机数，见[配置](configuration.md#镜像目录与镜像拉取)），要完全不发送还需关闭自动检测新版本；退出期间的进程内计数随即丢弃。重新加入时立刻发送一份。检查更新与[发布方通知](#发布方通知)不受影响。
 - 开关旁的叹号悬停显示简要说明。下一份报告的原文可以用 `GET /api/v1/usage-report/preview` 取得，与实际发送的字节完全相同。
@@ -17,6 +17,7 @@
 - **去向**：两个收集端，阿里云日志服务（SLS）上海的 WebTracking 日志库（`gpuworks-usage.cn-shanghai.log.aliyuncs.com`，deflate 压缩）与 Cloudflare 上的收集端（`usage.gpuworks.ai`，gzip 压缩）。地址编译在二进制里，不可配置。
 - **选路**：发送前同时向两个收集端各发一个不带内容的 GET 测速（它们只回 4xx，不写数据，5 秒超时），报告发给先应答的那个；SLS 在前，Cloudflare 只有快出 50 ms 以上才排到前面。发送失败再试另一个。测得的毫秒数和最终选择写进报告的 `delivery`。正常情况下每天只有一份报告送达一个收集端。
 - **失败**：不重试、不告警、不影响任何业务；当天在进程内的计数并入下一天的报告。离线环境发不出去，没有副作用。设置页显示最近一次投递的结果。
+- **控制面集群**：`usage.gateway_requests` 是每个成员网关计数之和。有成员没有交出它的计数时，这一天推迟而不是少报：10 分钟后再汇总，所有成员都应答后发送一次（换主后由新的 leader 发送），设置页的下一份时间显示这次重试。推迟的一天只在一种情况下被跳过：成员到下一天的报告到期时仍没有应答，这一天让位给下一天、不再发送，与 server 停机错过的日子相同。
 - **新增的持久化**：只有一个设置项 `usage_report_last_day`（最近送达的报告所覆盖的日子）。
 
 ## 从不发送
@@ -79,7 +80,7 @@
 | `errors.api_errors` | 分布 | 当天管理 API 返回的产品错误，按错误码计数 |
 | `errors.panics` | 分布 | 当天被恢复的 panic，按发生处最内层的平台函数名计数（不含文件、行号与参数） |
 | `errors.images_failed` / `errors.model_files_failed` | 整数 | 报告生成时处于失败状态的镜像副本 / 模型文件数量 |
-| `errors.protocol` | 分布 | 当天 agent 连接问题，按原因计数（`proto_mismatch`、`bad_token`、`stale_session`、`data_lane_unavailable`） |
+| `errors.protocol` | 分布 | 当天 agent 连接问题，按原因计数（`proto_mismatch`、`bad_token`、`stale_session`、`growth_refused`、`data_lane_unavailable`） |
 
 ## 发布方通知
 

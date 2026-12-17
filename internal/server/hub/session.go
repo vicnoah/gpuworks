@@ -27,7 +27,8 @@ var (
 
 type handshakeRejectError struct {
 	reason string
-	token  string
+	token  string // the token's first characters, for the log
+	node   string // the node's uuid, when the token named one
 	err    error
 }
 
@@ -240,6 +241,9 @@ func (s *Session) handshake() error {
 		}
 		return &handshakeRejectError{reason: "bad_token", token: prefix, err: err}
 	}
+	if err := s.refuseFirstJoin(n, hello.NodeToken); err != nil {
+		return err
+	}
 	s.NodeUUID = n.UUID
 	s.nodeID = n.ID
 	registeredToken, ok := n.PlaintextToken()
@@ -346,6 +350,8 @@ func (s *Session) handle(env proto.Envelope) {
 		s.handleStorageStatus(env.D)
 	case proto.TStatusBenchmark:
 		s.handleBenchmarkStatus(env.D)
+	case proto.TInstanceLogFollow:
+		s.handleInstanceLogFollow(env.D)
 	case proto.TMetrics:
 		s.handleMetrics(env.D)
 	case proto.TLogs:

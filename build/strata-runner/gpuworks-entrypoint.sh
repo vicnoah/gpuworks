@@ -43,7 +43,7 @@
 #                     keeps the last of repeated options, so user args win.
 set -eu
 
-STRATA_HOME=/opt/strata/terminal
+STRATA_HOME="${GPUWORKS_STRATA_HOME:-/opt/strata/terminal}"
 PY="$STRATA_HOME/python/bin/python3"
 STRATA="$STRATA_HOME/bin/strata"
 DATA="${GPUWORKS_STRATA_DATA:-/data}"
@@ -131,7 +131,7 @@ done
 [ "$found" -gt 0 ] || die "no .gguf or .strata file under $MODEL_DIR"
 # Tokenizer and config files beside native .strata packs (Inkling-2-Mini) go
 # along with them.
-for f in $(find -L "$MODEL_DIR" -maxdepth 2 -type f \( -name 'tokenizer*.json' -o -name 'chat_template.jinja' -o -name 'config.json' -o -name 'special_tokens_map.json' \)); do
+for f in $(find -L "$MODEL_DIR" -maxdepth 2 -type f \( -name 'tokenizer*.json' -o -name 'chat_template.jinja' -o -name 'config.json' -o -name 'generation_config.json' -o -name 'special_tokens_map.json' \)); do
   ln -sfn "$f" "$FARM/$(basename "$f")"
 done
 say "$found model file(s) from $MODEL_DIR"
@@ -188,7 +188,7 @@ with open(path, "w", encoding="utf-8") as f:
 PYEOF
   say "answering to the served name $SERVED_NAME"
 fi
-"$PY" /opt/strata/gpuworks-ram-tier.py "$CFG" "$RAM_TIER" || die "could not size the RAM tier in $CFG"
+"$PY" "$(dirname "$0")/gpuworks-ram-tier.py" "$CFG" "$RAM_TIER" || die "could not size the RAM tier in $CFG"
 say "serving $(basename "$CFG") on $HOST:$PORT"
 # shellcheck disable=SC2086
 exec "$STRATA" serve --config "$CFG" --host "$HOST" --port "$PORT" $PAR_ARGS $SERVE_ARGS

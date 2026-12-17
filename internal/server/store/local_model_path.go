@@ -12,7 +12,8 @@ import (
 // ID it was registered under.
 //
 // Only registering a directory reads it, an operator's action. No index
-// leads with model_files.node_id, so the plan walks the local models
+// this statement can use leads with model_files.node_id (idx_model_files_node
+// is partial, node_id > 0), so the plan walks the local models
 // (idx_model_lookup, source) and looks each one's files up by idx_mf
 // (model_id); it reads neither table whole.
 func (s *Store) LocalModelAtNodePath(nodeID uint, path string) (*Model, error) {

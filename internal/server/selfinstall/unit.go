@@ -3,7 +3,9 @@ package selfinstall
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/launchd"
 )
@@ -20,6 +22,34 @@ type UnitConfig struct {
 	// install hooks ask for (ServiceGroups); systemd only.
 	SupplementaryGroups []string
 	StderrLog           string // launchd's StandardErrorPath; systemd has the journal
+	// StopTimeout is the unit's TimeoutStopSec, in whole seconds rounded up;
+	// zero is defaultStopTimeout. A cluster member on a tier slower than
+	// slow-storage is given a longer one (app.MemberStopTimeout, ADR 0112
+	// decision 10). systemd only: launchd's ExitTimeOut does not change.
+	StopTimeout time.Duration
+}
+
+// defaultStopTimeout is the unit's TimeoutStopSec when UnitConfig gives none.
+const defaultStopTimeout = 30 * time.Second
+
+// StopTimeoutDropIn is a drop-in that gives a cluster member's unit the stop
+// bound timeout, in whole seconds rounded up, for a unit rendered with
+// another (zero is defaultStopTimeout). The cluster commands write it beside
+// a member's unit when they install, upgrade or retime the member, since an
+// upgrade does not rewrite the unit; its one line is the only form of
+// TimeoutStopSec= a product drop-in may hold
+// (docs/adr/0113-uninstall-removes-product-drop-ins.md, decision 2).
+func StopTimeoutDropIn(timeout time.Duration) string {
+	return "[Service]\nTimeoutStopSec=" + strconv.FormatInt(stopTimeoutSeconds(timeout), 10) + "s\n"
+}
+
+// stopTimeoutSeconds is timeout in whole seconds rounded up, so a bound is
+// never shorter than asked for; zero is defaultStopTimeout.
+func stopTimeoutSeconds(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		timeout = defaultStopTimeout
+	}
+	return int64((timeout + time.Second - 1) / time.Second)
 }
 
 // KillModeDropIn is a drop-in that gives the server's unit KillMode=mixed,
@@ -59,7 +89,8 @@ const killModeLine = "KillMode=mixed\n"
 //     SIGKILL. The agent's unit differs again (KillMode=process): it must not
 //     kill the inference containers it started.
 //   - TimeoutStopSec gives graceful shutdown room to finish in-flight model and
-//     image syncs before systemd escalates to SIGKILL.
+//     image syncs before systemd escalates to SIGKILL: 30 seconds, longer for
+//     a cluster member on a tier slower than slow-storage (StopTimeout).
 //   - Delegate=yes hands the unit's cgroup to the server, which moves itself
 //     into a leaf of it and gives each plugin a cgroup with memory, CPU and
 //     process limits.
@@ -96,7 +127,7 @@ func RenderUnit(cfg UnitConfig) string {
 	fmt.Fprintf(&b, "ExecStartPre=/usr/bin/test -x %s\n", systemdQuote(cfg.Binary))
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=3\n")
-	b.WriteString("TimeoutStopSec=30\n")
+	fmt.Fprintf(&b, "TimeoutStopSec=%d\n", stopTimeoutSeconds(cfg.StopTimeout))
 	b.WriteString(killModeLine)
 	b.WriteString("Delegate=yes\n")
 	b.WriteString("\n[Install]\n")

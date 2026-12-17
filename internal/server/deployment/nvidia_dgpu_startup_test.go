@@ -33,7 +33,7 @@ func TestNVIDIAVLLMDGPUStartupBudget(t *testing.T) {
 		{"offloaded weights", 8, 0.90, map[string]any{"cpu_offload_gb": 2}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, req := dgpuPreflightRig(t, strings.ReplaceAll(t.Name(), "/", "_"), 1, "vllm", image, `["--max-model-len","2048"]`)
+			s, req := dgpuPreflightRig(t, strings.ReplaceAll(t.Name(), "/", "_"), 1, "vllm", image, `["--max-model-len","2048"]`, accelerator.VendorNVIDIA)
 			if err := s.d.Store.UpdateNodeStatus("dgpu-node", proto.NodeStatus{
 				Sys: proto.SysInfo{
 					Hostname: "dgpu-node", Arch: "amd64", GPUVendor: "nvidia", Framework: "cuda",

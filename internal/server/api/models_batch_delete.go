@@ -84,7 +84,7 @@ func (a *apiHandlers) batchDeleteModels(w http.ResponseWriter, r *http.Request) 
 			result.NotFound++
 		default:
 			// The code and params DELETE /models/{id} answers this model with.
-			refusal := modelDeleteRefusalOf(o.Err, by)
+			refusal := modelDeleteRefusalOf(r, o.Err)
 			item.Status, item.ProductMessage = dto.ModelBatchFailed, &refusal.ProductMessage
 			result.Failed++
 		}

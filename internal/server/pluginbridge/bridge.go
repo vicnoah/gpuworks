@@ -81,6 +81,10 @@ type Config struct {
 	// server: their routes live under /api/v1/x/<name>/, so no package
 	// may have one as its id (PLUGIN_ID_TAKEN).
 	CompiledModules []string
+	// ClusterMember is set on a member of a control-plane cluster, where
+	// Install and Upgrade are refused (RefuseOnCluster) until plugin
+	// packages and their install record are replicated.
+	ClusterMember bool
 	// UpgradeGate is how long a new version must stay up after an
 	// upgrade; zero is DefaultUpgradeGate.
 	UpgradeGate time.Duration
@@ -253,10 +257,13 @@ func Open(ctx context.Context, cfg Config) (*Bridge, error) {
 // State is the pushed state the server's hooks answer from.
 func (b *Bridge) State() *pushstate.State { return b.state }
 
-// Run runs pushed state's writer tick, timelines and capacity selection,
-// applies the offline maintenance journal (applyMaintenance), starts every
-// enabled resident plugin (an on-demand one waits for its
-// first call), and stops them all when ctx ends.
+// Run runs one leadership term of the plugins: pushed state reads itself
+// from the store again and runs its writer tick, timelines and capacity
+// selection; once it has read, Run applies the offline maintenance journal
+// (applyMaintenance) and starts every enabled resident plugin (an on-demand
+// one waits for its first call), and stops them all when ctx ends. No plugin
+// starts before pushed state holds what the earlier terms committed, on
+// whichever member they ran (GWKS-1005).
 // Pushed state stops after the plugins, so the moment each went down is
 // persisted and a restart of the server never renews its grace. It may
 // run again after it returned.
@@ -264,12 +271,22 @@ func (b *Bridge) Run(ctx context.Context) error {
 	stateCtx, stopState := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopState()
 	done := make(chan struct{})
+	resumed := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := b.state.Run(stateCtx); err != nil {
+		if err := b.state.Run(stateCtx, func() { close(resumed) }); err != nil {
 			b.log.Error("pushed state stopped", "err", err)
 		}
 	}()
+	select {
+	case <-resumed:
+	case <-ctx.Done():
+		// The term ended before pushed state could be read: no plugin
+		// started.
+		stopState()
+		<-done
+		return nil
+	}
 	// What root left in the offline maintenance journal applies through
 	// pushed state's writer, which runs now, before any plugin starts.
 	b.applyMaintenance(stateCtx)

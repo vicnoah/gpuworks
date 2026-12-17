@@ -213,10 +213,10 @@ func (s *Session) retireLane(lane *yamux.Session, reason string) {
 		_ = lane.Close()
 		return
 	}
-	s.hub.retiring.add(s.NodeUUID, lane)
+	s.hub.retiring.add(s.NodeUUID, s.nodeID, lane)
 	go func() {
 		defer done()
-		defer s.hub.retiring.remove(s.NodeUUID, lane)
+		defer s.hub.retiring.remove(s.NodeUUID, s.nodeID, lane)
 		s.drainRetiredLane(ctx, lane, open, tunnels, reason, checked)
 	}()
 }

@@ -14,7 +14,22 @@ Estimation, scheduling, command previews, and instance startup all read this con
 
 ### Merge Precedence and Defaults
 
-When a parameter is specified in multiple places, precedence is: **explicit fields > `extra_args` > template args > dictionary defaults**.
+When a parameter is specified in multiple places, precedence is: **explicit fields > `extra_args` > template args > dictionary defaults**. All four layers go through a single server-side materialization and validation step to produce the sole `LaunchConfig`:
+
+```mermaid
+flowchart TD
+  L1["1. Explicit fields (form controls / quick_params — highest precedence)"] --> Merge["Single Materialization Pass"]
+  L2["2. extra_args (known flags moved to typed fields & echoed as moved; unknown passed through)"] --> Merge
+  L3["3. Template args (catalog spec)"] --> Merge
+  L4["4. Dictionary defaults (fallback only; skipped if cleared, unsupported by entry, dependency off, or engine-decided)"] --> Merge
+  Unset["quick_params_unset clear markers (remove from all layers; no template/default backfill)"] --> Merge
+
+  Merge --> Validate{"Consistency & Bounds Validation"}
+  Validate -->|"Field vs extra_args mismatch"| E1["Reject: LAUNCH_CONFIG_CONFLICT"]
+  Validate -->|"Cleared and assigned simultaneously"| E2["Reject: LAUNCH_CONFIG_UNSET_CONFLICT"]
+  Validate -->|"Outside dictionary bounds"| E3["Reject: out-of-range error"]
+  Validate -->|"Valid"| LC["Single typed LaunchConfig (shared by estimation, scheduling, preview, and launch)"]
+```
 
 The server applies dictionary defaults centrally during materialization. An empty form and a default payload produce the same command line, so unchanged controls no longer send default values. Defaults are only fallbacks during materialization and never override an explicit value from any source. Defaults are not filled in when:
 
@@ -80,7 +95,17 @@ Command mode selects **how to interpret the launch command** for a deployment. T
 | `image-entry` | Keeps the image entrypoint; the platform only appends engine arguments as cmd | Community images that use entrypoint as a launcher |
 | `manual` | Your command text is the source of truth; engine parameters are no longer injected | Dedicated images with fixed commands, or experts who need complete control |
 
-The Entrypoint override, and the Cmd override under `engine` and `image-entry`, take a JSON string array or text. Text is split into words by the same rules as extra arguments: whitespace separates them, quotes join a value with spaces into one argument, and the quotes themselves do not reach the argv. For example, `--served-model-name "my model"` is two arguments. Quotes are read by POSIX sh rules, with no expansion. Inside single quotes every character is kept as is. Inside double quotes a backslash escapes only `\`, `"`, `$`, `` ` `` and a newline; before any other character it is an ordinary character, so `"^\d+$"` gives `^\d+$` and `"a\"b"` gives `a"b`. Outside quotes a backslash is dropped and the next character is kept literally, so `a\d+` gives `ad+`. Outside single quotes a backslash and a newline are a line continuation and both are removed, so arguments split over several lines with `\` the way a shell expects read the same as on one line. `$`, `${NAME}` and `#` are not expanded and reach the argv as written. When a quote is not closed or the text ends with a backslash, evaluation puts the error on that input and create refuses the request with 400 `FIELD_INVALID`, whose `params.field` names the field.
+The Entrypoint override, and the Cmd override under `engine` and `image-entry`, take a JSON string array or text. Text is split into words by the same rules as extra arguments: whitespace separates them, quotes join a value with spaces into one argument, and the quotes themselves do not reach the argv. Quotes follow **POSIX sh rules** with **no variable or comment expansion** (`$`, `${NAME}`, and `#` reach argv literally); a backslash followed by a newline outside single quotes is a line continuation (both removed), so multi-line arguments read the same as on one line. Common valid and invalid examples:
+
+| Input Example | Parsed Result (argv) or Error | Rule Applied |
+|---|---|---|
+| `--served-model-name "my model"` | `["--served-model-name", "my model"]` | Quotes join values containing spaces; quotes themselves are stripped |
+| `"^\d+$"` | `["^\d+$"]` | Inside double quotes, backslash escapes only `\`, `"`, `$`, `` ` ``, and newline; other characters stay literal |
+| `"a\"b"` | `["a\"b"]` | Inside double quotes, `\"` produces a literal `"` |
+| `'$HOME #tag'` | `["$HOME #tag"]` | Inside single quotes, every character is kept literally with no variable or comment expansion |
+| `a\d+` | `["ad+"]` | Outside quotes, backslash is dropped and the next character is kept literally (differs from inside double quotes) |
+| `--arg \` + newline + `val` | `["--arg", "val"]` | Backslash + newline outside single quotes acts as line continuation |
+| `--name "unclosed` or trailing `\` | Evaluation highlights the field; create rejects with 400 `FIELD_INVALID` (`params.field`) | Unclosed quotes or trailing backslash are rejected outright |
 
 ### Manual Is the Only Way to Take Over the Complete Command
 
@@ -143,16 +168,31 @@ The deployment's launch configuration is determined by materializing and resolvi
 - For the source layer of each item and override precedence, see [Deployment Launch Parameter Sources](../reference/deployment-launch-sources.md).
 
 <!-- translation-source-sha256: 7d5d71d88bf724aa1ce6a666e9c3242e5a6a7bf7635c3a8c0ddbaa4da6b94747 # Deployment Launch Configuration Semantics -->
+
 <!-- translation-source-sha256: d5fceeb2d695dc9f6922409cb0d49f4e539270b36b338636acf4c4db8d828079 ## One Parameter Dictionary, One Materialization Step -->
+
 <!-- translation-source-sha256: 03b7b41c2b3bde9d8a12b3f67b8600a2c5c7c396e36ba402b20b09a56ed5a74d ### What It Is -->
-<!-- translation-source-sha256: 4bb7df25a0eda5159e47134086aaa472359d6e59817f564370c7ad1d116ec6c3 ### Merge Precedence and Defaults -->
+
+<!-- translation-source-sha256: 84af40d71493c13756d5d8549ac8ccd8e39d5ffd5bcc6fbae99af73a86cbbc4b ### Merge Precedence and Defaults -->
+
 <!-- translation-source-sha256: 4c09562f6659a1bd947098c1edeebfe6a21aff37bd8de17c4aeabd9424bd8265 ### Flags Inside and Outside the Dictionary -->
+
 <!-- translation-source-sha256: e52519412a630c8ad4885bd0ca4be73e5974213a8f0610c30f818ef401f6173b ## Not Set and Clear -->
+
 <!-- translation-source-sha256: d2730fa05cfe55d55629c5f7e19e215296c2e50927523d6e0d00328fba5099c9 ## How Conflicts Are Handled -->
+
 <!-- translation-source-sha256: 23655fc4b8a0b7940d08317bd21f9d003819164b91c3ea431a8c4bea59d172d0 ## Parameters Left to the Engine -->
-<!-- translation-source-sha256: add80e7fc7e0fa142b2d3eab42988853fd7f77b1dd338923cc15ab50c7b8522f ## The Three Command Modes -->
+
+<!-- translation-source-sha256: c9c5c328f207473f70b5ea01ad9d825fa225881b11d9d4dfa4877845bab02e85 ## The Three Command Modes -->
+
 <!-- translation-source-sha256: 374ada004f44f962f0986cc7dd81c7a9627036a26ae654772e7d5e63dc36687d ### Manual Is the Only Way to Take Over the Complete Command -->
+
 <!-- translation-source-sha256: 625d97afe2584ee2fdf816cf302eb94e9b66e165cf71b922467875d115e625d2 ### Ports and Platform Variables in a Manual Command -->
+
 <!-- translation-source-sha256: 71995a467d55f734f2196e6946ed49953054a23909052a712bb62382067ff313 ### Manual Commands for Multi-Node and PD Deployments -->
+
 <!-- translation-source-sha256: e15ec7f5155bb2bbd0be97c1c445d0daee9fe90c5001f80f8573d189fc0670b4 ## Configured Environment and Image Environment -->
+
 <!-- translation-source-sha256: 13bbc4704a862ca8d5fb0060a6509f670cb73adad7d647d7a71376b34627ab92 ## The Image Catalog Carries No Launch Configuration -->
+
+<!-- translation-localized-code-block: 1ab888e9301fdee93b031a6b07967ec72d0f1f9bd407749d0b1f4a15a1b7b1fd 26abb2213c77598beebe16f5f94b77ac0bfe2e906ac2d5f284f93944aec4eb45 -->

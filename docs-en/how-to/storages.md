@@ -13,6 +13,11 @@ Storage paths and cache directories can be any absolute path; they do not need t
 | NFS with local cache | An NFS export | Copy to the node's cache directory first, then read from the cache | Slow links, long-running services, and workloads that must tolerate NFS disconnections |
 | Mounted shared directory | A directory already mounted on the node (CephFS, Lustre, or an NFS mount you manage) | Direct reads; the agent does not mount it | Non-root agents or shared file systems other than NFS |
 
+![Storage management page](../assets/screenshots/en/storage.png)
+
+> [!WARNING]
+> **Do not point local storage at a shared filesystem**: If a local storage path resides on NFS/NAS/CephFS, the Storage list flags it with an orange exclamation mark—because local storage is tracked per node, deleting a model on one node deletes the copy for every node. Register shared filesystems as **NFS**, **NFS with local cache**, or **Mounted shared directory**.
+
 A new platform installation includes local storage named `default`, with `/opt/gpuworks/models` as its default directory. You can rename it, change its path, or delete it.
 
 A local storage is managed as one copy per node. When a node checks a local storage it also looks at the filesystem its directory is on: on a shared filesystem (NFS, CIFS, FUSE, Ceph, Lustre, GPFS, BeeGFS), such as an Alibaba Cloud E-HPC node's `/opt` on the cluster's NAS, several nodes read and write the same files, and deleting a model on one node deletes it for all. The storage list shows an orange exclamation mark beside the storage's name, whose hover text says on how many nodes this was found and suggests adding it as NFS or a shared directory; on the **Nodes** tab of the storage details those nodes carry the same mark beside their names, whose hover text gives the filesystem type (such as `nfs4`). The storage stays usable; move the directory to a local disk, or register the shared storage as a **Mounted shared directory** instead, and the mark goes away.
@@ -62,6 +67,7 @@ Scan again after the library changes. New directories are marked **New**; import
 #### Check Formats and File Completeness
 
 - Recognized formats include Transformers safetensors/bin (including indexed shards), Sentence Transformers, Diffusers pipelines, ModelScope standard configurations and weights, native Mistral format, and GGUF.
+- For native Wan2.2-T2V-A14B, select the root containing both denoising experts, text encoder, VAE, and tokenizer. The high- and low-noise experts belong to that model.
 - ONNX currently requires `config.json` and `model.onnx` in the same directory. SavedModel requires `saved_model.pb` and `variables/variables.index`.
 - GGUF distinguishes models from mmproj/controlvector components and groups shards that use standard names. Different quantizations in separate subdirectories are listed separately. Multiple independent models in one directory prompt you to import from separate directories; they are not combined into one model.
 
@@ -102,6 +108,21 @@ The **Model weights** section of the deployment form lists storage options. A de
 - **Save to**: the storage where the node saves a model it needs to acquire, whether by copying within a sync group or downloading. The default storage is preselected; copies are saved only to local storage.
 
 The selected storage only determines where files are saved when acquisition is needed; it does not bind the deployment to that storage. Each node's replica subsequently reads the copy it can access:
+
+```mermaid
+flowchart TB
+    Start["Replica starts: locate model weights"] --> S1{"Present on local disk?\n(Local storage or warm NFS cache)"}
+    S1 -->|Yes| UseLocal["Load directly from local disk"]
+    S1 -->|No| S2{"Present on mounted NFS?"}
+    S2 -->|Yes| UseNFS["Read directly from NFS"]
+    S2 -->|No| S3{"Present on NFS with local cache?"}
+    S3 -->|Yes| CacheCopy["Copy into node local cache, then load"]
+    S3 -->|No| Acquire["Acquire: sync within group -> fallback to pull settings"]
+    Acquire --> SaveTo["Save to chosen storage (fallback to default local storage)"]
+```
+
+> [!NOTE]
+> **The platform never auto-downloads primary models into NFS**: If **Save to** points to an NFS export that lacks the model, the replica stops with an error rather than downloading separate local copies (the sole exception is missing template components when the primary model is already on shared storage and no **Save to** was chosen).
 
 - If the node already has the files on its own disk, either in local storage or in an existing NFS local cache, it uses them.
 - Otherwise, if the files are on NFS mounted by the node, it reads them directly.
@@ -244,18 +265,34 @@ Images are not stored in storage; they reside in each node's container runtime. 
   A record of a manually registered path is not deleted; it becomes "absent". A shared storage's record is not taken back because one node cannot see it; the storage rescan decides that.
 - **The node model root directory** is now part of local storage. To switch disks, change the local storage path or add new local storage; it is no longer configured separately on the node.
 
-<!-- translation-source-sha256: 1883433ec089697a91004ce376497f3dd0e72d84e8ea90c1f08ab28ade8eae4f # Use Storage: Local Directories, NFS, and NFS With Local Cache -->
+<!-- translation-source-sha256: 5d0caa01b97e60257c24755096757c7dc7c9ba64572f7a0945fa344e22cb4432 # Use Storage: Local Directories, NFS, and NFS With Local Cache -->
+
 <!-- translation-source-sha256: 3d0d937371a58d904751fa38ca03ea1f51a95c35bbc8ae15c87781ccfd5a7ecb ## Add NFS Storage -->
+
 <!-- translation-source-sha256: a9160f16b80a6cd23e0c4d59a8eab9ddfe4359f66dab1dcebbf3aef550121cf8 ## Import an Existing Model Library -->
-<!-- translation-source-sha256: 7e84339928f088068ae3629724f458d8778d821c3f1c7409d1d1a427cbb074a3 ### Recognized Formats, Task Types, and Import Boundaries -->
-<!-- translation-source-sha256: a9f079a18e435b3829016e5e8c8c9e0a8c84c3bf1552a3b85e873faf5cb21292 ## Select Storage for a Deployment -->
+
+<!-- translation-source-sha256: 7f0f7ac67d2775707d2d118dd27a69ca244feaa08c9c0ca78f7adbace232d9d1 ### Recognized Formats, Task Types, and Import Boundaries -->
+
+<!-- translation-source-sha256: 336ba1bbecbd672919c3f36d753dfffc35db6d78d0a9e496e5a249b30b368b17 ## Select Storage for a Deployment -->
+
 <!-- translation-source-sha256: 12bb1058baa0d3c059106e6ff88c482bad9028731c48b69c84468659d3a0ee3a ## Cache Preparation Progress and Recovery -->
+
 <!-- translation-source-sha256: 909252492f04d3118241be3ee819cdc3a29af2619b174487acdc50e2c566188a ## Local Cache Capacity -->
+
 <!-- translation-source-sha256: aba9dda870dc72a92ac608e0c56da619cc6cbb1ba58eaef8972667c05c4439d8 ### Default Policy and Node Overrides -->
+
 <!-- translation-source-sha256: 623e8a75be70bed0d5395b9ea522d403d4af276f1b06268b4d79a49668ec57f6 ### Check Cleanup Results and Clear Caches -->
+
 <!-- translation-source-sha256: 94c806eb85f89ec547337ae698db3966a0c99b019e86c9b390d39378cacf6578 ### Handle Blocked Cleanup and Pending Deletion Confirmation -->
+
 <!-- translation-source-sha256: aa036bbcf4a4d1dd93dc3ea4bd6ea917ced3d932796d67410f256a41af72b0d8 ## Switch Between NFS and NFS with Local Cache -->
+
 <!-- translation-source-sha256: ea9a5e17e1cac6fc5224092e5b9f78aa66050ce9300e304f0b6063be4100f12d ## Share One NFS Across Multiple gpuworks Installations -->
+
 <!-- translation-source-sha256: 350e82793b2a15216d295619b822fb1245d1bf18a050355d613e4b0f3e0872f5 ## Browse Files in Storage -->
+
 <!-- translation-source-sha256: 5cc3b267c055b2cd86821fe0651951bff9386c5f779252a9ab45e69d652cb282 ## Disable Storage -->
+
 <!-- translation-source-sha256: ee78fee4359e13da5d6b11a8caeaf02bfd99f4d8a9661235a3f8d9e0e595b619 ## Notes -->
+
+<!-- translation-localized-code-block: 39d5e288875ea718d628fa4bd5b7d2fc5c40532b87271fe9e7cd4213578d9066 5ba8e384307c7239dded8e8592d50f8d75055c6d99298e8fb1533abc64d558b5 -->

@@ -124,7 +124,7 @@ func (h *Hub) startImageSync(ctx context.Context, imageID uint, targetNodeUUID, 
 			if code := h.interruptedImageSyncCode(orphan); code != "" {
 				_ = h.store.FailImageSyncIfActiveCode(image.ID, target.ID, orphan.TransferID, imageTakeoverFailed, code)
 			} else {
-				_ = h.store.FailImageSyncIfActive(image.ID, target.ID, orphan.TransferID, "selected source node no longer has this image")
+				_ = h.store.FailImageSyncIfActiveCode(image.ID, target.ID, orphan.TransferID, "selected source node no longer has this image", messages.ErrorPeerSourceUnavailable)
 			}
 		}
 		return nil, errors.New("selected source node is offline or no longer has this image")
@@ -287,7 +287,7 @@ func (h *Hub) runDirectImageSync(ctx context.Context, image *store.Image, target
 	for {
 		path, err := h.storagePath(source, target)
 		if err != nil {
-			_ = h.store.FailImageSyncIfActive(image.ID, nodeID, transferID, err.Error())
+			_ = h.store.FailImageSyncIfActiveCode(image.ID, nodeID, transferID, err.Error(), messages.PeerTransferFailureCode(err))
 			return
 		}
 		result, err = h.copyImagePath(ctx, imageCopyRequest(image, source, target, path, transferID, sizeBytes, rateLimitKiB, relay), func() {
@@ -303,11 +303,8 @@ func (h *Hub) runDirectImageSync(ctx context.Context, image *store.Image, target
 				return
 			}
 			if err != nil {
-				code := ""
-				if errors.Is(err, errDirectPeerConnection) {
-					code = messages.ErrorPeerDirectConnectFailed
-				}
-				h.failOwnedImageSync(image.ID, nodeID, transferID, err.Error(), code)
+				h.failOwnedImageSync(image.ID, nodeID, transferID, err.Error(), messages.PeerTransferFailureCode(err))
+				h.keepImageSourceAccount(image.ID, nodeID, transferID, err)
 				return
 			}
 			break
@@ -321,13 +318,18 @@ func (h *Hub) runDirectImageSync(ctx context.Context, image *store.Image, target
 		}
 		freshSource, e := h.store.NodeByID(source.ID)
 		if e != nil {
-			_ = h.store.FailImageSyncIfActive(image.ID, nodeID, transferID, "selected source is unavailable")
+			_ = h.store.FailImageSyncIfActiveCode(image.ID, nodeID, transferID, "selected source is unavailable", messages.ErrorPeerSourceUnavailable)
 			return
 		}
 		freshTarget, e := h.store.NodeByID(target.ID)
 		sourceRow, rowErr := h.store.ImageNode(image.ID, source.ID)
-		if e != nil || rowErr != nil || sourceRow.State != store.ImageStatePresent || !h.Online(freshSource.UUID) || !h.Online(freshTarget.UUID) {
-			_ = h.store.FailImageSyncIfActive(image.ID, nodeID, transferID, "selected peer is no longer available")
+		if rowErr != nil || sourceRow.State != store.ImageStatePresent || !h.Online(freshSource.UUID) {
+			_ = h.store.FailImageSyncIfActiveCode(image.ID, nodeID, transferID, "selected source is no longer available", messages.ErrorPeerSourceUnavailable)
+			return
+		}
+		if e != nil || !h.Online(freshTarget.UUID) {
+			offline := messages.PeerTargetOffline()
+			_ = h.store.FailImageSyncIfActiveCode(image.ID, nodeID, transferID, offline.Error(), offline.Code())
 			return
 		}
 		source, target = freshSource, freshTarget
@@ -406,6 +408,17 @@ func (h *Hub) failOwnedImageSync(imageID, nodeID uint, transferID, message, code
 	_ = h.store.FailImageSyncIfActiveCode(imageID, nodeID, transferID, message, code)
 }
 
+// keepImageSourceAccount is for a copy whose send the source refused because
+// of its own copy, after the target already reported the attempt failed: the
+// write above found no syncing row, and the source's code and reason replace
+// a report that only said the copy did not arrive (ADR 0127 decision 5). Any
+// other err changes nothing.
+func (h *Hub) keepImageSourceAccount(imageID, nodeID uint, transferID string, err error) {
+	if code := messages.PeerSourceRefusalCode(err); code != "" {
+		_ = h.store.KeepImageSourceAccount(imageID, nodeID, transferID, err.Error(), code)
+	}
+}
+
 // finishDirectImageSync records what a peer copy that returned without an
 // error did, and waits for the target to confirm its load.
 func (h *Hub) finishDirectImageSync(ctx context.Context, imageID, nodeID uint, transferID string, result proto.ImageSyncCopyResult, confirmationWait time.Duration) {
@@ -414,13 +427,13 @@ func (h *Hub) finishDirectImageSync(ctx context.Context, imageID, nodeID uint, t
 		// nothing will ever report on the transfer id we just wrote. Leaving
 		// the row syncing would strand it with no timer to fail it.
 		if result.TransferID != transferID {
-			_ = h.store.FailImageSyncIfActive(imageID, nodeID, transferID, "target node already has an active transfer for this image; retry after it finishes")
+			_ = h.store.FailImageSyncIfActiveCode(imageID, nodeID, transferID, "target node already has an active transfer for this image; retry after it finishes", messages.ErrorPeerTargetBusy)
 		}
 		return
 	}
 	h.log.Info("peer image archive transferred", "transfer_id", transferID, "transport", result.Transport)
 	if result.Bytes > imageArchiveMaxBytes {
-		_ = h.store.FailImageSyncIfActive(imageID, nodeID, transferID, "image archive exceeded 500 GiB transfer limit")
+		_ = h.store.FailImageSyncIfActiveCode(imageID, nodeID, transferID, "image archive exceeded 500 GiB transfer limit", messages.ErrorPeerArchiveTooLarge)
 		return
 	}
 	// The target's own count is a sample taken about once a second; the
@@ -476,7 +489,8 @@ func (h *Hub) trackImageTransfer(ctx context.Context, imageID, nodeID uint, tran
 		})
 		if copyErr != nil {
 			persistProgress(bytes, true)
-			_ = h.store.FailImageSyncIfActive(imageID, nodeID, transferID, copyErr.Error())
+			_ = h.store.FailImageSyncIfActiveCode(imageID, nodeID, transferID, copyErr.Error(), messages.PeerTransferFailureCode(copyErr))
+			h.keepImageSourceAccount(imageID, nodeID, transferID, copyErr)
 			return
 		}
 		// The target agent reports present/failed only after its load returns.
@@ -497,6 +511,6 @@ func (h *Hub) awaitImageConfirmation(ctx context.Context, imageID, nodeID uint, 
 	case <-ctx.Done():
 		return
 	case <-timer.C:
-		_ = h.store.FailImageSyncIfActive(imageID, nodeID, transferID, message)
+		_ = h.store.FailImageSyncIfActiveCode(imageID, nodeID, transferID, message, messages.ErrorPeerTargetUnconfirmed)
 	}
 }

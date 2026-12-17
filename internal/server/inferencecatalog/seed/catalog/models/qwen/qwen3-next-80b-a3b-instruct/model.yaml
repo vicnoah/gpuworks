@@ -157,6 +157,37 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: nvfp4-vllm-nvidia-cc100
+  display_name_zh_cn: Blackwell · NVFP4
+  display_name_en: Blackwell · NVFP4
+  scenario: throughput
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: nvfp4
+    sources:
+    - huggingface:
+        repo_id: nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4
+        revision: 8fb2682f136cf94d932a498f18cb1e428832a912
+    - modelscope:
+        repo_id: nv-community/Qwen3-Next-80B-A3B-Instruct-NVFP4
+        revision: 2207579ef5cecbd167987e024af270da1b100761
+  weight_bytes: 50802129136
+  gpus:
+    vendor: nvidia
+    cc: '>=10.0'
+  env:
+    VLLM_USE_FLASHINFER_MOE_FP4: '1'
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: int8-sglang-ascend-7d129784
   display_name_zh_cn: 910B (A2) · INT8 W8A8
   display_name_en: 910B (A2) · INT8 W8A8
@@ -249,37 +280,6 @@ specs:
               return reject("the weights and a minimal KV pool need 84 GiB; these cards offer less")
           if gpu.min_memory_gib < 32: return reject("each GPU requires at least 32 GiB")
           return {"GPU_COUNT": gpu.count, "TP_SIZE": gpu.count, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: nvfp4-vllm-nvidia-cc100
-  display_name_zh_cn: Blackwell · NVFP4
-  display_name_en: Blackwell · NVFP4
-  scenario: throughput
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: nvfp4
-    sources:
-    - huggingface:
-        repo_id: nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4
-        revision: 8fb2682f136cf94d932a498f18cb1e428832a912
-    - modelscope:
-        repo_id: nv-community/Qwen3-Next-80B-A3B-Instruct-NVFP4
-        revision: 2207579ef5cecbd167987e024af270da1b100761
-  weight_bytes: 50802129136
-  gpus:
-    vendor: nvidia
-    cc: '>=10.0'
-  env:
-    VLLM_USE_FLASHINFER_MOE_FP4: '1'
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
   api:
     health_endpoint: /health
     operations:

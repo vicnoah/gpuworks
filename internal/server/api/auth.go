@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/usagereport"
 )
@@ -30,11 +30,13 @@ func (a *apiHandlers) sessionCookie() string {
 type loginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// Tenant is the slug of the account's tenant, from the sign-in page's
+	// path; absent or empty for the default tenant (ADR 0136 decision 3.1).
+	Tenant string `json:"tenant"`
 }
 
 func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
-	if !a.managementOriginAllowed(r) {
-		writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
+	if !a.requireManagementOrigin(w, r) {
 		return
 	}
 	if a.d.AuthSigner == nil || a.d.Store == nil {
@@ -45,13 +47,37 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) || !validateTextField(w, "username", req.Username, deployment.MaxNameRunes) {
 		return
 	}
-	finish, wait := a.loginThrottle.begin(time.Now().UTC(), a.loginClientIP(r), req.Username)
+	username := strings.TrimSpace(req.Username)
+	tenant, found, err := a.signInTenant(r.Context(), req.Tenant)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	account := tenantAccount(tenant.ID, username)
+	if !found {
+		account = unknownTenantAccount(req.Tenant, username)
+	}
+	finish, wait := a.loginThrottle.begin(time.Now().UTC(), a.loginClientIP(r), account)
 	if wait > 0 {
 		loginThrottled(w, wait)
 		return
 	}
-	u, err := a.d.Store.AuthenticateUser(strings.TrimSpace(req.Username), req.Password)
-	finish(err == nil, time.Now().UTC())
+	// A slug no tenant has is answered as a wrong password, after the same
+	// password work as an unknown username in a tenant that exists: the
+	// sign-in tells nobody, by its answer or its time, whether the tenant
+	// exists.
+	var u *store.User
+	err = store.ErrNotFound
+	if found {
+		u, err = a.d.Store.InTenant(tenant.ID).AuthenticateUser(username, req.Password)
+	} else {
+		auth.RefusePassword(req.Password)
+	}
+	// A right password ends the attempt after the policy and the second
+	// step are judged (beginSecondStep).
+	if err != nil {
+		finish(store.PasswordCheckOutcome(err), time.Now().UTC())
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
 		writeProductError(w, http.StatusUnauthorized, ErrorInvalidCredentials, "invalid username or password", nil)
@@ -70,11 +96,25 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	// administrators the platform cannot lose (ADR 0085 decision 8); checked
 	// after the password, so it tells nothing to anyone else.
 	if a.sessionPolicy.LocalPassword == auth.LocalPasswordLocalAdmin && !u.IsLocalAdmin() {
+		finish(store.CheckAccepted, time.Now().UTC())
 		a.usageCounters().Inc(usagereport.KindLogin, "failed")
 		writeProductError(w, http.StatusForbidden, ErrorLocalPasswordDisabled,
 			"this server signs users in through an identity source; local passwords are limited to local administrators", nil)
 		return
 	}
+	// The second step, after the password and the policy, so only
+	// someone who proved the password learns the account has factors.
+	if a.beginSecondStep(w, a.d.Store.InTenant(tenant.ID), u, finish) {
+		return
+	}
+	finish(store.CheckAccepted, time.Now().UTC())
+	a.startSession(w, r, u)
+}
+
+// startSession makes the management session of u, whose sign-in is
+// complete, and answers it: the opaque cookie for the browser and a Bearer
+// token for other clients, bound to the same revocable session.
+func (a *apiHandlers) startSession(w http.ResponseWriter, r *http.Request, u *store.User) {
 	policy := a.sessionPolicy.Normalized()
 	credential, session, err := a.d.Store.CreateManagementSession(u, policy.IdleTimeout, policy.MaxLifetime)
 	if err != nil {
@@ -107,8 +147,7 @@ func (a *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *apiHandlers) logout(w http.ResponseWriter, r *http.Request) {
-	if !a.managementOriginAllowed(r) {
-		writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
+	if !a.requireManagementOrigin(w, r) {
 		return
 	}
 	if a.d.Store == nil {
@@ -147,9 +186,13 @@ func (a *apiHandlers) me(w http.ResponseWriter, r *http.Request) {
 		a.writeManagementAuthError(w, err)
 		return
 	}
-	claims := id.claims
+	me, err := a.meOf(r, id.claims, id.token == nil)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"id": claims.UserID, "username": claims.Username, "role": claims.Role, "local_admin": claims.LocalAdmin, "password_policy": passwordPolicy()})
+	writeJSON(w, http.StatusOK, me)
 }
 
 // activity reports browser interaction. Passive GET polling and connection
@@ -201,7 +244,7 @@ func (a *apiHandlers) authenticateManagement(r *http.Request) (auth.Claims, *sto
 			return auth.Claims{}, nil, auth.ErrInvalidToken
 		}
 	}
-	return auth.Claims{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: hash, LocalAdmin: u.IsLocalAdmin(), TenantID: uint(u.TenantID)}, session, nil
+	return auth.Claims{UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role, SessionID: hash, LocalAdmin: u.IsLocalAdmin(), TenantID: uint(u.TenantID)}, session, nil
 }
 
 func (a *apiHandlers) claimsFromRequest(r *http.Request) (auth.Claims, bool) {
@@ -262,6 +305,11 @@ func streamMay(claims auth.Claims, act auth.Action) bool {
 // kept and is refused with the reason (ADR 0085 decision 7).
 var errPlatformTokenOwnerDisabled = errors.New("the platform token's account is disabled")
 
+// errPlatformTokenTenantDisabled is authenticateIdentity's answer for a
+// platform token of a disabled tenant: refused with TENANT_DISABLED (ADR
+// 0100 decision 5), as a disabled owner's is with USER_DISABLED.
+var errPlatformTokenTenantDisabled = errors.New("the platform token's tenant is disabled")
+
 // platformTokenOwnerLocked is authenticateIdentity's answer for a whole
 // platform token whose account is locked: refused with ACCOUNT_LOCKED and the
 // lock, like a disabled owner's (ADR 0100 decision 1). err is the store's
@@ -274,7 +322,7 @@ func (e *platformTokenOwnerLocked) Error() string { return "the platform token's
 // gone (answered 401): the session or token is unknown, invalid or expired,
 // or its account was disabled or locked.
 func signInGone(err error) bool {
-	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrAccountLocked) ||
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrTenantDisabled) || errors.Is(err, store.ErrUserDisabled) || errors.Is(err, store.ErrAccountLocked) ||
 		errors.Is(err, auth.ErrInvalidToken) || errors.Is(err, auth.ErrExpiredToken)
 }
 
@@ -282,10 +330,14 @@ func signInGone(err error) bool {
 // account's state (answered 403).
 func platformTokenRefused(err error) bool {
 	var locked *platformTokenOwnerLocked
-	return errors.Is(err, errPlatformTokenOwnerDisabled) || errors.As(err, &locked)
+	return errors.Is(err, errPlatformTokenTenantDisabled) || errors.Is(err, errPlatformTokenOwnerDisabled) || errors.As(err, &locked)
 }
 
 func (a *apiHandlers) writeManagementAuthError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errPlatformTokenTenantDisabled) {
+		writeProductError(w, http.StatusForbidden, ErrorTenantDisabled, "this tenant is disabled; ask a platform administrator to enable it", nil)
+		return
+	}
 	if errors.Is(err, errPlatformTokenOwnerDisabled) {
 		writeProductError(w, http.StatusForbidden, ErrorUserDisabled, "this account is disabled; ask an administrator to enable it", nil)
 		return
@@ -319,8 +371,7 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 		}
 		noteCredential(w, id.credentialRef(), false)
 		if id.token == nil && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if !a.managementOriginAllowed(r) {
-				writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
+			if !a.requireManagementOrigin(w, r) {
 				return
 			}
 			session, err := a.d.Store.RenewManagementSession(id.claims.SessionID, a.sessionPolicy.Normalized().IdleTimeout)
@@ -337,23 +388,19 @@ func (a *apiHandlers) managementAuth(next http.Handler) http.Handler {
 	})
 }
 
-func (a *apiHandlers) managementOriginAllowed(r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return false
+func (a *apiHandlers) requireManagementOrigin(w http.ResponseWriter, r *http.Request) bool {
+	decision := a.sessionPolicy.CheckManagementOrigin(r)
+	if !decision.Allowed {
+		if a.d.Log != nil {
+			a.d.Log.Warn("management request origin rejected", "browser_origin", decision.Browser, "observed_origin", decision.Observed)
+		}
+		writeProductError(w, http.StatusForbidden, ErrorManagementOriginRejected, "cross-origin management request rejected", nil)
 	}
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	} // Non-browser clients do not send Origin.
-	u, err := url.Parse(origin)
-	base, baseErr := url.Parse(a.managementRequestOrigin(r))
-	return err == nil && baseErr == nil && u.Scheme == base.Scheme && strings.EqualFold(u.Host, base.Host) &&
-		u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
+	return decision.Allowed
 }
 
 func (a *apiHandlers) managementCookieSecure(r *http.Request) bool {
-	base, err := url.Parse(a.managementRequestOrigin(r))
-	return r.TLS != nil || (err == nil && base.Scheme == "https")
+	return a.sessionPolicy.CheckManagementOrigin(r).Secure
 }
 
 func (a *apiHandlers) setManagementCookie(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
@@ -401,6 +448,9 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 			return identity{}, auth.ErrInvalidToken
 		}
 		token, user, err := a.d.Store.VerifyPlatformToken(bearer)
+		if errors.Is(err, store.ErrTenantDisabled) {
+			return identity{}, errPlatformTokenTenantDisabled
+		}
 		if errors.Is(err, store.ErrUserDisabled) {
 			return identity{}, errPlatformTokenOwnerDisabled
 		}
@@ -415,8 +465,8 @@ func (a *apiHandlers) authenticateIdentity(r *http.Request) (identity, error) {
 			// well be valid. Never an identity either.
 			return identity{}, &platformTokenUnchecked{err: err}
 		}
-		return identity{claims: auth.Claims{UserID: user.ID, Username: user.Username, Role: user.Role, TenantID: uint(user.TenantID),
-			Restrictions: a.actionRestrictions()}, token: token}, nil
+		return identity{claims: auth.Claims{UserID: user.ID, Username: user.Username, DisplayName: user.DisplayName, Role: user.Role, TenantID: uint(user.TenantID),
+			Restrictions: a.actionRestrictions(), Reach: newTokenReach(token, a.extensionRules)}, token: token}, nil
 	}
 	claims, _, err := a.authenticateManagement(r)
 	if err == nil {
@@ -441,7 +491,7 @@ func (a *apiHandlers) actionRestrictions() *auth.ActionRestrictions {
 func sessionOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if t := requestToken(r); t != nil {
-			writeProductError(w, http.StatusForbidden, ErrorPlatformTokenNotAllowed, "this route needs a login session; platform tokens cannot use it", map[string]any{"scope": t.Scope})
+			writeErr(w, http.StatusForbidden, sessionRefusal(t))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -465,10 +515,33 @@ func tokenAllows(t *store.PlatformToken, effect aihelper.Effect) bool {
 	}
 }
 
-// tokenMayTake reports whether t may take act, judged by the most a route
-// of act does (actionEffect): the projection DTO action fields need.
+// tokenMayTake reports whether t may take act, judged by what act does
+// (actionEffect, its declared effect): the projection DTO action fields
+// need.
 func tokenMayTake(t *store.PlatformToken, act auth.Action) bool {
 	return tokenAllows(t, actionEffect(act))
+}
+
+// tokenRefusal is what t's request of effect is answered when t's scope
+// does not reach it, nil when it does (tokenAllows). It and sessionRefusal
+// are the one place a token's refusals - code and parameters - are written,
+// for the routes' guards (tokensWithinScope, sessionOnly) and for the reach
+// a DTO's refusal field asks (tokenReach.ExtensionRefusal) alike. The
+// parameters are plain strings, in process as on the wire.
+func tokenRefusal(t *store.PlatformToken, effect aihelper.Effect) *messages.ProductError {
+	if tokenAllows(t, effect) {
+		return nil
+	}
+	if t.Scope == store.PlatformTokenRecoverable {
+		return messages.NewProductError(ErrorPlatformTokenRecoverableOnly, "a recoverable token cannot make irreversible changes", map[string]any{"scope": t.Scope, "effect": string(effect)})
+	}
+	return messages.NewProductError(ErrorPlatformTokenReadOnly, "a read token can only read", map[string]any{"scope": t.Scope})
+}
+
+// sessionRefusal is what t, a token of any scope, is answered on a route
+// that needs a login session.
+func sessionRefusal(t *store.PlatformToken) *messages.ProductError {
+	return messages.NewProductError(ErrorPlatformTokenNotAllowed, "this route needs a login session; platform tokens cannot use it", map[string]any{"scope": t.Scope})
 }
 
 // tokensWithinScope lets a platform token make only requests its scope
@@ -476,13 +549,8 @@ func tokenMayTake(t *store.PlatformToken, act auth.Action) bool {
 func tokensWithinScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if t := requestToken(r); t != nil && t.Scope != store.PlatformTokenWrite {
-			effect := routeEffect(r.Method, matchedPattern(r), r.URL.Query())
-			if !tokenAllows(t, effect) {
-				if t.Scope == store.PlatformTokenRecoverable {
-					writeProductError(w, http.StatusForbidden, ErrorPlatformTokenRecoverableOnly, "a recoverable token cannot make irreversible changes", map[string]any{"scope": t.Scope, "effect": effect})
-				} else {
-					writeProductError(w, http.StatusForbidden, ErrorPlatformTokenReadOnly, "a read token can only read", map[string]any{"scope": t.Scope})
-				}
+			if refusal := tokenRefusal(t, routeEffect(r.Method, matchedPattern(r), r.URL.Query())); refusal != nil {
+				writeErr(w, http.StatusForbidden, refusal)
 				return
 			}
 		}

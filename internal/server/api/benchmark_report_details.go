@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	benchmeta "gpuworks.ai/gpuworks/pkg/bench"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
@@ -35,13 +36,17 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 	if !run.KeepDetail {
 		return nil, "disabled", "Request detail retention was disabled."
 	}
-	if point.DetailPath == "" && benchmarkDetailSettled(run, point) {
+	// A reference resolves to a name in this member's artifact directory
+	// whichever member wrote it; one that does not resolve answers as no
+	// reference does (ADR 0118 decisions 13 and 14).
+	name, resolves := benchexec.DetailReferenceName(point.DetailPath, run.ID, point.Seq)
+	if !resolves && benchmarkDetailSettled(run, point) {
 		return nil, "incomplete", benchmarkDetailIncompleteNote(run)
 	}
 	if budget.bytes <= 0 || budget.records <= 0 {
 		return nil, "truncated", "The shared report detail limit was reached; point aggregates remain complete."
 	}
-	if point.DetailPath == "" || a.d.Benchmarks.ArtifactDir == "" {
+	if !resolves || a.d.Benchmarks.ArtifactDir == "" {
 		return nil, "unavailable", "No retained request detail is available."
 	}
 	root, err := filepath.EvalSymlinks(a.d.Benchmarks.ArtifactDir)
@@ -52,7 +57,7 @@ func (a *apiHandlers) readBenchmarkReportDetailsWithin(ctx context.Context, run 
 	if err != nil {
 		return nil, "unavailable", "The request detail directory is unavailable."
 	}
-	path, err := filepath.EvalSymlinks(point.DetailPath)
+	path, err := filepath.EvalSymlinks(filepath.Join(root, name))
 	if err != nil {
 		return nil, "unavailable", "The request detail file is unavailable."
 	}

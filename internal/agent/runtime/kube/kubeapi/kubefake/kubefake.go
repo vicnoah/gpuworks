@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,6 +38,11 @@ type Server struct {
 	RuntimeClasses map[string]bool
 	// Logs is what a pod's log endpoint returns, by pod name.
 	Logs map[string]string
+	// LogTimes, when set for a pod, is the kubelet's time of each line of
+	// its Logs: timestamps=true prefixes each line with it as the kubelet
+	// does (RFC 3339, nine fractional digits), and sinceTime keeps the lines
+	// at or after it.
+	LogTimes map[string][]time.Time
 	// Kubelet decides what a created pod becomes; nil makes it Running.
 	Kubelet func(*kubeapi.Pod)
 	// Admission is a validating admission webhook: a non-empty denied refuses
@@ -488,6 +494,13 @@ func (s *Server) servePods(w http.ResponseWriter, r *http.Request, ns string, re
 		if len(rest) == 2 {
 			w.Header().Set("Content-Type", "text/plain")
 			text := s.Logs[rest[0]]
+			if times := s.LogTimes[rest[0]]; times != nil {
+				var err error
+				if text, err = stampedLog(text, times, r.URL.Query()); err != nil {
+					s.status(w, 400, "BadRequest", err.Error())
+					return
+				}
+			}
 			if tail := r.URL.Query().Get("tailLines"); tail != "" {
 				n, _ := strconv.Atoi(tail)
 				lines := strings.SplitAfter(text, "\n")
@@ -547,4 +560,36 @@ func (s *Server) deletePod(key string, cp *kubeapi.Pod) {
 		})
 	}
 	*cp = *p
+}
+
+// stampedLog applies timestamps and sinceTime to a pod's log as the kubelet
+// does: sinceTime (RFC 3339) keeps the lines whose time is not before it, and
+// timestamps=true writes each line's time in front of it.
+func stampedLog(text string, times []time.Time, q url.Values) (string, error) {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) != len(times) {
+		return "", fmt.Errorf("fixture: %d log lines, %d times", len(lines), len(times))
+	}
+	var since time.Time
+	if v := q.Get("sinceTime"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return "", fmt.Errorf("parsing time %q: %w", v, err)
+		}
+		since = t
+	}
+	var b strings.Builder
+	for i, line := range lines {
+		if times[i].Before(since) {
+			continue
+		}
+		if q.Get("timestamps") == "true" {
+			b.WriteString(times[i].UTC().Format("2006-01-02T15:04:05.000000000Z07:00") + " ")
+		}
+		b.WriteString(line)
+	}
+	return b.String(), nil
 }

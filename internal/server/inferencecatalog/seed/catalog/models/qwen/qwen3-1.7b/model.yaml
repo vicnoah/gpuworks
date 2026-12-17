@@ -107,6 +107,66 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: bf16-vllm-nvidia-turing
+  display_name_zh_cn: Turing · BF16
+  display_name_en: Turing · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-1.7B
+        revision: 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
+    - modelscope:
+        repo_id: Qwen/Qwen3-1.7B
+        revision: 4855588ea1a12789f2e965e5f52a9e4a24c94b2a
+  weight_bytes: 4079450110
+  gpus:
+    vendor: nvidia
+    cc: 7.5..7.9
+  args:
+  - --dtype
+  - half
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-1.7B-FP8
+        revision: 1641e6c1b620b7ed7e8711b443990429a23b1b99
+    - modelscope:
+        repo_id: Qwen/Qwen3-1.7B-FP8
+        revision: a615075cbbc32ab6853d1a954ff57075fe3cd4f0
+  weight_bytes: 2670335894
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-amd-mi300
   display_name_zh_cn: Instinct MI300 系列 · BF16
   display_name_en: Instinct MI300 series · BF16
@@ -163,66 +223,6 @@ specs:
   - hermes
   - --reasoning-parser
   - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-nvidia-turing
-  display_name_zh_cn: Turing · BF16
-  display_name_en: Turing · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-1.7B
-        revision: 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
-    - modelscope:
-        repo_id: Qwen/Qwen3-1.7B
-        revision: 4855588ea1a12789f2e965e5f52a9e4a24c94b2a
-  weight_bytes: 4079450110
-  gpus:
-    vendor: nvidia
-    cc: 7.5..7.9
-  args:
-  - --dtype
-  - half
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-1.7B-FP8
-        revision: 1641e6c1b620b7ed7e8711b443990429a23b1b99
-    - modelscope:
-        repo_id: Qwen/Qwen3-1.7B-FP8
-        revision: a615075cbbc32ab6853d1a954ff57075fe3cd4f0
-  weight_bytes: 2670335894
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
   api:
     health_endpoint: /health
     operations:

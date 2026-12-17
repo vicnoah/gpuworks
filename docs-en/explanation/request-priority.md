@@ -27,7 +27,7 @@ When the conflict comes from the inference template (some templates use `--sched
 
 ## Priority Classes
 
-A priority class is a name and a value, **larger is more important**, from -100 to 100. Classes are managed under Settings → Nodes and Deployments → Request priority, by administrators only. Five classes are built in:
+A priority class is a name and a value, **larger is more important**, from -100 to 100. Classes are managed under Settings → Inference services → Request priority, by administrators only. Five classes are built in:
 
 | Name | Value | Use |
 |---|---|---|
@@ -62,6 +62,40 @@ Requests from these three do not take their class from a key; an administrator c
 - **Evaluations**: only a run of a managed deployment measured from the server goes through the gateway, and only then may it choose a class; with none chosen it sends no header and runs at the default. A run measured from a node, of a single instance or of an external endpoint calls the engine directly and cannot choose one; naming one is refused on create (`BENCHMARK_PRIORITY_CLASS_GATEWAY`). The run records the class chosen, listed as "Requested priority class" in the report; the class the gateway actually ran each request at is in the per-request detail's `priority_class` (only the gateway's answer is kept); the target snapshot records whether the measured instance was launched with priority scheduling ("Priority scheduling" in the report), without which the class does not change queue order.
 
 ## How the Gateway Writes the Priority
+
+As a request passes through the gateway, effective priority resolution, busy-slot checks, and engine-direction mapping follow this flow:
+
+```mermaid
+flowchart TD
+  Req["Inference request (optional header X-GPUWorks-Priority-Class)"] --> Auth{"Carries an API key?"}
+  Auth -->|"No (anonymous access)"| DefaultCls["Ignore header; use default class"]
+  Auth -->|"Yes"| CheckHeader{"Header names a class?"}
+  CheckHeader -->|"No"| KeyOwn["Use key's bound class (or default if unbound)"]
+  CheckHeader -->|"Yes"| Valid{"Class exists? (case-insensitive)"}
+  Valid -->|"No"| Err400["Return 400 PRIORITY_CLASS_UNKNOWN (no forward, no wake)"]
+  Valid -->|"Yes"| Policy{"Key policy"}
+  Policy -->|"Within ceiling (default)"| CapCeil["Take min(requested class, ceiling)"]
+  Policy -->|"Fixed"| KeyOwn
+  Policy -->|"Down only"| CapOwn["Take min(requested class, key's own class)"]
+
+  DefaultCls --> Eff["Effective priority class → write response header X-GPUWorks-Priority-Class"]
+  KeyOwn --> Eff
+  CapCeil --> Eff
+  CapOwn --> Eff
+
+  Eff --> Busy{"Request carries busy-rejection declaration?"}
+  Busy -->|"Yes"| SlotCheck["Check replica slots: priority-scheduled replicas count only in-flight >= this priority; others count all"]
+  Busy -->|"No"| Route["Select replica by deployment routing policy"]
+  SlotCheck -->|"No room"| RejectBusy["Return busy rejection for upstream gateway failover"]
+  SlotCheck -->|"Has room"| Route
+
+  Route --> TargetCheck{"Target launched with priority scheduling & not an aux route?"}
+  TargetCheck -->|"Yes"| Strip1["Strip client priority & X-Vllm-Priority; set X-GPUWorks-Priority-Scheduling: on"]
+  Strip1 --> Engine{"Target engine"}
+  Engine -->|"vLLM"| VLLM["Set body.priority = -class value (lower runs first)"]
+  Engine -->|"SGLang"| SGLang["Set body.priority = +class value (higher runs first)"]
+  TargetCheck -->|"No (incl. /v1/tokenize)"| Off["Strip X-Vllm-Priority, rewrite existing body.priority to 0; set X-GPUWorks-Priority-Scheduling: off"]
+```
 
 The gateway first decides the request's class, names it in the response header `X-GPUWorks-Priority-Class`, and then:
 
@@ -102,11 +136,21 @@ Afterwards, call `GET /v1/key` with the gateway's key to check (see [Key Informa
 - Measured on a single NVIDIA card, turning it on changed throughput, time to first token and prefix-cache hit rate for same-priority load by no more than measurement noise.
 
 <!-- translation-source-sha256: d7e74375c5cd59bb288240923a8a8f631dac536b5e4f4511c9f8d60b5ba72683 # Request Priority -->
+
 <!-- translation-source-sha256: 0cbe3098670221077975fb0d59dc1994dd3810d41b38fc6bd0e64f49c655b47b ## The Switch on a Deployment -->
-<!-- translation-source-sha256: e68bb5553e31da8b61d16b83d68a2774087b167273eaee5b406fa2db9bda789c ## Priority Classes -->
+
+<!-- translation-source-sha256: cf7fa85f8454907413a41d6fdf37e67e3fde6bd976a4ed75eebba61f21df24c8 ## Priority Classes -->
+
 <!-- translation-source-sha256: 79a42ca4732c0d2c8691e80b541bd1984cd98117902a03aba80f9efe56474e29 ## Key Binding and Client Choice -->
+
 <!-- translation-source-sha256: c3e6ec30b3d17ad88cb0201462ebf5a15443cfeae174275ada4509afa8650ba4 ## Playground, Batches and Evaluations -->
-<!-- translation-source-sha256: ad69b3aed66393ea5f9b0dd604ead45756bffa34984279967de5b7bbf42a6151 ## How the Gateway Writes the Priority -->
+
+<!-- translation-source-sha256: f8f9224a90bca657a4dc11a976c7106782236a108272e4f16f25251c4ed9093f ## How the Gateway Writes the Priority -->
+
 <!-- translation-source-sha256: 01165cd92505eddcfc41e12f3f1b2759daed743432a39e7cb6e4dbd6fe26919c ## Observation -->
+
 <!-- translation-source-sha256: 6be6137f5187a29d1a1852aba1bce2c31de0f3d6c7e58de3377f051b4f88e2d6 ## Connecting an Upstream Gateway -->
+
 <!-- translation-source-sha256: 245f7e46fb3f64ff70d4f3565e372fe1260ec1aeeb39f40ee88a85361bb15526 ## Effects and Limits -->
+
+<!-- translation-localized-code-block: 27de783b3adb48a10ad6fd7d57dbc213c0b08688b2c6d44e34c0c033dd474069 d441e582105a647ee9caaa146925b7fcad5c6a94fbcd80ab25dde1b3ae5da011 -->

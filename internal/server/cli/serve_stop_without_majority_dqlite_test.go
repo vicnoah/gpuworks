@@ -120,6 +120,28 @@ func (m *clusterServeMember) dump(t *testing.T) {
 	t.Logf("%s server log:\n%s\n%s output:\n%s", m.name, logged, m.name, output)
 }
 
+// setupLogLines is how much of each member's server log and output a
+// failed cluster setup shows.
+const setupLogLines = 200
+
+// dumpTail logs the last lines of m's server log and process output, or
+// says that it has none yet.
+func (m *clusterServeMember) dumpTail(t *testing.T, lines int) {
+	t.Helper()
+	for _, f := range []struct{ what, path string }{{"server log", m.log}, {"output", m.log + ".out"}} {
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Logf("%s %s: %v", m.name, f.what, err)
+			continue
+		}
+		tail := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+		if len(tail) > lines {
+			tail = tail[len(tail)-lines:]
+		}
+		t.Logf("%s %s, last %d lines:\n%s", m.name, f.what, len(tail), strings.Join(tail, "\n"))
+	}
+}
+
 func (m *clusterServeMember) get(path string) (int, error) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	response, err := client.Get("http://" + m.http + path)
@@ -275,6 +297,16 @@ func newThreeMemberServeClusterOnTier(t *testing.T, tier storagetier.Tier) []*cl
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	members := []*clusterServeMember{newClusterServeMember(t, "seed"), newClusterServeMember(t, "second"), newClusterServeMember(t, "third")}
+	// A setup that fails, at whichever step, shows what every member logged:
+	// a join refused by the seed, or a member that never answers, is
+	// explained by the other members' logs as often as by its own.
+	defer func() {
+		if t.Failed() {
+			for _, m := range members {
+				m.dumpTail(t, setupLogLines)
+			}
+		}
+	}()
 	seed := members[0]
 	seed.start(t)
 	seed.awaitStatus(t, "/healthz", http.StatusOK, 2*time.Minute)
@@ -326,7 +358,7 @@ const stopBudget = 15 * time.Second
 //
 //	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 go test -tags=dqlite,nosqlite3 ./internal/server/cli -count=1 -run '^TestServeStopWithoutAMajority'
 func TestServeStopWithoutAMajorityExitsCleanly(t *testing.T) {
-	stopLeaderWithoutAMajority(t, newThreeMemberServeCluster(t))
+	stopLeaderWithoutAMajority(t, storagetier.Standard, newThreeMemberServeCluster(t))
 }
 
 // The same stop on a cluster installed on the slow-storage tier run at
@@ -343,36 +375,64 @@ func TestServeStopWithoutAMajorityExitsCleanly(t *testing.T) {
 //
 //	GPUWORKS_DQLITE_BIN=<helper> GPUWORKS_TEST_STRICT=1 go test -tags=dqlite,nosqlite3 ./internal/server/cli -count=1 -run '^TestServeStopWithoutAMajorityExitsCleanlyOnSlowStorage$'
 func TestServeStopWithoutAMajorityExitsCleanlyOnSlowStorage(t *testing.T) {
-	stopLeaderWithoutAMajority(t, newThreeMemberServeClusterOnTier(t, "slow-storage@160ms"))
+	const tier storagetier.Tier = "slow-storage@160ms"
+	stopLeaderWithoutAMajority(t, tier, newThreeMemberServeClusterOnTier(t, tier))
 }
 
+// stopCutMargin is how much later than its deadline, beyond
+// cluster.StopCutLateness, the test accepts the first call the stop gave up:
+// the signal's delivery and the stop's start before its deadline is set, a
+// poll that a loaded runner schedules late, and the caller that logs the
+// failure. One second is twenty polls and still well short of the stop's
+// end, three seconds after the deadline, where a stop whose deadline cut
+// nothing gives its calls up.
+const stopCutMargin = time.Second
+
+// logTimeResolution is the precision of the server log's timestamps
+// (milliseconds): a line may carry a time up to that much before the moment
+// it records.
+const logTimeResolution = time.Millisecond
+
 // stopLeaderWithoutAMajority stops the three members as the full stop on
-// the hosts does, the leader last and alone, and requires its clean exit.
-func stopLeaderWithoutAMajority(t *testing.T, members []*clusterServeMember) {
+// the hosts does, the leader last and alone, and requires its clean exit,
+// with the calls that waited for a database leader given up at the stop's
+// deadline (ADR 0112 decision 9).
+func stopLeaderWithoutAMajority(t *testing.T, tier storagetier.Tier, members []*clusterServeMember) {
 	t.Helper()
 	// The member that leads the database is the one stopped last, as on the
 	// hosts. Any member may lead once the three have formed (the seed's
-	// second start can hand the leadership on), so the test finds it. Its
-	// leadership term runs the plugin bridge (on every build, and only there
-	// on one that keeps leader-only workers to the leader), whose pushed
-	// state commits its high-water mark whenever it stops: the leader's stop
-	// always has a replicated write to make. One follower stops in order;
-	// the other is lost abruptly, as a host that fails is, and the leader is
-	// asked to stop once its database has stepped down for want of a
-	// majority. Without a majority that write cannot commit, whether the stop
-	// begins it or the end of the term already has; either way the stop must
-	// give it up, and the test requires that it did. Had the last two
-	// stopped in order, the leader could hand over or drain while a majority
-	// still existed and its stop would prove nothing (on code without the
-	// stop deadline such a stop exits 0 in tens of milliseconds about half
-	// the time).
+	// second start can hand the leadership on), so the test finds it. One
+	// follower stops in order; the other is lost abruptly, as a host that
+	// fails is, and the leader is asked to stop once its database has
+	// stepped down for want of a majority. Had the last two stopped in
+	// order, the leader could hand over or drain while a majority still
+	// existed and its stop would prove nothing (on code without the stop
+	// deadline such a stop exits 0 in tens of milliseconds about half the
+	// time).
 	//
-	// The stop waits for the step-down so that every write it makes begins
-	// without a leader and can only be given up at the deadline. Asked to stop
-	// at once, the leader steps down at a moment the test does not choose: on
-	// a slow runner the pushed state's last transaction was between its BEGIN
-	// and its COMMIT then, failed on the lost connection before the stop's
-	// deadline had any part in it, and the stop had no write left to give up.
+	// What the stop gives up is the calls of the workers every member runs
+	// that wait for a leader when the stop begins: the scheduling activity's
+	// last flush and the gateway's route table read the replicated database
+	// as they stop, and the metering writer's final flushes try its final
+	// token write, which marks it done (ADR 0103). Since the leader-only
+	// workers end with the leadership term (GWKS-784), the step-down ends the
+	// term, and the term's last writes end within its final-write limit. This
+	// fixture has no agent, and no other worker every member runs makes a
+	// replicated write at stop, so every write in the stop window other than
+	// the final token write would be a term write (decision 9 of ADR 0112
+	// gives up the every-member workers' stop writes too, and a fixture with
+	// an agent would have more). The stop's summary counts the final token
+	// writes apart, so the rest are the term's. On a tier where the term's
+	// limit is shorter than the stop's deadline, then, no term write is left
+	// for the stop to give up, and none may be; on a tier where it is longer,
+	// a term write may still wait when the deadline comes and is given up
+	// there. The final token write is given up at most once, on every tier,
+	// because no leader exists at the stop: its BEGIN is never sent, so every
+	// final flush that tries it fails as not sent, and once the stop gave it
+	// up as not sent the writer makes no further final write in that stop.
+	// That holds only for a not-sent write: after an unknown outcome or an
+	// ordinary rollback the next final flush writes again.
+	stopDeadline, termFinalWrite := app.MemberStopTiming(tier)
 	last, followers := leaderWithTermRunning(t, members, 2*time.Minute)
 	second, third := followers[0], followers[1]
 	if err, took := second.stop(t, time.Minute); err != nil {
@@ -396,6 +456,8 @@ func stopLeaderWithoutAMajority(t *testing.T, members []*clusterServeMember) {
 	if status, err := last.get("/api/v1/readyz"); err != nil || status != http.StatusOK {
 		t.Logf("readyz of the last member when it is stopped: %d %v", status, err)
 	}
+	stopFrom := logSize(t, last)
+	stopAt := time.Now()
 	err, took := last.stop(t, 40*time.Second)
 	logged, _ := os.ReadFile(last.log)
 	var exit *exec.ExitError
@@ -419,13 +481,46 @@ func stopLeaderWithoutAMajority(t *testing.T, members []*clusterServeMember) {
 	if !stopped {
 		t.Fatalf("no record of the server stopping its database helper on the interrupt:\n%s", logged)
 	}
-	// The stop had writes to make and gave at least one up for want of a
-	// leader: with the step-down before the stop, they are writes never sent,
-	// and a commit lost on its way counts too. Without that, a fast exit
-	// proves nothing about the deadline.
-	if given := writesGivenUp(string(logged)); given == 0 {
-		t.Fatalf("the stop without a majority gave no write up, or logged no summary:\n%s", logged)
+	// The stop gave calls up for want of a leader, and the first of them at
+	// its deadline: not before it (the deadline cut nothing early), and not
+	// only at the stop's end or never (the deadline cut what waited). Without
+	// that, a fast exit proves nothing about the deadline.
+	summary, ok := stopSummary(string(logged[stopFrom:]))
+	if !ok {
+		t.Fatalf("the stop without a majority logged no summary of the calls it gave up:\n%s", logged)
 	}
+	if summary.readsNotSent == 0 {
+		t.Fatalf("the stop without a majority gave no read up (%+v):\n%s", summary, logged)
+	}
+	first, ok := firstGivenUp(string(logged[stopFrom:]))
+	if !ok {
+		t.Fatalf("no call of the stop without a majority failed as given up at its deadline:\n%s", logged)
+	}
+	earliest := stopAt.Add(stopDeadline - logTimeResolution)
+	latest := stopAt.Add(stopDeadline + cluster.StopCutLateness + stopCutMargin)
+	if first.Before(earliest) || first.After(latest) {
+		t.Fatalf("the stop gave its first call up %s after it began, want within [%s, %s]:\n%s",
+			first.Sub(stopAt), stopDeadline, stopDeadline+cluster.StopCutLateness+stopCutMargin, logged)
+	}
+	// Writes: every write in this fixture's stop window other than the
+	// final token write is a term write (no agent, and no other
+	// every-member worker writes the replicated database at stop). Where
+	// the term's final-write limit ends before the stop's deadline, the
+	// term's writes were over before the deadline and none is left to give
+	// up; where it does not, one may be, and is allowed. At most one final
+	// token write is given up because no leader exists at this stop: BEGIN
+	// is never sent, every final flush is not sent, and the writer makes no
+	// further final write once one was not sent. After an unknown outcome or
+	// an ordinary rollback the next final flush would write again.
+	if termFinalWrite < stopDeadline && summary.otherWrites() != 0 {
+		t.Fatalf("the stop gave term writes up (%+v) although the term's final writes (%s) end before the stop's deadline (%s):\n%s",
+			summary, termFinalWrite, stopDeadline, logged)
+	}
+	if summary.finalUsageWrites() > 1 {
+		t.Fatalf("the stop gave the final token write up %d times (%+v), want at most once:\n%s",
+			summary.finalUsageWrites(), summary, logged)
+	}
+	t.Logf("the stop gave its first call up %s after it began; summary %+v", first.Sub(stopAt), summary)
 	// Exit 0 already means the business generation drained in time; say so
 	// in the log's own words, so a failure names the step that ran out.
 	if strings.Contains(string(logged), "stop joined business generation") || strings.Contains(string(logged), "close server resources") {
@@ -436,27 +531,6 @@ func stopLeaderWithoutAMajority(t *testing.T, members []*clusterServeMember) {
 		t.Fatalf("%s, stopped with a majority, gave up database calls:\n%s", second.name, orderly)
 	}
 	t.Logf("the member stopped without a majority exited 0 after %s", took)
-}
-
-// writesGivenUp is the number of writes the stop's summary line says it gave
-// up, never sent or with an unknown outcome; zero without the line.
-func writesGivenUp(logged string) int {
-	for _, line := range strings.Split(logged, "\n") {
-		if !strings.Contains(line, `msg="the stopping member gave up database calls`) {
-			continue
-		}
-		var notSent, unknown int
-		for _, field := range strings.Fields(line) {
-			if v, ok := strings.CutPrefix(field, "writes_not_sent="); ok {
-				notSent, _ = strconv.Atoi(v)
-			}
-			if v, ok := strings.CutPrefix(field, "writes_outcome_unknown="); ok {
-				unknown, _ = strconv.Atoi(v)
-			}
-		}
-		return notSent + unknown
-	}
-	return 0
 }
 
 // steppedDown is a role event that says a member's database lost its

@@ -108,7 +108,7 @@ func (i *SSHInstaller) runInstallScript(ctx context.Context, client *ssh.Client,
 	if err := uploadDataContext(ctx, client, script, []byte(installscript.Script), false, i.uploadTimeout()); err != nil {
 		return "", fmt.Errorf("upload install.sh: %w", err)
 	}
-	defer func() { _, _ = run(context.WithoutCancel(ctx), client, "rm -f "+shellQuote(script)) }()
+	defer cleanUpRemote(ctx, client, "rm -f "+shellQuote(script))
 	cmd := "env GPUWORKS_AGENT_BINARY=" + shellQuote(dir+"/gpuworks-agent") + " sh " + shellQuote(script) + " " + s.args()
 	return run(ctx, client, cmd)
 }

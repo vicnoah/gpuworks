@@ -41,7 +41,6 @@ func TestManifestReceiverLabelsOnlyChecksThatReachedNoVerdict(t *testing.T) {
 		{"not current: a material file cannot be read", manifestNotCurrent, &fs.PathError{Op: "open", Path: "material/blob", Err: syscall.EACCES}, "material manifest is not current or complete\n", ""},
 		{"not current: dropped connection", manifestNotCurrent, driver.ErrBadConn, "material manifest is not current or complete\n", ""},
 		{"changed: a file went missing", manifestChangedInstalled, &fs.PathError{Op: "open", Path: "material/blob", Err: syscall.ENOENT}, "material manifest changed during installed check\n", ""},
-		{"references not portable", manifestReferencesNotPortable, mismatch, "material consumer references are not portable\n", ""},
 		{"install failed", manifestInstallFailed, mismatch, "material consumer paths could not be installed\n", ""},
 		{"not installed", manifestNotInstalled, mismatch, "material consumer paths are not installed\n", ""},
 		{"interrupted stream", manifestInterrupted, context.Canceled, "material verification was interrupted\n", materialRefusalInterrupted},

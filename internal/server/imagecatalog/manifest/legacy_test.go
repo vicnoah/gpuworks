@@ -74,6 +74,27 @@ func TestLegacyCatalogWithCustomVersion(t *testing.T) {
 	}
 }
 
+func TestOmniCatalogDropsOnlyTheDGPUQuotaDeclaration(t *testing.T) {
+	raw := []byte(`{"schema_version":7,"catalog_version":"2026-12-03.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","auto_select":"manual","kv_offload":{"memory_tier":"supported"},"vllm_omni":false,"capabilities":{"dgpu":false}}]}]}`)
+	projected, err := OmniCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(projected)
+	if err != nil || m.SchemaVersion != OmniSchema || !m.IsLegacyProjection() {
+		t.Fatalf("schema 6 projection: %q, %v", m.CatalogVersion, err)
+	}
+	v := m.Series[0].Versions[0]
+	if v.Capabilities.DGPU != nil || v.VLLMOmni == nil || *v.VLLMOmni ||
+		v.KVOffload == nil || v.KVOffload.MemoryTier != "supported" || v.AutoSelect != "manual" {
+		t.Fatalf("schema 6 version = %+v", v)
+	}
+	m.Series[0].Versions[0].Capabilities.DGPU = new(false)
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "requires schema 7") {
+		t.Fatalf("schema 6 must reject a dGPU declaration: %v", err)
+	}
+}
+
 // A schema 5 catalog projects to schema 4 by dropping only what schema 4
 // does not have; a schema 4 catalog has nothing to project.
 func TestSelectionCatalogDropsOnlyTheKVOffloadDeclaration(t *testing.T) {
@@ -152,5 +173,25 @@ func TestOmniDeclarationRequiresSchema6(t *testing.T) {
 				t.Fatalf("schema %d accepted Omni declaration: %v", schema, err)
 			}
 		}
+	}
+}
+
+func TestSchemaSevenDropsOnlyMooncake(t *testing.T) {
+	raw := []byte(`{"schema_version":8,"catalog_version":"2026-12-14.0123abcd","series":[{"name":"runner","versions":[{"image_ref":"runner:declared","auto_select":"manual","capabilities":{"dgpu":false,"mooncake":false}}]}]}`)
+	projected, err := CapabilitiesCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(projected)
+	if err != nil || m.SchemaVersion != CapabilitiesSchema || !m.IsLegacyProjection() {
+		t.Fatalf("schema 7 projection: %v", err)
+	}
+	caps := &m.Series[0].Versions[0].Capabilities
+	if caps.Mooncake != nil || caps.DGPU == nil || *caps.DGPU {
+		t.Fatalf("projected capabilities: %+v", caps)
+	}
+	caps.Mooncake = new(false)
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "requires schema 8") {
+		t.Fatalf("schema 7 accepted mooncake: %v", err)
 	}
 }

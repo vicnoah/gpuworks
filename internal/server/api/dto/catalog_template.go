@@ -10,7 +10,7 @@ type CatalogTemplateExportRequest struct {
 }
 
 // CatalogTemplateExport is a running deployment written as a flat catalog
-// template. YAML imports through POST /inference-templates/import as it is;
+// template. Import Package when present, otherwise YAML. The YAML is also a preview;
 // its comments state what Notes state: each note is a stable code and the
 // values a client interpolates into its own text. Saveable is false when a tested
 // operation failed, and then the document is for inspection only.
@@ -24,6 +24,9 @@ type CatalogTemplateExport struct {
 	Notes       []messages.Warning     `json:"notes"`
 	ExcludedEnv []string               `json:"excluded_env"`
 	Evidence    string                 `json:"evidence"`
+
+	// Package is the importable gzip archive when the launch uses assets.
+	Package []byte `json:"package_base64,omitempty"`
 }
 
 // CatalogTemplateCheck is one operation the export sent a request for, or

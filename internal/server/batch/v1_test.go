@@ -313,7 +313,7 @@ func TestUploadLimits(t *testing.T) {
 	svc := v.svc
 	defer func(old int64) { fileLimit = old }(fileLimit)
 	fileLimit = 1 << 20
-	if _, err := svc.Upload(testOwner, "a.jsonl", io.MultiReader(strings.NewReader(one), &zeroReader{n: fileLimit})); err == nil {
+	if _, err := svc.Upload(t.Context(), testOwner, "a.jsonl", io.MultiReader(strings.NewReader(one), &zeroReader{n: fileLimit})); err == nil {
 		t.Fatal("a file over 200 MB was accepted")
 	} else if e := err.(*Error); e.Status != 413 || e.Code != "file_too_large" || !strings.Contains(e.Message, "1 MB") {
 		t.Fatalf("error = %+v", e)
@@ -322,7 +322,7 @@ func TestUploadLimits(t *testing.T) {
 		t.Fatalf("%d files left behind", n)
 	}
 	// A file of exactly the limit is fine.
-	if _, err := svc.Upload(testOwner, "a.jsonl", io.MultiReader(strings.NewReader(one), &zeroReader{n: fileLimit - int64(len(one))})); err != nil {
+	if _, err := svc.Upload(t.Context(), testOwner, "a.jsonl", io.MultiReader(strings.NewReader(one), &zeroReader{n: fileLimit - int64(len(one))})); err != nil {
 		t.Fatalf("a file at the limit: %v", err)
 	}
 }

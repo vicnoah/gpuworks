@@ -58,7 +58,7 @@ func (a *App) prepareClosedFactsListener(bundle *enrollmentBundle) error {
 	if strings.TrimSpace(bundle.info.ListenAddress) == "" || strings.TrimSpace(bundle.info.PublicURL) == "" {
 		return nil
 	}
-	server, err := newClosedFactsEnrollmentServer(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold())
+	server, err := newClosedFactsEnrollmentServer(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch())
 	if err != nil {
 		return err
 	}
@@ -87,6 +87,9 @@ func newWaitingClosedMemberApp(runtime *memberRuntime, session joinedRaftSession
 		http: &http.Server{Handler: listenerEntry(notServedAnswer(proxies, log, member.cfg.DataDir), gate)}}
 	a.joinedClosed, a.legacyClosed = true, true
 	a.joinedRaft, a.businessHTTP = session, gate
+	// Each generation reads this App's material service pointers through
+	// the runtime (memberMaterialPointers), never a copy of its own.
+	runtime.material = a.materialPointers()
 	gate.grace = &a.proofGrace
 	if source, ok := session.(clusterUpgradeProgressSource); ok {
 		gate.upgradeProgress = newClusterUpgradeProgress(source)
@@ -170,6 +173,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		return err
 	}
 	receiver.log = log
+	receiver.digests = newMaterialDigestCache(receiver, log)
 	if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
 		return err
 	}
@@ -183,7 +187,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	})
 	requests := newMaterialRequestTracker()
 	if a.joinedRaft != nil {
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log); err != nil {
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch()); err != nil {
 			return err
 		}
 	} else {
@@ -224,11 +228,15 @@ func (a *App) replaceClosedEnrollment(ctx context.Context, prepared *enrollmentS
 		if err != nil {
 			return err
 		}
+		if old.materialReceiver != prepared.materialReceiver {
+			a.releaseMaterialDigests(old)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	a.enrollment = prepared
+	a.installMaterialService(prepared.materialReceiver)
 	return nil
 }
 

@@ -19,7 +19,7 @@ What you do not need to change: any runtime driver (`internal/agent/runtime/*`),
 
 Registration is two lines and cannot be one: the definition is in a package the server and the agent share, and the driver is in the agent only.
 
-The console takes the vendors' order, names and frameworks from the vendor dictionary the server sends (`GET /api/v1/accelerator-vendors`), and the "Support Declared in the Definitions" table of the support matrix is generated from the definitions; neither is edited by hand. After changing a definition, regenerate the table and the console's test fixture (see Step 3). What is still added by hand is the icon (`ui/src/components/vendorAssets.ts` and `ui/public/vendor-logos/`; without one the console draws a round mark with the first letter, whose colour and letter can be set in `VendorLogo.tsx`) and the translated name under `vendor.<id>` in `common.json`. The vendor names other pages keep for themselves need not be added: without one the template pages (`inferenceTemplates.json`) use the name the server gives, and the deploy pages (`deploy.json`) show the id in capitals.
+The console takes the vendors' order, names and frameworks from the vendor dictionary the server sends (`GET /api/v1/accelerator-vendors`), and the "Support Declared in the Definitions" table of the support matrix is generated from the definitions; neither is edited by hand. After changing a definition, regenerate the table and the console's test fixture (see Step 3). What is still added by hand is the icon (`ui/src/components/vendorAssets.ts` and `ui/public/vendor-logos/`; without one the console draws a round mark with the first letter, whose colour and letter can be set in `VendorLogo.tsx`) and the translated name: one line per language in `ui/src/i18n/locales/{en,zh}/vendor.json`, keyed by the vendor id. That is the console's only table of vendor names, and every page takes names from it through `ui/src/vendorName.ts`; `common.json` and the pages' namespaces hold no vendor names, and `ui/tests/vendorLocale.test.ts` checks that every vendor of the dictionary has a line in every language and that no other namespace has text keyed by vendor id.
 
 ## Step 1: The Vendor Definition
 
@@ -168,7 +168,7 @@ Check a merge request that adds a vendor or a runtime against each row. Every ro
 
 | # | Requirement | How to check |
 |---|---|---|
-| 1 | Only its own files are touched | The production files in `git diff --stat <base>` are only: the new vendor's definition, card specs (`<vendor>_card_specs.go`) and driver files, one vendor constant in `vendor.go`, one line in `vendor_spec.go`, one line in `gpu.go`, the icon and translated name in the front end, and the generated support-matrix table and console fixture; with a new metric, its registration in `internal/platformmetrics` as well, and when it lists `kube`, its extended resource name in `kube.go`. Tests, goldens and the other documents do not count. If a runtime driver, the scheduler or another vendor's file appears, ask for a separate merge request. When card specs are added to a vendor already onboarded, the only production file is its `<vendor>_card_specs.go`, plus the `cardSpecs` line in its definition the first time |
+| 1 | Only its own files are touched | The production files in `git diff --stat <base>` are only: the new vendor's definition, card specs (`<vendor>_card_specs.go`) and driver files, one vendor constant in `vendor.go`, one line in `vendor_spec.go`, one line in `gpu.go`, the icon in the front end, one line per language of translated name in `vendor.json` (no other namespace), and the generated support-matrix table and console fixture; with a new metric, its registration in `internal/platformmetrics` as well, and when it lists `kube`, its extended resource name in `kube.go`. Tests, goldens and the other documents do not count. If a runtime driver, the scheduler or another vendor's file appears, ask for a separate merge request. When card specs are added to a vendor already onboarded, the only production file is its `<vendor>_card_specs.go`, plus the `cardSpecs` line in its definition the first time |
 | 2 | The definition is consistent | `go test -run TestVendorDefinitionsAreConsistent ./internal/accelerator/` passes, and that test file is unchanged |
 | 3 | No budget grew | `make check-architecture` passes, and `git diff <base> -- scripts/arch-constraints.txt` raises no number |
 | 4 | The driver writes no container command-line option | Command 4 below the table prints nothing |
@@ -201,14 +201,25 @@ grep -n 'probeCards(' internal/agent/gpu/<vendor>*.go | grep -v '_test\.go'
 - Do not take "the device node exists" or "the environment variable is set" for "inference runs".
 
 <!-- translation-source-sha256: 70761906f3f9d64cc518f65d6f2a068e4d3bc5f680e70d2d14dff422aa3f3bd2 # Adding a New Accelerator Vendor -->
-<!-- translation-source-sha256: 0be45eaa9e5040ee6ba442767d3febf2e6818f5309910f0ffeece6f340946e2a ## Files to Touch -->
+
+<!-- translation-source-sha256: ba592a7efb3e4f347ecefe9a5d808d378abd26e093cf819d80358c96e76e881a ## Files to Touch -->
+
 <!-- translation-source-sha256: 9f86691ed810e5312ab12d3699ef6d5ffbb0162e38801e27e784949f2096da19 ## Step 1: The Vendor Definition -->
+
 <!-- translation-source-sha256: 161137d84a84a278105605bad323bbb9a107594754f18484283e54417709ff8e ### Card Specs (Optional) -->
+
 <!-- translation-source-sha256: f87115249ebd97728701ece1fbf0b11cebb5e1ca1db5ed142eea0cab744d0030 ## Step 2: The Driver -->
+
 <!-- translation-source-sha256: 8fa3cafc245b6882ec70b3edaff7eee36df16d04a1e496ebe3a2502d1294761d ### Granting Devices -->
+
 <!-- translation-source-sha256: 78d3739634eae66535d388435344994d7005d2d16ad271250e6eb6e4d251ae22 ## Step 3: Fixtures and Tests -->
+
 <!-- translation-source-sha256: e5f1e773baca5a8cd4cf9893e9316affc36ea6e6872236476e3c1b7d7e9324ce ## Step 4: Before Submitting -->
+
 <!-- translation-source-sha256: ee9f7e0f0fc8ea4baad3104d491662e298b0ac9a7ed15220e70e8295c9de2f77 ## Verification on Real Hardware -->
-<!-- translation-source-sha256: 7f5022db067da19510f2bc3ab28502523440c13ffdb03a5274d814fcc1c4249f ## Review Standard -->
+
+<!-- translation-source-sha256: c1b9f21fbdf32f772deb8985deb91056a3d26ae55bb26c9c1fb8656a8cbc0017 ## Review Standard -->
+
 <!-- translation-source-sha256: 269ac2f3dc089de79070bc268adb2c3ab12a39310a1abc4f1971ce5855e8834b ## What Not to Do -->
+
 <!-- translation-localized-code-block: 9ea29b074ac27a071bd49a8841fc9ac5eadd74e70c0d486438071610e8081ac5 ae3c0ad7266f2638793520aca2ce887f5d5ef0911f479687ccc57079bc8f7471 -->

@@ -44,7 +44,10 @@ func (a *apiHandlers) listPriorityClasses(w http.ResponseWriter, r *http.Request
 }
 
 // writePriorityClassError maps a store refusal of a class change.
-func writePriorityClassError(w http.ResponseWriter, err error) {
+func writePriorityClassError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeInUse(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeProductError(w, http.StatusNotFound, messages.ErrorPriorityClassNotFound, "no priority class has this name", nil)
@@ -52,8 +55,6 @@ func writePriorityClassError(w http.ResponseWriter, err error) {
 		writeProductError(w, http.StatusConflict, messages.ErrorPriorityClassExists, err.Error(), nil)
 	case errors.Is(err, store.ErrPriorityClassBuiltin):
 		writeProductError(w, http.StatusConflict, messages.ErrorPriorityClassBuiltin, err.Error(), nil)
-	case errors.Is(err, store.ErrPriorityClassInUse):
-		writeProductError(w, http.StatusConflict, messages.ErrorPriorityClassInUse, err.Error(), nil)
 	case errors.Is(err, store.ErrPriorityClassInvalid):
 		writeProductError(w, http.StatusBadRequest, messages.ErrorPriorityClassInvalid, err.Error(), map[string]any{"detail": err.Error()})
 	default:
@@ -97,7 +98,7 @@ func (a *apiHandlers) createPriorityClass(w http.ResponseWriter, r *http.Request
 	}
 	row := store.PriorityClass{Name: req.Name, DisplayName: req.DisplayName, Description: req.Description, Value: *req.Value}
 	if err := a.d.Store.CreatePriorityClass(&row); err != nil {
-		writePriorityClassError(w, err)
+		writePriorityClassError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, priorityClassDTO(row, false))
@@ -117,7 +118,7 @@ func (a *apiHandlers) updatePriorityClass(w http.ResponseWriter, r *http.Request
 	}
 	row, err := a.d.Store.UpdatePriorityClass(chi.URLParam(r, "name"), store.PriorityClassUpdate{DisplayName: req.DisplayName, Description: req.Description, Value: req.Value})
 	if err != nil {
-		writePriorityClassError(w, err)
+		writePriorityClassError(w, r, err)
 		return
 	}
 	bound, err := a.d.Store.PriorityClassesBound()
@@ -130,7 +131,7 @@ func (a *apiHandlers) updatePriorityClass(w http.ResponseWriter, r *http.Request
 
 func (a *apiHandlers) deletePriorityClass(w http.ResponseWriter, r *http.Request) {
 	if err := a.d.Store.DeletePriorityClass(chi.URLParam(r, "name")); err != nil {
-		writePriorityClassError(w, err)
+		writePriorityClassError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -140,7 +141,7 @@ func (a *apiHandlers) deletePriorityClass(w http.ResponseWriter, r *http.Request
 // whole list, since another class stopped being the default.
 func (a *apiHandlers) setDefaultPriorityClass(w http.ResponseWriter, r *http.Request) {
 	if err := a.d.Store.SetDefaultPriorityClass(chi.URLParam(r, "name")); err != nil {
-		writePriorityClassError(w, err)
+		writePriorityClassError(w, r, err)
 		return
 	}
 	a.listPriorityClasses(w, r)

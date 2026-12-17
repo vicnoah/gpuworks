@@ -77,8 +77,13 @@ Steps 1 and 2 are implemented; 3 and 4 are not:
 4. Not implemented: a line in `CLAUDE.md` under "文档与计划": an ADR that adds an extensible capability must have an "扩展等级" section.
 
 <!-- translation-source-sha256: a8de39168a2614656ff62a19ac497e09cd507e0e2e0fbea701211b4dbc0db730 # ADR 0084: Extension Levels and Criteria; Pushed Table Kinds Described by a Registry, and Compiled Modules Push the Same Tables as Plugin Packages -->
+
 <!-- translation-source-sha256: 7ed5284792c5426a692a11983dc57b9f5565fce3ee0e7f26b95e030e1b75cfbe ## Background -->
+
 <!-- translation-source-sha256: 09a19361a9978013b7bb37ba07c7b0a4d700ec97a148f8ba12cfbe91f59193ad ## Decision -->
+
 <!-- translation-source-sha256: 281313ddafa375dc6ee90cce339fa01b05733cdb2acc19e165a6b3a9c99f0928 ## Extension level of this ADR -->
+
 <!-- translation-source-sha256: d656f3ce2a2d900dfd722247fbd08840e4066a0c1d85993a49e1fdc3dbde3d48 ## Trade-offs -->
+
 <!-- translation-source-sha256: 8894818ecd462fc7c832aa61f665da99b5f88344be6d8e0b64863cbdfdc4d7b9 ## Implementation status -->

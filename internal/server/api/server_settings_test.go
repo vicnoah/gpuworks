@@ -13,6 +13,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
 // fakeServerSettings records what the handlers pass through and answers from
@@ -167,5 +168,94 @@ func TestServerRestartAnswersAcceptedOrExplainsTheCommand(t *testing.T) {
 	plain := Router(Deps{Store: st, AuthSigner: signer})
 	if rec := serverSettingsCall(plain, http.MethodPut, "/api/v1/server/listen", admin, `{"console":["10.0.0.1:8800"]}`); rec.Code != http.StatusConflict {
 		t.Fatalf("static settings update = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A member of a control plane cluster refuses both per-member changes with
+// SERVER_SETTING_PER_MEMBER; the handler answers 409 with the settings'
+// parameters as they are, exactly, on the wire (ADR 0120 decision 6.4).
+func TestServerSettingPerMemberIsAConflictWithItsParameters(t *testing.T) {
+	refusal := func(setting string) error {
+		return &ServerSettingsError{Code: ErrorServerSettingPerMember, Fallback: "edit the member's server.yaml",
+			Params: map[string]any{"setting": setting, "config_path": "/opt/gpuworks/server.yaml"}}
+	}
+	fake := &fakeServerSettings{updateErr: refusal("listen"), restartErr: refusal("restart")}
+	r, admin, _ := serverSettingsRouter(t, fake)
+	for _, c := range []struct{ method, path, body, want string }{
+		{http.MethodPut, "/api/v1/server/listen", `{"console":["10.0.0.1:8800"]}`,
+			`{"code":"SERVER_SETTING_PER_MEMBER","error":"edit the member's server.yaml","params":{"config_path":"/opt/gpuworks/server.yaml","setting":"listen"}}`},
+		{http.MethodPost, "/api/v1/server/restart", "",
+			`{"code":"SERVER_SETTING_PER_MEMBER","error":"edit the member's server.yaml","params":{"config_path":"/opt/gpuworks/server.yaml","setting":"restart"}}`},
+	} {
+		rec := serverSettingsCall(r, c.method, c.path, admin, c.body)
+		var got, want map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s %s: %v", c.method, c.path, err)
+		}
+		_ = json.Unmarshal([]byte(c.want), &want)
+		gotJSON, _ := json.Marshal(got)
+		wantJSON, _ := json.Marshal(want)
+		if rec.Code != http.StatusConflict || string(gotJSON) != string(wantJSON) {
+			t.Fatalf("%s %s = %d %s\nwant 409 %s", c.method, c.path, rec.Code, gotJSON, wantJSON)
+		}
+	}
+}
+
+// The rows a cluster keeps instead of server.yaml (ADR 0120 decision 6) are
+// neither listed nor written by the generic settings routes: each has its
+// own route, which validates it.
+func TestServerFileSettingsHaveTheirOwnRoutes(t *testing.T) {
+	signer, err := auth.NewTokenSigner("server-settings-secret", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := managementSessionTestStore(t)
+	admin, _ := managementSessionTestToken(t, st, signer, auth.Claims{UserID: 1, Username: "admin", Role: "admin"})
+	r := Router(Deps{Store: st, AuthSigner: signer, Server: &fakeServerSettings{}})
+	for key, route := range map[string]string{
+		"update_channel": "/api/v1/updates/channel", "auto_check_updates": "/api/v1/updates/auto-check",
+		"usage_report": "/api/v1/usage-report/enabled", "outbound_policy": "/api/v1/server/outbound-policy",
+	} {
+		rec := serverSettingsCall(r, http.MethodPut, "/api/v1/settings/"+key, admin, `true`)
+		want := `{"code":"SETTING_HAS_OWN_ROUTE","error":"` + key + ` is set through ` + route + `","params":{"route":"` + route + `","setting":"` + key + `"}}`
+		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("PUT %s = %d %s\nwant 400 %s", key, rec.Code, rec.Body.String(), want)
+		}
+		if raw, err := st.LookupSetting(store.SettingKey(key)); err != nil || raw != "" {
+			t.Errorf("PUT %s stored %q, %v", key, raw, err)
+		}
+	}
+	for key, raw := range map[store.SettingKey]string{
+		store.SettingUpdateChannel: `"release"`, store.SettingAutoCheckUpdates: `true`, store.SettingUsageReport: `true`,
+		store.SettingOutboundPolicy: `{"restrict_private_hosts":false,"allow_private_hosts":[]}`,
+	} {
+		if _, err := st.SeedSettingRow(context.Background(), string(key), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := serverSettingsCall(r, http.MethodGet, "/api/v1/settings", admin, "")
+	var listed map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET settings = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{"update_channel", "auto_check_updates", "usage_report", "outbound_policy"} {
+		if _, ok := listed[key]; ok {
+			t.Errorf("GET settings lists %s: %s", key, rec.Body.String())
+		}
+	}
+}
+
+func TestServerListenClusterPerMemberWireFormat(t *testing.T) {
+	fake := &fakeServerSettings{listen: dto.ServerListen{
+		Console: []string{"10.0.0.1:8800"}, Agent: []string{}, Gateway: []string{},
+		Running:    []dto.ServerBinding{{Addr: "10.0.0.1:8800", Functions: []string{"console", "agent", "gateway"}}},
+		ConfigPath: "/opt/gpuworks/server/server.yaml", Editable: false, PerMember: true, RestartMode: "command",
+		RestartCommand: "gpuworks restart --dir /opt/gpuworks/server",
+	}}
+	r, admin, _ := serverSettingsRouter(t, fake)
+	rec := serverSettingsCall(r, http.MethodGet, "/api/v1/server/listen", admin, "")
+	want := `{"console":["10.0.0.1:8800"],"agent":[],"gateway":[],"running":[{"addr":"10.0.0.1:8800","functions":["console","agent","gateway"]}],"restart_pending":false,"config_path":"/opt/gpuworks/server/server.yaml","editable":false,"overridden":false,"per_member":true,"restart_mode":"command","restart_command":"gpuworks restart --dir /opt/gpuworks/server"}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("GET = %d\n%s\nwant\n%s", rec.Code, rec.Body.String(), want)
 	}
 }

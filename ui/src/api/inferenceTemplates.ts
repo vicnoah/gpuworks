@@ -37,6 +37,8 @@ export interface InferenceTemplateDetail extends InferenceTemplate {
   can_delete: boolean;
 }
 export interface InferenceTemplate {
+  can_export?: boolean;
+  export_single_only?: boolean;
   detected_support?: { preferred_engine: string; warnings: Array<{ reason: string; quantization?: string; alternative_available: boolean }> };
   id: number;
   model_id: string;
@@ -70,11 +72,31 @@ export interface InferencePdRoleShape {
   /** Instances of the role a deployment starts with. */
   units: number;
 }
+export interface OnlineTemplateSpec {
+  model_id: string;
+  spec_name: string;
+  display_name_zh_cn?: string;
+  display_name_en?: string;
+  engine: string;
+}
+export interface OnlineTemplates {
+  channel: string;
+  can_import: boolean;
+  version: string;
+  package_digest: string;
+  items: OnlineTemplateSpec[];
+  total: number;
+}
+
 export interface InferenceSpec {
+  catalog_channel?: string;
+  catalog_version?: string;
   id: number;
   /** Set on a spec deployed only as PD, in that mode. */
   pd_mode?: string;
   /** The layout a PD-only spec is written for, by role; only with pd_mode. */
+  pd_policy?: { fallback?: string; kv_load_failure?: string };
+  multi_node?: { nodes: number; tp: number; pp: number; replicas: number };
   pd_roles?: Partial<Record<PdRoleName, InferencePdRoleShape>>;
   /** The shell script a deployment of the spec runs as its manual command. */
   manual_command?: string;
@@ -148,19 +170,53 @@ export interface InferenceTemplateSummary {
   deployable: number;
   models: number;
 }
+export interface TemplateChipArchitecturePreset {
+  id: string;
+  architecture: string;
+  value: string;
+  examples?: string[];
+}
+export interface TemplateChipVendorProfile {
+  vendor: string;
+  extra_field?: "cc" | "arch_id" | "";
+  extra_required?: boolean;
+  allow_manual_extra?: boolean;
+  presets?: TemplateChipArchitecturePreset[];
+}
 export interface InferenceTemplateChip {
+  key?: string;
   vendor: string;
   name: string;
+  display_name?: string;
   cc?: number;
   category: string;
   architecture: string;
   arch_id?: string;
+  aliases?: string[];
 }
 export interface DetectedTemplateChip {
+  key?: string;
   vendor: string;
   name: string;
+  display_name?: string;
   cc?: string;
   arch_id?: string;
+  architecture?: string;
+  source?: "catalog" | "custom";
+}
+export interface TemplateChipMatchPreview {
+  models: number;
+  deployable: number;
+}
+export interface TemplateChipResolution {
+  status: "profiles" | "vendor_required" | "detected_duplicate" | "vendor_conflict" | "catalog_match" | "custom_valid" | "invalid";
+  chip?: DetectedTemplateChip;
+  suggested_chip?: InferenceTemplateChip;
+  suggested_vendor?: string;
+  suggested_detected?: boolean;
+  match_preview?: TemplateChipMatchPreview;
+  field_errors?: Record<string, string>;
+  vendor_profiles?: TemplateChipVendorProfile[];
 }
 
 /** The result of applying an official inference template catalog. */
@@ -206,6 +262,7 @@ export interface CatalogTemplateCheck {
 }
 
 export interface CatalogTemplateExport {
+  package_base64?: string;
   model_id: string;
   spec_name: string;
   yaml: string;

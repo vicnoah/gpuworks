@@ -409,6 +409,17 @@ func TestCancelServerBenchmarkWaitsForInFlightRequestToStop(t *testing.T) {
 	if canceled.Code != http.StatusOK {
 		t.Fatalf("cancel status=%d body=%s", canceled.Code, canceled.Body.String())
 	}
+	var canceledBody map[string]json.RawMessage
+	if err := json.Unmarshal(canceled.Body.Bytes(), &canceledBody); err != nil {
+		t.Fatal(err)
+	}
+	var progress map[string]json.RawMessage
+	if err := json.Unmarshal(canceledBody["progress"], &progress); err != nil {
+		t.Fatal(err)
+	}
+	if string(canceledBody["state"]) != `"canceled"` || string(progress["state"]) != `"canceled"` || string(progress["stop_reason"]) != `"canceled"` {
+		t.Fatalf("cancellation wire response = %s", canceled.Body.Bytes())
+	}
 	select {
 	case <-requestCanceled:
 	case <-time.After(time.Second):
@@ -525,10 +536,13 @@ func TestBenchmarkListIncludesOnlyPersistedBestPointSummary(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	var body []benchmarkDTO
-	if err := unmarshalList(w.Body.Bytes(), &body); err != nil {
+	var page struct {
+		Items []benchmarkDTO `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
+	body := page.Items
 	if w.Code != http.StatusOK || len(body) != 1 || body[0].BestPoint == nil || body[0].BestPoint.Seq != 2 || body[0].BestPoint.OutputTput != 25 {
 		t.Fatalf("status=%d body=%s parsed=%+v", w.Code, w.Body.String(), body)
 	}
@@ -737,12 +751,16 @@ func TestDeleteBenchmarkRemovesArtifactAndRejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	dir := t.TempDir()
-	artifact := filepath.Join(dir, "detail.jsonl.gz")
-	if err := os.WriteFile(artifact, []byte("detail"), 0o600); err != nil {
+	// An earlier writer's absolute path in the artifact directory.
+	dir := filepath.Join(t.TempDir(), "benchmark-artifacts")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	done, _ := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "done"}, store.BenchmarkConflictStart)
+	artifact := filepath.Join(dir, fmt.Sprintf("run-%d-point-1.jsonl.gz", done.ID))
+	if err := os.WriteFile(artifact, []byte("detail"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_ = st.InTenant(store.DefaultTenantID).UpsertBenchmarkPoint(&store.BenchmarkPoint{RunID: done.ID, Seq: 1, DetailPath: artifact})
 	active, _ := st.InTenant(store.DefaultTenantID).CreateBenchmarkRun(&store.BenchmarkRun{LoadOrigin: "server", State: "running"}, store.BenchmarkConflictStart)
 	signer, _ := auth.NewTokenSigner("benchmark-delete-api", time.Hour)
@@ -755,8 +773,8 @@ func TestDeleteBenchmarkRemovesArtifactAndRejectsActiveRun(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	if w := del(active.ID); w.Code != http.StatusConflict {
-		t.Fatalf("active status=%d body=%s", w.Code, w.Body.String())
+	if w := del(active.ID); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"BENCHMARK_ACTIVE"`) {
+		t.Fatalf("active status=%d body=%s, want 409 BENCHMARK_ACTIVE", w.Code, w.Body.String())
 	}
 	if w := del(done.ID); w.Code != http.StatusNoContent {
 		t.Fatalf("done status=%d body=%s", w.Code, w.Body.String())

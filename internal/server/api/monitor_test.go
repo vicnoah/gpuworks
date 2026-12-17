@@ -54,6 +54,8 @@ type fakeMonitorService struct {
 
 	// ends records the picked ranges' ends asked for through At.
 	ends []time.Time
+	// seriesCover is the members Series names as not answering.
+	seriesCover dto.Coverage
 }
 
 func (f *fakeMonitorService) At(end time.Time) MonitorService {
@@ -85,12 +87,12 @@ func (f *fakeMonitorService) Signals(_ context.Context, id uint, startMS, endMS 
 	return f.signals, f.signalsErr
 }
 
-func (f *fakeMonitorService) Series(_ context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, error) {
+func (f *fakeMonitorService) Series(_ context.Context, metric, by, fn string, rng, step time.Duration) ([]dto.MonitorSeries, dto.Coverage, error) {
 	f.seriesArgs = append(f.seriesArgs, struct {
 		metric, by, fn string
 		rng, step      time.Duration
 	}{metric, by, fn, rng, step})
-	return f.series, f.seriesErr
+	return f.series, f.seriesCover, f.seriesErr
 }
 
 func (f *fakeMonitorService) Metrics() []dto.MonitorMetricSeries {
@@ -336,6 +338,33 @@ func TestMonitorSeriesSuccessWithDefaults(t *testing.T) {
 	}
 }
 
+// A member of a control-plane cluster that did not answer is named on the
+// wire with the series (ADR 0120 decision 4.2); every member answering
+// leaves both keys out.
+func TestMonitorSeriesNamesTheMembersThatDidNotAnswer(t *testing.T) {
+	st, signer, token := monitorTestToken(t)
+	fake := &fakeMonitorService{series: []dto.MonitorSeries{{Labels: map[string]string{"node": "gpu3"}, Points: []dto.Point{{1000, 5}}}},
+		seriesCover: dto.Coverage{Partial: true, UnavailableMembers: []string{"m3:9001"}}}
+	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: fake})
+	get := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_gpu_utilization", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	if body := get(); body != `{"items":[{"labels":{"node":"gpu3"},"points":[[1000,5]]}],"total":1,"partial":true,"unavailable_members":["m3:9001"]}` {
+		t.Fatalf("body = %s", body)
+	}
+	fake.seriesCover = dto.Coverage{}
+	if body := get(); body != `{"items":[{"labels":{"node":"gpu3"},"points":[[1000,5]]}],"total":1}` {
+		t.Fatalf("whole body = %s", body)
+	}
+}
+
 func TestMonitorSeriesStepDefaultsPerRange(t *testing.T) {
 	for _, tc := range []struct {
 		rng      string
@@ -351,7 +380,7 @@ func TestMonitorSeriesStepDefaultsPerRange(t *testing.T) {
 			st, signer, token := monitorTestToken(t)
 			fake := &fakeMonitorService{}
 			r := Router(Deps{Store: st, AuthSigner: signer, Monitor: fake})
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&range="+tc.rng, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&range="+tc.rng, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
@@ -369,7 +398,7 @@ func TestMonitorSeriesExplicitStepOverridesDefault(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	fake := &fakeMonitorService{}
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: fake})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&step=5m", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&step=5m", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -390,7 +419,7 @@ func TestMonitorSeriesExplicitStepBelowDefaultIsClamped(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	fake := &fakeMonitorService{}
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: fake})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&range=168h&step=1s", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&range=168h&step=1s", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -408,7 +437,7 @@ func TestMonitorSeriesExplicitStepBelowDefaultIsClamped(t *testing.T) {
 func TestMonitorSeriesTooLargeIs400(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{seriesErr: ErrMonitorSeriesTooLarge}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -427,7 +456,7 @@ func TestMonitorSeriesTooLargeIs400(t *testing.T) {
 func TestMonitorSeriesInvalidRange(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&range=3h", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&range=3h", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -446,7 +475,7 @@ func TestMonitorSeriesInvalidRange(t *testing.T) {
 func TestMonitorSeriesUpstreamErrorIs500(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{seriesErr: errors.New("tsdb unavailable")}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -461,7 +490,7 @@ func TestMonitorSeriesNilResultNormalizesToEmptyArray(t *testing.T) {
 	// no error, to exercise the handler's own nil->[] normalization
 	// independent of the "Monitor not wired at all" path.
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -495,7 +524,7 @@ func TestMonitorSeriesMetricRequired(t *testing.T) {
 func TestMonitorSeriesInvalidGroup(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&by=cluster", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&by=cluster", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -514,7 +543,7 @@ func TestMonitorSeriesInvalidGroup(t *testing.T) {
 func TestMonitorSeriesInvalidAggregation(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: &fakeMonitorService{}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m&fn=median", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&fn=median", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -530,7 +559,7 @@ func TestMonitorSeriesInvalidAggregation(t *testing.T) {
 	}
 }
 
-func TestMonitorSeriesUnknownMetricReturnsEmptyArray(t *testing.T) {
+func TestMonitorSeriesUnknownMetricIsInvalid(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	fake := &fakeMonitorService{series: []dto.MonitorSeries{}}
 	r := Router(Deps{Store: st, AuthSigner: signer, Monitor: fake})
@@ -538,11 +567,18 @@ func TestMonitorSeriesUnknownMetricReturnsEmptyArray(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s, want 400", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"items":[],"total":0}` {
-		t.Fatalf("body = %q, want the empty list envelope", got)
+	var body struct {
+		Code   string         `json:"code"`
+		Params map[string]any `json:"params"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "MONITOR_METRIC_INVALID" || body.Params["metric"] != "gpuworks_does_not_exist" || body.Params["allowed"] != "gpuworks_proxy_ttft_ms" {
+		t.Fatalf("unknown metric error = %+v", body)
 	}
 	if len(fake.seriesArgs) != 1 {
 		t.Fatal("Series was not called")
@@ -556,7 +592,7 @@ func TestMonitorSeriesUnknownMetricReturnsEmptyArray(t *testing.T) {
 func TestMonitorSeriesNilServiceReturnsEmptyArray(t *testing.T) {
 	st, signer, token := monitorTestToken(t)
 	r := Router(Deps{Store: st, AuthSigner: signer})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=m", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -591,7 +627,7 @@ func TestMonitorPickedRange(t *testing.T) {
 		rec := telemetryCall(router, http.MethodGet, path, session, "")
 		return rec.Code, rec.Body.String()
 	}
-	for _, path := range []string{"/api/v1/monitor/overview?", "/api/v1/monitor/deployments/7?", "/api/v1/monitor/series?metric=m&", "/api/v1/monitor/deployments/7/latency?", "/api/v1/monitor/distributions?"} {
+	for _, path := range []string{"/api/v1/monitor/overview?", "/api/v1/monitor/deployments/7?", "/api/v1/monitor/series?metric=gpuworks_proxy_ttft_ms&", "/api/v1/monitor/deployments/7/latency?", "/api/v1/monitor/distributions?"} {
 		before := len(fake.ends)
 		// The fake's latency knows no deployment: 404, after At.
 		if code, body := call(path + q); code != http.StatusOK && !(strings.Contains(path, "latency") && code == http.StatusNotFound) {

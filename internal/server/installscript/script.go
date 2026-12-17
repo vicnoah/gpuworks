@@ -230,6 +230,10 @@ if [ "$GOOS" = "darwin" ] && [ -z "$INSTALL_DIR_GIVEN" ] && [ -n "$GW_HOME" ] &&
   INSTALL_DIR="$(gw_mac_install_dir "$GW_HOME" "${GPUWORKS_MAC_SYSTEM_DIR:-}")"
   if [ -n "$STATE_FOLLOWS_INSTALL" ]; then STATE_DIR="$INSTALL_DIR"; fi
 fi
+if [ -f "$STATE_DIR/kube-node-token.json" ]; then
+  echo "gpuworks: $STATE_DIR/kube-node-token.json exists: this host is already managed by a Kubernetes DaemonSet agent. Remove the node from its Kubernetes cluster entry and delete $STATE_DIR/kube-node-token.json before installing a standalone host agent, or pass a separate --state directory." >&2
+  exit 1
+fi
 $SUDO mkdir -p "$INSTALL_DIR" "$STATE_DIR"
 if [ "$(id -u)" = "0" ] || [ -n "$SUDO" ]; then
   # A root-installed agent may execute udocker as a dedicated non-root user.

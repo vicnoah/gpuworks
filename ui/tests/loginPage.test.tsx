@@ -34,6 +34,7 @@ const userEvent = userEventModule.default ?? userEventModule;
 const apiModule = await import("../src/api.ts");
 const LoginPage = (await import("../src/pages/LoginPage.tsx")).default;
 const { DEFAULT_LOGO, resetBrandingForTest } = await import("../src/branding.tsx");
+const { APIError } = await import("../src/apiError.ts");
 
 const originalPrefetch = apiModule.api.prefetchUpdates;
 const originalBranding = apiModule.api.branding;
@@ -381,4 +382,122 @@ test("the password form follows the server: folded, or shown", async () => {
   render(page());
   assert.ok(await screen.findByRole("button", { name: "Sign in with a password as a local administrator" }), "the fold link renders");
   assert.ok(screen.queryByLabelText("Password") === null, "the server says folded, so the form is folded");
+});
+
+/** Records the sign-in requests' bodies and answers them with status. */
+function recordSignIns(status = 200) {
+  const bodies: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/api/v1/auth/login")) bodies.push(JSON.parse(String(init?.body)));
+    return new Response(status === 200 ? "{}" : '{"code":"INVALID_CREDENTIALS"}', { status, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  return bodies;
+}
+
+test("a tenant's sign-in page asks for its options by the slug, names the tenant, and signs in to it", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  const asked: (string | undefined)[] = [];
+  apiModule.api.signInOptions = async (tenant?: string) => {
+    asked.push(tenant);
+    return { ...options("all", "shown", []), tenant: { slug: "acme", name: "Acme Labs" } };
+  };
+  const bodies = recordSignIns();
+  let signedIn = 0;
+  render(page(() => { signedIn++; }));
+  await screen.findByText("Tenant: Acme Labs");
+  assert.deepEqual(asked, ["acme"]);
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Username"), "chief");
+  await user.type(screen.getByLabelText("Password"), "acme-chief-password{Enter}");
+  await waitFor(() => assert.equal(signedIn, 1));
+  assert.deepEqual(bodies, [{ username: "chief", password: "acme-chief-password", tenant: "acme" }]);
+});
+
+test("the default tenant's /login names no tenant and sends none", async () => {
+  window.history.replaceState(null, "", "/login");
+  const asked: (string | undefined)[] = [];
+  apiModule.api.signInOptions = async (tenant?: string) => { asked.push(tenant); return options("all", "shown", []); };
+  const bodies = recordSignIns();
+  render(page());
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Username"), "admin");
+  await user.type(screen.getByLabelText("Password"), "password{Enter}");
+  await waitFor(() => assert.equal(bodies.length, 1));
+  assert.deepEqual(asked, [undefined]);
+  assert.deepEqual(bodies, [{ username: "admin", password: "password" }]);
+  assert.ok(screen.queryAllByText(/^Tenant: /).length === 0, "the default tenant's page names no tenant");
+});
+
+test("a wrong password on a tenant's page reads as one, and the tenant stays named", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  apiModule.api.signInOptions = async () => ({ ...options("all", "shown", []), tenant: { slug: "acme", name: "Acme Labs" } });
+  const bodies = recordSignIns(401);
+  render(page());
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Username"), "chief");
+  await user.type(screen.getByLabelText("Password"), "wrong{Enter}");
+  await screen.findByRole("alert");
+  assert.equal(screen.getByRole("alert").textContent, locale("auth").invalidCredentials);
+  assert.ok(screen.getByText("Tenant: Acme Labs"));
+  assert.equal(bodies[0].tenant, "acme");
+});
+
+test("a slug no tenant has: the page says so, offers the default tenant's page and no form", async () => {
+  window.history.replaceState(null, "", "/t/nowhere/login");
+  apiModule.api.signInOptions = async () => { throw new APIError("TENANT_NOT_FOUND", { slug: "nowhere" }, "no tenant has this slug", 404); };
+  render(page());
+  const alert = await screen.findByRole("alert");
+  assert.equal(alert.textContent, "This tenant does not exist.");
+  const link = screen.getByRole("link", { name: "Sign in to the default tenant" });
+  assert.equal(link.getAttribute("href"), "/login");
+  assert.ok(screen.queryByLabelText("Password") === null, "no password field");
+  assert.ok(screen.queryByRole("button", { name: "Sign in" }) === null, "no sign-in button");
+  const user = userEvent.setup();
+  for (let i = 0; i < 10 && document.activeElement !== link; i++) await user.tab();
+  assert.ok(document.activeElement === link, "the way out is reachable from the keyboard");
+});
+
+for (const c of [
+  { path: "/login", tenant: undefined, error: new APIError("NOT_FOUND", {}, "not found", 404) },
+  { path: "/login", tenant: undefined, error: new APIError("TENANT_NOT_FOUND", { slug: "" }, "no tenant has this slug", 404) },
+  { path: "/t/acme/login", tenant: "acme", error: new APIError("NOT_FOUND", {}, "not found", 404) },
+]) {
+  test(`a 404 ${c.error.code} on ${c.path} that does not say the page's tenant is missing keeps the form`, async () => {
+    window.history.replaceState(null, "", c.path);
+    apiModule.api.signInOptions = async () => { throw c.error; };
+    const bodies = recordSignIns();
+    render(page());
+    await screen.findByText(locale("auth").signInOptionsFailed);
+    assert.ok(screen.queryByRole("link", { name: "Sign in to the default tenant" }) === null, "no way out offered");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Username"), "chief");
+    await user.type(screen.getByLabelText("Password"), "pw{Enter}");
+    await waitFor(() => assert.equal(bodies.length, 1));
+    assert.equal(bodies[0].tenant, c.tenant);
+  });
+}
+
+test("a tenant's page whose options fail to load keeps the form, which still names the tenant's slug", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  apiModule.api.signInOptions = async () => { throw new Error("network down"); };
+  const bodies = recordSignIns();
+  render(page());
+  await screen.findByText(locale("auth").signInOptionsFailed);
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Username"), "chief");
+  await user.type(screen.getByLabelText("Password"), "pw{Enter}");
+  await waitFor(() => assert.equal(bodies.length, 1));
+  assert.equal(bodies[0].tenant, "acme");
+});
+
+test("the zh page names the tenant in Chinese", async () => {
+  window.history.replaceState(null, "", "/t/acme/login");
+  apiModule.api.signInOptions = async () => ({ ...options("all", "shown", []), tenant: { slug: "acme", name: "Acme Labs" } });
+  await i18n.changeLanguage("zh");
+  try {
+    render(page());
+    await screen.findByText("租户：Acme Labs");
+  } finally {
+    await i18n.changeLanguage("en");
+  }
 });

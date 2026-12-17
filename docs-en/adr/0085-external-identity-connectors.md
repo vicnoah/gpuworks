@@ -97,8 +97,13 @@ Steps 1 and 2 are implemented (2026-11-27; `api.AccessPublic` and `RouteSpec.Sig
 4. The synchronous check interface for password connectors.
 
 <!-- translation-source-sha256: c530de8bfdfdfa54b3af7cc6df73fdc2f9bbeacb7a507f52ced2941ddf916f13 # ADR 0085: External Identity: Plugins Are Identity Connectors, the Core Creates Accounts and Issues Sessions -->
+
 <!-- translation-source-sha256: a9b89a0d37a27045da734b29e4c42fbe8c18e709426c5670c535c0a3536cf009 ## Background -->
+
 <!-- translation-source-sha256: 8aecceac9f0b98a1256b2c8f26811b1375d17e4a07e81ef5ff122bbdc674c59f ## Decision -->
+
 <!-- translation-source-sha256: faf40b805c5bc1b22d8a18f0d7b80320fcc208a69eef6823e055d6e845901ffc ## Extension level -->
+
 <!-- translation-source-sha256: eaeee62586f9665447d7722bc0da9c3226e048659e0d3d461eaedb9575fdadbb ## Trade-offs -->
+
 <!-- translation-source-sha256: 33defda78a449932c780125ae0b0eaeff4bd9c12a65ecd0ce390145c0e8dc7b8 ## Implementation status -->

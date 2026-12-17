@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -426,73 +427,138 @@ func TestServiceRowDTORoundsAllNumericFields(t *testing.T) {
 	}
 }
 
-// TestDeploymentEventsInRangePagesUntilOutOfRange proves the pagination
-// logic: it must keep paging while pages are full and still inside range,
-// and stop as soon as it sees an entry older than sinceMS - without relying
-// on a single flat page-size cap to happen to be big enough.
-func TestDeploymentEventsInRangePagesUntilOutOfRange(t *testing.T) {
-	// Three pages of eventPageSize+1 total entries, IDs descending
-	// (newest first, matching store.DeploymentTimeline's own order), all
-	// within range except the very last (oldest) one.
-	total := eventPageSize*2 + 5
-	all := make([]EventRef, total)
-	for i := 0; i < total; i++ {
-		all[i] = EventRef{ID: uint(total - i), Kind: "state", Data: `{"state":"running"}`, CreatedAtMS: int64(total - i)}
-	}
-	all[total-1].CreatedAtMS = -1 // the oldest entry falls before sinceMS=0
-
-	var calls int
-	svc := New(Deps{
-		Now: func() time.Time { return baseTime },
-		DeploymentEvents: func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
-			calls++
-			start := 0
-			if before != 0 {
-				for i, e := range all {
-					if e.ID == before {
-						start = i + 1
-						break
-					}
-				}
-			}
-			end := start + limit
-			if end > len(all) {
-				end = len(all)
-			}
-			if start >= len(all) {
-				return nil, nil
-			}
-			return all[start:end], nil
-		},
-	})
-
-	got, err := svc.deploymentEventsInRange(context.Background(), 1, 0)
-	if err != nil {
-		t.Fatalf("deploymentEventsInRange: %v", err)
-	}
-	if len(got) != total-1 {
-		t.Fatalf("got %d events, want %d (every entry at/after sinceMS=0, excluding the one before it)", len(got), total-1)
-	}
-	if calls < 2 {
-		t.Fatalf("calls = %d, want at least 2 pages read", calls)
+// timelineFake answers Deps.DeploymentEvents the way the store does: opening
+// the window from sinceMS is recorded as "open since=N", and each read
+// returns the entries written at or after sinceMS (all is newest first),
+// then the page below the before cursor, at most limit long - and at most
+// the timeline's own largest page (500), as store.NormalizeEventTimelineLimit
+// clamps.
+func timelineFake(all []EventRef, calls *[]string) func(context.Context, int64) (DeploymentEventsReader, error) {
+	return func(_ context.Context, sinceMS int64) (DeploymentEventsReader, error) {
+		*calls = append(*calls, fmt.Sprintf("open since=%d", sinceMS))
+		return timelineFakeRead(all, sinceMS, calls), nil
 	}
 }
 
-func TestDeploymentEventsInRangeStopsOnFirstPageWhenAllInRange(t *testing.T) {
-	all := []EventRef{{ID: 3, CreatedAtMS: 300}, {ID: 2, CreatedAtMS: 200}, {ID: 1, CreatedAtMS: 100}}
-	var calls int
-	svc := New(Deps{
-		DeploymentEvents: func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
-			calls++
-			return all, nil
-		},
-	})
-	got, err := svc.deploymentEventsInRange(context.Background(), 1, 0)
+func timelineFakeRead(all []EventRef, sinceMS int64, calls *[]string) DeploymentEventsReader {
+	return func(_ context.Context, _ uint, before uint, limit int) ([]EventRef, error) {
+		*calls = append(*calls, fmt.Sprintf("since=%d before=%d limit=%d", sinceMS, before, limit))
+		if limit <= 0 || limit > 500 {
+			limit = 500
+		}
+		var page []EventRef
+		for _, e := range all {
+			if e.CreatedAtMS < sinceMS || before != 0 && e.ID >= before {
+				continue
+			}
+			if len(page) == limit {
+				break
+			}
+			page = append(page, e)
+		}
+		return page, nil
+	}
+}
+
+// deploymentEventsInRange reads the range as the timeline's time window: it
+// passes the range's start to every read, and pages that window only while
+// pages come back full (GWKS-986). It no longer pages the timeline back from
+// its newest entry looking for the start of the range.
+func TestDeploymentEventsInRangeReadsTheWindow(t *testing.T) {
+	// 1,100 entries in the range, then older history the window leaves out.
+	inRange := 1100
+	var all []EventRef
+	for i := 0; i < inRange+3000; i++ {
+		all = append(all, EventRef{ID: uint(5000 - i), Kind: "state", Data: `{"state":"running"}`, CreatedAtMS: int64(5000 - i)})
+	}
+	sinceMS := int64(5000 - inRange + 1)
+	var calls []string
+	got, err := deploymentEventsInRange(context.Background(), timelineFakeRead(all, sinceMS, &calls), 1)
 	if err != nil {
 		t.Fatalf("deploymentEventsInRange: %v", err)
 	}
-	if len(got) != 3 || calls != 1 {
-		t.Fatalf("got %d events in %d calls, want 3 events in 1 call (page smaller than eventPageSize stops the loop)", len(got), calls)
+	if len(got) != inRange || got[0].ID != 5000 || got[len(got)-1].CreatedAtMS != sinceMS {
+		t.Fatalf("got %d entries (%v .. %v), want the %d in the range, newest first", len(got), got[0], got[len(got)-1], inRange)
+	}
+	want := []string{"since=3901 before=0 limit=500", "since=3901 before=4501 limit=500", "since=3901 before=4001 limit=500"}
+	if strings.Join(calls, "; ") != strings.Join(want, "; ") {
+		t.Fatalf("reads = %v, want %v", calls, want)
+	}
+}
+
+// A range with few entries is one read, however long the history before it.
+func TestDeploymentEventsInRangeIsOneReadForAQuietRange(t *testing.T) {
+	all := []EventRef{{ID: 3, CreatedAtMS: 300}, {ID: 2, CreatedAtMS: 200}, {ID: 1, CreatedAtMS: 100}}
+	var calls []string
+	got, err := deploymentEventsInRange(context.Background(), timelineFakeRead(all, 150, &calls), 1)
+	if err != nil {
+		t.Fatalf("deploymentEventsInRange: %v", err)
+	}
+	if len(got) != 2 || len(calls) != 1 || calls[0] != "since=150 before=0 limit=500" {
+		t.Fatalf("got %d entries in reads %v, want the 2 in the range in one read from 150", len(got), calls)
+	}
+}
+
+// The bound on one request: a range with more folded entries than
+// eventMaxPages pages keeps the newest eventMaxPages*eventPageSize.
+func TestDeploymentEventsInRangeStopsAtItsBound(t *testing.T) {
+	var all []EventRef
+	for i := 0; i < 2600; i++ {
+		all = append(all, EventRef{ID: uint(3000 - i), CreatedAtMS: int64(3000 - i)})
+	}
+	var calls []string
+	got, err := deploymentEventsInRange(context.Background(), timelineFakeRead(all, 0, &calls), 1)
+	if err != nil {
+		t.Fatalf("deploymentEventsInRange: %v", err)
+	}
+	if len(got) != eventMaxPages*eventPageSize || got[0].ID != 3000 || len(calls) != eventMaxPages {
+		t.Fatalf("got %d entries from %d reads, want the newest %d from %d", len(got), len(calls), eventMaxPages*eventPageSize, eventMaxPages)
+	}
+}
+
+// The overview opens the range once and reads every deployment through it:
+// the window's ids are the same for all of them, so they are looked up once
+// per overview, not once per deployment (GWKS-986).
+func TestOverviewOpensTheEventWindowOncePerRequest(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	inv := monitor.Inventory{Deployments: []monitor.DeploymentRef{{ID: 1, Name: "a"}, {ID: 2, Name: "b"}, {ID: 3, Name: "c"}}}
+	var calls []string
+	svc := New(Deps{
+		TSDB: newTestStore(t), Inventory: inventoryFunc(inv), Now: func() time.Time { return now }, NotFound: errNotFound,
+		DeploymentEvents: timelineFake([]EventRef{{ID: 1, Kind: "state", Data: `{"state":"running"}`, CreatedAtMS: now.Add(-time.Minute).UnixMilli()}}, &calls),
+	})
+	if _, err := svc.Overview(context.Background(), time.Hour); err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	since := now.Add(-time.Hour).UnixMilli()
+	read := fmt.Sprintf("since=%d before=0 limit=500", since)
+	want := []string{fmt.Sprintf("open since=%d", since), read, read, read}
+	if strings.Join(calls, "; ") != strings.Join(want, "; ") {
+		t.Fatalf("calls = %v, want one open and one read per deployment: %v", calls, want)
+	}
+}
+
+// An overview with no deployment opens no window; a window that fails to
+// open fails the overview rather than showing it without events.
+func TestOverviewEventWindowWithoutDeploymentsOrFailing(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	var calls []string
+	empty := New(Deps{
+		TSDB: newTestStore(t), Inventory: inventoryFunc(monitor.Inventory{}), Now: func() time.Time { return now }, NotFound: errNotFound,
+		DeploymentEvents: timelineFake(nil, &calls),
+	})
+	out, err := empty.Overview(context.Background(), time.Hour)
+	if err != nil || out.Events == nil || len(out.Events) != 0 || len(calls) != 0 {
+		t.Fatalf("an empty overview = %v events (%v) after %v, want [] and no window opened", out.Events, err, calls)
+	}
+	failure := errors.New("window lookup failed")
+	failing := New(Deps{
+		TSDB: newTestStore(t), Inventory: inventoryFunc(monitor.Inventory{Deployments: []monitor.DeploymentRef{{ID: 1, Name: "a"}}}),
+		Now: func() time.Time { return now }, NotFound: errNotFound,
+		DeploymentEvents: func(context.Context, int64) (DeploymentEventsReader, error) { return nil, failure },
+	})
+	if _, err := failing.Overview(context.Background(), time.Hour); !errors.Is(err, failure) {
+		t.Fatalf("Overview with a failing window = %v, want %v", err, failure)
 	}
 }
 

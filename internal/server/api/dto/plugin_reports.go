@@ -95,8 +95,9 @@ type PluginCatalogEntry struct {
 	MinCoreHint string `json:"min_core_hint,omitempty"`
 	// Installable reports that BestVersion is not installed yet.
 	Installable bool `json:"installable"`
-	// Reason says why nothing newer is installable: the refusal of the
-	// newest build refused; absent when none is.
+	// Reason says why nothing newer is installable: PLUGIN_CLUSTER_UNSUPPORTED
+	// on a cluster member, else the refusal of the newest build refused;
+	// absent when none is.
 	Reason *ProductMessage `json:"reason,omitempty"`
 	// Refused are the builds newer than BestVersion this server refuses,
 	// newest first.

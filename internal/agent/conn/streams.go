@@ -174,7 +174,10 @@ func (w *tunnelWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// handleLogtail streams a container's logs into the stream.
+// handleLogtail streams a container's logs into the stream. On a server that
+// reads end frames (proto.CapLogtailEnd), the lines go through the escaper and
+// a follow that ended by itself, not by the server hanging up, ends with the
+// frame that says why.
 func (c *Conn) handleLogtail(ctx context.Context, ref string, stream *yamux.Stream) {
 	defer stream.Close()
 	if c.handlers == nil {
@@ -188,7 +191,19 @@ func (c *Conn) handleLogtail(ctx context.Context, ref string, stream *yamux.Stre
 		_, _ = stream.Read(buf) // server side is write-only; read unblocks on close
 		cancel()
 	}()
-	_ = c.handlers.StreamLogs(ctx, ref, true, stream)
+	framed := c.ServerAccepts(proto.CapLogtailEnd)
+	var w io.Writer = stream
+	if framed {
+		w = proto.NewLogtailEscaper(stream)
+	}
+	err := c.handlers.StreamLogs(ctx, ref, true, w)
+	var end *proto.LogtailEnd
+	if !framed || ctx.Err() != nil || !errors.As(err, &end) {
+		return
+	}
+	if err := proto.WriteLogtailEnd(stream, *end); err != nil {
+		c.log.Debug("logtail end frame not delivered", "ref", ref, "code", end.Code, "err", err)
+	}
 }
 
 // handleTerminal runs an interactive pty session. Session policy (idle timeout,

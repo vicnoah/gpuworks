@@ -52,6 +52,9 @@ The root [`CLAUDE.md`](../../CLAUDE.md) is authoritative for development convent
 - [Contributing and Documentation Rules](contributing.md)
 
 <!-- translation-source-sha256: eb743876a85e847ebdefb51b66b411b998b97037c5baad253612b08918b2fb63 # Developer Documentation -->
+
 <!-- translation-source-sha256: 116e712dc9b02d99ef386edc93b753e6d38c9b93c55a17c05a0203c929a1f808 ## From Clone to Demo -->
+
 <!-- translation-source-sha256: f103d4e248e7d9def4aad41c74f50845f4a54811390b8ba5024a354b8abf1e41 ## Repository Map -->
+
 <!-- translation-source-sha256: 1945559bc2a92cd79936ba5dbb319b8a03bfab5f72970489d850d3ae46240100 ## Next Steps -->

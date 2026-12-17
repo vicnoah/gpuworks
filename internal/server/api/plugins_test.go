@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -261,6 +262,25 @@ func TestPluginInstallRefusesACompiledModulesID(t *testing.T) {
 	want := `{"code":"PLUGIN_ID_TAKEN","error":"plugin id acme_backup is already used by a built-in module","params":{"id":"acme_backup"}}`
 	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("install = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// On a control-plane cluster member the plugin host refuses installs and
+// upgrades (pluginbridge.RefuseOnCluster): 409 with the literal code and
+// params, the package id empty for an install, whose package is not read.
+func TestPluginInstallAndUpgradeOnAClusterAreConflicts(t *testing.T) {
+	text := "plugin %s is refused on a control-plane cluster: plugins cannot be installed or upgraded on a cluster yet, as the package would be on this member only; nothing changed"
+	for _, tc := range []struct{ path, action, id string }{
+		{"/api/v1/plugins/install?approve=sha256:ab", "install", ""},
+		{"/api/v1/plugins/acme_backup/upgrade?approve=sha256:22", "upgrade", "acme_backup"},
+	} {
+		refusal := messages.NewProductError(messages.ErrorPluginClusterUnsupported, fmt.Sprintf(text, tc.action), map[string]any{"action": tc.action, "id": tc.id})
+		rig := newPluginRig(t, &fakePlugins{err: refusal})
+		rec := rig.do(rig.session, "POST", tc.path, "pkg")
+		want := `{"code":"PLUGIN_CLUSTER_UNSUPPORTED","error":"` + fmt.Sprintf(text, tc.action) + `","params":{"action":"` + tc.action + `","id":"` + tc.id + `"}}`
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("%s = %d %s\nwant %s", tc.path, rec.Code, rec.Body, want)
+		}
 	}
 }
 

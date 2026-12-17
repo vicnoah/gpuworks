@@ -116,11 +116,11 @@ async function openEdit(user: ReturnType<typeof userEvent.setup>, name: string) 
 
 test("the vendors of a cluster's nodes read most first with their counts; no accelerator and no node have their own words", () => {
   const t = i18n.getFixedT("en", "kubernetes");
-  const tCommon = i18n.getFixedT("en", "common") as (key: string) => string;
-  assert.equal(vendorsText(t, tCommon, [{ vendor: "nvidia", nodes: 3 }, { vendor: "ascend", nodes: 1 }, { vendor: "", nodes: 2 }]), `${locale.common.vendor.nvidia} ×3 · ${locale.common.vendor.ascend} ×1 · ${k.vendors.none} ×2`);
-  assert.equal(vendorsText(t, tCommon, [{ vendor: "somenew", nodes: 1 }]), "somenew ×1", "a vendor this UI does not know keeps the server's name");
-  assert.equal(vendorsText(t, tCommon, []), "—");
-  assert.equal(vendorsText(t, tCommon, undefined), "—");
+  const tVendor = i18n.getFixedT("en", "vendor");
+  assert.equal(vendorsText(t, tVendor, [{ vendor: "nvidia", nodes: 3 }, { vendor: "ascend", nodes: 1 }, { vendor: "", nodes: 2 }]), `${locale.vendor.nvidia} ×3 · ${locale.vendor.ascend} ×1 · ${k.vendors.none} ×2`);
+  assert.equal(vendorsText(t, tVendor, [{ vendor: "somenew", nodes: 1 }]), "SOMENEW ×1", "a vendor neither the console nor the server's dictionary names shows its id in capitals");
+  assert.equal(vendorsText(t, tVendor, []), "—");
+  assert.equal(vendorsText(t, tVendor, undefined), "—");
 });
 
 test("editing opens the entry's values; the namespace, server address and state directory are fixed", async () => {

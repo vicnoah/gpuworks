@@ -146,7 +146,7 @@ export function requestOf(values: FormValues, defaults: KubeDefaults | null, poo
 /** What a pre-check is rendered for: the fields that decide where the agents run, what they pull and what they dial. Empty ones take the server's defaults. */
 export function precheckRequestOf(values: FormValues): KubePrecheckRequest {
   const request: KubePrecheckRequest = { server_url: values.server_url.trim() };
-  const optional = { namespace: values.namespace, agent_image: values.agent_image, agent_image_source: values.agent_image_source, node_selector: values.node_selector, image_pull_secret: values.image_pull_secret } as const;
+  const optional = { namespace: values.namespace, agent_image: values.agent_image, agent_image_source: values.agent_image_source, node_selector: values.node_selector, image_pull_secret: values.image_pull_secret, state_dir: values.state_dir } as const;
   for (const [key, value] of Object.entries(optional)) {
     const text = (value ?? "").trim();
     if (text) (request as unknown as Record<string, string>)[key] = text;

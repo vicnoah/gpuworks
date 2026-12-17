@@ -88,10 +88,10 @@ func ConfirmClusterCatchUp(context.Context, []*cluster.Database) (string, string
 	return "", "", 0, enrollmentPlatform()
 }
 
-func RemoveClusterMember(context.Context, *cluster.Database, uint64, func(context.Context, cluster.Member) bool, bool) error {
+func RemoveClusterMember(context.Context, *cluster.Database, uint64, func(context.Context, cluster.Member) bool, MemberRetirement, bool) error {
 	return enrollmentPlatform()
 }
 
-func ReplaceClusterMember(context.Context, *cluster.Database, uint64, uint64, func(context.Context, cluster.Member) bool, bool) error {
+func ReplaceClusterMember(context.Context, *cluster.Database, uint64, uint64, func(context.Context, cluster.Member) bool, MemberRetirement, bool) error {
 	return enrollmentPlatform()
 }

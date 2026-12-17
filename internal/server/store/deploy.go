@@ -305,8 +305,8 @@ func (s *Store) SetDeploymentState(id uint, state DeploymentState) error {
 }
 
 // DeleteDeployment removes a deployment after its instances have been torn
-// down by the controller. Instance events are deployment-owned history and are
-// removed together with the deployment; its names stay behind in
+// down by the controller. Its instances' events stay, as history that only
+// retention removes (deleteInstancesTx); its names stay behind in
 // DeletedDeployment for the usage and statistics it leaves.
 func (s *Store) DeleteDeployment(id uint) error {
 	var gone deletedDeployment
@@ -782,7 +782,8 @@ func (s *Store) addPhaseSummary(params map[string]any, inst *Instance, prevState
 	}
 }
 
-// DeleteInstance removes an instance (after the agent confirms teardown).
+// DeleteInstance removes an instance (after the agent confirms teardown):
+// deleteInstancesTx with one instance.
 func (s *Store) DeleteInstance(uuid string) error {
 	inst, err := s.InstanceByUUID(uuid)
 	if err != nil {
@@ -791,7 +792,7 @@ func (s *Store) DeleteInstance(uuid string) error {
 	var removals []InstanceEvent
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		removals, err = deleteInstanceRecords(tx, inst)
+		_, removals, err = deleteInstancesTx(tx, []uint{inst.ID})
 		return err
 	}); err != nil {
 		return err
@@ -801,28 +802,6 @@ func (s *Store) DeleteInstance(uuid string) error {
 	}
 	s.Bus.PublishChange("instance", uuid, "deleted")
 	return nil
-}
-
-// deleteInstanceRecords removes an instance row and its per-instance payloads.
-//
-// Instance events are deliberately NOT deleted: they are append-only history,
-// not current state. Deleting a deployment says something about the live
-// configuration, not about whether the failure it recorded ever happened - and
-// the log store already keeps its copy regardless, so erasing the events left
-// the logs of a failure without the events that explain it. Retention bounds
-// the table instead (see RetentionSweep).
-//
-// It returns the INSTANCE_REMOVED event it wrote, if any, for the caller to
-// observe once the transaction commits.
-func deleteInstanceRecords(tx *gorm.DB, inst *Instance) ([]InstanceEvent, error) {
-	if err := acrossTenants(tx).db.Where("instance_id = ?", inst.ID).Delete(&InstanceModelFile{}).Error; err != nil {
-		return nil, err
-	}
-	removed, err := recordInstanceRemoved(tx, inst)
-	if err != nil {
-		return nil, err
-	}
-	return removed, acrossTenants(tx).db.Delete(&Instance{}, inst.ID).Error
 }
 
 // AddInstanceEventCode appends a locale-independent timeline event. Params are

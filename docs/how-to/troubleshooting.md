@@ -10,6 +10,18 @@
 
 ## 先看哪里
 
+按故障现象快速分流到本文对应小节：
+
+```mermaid
+flowchart TD
+    S["遇到故障"] --> C{"属于哪一类现象？"}
+    C -->|"节点离线 / 连接中 / K8s·Slurm 未加入"| N["连接与接入排查<br/>• 节点一直连接中或不上线<br/>• K8s / Slurm 节点未加入<br/>• 节点掉线自愈与 recovery"]
+    C -->|"GPU 为 0 / 厂商工具未响应 / dGPU 不可用"| G["加速卡与运行时排查<br/>• GPU 探测与健康状态<br/>• 运行时初始化 / runveil<br/>• dGPU 能力 unavailable"]
+    C -->|"模型下载卡住 / 镜像拉取失败"| M["模型与镜像获取排查<br/>• 模型下载卡住或目录不完整<br/>• 镜像拉取失败与仓库限流"]
+    C -->|"部署被拒 / 调度不上 / 启动失败或 OOM"| D["部署与实例排查<br/>• 部署被拒与显存估算不足<br/>• 实例启动超时 / OOM / 重启<br/>• 多机 NCCL / RDMA / Sleep·Wake"]
+    C -->|"网关 401·404·503 / 流式截断或变慢"| W["网关与性能排查<br/>• 网关返回 401、404、503<br/>• 反代后流式攒批或长请求截断<br/>• server 卡顿报告与诊断包"]
+```
+
 1. 记下故障时间、节点或部署名称、错误原文。
 2. 在下表对应入口查看状态和证据，再到同名症状小节处理。
 3. 修复后重复原来的连接、部署或调用，确认目标恢复；保存仍未消除的错误，继续缩小原因范围。
@@ -109,7 +121,7 @@ gpuworks-agent doctor --connectivity --state /opt/gpuworks --json
 
 - `GET /api/v1/agent/rejects` 返回最近被拒的连接：`token_prefix`（token 前 8 位）、`reason`、`remote`、`at`；
   只在内存里保留最近 64 条，重启即丢。`bad_token` 对应不到节点，所以只在这里和 server 日志
-  （`agent session failed`）里可见；节点详情「最近拒绝」只记录 `proto_mismatch`。
+  （`agent session failed`）里可见；节点详情「最近拒绝」只记录 `proto_mismatch` 与 `growth_refused`。
 - 收到 reject 后 agent 固定等 5 分钟才重连（普通断线从 1 秒翻倍退避到 30 秒；server 回带 `Retry-After` 的 503 时按它等，见[控制面集群](../explanation/control-plane-cluster.md#故障时的行为)）；systemd 安装的节点修好后可执行 `sudo systemctl restart gpuworks-agent` 立即重连，其他安装方式按对应方式重启 agent。接入方式见[接入节点](connect-nodes.md)。
 
 **可能原因**
@@ -137,6 +149,11 @@ gpuworks-agent doctor --connectivity --state /opt/gpuworks --json
    与当前 agent 同用一个身份。识别靠 agent 握手时带的进程实例标识，至少一方是当前版本才会上报；两个都是旧版 agent 时
    server 日志里没有这条记录，只能按上面的现象和两台主机上的进程排查。
    停掉多余的 agent；克隆出来的主机删掉复制来的 state 目录，作为新节点重新接入。同一节点每小时最多记一次。
+7. `growth_refused`：整台服务端当前不接受新节点：禁止增长，或处于只读、锁定（由设限的模块决定，控制台顶部有提示），而这个节点虽然已经登记、拿到了令牌，却从未接入过；
+   首次接入就是增长，所以它的第一次连接被拒，detail 是限制的说明。节点停在「连接中」，详情「最近拒绝」显示这个原因；agent 日志
+   `server rejected connection` 带 `reason=growth_refused`、限制的 `code` 和下一步说明。主机上不需要改动：限制解除后，agent 在下一次
+   重试时自动接入（至多约 5 分钟），Server 发起连接的节点在下一次重拨时接入。接入过的节点不受影响，照常重连。见
+   [ADR 0131](../adr/0131-growth-refused-platform-limit.md) 的 2026-12-11 修订。
 
 时钟偏差**不是** reject 原因：握手里没有时间戳校验，`server_dial` 的 HMAC 只签一次性 nonce，不含时间。
 server_dial 节点的密钥不符时 agent 报 `invalid server_dial proof`。
@@ -163,9 +180,11 @@ kubectl -n <namespace> logs ds/gpuworks-agent
 | `get daemonset` 的 DESIRED 是 0 | 节点选择器没有选中任何节点：`kubectl get nodes --show-labels` 核对标签 | 编辑条目修正节点选择器（留空表示所有节点），改动要重新应用才进入集群，见[接入](connect-kubernetes.md#接入)与[修改集群条目](connect-kubernetes.md#修改集群条目)；云账号接入的条目改的是节点池 |
 | agent Pod 在运行，但节点不出现，agent 日志反复连接失败 | `kubectl -n <namespace> logs ds/gpuworks-agent` 里的连接错误；节点上能否访问「管理节点接入地址」 | 地址必须是集群节点能解析、能访问的（agent 用节点自己的 DNS，不能写集群内的 Service 名；agent 主动外连，不需要节点入站端口）。地址在条目创建后不能改，要改就删掉条目重建，见[接入](connect-kubernetes.md#接入)；连通性的通用检查见上一节 |
 | agent Pod 在运行、已连上 server，但节点不出现，或出现后又消失 | `describe pod <agent-pod>` 的 Events 里有 Warning `GpuworksEnrollRefused`：注册被拒绝，事件里写明原因（`node_taken`、`unknown_token`、`other_cluster`）和处理办法；没有这条事件、日志里也没有拒绝时，多半是节点没有受支持的加速卡，agent 待命不注册 | `node_taken`：同集群的另一个条目占着这个节点，等它在该节点离线超过 15 分钟，或调整两个条目的节点选择器；`unknown_token`：接入令牌被吊销，重新创建条目；`other_cluster`：令牌属于另一个集群。详见[加速卡厂商：自动识别](connect-kubernetes.md#加速卡厂商自动识别)。事件需要 manifest 的 Role 里有 `events` 的 `create`，旧 manifest 重新应用后才有，没有时只是看不到事件 |
+| agent Pod 反复 `CrashLoopBackOff` 或启动即退出，节点不加入（或原先共用默认目录串号运行的节点升级后离线） | `describe pod <agent-pod>` 的 Events 里有 Warning `GpuworksHostAgentConflict` 或 `GpuworksStateDirLocked`（`Last State` 的终止消息与 agent 日志里是同样内容）；「外部平台」页对应集群详情与预检 / 接入后检查也会直接显示冲突节点或 `HOST_AGENT_CONFLICT`（云账号折叠态同时汇总为告警徽标）：`GpuworksHostAgentConflict` 表示状态目录（默认 `/opt/gpuworks`）里已有宿主机安装的 `gpuworks-agent.conf`（或检查该路径出错）；`GpuworksStateDirLocked` 表示目录里的 `agent.lock` 正被占用，可能是宿主机 agent 在运行，也可能是滚动更新 / 强制删 Pod 时上一个 agent Pod 尚未完全退出 | `GpuworksHostAgentConflict`：在节点上卸载宿主机 agent（`gpuworks-agent uninstall`；若宿主机 agent 已停用且二进制已删，直接删除报错里的 `gpuworks-agent.conf`）并在控制台删除对应独立节点，或删掉集群条目改用单独的状态目录（如 `/opt/gpuworks-kube`）重建，见[接入](connect-kubernetes.md#接入)。`GpuworksStateDirLocked`：节点上没有宿主机 agent、只是旧 Pod 尚未退出时，等 kubelet 自动重启即可恢复；若确实跑着宿主机 agent，按同样办法卸载或换状态目录。写事件同样需要 manifest 的 Role 里有 `events` 的 `create` |
 | 节点在线，GPU 设备上有「GPU 设备为软隔离」标签 | 节点详情「基础信息」里的标签和下面的原因、命令 | 不是故障：集群用 HAMi 等 device plugin 取代了 NVIDIA 的，NVIDIA 容器工具包又处在 CDI 模式，实例能跑，但 Pod 看得到节点的全部 GPU 设备、只有 CUDA 被 `CUDA_VISIBLE_DEVICES` 限制。需要严格隔离时按标签里的命令改，见[加速卡厂商：自动识别](connect-kubernetes.md#加速卡厂商自动识别) |
 | 节点在线，但被平台停止调度，悬停「已停止调度」说 agent 连不上容器运行时（`runtime_unreachable`）或运行时没能准备好（`runtime_setup_failed`）；新部署评估为 `node_cordoned`，节点上的实例提示无法启动、检查或删除，删除一直停在「删除中」 | agent 日志里的 `kube runtime unavailable` 及其错误：`runtime_unreachable` 是连不上 API server 或它返回 5xx / 429（在节点上试 `kubectl get --raw /readyz`，或 `curl -k https://<API server>/readyz`）；`runtime_setup_failed` 是 API server 拒绝（如 403，ServiceAccount 的 RBAC 不全）、API server 的证书 Pod 不信任、Pod 缺 `GPUWORKS_KUBE_*` 环境变量、kubelet 用的不是 containerd，或准备主机工具失败 | 两种情况 agent 都一直在重试（间隔从 5 秒翻倍到 1 分钟，带随机抖动），探测通过后自动重启并装上运行时，下一次上报平台自动恢复调度，等待中的删除随之完成，不用手动重启。`runtime_unreachable`：恢复集群的 API server。`runtime_setup_failed`：按日志里的错误修好（RBAC 随 manifest 下发，重新应用即可）；缺环境变量时要重新应用 manifest，Pod 重建后才生效。运行时恢复之前删除不会被确认，因为 Pod 可能还在不通的 API 后面运行；确定节点上已没有该实例的 Pod 时，可以强制删除部署 |
 | 实例起来了，但经网关访问不通、端口像被「吃掉」，或集群里有 NodePort 服务 | 条目的引擎端口段（默认 `40000-42767`）是否与集群的 NodePort 范围（默认 `30000-32767`，由 API server 的 `--service-node-port-range` 决定）重叠 | kube-proxy 会把发往本机地址的 NodePort 流量转走。编辑条目改引擎端口段，保存后立即生效，已在跑的实例保持原端口、之后分配的端口用新范围，保存响应会列出落在新范围之外的运行中实例（`KUBE_ENGINE_PORTS_OUTSIDE`），见[接入](connect-kubernetes.md#接入)与[修改集群条目](connect-kubernetes.md#修改集群条目) |
+{.full-width}
 
 修好后确认节点出现在「计算节点」页且在线。以上都对不上时，保留 `describe pod` 的 Events 与 agent 日志，见本页末尾「仍未解决？」。
 
@@ -200,6 +219,7 @@ tail -n 50 <安装目录>/slurm-check.log
 | 节点被 Slurm drain 或 down，检查没有在它上面运行（集群行里该节点的 Slurm 状态写着 `drained`、`down`） | 在 Slurm 管控节点上 `scontrol show node <节点>` 看 `State` 与 `Reason`；`Reason` 为 `gres/gpu count reported lower than configured` 是 `gres.conf` 里缺这台节点的 gpu 行 | 处理掉原因后 `scontrol update nodename=<节点> state=resume`；缺 `gres.conf` 行的在 Slurm 管控节点上补一行、`scontrol reconfigure` 再 resume（E-HPC 集群用「检查并应用」一并处理，会补行并恢复被扣住的节点）；down 的节点先查 slurmd |
 | 节点在线，但被停止调度（原因 `slurm_node_unavailable`），或部署一直排队 | 节点详情的运行时一栏给出 Slurm 自己的原因和手工恢复的步骤，命令可以直接复制 | 按那里的步骤恢复；Slurm 恢复后平台自动解除，运维手动设的停止调度不受影响，见[接入 Slurm 集群](connect-slurm-nodes.md#运行时能看到什么) |
 | 「检查并应用」置灰，或提示做不了 | 悬停写原因（`operation_blocked`）：不是从云账号集群创建的、账号已删除、驱动不能在 Slurm 管控节点执行命令、账号的集群列表里没有它、集群列表还在读取或读取失败、集群不是 Slurm、令牌已吊销 | 按原因处理；云账号的 RAM 权限要有 `ehpc:ListClusters`、`ehpc:GetCluster` 和云助手的几项，见[租用云 GPU · 阿里云](rent-cloud-gpus.md#阿里云)；也可以用 Slurm 管控节点上的接入命令 |
+{.full-width}
 
 修好后确认节点出现在「计算节点」页且在线。以上都对不上时，保留 Slurm 管控节点的接入命令输出、`scontrol show config | grep -i HealthCheck` 与节点上的 `slurm-check.log`，见本页末尾「仍未解决？」。
 
@@ -220,6 +240,7 @@ grep -E 'closed business admission|candidate material proof (failed|succeeded)' 
 | 代码 `proof_missing`，日志里没有 `closed business admission` | 成员刚启动，还没有完成第一次资格确认 | 等几秒；一直不变再看同一条日志里的 `failure_stage` |
 | 多个成员同时拒绝：响应头先有一次 `proof_expired`，之后一直是 `proof_missing`；日志 `closed business admission caller=proof_expired` | 这些成员的资格确认完成不了，手里的确认用完了 | 看这些成员日志里 `candidate material proof failed` 一行的 `failure_stage` 和 `err_class` 定位原因。“成员已被撤销但仍在数据库的成员集合里”不是原因：这一版里撤销只发生在从备份恢复时，恢复出来的是只有一个成员的集群，其余成员重新加入 |
 | 三个成员同时一直回 `proof_missing`；日志 `candidate material proof failed` 的 `failure_stage=consumer_references`，物料同步报 `benchmark-input material: material reference escapes its managed directory` 或 `required material files are missing: benchmark-input benchmark-artifacts/engine:` | 旧版本把评测的 `tokenizer_ref` 都当作 server 的文件：创建评测时直接填了 server 上评测物料目录以外的路径、用了目标自带的分词器（`engine:`）或节点上的路径，复制库里的这一行让每个成员的资格确认都失败 | 升级到不把这些引用当物料的版本，下一轮资格确认后成员恢复，不需要删数据。升级后日志里的 `benchmark runs name a server tokenizer file that is not a managed upload or fetch` 列出条数和一个评测 ID：其中还在排队的评测执行时只在 leader 自己的磁盘上读这个路径，读不到只让它自己失败，按需取消或删除；新建评测时 server 发起的负载只能用经上传得到的分词器，否则回 400 `BENCHMARK_TOKENIZER_NOT_MANAGED` |
+{.full-width}
 
 
 ## 节点掉线后的自愈与 recovery
@@ -279,7 +300,10 @@ SSH 恢复通常执行 `systemctl restart gpuworks-agent`，没有 unit 时用 n
 
 **unit 属于另一个 server**
 
-错误码为 `AGENT_INSTALL_FOREIGN_SERVER`，错误原文写出另一个 server 的地址。所有安装共用 `gpuworks-agent` unit 名，后装的会覆盖先装的；恢复不会重启或重装正在运行的他人 unit。
+> [!WARNING]
+> 所有 systemd 安装共用 `gpuworks-agent` unit 名，停止并重装会直接接管该节点并导致原 server 上的对应节点离线。请先确认另一个 server 已不再使用这台主机，再执行以下操作。
+
+错误码为 `AGENT_INSTALL_FOREIGN_SERVER`，错误原文写出另一个 server 的地址。恢复不会重启或重装正在运行的他人 unit。
 
 确认那个 server 已不再使用这台主机后：
 
@@ -736,6 +760,10 @@ API 的 `schedulable` 字段就是它，界面与调度都读这一个字段，�
 | 昇腾 | `npu-smi info`，非 OK 时再 `npu-smi info -t health -i <NPU> -c <Chip>` | Health 为 Warning → 告警；Alarm / Critical → 故障；错误码与错误信息原样展示，含义查华为文档 |
 | 海光 | 驱动 sysfs `/sys/bus/pci/devices/<BDF>/ras/`（与 `hy-smi --showrasinfo all`、`--showpagesinfo` 同源，不起进程） | `umc_err_count` 的 `ue` > 0 → 显存故障；其他模块（gfx、sdma 等）`ue` > 0 → 厂商故障；`gpu_vram_bad_pages` 有 P（待退役）→ 待复位，有 F（退役失败）→ 显存故障，只有 R（已退役）→ 历史记录；`ce`（可纠正）只作依据。驱动没有 RAS 文件时不判定 |
 | 所有厂商（PCIe） | 卡到根端口路径上各设备的 sysfs：`current/max_link_speed`、`current/max_link_width`、`aer_dev_{correctable,nonfatal,fatal}`（不起进程；判断端口类型要读配置空间，需 root） | 某段链路的通道数低于两端都支持的值 → PCIe 链路降级（告警）；速率低于两端都支持的值也算，但只在卡被本节点实例使用且不在休眠时判断（空闲卡和交换芯片上行口会主动降速，K100 的交换芯片上行口空闲时是 2.5/8 GT/s）；连续 3 次才判、连续 3 次正常才恢复；虚拟机里只看卡自己这一段。AER 计数以 agent 启动时为基准，只看增量：新的非致命错误 → PCIe 可恢复错误（告警，15 分钟无新错误自动恢复）；新的致命错误 → PCIe 致命错误（故障，直到之后这张卡的运行时检查通过）。固件接管错误处理（firmware-first）的平台计数恒为 0，看不出问题 |
+{.full-width}
+
+> [!CAUTION]
+> **硬件复位（如 `ppu-smi -r`、`nvidia-smi --gpu-reset`）会强制中断该卡上的所有计算进程**；若复位失败需要重启宿主机，还会影响整机其他业务。执行复位前务必先驱逐或停止该卡上的所有工作负载。
 
 **怎么复核与处理**：使用健康状态说明中按该卡 PCI 地址生成的复核命令。以下以 PPU 待复位为例，
 `0000:7e:00.0` 要替换为自己的卡地址。
@@ -915,9 +943,10 @@ nerdctl 同样用 `--filter label=…`，加上 agent 使用的 `-n <namespace>`
 - server_dial 节点不知道管理节点地址，容器上没有 `gpuworks.server`，用 `gpuworks.state-dir` 区分。
 - 标签在创建容器时写入：升级 agent 之前已在运行的容器没有标签，实例重建后才有。
 - runveil 容器本来就在各自的 state 目录下，互不可见，用 `gpuworks-agent runveil --state <目录> ps -a` 分别查看。
-- 孤儿容器清理（server 设置 `orphan_cleanup`，默认关闭）按容器名前缀 `gpuworks-` 判断，不看标签：
-  多个 agent 共用一个 docker 或 nerdctl 时打开它，会删掉其他 agent 的容器。
 - 多套管理节点各自调度，互不知道对方占用了哪些卡，可能把同一张卡排满，需要手工错开各自使用的卡。
+
+> [!CAUTION]
+> **多 agent 共用同一个 Docker / nerdctl 守护进程时切勿开启 `orphan_cleanup`**。server 的孤儿容器清理设置（`orphan_cleanup`，默认关闭）只按容器名前缀 `gpuworks-` 匹配、不检查归属标签，开启后会误删同一宿主机上其他 agent 管理的正在运行的推理容器。
 
 ## 模型下载卡住、失败或目录不完整
 
@@ -947,12 +976,12 @@ message 为 `insufficient disk space at <path>: available=… required=…`。
 **站点不可达，或所有来源被禁止**
 
 - `list files:` 表示获取文件列表失败，HTTP 错误带 `http <状态码>`；`download <path> from <url>:` 表示下载失败，HTTP 错误带 `unexpected status <状态码>`。核对日志中的 host 和节点到站点的网络。
-- 国内网络可在 **设置 → 镜像与模型拉取** 配置代理或站点规则，将 `https://huggingface.co` 指向可用镜像站或内网代理；用规则抽屉的 **测试连通** 验证。见[配置示例](configure-pull-settings.md#常见网络配置示例)。
+- 国内网络可在 **设置 → 在线拉取** 配置代理或站点规则，将 `https://huggingface.co` 指向可用镜像站或内网代理；用规则抽屉的 **测试连通** 验证。见[配置示例](configure-pull-settings.md#常见网络配置示例)。
 - `weights_fetch_forbidden` / 409 `WEIGHTS_FETCH_FORBIDDEN` 表示适用于该节点的规则禁止了所有候选（关闭回源且无替代地址）。调整规则，或在已有模型的节点登记路径、使用共享存储。
 
 **私有或 gated 仓库返回 401 / 403**
 
-在 **设置 → 镜像与模型拉取 → [凭据](configure-pull-settings.md#凭据)** 为 `huggingface.co` 添加 token。
+在 **设置 → 在线拉取 → [凭据](configure-pull-settings.md#凭据)** 为 `huggingface.co` 添加 token。
 此方式只确认过 Hugging Face，ModelScope 私有仓库尚未验证。无凭据时，401 / 403 会使当前地址冷却并切换候选，全部失败才变为 `failed`。
 
 **登记后缺少元数据**
@@ -1033,7 +1062,7 @@ message 为 `insufficient disk space at <path>: available=… required=…`。
 
 ### 来源被禁止，或修改设置后重试
 
-在 **设置 → 镜像与模型拉取 → 来源规则** 修改镜像站；规则不合法返回 `PULL_SETTING_INVALID`。
+在 **设置 → 在线拉取 → 来源规则** 修改镜像站；规则不合法返回 `PULL_SETTING_INVALID`。
 适用于该节点的规则若没有替代地址、又关闭回源，就没有候选可用：
 
 - 镜像操作返回 `IMAGE_SOURCE_FORBIDDEN`。
@@ -1114,12 +1143,13 @@ runveil（udocker）节点拉取镜像时，agent 日志（`<state>/agent.log`�
 | `MANUAL_COMMAND_RANK_BLIND` | 400 | 多机或 PD 部署的手工命令由所有 rank 共用，却没有引用能区分 rank 的变量（`params.missing` 列出缺少的变量名）。多机要引用 `${GPUWORKS_NODE_RANK}` 或 `${GPUWORKS_HEADLESS}`，PD 要引用 `${GPUWORKS_PD_ROLE}`；从部署页「编辑命令文本」得到的脚本初稿已经引用。已存下的部署不受影响 |
 | `COMMAND_OVERRIDE_RANK_BLIND` | 400 | 多机或 PD 部署在 `engine` 或 `image-entry` 模式下覆盖了 Cmd：这段参数会原样交给每个 rank，没有变量能区分它们。清空 Cmd 覆盖，或改用手工命令。 |
 | `DISTRIBUTED_*`、`REPLICAS_*`、`MASTER_PORT_INVALID` | 400 | 多机 / 副本参数不合法 |
+{.full-width}
 
 **显存不足**（`schedule` 原因码，见评估响应与 `schedule.explain`）：
 
 | 原因码 | 含义 |
 |---|---|
-| `no_fit` | 每卡启动固定需求 > 可用显存；参数含 `required_gib`、`available_gib`、`tp`、`gpu_memory_utilization`，卡与平台外进程共用时另带 `foreign_gib`（外部进程占用）与 `foreign_headroom_gib`（留出的余量；部署策略不留余量时不带，大小在「设置 › 节点与部署 › 部署」调整） |
+| `no_fit` | 每卡启动固定需求 > 可用显存；参数含 `required_gib`、`available_gib`、`tp`、`gpu_memory_utilization`，卡与平台外进程共用时另带 `foreign_gib`（外部进程占用）与 `foreign_headroom_gib`（留出的余量；部署策略不留余量时不带，大小在「设置 › 推理服务 › 部署」调整） |
 | `insufficient_empty_gpus` / `insufficient_shared_gpus` | 空闲整卡 / 可共享的卡不够 |
 | `external_resource_unavailable` | 节点所在的平台（例如 ZStack Cloud 的 GPU 租约）没有为副本要用的卡预留底层资源，副本没有启动；参数给出 `node` 和 `gpus`（多机部署另有 `rank`）。平台返回的原文写在 server 日志 `external resource reservation refused` 里。控制器会退避后再试（这台节点排到候选末尾约 2 分钟，节点状态上报约 20 秒内不再触发这个部署），同样的拒绝在等待窗口内只记一次。一直失败时到该平台上检查这台节点的 GPU 分配。只有平台的拒绝记这一条（平台拒绝了写入或没有应答、卡已分配、卡被另一台主机或未完成的操作占着）；本地数据库或租约账本出错不算平台拒绝，不记这条，这一轮调和失败并重试，原因写在 server 日志里 |
 | `pinned_gpus_too_few` | 手动放置的单机部署钉住的整卡同时放不下它的副本数（例如在扩容功能加上这项检查之前扩的容）：能放下的副本已在运行，其余的永远启动不了。参数同 `PINNED_GPUS_TOO_FEW`，另有 `node`。减少副本数、多钉几张卡，或改成自动放置 |
@@ -1146,6 +1176,7 @@ runveil（udocker）节点拉取镜像时，agent 日志（`<state>/agent.log`�
 | `count_limit_reached` | 再启动一个副本会超出扩展给部署所在租户推的计数上限（参数 `dimension`、`limit`、`used`、`asked`，按卡型的上限另有 `gpu_model`）；副本等待，平台什么都不预留、不写。运行中的实例不受影响；租户的用量下降（缩容、删除别的部署）或上限调高后自动继续。`GET /api/v1/limits` 给出租户每个上限的已用与超出量 |
 | `image_source_forbidden` | 节点适用的拉取来源规则让镜像无处可拉（参数 `node`、`image`），见[镜像拉取失败](#镜像拉取失败) |
 | `partition_unavailable` | 需要 dGPU 后端但节点没有就绪的，见 dGPU 一节 |
+{.full-width}
 
 启动固定需求 = 权重 / TP + 多模态编码器 / TP + 预留，**不含 KV**；容量 = 显存 × `gpu_memory_utilization`
 （dGPU 时改为：需求取显存上限加预留，容量取卡上剩余可用显存）。所以 `no_fit` 时：增大 TP、提高 `gpu_memory_utilization`、选显存更大的节点，或停掉 / 休眠
@@ -1204,7 +1235,7 @@ agent 会等待超时的 `run` 返回并删除它创建的容器；最多等待 
 
 多机 follower 对应 `headless worker readiness timed out`。大模型加载、内核编译或 CUDA graph 捕获较慢时，先看日志是否持续推进；若在正常推进，增大启动健康检查预算：
 
-- 集群默认 **1800 秒**：在 **设置 → 节点与部署 → 部署** 修改。
+- 集群默认 **1800 秒**：在 **设置 → 推理服务 → 部署** 修改。
 - 推理模板：档位写 `start_timeout_sec`（同样 60–86400 秒）代替集群默认，给首次启动很长的配方用，见 [推理目录语法](../reference/inference-catalog-spec.md)。
 - 单个部署：在部署表单 **运行环境 → 启动超时** 设置 `start_timeout_sec`，范围 **60–86400 秒**，取代以上全部；留空使用自动预算，表单占位符显示当前会用的值。
 
@@ -1316,7 +1347,7 @@ SGLang 默认的 `/health` 会向调度器提交一个只生成 1 个 token 的�
 
 | 状态 | code | 原因与处理 |
 |---|---|---|
-| 401 | `INVALID_API_KEY` | 缺 `Authorization: Bearer <key>`、key 已删或无效。`/v1` 默认要求 key，库里**一个 key 都没有**时同样拒绝所有请求；确实需要无 key 访问时，由管理员在**设置 → 安全**打开「接受不带令牌的 /v1 推理请求」（`inference_open_access`） |
+| 401 | `INVALID_API_KEY` | 缺 `Authorization: Bearer <key>`、key 已删或无效。`/v1` 默认要求 key，库里**一个 key 都没有**时同样拒绝所有请求；确实需要无 key 访问时，由管理员在**设置 → 网络与安全 → 安全**打开「接受不带令牌的 /v1 推理请求」（`inference_open_access`） |
 | 403 | `USER_DISABLED` | key 有效，但它所属的账号已停用；由管理员在账号管理里重新启用，key 不用换 |
 | 400 | `MODEL_REQUIRED` | 请求体没有 `model` |
 | 404 | `MODEL_NOT_FOUND` | 模型名不是部署的 served name（`GET /v1/models` 可列出），或部署已停止 |
@@ -1332,8 +1363,10 @@ SGLang 默认的 `/health` 会向调度器提交一个只生成 1 个 token 的�
 | 503 + `Retry-After: 2` | `DATA_LANE_UNAVAILABLE`（`message` 含 `agent session did not accept the stream within 5s`） | 节点的会话在 5 秒预算内没有接受这条流（在它的控制通道或数据通道上开流超时）；**可重试**。多见于 agent 刚重连；没有重连、但会话卡住时也会出现 |
 | 503 + `Retry-After: 2` | `DATA_LANE_UNAVAILABLE`（`message` 含 `data lane closed under an open stream`） | 请求已经发到节点、还没收到响应时数据通道断开；**可重试**。响应开始返回之后才断开的，客户端看到的是被截断的响应 |
 | 503 + `Retry-After: 2` | `PD_PREFILL_UNAVAILABLE` | PD 部署没有可用的 prefill 实例 |
+| 503 | `PD_DECODE_UNAVAILABLE` | PD 部署的 prefill 实例能接收请求，但 decode 实例已失败并停止重试；看该部署的 decode 实例并重试 |
 | 502 | `UPSTREAM_UNAVAILABLE` | 到引擎的隧道或连接失败，查节点在线性和引擎日志 |
 | 413 | `REQUEST_TOO_LARGE` | 超过 `--proxy-max-body-bytes`（默认 256 MiB） |
+{.full-width}
 
 只有数据通道不可用、实例中途停止（`INSTANCE_UNAVAILABLE`）和 PD 无 prefill 三类 503 带 `Retry-After: 2`，server 停止（`SERVER_RESTARTING`）带 `Retry-After: 10`；休眠和启动中的 503 需要先处理实例，而不是重试。
 数据通道机制见 [ADR 0024](../adr/0024-data-lane-no-ctrl-fallback.md)。其余差异见[OpenAI 兼容网关](../reference/openai-gateway.md)。
@@ -1390,6 +1423,7 @@ SGLang 默认的 `/health` 会向调度器提交一个只生成 1 个 token 的�
 | `WAKE_YIELD_BLOCKED` | 409 | 让位唤醒做不到，什么都没改：`params.occupants` 里有不可休眠的部署、PD 最后一个醒着的角色或平台外进程；改为等位，或手动处理占用者 |
 | `SLEEP_HOST_MEMORY_INSUFFICIENT` | 409 | L1 休眠需要把权重搬进主机内存，可用内存减去余量（总量的 5% 与 4 GiB 中较大者）放不下；`params` 含 `node`、`need_gib`、`available_gib`，改用 L2 |
 | `SLEEP_MEMORY_LIMIT_INSUFFICIENT` | 409 | 实例带容器内存上限，L1 休眠搬进引擎进程的权重份额加上已占用的 CPU KV 层与引擎进程自身的内存（目前没有引擎声明，按 0 计）超过上限，容器会被 OOM 杀掉；`params` 含 `node`、`limit_gib`、`need_gib`，改用 L2 或调高部署的内存上限 |
+| `SLEEP_WAKE_IN_FLIGHT` | 409 | 要休眠的实例还在从休眠中唤醒：已下令醒来，引擎仍上报休眠级别。这时给它下的休眠会按唤醒之前的上报被当作已落地，卡被当作已腾出、别的部署被唤醒到上面，而引擎正在把卡要回来，所以这些实例不睡。休眠一个副本时整条被拒绝，什么都没改；休眠整个部署或一个 PD 角色时其余副本照常休眠，这些实例在响应的 `held_back` 里逐条带这个码。`params.instances` 是这些实例，`waited_sec` 是唤醒已下达多少秒（说不出时不出现），`limit_sec` 是唤醒的期限；让位唤醒里出现时带 `occupants`。等它们醒来后再试；唤醒超过期限（10 分钟）还没落地按失败处理，休眠照常执行，时间线记 `WAKE_NOT_LANDED`。定时计划的休眠会自己跟进，驻留仲裁也会等它开始服务再判断 |
 | `SCHEDULE_INVALID` | 400 | 定时计划的某个字段不合法：`params.field`、`params.reason` 指出哪一项（周几、时间格式 `HH:MM`、休眠级别、副本数 1–32、动作） |
 | `SCHEDULE_TIMEZONE_UNKNOWN` | 400 | server 不认识这个时区名；用 IANA 名（如 `Asia/Shanghai`），留空则用 server 时区 |
 | `SCHEDULE_REPLICAS_MANUAL_PLACEMENT` | 400 | 手动放置的多机或 PD 部署不能定时改副本数；先用 `PUT /deployments/{id}/placement-mode` 切到自动放置。计划写好后才切到手动放置的，到点时计划失败并记 `SCHEDULE_ACTION_FAILED` |
@@ -1400,6 +1434,7 @@ SGLang 默认的 `/health` 会向调度器提交一个只生成 1 个 token 的�
 | `REPLICAS_PLACE_ON_TOO_MANY` | 400 | `place_on` 的节点数超过本次增加的副本数 |
 | `PINNED_GPUS_TOO_FEW` | 400 | 手动放置的单机部署用 `placement.gpus` 钉了整卡，这些卡同时放不下所要的副本数：`params.gpus` 是钉住的卡号列表，`per_replica` 是每个副本至少用几张，`maximum` 是能同时放下的副本数，`replicas` 是所要的副本数。减少副本数、多钉几张卡，或改成自动放置；评估时这个错误显示在副本数旁。设了 dGPU 显存上限、或节点厂商按显存份额共卡（如 Apple）时不检查 |
 | `REPLICAS_PLACE_ON_REFUSED` | 409 | `place_on` 里的某个节点不能放新副本，`params.reason` 为 `unknown`（节点不存在）、`offline`、`cordoned`、`requirements`（不满足节点条件）或 `no_room`（试算放不下）；自动放置的多机部署还有 `no_group`（所写的节点凑不成一个放得下的副本：不同计算网络或架构，或卡不够） |
+{.full-width}
 
 **可能原因（agent 侧失败）**
 
@@ -1419,7 +1454,8 @@ SGLang 默认的 `/health` 会向调度器提交一个只生成 1 个 token 的�
 | 事件 | 含义与处理 |
 |---|---|
 | `SCHEDULE_ACTION_FAILED` | 自动动作被拒绝，`params.reason` 是原因，`reason_code` 是对应错误码（见上表）；失败的时间点不会重试，处理后等下一次，或手动执行 |
-| `SCHEDULE_ACTION_SKIPPED` | 整台服务端受限，到点的动作没有执行：增加副本的动作在只读、锁定或增长受限时跳过，唤醒在锁定时跳过；`reason_code` 是限制的码。下一次到点时再判断 |
+| `SCHEDULE_ACTION_SKIPPED` | 整台服务端受限，到点的动作没有执行：增加副本的动作在只读、锁定或增长受限时跳过，唤醒在锁定时跳过；`reason_code` 是限制的码。下一次到点时再判断。`reason_code` 为 `SLEEP_WAKE_IN_FLIGHT` 时是另一种情形：到点的休眠有副本一直在等唤醒落地，到补执行窗口（12 小时）结束才放弃；查实例的引擎为什么没醒 |
+| `WAKE_NOT_LANDED` | 一次唤醒超过 10 分钟（从唤醒下达算起；时间线说不出、server 也没读到过下达时间时从 server 第一次见到它在唤醒算起）还没落地，按失败处理，之后的休眠照常执行；`params.instances` 是这些实例。查实例的引擎为什么没醒（agent 日志、节点是否在线） |
 | `WAKE_WAITING` | 定时唤醒放不下，已进入等位；到调度看板看谁占着卡 |
 | `WAKE_WAIT_TIMEOUT` | 等位满 30 分钟仍没有空位，已放弃；腾出卡后重新唤醒 |
 | `AUTO_SLEEP`（`trigger` 为 `preempt`） | 为别的部署让卡，`reason` 是 `idle`（闲置满闲置时间）、`rank`（对方等级更高）或 `turn`（按时自动出让轮到对方，已服务满最长服务时间），`for_deployment` 是为谁让；部署不想被抢就把出让策略设为不自动出让（健康检查等平台自发请求不算用户请求，不重置闲置计时）。没有别的部署等它的卡时，部署不会自己休眠；之前靠“无抢占时自动休眠”睡下的，改用定时计划 |
@@ -1459,7 +1495,7 @@ server 停机错过的计划只补 12 小时内最新的一次。计划的 `next
 1. 节点之间的路由、防火墙或端口不通（master 端口须在 1024–65535）。
 2. 各节点的参数网络不一致：`COMPUTE_NETWORK_MIXED`（有的节点有参数网络、有的没有，且管理网不能承载）、
    `COMPUTE_NETWORK_MISMATCH`（不在同一参数网络，且管理网不能承载）、`COMPUTE_NETWORK_NONE`（没有能承载参数流量的网络），
-   以及 runveil 节点不能用 RDMA 的 `COMPUTE_NETWORK_RUNTIME`。管理网允许承载参数流量时，部分 rank 有参数网络会整组回落到管理网并给出
+   以及 runveil 节点不能用 RDMA 的 `COMPUTE_NETWORK_RUNTIME`；某个 rank 的节点在组共用的网络上没有地址时，它启动失败并记 `COMPUTE_NETWORK_NO_ADDRESS`（`params` 有 `node`，知道网络时另有 `network`）。管理网允许承载参数流量时，部分 rank 有参数网络会整组回落到管理网并给出
    `COMPUTE_NETWORK_FALLBACK` 警告。
 3. RDMA 是强制 IB（平台注入 `NCCL_IB_DISABLE=0`、`NCCL_NET=IB`、`NCCL_IB_HCA`）：容器看不到 verbs 设备时启动即失败，
    **不会**悄悄退回 TCP。
@@ -1600,7 +1636,7 @@ server 起不来时，在 server 主机上执行 [`gpuworks support-bundle`](../
 
 - **有成员没应答**：收集照常完成。列表和 `manifest.json` 里对应一项 `members/<成员>` 为 `fail`（`DIAGNOSTICS_MEMBER_UNAVAILABLE`），`members/index.json` 的 `complete` 为 `false`。这个包看不到那个成员的记录：待它恢复后重新收集，或到那个成员上执行 `gpuworks support-bundle`。
 - **集群没有 leader，或控制台打不开**：在任意一个成员的主机上执行 `gpuworks support-bundle`。它不打开集群数据库，读本成员的文件并照样去要其他成员的部分；`db/` 那几项（节点、部署、设置等只在数据库里的记录）标为 `fail` 并写明原因。只要本成员的部分时加 `--local`。
-- **从控制台收集**：请求由当前的 leader 处理，`server/` 下是 leader 的日志，其余成员在 `members/` 下。出问题的正是 leader（卡住、磁盘慢）时，控制台的收集可能一直不完成或失败：到一个健康成员的主机上执行 `gpuworks support-bundle`，它不经过 leader，leader 的部分收得到就收，收不到就在 `index.json` 里写明。
+- **从控制台收集**：请求由当前的 leader 处理，`server/` 下是 leader 的日志，其余成员在 `members/` 下。收集在发起时 leader 的领导任期内运行：leader 让位（换主）或停止时，进行中的收集随任期结束，在最终写入时限内记为失败（`DIAGNOSTICS_COLLECTION_TERM_ENDED`），不由新的 leader 接着收集，到新的 leader 上重新发起即可；运行它的进程在完成前停止的，记为失败（`DIAGNOSTICS_COLLECTION_INTERRUPTED`）。出问题的正是 leader（卡住、磁盘慢）时，控制台的收集可能很慢或失败：到一个健康成员的主机上执行 `gpuworks support-bundle`，它不经过 leader，leader 的部分收得到就收，收不到就在 `index.json` 里写明。
 - **本成员的集群文件读不出来**：收集照常完成，但包里没有 `members/`，其他成员都没有被询问。本成员自己的内容都在 `server/` 下：日志、卡顿报告，以及从日志里抽出的角色记录（`server/role-events.log`、`server/leader-changes.log`）和 `server/member.json`（其中 `id` 为 0、`address` 为空，表示身份读不出来）；集群状态还观察得到时另有 `server/cluster-status.txt`。列表和 `manifest.json` 里有一项 `members` 为 `fail`，`evidence` 写明读不出来的是哪个文件；`gpuworks support-bundle` 也会在终端写出同样的原因。其他成员的记录到另一个成员上收集。
 - **升级过程中**：还没升级的成员没有这个功能，记为 `unsupported`，不算故障；升级完成后重新收集。反过来，leader 还没升级而其他成员已升级时，从控制台收集到的包里没有 `members/`，和单机 server 的包一样：这时到一个已升级的成员上执行 `gpuworks support-bundle`。已升级的成员也记为 `unsupported` 时，是它没能挂上这个功能，原因在它自己的 server 日志里（`cluster diagnostics route is not served`）。
 

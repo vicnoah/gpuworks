@@ -72,7 +72,11 @@ type ServerBuildInfo struct {
 // no online channel. It is empty for a server that upgrades itself, a cluster
 // member, and an installed server with no service manager (supervising it is
 // the fix); the page shows and copies it as is and offers no command without
-// it.
+// it. For that last server, SuperviseHostCommand and SuperviseContainerCommand
+// are the fix: on its host, `<InstallDir>/gpuworks restart --dir <InstallDir>`
+// hands it to its supervisor; in a container, `<InstallDir>/gpuworks serve
+// --supervise --config <InstallDir>/server.yaml` is the start command. Both
+// are empty for every other server, and the page builds neither itself.
 type ServerUpdate struct {
 	CurrentBuild    ServerBuildInfo `json:"current_build"`
 	Current         string          `json:"current"`
@@ -83,12 +87,14 @@ type ServerUpdate struct {
 	// newest release and is not a release the channel lists (a branch or
 	// local build). It is then neither up to date nor behind: the channel's
 	// releases can be chosen, and none is offered as an update.
-	UnpublishedBuild   bool   `json:"unpublished_build,omitempty"`
-	Installable        bool   `json:"installable"`
-	SelfUpgrade        bool   `json:"self_upgrade"`
-	SelfUpgradeBlocker string `json:"self_upgrade_blocker,omitempty"`
-	InstallDir         string `json:"install_dir,omitempty"`
-	UpgradeCommand     string `json:"upgrade_command,omitempty"`
+	UnpublishedBuild          bool   `json:"unpublished_build,omitempty"`
+	Installable               bool   `json:"installable"`
+	SelfUpgrade               bool   `json:"self_upgrade"`
+	SelfUpgradeBlocker        string `json:"self_upgrade_blocker,omitempty"`
+	InstallDir                string `json:"install_dir,omitempty"`
+	UpgradeCommand            string `json:"upgrade_command,omitempty"`
+	SuperviseHostCommand      string `json:"supervise_host_command,omitempty"`
+	SuperviseContainerCommand string `json:"supervise_container_command,omitempty"`
 }
 
 // ServerUpgradeStarted answers a console upgrade: the binary is swapped and
@@ -119,7 +125,10 @@ type ServerVersionChoice struct {
 	Commit  string `json:"commit,omitempty"`
 	BuiltAt string `json:"built_at"`
 	SHA256  string `json:"sha256,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	// Reason says why the release cannot be chosen: installed, arch (no
+	// package for this platform), or data (the data is too new for it:
+	// SERVER_RELEASE_TOO_OLD_FOR_DATA, ADR 0094 decision 7.4).
+	Reason string `json:"reason,omitempty"`
 	// DowngradesSchema: the release was built for a database schema older than
 	// the one this server's database holds (the signed index's database
 	// migration number). Installing it is still allowed; the release then

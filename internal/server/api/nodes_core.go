@@ -243,8 +243,11 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	// The node's token is the agent's identity, and its install command
+	// carries it: they go only to whoever is offered nodes.access, the
+	// action that hands them out (offersCredential), not to a narrower token.
 	view := a.nodeView(n)
-	if claims, ok := a.claimsFromRequest(r); ok && claims.May(auth.ActionNodesAccess) {
+	if a.offersCredential(r, auth.ActionNodesAccess) {
 		view = a.nodeViewWithToken(n)
 	}
 	views := []dto.Node{view}

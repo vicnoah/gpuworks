@@ -31,6 +31,9 @@ func (i *nodeImages) streamImage(ctx context.Context, imageRef, transferID strin
 		return fmt.Errorf("image_ref is required")
 	}
 	if load {
+		// A peer copy's archive arrives as the load reads it: a read that
+		// fails says the archive stopped arriving, not that it did not load.
+		archive := &archiveReader{r: rw}
 		i.deps.log().Info("loading image archive", "image", imageRef, "transfer", transferID, "driver", i.driverName())
 		i.deps.report(proto.ImageNodeStatus{ImageRef: imageRef, State: "syncing", TransferID: transferID})
 		// A relayed archive was published by someone else, so it can carry a
@@ -42,9 +45,9 @@ func (i *nodeImages) streamImage(ctx context.Context, imageRef, transferID strin
 			Loaded:       "image archive loaded",
 			Load: func(loadCtx context.Context) (string, error) {
 				if reporter, ok := archiver.(runtime.StreamedRefReporter); ok {
-					return reporter.LoadImageRef(loadCtx, imageRef, rw)
+					return reporter.LoadImageRef(loadCtx, imageRef, archive)
 				}
-				return imageRef, archiver.LoadImage(loadCtx, imageRef, rw)
+				return imageRef, archiver.LoadImage(loadCtx, imageRef, archive)
 			},
 		})
 		if err != nil {
@@ -52,7 +55,7 @@ func (i *nodeImages) streamImage(ctx context.Context, imageRef, transferID strin
 			if beforeTerminal != nil {
 				beforeTerminal()
 			}
-			i.deps.report(proto.ImageNodeStatus{ImageRef: imageRef, State: "failed", TransferID: transferID, Message: imageOperationError(ctx, err)})
+			i.deps.report(proto.ImageNodeStatus{ImageRef: imageRef, State: "failed", TransferID: transferID, Message: imageOperationError(ctx, err), TransferErrorCode: imageLoadFailureCode(err, archive.failed())})
 			return err
 		}
 		status.TransferID = transferID

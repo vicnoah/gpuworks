@@ -1,10 +1,10 @@
 # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions
 
-Date: 2026-11-22 · Status: Accepted, not yet implemented (adds to [ADR 0071](0071-installable-extensions.md) decisions 8, 9 and 11); decisions 1, 5, 6 and 9 and step 1 of its implementation order are revised by the proposed [ADR 0101](0101-action-authorization.md) (one refusal code, `ACTION_NOT_ALLOWED`; "administrator" means platform administrator)
+Date: 2026-11-22 · Status: Accepted, implementation order step 1 implemented (2026-12-10), the rest not yet implemented (adds to [ADR 0071](0071-installable-extensions.md) decisions 8, 9 and 11); decisions 1, 5, 6 and 9 and step 1 of its implementation order are revised by the proposed [ADR 0101](0101-action-authorization.md) (one refusal code, `ACTION_NOT_ALLOWED`; "administrator" means platform administrator)
 
 ## Background
 
-In the request pipeline of plugin routes there is an authorization point after authentication (`authorizeDynamic`, step 4 in [Extension Points](../dev/extensions.md)), and today it always passes. Every route declares an `action` in the signed manifest (`<package id>.<verb>`, "the action name used for authorization"), and the principal forwarded to the plugin carries `route_action`, but nothing in the core compares it with anything.
+In the request pipeline of plugin routes there is an authorization point after authentication (`authorizeDynamic`, then step 4 in [Extension Points](../dev/extensions.md)), and it always passed; ADR 0101 step 5 removed it and moved the check after the feature gate. Every route declares an `action` in the signed manifest (`<package id>.<verb>`, "the action name used for authorization"), and the principal forwarded to the plugin carries `route_action`, but nothing in the core compares it with anything.
 
 All that can stop a caller today is the route's access level: `admin`, `admin_session`, `member`, `public`. The core has only two user roles, `admin` and `user` (`users.role`), and the principal's `roles` is a list holding that one role. So "only some of the signed-in users may call this route" cannot be expressed today; each plugin has to read the principal and write the check itself.
 
@@ -51,12 +51,19 @@ The code starts only when the first package that pushes roles needs it, and unti
 
 ## Implementation Status
 
-- Not started, waiting for the first package that pushes roles. Today `authorizeDynamic` always passes; apart from `roles.core_actions` there is no table kind about roles; the principal's `roles` holds only the core role.
+- Step 1 is implemented (2026-12-10, with ADR 0101 step 5). Manifest schema 2 accepts `access: role` (a schema 1 manifest with it is refused as a value outside the enum), a `role` route may not set `html`, and the route inventory prints `[access=role]`. It is enforced with an empty snapshot as ADR 0101 decision 7 revises it: it authenticates as `member`, and after the feature gate only platform administrators pass while every other caller gets 403 `ACTION_NOT_ALLOWED{action, extension}`, so a hidden feature still answers 404 first. `authorizeDynamic` is gone; the check is in `serve` in `dynamic_extension_proxy.go`. The `api` package test `TestARoleRouteTakesOnlyPlatformAdministrators` covers every kind of caller: a platform administrator's answers are byte for byte an `admin` route's, and every other caller gets the refusal above.
+- Steps 2 and 3 have not started, waiting for the first package that pushes roles: apart from `roles.core_actions` there is no table kind about roles, and the principal's `roles` holds only the core role.
 
-<!-- translation-source-sha256: 2f6b921bb1c158e0b25e55e007d60c5b249a3aba06aed15a74cfc22390ede17d # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions -->
-<!-- translation-source-sha256: faf52af9f10c452d5f2103646de4ad0f90bb10457d89f210036eb5c0f4763254 ## Background -->
+<!-- translation-source-sha256: eb21ad06aa76132a3fdb6e8fab17008c1c7cfbd9735624137cc416c433238683 # ADR 0081: Plugin Routes Authorized by Role: a Route Declares `access: role`, and Pushed Tables Grant Roles and Actions -->
+
+<!-- translation-source-sha256: 1163a1a6af630e3287063111c3e05c73dc7b1b8f695dc8f422da01eee69d47d0 ## Background -->
+
 <!-- translation-source-sha256: e247569690bdb8e2dff69c128668e2c8a4f33e5d7e903b221cb3b44098076725 ## Decision -->
+
 <!-- translation-source-sha256: 28c12fbf53d69174f12687f0cdabf108588778a5bd8cc585eca00276c94cd23a ## Implementation Order -->
+
 <!-- translation-source-sha256: bdece96667091d4a5d9c123637d6435ea0c4300cfc7567b9064bc46e76b1bd83 ## Trade-offs -->
+
 <!-- translation-source-sha256: 3d5892149dee32111cac8cd4adca4405c32e9b747686c214e70c97dacba7a015 ## Not Done -->
-<!-- translation-source-sha256: 18f66cee15dbe06fa89998432ac462324ba7acfcb8a5efd372d35502fdd546b0 ## Implementation Status -->
+
+<!-- translation-source-sha256: 00971921a6766725a27dc6928aed851c57c2c22be0056ce8a8f0eb10f9fb83bf ## Implementation Status -->

@@ -30,14 +30,15 @@ func TestRunnerImageChipFamily(t *testing.T) {
 	}
 }
 
-// Every family a runner tag names (but 950, whose chip identity the probe has
-// not reported yet) is one a node's cards can report, so the exclusion rule
-// can actually match.
+// Every family a runner tag names is one a node's cards can report, so the
+// preference and exclusion rules can actually match.
 func TestRunnerImageChipFamilyMatchesNodeFamilies(t *testing.T) {
 	for ref, id := range map[string]string{
 		"gpuworks/gpuworks-runner:cann9.2-910b-vllm0.30.0rc2-r1": "910B4",
 		"gpuworks/gpuworks-runner:cann9.2-a3-vllm0.30.0rc2-r1":   "910C",
 		"gpuworks/gpuworks-runner:cann9.1-310p-vllm0.26.0rc1-r1": "310P3",
+		"gpuworks/gpuworks-runner:cann9.2-950-vllm0.30.0rc2-r1":  "950DT",
+		"gpuworks/gpuworks-runner:cann9.1-950-vllm0.27.1rc1-r2":  "950PR",
 	} {
 		if got, want := RunnerImageChipFamily(ref), GPUArch(VendorAscend, id, "").Family; got == "" || got != want {
 			t.Errorf("%s family = %q, node %s family = %q", ref, got, id, want)

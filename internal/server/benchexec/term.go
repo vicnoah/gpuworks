@@ -43,6 +43,10 @@ type Deps struct {
 	Secretbox *auth.Secretbox
 	// ArtifactDir is where server executions write per-request detail.
 	ArtifactDir string
+	// Tokenizers resolves the tokenizer file a server execution opens
+	// (benchrun.Run.TokenizerFile). Its zero value opens references as
+	// written.
+	Tokenizers TokenizerFiles
 	// MetricsIngest, when set, receives process samples for the TSDB.
 	MetricsIngest func(node string, samples []proto.MetricSample)
 	// Transport is the guarded outbound transport external load goes through.

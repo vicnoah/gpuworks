@@ -74,8 +74,13 @@ By the product rule that complexity belongs to the system, a routine leader chan
 - Three-member database test (`-tags dqlite`, the real database helper): three leader changes in a row, with the agent attached through each kind of member, while the test watches every member's store for an offline write of the node. Without one, no deployment read and no node read on any member says `offline`. With one it is only logged (the 0110 decision 3.5 limit above); the implementation of 0110 decision 3.5 makes the assertion unconditional.
 
 <!-- translation-source-sha256: a02549e2eef26ef7a0fe42ae7f02395d19588b0765fa3fc5724e781e1e0ee93c # ADR 0074: Authenticated sessions determine displayed connection state; display does not drive recovery grace -->
+
 <!-- translation-source-sha256: d5fca545d832dce19d9775a32e9e78758a1a1ce03cee10ce219648fbf9cd0c1f ## Background -->
+
 <!-- translation-source-sha256: d7c789e9bd666af0010836fda02dac36d1e4bae595afee33526187d542ec5007 ## Decision -->
+
 <!-- translation-source-sha256: 61296fa38fea0612f717ee7a843e716de7e20f6053e8a178d0ce9d475a6e35fc ## Trade-offs -->
+
 <!-- translation-source-sha256: 8f3124f5f9f2e50a35f1844b4b29f6713afad6b85013574782427cb78fc4a195 ## Verification -->
+
 <!-- translation-source-sha256: a35dd6d266caa23fa1ebc5e0993e0b210b6987abdf1bd7543428ee6fded3fd4a ## Amendment (2026-12-04): a node awaiting reconnection does not make its deployment read offline -->

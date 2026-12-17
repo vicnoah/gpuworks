@@ -50,18 +50,20 @@ func batchErr(err error) error {
 		return batch.ErrTerminal
 	case errors.Is(err, store.ErrPriorityClassGone):
 		return batch.ErrPriorityClassGone
+	case errors.Is(err, store.ErrTenantDisabled):
+		return batch.ErrTenantDisabled
 	}
 	return err
 }
 
 func fileRow(f batch.File) *store.BatchFile {
 	return &store.BatchFile{ID: f.ID, TenantID: batchTenant(f.TenantID), UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
-		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, CreatedAt: f.CreatedAt}
+		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, SHA256: f.SHA256, CreatedAt: f.CreatedAt}
 }
 
 func fileOf(f store.BatchFile) batch.File {
 	return batch.File{ID: f.ID, TenantID: uint(f.TenantID), UserID: f.UserID, APIKeyID: f.APIKeyID, Purpose: f.Purpose, Filename: f.Filename,
-		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, CreatedAt: f.CreatedAt}
+		Bytes: f.Bytes, Lines: f.Lines, Endpoint: f.Endpoint, SHA256: f.SHA256, CreatedAt: f.CreatedAt}
 }
 
 func batchOf(b store.Batch, metadata map[string]string) batch.Batch {

@@ -155,6 +155,13 @@ func (i *Installer) Upgrade(ctx context.Context, req UpgradeRequest) (UpgradeRep
 		report.UpToDate, report.AheadOfChannel = true, true
 		return report, nil
 	}
+	// Data a newer release wrote refuses an older one even under --force
+	// (WithReleaseGuard), before --check answers.
+	if i.releaseGuard != nil {
+		if err := i.releaseGuard(ctx, i.layout.DataDir, target, src.BuiltAt); err != nil {
+			return UpgradeReport{}, err
+		}
+	}
 	if !req.Force {
 		if err := checkLocalVersion(local); err != nil {
 			return UpgradeReport{}, err
@@ -218,11 +225,6 @@ func (i *Installer) runUpgrade(ctx context.Context, req UpgradeRequest, inst ins
 	}
 	if err := i.preflightSensitiveFiles(ctx); err != nil {
 		return err
-	}
-	if inst.FromInstallJSON {
-		if err := i.adoptInstallJSON(ctx, inst, svc); err != nil {
-			return err
-		}
 	}
 	staged, err := src.stage(ctx)
 	if err != nil {

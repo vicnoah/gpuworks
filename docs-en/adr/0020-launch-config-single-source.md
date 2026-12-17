@@ -58,11 +58,19 @@ The command and entrypoint text in `container_overrides` outside `manual` mode i
 A manual command (`manual`) is a shell script and does not go through this tokenizer to start. The platform reads it only for analysis (`deploy.LaunchArgs`: port, served name, parallelism, run slots), and the new rule matches `sh`, so it reads more accurately, especially a multi-line script written with `\` continuations. The gateway reads these facts live from running instances' desired state, so this change takes effect right after the upgrade, without restarting the instances.
 
 <!-- translation-source-sha256: a76c4b8f74c4bb15da162c963e8ae87288a61f69f2cbd9ccc2da29ec999919e2 # ADR 0020: A Single Source of Truth for Launch Configuration—One Dictionary-Based Parameter Set, With Command Mode as the Only Special Path -->
+
 <!-- translation-source-sha256: 8120f74bbcec32551de3494e55e871b376bf321c606143916e9f995d4517a4ea ## Context -->
+
 <!-- translation-source-sha256: 061944db2ead149ec66bd05b39d49c8cebf7959d8b3ac9632b73317de58bc5b2 ## Decision -->
+
 <!-- translation-source-sha256: 5d857db3d3f3bed7def42369605542486f01a519ffc35e49ab5303ec9283ace0 ## Consequences -->
+
 <!-- translation-source-sha256: 7fe86489aeb814b760d03c3beb2324738b5eb312ff2a697757a969813b85a8dc ## Amendment (2026-11-02) -->
+
 <!-- translation-source-sha256: bafed4d5c854e07b71706fec298ff3b6460333b96c24d0d36930d1d15daf5a45 ## Launch feature snapshot (2026-11-03) -->
+
 <!-- translation-source-sha256: ee23399639035ba64d9bed2379634ab016707e93bc742d7af7de9ffc48264755 ## Native vLLM Context Fitting (2026-11-16) -->
+
 <!-- translation-source-sha256: 5ee7343ef6ce81d5077199664924f25dafeb071059d28fe23e684e65acea03ef ## Engine switches and user argument validation (2026-11-17) -->
+
 <!-- translation-source-sha256: 96493efbbc999aeb6140d3b1aebf678649f8f3897d5a70b73402a493e6db925d ## Quoting rules for argument text (2026-12-02) -->

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -111,12 +113,17 @@ type ownerKind struct{ owner, kind string }
 
 // State is the pushed state of one server.
 type State struct {
-	cfg   Config
-	log   *slog.Logger
-	cur   atomic.Pointer[Combined]
-	clock *extclock
-	wake  chan struct{}
-	sel   *holdpass.Runner
+	cfg Config
+	log *slog.Logger
+	cur atomic.Pointer[Combined]
+	// readBack: this member's current leadership term has read pushed
+	// state back from the store (resume), so cur holds what every earlier
+	// term committed. Until then the tenant capacity is not known
+	// (TenantCapacity); it is false again once the term ends.
+	readBack atomic.Bool
+	clock    *extclock
+	wake     chan struct{}
+	sel      *holdpass.Runner
 
 	mu        sync.Mutex
 	reg       *registry
@@ -215,38 +222,66 @@ func New(cfg Config) *State {
 var ErrCorruptRestriction = errors.New("a stored restriction does not decode")
 
 // Load reads every persisted part, checks the version markers, places the
-// fleet for capacity and publishes the snapshot. It runs once at boot,
-// before the router is built and before any plugin starts, so what was
-// pushed is enforced from the first request. Owners that hold state and
-// have no down record are recorded as down from now: the supervisor marks
-// each up when it runs, and a core that crashes before it does never renews
-// their grace.
+// fleet for capacity and publishes the snapshot. It runs when the member's
+// business starts, before the router is built and before any plugin starts,
+// so what was pushed is enforced from the first request, on every member:
+// a follower forwards business requests, but its scheduling holds and
+// feature answers come from the same snapshot. Load writes nothing; only the
+// leader's term writes pushed state (Run), and each term reads it again as
+// it begins.
 func (s *State) Load(ctx context.Context) error {
+	l, err := s.read(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.installLocked(l)
+	if s.cur.Load().caps.Limited() && s.cfg.Fleet != nil {
+		fleet, err := s.cfg.Fleet(ctx)
+		if err != nil {
+			return fmt.Errorf("load pushed state: read the fleet: %w", err)
+		}
+		s.fleet = fleet
+		s.placeLocked()
+	}
+	return nil
+}
+
+// loaded is what read decoded from the store: every part this build
+// enforces, the down records and the overrides in force.
+type loaded struct {
+	parts     map[ownerKind]*part
+	down      map[string]int64
+	overrides map[int64]*Override
+	markers   map[string]bool
+	hwm       int64
+}
+
+// read reads every persisted part and checks the version markers; it
+// changes nothing in s but the log.
+func (s *State) read(ctx context.Context) (*loaded, error) {
 	snap, err := s.cfg.Store.LoadPushedState(ctx)
 	if err != nil {
-		return fmt.Errorf("load pushed state: %w", err)
+		return nil, fmt.Errorf("load pushed state: %w", err)
 	}
 	stored := make([]extapi.Marker, len(snap.Markers))
 	for i, m := range snap.Markers {
 		stored[i] = extapi.Marker{Name: m.Name, Version: m.Version, WrittenBy: m.WrittenBy}
 	}
 	if err := extapi.CheckMarkers(stored, Markers()); err != nil {
-		return err
+		return nil, err
 	}
 	tables, err := tablesOf(&snap)
 	if err != nil {
-		return fmt.Errorf("load pushed state: %w", err)
+		return nil, fmt.Errorf("load pushed state: %w", err)
 	}
-	var hwm int64
+	l := &loaded{parts: map[ownerKind]*part{}, down: map[string]int64{}, overrides: map[int64]*Override{}, markers: map[string]bool{}}
 	if snap.Clock != nil {
-		hwm = snap.Clock.HWMMS
+		l.hwm = snap.Clock.HWMMS
 	}
-	s.clock.start(hwm)
-	now := s.clock.nowMS()
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.hwmSaved = hwm
 	for _, o := range snap.Owners {
 		k := ownerKind{o.Owner, o.Kind}
 		if s.reg.foreign(o.Owner, o.Kind) {
@@ -259,14 +294,14 @@ func (s *State) Load(ctx context.Context) error {
 		t := tables[k]
 		if err := t.Validate(); err != nil {
 			if restricts(o.Kind) {
-				return fmt.Errorf("%w: %s of %s: %w", ErrCorruptRestriction, o.Kind, o.Owner, err)
+				return nil, fmt.Errorf("%w: %s of %s: %w", ErrCorruptRestriction, o.Kind, o.Owner, err)
 			}
 			s.log.Warn("stored pushed state does not decode; it is left out", "owner", o.Owner, "kind", o.Kind, "err", err)
 			continue
 		}
 		p := &part{owner: o.Owner, kind: o.Kind, schema: o.Schema, gen: uint64(o.Generation), digest: extapi.Digest(o.Digest), pushedAt: o.PushedAtMS, table: t}
 		compile(p)
-		s.parts[k] = p
+		l.parts[k] = p
 		if installed, _ := s.reg.installed(o.Owner); !installed {
 			s.log.Warn("pushed state of a package that is not installed is left out", "owner", o.Owner, "kind", o.Kind)
 		}
@@ -274,58 +309,49 @@ func (s *State) Load(ctx context.Context) error {
 	// A compiled module runs in the server's process: it is never down.
 	for _, d := range snap.Down {
 		if !s.reg.module(d.Owner) {
-			s.down[d.Owner] = d.SinceMS
+			l.down[d.Owner] = d.SinceMS
 		}
 	}
+	for i := range snap.Overrides {
+		o := overrideOf(&snap.Overrides[i])
+		l.overrides[o.ID] = &o
+	}
+	for _, m := range snap.Markers {
+		l.markers[m.Name] = true
+	}
+	return l, nil
+}
+
+// installLocked replaces what s holds with l and recombines. extclock
+// starts again from the stored high-water mark when another writer moved
+// it since s last saw it, and keeps running otherwise. Owners that hold
+// state and have no down record are recorded as down from now: the
+// supervisor marks each up when it runs, and a core that crashes before it
+// does never renews their grace. That record, and the version markers the
+// store lacks, are written by the term's first commit (Run), not here.
+// What a term had queued (pushes, operations, the plugins' process
+// generations) is kept.
+func (s *State) installLocked(l *loaded) (holds []uint, features bool) {
+	if l.hwm != s.hwmSaved {
+		s.clock.start(l.hwm)
+	}
+	s.hwmSaved = l.hwm
+	now := s.clock.nowMS()
+	s.parts, s.down, s.downDirty, s.overrides = l.parts, l.down, map[string]bool{}, l.overrides
 	for k := range s.parts {
 		if _, ok := s.down[k.owner]; !ok && !s.reg.module(k.owner) {
 			s.down[k.owner] = now
 			s.downDirty[k.owner] = true
 		}
 	}
-	for i := range snap.Overrides {
-		o := overrideOf(&snap.Overrides[i])
-		s.overrides[o.ID] = &o
-	}
-	have := map[string]bool{}
-	for _, m := range snap.Markers {
-		have[m.Name] = true
-	}
-	for name, v := range Markers() {
-		if !have[name] {
-			s.markers = append(s.markers, pstate.Marker{Name: name, Version: v, WrittenBy: s.cfg.CoreVersion})
+	s.markers = nil
+	for _, name := range slices.Sorted(maps.Keys(Markers())) {
+		if !l.markers[name] {
+			s.markers = append(s.markers, pstate.Marker{Name: name, Version: Markers()[name], WrittenBy: s.cfg.CoreVersion})
 		}
-	}
-	if err := s.flushBootLocked(ctx); err != nil {
-		return err
 	}
 	s.partsDirty = true
-	s.recombineLocked()
-	if s.cur.Load().caps.Limited() && s.cfg.Fleet != nil {
-		fleet, err := s.cfg.Fleet(ctx)
-		if err != nil {
-			return fmt.Errorf("load pushed state: read the fleet: %w", err)
-		}
-		s.fleet = fleet
-		s.placeLocked()
-	}
-	return nil
-}
-
-// flushBootLocked persists what Load decided: down records and markers.
-func (s *State) flushBootLocked(ctx context.Context) error {
-	b := &pstate.Batch{Markers: s.markers}
-	for owner := range s.downDirty {
-		b.Down = append(b.Down, pstate.Down{Owner: owner, SinceMS: s.down[owner]})
-	}
-	if b.Empty() {
-		return nil
-	}
-	if _, err := s.cfg.Store.WritePushedState(ctx, b); err != nil {
-		return fmt.Errorf("record pushed state owners down: %w", err)
-	}
-	s.markers, s.downDirty = nil, map[string]bool{}
-	return nil
+	return s.recombineLocked()
 }
 
 // SetPackages replaces the installed packages (after an install, upgrade,

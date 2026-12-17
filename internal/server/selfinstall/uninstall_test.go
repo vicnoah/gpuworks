@@ -299,27 +299,6 @@ func TestUninstallLaunchdRemovesOwnedPlist(t *testing.T) {
 	}
 }
 
-func TestUninstallLegacyInstallWithoutMigratingConfiguration(t *testing.T) {
-	for _, purge := range []bool{false, true} {
-		t.Run(map[bool]string{false: "keep", true: "purge"}[purge], func(t *testing.T) {
-			h := newHarness(t, filepath.Join(t.TempDir(), "server"))
-			old := h.writeInstallJSONInstall("old", h.freeAddr())
-			original := readFile(t, h.layout.installJSONPath())
-			if _, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true, Purge: purge}, nil); err != nil {
-				t.Fatal(err)
-			}
-			assertUninstallAbsent(t, h.layout.Binary(), h.layout.UnitPath(), h.layout.ConfigPath())
-			if purge {
-				assertUninstallAbsent(t, h.layout.installJSONPath(), old.DataDir)
-			} else if got := readFile(t, h.layout.installJSONPath()); got != original {
-				t.Fatal("ordinary uninstall changed legacy configuration")
-			} else if readFile(t, filepath.Join(old.DataDir, "master.key")) != "old key" {
-				t.Fatal("ordinary legacy uninstall lost the master key")
-			}
-		})
-	}
-}
-
 func TestUninstallRejectsUnsafeCleanupBeforeMutation(t *testing.T) {
 	for _, scenario := range []string{"broad data", "parent data", "symlink data", "dangling data", "log directory", "foreign installation"} {
 		t.Run(scenario, func(t *testing.T) {

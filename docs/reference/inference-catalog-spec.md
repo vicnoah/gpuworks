@@ -11,6 +11,9 @@
 
 解析器（`ParseYAML`）的行为约定适用于全文档：
 
+> [!IMPORTANT]
+> **严格模式与小写归一**：`ParseYAML` 启用 `KnownFields(true)`，任何拼错或已退役的未知键都会直接拒绝导入；`model_id`、`source`、`engine`、`quantization`、`vendor` 等大小写不敏感字段统一转小写存储并在各自作用域内唯一。
+
 - **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；
 - 一个文件恰好一个 YAML 文档；
 - 导出（`MarshalYAML`）同样先过校验，写出的文档一定能再导入；
@@ -18,6 +21,31 @@
   小写归一后存储，model_id、spec 名要求在各自范围内唯一。
 
 ## 总览
+
+```markmap
+# model.yaml (models[])
+## 模型级元数据
+- model_id (org/repo 唯一标识)
+- display_title / parameter_count / architecture
+- input_modalities (text / image / audio / video)
+- context_length / kv_bytes_per_token / model_config
+- readme_zh_cn / readme_en
+- unsupported[] (显式不可用声明与原因)
+## 档位规格 (specs[])
+- 基本信息: name / scenario / engine / image / image_sources
+- 权重与多组件
+  - weights (quantization + sources[])
+  - weight_bytes / components[] / assets[]
+- 硬件匹配 (gpus)
+  - vendor / cc / name 正则
+- 容器与启动控制
+  - args / env / entrypoint / pre_start_script
+  - shm_bytes / memlock_unlimited / start_timeout_sec
+  - cpu_limit_millis / memory_limit_bytes / docker_args
+- 可执行契约
+  - placement (Starlark resolver)
+  - api (health_endpoint / operations[] / routes[])
+```
 
 ```yaml
 models:                       # FlatCatalog：顶层只有一个 models 列表
@@ -126,6 +154,8 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `env` | 键非空 | 容器环境变量，值支持 `${VAR}` 展开 |
 | `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-mooncake`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md) |
 | `pd_roles` | 可选，按角色写版式；必须同时写 `pd_mode`。每个角色：`tp`（必填，≥ 1）、`pp`、`nodes`（一个实例跨几台节点）、`units`（初始实例数），后三项缺省为 1 | PD 部署表单据此预填角色与实例。见 [PD 版式与手工命令](#pd-版式与手工命令) |
+| `multi_node` | 可选对象，`nodes` 和 `tp` 必填，`pp` 和 `replicas` 默认取 1 | 普通多机档位的初始布局，例如 `{nodes: 2, tp: 1, pp: 2, replicas: 1}`。部署时选择节点和主节点地址。 |
+| `pd_policy` | 可选对象，支持 `fallback` 和 `kv_load_failure` | 为 PD 部署预填当前模式支持的故障处理策略。 |
 | `manual_command` | 可选字符串，shell 脚本（不是 JSON argv），≤ 64 KiB | 部署默认使用的手工命令。PD spec 的脚本必须引用 `${GPUWORKS_PD_ROLE}`。见 [PD 版式与手工命令](#pd-版式与手工命令) |
 | `pre_start_argv` / `pre_start_script` | **二选一**；argv 项非空；script ≤ 64 KiB | 在**容器内**（不是宿主机）执行，**每次容器启动**都跑一遍，跑完才启动引擎：agent 把它写进 `/gpuworks/pre-start.sh`（`/bin/sh`、`set -eu`，最后 `exec` 引擎命令）并设为 entrypoint。能用容器的全部环境变量：spec 与部署的 `env`，以及 agent 注入的加速卡变量；`${GPUWORKS_*}` 变量由服务端在部署时[展开](#变量展开)。任何一步失败（非零退出、未定义变量）都让容器在引擎启动前退出，实例以容器退出失败，输出作为证据；包装脚本本身写不出时实例以 `PRE_START_PREPARE_FAILED` 失败 |
 | `assets[]` | 见下 | 随包分发的小文件 |
@@ -614,7 +644,13 @@ api:
 
 `example_input` 给需要特定格式的模型（如 `pfnet/plamo-2-translate` 的标签提示词）提供一个能直接跑通的值：
 模板页「调用方法」的 curl / Python 示例和试验场各页面的初始输入用它代替通用示例，按原样保留（多行、结尾换行都不改）。
-它只影响示例和初始值，从不改写实际请求；键只能是该操作的文本主输入，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+它只影响示例和初始值，从不改写实际请求；通常以该操作的文本主输入为键，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+
+`openai.audio.speech` 还可为 `inputs` 中声明的 `text`、`select` 或 `audio` 字段指定示例值，例如 `voice: casual_female`。
+`data_url` 音频用 `"@reference.wav"` 这样的本地 WAV 文件名，执行示例前准备一段几秒长的清晰人声 WAV。仅在所用模型和 runner 支持参考音频时使用此字段。curl 示例用 `python3` 编码文件，Python 示例在发送前完成同一转换。
+
+本地 WAV 文件名仅适用于单值音频输入。两个示例默认将合成音频保存到 `speech.wav`。显式指定受支持的 `response_format` 时，文件扩展名与格式一致，例如 `speech.pcm`。其他格式使用 `speech.audio`。如果这个名字与参考文件冲突，示例会使用带数字后缀的文件名。若输出文件已存在，请先修改示例中的 `output` 路径。
+这些字段的示例值只写入调用示例，试验场输入与 API 请求默认值由各自的契约字段决定。部署和试验场的语音示例可以从所选模板补齐缺失的音色示例，模型已有的音色示例和默认值优先。
 
 `request_defaults` 在试验场里按页面合并（[ADR 0015](../adr/0015-playground-request-composition.md)）：表单类页面把它固定合并进请求；对话页用它初始化参数面板，面板有的项勾选并填入，其余写进「额外参数」，用户可以改。它不改写直接调用 API 的请求，服务端默认采样写在引擎参数里（vLLM 用 `--override-generation-config`）。
 
@@ -624,6 +660,39 @@ api:
 `input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
 操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。
 预览（evaluate）不写模型。
+
+### api.routes：callable 引擎的自带接口
+
+`engine: callable` 的服务若有自己的 HTTP 接口（路径不在 `/v1` 下，或不是上面任何一种操作），用 `routes` 声明，不必在容器里再写一层路径映射（[ADR 0139](../adr/0139-template-declared-routes-and-deployment-address.md)）。`api` 段可以只有 `routes`、没有 `operations`。
+
+```yaml
+api:
+  health_probe: responds           # 可选：健康路径回 2xx–4xx 即就绪，适合没有健康接口的服务
+  routes:
+  - name: inference                # 档位内唯一，lower_snake
+    path: /api/v4/bianque-inference  # 客户端调用的路径
+  - name: inference_v1             # 也可以在 /v1 下给一个别名，按模型名调用
+    path: /v1/bianque-inference
+    upstream: /api/v4/bianque-inference  # 引擎上的路径；缺省同 path
+  - name: threshold
+    path: /api/v4/bianque-threshold
+    methods: [GET, POST]           # 缺省 [POST]
+  - name: files                    # 前缀路由：/files/a/b → /data/a/b
+    path: /files/*
+    upstream: /data/*
+    methods: [GET]
+```
+
+- 每个部署都可以经自己的地址调用：`/serve/<服务名><path>`，例如 `POST /serve/bianque/api/v4/bianque-inference`；服务名里的 `/` 写成 `%2F`。`path` 在 `/v1/` 下的路由，在共享地址 `/v1` 上同样可用（按模型名选部署）。地址与错误码见 [OpenAI 兼容网关的部署地址](openai-gateway.md#部署地址)。
+- 只放行声明过的路径；部署地址下，没声明的路径中只有 `/v1/...` 可达。
+- 路径只能用 URL 中不需转义的字符（不含 `$`、`!`），不能有空段、`.`、`..`、`?`、`#`；`*` 只能作为结尾的 `/*`，且 `path` 与 `upstream` 要么都是前缀、要么都不是。同一档位内名字、路径不重复。精确匹配优先，否则取最长前缀；前缀之后含 `.` 或 `..` 段的路径不匹配。
+- 不能声明平台路径（如 `/v1/chat/completions`、`/v1/models`、`/v1/tokenize`、`/v1/responses`）；这些要用 `operations`。前缀路由在运行时也不会匹配平台路径。
+- 只有 `engine: callable` 可以写 `routes`，其他引擎写了，导入时报错。
+- 路由上的请求按原样转发：网关不读也不改请求体（`model`、`priority` 等字段原样送达）和回复，照常选副本、重试、记账和留请求记录，token 用量记为未知。
+- 路由以部署创建时的模板快照为准：改模板后要更新部署才生效。
+- 只有路由、没有操作的部署没有服务端健康检查，也不出现在试验场和评测里。部署详情的「调用示例」给出第一条路由在部署地址上的 curl 与 Python 写法。
+
+`health_probe: responds` 让就绪探测对健康路径（`health_endpoint`，缺省 `/health`）的任何 2xx–4xx 应答都算就绪，5xx 与连不上不算：服务的 HTTP 端开始应答（哪怕回 404）即就绪。这比只检查端口可靠，但仍可能早于服务内部加载完成，有就绪接口时应写 `health_endpoint`。用到它的部署只会调度到支持该探测的 agent，较旧的 agent 所在节点会给出 `agent_capability_missing`（能力 `launch.health_probe_responds`），升级 agent 即可。
 
 ### api.tokenizer_ref：独立 Tokenizer 来源
 
@@ -817,7 +886,7 @@ performance_tradeoffs:
 | 警告码 | 触发条件 | 后果 |
 |---|---|---|
 | `CATALOG_CALLABLE_METRICS_UNDECLARED` | `engine: callable` 且没有 `api.metrics` | 监控中心没有该档位的引擎指标，除非引擎的 `/metrics` 恰好用 vLLM / SGLang 的指标名（见[为推理模板声明引擎指标](../how-to/declare-engine-metrics.md)） |
-| `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` 且没有 `api.health_endpoint` | 就绪探测用默认的 `/health`；`vllm` / `sglang` 的 `/health` 是引擎自带的，不提示 |
+| `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` 且既没有 `api.health_endpoint` 也没有 `api.health_probe` | 就绪探测用默认的 `/health`；`vllm` / `sglang` 的 `/health` 是引擎自带的，不提示 |
 | `CATALOG_ARG_PASSED_THROUGH` | `args` 里某个字典参数的值字典读不出来（`params.flag` / `value` / `key`） | 原样传给引擎；部署表单和显存估算看不到这个值 |
 | `CATALOG_DISPLAY_PROFILE_RETIRED` | spec 还写着 `display_profile` 或 `gpus.display_target` | 这两个字段已被忽略，界面显示的是 `display_name_zh_cn` / `display_name_en`（都没有时显示 `name`） |
 | `CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT` | spec 写了 `performance_tradeoffs` | 已校验但不保留：平台只读取内置目录里的理由（见 [performance_tradeoffs](#performance_tradeoffs降速参数的理由)） |

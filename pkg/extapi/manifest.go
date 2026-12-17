@@ -4,14 +4,18 @@ import "strconv"
 
 const objectManifest = "manifest"
 
-// Manifest is a package's manifest at schema 1: manifest.json in the
+// Manifest is a package's manifest at schema 1 or 2: manifest.json in the
 // package, in canonical form, which is the exact payload of manifest.sig.
 //
-// Schema 1 is frozen. A field that changes what the server enforces is
-// added only in a new schema, as a new type; display-only additions go in
-// Display.
+// Schema 1 is frozen: a schema 1 manifest decodes, validates and serves as
+// it always did, and one that carries a field of a later schema is refused
+// as a schema 1 reader refuses it (an unknown field, or a value outside its
+// enum). A field that changes what the server enforces is added only in a
+// new schema, whose number an older reader refuses; display-only additions
+// go in Display. Schema 2 (ManifestSchema2) adds RouteDecl.Scope and the
+// access level RouteRole.
 type Manifest struct {
-	// Schema is 1.
+	// Schema is ManifestSchema (1) or ManifestSchema2 (2).
 	Schema int `json:"schema"`
 	// ID is the package id (ValidPackageID), inside the publisher's names
 	// (IDBelongsTo).
@@ -95,6 +99,17 @@ const (
 	RouteAdminSession = "admin_session" // administrators signed in with a session
 	RouteMember       = "member"        // any signed-in user or platform token
 	RoutePublic       = "public"        // no authentication
+	// RouteRole: a signed-in user or platform token one of whose roles is
+	// granted the route's action, and every platform administrator (ADR
+	// 0081 decision 1). Until a package grants roles, only platform
+	// administrators (ADR 0101 decision 7). Schema 2 only.
+	RouteRole = "role"
+)
+
+// Route scopes (RouteDecl.Scope, schema 2).
+const (
+	RouteScopeTenant   = "tenant"   // the caller's own tenant's data
+	RouteScopePlatform = "platform" // platform data or the whole installation
 )
 
 // Route limits.
@@ -117,8 +132,13 @@ type RouteDecl struct {
 	Pattern string `json:"pattern"`
 	// Action is "<package id>.<verb>", what an authorizer grants.
 	Action string `json:"action"`
-	// Access is admin, admin_session, member or public.
+	// Access is admin, admin_session, member or public; at schema 2 also
+	// role (RouteRole).
 	Access string `json:"access"`
+	// Scope is whose data the route's action works on: tenant (the
+	// caller's own tenant) or platform; absent is platform. Schema 2 only;
+	// a public route has no caller and no scope.
+	Scope string `json:"scope,omitempty"`
 	// Feature gates the route; exactly one of Feature and Ungated is set.
 	Feature string `json:"feature,omitempty"`
 	// Ungated marks a route no feature gates.
@@ -265,23 +285,39 @@ func PeekManifestVersion(data []byte) (schema int, minCoreHint string, err error
 }
 
 // DecodeManifest decodes and validates a manifest. A manifest at a schema
-// newer than ManifestSchema fails with ErrorManifestTooNew.
+// newer than ManifestSchema2 fails with ErrorManifestTooNew.
 func DecodeManifest(data []byte) (*Manifest, error) {
+	return decodeManifestUpTo(data, ManifestSchema2)
+}
+
+// decodeManifestUpTo is DecodeManifest for a reader of schemas up to known:
+// a manifest at a later schema fails with ErrorManifestTooNew, as it does in
+// a release that reads no further. The golden corpus checks each version's
+// files with the reader of that version.
+func decodeManifestUpTo(data []byte, known int) (*Manifest, error) {
 	if err := checkSize(objectManifest, data, MaxEnvelopePayload); err != nil {
 		return nil, err
 	}
-	schema, hint, err := PeekManifestVersion(data)
+	schema, obj, err := peekVersion(objectManifest, data, "schema")
 	if err != nil {
 		return nil, err
 	}
-	if schema > ManifestSchema {
+	hint, _ := obj["min_core_hint"].(string)
+	if schema > known {
 		return nil, newError(ErrorManifestTooNew,
-			map[string]any{"version": schema, "known": ManifestSchema, "min_core_hint": hint},
-			"manifest schema %d is newer than this build reads (%d); it needs %s", schema, ManifestSchema, hint)
+			map[string]any{"version": schema, "known": known, "min_core_hint": hint},
+			"manifest schema %d is newer than this build reads (%d); it needs %s", schema, known, hint)
 	}
 	var m Manifest
 	if err := decodeStrict(objectManifest, data, &m); err != nil {
 		return nil, err
+	}
+	if schema < ManifestSchema2 {
+		// Schema 1 has no scope: the key is unknown even when empty, as
+		// it is to a schema 1 reader.
+		if field := routeKeyPresent(obj, "scope"); field != "" {
+			return nil, unknownField(objectManifest, field)
+		}
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err
@@ -289,19 +325,43 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	return &m, nil
 }
 
-// Validate checks every rule of schema 1 that needs only the manifest
-// itself. Rules that relate it to a certificate, to site policy or to the
-// server's capabilities are the verifier's.
+// routeKeyPresent is the path of the first route in obj, a decoded manifest,
+// that has key, whatever its value; "" when none has.
+func routeKeyPresent(obj map[string]any, key string) string {
+	routes, _ := obj["routes"].([]any)
+	for i, r := range routes {
+		if route, ok := r.(map[string]any); ok {
+			if _, has := route[key]; has {
+				return joinPath(joinPath("routes", strconv.Itoa(i)), key)
+			}
+		}
+	}
+	return ""
+}
+
+// Validate checks every rule of the manifest's schema that needs only the
+// manifest itself. Rules that relate it to a certificate, to site policy
+// or to the server's capabilities are the verifier's.
 func (m *Manifest) Validate() error {
 	if f := m.validate(); f != nil {
+		if f.rule == "" {
+			// A field of a later schema in a manifest of an earlier one
+			// fails as that schema's reader fails it (laterSchemaFields).
+			return unknownField(objectManifest, f.field)
+		}
 		return wireInvalid(objectManifest, f)
 	}
 	return nil
 }
 
 func (m *Manifest) validate() *fieldError {
-	if m.Schema != ManifestSchema {
+	if m.Schema != ManifestSchema && m.Schema != ManifestSchema2 {
 		return &fieldError{field: "schema", rule: RuleEnum}
+	}
+	// A schema 1 reader refuses a later schema's field while decoding,
+	// before any rule: so does this one, ahead of every other check.
+	if f := m.laterSchemaFields(); f != nil {
+		return f
 	}
 	if f := first(
 		matches("id", m.ID, packageIDPattern),

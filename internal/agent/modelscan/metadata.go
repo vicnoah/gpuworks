@@ -24,7 +24,7 @@ func ParseMetadata(ctx context.Context, dir string) (modelmetadata.Report, error
 		return modelmetadata.Report{}, err
 	}
 	defer v.Close()
-	return modelmetadata.Parse(ctx, modelmetadata.Input{Path: name}, v)
+	return modelmetadata.Parse(ctx, modelmetadata.Input{Path: name, BaseName: filepath.Base(filepath.Clean(dir))}, v)
 }
 
 // hubCacheRepository is the huggingface_hub cache folder that the snapshot

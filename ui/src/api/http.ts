@@ -16,6 +16,18 @@ export interface CursorPage<T> {
   items: T[];
 }
 
+// MemberCoverage says which control-plane members a read over member-local
+// data (logs, metric samples, request records) covers: each member keeps what it received
+// and the server asks every member. partial says the answer may lack what
+// some member holds; unavailable_members names those that did not answer
+// (none named: the membership itself was not known). Both are absent on a
+// single server and when every member answered. A member that did not
+// answer is a gap, never zero (MemberCoverageNotice).
+export interface MemberCoverage {
+  partial?: boolean;
+  unavailable_members?: string[];
+}
+
 // One page of a server-paged list (GET /deployments, GET /nodes with page
 // parameters). total counts every row the filters match.
 export interface ListPage<T> extends List<T> {

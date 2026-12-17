@@ -18,6 +18,23 @@ type ConsoleManifest struct {
 	// action restrictions extensions pushed (ADR 0101 decision 11). The
 	// console hides what is not listed and decides nothing itself.
 	Actions []string `json:"actions"`
+	// ExperienceAvailable is true when this server offers the experience
+	// environment; omitted (false) on a control-plane cluster member or when no
+	// experience launcher is wired (ADR 0120 decision 6.5).
+	ExperienceAvailable bool `json:"experience_available,omitempty"`
+	// TenantsAvailable is true when the console offers the tenants page to
+	// the viewer: it may manage tenants (tenants.manage) and a tenant can be
+	// created now or one besides the default tenant exists (ADR 0136
+	// decision 11.7); omitted (false) otherwise. The console offers the
+	// tenants menu entry and the tenants page by it and judges nothing
+	// itself.
+	TenantsAvailable bool `json:"tenants_available,omitempty"`
+	// TenantShown is true when the console names the viewer's tenant (the
+	// account menu): the viewer is outside the default tenant, a tenant can
+	// be created now, or one besides the default tenant exists (ADR 0136
+	// decision 11.10); omitted (false) otherwise, so an installation that
+	// has only the default tenant and can create no other never shows it.
+	TenantShown bool `json:"tenant_shown,omitempty"`
 }
 
 // ConsolePlatform is a limit on the whole server.

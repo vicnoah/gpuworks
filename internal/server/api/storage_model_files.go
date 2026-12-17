@@ -18,7 +18,7 @@ import (
 func (a *apiHandlers) storageModelFiles(w http.ResponseWriter, r *http.Request) {
 	row, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	files, err := a.d.Store.ModelFilesInStorage(row.ID)

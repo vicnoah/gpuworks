@@ -28,7 +28,7 @@ func TestALockedAccountIsRefusedWithItsLock(t *testing.T) {
 	rig := newTokenRig(t)
 	t.Cleanup(func() { _ = rig.st.Close() })
 	user, session := disabledAccountUser(t, rig, "member")
-	token, _, err := rig.st.CreatePlatformToken(user.ID, "member-ci", store.PlatformTokenRead, nil)
+	token, _, err := rig.st.InTenant(store.DefaultTenantID).CreatePlatformToken(user.ID, "member-ci", store.PlatformTokenRead, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

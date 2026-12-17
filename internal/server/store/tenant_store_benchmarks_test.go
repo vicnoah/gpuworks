@@ -56,7 +56,7 @@ func TestTenantBenchmarkRunsStayInTheirTenant(t *testing.T) {
 		own, other *BenchmarkRun
 	}{{first, mine, theirs}, {second, theirs, mine}} {
 		tenant := c.h.Tenant()
-		runs, err := c.h.ListBenchmarkRuns()
+		runs, _, err := c.h.BenchmarkRunPage(BenchmarkRunFilter{}, 0, 200)
 		if err != nil || len(runs) != 1 || runs[0].ID != c.own.ID {
 			t.Fatalf("tenant %d lists %+v (%v), want only run %d", tenant, runs, err, c.own.ID)
 		}

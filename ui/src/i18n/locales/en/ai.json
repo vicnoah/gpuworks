@@ -28,6 +28,7 @@
     },
     "DGPU_MEMORY_LIMIT_EXCEEDED": {
       "title": "dGPU memory limit reached",
+      "title_allocation": "dGPU allocation of {{request}} rejected: {{available}} available under the {{quota}} quota (short by {{shortfall}})",
       "fix": "Raise the dGPU memory limit, or lower the GPU memory utilization or --max-model-len."
     },
     "KV_CACHE_INSUFFICIENT": {

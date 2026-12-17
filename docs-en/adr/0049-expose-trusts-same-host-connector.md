@@ -24,6 +24,9 @@ The default `127.0.0.1/32, ::1/128` written by `install` covers only one case: t
 - **Do not make loopback trusted by default for `serve`**: that would change the security defaults of every deployment that does not use expose, and still would not cover `--origin` pointing to a local network interface address.
 
 <!-- translation-source-sha256: cbb192316ac16cf0c928adfd13616ec9846e373ff141ad0e1e487dfb591bd398 # ADR 0049: The Server Trusts Forwarded Headers from the Same Host While Public Access Is Enabled -->
+
 <!-- translation-source-sha256: 03a25d88d3689e53ba01fa382b515b480d96c95c462df41f1733c6ada9665c9b ## Background -->
+
 <!-- translation-source-sha256: 7b3020843d9477c100237401ee598325939b93c4dc303f52ec2e933b428a769b ## Decisions -->
+
 <!-- translation-source-sha256: 72e85fe875bd520392f49ce79dcc67835df77e528be56f98e7b07cec13b00899 ## Trade-offs -->

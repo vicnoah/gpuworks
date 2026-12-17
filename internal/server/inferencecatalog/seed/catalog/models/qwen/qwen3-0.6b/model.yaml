@@ -83,6 +83,74 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: int8-vllm-ascend-edd19286
+  display_name_zh_cn: 910B (A2) · INT8 W8A16
+  display_name_en: 910B (A2) · INT8 W8A16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: vllm-ascend/Qwen3-0.6B-W8A16
+        revision: 982e3e077fed55e096f781dc89c94cc4899aa40f
+  weight_bytes: 1078646710
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --dtype
+  - bfloat16
+  - --quantization
+  - ascend
+  env:
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: int8-vllm-ascend-a3-edd19286
+  display_name_zh_cn: 910C (A3) · INT8 W8A16
+  display_name_en: 910C (A3) · INT8 W8A16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cann9.1-a3-vllm0.26.0rc1-r2
+  weights:
+    quantization: int8
+    sources:
+    - modelscope:
+        repo_id: vllm-ascend/Qwen3-0.6B-W8A16
+        revision: 982e3e077fed55e096f781dc89c94cc4899aa40f
+  weight_bytes: 1078646710
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --dtype
+  - bfloat16
+  - --quantization
+  - ascend
+  env:
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-sglang-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16 · CUDA 13.0
   display_name_en: Ampere+ · BF16 · CUDA 13.0
@@ -190,6 +258,70 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: fp8-sglang-nvidia-general
+  display_name_zh_cn: Ada 及以上 · FP8
+  display_name_en: Ada+ · FP8
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-0.6B-FP8
+        revision: e5be08033360965ceca7b0ffd72d521a51331ce0
+    - modelscope:
+        repo_id: Qwen/Qwen3-0.6B-FP8
+        revision: 235c78853a34cd01164c144d9375bc1e92efb556
+  weight_bytes: 1078885538
+  gpus:
+    vendor: nvidia
+    cc: '>=8.9'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp16-vllm-nvidia-volta
+  display_name_zh_cn: V100 (Volta) · FP16 · 1Cat-vLLM
+  display_name_en: V100 (Volta) · FP16 · 1Cat-vLLM
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
+  image_sources:
+  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
+  - quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: c1899de289a04d12100db370d81485cdf75e47ca
+    - modelscope:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: 09b42cad3d112e832108974449ccb5e8e0f5b5d1
+  weight_bytes: 1519209873
+  gpus:
+    vendor: nvidia
+    cc: '7.0'
+  args:
+  - --dtype
+  - float16
+  - --attention-backend
+  - FLASH_ATTN_V100
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-hygon-4cb0dcc8
   display_name_zh_cn: K100 / BW · BF16
   display_name_en: K100 / BW · BF16
@@ -255,101 +387,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: fp8-sglang-nvidia-general
-  display_name_zh_cn: Ada 及以上 · FP8
-  display_name_en: Ada+ · FP8
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-0.6B-FP8
-        revision: e5be08033360965ceca7b0ffd72d521a51331ce0
-    - modelscope:
-        repo_id: Qwen/Qwen3-0.6B-FP8
-        revision: 235c78853a34cd01164c144d9375bc1e92efb556
-  weight_bytes: 1078885538
-  gpus:
-    vendor: nvidia
-    cc: '>=8.9'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: int8-vllm-ascend-edd19286
-  display_name_zh_cn: 910B (A2) · INT8 W8A16
-  display_name_en: 910B (A2) · INT8 W8A16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.1-910b-vllm0.26.0rc1-r2
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: vllm-ascend/Qwen3-0.6B-W8A16
-        revision: 982e3e077fed55e096f781dc89c94cc4899aa40f
-  weight_bytes: 1078646710
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --dtype
-  - bfloat16
-  - --quantization
-  - ascend
-  env:
-    VLLM_WORKER_MULTIPROC_METHOD: spawn
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: int8-vllm-ascend-a3-edd19286
-  display_name_zh_cn: 910C (A3) · INT8 W8A16
-  display_name_en: 910C (A3) · INT8 W8A16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.1-a3-vllm0.26.0rc1-r2
-  weights:
-    quantization: int8
-    sources:
-    - modelscope:
-        repo_id: vllm-ascend/Qwen3-0.6B-W8A16
-        revision: 982e3e077fed55e096f781dc89c94cc4899aa40f
-  weight_bytes: 1078646710
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --dtype
-  - bfloat16
-  - --quantization
-  - ascend
-  env:
-    VLLM_WORKER_MULTIPROC_METHOD: spawn
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-ppu-c1899de2
   display_name_zh_cn: PPU · BF16
   display_name_en: PPU · BF16
@@ -372,68 +409,6 @@ specs:
   args:
   - --trust-remote-code
   env: null
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-amd-mi300
-  display_name_zh_cn: Instinct MI300 系列 · BF16
-  display_name_en: Instinct MI300 series · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-0.6B
-        revision: c1899de289a04d12100db370d81485cdf75e47ca
-    - modelscope:
-        repo_id: Qwen/Qwen3-0.6B
-        revision: 09b42cad3d112e832108974449ccb5e8e0f5b5d1
-  weight_bytes: 1503300328
-  gpus:
-    vendor: amd
-    arch_id: gfx942
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-amd-ryzen-ai-max
-  display_name_zh_cn: Ryzen AI Max 系列 · BF16
-  display_name_en: Ryzen AI Max series · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-0.6B
-        revision: c1899de289a04d12100db370d81485cdf75e47ca
-    - modelscope:
-        repo_id: Qwen/Qwen3-0.6B
-        revision: 09b42cad3d112e832108974449ccb5e8e0f5b5d1
-  weight_bytes: 1503300328
-  gpus:
-    vendor: amd
-    arch_id: gfx1151
-  args:
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - hermes
-  - --reasoning-parser
-  - qwen3
   api:
     health_endpoint: /health
     operations:
@@ -558,15 +533,12 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: fp16-vllm-nvidia-volta
-  display_name_zh_cn: V100 (Volta) · FP16 · 1Cat-vLLM
-  display_name_en: V100 (Volta) · FP16 · 1Cat-vLLM
+- name: bf16-vllm-amd-mi300
+  display_name_zh_cn: Instinct MI300 系列 · BF16
+  display_name_en: Instinct MI300 series · BF16
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
-  image_sources:
-  - swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
-  - quay.io/gpuworks/gpuworks-runner:cuda12.8-v100-vllm1cat1.5.1-r1
+  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
   weights:
     quantization: bf16
     sources:
@@ -576,19 +548,47 @@ specs:
     - modelscope:
         repo_id: Qwen/Qwen3-0.6B
         revision: 09b42cad3d112e832108974449ccb5e8e0f5b5d1
-  weight_bytes: 1519209873
+  weight_bytes: 1503300328
   gpus:
-    vendor: nvidia
-    cc: '7.0'
+    vendor: amd
+    arch_id: gfx942
   args:
-  - --dtype
-  - float16
-  - --attention-backend
-  - FLASH_ATTN_V100
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-amd-ryzen-ai-max
+  display_name_zh_cn: Ryzen AI Max 系列 · BF16
+  display_name_en: Ryzen AI Max series · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:rocm7.2.3-vllm0.30.0-r1
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: c1899de289a04d12100db370d81485cdf75e47ca
+    - modelscope:
+        repo_id: Qwen/Qwen3-0.6B
+        revision: 09b42cad3d112e832108974449ccb5e8e0f5b5d1
+  weight_bytes: 1503300328
+  gpus:
+    vendor: amd
+    arch_id: gfx1151
+  args:
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - hermes
+  - --reasoning-parser
+  - qwen3
   api:
     health_endpoint: /health
     operations:

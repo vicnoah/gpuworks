@@ -5,26 +5,26 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/obsfan"
 	"gpuworks.ai/gpuworks/internal/server/pdmode"
 	"gpuworks.ai/gpuworks/internal/server/pdverify"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/internal/server/tsdb"
 )
 
 // pdVerifyAdapter backs pdverify's interfaces with the store, the gateway
-// and the metrics store.
+// and every control-plane member's metric samples.
 type pdVerifyAdapter struct {
-	store *store.Store
-	proxy *proxy.Proxy
-	tsdb  tsdb.Store
+	store   *store.Store
+	proxy   *proxy.Proxy
+	metrics *obsfan.Reader
 }
 
 // runPDVerifier verifies PD handoffs until ctx ends, waking on instance
 // changes as well as on its interval.
-func runPDVerifier(ctx context.Context, st *store.Store, px *proxy.Proxy, metrics tsdb.Store) {
-	adapter := &pdVerifyAdapter{store: st, proxy: px, tsdb: metrics}
+func runPDVerifier(ctx context.Context, st *store.Store, px *proxy.Proxy, metrics *obsfan.Reader) {
+	adapter := &pdVerifyAdapter{store: st, proxy: px, metrics: metrics}
 	wake := make(chan struct{}, 1)
 	verifier := &pdverify.Verifier{Source: adapter, Prober: adapter, Counters: adapter, Recorder: adapter, Settle: 25 * time.Second, Wake: wake}
 	if st.Bus != nil {
@@ -147,18 +147,20 @@ func (a *pdVerifyAdapter) rankNodes(deploymentID uint, uuid, node string) []stri
 	return out
 }
 
-// RDMAReceived integrates a node's RDMA receive rate over a span.
-func (a *pdVerifyAdapter) RDMAReceived(_ context.Context, nodeUUID string, from, to time.Time) (float64, bool, error) {
-	if a.tsdb == nil {
+// RDMAReceived integrates a node's RDMA receive rate over a span, from the
+// samples every member holds. When a member does not answer, the amount is
+// not known: a stretch it holds would otherwise read as nothing received.
+func (a *pdVerifyAdapter) RDMAReceived(ctx context.Context, nodeUUID string, from, to time.Time) (float64, bool, error) {
+	if a.metrics == nil {
 		return 0, false, nil
 	}
 	const step = 10 * time.Second
-	series, err := a.tsdb.QueryRange("gpuworks_node_rdma_rx_bytes_per_sec", map[string]string{"node": nodeUUID}, from.UnixMilli(), to.UnixMilli(), step.Milliseconds())
-	if err != nil || len(series) == 0 {
+	res, err := a.metrics.QueryRange(ctx, "gpuworks_node_rdma_rx_bytes_per_sec", map[string]string{"node": nodeUUID}, from.UnixMilli(), to.UnixMilli(), step.Milliseconds())
+	if err != nil || len(res.Series) == 0 || res.Partial {
 		return 0, false, err
 	}
 	total := 0.0
-	for _, s := range series {
+	for _, s := range res.Series {
 		for _, p := range s.Points {
 			total += p.Value * step.Seconds()
 		}

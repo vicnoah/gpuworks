@@ -54,11 +54,13 @@ for (const locale of ["en", "zh"]) {
     await screen.findByRole("heading", { name: "Language fixture" });
     assert.ok(screen.getByText(locale === "en" ? "Operations" : "推理能力", { exact: true }));
     assert.ok(screen.getByText(locale === "en" ? "Input modalities" : "输入模态", { exact: true }));
-    const sourceRow = screen.getByText(catalog.detail.source, { exact: true }).closest("tr")!;
+    const sourceRow = screen.getByText(catalog.detail.source, { exact: true }).closest('[role="listitem"]')!;
     assert.ok(within(sourceRow).getByText(catalog.flat.userSource, { exact: true }));
     assert.equal(screen.queryByText("user", { exact: true }), null);
-    fireEvent.click(screen.getByRole("button", { name: catalog.editor.deleteSpec.replace("{{name}}", "language-spec") }));
-    const confirm = await screen.findByRole("tooltip");
+    const remove = screen.getByRole("button", { name: catalog.editor.deleteSpec.replace("{{name}}", "language-spec") });
+    assert.ok(remove.querySelector("svg"), "the icon-only delete action needs a visible control");
+    fireEvent.click(remove);
+    const confirm = await screen.findByRole("dialog", { name: catalog.editor.deleteSpecTitle });
     assert.ok(within(confirm).getByRole("button", { name: locale === "en" ? "Cancel" : /取\s*消/ }));
     assert.equal(within(confirm).queryByText("editor.cancel"), null);
   });

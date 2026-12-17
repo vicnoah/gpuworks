@@ -274,6 +274,20 @@ test("a viewer sees the clusters and their state, but no actions and no enrollme
   assert.equal(document.body.textContent?.includes("token="), false);
 });
 
+// The server projects the commands that carry the enrollment token by the
+// caller: an administrator's login session gets them (the tests above), a
+// read or a recoverable platform token does not. Answered that way, the
+// opened row still says it waits, gives no command and shows no token.
+test("an administrator's answer without the enrollment commands opens to the waiting line with no command and no token", async () => {
+  servePlatforms(api, { providers: [], clusters: [lab], enrollment: false });
+  const { user } = renderPage();
+  await user.click(within(await rowOf("lab")).getByRole("button", { name: "Expand row" }));
+  assert.ok(await screen.findByText(p.standalone.waiting));
+  assert.equal(screen.queryAllByLabelText(k.actions.copyCommand, { selector: "pre" }).length, 0);
+  assert.equal(screen.queryAllByRole("button", { name: k.actions.copyCommand }).length, 0, "nothing to copy");
+  assert.equal(document.body.textContent?.includes("token="), false);
+});
+
 test("an administrator's actions on a cluster row are those of an entry made by hand, and revoking one reloads the list", async () => {
   const server = servePlatforms(api, { providers: [ali], clusters: [prod, lab] });
   const revoked: string[] = [];

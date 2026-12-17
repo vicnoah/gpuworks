@@ -228,7 +228,7 @@ export default function CloudProvidersPage() {
     {
       key: "kind",
       title: t("table.column.type"),
-      width: 132,
+      width: 112,
       filters: kindsPresent.length ? kindsPresent.map((kind) => ({ value: kind, text: kindLabel(kind) })) : undefined,
       onFilter: (value, row) => rowKind(row) === value,
       // A cluster connected on its own is no vendor's; the vendor filter is the accounts'.
@@ -248,7 +248,7 @@ export default function CloudProvidersPage() {
       key: "resources",
       title: <Tooltip content={t("table.help.resources")}><span className="header-help">{t("table.column.resources")}</span></Tooltip>,
       label: t("table.column.resources"),
-      width: 176,
+      width: 152,
       filters: resourcesPresent.length ? resourcesPresent.map((resource) => ({ value: resource, text: resourceTypeLabel(t, resource) })) : undefined,
       filteredValue: openedResources,
       onFilter: (value, row) => rowResources(row).some((resource) => resource.type === value),
@@ -263,7 +263,6 @@ export default function CloudProvidersPage() {
       title: <Tooltip content={t("table.help.nodes")}><span className="header-help">{t("table.column.nodes")}</span></Tooltip>,
       label: t("table.column.nodes"),
       width: 96,
-      align: "right",
       render: (_: unknown, row: PlatformRow) => {
         const count = rowNodeCount(row);
         if (count === 0) return "0";
@@ -275,7 +274,7 @@ export default function CloudProvidersPage() {
     {
       key: "state",
       title: t("table.column.status"),
-      width: 108,
+      width: 118,
       filters: statesPresent.length ? statesPresent.map((state) => ({ value: state, text: t(`table.state.${state}`, { defaultValue: state }) })) : undefined,
       filteredValue: openedStates,
       // The server filtered the rows by state (an account also stands for its entries' states), so the choice is
@@ -285,7 +284,22 @@ export default function CloudProvidersPage() {
         if (row.type === "cluster") return <KubeEntryStatus cluster={row.cluster} />;
         if (row.type === "slurm") return <SlurmEntryStatus cluster={row.slurm} />;
         const state = row.provider.state;
-        return state ? <Badge status={PROVIDER_STATES[state] ?? "neutral"}>{t(`table.state.${state}`, { defaultValue: state })}</Badge> : "—";
+        const alerts = row.provider.alerts ?? [];
+        const stateBadge = state ? <Badge status={PROVIDER_STATES[state] ?? "neutral"}>{t(`table.state.${state}`, { defaultValue: state })}</Badge> : "—";
+        if (alerts.length === 0) return stateBadge;
+        return (
+          <span className="flex flex-wrap items-center gap-1 whitespace-normal">
+            {stateBadge}
+            {alerts.map((alert) => {
+              const label = t(`table.alert.${alert.code}`, { count: alert.count, defaultValue: alert.code });
+              return (
+                <Badge key={alert.code} size="sm" status={alert.severity === "danger" ? "danger" : "warning"} className="max-w-full truncate">
+                  {label}
+                </Badge>
+              );
+            })}
+          </span>
+        );
       },
     },
     {

@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -196,20 +198,23 @@ func (s *Store) SetDeploymentSleep(id uint, level int) error {
 // puts to sleep, and a deployment-wide wake lifts every instance's hold
 // (Instance.SleepHeld).
 func (s *Store) OrderDeploymentSleep(id uint, level int, mode string) error {
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
-			return err
-		}
-		var insts []Instance
-		if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
-			return err
-		}
-		return writeSleepIntent(tx, insts, level, mode, true)
-	})
+	err := s.db.Transaction(func(tx *gorm.DB) error { return orderDeploymentSleep(tx, id, level, mode) })
 	if err == nil {
 		s.Bus.PublishChange("deployment", uintKey(id), "sleep")
 	}
 	return err
+}
+
+// orderDeploymentSleep is OrderDeploymentSleep's write, in tx.
+func orderDeploymentSleep(tx *gorm.DB, id uint, level int, mode string) error {
+	if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", id).Update("desired_sleep", level).Error; err != nil {
+		return err
+	}
+	var insts []Instance
+	if err := acrossTenants(tx).db.Where("deployment_id = ?", id).Find(&insts).Error; err != nil {
+		return err
+	}
+	return writeSleepIntent(tx, insts, level, mode, true)
 }
 
 // OrderInstancesSleep records a sleep (level > 0) or wake (level 0) order for
@@ -228,26 +233,75 @@ func (s *Store) OrderInstancesSleep(depID uint, uuids []string, level int, mode 
 // not held leaves every hold as it was, so the platform putting a replica to
 // sleep neither lifts nor sets an operator's hold (Instance.SleepHeld).
 func (s *Store) OrderInstancesSleepHeld(depID uint, uuids []string, level int, mode string, held bool) error {
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if level == 0 {
-			if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
-				return err
-			}
-		}
-		var insts []Instance
-		if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
-			return err
-		}
-		if len(insts) != len(uuids) {
-			return ErrNotFound
-		}
-		return writeSleepIntent(tx, insts, level, mode, held)
-	})
+	err := s.db.Transaction(func(tx *gorm.DB) error { return orderInstancesSleep(tx, depID, uuids, level, mode, held) })
 	if err == nil {
-		for _, uuid := range uuids {
-			s.Bus.PublishChange("instance", uuid, "desired-state")
-		}
-		s.Bus.PublishChange("deployment", uintKey(depID), "sleep")
+		s.publishInstancesSleep(depID, uuids)
 	}
 	return err
 }
+
+// orderInstancesSleep is OrderInstancesSleepHeld's write, in tx.
+func orderInstancesSleep(tx *gorm.DB, depID uint, uuids []string, level int, mode string, held bool) error {
+	if level == 0 {
+		if err := acrossTenants(tx).db.Model(&Deployment{}).Where("id = ?", depID).Update("desired_sleep", 0).Error; err != nil {
+			return err
+		}
+	}
+	var insts []Instance
+	if err := acrossTenants(tx).db.Where("deployment_id = ? AND uuid IN ?", depID, uuids).Find(&insts).Error; err != nil {
+		return err
+	}
+	if len(insts) != len(uuids) {
+		return ErrNotFound
+	}
+	return writeSleepIntent(tx, insts, level, mode, held)
+}
+
+// publishInstancesSleep announces an order written on the named instances.
+func (s *Store) publishInstancesSleep(depID uint, uuids []string) {
+	for _, uuid := range uuids {
+		s.Bus.PublishChange("instance", uuid, "desired-state")
+	}
+	s.Bus.PublishChange("deployment", uintKey(depID), "sleep")
+}
+
+// LatestWakeOrderAt is when the newest wake order among the deployment's
+// events since since was given for one of the instances: an operator's
+// (WAKE_ORDERED) or the automation's (AUTO_WAKE), naming one of uuids or no
+// instance at all (the whole deployment). ok is false when none says so in
+// that time. It reads the deployment's events of those two codes, newest
+// first, a page at most (DeploymentEventsByCode), skipping a row whose data
+// does not parse: asked only for an instance whose wake has not landed
+// (planning.WakesHeldBack).
+func (s *Store) LatestWakeOrderAt(depID uint, uuids []string, since time.Time) (time.Time, bool, error) {
+	rows, err := s.DeploymentEventsByCode(depID, []string{EventWakeOrdered, codeAutoWake}, latestWakeOrderPage)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	named := make(map[string]bool, len(uuids))
+	for _, uuid := range uuids {
+		named[uuid] = true
+	}
+	for _, row := range rows {
+		if row.CreatedAt.Before(since) {
+			// Newest first: the rest are older still.
+			break
+		}
+		var params struct {
+			Instances []string `json:"instances"`
+		}
+		if json.Unmarshal([]byte(row.Data), &params) != nil {
+			// Historical rows hold free text: they name no instance a
+			// reader can tell, and are not read as a wake of the whole
+			// deployment.
+			continue
+		}
+		if len(params.Instances) == 0 || slices.ContainsFunc(params.Instances, func(uuid string) bool { return named[uuid] }) {
+			return row.CreatedAt.UTC(), true, nil
+		}
+	}
+	return time.Time{}, false, nil
+}
+
+// latestWakeOrderPage bounds the events LatestWakeOrderAt reads.
+const latestWakeOrderPage = 50

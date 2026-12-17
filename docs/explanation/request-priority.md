@@ -27,7 +27,7 @@
 
 ## 优先级类
 
-优先级类是一个名称加一个数值，**数值越大越重要**，范围 -100 到 100。在「设置 → 节点与部署 → 请求优先级」里管理，只有管理员能改。内置五个类：
+优先级类是一个名称加一个数值，**数值越大越重要**，范围 -100 到 100。在「设置 → 推理服务 → 请求优先级」里管理，只有管理员能改。内置五个类：
 
 | 名称 | 数值 | 用途 |
 |---|---|---|
@@ -62,6 +62,40 @@
 - **评测**：只有从 server 发压测托管部署时，请求才经过网关，这时可以选类，不选就不带请求头、使用默认类。从节点发压、测单个实例或测外部端点时请求直连引擎，不能选类，创建时指定会被拒绝（`BENCHMARK_PRIORITY_CLASS_GATEWAY`）。评测记录选的类，报告里列为「请求的优先级类」；网关实际使用的类记在逐请求明细的 `priority_class` 里（只记网关的回答）；目标快照记录被测实例是否以优先级调度启动（报告里的「优先级调度」），没有开启时类不影响排队。
 
 ## 网关如何写入优先级
+
+请求经过网关时，有效优先级判定、繁忙槽位检查与引擎方向映射按以下流程执行：
+
+```mermaid
+flowchart TD
+  Req["推理请求（可选头 X-GPUWorks-Priority-Class）"] --> Auth{"是否携带 API 令牌？"}
+  Auth -->|"否（匿名访问）"| DefaultCls["忽略请求头，使用默认类"]
+  Auth -->|"是"| CheckHeader{"请求头指定了类？"}
+  CheckHeader -->|"否"| KeyOwn["使用令牌绑定类（未绑定则用默认类）"]
+  CheckHeader -->|"是"| Valid{"类名存在？（不区分大小写）"}
+  Valid -->|"否"| Err400["直接返回 400 PRIORITY_CLASS_UNKNOWN（不转发、不唤醒）"]
+  Valid -->|"是"| Policy{"令牌策略"}
+  Policy -->|"上限内自选（默认）"| CapCeil["取 min(请求类, 上限)"]
+  Policy -->|"固定"| KeyOwn
+  Policy -->|"只降不升"| CapOwn["取 min(请求类, 令牌类)"]
+
+  DefaultCls --> Eff["确定有效优先级类 → 写入响应头 X-GPUWorks-Priority-Class"]
+  KeyOwn --> Eff
+  CapCeil --> Eff
+  CapOwn --> Eff
+
+  Eff --> Busy{"请求声明了繁忙婉拒？"}
+  Busy -->|"是"| SlotCheck["计算副本空位：开启优先级调度只计 ≥ 本优先级的在途请求；未开启计全部在途请求"]
+  Busy -->|"否"| Route["按部署路由策略选定副本"]
+  SlotCheck -->|"无空位"| RejectBusy["返回繁忙婉拒，供上游网关改投"]
+  SlotCheck -->|"有空位"| Route
+
+  Route --> TargetCheck{"目标实例已启用优先级调度且非辅助接口？"}
+  TargetCheck -->|"是"| Strip1["剥离客户端自带 priority 与 X-Vllm-Priority；响应头 X-GPUWorks-Priority-Scheduling: on"]
+  Strip1 --> Engine{"目标引擎"}
+  Engine -->|"vLLM"| VLLM["写入 body.priority = -类数值（数值小优先）"]
+  Engine -->|"SGLang"| SGLang["写入 body.priority = +类数值（数值大优先）"]
+  TargetCheck -->|"否（含 /v1/tokenize 等）"| Off["移除 X-Vllm-Priority，已有 body.priority 改写为 0；响应头 X-GPUWorks-Priority-Scheduling: off"]
+```
 
 网关先决定请求的类，在响应头 `X-GPUWorks-Priority-Class` 里写明，然后：
 

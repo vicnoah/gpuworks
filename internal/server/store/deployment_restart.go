@@ -25,6 +25,11 @@ const (
 	// configuration. Params: fields (the changed request fields, comma
 	// separated), count, apply (none, rolling or all).
 	EventDeploymentEdited = "DEPLOYMENT_EDITED"
+	// EventDeploymentImageSourcesRefreshed: an operator had the deployment
+	// pull its image by its template spec's current image sources (ADR 0038,
+	// 2026-12-09 amendment). Params: before and after, the sources each
+	// time, comma separated, empty for none.
+	EventDeploymentImageSourcesRefreshed = "DEPLOYMENT_IMAGE_SOURCES_REFRESHED"
 	// EventDeploymentDriverBelowFloor: no node met the driver floor of the
 	// user-registered CUDA image the deployment runs, so a replica was placed
 	// on a node below it ({node}, driver {driver}, floor {minimum_driver},

@@ -101,16 +101,19 @@ func TestRuntimeTransportPolicyAddsAuthenticatedTLSMember(t *testing.T) {
 	if owner.Authorize(unknownFP) == nil || owner.Authorize(clientFP) != nil || owner.Authorize(serverFP) != nil {
 		t.Fatal("returned policy aliases runtime authorization")
 	}
-	for _, name := range []string{"remove", "revoke", "stale", "same source different", "authority"} {
+	// A live update may revoke another member's key
+	// (TestRuntimeTransportPolicyRevokesALeftMemberLive); it may not drop a
+	// key without revoking it, nor revoke this member's own key.
+	for _, name := range []string{"remove", "revoke local", "stale", "same source different", "authority"} {
 		t.Run(name, func(t *testing.T) {
 			bad := snapshot
 			bad.SourceRevision = 3
 			switch name {
 			case "remove":
 				bad.AllowedKeys = []string{serverFP}
-			case "revoke":
-				bad.AllowedKeys = []string{serverFP}
-				bad.RevokedKeys = []string{clientFP}
+			case "revoke local":
+				bad.AllowedKeys = []string{clientFP}
+				bad.RevokedKeys = []string{serverFP}
 			case "stale":
 				bad.SourceRevision = 1
 			case "same source different":
@@ -385,4 +388,112 @@ func TestRuntimeTransportPolicySnapshotUsesActivatedMemory(t *testing.T) {
 	if result, err := owner.Snapshot(); err == nil || !reflect.DeepEqual(result, TransportPolicy{}) {
 		t.Fatalf("closed owner returned state %#v %v", result, err)
 	}
+}
+
+// GWKS-1009: a member removed from the cluster has its admission revoked
+// while the others run (docs/adr/0137, decision 6). The others' owners
+// apply the revocation live: the revoked key is refused on the next
+// handshake, a key admitted after it is still added, and the revocation is
+// never lifted again.
+func TestRuntimeTransportPolicyRevokesALeftMemberLive(t *testing.T) {
+	fixture := newIdentityFixture(t)
+	serverCert, serverKey, serverFP := fixture.member(t, "127.0.0.1:9010")
+	clientCert, clientKey, clientFP := fixture.member(t, "127.0.0.1:9011")
+	laterCert, laterKey, laterFP := fixture.member(t, "127.0.0.1:9012")
+	path, policy := policyFixture(t)
+	pin, err := CertificateFingerprint(fixture.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.ClusterID, policy.CAFingerprint, policy.SourceRevision = fixture.cluster, pin, 1
+	policy.AllowedKeys = []string{serverFP, clientFP}
+	slices.Sort(policy.AllowedKeys)
+	if err := PublishTransportPolicy(path, 0, policy); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := OpenRuntimeTransportPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	server, _, err := owner.TLSConfigs(fixture.trust, serverCert, serverKey, fixture.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, client, err := fixture.trust.TLSConfigs(clientCert, clientKey, fixture.now, func(string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clientErr, serverErr := exchangeTLS(t, server, client); clientErr != nil || serverErr != nil {
+		t.Fatalf("admitted member refused: %v %v", clientErr, serverErr)
+	}
+
+	revoked := policy
+	revoked.Revision, revoked.SourceRevision = 0, 2
+	revoked.AllowedKeys, revoked.RevokedKeys = []string{serverFP}, []string{clientFP}
+	applied, err := owner.Apply(revoked)
+	if err != nil || !slices.Equal(applied.RevokedKeys, []string{clientFP}) || !slices.Equal(applied.AllowedKeys, []string{serverFP}) {
+		t.Fatalf("live revocation: %#v %v", applied, err)
+	}
+	if owner.Authorize(clientFP) == nil {
+		t.Fatal("a revoked key is still authorized in memory")
+	}
+	if _, serverErr := exchangeTLS(t, server, client); serverErr == nil {
+		t.Fatal("a revoked member completed a new handshake on the existing configuration")
+	}
+	persisted, err := LoadTransportPolicy(path)
+	if err != nil || !slices.Equal(persisted.RevokedKeys, []string{clientFP}) || slices.Contains(persisted.AllowedKeys, clientFP) {
+		t.Fatalf("the database process reads %#v %v", persisted, err)
+	}
+	// The same revocation again changes nothing.
+	if again, err := owner.Apply(revoked); err != nil || again.Revision != applied.Revision {
+		t.Fatalf("repeated revocation: %#v %v", again, err)
+	}
+
+	// A member admitted after the revocation is added.
+	added := revoked
+	added.SourceRevision = 3
+	added.AllowedKeys = []string{serverFP, laterFP}
+	slices.Sort(added.AllowedKeys)
+	if _, err := owner.Apply(added); err != nil {
+		t.Fatalf("a key admitted after a revocation: %v", err)
+	}
+	_, later, err := fixture.trust.TLSConfigs(laterCert, laterKey, fixture.now, func(string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clientErr, serverErr := exchangeTLS(t, server, later); clientErr != nil || serverErr != nil {
+		t.Fatalf("member admitted after a revocation refused: %v %v", clientErr, serverErr)
+	}
+
+	// A key this member never allowed (admitted and revoked between two
+	// refreshes) is revoked as well; it is still refused.
+	_, _, strangerFP := fixture.member(t, "127.0.0.1:9013")
+	unknown := added
+	unknown.SourceRevision = 4
+	unknown.RevokedKeys = sortedKeys(clientFP, strangerFP)
+	if _, err := owner.Apply(unknown); err != nil || owner.Authorize(strangerFP) == nil {
+		t.Fatalf("revoking a key never allowed: %v", err)
+	}
+	added = unknown
+
+	// A revocation is never lifted, a revoked key never comes back, and the
+	// source revision never goes back.
+	for name, bad := range map[string]TransportPolicy{
+		"lift":    {ClusterID: added.ClusterID, CAFingerprint: added.CAFingerprint, SourceRevision: 5, AllowedKeys: added.AllowedKeys, RevokedKeys: []string{strangerFP}},
+		"restore": {ClusterID: added.ClusterID, CAFingerprint: added.CAFingerprint, SourceRevision: 5, AllowedKeys: sortedKeys(serverFP, clientFP, laterFP), RevokedKeys: []string{strangerFP}},
+		"stale":   {ClusterID: added.ClusterID, CAFingerprint: added.CAFingerprint, SourceRevision: 3, AllowedKeys: added.AllowedKeys, RevokedKeys: added.RevokedKeys},
+	} {
+		if _, err := owner.Apply(bad); err == nil {
+			t.Fatalf("%s: a live update was applied", name)
+		}
+		if owner.Authorize(clientFP) == nil {
+			t.Fatalf("%s: the revoked key was authorized again", name)
+		}
+	}
+}
+
+func sortedKeys(keys ...string) []string {
+	slices.Sort(keys)
+	return keys
 }

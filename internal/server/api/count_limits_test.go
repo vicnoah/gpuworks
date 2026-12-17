@@ -96,6 +96,29 @@ func TestCountLimitsRouteShowsTheTenantsLimits(t *testing.T) {
 	if len(limits.asked) != 3 || limits.asked[0] != 1 || limits.asked[1] != 1 || limits.asked[2] != 1 {
 		t.Fatalf("tenants asked = %v, want the default tenant each time", limits.asked)
 	}
+	// A second tenant's member reads its own tenant's limits, never the
+	// default tenant's.
+	if err := rig.st.DB().Create(&store.Tenant{ID: 2, Slug: "second", Name: "Second"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	second := store.User{TenantID: 2, Username: "second-member", Role: "user"}
+	if err := rig.st.DB().Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	secondToken, _, err := rig.st.InTenant(2).CreatePlatformToken(second.ID, "second-read", store.PlatformTokenRead, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits.mu.Lock()
+	limits.limits[2] = []dto.CountLimit{{Dimension: "deployments", Level: "tenant", Limit: 1, Used: 0, Available: 1}}
+	limits.mu.Unlock()
+	const wantSecond = `{"limits":[{"dimension":"deployments","level":"tenant","limit":1,"used":0,"available":1,"over_by":0}]}`
+	if rec := rig.do(secondToken, http.MethodGet, "/api/v1/limits", ""); rec.Code != http.StatusOK || rec.Body.String() != wantSecond+"\n" {
+		t.Fatalf("tenant 2's member: %d %s", rec.Code, rec.Body)
+	}
+	if last := limits.asked[len(limits.asked)-1]; last != 2 {
+		t.Fatalf("tenant asked for tenant 2's member = %d, want 2", last)
+	}
 	if rec := rig.do("", http.MethodGet, "/api/v1/limits", ""); rec.Code != http.StatusUnauthorized || codeOfBody(rec) != "AUTHENTICATION_REQUIRED" {
 		t.Fatalf("anonymous: %d %s", rec.Code, rec.Body)
 	}

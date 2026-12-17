@@ -176,9 +176,12 @@ func TestEvaluateCollectsFieldErrorsInsteadOfRejecting(t *testing.T) {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"extra_mounts":[{"model_id":%d,"host_path":"/srv/draft","container_path":"/draft"}]}}`, model.ID, model.ID),
 			want: dto.FieldError{Field: deployment.FieldContainerMounts, Code: ErrorFieldInvalid},
 		},
-		"mount rows do not decode": {
+		// container_overrides is read as its named type (ADR 0114, 2026-12-04
+		// amendment): rows that are not a list are a value of the wrong type,
+		// named by their path as create and edit name it.
+		"mount rows are not a list": {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"extra_mounts":"not-a-list"}}`, model.ID),
-			want: dto.FieldError{Field: deployment.FieldContainerMounts, Code: ErrorFieldInvalid},
+			want: dto.FieldError{Field: "container_overrides.extra_mounts", Code: ErrorRequestFieldType, Params: map[string]any{"field": "container_overrides.extra_mounts", "expected": "array"}},
 		},
 		"docker args restate the shared memory field": {
 			body: fmt.Sprintf(`{"model_id":%d,"node_uuid":"field-errors-node","engine":"vllm","container_overrides":{"docker_args":["--shm-size=8g"]}}`, model.ID),

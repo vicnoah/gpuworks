@@ -564,6 +564,37 @@ func TestPDRebuildIsNotHeldByADifferentImage(t *testing.T) {
 	}
 }
 
+func TestPDRejectsStoredImageWithoutMooncakeBeforeCreatingInstances(t *testing.T) {
+	f := newPDFixture(t, "pd_mooncake_image", func(n1, _ string) string {
+		return fmt.Sprintf(`{"pd":{"mode":"vllm-mooncake","roles":{"prefill":{"units":[{"node_uuid":%q,"gpus":[0]}]},"decode":{"units":[{"node_uuid":%q,"gpus":[1]}]}}}}`, n1, n1)
+	})
+	const image = "example.com/hygon:vllm"
+	if _, err := f.st.UpsertImage(&store.Image{ImageRef: image, Engine: "vllm", Framework: "dtk", Source: "official", Enabled: true, MooncakeSupported: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	node := f.nodes["n1"]
+	if err := f.st.DB().Model(&store.Node{}).Where("id = ?", node.ID).Update("gpu_vendor", "hygon").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.DB().Model(&store.GPU{}).Where("node_id = ?", node.ID).Updates(map[string]any{
+		"vendor": "hygon", "name": "K100_AI", "arch_id": "k100", "compute_capability": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.DB().Model(&store.Deployment{}).Where("id = ?", f.dep.ID).Updates(map[string]any{
+		"node_id": node.ID, "node_ids": fmt.Sprintf("[%d]", node.ID), "image": image, "quick_params": "{}",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if insts := f.reconcile(t); len(insts) != 0 {
+		t.Fatalf("created %d instances with an incompatible image", len(insts))
+	}
+	event, found, err := f.st.LatestScheduleEvent(f.dep.ID)
+	if err != nil || !found || !strings.Contains(event.Data, scheduler.ReasonPDMooncakeImageUnsupported) || !strings.Contains(event.Data, image) {
+		t.Fatalf("missing image refusal in schedule event: %+v found=%v err=%v", event, found, err)
+	}
+}
+
 // A PD mode whose KV rides UCX cannot start on an accelerator RDMA network:
 // the deployment is held with the reason instead of launching instances that
 // would hand a card's name to UCX.

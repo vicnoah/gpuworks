@@ -24,11 +24,19 @@ func RegisterClusterJoinOrigin(ctx context.Context, cfg Config, target ClusterJo
 		}
 		defer client.Close()
 		certificate := []byte(material.CertificatePEM)
-		_, peerKey, err := client.FetchClusterMembershipWithPeerKey(ctx, certificate, key)
+		peerKey, err := retryUnavailable(ctx, func() (string, error) {
+			_, peerKey, err := client.FetchClusterMembershipWithPeerKey(ctx, certificate, key)
+			return peerKey, err
+		})
 		if err != nil {
 			return err
 		}
-		if err := client.RegisterClusterEnrollmentOrigin(ctx, certificate, key, info.EnrollmentOrigin, peerKey); err != nil {
+		// Registering the same origin again changes nothing
+		// (store.SetClusterEnrollmentOriginForVerifiedKeyChanged), so an
+		// unavailable answer is asked again like a read.
+		if _, err := retryUnavailable(ctx, func() (struct{}, error) {
+			return struct{}{}, client.RegisterClusterEnrollmentOrigin(ctx, certificate, key, info.EnrollmentOrigin, peerKey)
+		}); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {

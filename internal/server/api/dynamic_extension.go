@@ -52,7 +52,10 @@ const (
 	DynamicMethodNotAllowed
 )
 
-// DynamicAccess is who may call a plugin route.
+// DynamicAccess is who may call a plugin route. Every access but
+// DynamicPublic is an action of the route's scope (DynamicRoute.Scope) to
+// the role ceiling (ADR 0101 decision 7): of platform scope only accounts
+// of the default tenant reach the route.
 type DynamicAccess uint8
 
 const (
@@ -67,6 +70,12 @@ const (
 	// DynamicPublic: anyone, without signing in, rate-limited per client
 	// address.
 	DynamicPublic
+	// DynamicRole: any signed-in user or platform token one of whose roles
+	// is granted the route's action, and every platform administrator (ADR
+	// 0081 decision 1); a read token only reads. No package grants roles
+	// yet, so only platform administrators pass; anyone else gets 403
+	// ACTION_NOT_ALLOWED after the feature gate (ADR 0101 decision 7).
+	DynamicRole
 )
 
 func (a DynamicAccess) String() string {
@@ -77,6 +86,8 @@ func (a DynamicAccess) String() string {
 		return "member"
 	case DynamicPublic:
 		return "public"
+	case DynamicRole:
+		return "role"
 	}
 	return "admin"
 }
@@ -90,6 +101,9 @@ type DynamicRoute struct {
 	Pattern string
 	Action  string
 	Access  DynamicAccess
+	// Scope is the scope of the route's action; the zero value, platform,
+	// for a route of a manifest that declares none.
+	Scope RouteScope
 	// Feature gates the route; empty for an ungated route.
 	Feature           featuregate.Key
 	WriteWhenReadOnly bool
@@ -121,7 +135,11 @@ func (r *DynamicRoute) inventoryLine() string {
 	if r.Feature == "" {
 		gate = "[ungated]"
 	}
-	return r.Method + " /api/v1" + extensionRoot + "/" + r.Plugin + r.Pattern + " [access=" + r.Access.String() + "] [action=" + r.Action + "] " +
+	scope := ""
+	if r.Scope == RouteScopeTenant {
+		scope = " [scope=tenant]"
+	}
+	return r.Method + " /api/v1" + extensionRoot + "/" + r.Plugin + r.Pattern + " [access=" + r.Access.String() + "]" + scope + " [action=" + r.Action + "] " +
 		gate + " [x=" + r.Plugin + "@" + r.Version + "]"
 }
 
@@ -138,7 +156,10 @@ type DynamicCaller struct {
 	// LocalAdmin is the effective break-glass flag (auth.Claims).
 	LocalAdmin bool
 	// APIKeyID is the platform token's id for kind token.
-	APIKeyID  uint
+	APIKeyID uint
+	// TenantID is the tenant of the caller's account, the default tenant
+	// for claims that name none; zero for kind public.
+	TenantID  uint
 	RequestID string
 	// Access is the route's feature access now (full or read_only);
 	// empty for an ungated route.
@@ -156,7 +177,7 @@ type dynamicEndpoint struct {
 	compiled chi.Router
 	names    map[string]bool
 	// chains authenticate a matched route by access level, then serve it.
-	chains [DynamicPublic + 1]http.Handler
+	chains [DynamicRole + 1]http.Handler
 	limits *publicLimiter
 }
 
@@ -180,23 +201,52 @@ func (a *apiHandlers) mountDynamic(r chi.Router) {
 		})
 	}
 	serve := http.HandlerFunc(e.serveMatched)
-	// An administrator's plugin route is an administrator's action of
-	// platform scope, as a compiled one is (extensionChain).
-	admin := ceilingGuard(auth.ScopePlatform, auth.LevelAdmin, dynamicActionNotAllowed, serve)
+	// A plugin route's action is of the route's scope, as a compiled one's
+	// is (extensionChain): an administrator's for an administrator's route,
+	// a member's for a member's. Only a caller who lacks nothing but the
+	// level is refused here; serve asks the whole ceiling after the feature
+	// gate (ADR 0101 decision 7).
+	admin := dynamicLevelGuard(auth.LevelAdmin, serve)
+	member := dynamicLevelGuard(auth.LevelMember, serve)
 	e.chains[DynamicAdmin] = a.managementAuth(tokensWithinScope(admin))
 	e.chains[DynamicAdminSession] = a.managementAuth(sessionOnly(admin))
-	e.chains[DynamicMember] = a.managementAuth(tokensWithinScope(serve))
+	e.chains[DynamicMember] = a.managementAuth(tokensWithinScope(member))
 	e.chains[DynamicPublic] = http.HandlerFunc(e.servePublic)
+	// A role route's level is a member's: who else passes is the grants'
+	// to decide, after the feature gate (serve).
+	e.chains[DynamicRole] = a.managementAuth(tokensWithinScope(member))
 	r.Handle(extensionRoot+"/*", e)
 	a.dynamic = e
 }
 
 type dynamicRouteKey struct{}
 
-// dynamicActionNotAllowed is the refusal of the plugin route r matched.
-func dynamicActionNotAllowed(r *http.Request) error {
-	m := matchedFrom(r)
-	return actionNotAllowed(m.route.Action, m.route.Plugin)
+// dynamicLevelGuard is levelGuard for the plugin route r matched, whose
+// scope it reads.
+func dynamicLevelGuard(level auth.ActionLevel, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := r.Context().Value(identityKey{}).(identity)
+		if !ok {
+			writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
+			return
+		}
+		scope := matchedFrom(r).route.Scope.actionScope()
+		if auth.RoleCeiling(id.claims.Role, id.claims.InDefaultTenant(), scope, level) == auth.CeilingAdministratorRequired {
+			writeErr(w, http.StatusForbidden, administratorRequired)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// level is the level of the route's action: an administrator's for an
+// administrator's route, a member's for a member's or a role route (whose
+// grants, not the level, decide who else passes).
+func (r *DynamicRoute) level() auth.ActionLevel {
+	if r.Access == DynamicMember || r.Access == DynamicRole {
+		return auth.LevelMember
+	}
+	return auth.LevelAdmin
 }
 
 func (e *dynamicEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {

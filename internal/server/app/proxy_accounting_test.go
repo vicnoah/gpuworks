@@ -16,7 +16,7 @@ import (
 // proto.MetricSample -> tsdb.Sample round trip unchanged.
 func TestProxyMetricsSinkAdaptsSamplesToIngestMetrics(t *testing.T) {
 	fake := &fakeTSDBStore{}
-	obs := &observability{obsingest.New(obsingest.Stores{TSDB: fake})}
+	obs := newObservability(obsingest.New(obsingest.Stores{TSDB: fake}))
 	sink := proxyMetricsSink(obs)
 
 	sink([]tsdb.Sample{

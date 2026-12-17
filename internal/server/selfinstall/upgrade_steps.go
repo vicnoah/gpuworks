@@ -126,10 +126,10 @@ func (i *Installer) checkReplicaTarget(ctx context.Context, staged, release stri
 			protocol = n
 		}
 	}
-	if protocol >= consoleProtocolReplica {
+	if protocol >= ConsoleProtocolReplica {
 		return nil
 	}
-	return &ReplicaTargetError{Release: release, Protocol: protocol, Required: consoleProtocolReplica}
+	return &ReplicaTargetError{Release: release, Protocol: protocol, Required: ConsoleProtocolReplica}
 }
 
 // upgradeWithSteps finishes an upgrade whose staged release has steps with

@@ -47,8 +47,13 @@ As a result, adding a vendor meant editing the insides of runtime drivers and lo
 - Whether a combination is supported is answered before scheduling.
 
 <!-- translation-source-sha256: de0cc01cf014da31775c1ece6a1c435aeb38e1da4252ae49e8bdaec189e442ee # ADR 0082: One Seam Each for Vendors and Runtimes: Vendor Definition, Probe Sequence, Typed Grant, Driver Registry -->
+
 <!-- translation-source-sha256: b93bc066d7aacb5b8291991a0143d8f1f177b4a1530498b1f6a431641c0dfb7b ## Background -->
+
 <!-- translation-source-sha256: 4a3a9c91c32e5f7a2de4f69f6d4a515b9b8415be26ac52c3fac2597325ace58e ## Decision -->
+
 <!-- translation-source-sha256: 53384c0d5cc0207565c20b024e70ac12cd0d835bd60075685653bdc0fe4e4d71 ## Trade-offs -->
+
 <!-- translation-source-sha256: 46dbaeb180e094f5846d8e0e3add225178c2e4449ddd1f94cfdd8445e044e1e3 ## Still Outside the Definition -->
+
 <!-- translation-source-sha256: 06828ffd0477d4437f4247b4fa57ca6ddcf08a981289279d2434a06e52c8a755 ## Consequences -->

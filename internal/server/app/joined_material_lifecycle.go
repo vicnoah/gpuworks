@@ -11,21 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
+	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
-
-// memberHTTPShutdownTimeout is how long a stopping member's public listener
-// waits for its requests before it closes their connections.
-const memberHTTPShutdownTimeout = 5 * time.Second
-
-// memberBusinessStopTimeout bounds the business generation's drain when Run
-// ends. The drain starts together with the listener's shutdown, and a request
-// still running then ends only when the listener closes its connection, so
-// the bound covers that shutdown and then enrollmentShutdownTimeout for the
-// generation to finish. A stop that still cannot drain within it makes Run
-// return an error; the service then ends failed, which is reported, not
-// hidden (ADR 0112, decision 4).
-const memberBusinessStopTimeout = memberHTTPShutdownTimeout + enrollmentShutdownTimeout
 
 // memberStopWriteBudget is how long after a requested stop begins a call
 // of the stopping member may wait for a database leader: a leader search or
@@ -42,18 +31,41 @@ const memberStopWriteBudget = enrollmentShutdownTimeout
 // cluster.StopDeadline included. Each of those is a whole election timer,
 // seconds on a slow tier, and the drain makes its writes one after another,
 // so without this end a stop without a majority waits one timer per write
-// and runs out of the generation's bound. memberStopDrainReserve of that
-// bound is left for the drain's steps after the last wait (ADR 0112,
-// decision 9), so that bound is not what ends a stop without a majority.
-const memberStopLeaderWaitEnd = memberBusinessStopTimeout - memberStopDrainReserve
+// and runs out of the generation's bound. It is the standard tier's bound
+// less memberStopStandardDrainReserve, on every tier: without a majority a
+// later end would only make such a stop longer, since no leader comes
+// however long a call waits (ADR 0112, decision 9).
+const memberStopLeaderWaitEnd = memberHTTPShutdownTimeout + memberStopStepBound - memberStopStandardDrainReserve
 
-// memberStopDrainReserve is the part of the generation's stop bound kept for
-// what the drain does after the end: per pool, at most one search that asks
-// for cluster.StopEndProbe (none was cut by the end), each wait returning
-// within cluster.StopCutLateness of its cut; calls that then fail at once;
-// and the steps that do not wait for a leader (accounting and metrics stop
-// on this member's own databases, the generation closes its own resources).
-const memberStopDrainReserve = 2 * time.Second
+// memberStopStandardDrainReserve is the drain reserve on the standard and
+// the slow-storage tier: per pool, at most one search that asks for
+// cluster.StopEndProbe (none was cut by the end), each wait returning within
+// cluster.StopCutLateness of its cut; calls that then fail at once; and the
+// steps that do not wait for a leader (accounting and metrics stop on this
+// member's own databases, the generation closes its own resources).
+const memberStopStandardDrainReserve = 2 * time.Second
+
+// memberStopDrainReserve is the part of the generation's stop bound on tier
+// kept for what the drain does after memberStopLeaderWaitEnd. The end does
+// not follow the tier, so a slower tier's longer bound all goes here: what
+// slows with storage are the commits already on a connection to a leader,
+// which the end never cuts, and the steps after the end (ADR 0112,
+// decision 10). It is a different quantity from the generation's wind-down
+// (memberStopStep): that one counts from the listener's shutdown, this one
+// from the end.
+func memberStopDrainReserve(tier storagetier.Tier) time.Duration {
+	return memberBusinessStopTimeoutFor(tier) - memberStopLeaderWaitEnd
+}
+
+// MemberStopTiming is what a stopping cluster member on tier gives its last
+// database calls: stopDeadline, how long after the stop begins a wait for a
+// database leader is given up (ADR 0112 decision 9), and termFinalWrite, how
+// long the last write of a leadership term that ends may take (ADR 0109
+// decision 2). A test of a member's stop measures what the member logged
+// against these rather than against copies of them.
+func MemberStopTiming(tier storagetier.Tier) (stopDeadline, termFinalWrite time.Duration) {
+	return memberStopWriteBudget, termFinalWriteFor(tier)
+}
 
 // errStoppedMemberRun refuses a second Run of a member whose stop began: its
 // store gives up every wait for a database leader from then on, so the
@@ -175,13 +187,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := initial.Close(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("close initial joined enrollment: %w", err))
-			}
-		}()
+		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(initial, "initial")) }()
 	}
 	err := a.prepareJoinedMaterialRuntime(ctx)
 	// Classification hands the store over even when the stop interrupts
@@ -200,25 +206,13 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := prepared.Close(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("close prepared joined enrollment: %w", err))
-			}
-		}()
+		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(prepared, "prepared")) }()
 	}
 	if !a.legacyClosed {
 		if err := a.startClosedMaterialEligibility(ctx); err != nil {
 			return err
 		}
-		defer func() {
-			shutdown, done := context.WithTimeout(context.Background(), enrollmentShutdownTimeout)
-			defer done()
-			if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("stop joined material eligibility: %w", err))
-			}
-		}()
+		defer func() { resultErr = errors.Join(resultErr, a.stopJoinedMaterialEligibility()) }()
 	}
 	var control sync.WaitGroup
 	if !a.legacyClosed && a.store.TransportAuthorizationEnabled() {
@@ -245,7 +239,7 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		a.markServerStopping()
 		cancel()
 		control.Wait()
-		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeout)
+		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer done()
 		if err := a.stopClosedBusiness(shutdown); err != nil {
 			resultErr = errors.Join(resultErr, fmt.Errorf("stop joined business generation: %w", err))
@@ -273,6 +267,34 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		stop.begin()
 		return err
 	}
+}
+
+// closeJoinedEnrollment closes an access listener of a stopping member. It
+// waits for the peers' material requests the listener admitted (file reads
+// and hashes, receipts written to disk and their grant commits) as long as
+// the member's other stop steps that wait for storage: memberStopStep of the
+// process's tier (ADR 0112, decision 10). which names the listener in the
+// error.
+func closeJoinedEnrollment(server *enrollmentServer, which string) error {
+	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
+	defer done()
+	if err := server.Close(shutdown); err != nil {
+		return fmt.Errorf("close %s joined enrollment: %w", which, err)
+	}
+	return nil
+}
+
+// stopJoinedMaterialEligibility stops a stopping member's material
+// confirmation. A renewal under way returns after its local hashes and its
+// membership grant's commit, so the wait is memberStopStep of the process's
+// tier (ADR 0112, decision 10).
+func (a *App) stopJoinedMaterialEligibility() error {
+	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
+	defer done()
+	if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
+		return fmt.Errorf("stop joined material eligibility: %w", err)
+	}
+	return nil
 }
 
 // cancelAfter is a context that ends when parent does, but only once first

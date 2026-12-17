@@ -24,6 +24,25 @@
 host 网络、模型目录以 hostPath 同路径挂载），`kubectl get pods -n gpuworks-system` 能看到每个实例；重试与重建仍由
 gpuworks 负责，Kubernetes 不会把失败的实例拉起来。
 
+```mermaid
+sequenceDiagram
+    participant S as GPUWorks Server
+    participant A as Agent DaemonSet
+    participant K as Kubernetes / kubelet
+    participant P as 推理实例 Pod
+    Note over A,K: 1. 接入阶段: DaemonSet 以接入令牌换取节点 token
+    S->>A: 下发部署期望状态（指定目标 GPU）
+    A->>K: 创建占位 Pod（gpuworks-hold-*）申请整卡
+    K-->>A: 绑定目标 GPU（防止 kube-scheduler 再分配）
+    A->>P: 启动推理实例 Pod（可选 dGPU 切分多实例共享）
+    P-->>S: 实例就绪并接入推理网关
+    Note over A,P: 2. 最后一个实例停止并超过「空闲归还」时间
+    A->>K: 删除占位 Pod，整卡自动归还 Kubernetes
+```
+
+> [!NOTE]
+> **各调度模式下的借卡差异**：普通 device plugin 与 ACK 共享 GPU 无法在请求中指定卡号，因此借卡时会为该节点当时空闲的每张卡短暂起一个占位 Pod，认出目标卡后立即退回其余卡；HAMi 支持直接按 UUID/序号指定目标卡，无短暂并发占位。
+
 每张卡同一时刻只有一个分配者。节点上装了 device plugin（`nvidia.com/gpu` 等）时，卡归 kubelet 分配：gpuworks 要用
 哪张卡，就为它起一个只申请 1 张卡的占位 Pod（`gpuworks-hold-*`），实例全部停止并超过集群的「空闲归还」时间后删除
 占位 Pod，把卡还给 Kubernetes。被其他 Pod 占着的卡在 gpuworks 里显示为外部占用，不会被调度。节点没有 device
@@ -118,6 +137,15 @@ agent 已知工具包属于 GPU Operator 还是装在节点上时，节点详情
 原因变了（例如占着节点的条目换了）立刻写一条新的。写事件需要 manifest 的 Role 里有 `events` 的 `create`（只在 agent 自己的命名空间）；
 用旧 manifest 接入的集群重新 `kubectl apply` 才有这条权限，没有时只是看不到事件，注册的重试不受影响。
 
+启动阶段如果发现状态目录已被宿主机手动安装的 agent 占用（存在 `gpuworks-agent.conf`，或检查该路径失败），DaemonSet agent 会拒绝启动，
+不会静默继承独立节点的令牌；原因会写入容器终止日志（`/dev/termination-log`），并在 Pod 上记一条 Warning 事件（原因 `GpuworksHostAgentConflict`）。
+如果状态目录里的 `agent.lock` 正被另一个进程持有（宿主机 agent 正在运行，或滚动更新 / 强制删 Pod 时旧 agent Pod 尚未退出），agent 也会拒绝启动并记一条 Warning 事件（原因 `GpuworksStateDirLocked`），
+后者在旧 Pod 退出后随 kubelet 重启自动恢复。这两条事件使用同一条 `events` 的 `create` 权限。使用接入令牌（`GPUWORKS_KUBE_ENROLL_TOKEN`）启动时，agent 还会把冲突原因（`host_agent_conf` / `state_dir_locked`）上报到管理节点；
+另外，即使改用了独立状态目录，当某台节点上报的物理加速卡序列号已被另一来源的节点（例如独立宿主机节点或其他集群条目）持有时，管理节点也会拒绝该次跨来源抢占（仅剔除冲突的卡，不影响同节点上的非冲突卡；若升级前已存在双持且高编号节点卡上正运行实例，会保留该忙卡不中断业务，同时照常上报冲突）并记为 `cross_source_gpu` 冲突。
+上述活跃冲突（10 分钟内）会直接显示在「外部平台」页对应集群条目的详情里（列出冲突节点、原因和处理命令），并解释为何条目处于「长时间未接入」；云账号折叠行也会汇总下属集群的节点冲突、凭证权限或连接告警，无需逐个展开才能发现。
+冲突记录保存在单个 server 进程的内存中（不落库，10 分钟过期）：在多成员高可用控制面下，上报到某一成员的冲突在控制台请求落到其他成员时可能看不到，成员重启后也会清空直至下一次上报。
+反之，在已有 `kube-node-token.json` 的节点上执行手动宿主机安装脚本（`install.sh`）或已有 agent 纳管时，也会拒绝覆盖并提示先卸载 Kubernetes agent 或改用独立状态目录。
+
 同一个 Kubernetes 集群接入两个条目时，**两个条目要用不同的命名空间**：manifest 里的对象按命名空间命名，同名命名空间下后应用的
 会覆盖先应用的，前一个条目的节点就悄悄转到了后一个条目。可能属于同一集群、又用了同一命名空间的条目会标「命名空间重复」：独立接入的集群标在列表那一行的名称旁，
 从云账号接入的集群标在它分组的组头
@@ -203,14 +231,21 @@ agent 用节点自己的 DNS（`dnsPolicy: Default`），与直接装在主机�
 
 ## 接入
 
+> [!IMPORTANT]
+> **接入前避坑检查**
+> - **切勿与宿主机手动安装的 agent 共用状态目录**：若节点已有 `/opt/gpuworks/gpuworks-agent.conf`，请先卸载宿主机 agent 或在「高级」中更换独立状态目录（如 `/opt/gpuworks-kube`），否则 agent 会拒绝启动并记录 `GpuworksHostAgentConflict` 事件。
+> - **同一集群接入多个条目必须使用不同命名空间**：同名命名空间下后应用的 manifest 会覆盖前者，导致节点静默迁移。
+
 1. 在「外部平台」页点右上角「添加外部平台」，在「外部平台」下选「Kubernetes 集群」（自建的集群，以及没有云账号可接入的
    其他云上的集群，都从这里接入）；也可以点「快速接入」区的「Kubernetes 集群」卡片（只有管理员能看到），打开的是同一个弹窗，已经选好。弹窗里填名称、
    「管理节点接入地址」（集群里的 agent 连接 GPUWorks 管理节点用的地址，须能从集群的 Pod 访问到，不是 Kubernetes API Server
    的地址），按需填节点选择器（例如 `nvidia.com/gpu.present=true`，留空表示所有节点）。没有厂商这一项：每个节点上的 agent 自己识别加速卡，集群里
    有多个厂商的节点时一个条目就够了；没有加速卡或厂商暂不支持的节点保持待命，不会成为平台的节点。
 2. 「高级」里的选项：
-   - 状态目录：agent 在节点上的目录，默认 `/opt/gpuworks`。节点上已经装着一个 gpuworks agent 时换一个目录（例如
-     `/opt/gpuworks-kube`），两者互不干扰。
+   - 状态目录：agent 在节点上的目录，默认 `/opt/gpuworks`。节点上已经装着一个宿主机 gpuworks agent 时必须换一个目录（例如
+     `/opt/gpuworks-kube`）或先卸载宿主机 agent（`gpuworks-agent uninstall`；若已停用且二进制已删，直接删除残留的 `gpuworks-agent.conf`）并在控制台移除独立节点：
+     使用接入令牌启动的 DaemonSet agent 检测到状态目录里存在 `gpuworks-agent.conf` 时会拒绝启动并记录 `GpuworksHostAgentConflict` 事件，不再复用宿主机令牌。
+     与宿主机 agent 共用状态目录、继承了其令牌的节点，agent 一启动（包括原地升级后）即拒绝并离线，不会自动回滚；按上述方式处理后恢复。
    - containerd socket：留空时 agent 自己找（containerd、k3s、RKE2、microk8s 的默认位置）；装在别处时填写。
    - API server 地址：只给节点上没有组件提供 Service 地址的集群用（没有 kube-proxy 或其替代品，例如 KubeEdge、
      OpenYurt 的边缘节点），写成 `https://host:port`，地址须在 API server 的证书里；留空时 agent 经集群的
@@ -237,8 +272,8 @@ agent 用节点自己的 DNS（`dnsPolicy: Default`），与直接装在主机�
    bash gpuworks-precheck.sh
    ```
 
-   脚本在每个要接入的节点上起一个临时 Pod（DaemonSet `gpuworks-precheck`，节点选择、容忍、拉取凭据、主机网络与 DNS 都与正式的 agent 一致，不需要特权），
-   检查节点能否拉到 agent 镜像、能否连上管理节点接入地址（TCP），最多等 3 分钟，然后每个节点输出一行“节点 状态码 详情”，例如：
+   脚本在每个要接入的节点上起一个临时 Pod（DaemonSet `gpuworks-precheck`，节点选择、容忍、拉取凭据、主机网络与 DNS 都与正式的 agent 一致，不需要特权；当状态目录位于 `/opt`、`/var/lib` 等标准目录之下时，以 `type: Directory` 只读挂载其父目录检查是否存在宿主机 `gpuworks-agent.conf`，不在节点上新建目录），
+   检查节点是否有宿主机 agent 冲突（`HOST_AGENT_CONFLICT`）、能否拉到 agent 镜像、能否连上管理节点接入地址（TCP），最多等 3 分钟，然后每个节点输出一行“节点 状态码 详情”，例如：
 
    ```text
    gpu-node-1                       OK

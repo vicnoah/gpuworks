@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // legacyInstall is what writeInstallJSONInstall laid down.
@@ -20,9 +23,9 @@ type legacyInstall struct {
 
 // writeInstallJSONInstall lays down an installation made before server.yaml,
 // as its install and upgrade left it: install.json, a systemd unit passing the
-// settings as environment variables, the binary, and a database. The data and
-// log directories are outside the install directory, so a test can tell that
-// the layout came from install.json rather than from the defaults.
+// settings as environment variables, the binary, a database and a log. The
+// data and log directories are outside the install directory, as install.json
+// allowed.
 func (h *harness) writeInstallJSONInstall(releaseID, addr string) legacyInstall {
 	h.t.Helper()
 	root := mustEvalSymlinks(h.t, h.t.TempDir())
@@ -30,6 +33,7 @@ func (h *harness) writeInstallJSONInstall(releaseID, addr string) legacyInstall 
 	writeFile(h.t, h.layout.Binary(), "old binary", 0o755)
 	writeFile(h.t, filepath.Join(old.DataDir, "gpuworks.db"), "old database", 0o600)
 	writeFile(h.t, filepath.Join(old.DataDir, "master.key"), "old key", 0o600)
+	writeFile(h.t, filepath.Join(old.LogsDir, "gpuworks-server.log"), "old log\n", 0o640)
 	writeFile(h.t, h.layout.installJSONPath(), fmt.Sprintf(`{
   "version": 1,
   "release_id": %q,
@@ -75,245 +79,251 @@ WantedBy=multi-user.target
 	return old
 }
 
-// assertAdopted checks that install.json's settings now live in server.yaml
-// and that the unit starts the server from it.
-func (h *harness) assertAdopted(old legacyInstall, console string) {
+// legacyTree records every path, mode, content and symlink target an
+// installation made before server.yaml owns, so a refusal can be shown to
+// have changed nothing.
+func (h *harness) legacyTree(old legacyInstall) map[string]string {
 	h.t.Helper()
-	cfg := h.config()
-	if !slices.Equal(cfg.Listen.Console, []string{console}) || cfg.DataDir != old.DataDir ||
-		cfg.Log.File != filepath.Join(old.LogsDir, "gpuworks-server.log") || cfg.Log.MaxSize != "5MB" || cfg.Log.Keep != 7 ||
-		!slices.Equal(cfg.TrustedProxies, []string{"127.0.0.1/32", "::1/128"}) {
-		h.t.Fatalf("server.yaml = %+v", cfg)
-	}
-	want := RenderUnit(UnitConfig{Binary: h.layout.Binary(), ConfigPath: h.layout.ConfigPath(), DataDir: old.DataDir, ServiceUser: DefaultServiceUser, ServiceGroup: DefaultCredentialGroup})
-	if got := readFile(h.t, h.layout.UnitPath()); got != want {
-		h.t.Fatalf("unit =\n%s\nwant\n%s", got, want)
-	}
-	if _, err := os.Stat(h.layout.installJSONPath()); !errors.Is(err, os.ErrNotExist) {
-		h.t.Fatalf("install.json was left behind: %v", err)
-	}
-	inst, err := h.installer.readInstallation(context.Background())
-	if err != nil || inst.FromInstallJSON || inst.Mode != ModeSystemd || inst.ServiceUser != DefaultServiceUser {
-		h.t.Fatalf("installation reads back as %+v, %v", inst, err)
-	}
+	return uninstallSnapshot(h.t, h.layout.Dir, old.DataDir, old.LogsDir, h.layout.UnitDir, h.layout.LaunchdDir)
 }
 
-// An installation made before server.yaml, whose binary an older release's
-// upgrade already replaced, upgrades again without being adopted by hand.
-func TestUpgradeMovesAnInstallJSONInstallationOntoServerYAML(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	h.useSite("v2.0.0", []byte("new binary"))
-	addr := h.freeAddr()
-	old := h.writeInstallJSONInstall("v1.0.0", addr)
-
-	report, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
-	if err != nil {
-		t.Fatalf("upgrade: %v (stderr: %s)", err, h.errOut.String())
+// assertRefusedUnchanged checks that err is the coded refusal naming the
+// directory and install.json, and that nothing was written, removed or run.
+func (h *harness) assertRefusedUnchanged(err error, before map[string]string, old legacyInstall) {
+	h.t.Helper()
+	var product *messages.ProductError
+	if !errors.As(err, &product) || product.Code() != messages.ErrorInstallationPredatesServerYAML {
+		h.t.Fatalf("err = %v; want %s", err, messages.ErrorInstallationPredatesServerYAML)
 	}
-	if report.From != "v1.0.0" || report.To != "v2.0.0" || report.Mode != ModeSystemd || report.RolledBack {
-		t.Fatalf("report = %+v", report)
+	if params := product.Params(); params["dir"] != h.layout.Dir || params["found"] != h.layout.installJSONPath() ||
+		params["fix"] != "gpuworks install --dir "+h.layout.Dir {
+		h.t.Fatalf("params = %v", params)
 	}
-	if got := readFile(t, h.layout.Binary()); got != "new binary" {
-		t.Fatalf("binary = %q", got)
+	if !strings.Contains(err.Error(), "v26.11 or v26.12") || !strings.Contains(err.Error(), h.layout.installJSONPath()) ||
+		!strings.Contains(err.Error(), "`gpuworks install --dir "+h.layout.Dir+"`") {
+		h.t.Fatalf("fallback = %q", err.Error())
 	}
-	// The address the unit recorded is the one server.yaml gets.
-	h.assertAdopted(old, addr)
-	// The new version is started from the rewritten unit.
-	if !h.run.ranInOrder("sudo tee "+h.layout.UnitPath(), "sudo systemctl daemon-reload",
-		"sudo systemctl stop gpuworks", "sudo systemctl restart gpuworks") {
-		t.Fatalf("the unit was not rewritten before the restart: %v", h.run.executed())
+	if errors.Is(err, ErrNotInstalled) {
+		h.t.Fatalf("the refusal reads as no installation: %v", err)
 	}
-	if !strings.Contains(h.out.String(), "moving the settings in "+h.layout.installJSONPath()) {
-		t.Fatalf("the move was not reported: %s", h.out.String())
-	}
-	// The backup and the audit log are the ones in install.json's data
-	// directory, and the backup holds the server.yaml a rollback starts from.
-	members := readArchive(t, report.Backup)
-	if members["data/gpuworks.db"] != "old database" || members["bin/gpuworks"] != "old binary" || members["server.yaml"] == "" {
-		t.Fatalf("backup members = %v", slices.Sorted(maps.Keys(members)))
-	}
-	entries, err := ReadHistory(filepath.Join(old.DataDir, historyFile))
-	if err != nil || len(entries) != 1 || entries[0].Result != "ok" || entries[0].ReleaseID != "v2.0.0" {
-		t.Fatalf("history = %+v, %v", entries, err)
-	}
-}
-
-// A rollback puts the previous binary back but keeps server.yaml and the
-// rewritten unit: that binary is the one that wrote them, so it reads them.
-func TestUpgradeRollbackKeepsAnInstallJSONInstallationOnServerYAML(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	h.useSite("v2.0.0", []byte("new binary"))
-	addr := h.freeAddr()
-	old := h.writeInstallJSONInstall("v1.0.0", addr)
-	h.run.on = func(cmd Command) {
-		if cmd.String() == "sudo systemctl restart gpuworks" && countCommands(h, "sudo systemctl restart gpuworks") == 1 {
-			h.run.fail["sudo systemctl restart gpuworks"] = errors.New("exit status 1")
+	after := h.legacyTree(old)
+	if !maps.Equal(before, after) {
+		paths := map[string]bool{}
+		for path := range before {
+			paths[path] = true
 		}
+		for path := range after {
+			paths[path] = true
+		}
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			if before[path] != after[path] {
+				h.t.Errorf("%s: before %q, after %q", path, before[path], after[path])
+			}
+		}
+		h.t.Fatal("the refused command changed the installation")
 	}
-
-	report, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
-	if err == nil || !report.RolledBack {
-		t.Fatalf("report = %+v, err = %v", report, err)
+	if ran := h.run.executed(); len(ran) != 0 {
+		h.t.Fatalf("the refused command ran %v", ran)
 	}
-	if got := readFile(t, h.layout.Binary()); got != "old binary" {
-		t.Fatalf("binary = %q", got)
-	}
-	if got := readFile(t, filepath.Join(old.DataDir, "gpuworks.db")); got != "old database" {
-		t.Fatalf("database = %q", got)
-	}
-	h.assertAdopted(old, addr)
-}
-
-func TestUpgradeMovesANohupInstallJSONInstallationOntoServerYAML(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	h.useSite("v2.0.0", []byte("new binary"))
-	h.writeInstallJSONInstall("v1.0.0", "127.0.0.1:8823")
-	h.supervisedByNohup()
-
-	if _, err := h.installer.Upgrade(context.Background(), h.upgradeReq()); err != nil {
-		t.Fatalf("upgrade: %v (stderr: %s)", err, h.errOut.String())
-	}
-	if len(h.starts) != 1 || strings.Join(h.starts[0], " ") != h.layout.Binary()+" serve --supervise --config "+h.layout.ConfigPath() {
-		t.Fatalf("detached starts = %v", h.starts)
-	}
-	if got := h.config().Listen.Console; !slices.Equal(got, []string{"127.0.0.1:8823"}) {
-		t.Fatalf("listen = %v", got)
-	}
-	if h.run.ran("sudo systemctl") || h.run.ran("sudo tee") {
-		t.Fatalf("a nohup installation got a unit: %v", h.run.executed())
-	}
-	if _, err := os.Stat(h.layout.installJSONPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("install.json was left behind: %v", err)
+	if len(h.starts) != 0 {
+		h.t.Fatalf("the refused command started %v", h.starts)
 	}
 }
 
-// Another binary may not move the installation: a rollback would restore the
-// installed one, which may predate server.yaml and could not start from the
-// rewritten unit.
-func TestUpgradeRefusesToMoveAnInstallJSONInstallationFromAnotherBinary(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	h.useSite("v2.0.0", []byte("new binary"))
-	old := h.writeInstallJSONInstall("v1.0.0", ":8800")
-	unit := readFile(t, h.layout.UnitPath())
-	h.installSelf("another binary")
-
-	_, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
-	if err == nil || !strings.Contains(err.Error(), "predates server.yaml") ||
-		!strings.Contains(err.Error(), "gpuworks install --dir "+h.layout.Dir) {
-		t.Fatalf("err = %v", err)
-	}
-	if _, err := os.Stat(h.layout.ConfigPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("server.yaml was written: %v", err)
-	}
-	if readFile(t, h.layout.UnitPath()) != unit || readFile(t, h.layout.Binary()) != "old binary" {
-		t.Fatal("the installation was changed")
-	}
-	if _, err := os.Stat(h.layout.installJSONPath()); err != nil {
-		t.Fatalf("install.json: %v", err)
-	}
-	if h.run.ran("sudo systemctl") {
-		t.Fatalf("the service was touched: %v", h.run.executed())
-	}
-	if _, err := os.Stat(filepath.Join(old.DataDir, historyFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused upgrade was recorded: %v", err)
-	}
-}
-
-// Checking for a release, or finding none, changes nothing.
-func TestUpgradeCheckLeavesAnInstallJSONInstallationAlone(t *testing.T) {
+// Every command that acts on an installation refuses one made before
+// server.yaml with the same code, before it converts, writes, removes or runs
+// anything: the directory, the data and log directories and the unit are
+// byte-for-byte what they were.
+func TestCommandsRefuseAnInstallationMadeBeforeServerYAML(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		release string
-		check   bool
+		name  string
+		nohup bool
+		run   func(h *harness) error
 	}{
-		{"check", "v2.0.0", true},
-		{"up to date", "v1.0.0", false},
+		{name: "install", run: func(h *harness) error {
+			h.installSelf("binary v2")
+			_, err := h.installer.Install(context.Background(), h.quiet())
+			return err
+		}},
+		{name: "install without an address", run: func(h *harness) error {
+			h.installSelf("binary v2")
+			req := h.quiet()
+			req.Addr, req.AddrSet = "", false
+			_, err := h.installer.Install(context.Background(), req)
+			return err
+		}},
+		{name: "upgrade", run: func(h *harness) error {
+			_, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
+			return err
+		}},
+		{name: "upgrade check", run: func(h *harness) error {
+			req := h.upgradeReq()
+			req.Check = true
+			_, err := h.installer.Upgrade(context.Background(), req)
+			return err
+		}},
+		{name: "upgrade from another binary", run: func(h *harness) error {
+			h.installSelf("another binary")
+			_, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
+			return err
+		}},
+		{name: "upgrade nohup", nohup: true, run: func(h *harness) error {
+			_, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
+			return err
+		}},
+		{name: "restart", run: func(h *harness) error {
+			_, err := h.installer.Restart(context.Background())
+			return err
+		}},
+		{name: "restart nohup", nohup: true, run: func(h *harness) error {
+			_, err := h.installer.Restart(context.Background())
+			return err
+		}},
+		{name: "stop", run: func(h *harness) error {
+			_, err := h.installer.Stop(context.Background())
+			return err
+		}},
+		{name: "staged steps check", run: func(h *harness) error {
+			_, err := h.installer.CheckServiceStoppedSteps(context.Background())
+			return err
+		}},
+		{name: "uninstall", run: func(h *harness) error {
+			_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true}, nil)
+			return err
+		}},
+		{name: "uninstall purge", run: func(h *harness) error {
+			_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true, Purge: true}, nil)
+			return err
+		}},
+		{name: "uninstall dry run", run: func(h *harness) error {
+			_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, DryRun: true, Purge: true}, nil)
+			return err
+		}},
+		{name: "uninstall nohup", nohup: true, run: func(h *harness) error {
+			_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true, Purge: true}, nil)
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t, t.TempDir())
-			h.useSite(tc.release, []byte("new binary"))
-			h.writeInstallJSONInstall("v1.0.0", ":8800")
-			req := h.upgradeReq()
-			req.Check = tc.check
+			h := newHarness(t, filepath.Join(t.TempDir(), "server"))
+			h.useSite("v2.0.0", []byte("new binary"))
+			old := h.writeInstallJSONInstall("v1.0.0", h.freeAddr())
+			if tc.nohup {
+				h.supervisedByNohup()
+			}
+			before := h.legacyTree(old)
+			if before[h.layout.installJSONPath()] == "" || before[filepath.Join(old.DataDir, "gpuworks.db")] == "" {
+				t.Fatalf("fixture tree = %v", slices.Sorted(maps.Keys(before)))
+			}
 
-			report, err := h.installer.Upgrade(context.Background(), req)
-			if err != nil || report.Checked != tc.check || report.UpToDate == tc.check {
-				t.Fatalf("report = %+v, err = %v", report, err)
+			err := tc.run(h)
+			h.assertRefusedUnchanged(err, before, old)
+		})
+	}
+}
+
+func TestReadInstallationRefusesAnInstallationMadeBeforeServerYAML(t *testing.T) {
+	h := newHarness(t, t.TempDir())
+	old := h.writeInstallJSONInstall("v1.0.0", ":8800")
+	before := h.legacyTree(old)
+	_, err := h.installer.readInstallation(context.Background())
+	h.assertRefusedUnchanged(err, before, old)
+
+	// A damaged install.json is refused the same way: it is not read.
+	writeFile(t, h.layout.installJSONPath(), `{"addr": `, 0o644)
+	before = h.legacyTree(old)
+	_, err = h.installer.readInstallation(context.Background())
+	h.assertRefusedUnchanged(err, before, old)
+}
+
+// An install.json that cannot be looked at is neither "no installation" nor
+// the refusal: every command stops with the error and the path, before it
+// writes, removes or runs anything. A symlink loop gives a Stat error other
+// than fs.ErrNotExist even when the tests run as root.
+func TestAnInstallJSONThatCannotBeLookedAtStopsTheCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(h *harness) error
+	}{
+		{name: "install", run: func(h *harness) error {
+			h.installSelf("binary v2")
+			_, err := h.installer.Install(context.Background(), h.quiet())
+			return err
+		}},
+		{name: "upgrade", run: func(h *harness) error {
+			_, err := h.installer.Upgrade(context.Background(), h.upgradeReq())
+			return err
+		}},
+		{name: "uninstall purge", run: func(h *harness) error {
+			_, err := h.installer.Uninstall(context.Background(), UninstallRequest{Resources: emptyUninstallResources, Yes: true, Purge: true}, nil)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, filepath.Join(t.TempDir(), "server"))
+			h.useSite("v2.0.0", []byte("new binary"))
+			old := h.writeInstallJSONInstall("v1.0.0", h.freeAddr())
+			path := h.layout.installJSONPath()
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := os.Stat(h.layout.ConfigPath()); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("server.yaml was written: %v", err)
+			if err := os.Symlink(installJSONFile, path); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := os.Stat(h.layout.installJSONPath()); err != nil {
-				t.Fatalf("install.json: %v", err)
+			if _, err := os.Stat(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("fixture: stat install.json = %v; want an error other than not-exist", err)
+			}
+			before := h.legacyTree(old)
+
+			err := tc.run(h)
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("err = %v; want the stat error naming %s", err, path)
+			}
+			if errors.Is(err, ErrNotInstalled) || errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("an unreadable install.json reads as no installation: %v", err)
+			}
+			var product *messages.ProductError
+			if errors.As(err, &product) {
+				t.Fatalf("an install.json that was never seen got code %s", product.Code())
+			}
+			if after := h.legacyTree(old); !maps.Equal(before, after) {
+				t.Fatalf("the stopped command changed the installation:\nbefore %v\nafter  %v", before, after)
+			}
+			if ran := h.run.executed(); len(ran) != 0 {
+				t.Fatalf("the stopped command ran %v", ran)
+			}
+			if len(h.starts) != 0 {
+				t.Fatalf("the stopped command started %v", h.starts)
 			}
 		})
 	}
 }
 
-// Re-running install keeps what install.json recorded instead of the fresh
-// install defaults (the default route's address, the default directories).
-func TestInstallKeepsTheSettingsOfAnInstallJSONInstallation(t *testing.T) {
+// An install.json left beside server.yaml is the installation's own leftover:
+// server.yaml is read and nothing is refused.
+func TestServerYAMLWinsOverALeftoverInstallJSON(t *testing.T) {
 	h := newHarness(t, t.TempDir())
-	addr := h.freeAddr()
-	old := h.writeInstallJSONInstall("v1.0.0", addr)
-	h.installSelf("binary v2")
-	req := h.quiet()
-	req.Addr, req.AddrSet = "", false
+	h.writeExistingInstall("v1.0.0")
+	writeFile(t, h.layout.installJSONPath(), `{"version":1,"data_dir":"/srv/elsewhere"}`, 0o644)
 
-	report := h.mustInstall(req)
-	if !report.Adopted || report.PasswordSource != PasswordUnchanged {
-		t.Fatalf("report = %+v", report)
-	}
-	h.assertAdopted(old, addr)
-	if got := readFile(t, filepath.Join(old.DataDir, "gpuworks.db")); got != "old database" {
-		t.Fatalf("database = %q", got)
-	}
-}
-
-func TestRestartMovesAnInstallJSONInstallationOntoServerYAML(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	addr := h.freeAddr()
-	old := h.writeInstallJSONInstall("v1.0.0", addr)
-	mode, err := h.installer.Restart(context.Background())
-	if err != nil || mode != ModeSystemd {
-		t.Fatalf("restart = %q, %v", mode, err)
-	}
-	h.assertAdopted(old, addr)
-	if !h.run.ranInOrder("sudo systemctl daemon-reload", "sudo systemctl restart gpuworks") {
-		t.Fatalf("the rewritten unit was not what restarted: %v", h.run.executed())
-	}
-}
-
-func TestReadInstallationFromInstallJSON(t *testing.T) {
-	h := newHarness(t, t.TempDir())
-	old := h.writeInstallJSONInstall("v1.0.0", ":8800")
 	inst, err := h.installer.readInstallation(context.Background())
-	if err != nil || !inst.FromInstallJSON || inst.Mode != ModeSystemd || inst.ServiceUser != DefaultServiceUser ||
-		inst.ReleaseID != "v1.0.0" || inst.Config.DataDir != old.DataDir {
+	if err != nil || inst.Config.DataDir == "/srv/elsewhere" {
 		t.Fatalf("installation = %+v, %v", inst, err)
 	}
-
-	// server.yaml wins over an install.json left beside it.
-	h.writeConfig(inst.Config)
-	if inst, err := h.installer.readInstallation(context.Background()); err != nil || inst.FromInstallJSON {
-		t.Fatalf("installation = %+v, %v", inst, err)
+	if err := h.layout.refusePreServerYAML(); err != nil {
+		t.Fatalf("refused beside server.yaml: %v", err)
 	}
-	if err := os.Remove(h.layout.ConfigPath()); err != nil {
-		t.Fatal(err)
-	}
+}
 
-	// A missing address is the port those installations used by default.
-	writeFile(t, h.layout.installJSONPath(), `{"version":1,"data_dir":"/srv/data"}`, 0o644)
-	if inst, err := h.installer.readInstallation(context.Background()); err != nil ||
-		!slices.Equal(inst.Config.Listen.Console, []string{"0.0.0.0:8800"}) || inst.Config.Log.File != "" {
-		t.Fatalf("installation = %+v, %v", inst, err)
+// A directory with neither file is no installation, not a refusal.
+func TestAnEmptyDirectoryIsNotInstalledRatherThanRefused(t *testing.T) {
+	h := newHarness(t, t.TempDir())
+	_, err := h.installer.readInstallation(context.Background())
+	if !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("err = %v", err)
 	}
-
-	for _, damaged := range []string{`{"addr": `, `{"addr": "example.com:8800"}`} {
-		writeFile(t, h.layout.installJSONPath(), damaged, 0o644)
-		if _, err := h.installer.readInstallation(context.Background()); err == nil || errors.Is(err, ErrNotInstalled) ||
-			!strings.Contains(err.Error(), h.layout.installJSONPath()) {
-			t.Fatalf("%s: err = %v", damaged, err)
-		}
+	var product *messages.ProductError
+	if errors.As(err, &product) {
+		t.Fatalf("an empty directory got code %s", product.Code())
 	}
 }

@@ -100,6 +100,10 @@ func TestChecksAreTheSmallestRequestOfTheirKind(t *testing.T) {
 	if string(emb) != `{"input":"1"}` {
 		t.Errorf("embeddings payload = %s", emb)
 	}
+	rerank, _ := json.Marshal(Payload(KindRerank))
+	if string(rerank) != `{"documents":["1"],"query":"1"}` {
+		t.Errorf("rerank payload = %s", rerank)
+	}
 	completion, _ := json.Marshal(Payload(KindCompletions))
 	if string(completion) != `{"max_tokens":1,"prompt":"1","stream":false}` {
 		t.Errorf("completions payload = %s", completion)

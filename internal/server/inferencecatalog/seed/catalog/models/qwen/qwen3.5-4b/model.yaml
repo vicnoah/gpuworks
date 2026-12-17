@@ -123,6 +123,38 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
+- name: bf16-vllm-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-4B
+        revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-4B
+        revision: ed182e32090db791077e12e0f58d22f3daafa173
+  weight_bytes: 9342907469
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  args:
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-vllm-hygon-bce4e022
   display_name_zh_cn: K100 / BW · BF16
   display_name_en: K100 / BW · BF16
@@ -160,38 +192,6 @@ specs:
     language: starlark
     resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
       : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm0.30.0-r4
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.5-4B
-        revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
-    - modelscope:
-        repo_id: Qwen/Qwen3.5-4B
-        revision: ed182e32090db791077e12e0f58d22f3daafa173
-  weight_bytes: 9342907469
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  args:
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
   api:
     health_endpoint: /health
     operations:

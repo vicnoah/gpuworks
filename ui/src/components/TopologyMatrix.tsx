@@ -63,7 +63,9 @@ export function spreadBadge(topology: Topology, t: TFunction<"nodes">): { cross:
 export default function TopologyMatrix({ topology }: { topology?: Topology }) {
   const { t } = useTranslation("nodes");
   const cards = (topology?.gpus ?? []).map((gpu) => gpu.index).sort((a, b) => a - b);
-  if (!topology || cards.length < 2) return null;
+  // Without a matrix (the node reported only its cards' NUMA nodes) there is
+  // no link to show.
+  if (!topology || cards.length < 2 || !topology.matrix?.length) return null;
   const present = new Set<TopoTier>();
   for (const a of cards) for (const b of cards) if (a !== b) present.add(topology.matrix[a]?.[b]?.tier ?? "unknown");
   const cell = { padding: "4px 8px", textAlign: "center" as const, border: `1px solid ${colors.borderSoft}`, minWidth: 52 };

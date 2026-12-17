@@ -12,6 +12,7 @@ import { fmtCelsius, fmtCompact, fmtInt, fmtPct, fmtWatts } from "./analytics/fo
 import { storageTypeInfo } from "../storageTypes";
 import { formatLatencyText } from "./monitor/signalFormat";
 import PageHeader from "../components/PageHeader";
+import { MemberCoverageNotice } from "../components/MemberCoverageNotice";
 import { Badge } from "../components/ui/badge";
 import { attentionListLink, attentionObjectLink, attentionText, hasAttentionPage } from "./dashboard/attentionLinks";
 import { AttentionBanner, Block, CardOccupancy, EmptyState, Figure, Metric, ModelComposition, ModuleArrow, Panel, StatusCount, StorageCapacityRow, fmt, vendorGroups, type StorageRow } from "./dashboard/OverviewParts";
@@ -206,6 +207,7 @@ export default function DashboardPage() {
       <TaskRow count={tasks?.benchmarks} name={t("overview.evaluations")} tip={t("overview.evaluationsActiveTip")} to="/evaluations" label={t("overview.viewEvaluations")} detail={tasks ? <Figure label={t("overview.evaluationsQueuedLabel")} value={tasks.benchmarks_queued} /> : undefined} />
     </Panel>
       <Panel title={t("overview.monitorSummary")} tag={monitorStatus} to="/monitor" label={t("overview.viewMonitor")} className="dashboard-quality">
+        <MemberCoverageNotice coverages={[monitor.data]} className="mb-2" />
         <div className="dashboard-metrics">
           <Metric label={t("overview.requestRate")} value={requestRate?.collected && requestRate.value != null ? `${requestRate.value.toFixed(1)} req/s` : "—"} tip={t("overview.requestRateTip")} />
           <Metric label={t("overview.concurrency")} value={requestRate?.collected && requestRate.denominator != null ? String(Number(requestRate.denominator.toFixed(1))) : "—"} tip={t("overview.concurrencyTip")} />

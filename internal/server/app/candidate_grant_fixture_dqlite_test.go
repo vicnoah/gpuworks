@@ -22,6 +22,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/materialsync"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
 )
@@ -43,6 +44,11 @@ type candidateGrantFixture struct {
 	down   [3]atomic.Bool
 	mu     sync.Mutex
 	before func()
+	// served, when set, runs after a member's holder answered a batch read
+	// and before that answer reaches the caller: whatever it changes, the
+	// answer does not see, and the caller's next step does. index is the
+	// member and answer the holder's answer.
+	served func(index int, answer *httptest.ResponseRecorder)
 	// intercept, when set, sees every request to a fixture's member
 	// endpoints first: index is the member, and an answer of true means it
 	// has handled the request.
@@ -254,10 +260,21 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, sourceID uint64) *candid
 			if r.Method == http.MethodPost && r.URL.Path == materialBatchPath {
 				f.requests.Add(1)
 				f.mu.Lock()
-				before := f.before
+				before, served := f.before, f.served
 				f.mu.Unlock()
 				if before != nil {
 					before()
+				}
+				if served != nil {
+					answer := httptest.NewRecorder()
+					handler.ServeHTTP(answer, r)
+					served(i, answer)
+					for key, values := range answer.Header() {
+						w.Header()[key] = values
+					}
+					w.WriteHeader(answer.Code)
+					_, _ = w.Write(answer.Body.Bytes())
+					return
 				}
 			}
 			handler.ServeHTTP(w, r)
@@ -282,14 +299,41 @@ func newCandidateGrantFixtureWithSourceID(t *testing.T, sourceID uint64) *candid
 		if err := os.WriteFile(filepath.Join(dataDir, "dl", "tiny-agent"), override, 0600); err != nil {
 			t.Fatal(err)
 		}
-		for _, body := range [][]byte{master, override} {
-			f.put(t, ctx, i, body)
-		}
+		// A member's canonical copies hold the agent override; the master
+		// key, a secret, is only at its consumer path (ADR 0148 decision 1).
+		f.put(t, ctx, i, override)
 	}
 	for source := 1; source < 3; source++ {
 		f.pointers = append(f.pointers, f.publish(t, ctx, source))
 	}
+	f.openHolders(t)
 	return f
+}
+
+// want gives member index's holder routes a wanted set of digests, as its
+// last derivation would, so it serves them (ADR 0148 decision 1).
+func (f *candidateGrantFixture) want(index int, digests ...string) {
+	var wanted materialWanted
+	for _, digest := range digests {
+		wanted.Items = append(wanted.Items, materialsync.Item{Class: MaterialModelLogo, Key: digest, Path: "model-logos/" + digest + ".png"})
+	}
+	f.receivers[index].holders.rememberWanted(wanted)
+}
+
+// openHolders opens every member's holder routes as its replication loop
+// does after its first derivation and cleanup, with the fixture's members as
+// the database members it observed and the publications as that cleanup
+// reads them (ADR 0148 decision 1). The fixture runs no loop of its own.
+func (f *candidateGrantFixture) openHolders(t *testing.T) {
+	t.Helper()
+	f.readPublications(t)
+	members := make([]store.ClusterTransportMember, 0, len(f.databases))
+	for i, db := range f.databases {
+		members = append(members, store.ClusterTransportMember{ID: db.ID, KeyFingerprint: f.keys[i]})
+	}
+	for _, receiver := range f.receivers {
+		openMaterialHoldersForTest(receiver, materialWanted{}, members...)
+	}
 }
 
 // publish records a member as a source of the fixture's two material files:
@@ -322,6 +366,20 @@ func (f *candidateGrantFixture) publish(t *testing.T, ctx context.Context, sourc
 	return pointer
 }
 
+// readPublications runs every member's cleanup read of the publications:
+// it ends the transits they supersede and takes the secrets they list. The
+// holder routes serve publications from each request's own read, so a new
+// pointer needs no cleanup to be served (ADR 0148 decision 1).
+func (f *candidateGrantFixture) readPublications(t *testing.T) {
+	t.Helper()
+	clusterID := f.expected().ClusterID
+	for i, receiver := range f.receivers {
+		if _, err := receiver.holders.copiesKept(t.Context(), f.stores[i], clusterID, receiver.root); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (f *candidateGrantFixture) put(t *testing.T, ctx context.Context, index int, body []byte) {
 	t.Helper()
 	receiver := f.receivers[index]
@@ -335,8 +393,27 @@ func (f *candidateGrantFixture) put(t *testing.T, ctx context.Context, index int
 }
 
 func (f *candidateGrantFixture) prove(ctx context.Context) (bool, CandidateProofMetrics, error) {
+	proof := f.proveRecorded(ctx)
+	return proof.ready, proof.metrics, proof.err
+}
+
+// recordedProof is one candidate proof's outcome, with the step it stopped
+// at and that step's error.
+type recordedProof struct {
+	ready   bool
+	metrics CandidateProofMetrics
+	stage   candidateProofFailureStage
+	cause   error
+	err     error
+}
+
+func (p recordedProof) String() string {
+	return fmt.Sprintf("ready=%t grants=%d stage=%s cause=%v err=%v", p.ready, p.metrics.MembershipGrant.Calls, p.stage, p.cause, p.err)
+}
+
+func (f *candidateGrantFixture) proveRecorded(ctx context.Context) recordedProof {
 	recorder := &candidateProofRecorder{}
-	ctx = context.WithValue(ctx, candidateProofMetricsKey{}, recorder)
-	ready, err := checkJoinedStoreMaterialReadiness(ctx, f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
-	return ready, recorder.snapshot(), err
+	ready, err := checkJoinedStoreMaterialReadiness(context.WithValue(ctx, candidateProofMetricsKey{}, recorder), f.stores[0], f.bundles[0], f.databases[0].ID, Config{DataDir: filepath.Dir(f.receivers[0].root)})
+	stage, cause := recorder.failure()
+	return recordedProof{ready: ready, metrics: recorder.snapshot(), stage: stage, cause: cause, err: err}
 }

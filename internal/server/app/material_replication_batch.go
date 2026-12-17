@@ -226,8 +226,9 @@ func flushMaterialReceiptHintsWithYield(ctx context.Context, client *http.Client
 		}
 		return nil
 	}
-	// The hint HTTP obtains a fresh durable material grant on the receiver.
-	// Yield before it, and once more before the group's own grant, sharing the
+	// The hint is a batch read on the receiver's holder routes, which takes
+	// no material grant but loads the receiver (ADR 0148 decision 1). Yield
+	// before it, and once more before the group's own grant, sharing the
 	// original group budget.
 	if err := yield(); err != nil {
 		return err
@@ -254,8 +255,8 @@ func flushMaterialReceiptHintsWithYield(ctx context.Context, client *http.Client
 		}
 		return nil
 	}
-	// Each fallback file makes its own probe or upload request, and each such
-	// request is a fresh durable grant on the receiver: yield before each.
+	// Each fallback file makes its own probe or upload request; an upload
+	// takes a fresh durable grant on the receiver: yield before each.
 	for _, file := range hints {
 		if err := ctx.Err(); err != nil {
 			return err

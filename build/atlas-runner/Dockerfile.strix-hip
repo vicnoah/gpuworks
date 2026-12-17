@@ -1,0 +1,100 @@
+# Atlas Inference — AMD Ryzen AI Max (Strix Halo, gfx1151) native HIP runtime
+#
+# Multi-stage build from https://github.com/Atlas-Inf/atlas (AGPL-3.0-only).
+# Produces a ~490 MB compressed zero-Python container carrying the ~75 MB Rust +
+# embedded-HSACO `spark` binary, its three thin HIP shims (libcuda / libcudart /
+# libcublasLt), and the minimal ROCm 7.13 gfx1151 userspace runtime.
+#
+# Reference recipe only: GPUWorks does not build or publish this image, and the
+# built-in templates pull Atlas's published image. rustup and the ROCm apt
+# packages are not version-pinned, so rebuilds of one ATLAS_GIT_REF can differ.
+#
+# Build:
+#   docker build -f build/atlas-runner/Dockerfile.strix-hip \
+#     --build-arg ATLAS_GIT_REF=995265653937668f643eb88a521b6b0c8a6ee327 \
+#     -t ghcr.io/atlas-inf/atlas-strix-hip:sha-9952656 .
+
+# ── Build stage ──────────────────────────────────────────────────
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS builder
+
+ARG ATLAS_REPO=https://github.com/Atlas-Inf/atlas.git
+ARG ATLAS_GIT_REF=995265653937668f643eb88a521b6b0c8a6ee327
+ARG ATLAS_TARGET_MODEL=*
+
+RUN apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends \
+      ca-certificates curl gnupg build-essential pkg-config git cmake libclang-dev && \
+    install -d -m 0755 /etc/apt/keyrings && \
+    curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor -o /etc/apt/keyrings/rocm.gpg && \
+    printf "deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocmradeon/apt/26.12 noble main\n" \
+      > /etc/apt/sources.list.d/rocm.list && \
+    apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends \
+      amdrocm-core-dev7.13-gfx1151 amdrocm-developer-tools7.13 && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+ENV PATH="/root/.cargo/bin:/opt/rocm/core-7.13/bin:${PATH}"
+
+WORKDIR /build
+RUN git init && \
+    git remote add origin "${ATLAS_REPO}" && \
+    git fetch --depth 1 origin "${ATLAS_GIT_REF}" && \
+    git checkout --detach FETCH_HEAD && \
+    rustup toolchain install
+
+ENV ATLAS_TARGET_HW=strix-hip
+ENV ATLAS_TARGET_MODEL=${ATLAS_TARGET_MODEL}
+ENV ATLAS_TARGET_QUANT=nvfp4
+ENV ATLAS_ROCM_HOME=/opt/rocm/core-7.13
+ENV ATLAS_HIPCC=/opt/rocm/core-7.13/bin/hipcc
+ENV ATLAS_HIP_COMPAT_INCLUDE=/build/crates/atlas-kernels/hip/compat
+ENV CUDARC_CUDA_VERSION=12080
+ENV ATLAS_NO_RDMA=1
+
+RUN cargo build --release -p spark-server --no-default-features --features cuda && \
+    mkdir -p /out/lib && \
+    cp target/release/spark /out/spark && \
+    SHIM_DIR=$(ls -dt target/release/build/atlas-kernels-*/out | head -1) && \
+    cp "${SHIM_DIR}"/libcuda.so* "${SHIM_DIR}"/libcudart.so* "${SHIM_DIR}"/libcublasLt.so* /out/lib/
+
+# ── Runtime stage ────────────────────────────────────────────────
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+ARG ATLAS_GIT_REF=995265653937668f643eb88a521b6b0c8a6ee327
+
+LABEL org.opencontainers.image.title="atlas-strix-hip" \
+      org.opencontainers.image.vendor="Atlas Inference" \
+      org.opencontainers.image.source="https://github.com/Atlas-Inf/atlas" \
+      org.opencontainers.image.revision="${ATLAS_GIT_REF}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+RUN apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg && \
+    install -d -m 0755 /etc/apt/keyrings && \
+    curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor -o /etc/apt/keyrings/rocm.gpg && \
+    printf "deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocmradeon/apt/26.12 noble main\n" \
+      > /etc/apt/sources.list.d/rocm.list && \
+    apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends \
+      amdrocm-runtime7.13 amdrocm-blas7.13-gfx1151 && \
+    apt-get purge -y -qq curl gnupg && \
+    apt-get autoremove -y -qq && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /out/spark /usr/local/bin/spark
+COPY --from=builder /out/lib/ /usr/local/lib/atlas-hip/
+COPY --from=builder /build/jinja-templates/ /jinja-templates/
+COPY --from=builder /build/LICENSE /LICENSE
+COPY --from=builder /build/README.md /README.md
+
+# Register the HIP shims first so `spark` resolves libcuda/libcudart/libcublasLt
+# through Atlas's HIP shims even if a container runtime strips LD_LIBRARY_PATH.
+RUN printf "/usr/local/lib/atlas-hip\n/opt/rocm/core-7.13/lib\n" > /etc/ld.so.conf.d/00-atlas-hip.conf && \
+    ldconfig
+
+ENV LD_LIBRARY_PATH="/usr/local/lib/atlas-hip:/opt/rocm/core-7.13/lib"
+ENV RUST_LOG=info
+EXPOSE 8888
+
+ENTRYPOINT ["spark"]

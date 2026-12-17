@@ -221,6 +221,20 @@ test("the checks read in Chinese from their codes", async () => {
   }
 });
 
+for (const reason of ["distributed", "pd"] as const) {
+  test(`an incomplete ${reason} export keeps its reason and explains how to retry`, async () => {
+    const refusal = fixture(`incomplete-${reason}`);
+    assert.equal(refusal.params.reason, reason);
+    exportAnswers = [Response.json(refusal, { status: 409 })];
+    const dialog = await open();
+    await within(dialog).findByText(text.reason.topology_incomplete);
+    const unsupported = within(dialog).queryByText(text.reason[reason]) !== null;
+    assert.equal(unsupported, false, "incorrect unsupported message");
+    const retry = within(dialog).getByRole("button", { name: text.retry }) as HTMLButtonElement;
+    assert.equal(retry.disabled, false, "retry disabled");
+  });
+}
+
 test("a refusal says why in the reader's language and can be retried", async () => {
   exportAnswers = [Response.json(notRunning, { status: 409 }), Response.json(exported)];
   const dialog = await open();
@@ -337,4 +351,20 @@ test("changing deployment while an import is pending clears the old saving state
     resolveImport(Response.json(imported));
     globalThis.fetch = original;
   }
+});
+
+test("deployment downloads and saves its attached package instead of the YAML preview", async () => {
+  const content = "catalog-package-with-assets";
+  exportAnswers = [Response.json({ ...exported, package_base64: btoa(content) })];
+  const dialog = await open();
+  const preview = await within(dialog).findByRole("textbox", { name: text.yaml }) as HTMLTextAreaElement;
+  assert.equal(preview.readOnly, true);
+  fireEvent.click(within(dialog).getByRole("button", { name: new RegExp(text.downloadPackage) }));
+  assert.equal(downloads.length, 1);
+  const [file] = downloads;
+  if (!file) throw new Error("Missing download");
+  assert.equal(file.name.endsWith(".gpuworks-catalog.tar.gz"), true);
+  assert.equal(await file.text, content);
+  fireEvent.click(await within(dialog).findByRole("button", { name: new RegExp(text.save) }));
+  await waitFor(() => { assert.equal(calls.find(call => call.url.endsWith("/import"))?.body, content); });
 });

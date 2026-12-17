@@ -109,6 +109,9 @@ func partitionDDL(day string) []string {
 		)`, req),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_dep ON %[1]s(deployment_id, ts, seq)`, req),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_key ON %[1]s(api_key_id, ts, seq)`, req),
+		// The highest account id a day names is read at serve open
+		// (NamedIDs); the other id columns lead an index already.
+		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_user ON %[1]s(user_id)`, req),
 		// The primary key leads with the bucket so the all-deployments query
 		// is a range scan of the time window; the _dep index serves the
 		// per-deployment one.

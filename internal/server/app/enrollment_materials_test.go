@@ -142,7 +142,7 @@ func TestEnrollmentMaterialsRequireRealTLSAndCommittedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(materialRoutes)
-	wantMaterialRoutes := append(slices.Clone(wantRoutes), "GET "+materialReplicaPath+"/{digest}", "HEAD "+materialReplicaPath+"/{digest}", "POST "+materialReplicaPath+"/{digest}", "POST "+materialBatchPath, "POST "+materialManifestPath+"/{digest}/verify", "POST "+materialManifestPath+"/{digest}/materialize", "POST "+materialManifestPath+"/{digest}/installed")
+	wantMaterialRoutes := append(slices.Clone(wantRoutes), "GET "+materialReplicaPath+"/{digest}", "GET "+materialPackagePath+"/{digest}", "HEAD "+materialReplicaPath+"/{digest}", "POST "+materialReplicaPath+"/{digest}", "POST "+materialBatchPath, "POST "+materialManifestPath+"/{digest}/verify", "POST "+materialManifestPath+"/{digest}/materialize", "POST "+materialManifestPath+"/{digest}/installed")
 	sort.Strings(wantMaterialRoutes)
 	if !slices.Equal(materialRoutes, wantMaterialRoutes) {
 		t.Fatalf("material receiver route inventory changed: %v", materialRoutes)

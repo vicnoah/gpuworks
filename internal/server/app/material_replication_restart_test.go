@@ -181,7 +181,9 @@ func TestMaterialRestartIncompleteOrChangedStateRequiresOriginalFullRun(t *testi
 				case "new-file-during-http":
 					write(filepath.Join(f.root, "dl/new-agent"), []byte("new managed bytes"))
 				case "member-change":
-					f.members[1].Role = "standby"
+					// A member left between the grants; a change of role
+					// alone is the same list (TestMaterialRestartRoleChangeAloneRestoresScheduling).
+					f.members = f.members[:2]
 				}
 			}
 			f.afterHTTP = sync.OnceFunc(afterHTTP)
@@ -200,6 +202,42 @@ func TestMaterialRestartIncompleteOrChangedStateRequiresOriginalFullRun(t *testi
 				if f.requests.Load() != 2 {
 					t.Fatal("post-HTTP mutation was rejected without completing both actual peer checks")
 				}
+			}
+		})
+	}
+}
+
+// The database changes roles by itself: it promotes a spare and demotes a
+// voter that stops answering. A restart's self-check that sees the same
+// members with other roles at its end has the same member list and restores
+// its scheduling; it used to fail, and the failure closed the member (ADR
+// 0095 decision 16, GWKS-1137).
+//
+//	GPUWORKS_DQLITE_BIN=<helper> go test -tags dqlite,nosqlite3 -count=1 -run TestMaterialRestartRoleChangeAloneRestoresScheduling ./internal/server/app
+func TestMaterialRestartRoleChangeAloneRestoresScheduling(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		member   int
+		from, to string
+	}{
+		{"a voter demoted to spare", 1, "voter", "spare"},
+		{"a spare promoted to voter", 2, "spare", "voter"},
+		{"a voter made a stand-by", 2, "voter", "stand-by"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRestartMaterialFixture(t, "")
+			f.members[tc.member].Role = tc.from
+			changed := false
+			f.afterHTTP = sync.OnceFunc(func() {
+				f.members[tc.member].Role = tc.to
+				changed = true
+			})
+			pointer, err := f.check(t.Context())
+			if !changed || f.grantCalls != 2 {
+				t.Fatalf("the role did not change between the two grants: changed=%v grants=%d", changed, f.grantCalls)
+			}
+			if err != nil || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{f.pointer}) {
+				t.Fatalf("restore after a change of role alone: %+v %v", pointer, err)
 			}
 		})
 	}

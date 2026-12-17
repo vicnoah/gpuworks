@@ -118,8 +118,8 @@ func TestStorageTargetUpdatesKeepLiveReaders(t *testing.T) {
 			patch.Name = &name // A refused target must roll unrelated fields back too.
 			_, err = f.st.UpdateStorage(f.cache.ID, patch)
 			if tc.blocked {
-				var inUse *StorageInUseError
-				if !errors.As(err, &inUse) || !reflect.DeepEqual(inUse.InstanceUUIDs, []string{"reader"}) {
+				var inUse *InUseError
+				if !errors.As(err, &inUse) || !reflect.DeepEqual(referrerUUIDs(inUse, "instance"), []string{"reader"}) {
 					t.Fatalf("update = %v, want only the affected reader", err)
 				}
 				after, err := f.st.StorageByID(f.cache.ID)

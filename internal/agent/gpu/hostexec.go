@@ -152,6 +152,18 @@ func readTool(path string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(hostRoot, resolved))
 }
 
+// readDirTool lists directory entries where checks run: on the host when CLIs do.
+func readDirTool(path string) ([]os.DirEntry, error) {
+	if !cliOnHost.Load() {
+		return os.ReadDir(path)
+	}
+	resolved, _, err := resolveUnderRoot("", path)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadDir(filepath.Join(hostRoot, resolved))
+}
+
 // statOnHost stats a host path, following its symbolic links on the host:
 // through /proc/1/root the kernel resolves an absolute link target against
 // the agent's own root (Hygon's /usr/local/bin/hy-smi links to

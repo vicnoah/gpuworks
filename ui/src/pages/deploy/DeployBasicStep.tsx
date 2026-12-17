@@ -15,6 +15,7 @@ import ModelPicker from "./ModelPicker";
 import DeployServedNameField from "./DeployServedNameField";
 import TemplateRecommendations from "./TemplateRecommendations";
 import { LockedGroup } from "./DeployEditContext";
+import { vendorName } from "../../vendorName";
 
 // The order the target picker offers vendors in, which is its own and not
 // the dictionary's; a vendor not named here follows by name.
@@ -116,9 +117,7 @@ export default function DeployBasicStep({
               placeholder={t("basic.targetVendorPlaceholder")}
               options={targetVendors.map((vendor) => ({
                 value: vendor,
-                label: t(`basic.vendor.${vendor}`, {
-                  defaultValue: vendor.toUpperCase(),
-                }),
+                label: vendorName(vendor, t),
               }))}
             />
           </Form.Item>

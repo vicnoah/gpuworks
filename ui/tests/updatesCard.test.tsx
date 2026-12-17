@@ -110,6 +110,10 @@ test("shows each item against the channel without naming the sources", async () 
     assert.equal(updateGroup.queryByRole("switch", { name: u.autoCheck }), null);
     assert.ok(within(container.querySelector<HTMLElement>(".gw-card-head")!).getByRole("switch", { name: u.autoCheck }));
     assert.ok(updateGroup.getByRole("button", { name: u.check }));
+    const build = within(screen.getByRole("region", { name: u.currentBuild }));
+    assert.ok(build.getByText(commonLocale.buildInfo.unmatched));
+    assert.ok(build.getByText(commonLocale.buildInfo.kind.unknown));
+    assert.ok(build.getByText(commonLocale.buildInfo.description.unknown));
     assert.deepEqual(s.refreshes, [false], "opening the page reuses the server's last check");
     assert.ok(!/oss-cn-shanghai|dl\.gpuworks\.ai|context deadline/.test(container.textContent ?? ""), "the page does not list distribution sources");
     assert.ok(within(row(u.server)).getByText(u.available));
@@ -117,6 +121,8 @@ test("shows each item against the channel without naming the sources", async () 
     assert.ok(within(row(u.images)).getByText(u.upToDate));
     assert.ok((within(row(u.images)).getByRole("button", { name: u.apply }) as HTMLButtonElement).disabled);
     assert.ok(within(row(u.templates)).getByText(u.available));
+    const templateActions = within(row(u.templates)).getAllByRole("button").map(button => button.textContent);
+    assert.deepEqual(templateActions, [u.apply, u.uploadPackage]);
     assert.ok(!(within(row(u.templates)).getByRole("button", { name: u.apply }) as HTMLButtonElement).disabled);
   } finally {
     s.restore();
@@ -674,8 +680,47 @@ test("the upgrade command is the server's: shown as sent for any blocker, and no
   }
 });
 
+// The supervise commands, and whether they apply, are the server's
+// (GWKS-975): the page shows and copies them as sent, and builds none from
+// the blocker and the install directory when the server sends none.
+test("the supervise commands are the server's: shown as sent, and none when the server sends none", async () => {
+  const host = "/srv/from-server/gpuworks restart --dir /srv/from-server --fixture";
+  const container = "/srv/from-server/gpuworks serve --supervise --config /srv/from-server/server.yaml --fixture";
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager", install_dir: "/opt/gpuworks/server",
+    supervise_host_command: host, supervise_container_command: container } })]);
+  try {
+    const user = userEvent.setup();
+    renderCard();
+    await waitFor(() => assert.ok(within(row(u.server)).getByText(host)));
+    assert.ok(within(row(u.server)).getByText(container));
+    assert.ok(within(row(u.server)).queryByText(/\/opt\/gpuworks\/server\/gpuworks/) === null, "the page builds no command from install_dir");
+    const copies = within(row(u.server)).getAllByRole("button", { name: commonLocale.gpuHealth.copyCommand });
+    assert.equal(copies.length, 2);
+    await user.click(copies[1]);
+    assert.equal(await navigator.clipboard.readText(), container);
+    await navigator.clipboard.writeText("");
+  } finally {
+    s.restore();
+  }
+  cleanup();
+  const none = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager", install_dir: "/opt/gpuworks/server" } })]);
+  try {
+    renderCard();
+    await waitFor(() => assert.ok(within(row(u.server)).getByText(u.blocker.no_service_manager)));
+    // The blocker's own text names "gpuworks serve --supervise"; a command
+    // is a path to the binary. assert.ok keeps a failure from printing the
+    // element, which node's assert would inspect for minutes.
+    assert.ok(within(row(u.server)).queryByText(/\/gpuworks (restart|serve) /) === null, "no supervise command when the server sends none");
+    assert.ok(within(row(u.server)).queryByRole("button", { name: commonLocale.gpuHealth.copyCommand }) === null, "nothing to copy");
+  } finally {
+    none.restore();
+  }
+});
+
 test("an installed server nothing would restart is told how to run it behind its supervisor", async () => {
-  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager", install_dir: "/opt/gpuworks/server" } })]);
+  const s = stub([statusFixture({ server: { ...selfUpgradable, self_upgrade: false, self_upgrade_blocker: "no_service_manager", install_dir: "/opt/gpuworks/server",
+    supervise_host_command: "/opt/gpuworks/server/gpuworks restart --dir /opt/gpuworks/server",
+    supervise_container_command: "/opt/gpuworks/server/gpuworks serve --supervise --config /opt/gpuworks/server/server.yaml" } })]);
   try {
     renderCard();
     const r = () => row(u.server);
@@ -837,9 +882,7 @@ test("an unreadable channel says whether the network or the answer is at fault",
   }
 });
 
-// GWKS-612: a server whose edition publishes no online channel is told so,
-// with the way that works, and is offered nothing that needs a channel: no
-// channel to pick, no check, no version list.
+// GWKS-612: a server without an online channel offers file updates only.
 function noChannelFixture(server: Partial<UpdateStatus["server"]> = {}): UpdateStatus {
   return statusFixture({
     channel: "release", channel_editable: false, has_channel: false, checked_at: "0001-01-01T00:00:00Z",
@@ -851,11 +894,20 @@ function noChannelFixture(server: Partial<UpdateStatus["server"]> = {}): UpdateS
 }
 
 test("a server without an online channel names the files that update it and offers no channel", async () => {
-  const s = stub([noChannelFixture()]);
+  const s = stub([noChannelFixture({
+    current_build: { version: "v26.12.0", kind: "unknown", build_channel: "release" },
+  })]);
   try {
     const { container } = renderCard();
-    await waitFor(() => assert.ok(screen.getByText(u.noChannel)));
-    assert.ok(screen.getByText(u.noChannelFix));
+    const build = within(await screen.findByRole("region", { name: u.currentBuild }));
+    assert.ok(build.getByText("release"));
+    assert.ok(!build.queryByText(commonLocale.buildInfo.kind.unknown), "an offline release has no index to verify its type");
+    assert.ok(!build.queryByText(commonLocale.buildInfo.description.unknown));
+    assert.ok(!build.queryByText(u.buildFields.matched), "no release index was queried");
+    assert.ok(!build.queryByText(commonLocale.buildInfo.unmatched), "an offline build is not an unmatched release");
+    const updates = within(screen.getByRole("region", { name: u.updateGroup }));
+    const guidance = updates.getByText(u.noChannelFix);
+    assert.ok(!guidance.closest('[role="status"], [role="alert"]'), "file updates are normal guidance, not a notification");
     for (const blame of [u.unavailable, u.unavailableHelp, u.invalidIndex, u.notChecked]) {
       assert.equal(screen.queryByText(blame), null, `the page also says ${blame}`);
     }
@@ -884,11 +936,26 @@ test("a server without an online channel names the files that update it and offe
   }
 });
 
+test("an offline build keeps the development label supplied by the server", async () => {
+  const s = stub([noChannelFixture({
+    current: "f62e36c0",
+    current_build: { version: "f62e36c0", kind: "development", build_channel: "release" },
+  })]);
+  try {
+    renderCard();
+    const build = within(await screen.findByRole("region", { name: u.currentBuild }));
+    assert.ok(build.getByText(commonLocale.buildInfo.kind.development));
+    assert.ok(build.getByText(commonLocale.buildInfo.description.development));
+  } finally {
+    s.restore();
+  }
+});
+
 test("a server without an online channel that cannot upgrade itself shows the archive command", async () => {
   const s = stub([noChannelFixture({ self_upgrade: false, self_upgrade_blocker: "not_writable", upgrade_command: "sudo gpuworks upgrade --archive <file>" })]);
   try {
     renderCard();
-    await waitFor(() => assert.ok(screen.getByText(u.noChannel)));
+    await screen.findByText(u.noChannelFix);
     assert.ok(within(row(u.server)).getByText("sudo gpuworks upgrade --archive <file>"));
     assert.equal(within(row(u.server)).queryByText("sudo gpuworks upgrade"), null, "the channel upgrade would fail");
     assert.equal(within(row(u.server)).queryByRole("button", { name: picker.browse }), null, "no versions to browse");

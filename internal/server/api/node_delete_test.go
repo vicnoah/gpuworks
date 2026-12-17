@@ -70,6 +70,30 @@ func assertNodeDeleteImageRows(t *testing.T, st *store.Store, node *store.Node, 
 	}
 }
 
+// announcedNodeDeletions follows st's NodeFleetTopic and answers, each time
+// it is called, the nodes announced deleted since the last call: what the
+// subscribers that forget a node's session and memory act on
+// (app/node_forget.go). The announcement is published after the commit,
+// before the handler answers.
+func announcedNodeDeletions(t *testing.T, st *store.Store) func() []uint {
+	t.Helper()
+	sub := st.Bus.Subscribe(64, store.NodeFleetTopic)
+	t.Cleanup(sub.Close)
+	return func() []uint {
+		var out []uint
+		for {
+			select {
+			case ev := <-sub.C():
+				if c, ok := store.NodeFleetChangeOf(ev); ok && c.Kind == store.NodeDeleted {
+					out = append(out, c.NodeID)
+				}
+			default:
+				return out
+			}
+		}
+	}
+}
+
 func deleteNodeRequest(h *apiHandlers, uuid, query string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/nodes/"+uuid+query, nil)
 	req = withNodeRecoveryURLParam(req, "uuid", uuid)
@@ -80,7 +104,8 @@ func deleteNodeRequest(h *apiHandlers, uuid, query string) *httptest.ResponseRec
 
 func TestDeleteNodeUninstallsBeforeRemovingRecords(t *testing.T) {
 	st, node := nodeDeleteFixture(t)
-	uninstalled, kicked := false, false
+	deleted := announcedNodeDeletions(t, st)
+	uninstalled := false
 	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(_ context.Context, req provision.SSHProbeRequest) error {
 		if req.Host != "compute.example" || req.Port != 2222 || req.User != "operator" || req.Password != "secret-test-password" || req.ServerURL != "https://control.example" {
 			t.Error("uninstall did not receive the node's stored endpoint, credentials and server URL")
@@ -92,17 +117,15 @@ func TestDeleteNodeUninstallsBeforeRemovingRecords(t *testing.T) {
 		if _, _, err := st.GetNodeSSHCredential(node.UUID); err != nil {
 			t.Errorf("credentials removed before uninstall: %v", err)
 		}
+		if got := deleted(); len(got) != 0 {
+			t.Errorf("nodes %v announced deleted before the uninstall completed", got)
+		}
 		uninstalled = true
 		return nil
-	}}, KickNode: func(uuid string) {
-		if uuid != node.UUID || !uninstalled {
-			t.Error("session kicked before uninstall completed")
-		}
-		kicked = true
-	}}}
+	}}}}
 	rec := deleteNodeRequest(&h, node.UUID, "")
-	if rec.Code != http.StatusOK || !uninstalled || !kicked {
-		t.Fatalf("status=%d, uninstalled=%v kicked=%v body=%s", rec.Code, uninstalled, kicked, rec.Body.String())
+	if got := deleted(); rec.Code != http.StatusOK || !uninstalled || len(got) != 1 || got[0] != node.ID {
+		t.Fatalf("status=%d, uninstalled=%v announced deleted=%v body=%s", rec.Code, uninstalled, got, rec.Body.String())
 	}
 	var response map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || len(response) != 2 || response["status"] != "deleted" || response["agent_uninstalled"] != true {
@@ -116,10 +139,14 @@ func TestDeleteNodeUninstallsBeforeRemovingRecords(t *testing.T) {
 
 func TestDeleteNodeRetainsRecordsWhenUninstallFails(t *testing.T) {
 	st, node := nodeDeleteFixture(t)
+	deleted := announcedNodeDeletions(t, st)
 	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
 		return errors.New("SSH command failed after stopping the service")
-	}}, KickNode: func(string) { t.Error("failed uninstall kicked the session") }}}
+	}}}}
 	rec := deleteNodeRequest(&h, node.UUID, "")
+	if got := deleted(); len(got) != 0 {
+		t.Fatalf("a failed uninstall announced nodes %v deleted", got)
+	}
 	var response map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
@@ -147,16 +174,8 @@ func TestDeleteNodeWithoutSSHRequiresExplicitForce(t *testing.T) {
 				t.Fatal(err)
 			}
 			st.SetSecretbox(nil)
-			kicked := false
-			h := apiHandlers{d: Deps{Store: st, KickNode: func(uuid string) {
-				if uuid != node.UUID {
-					t.Errorf("kicked node %q, want %q", uuid, node.UUID)
-				}
-				if _, err := st.NodeByUUID(uuid); !errors.Is(err, store.ErrNotFound) {
-					t.Errorf("node kicked before record removal: %v", err)
-				}
-				kicked = true
-			}}}
+			deleted := announcedNodeDeletions(t, st)
+			h := apiHandlers{d: Deps{Store: st}}
 			if configured {
 				h.d.NodeInstaller = nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
 					t.Fatal("uninstall must not run without SSH credentials")
@@ -169,8 +188,8 @@ func TestDeleteNodeWithoutSSHRequiresExplicitForce(t *testing.T) {
 				t.Fatal(err)
 			}
 			const explanation = "normal deletion requires saved SSH credentials to uninstall the agent; node retained. Configure SSH and retry, or uninstall the agent manually and use force=true to remove only its management record"
-			if rec.Code != http.StatusConflict || len(response) != 2 || response["code"] != "NODE_DELETE_SSH_REQUIRED" || response["error"] != explanation || kicked {
-				t.Fatalf("ordinary delete status=%d kicked=%v body=%s", rec.Code, kicked, rec.Body.String())
+			if got := deleted(); rec.Code != http.StatusConflict || len(response) != 2 || response["code"] != "NODE_DELETE_SSH_REQUIRED" || response["error"] != explanation || len(got) != 0 {
+				t.Fatalf("ordinary delete status=%d announced deleted=%v body=%s", rec.Code, got, rec.Body.String())
 			}
 			if _, err := st.NodeByUUID(node.UUID); err != nil {
 				t.Fatalf("ordinary deletion removed node without uninstall: %v", err)
@@ -182,8 +201,8 @@ func TestDeleteNodeWithoutSSHRequiresExplicitForce(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 				t.Fatal(err)
 			}
-			if rec.Code != http.StatusOK || len(response) != 2 || response["status"] != "deleted" || response["agent_uninstalled"] != false || !kicked {
-				t.Fatalf("explicit force status=%d kicked=%v body=%s", rec.Code, kicked, rec.Body.String())
+			if got := deleted(); rec.Code != http.StatusOK || len(response) != 2 || response["status"] != "deleted" || response["agent_uninstalled"] != false || len(got) != 1 || got[0] != node.ID {
+				t.Fatalf("explicit force status=%d announced deleted=%v body=%s", rec.Code, got, rec.Body.String())
 			}
 			assertNodeDeleteImageRows(t, st, node, 0)
 		})
@@ -213,7 +232,7 @@ func TestDeleteNodeRetainsUnreadableSSHCredentials(t *testing.T) {
 	h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
 		t.Fatal("uninstall must not run with unreadable credentials")
 		return nil
-	}}, KickNode: func(string) { t.Error("failed deletion kicked the session") }}}
+	}}}}
 	rec := deleteNodeRequest(&h, node.UUID, "")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"NODE_UNINSTALL_UNCONFIRMED"`) {
 		t.Fatalf("unreadable credential status=%d body=%s", rec.Code, rec.Body.String())
@@ -234,16 +253,22 @@ func TestDeleteNodeStillRejectsInstances(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := st.CreateInstance(&store.Instance{DeploymentID: fixtureDeploymentID(t, st), UUID: "busy", NodeID: node.ID, State: proto.InstRunning}); err != nil {
+			// An instance whose deployment row is gone (every instance
+			// belongs to one, ADR 0099 decision 1, so one that serves a
+			// deployment answers NODE_IN_USE instead).
+			if err := st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, DeploymentID: 999999, UUID: "busy", NodeID: node.ID, State: proto.InstRunning}).Error; err != nil {
 				t.Fatal(err)
 			}
 			h := apiHandlers{d: Deps{Store: st, NodeInstaller: nodeUninstallerStub{uninstall: func(context.Context, provision.SSHProbeRequest) error {
 				t.Fatal("busy node was uninstalled")
 				return nil
 			}}}}
+			// Before an uninstall the handler refuses; with force nothing is
+			// uninstalled and the deletion's transaction refuses alike.
+			const want = `{"code":"NODE_DELETE_HAS_INSTANCES","error":"stop deployments before deleting the node","params":{"instance_count":1}}`
 			for _, query := range []string{"", "?force=true"} {
-				if rec := deleteNodeRequest(&h, node.UUID, query); rec.Code != http.StatusConflict {
-					t.Fatalf("busy node %s status=%d", query, rec.Code)
+				if rec := deleteNodeRequest(&h, node.UUID, query); rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
+					t.Fatalf("busy node %s = %d %s\nwant %s", query, rec.Code, rec.Body, want)
 				}
 			}
 			assertNodeDeleteImageRows(t, st, node, 1)
@@ -259,10 +284,11 @@ func TestDeleteNodeForceWithoutSSHRetainsRecordsWhenCleanupFails(t *testing.T) {
 	if err := st.DB().Exec(`CREATE TRIGGER reject_node_delete BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	h := apiHandlers{d: Deps{Store: st, KickNode: func(string) { t.Error("failed deletion kicked the session") }}}
+	deleted := announcedNodeDeletions(t, st)
+	h := apiHandlers{d: Deps{Store: st}}
 	rec := deleteNodeRequest(&h, node.UUID, "?force=true")
-	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "agent uninstalled") {
-		t.Fatalf("cleanup failure status=%d body=%s", rec.Code, rec.Body.String())
+	if got := deleted(); rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "agent uninstalled") || len(got) != 0 {
+		t.Fatalf("cleanup failure status=%d announced deleted=%v body=%s", rec.Code, got, rec.Body.String())
 	}
 	if _, err := st.NodeByUUID(node.UUID); err != nil {
 		t.Fatalf("failed cleanup removed the node: %v", err)
@@ -324,10 +350,12 @@ func TestNodeDeleteKeepsAgentWhileCacheDeletionUnconfirmed(t *testing.T) {
 		t.Error("agent uninstalled before pending deletion check")
 		return nil
 	}}}}
+	// Without force the handler refuses before the uninstall; with force
+	// nothing is uninstalled and the deletion's transaction refuses alike.
 	for _, query := range []string{"", "?force=true"} {
 		rec := deleteNodeRequest(&h, node.UUID, query)
-		if rec.Code != http.StatusConflict {
-			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"CACHE_DELETION_PENDING"`) {
+			t.Fatalf("%s status=%d body=%s", query, rec.Code, rec.Body.String())
 		}
 	}
 	if _, err := st.NodeByUUID(node.UUID); err != nil {

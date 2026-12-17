@@ -6,6 +6,7 @@ import CopyButton from "../../components/CopyButton";
 import { formatTime } from "../../i18n/datetime";
 import { cardReturnText } from "../../kubeClusters";
 import { kubeClusterNodesPath } from "../../nodeSources";
+import KubeConflictsNotice from "../kubernetes/KubeConflictsNotice";
 import FactList from "./FactList";
 import { joinedText } from "./joinedText";
 
@@ -32,6 +33,7 @@ export default function StandaloneClusterDetail({ cluster }: { cluster: KubeClus
   return (
     // The detail steps in under its row, behind a rule, so it reads as the row's (ui-guidelines 4.1).
     <div className="ms-6 flex flex-col gap-3 border-s-2 border-border py-1 ps-3 [container-type:inline-size]">
+      <KubeConflictsNotice conflicts={cluster.conflicts} />
       <FactList facts={facts} />
       {cluster.node_count === 0 && (
         <div className="flex max-w-[880px] flex-col gap-1.5">

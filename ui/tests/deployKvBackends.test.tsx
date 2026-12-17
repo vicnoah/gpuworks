@@ -36,16 +36,16 @@ const profile = {
 } as unknown as EngineProfile;
 
 let form: import("antd").FormInstance;
-function Host({ backends, values = {} }: { backends?: KVBackendProfile[]; values?: Record<string, unknown> }) {
+function Host({ backends, values = {}, tiers = true }: { backends?: KVBackendProfile[]; values?: Record<string, unknown>; tiers?: boolean }) {
   [form] = Form.useForm();
   return (
     <Form form={form} initialValues={values}>
-      <DeployKvOffloadSection kvMemorySpec={memorySpec} kvDiskSpec={diskSpec} kvDiskCompanionSpecs={[dirSpec]} manualCommand={false} backends={backends} />
+      <DeployKvOffloadSection kvMemorySpec={tiers ? memorySpec : undefined} kvDiskSpec={tiers ? diskSpec : undefined} kvDiskCompanionSpecs={tiers ? [dirSpec] : []} manualCommand={false} backends={backends} />
     </Form>
   );
 }
-function mount(backends?: KVBackendProfile[], values?: Record<string, unknown>) {
-  render(<I18nextProvider i18n={i18n}><Host backends={backends} values={values} /></I18nextProvider>);
+function mount(backends?: KVBackendProfile[], values?: Record<string, unknown>, tiers = true) {
+  render(<I18nextProvider i18n={i18n}><Host backends={backends} values={values} tiers={tiers} /></I18nextProvider>);
 }
 const card = (title: string) => screen.getByText(title, { exact: true }).closest("button") as HTMLButtonElement;
 const active = (title: string) => card(title).classList.contains("is-active");
@@ -59,6 +59,28 @@ test("no kv_backends (profile loading or none listed) renders exactly the engine
     assert.deepEqual(titles, [locale.deploy.workbench.kv.disabled, locale.deploy.workbench.kv.memory, locale.deploy.workbench.kv.disk]);
     cleanup();
   }
+});
+
+// GWKS-546: a target whose profile publishes no tier keys and lists no
+// backend (the engine's own KV offload does not run on that vendor) shows
+// both tiers as not provided by the engine: the cards cannot be chosen, by
+// pointer or keyboard, and nothing is stated.
+test("a profile without KV tier keys shows both tiers as not provided and lets neither be chosen", async () => {
+  mount([], {}, false);
+  const titles = [...document.querySelectorAll(".deploy-choice-card strong")].map((node) => node.textContent);
+  assert.deepEqual(titles, [locale.deploy.workbench.kv.disabled, locale.deploy.workbench.kv.memory, locale.deploy.workbench.kv.disk]);
+  assert.equal(screen.getAllByText(locale.deploy.workbench.engineUnavailable, { exact: true }).length, 2);
+  for (const title of [locale.deploy.workbench.kv.memory, locale.deploy.workbench.kv.disk]) {
+    assert.equal(card(title).disabled, true, title);
+    fireEvent.click(card(title));
+    assert.equal(active(title), false, title);
+  }
+  const user = userEvent.setup();
+  await user.tab();
+  await user.keyboard("{Enter}");
+  assert.equal(form.getFieldValue("kv_offloading_size"), undefined);
+  assert.equal(form.getFieldValue("kv_disk_offload"), undefined);
+  assert.equal(screen.queryByText(locale.deploy.workbench.kv.enterCapacity, { exact: true }), null);
 });
 
 test("a backend the UI has never seen renders from the profile and selecting it tombstones its replaces", () => {

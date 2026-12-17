@@ -1,4 +1,5 @@
 import { rangeParams, type MonitorRange } from "./monitorRange";
+import type { MemberCoverage } from "./api/http";
 
 // Wire types of the per-request monitor views (dto/monitor_requests.go):
 // GET /api/v1/monitor/deployments/{id}/requests and
@@ -124,7 +125,7 @@ export interface MonitorLatencySegment {
   p95_ms: number;
 }
 
-export interface MonitorLatency {
+export interface MonitorLatency extends MemberCoverage {
   from_ms: number;
   to_ms: number;
   requests: number;
@@ -148,7 +149,7 @@ export interface MonitorRequestCounts {
   answering: number;
 }
 
-export interface MonitorRequests {
+export interface MonitorRequests extends MemberCoverage {
   view: "live" | "history";
   as_of: number;
   // Phase counts over every in-flight request (live only).
@@ -169,7 +170,7 @@ export interface MonitorGridCell {
   n: number;
 }
 
-export interface MonitorDistributions {
+export interface MonitorDistributions extends MemberCoverage {
   from_ms: number;
   to_ms: number;
   // Token bucket i holds [token_buckets[i], token_buckets[i+1]), the last
@@ -241,7 +242,7 @@ export interface MonitorLookupDeployment {
   deleted: boolean;
 }
 
-export interface MonitorRequestLookup {
+export interface MonitorRequestLookup extends MemberCoverage {
   as_of: number;
   // The window searched (Unix ms) and where it came from: the query's
   // from/to, the time a gateway-started trace id carries, or the last hour.

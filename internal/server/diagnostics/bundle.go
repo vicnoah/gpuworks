@@ -3,6 +3,7 @@ package diagnostics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,21 +77,26 @@ type BundleRequest struct {
 // Bundle is a collection as it stands; it is also the collection's
 // manifest.json.
 type Bundle struct {
-	ID          string       `json:"id"`
-	RequestedBy string       `json:"requested_by"`
-	CreatedAt   time.Time    `json:"created_at"`
-	FinishedAt  *time.Time   `json:"finished_at,omitempty"`
-	From        time.Time    `json:"from"`
-	To          time.Time    `json:"to"`
-	Deployments []uint       `json:"deployment_ids"`
-	Instances   []string     `json:"instance_uuids"`
-	Nodes       []string     `json:"node_uuids"`
-	Doctor      bool         `json:"doctor"`
-	Version     string       `json:"server_version"`
-	State       string       `json:"state"` // running, ready, failed
-	Error       string       `json:"error,omitempty"`
-	SizeBytes   int64        `json:"size_bytes"`
-	Items       []BundleItem `json:"items"`
+	ID          string     `json:"id"`
+	RequestedBy string     `json:"requested_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	From        time.Time  `json:"from"`
+	To          time.Time  `json:"to"`
+	Deployments []uint     `json:"deployment_ids"`
+	Instances   []string   `json:"instance_uuids"`
+	Nodes       []string   `json:"node_uuids"`
+	Doctor      bool       `json:"doctor"`
+	Version     string     `json:"server_version"`
+	State       string     `json:"state"` // running, ready, failed
+	// Code says why a failed collection failed, when that is known
+	// (messages.ErrorDiagnosticsCollection*); Error is then its English
+	// fallback. Empty for any other failure, and in manifests written
+	// before it.
+	Code      string       `json:"code,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	SizeBytes int64        `json:"size_bytes"`
+	Items     []BundleItem `json:"items"`
 }
 
 // BundleItem is one part of a collection, reported as a check (ADR 0067):
@@ -136,33 +142,42 @@ func (m *Manager) SetBundleDir(dir string) { m.bundleDir = dir }
 func (m *Manager) SetSources(s Sources) { m.sources = s }
 
 // StartBundle begins a collection in the background; one runs at a time.
-func (m *Manager) StartBundle(ctx context.Context, req BundleRequest) (Bundle, error) {
-	b, err := m.beginBundle(req)
+// It runs within the leadership term RunTerm holds, not the request that
+// asked for it: the term's end stops it and it fails with
+// DIAGNOSTICS_COLLECTION_TERM_ENDED (bundle_term.go); between terms it is
+// refused with that code.
+func (m *Manager) StartBundle(_ context.Context, req BundleRequest) (Bundle, error) {
+	if !m.inTerm() {
+		return Bundle{}, errCollectionTermEnded()
+	}
+	run, err := m.beginBundle(req, true)
 	if err != nil {
 		return Bundle{}, err
 	}
 	go func() {
-		built, err := m.buildBundle(context.WithoutCancel(ctx), b)
-		m.finishBundle(built, err)
+		defer close(run.done)
+		built, err := m.buildBundle(run.ctx, run.begun)
+		m.finishBundle(run, built, run.outcome(err))
 	}()
-	return b, nil
+	return run.begun, nil
 }
 
 // CollectNow builds a collection in the caller's goroutine and answers it
 // with its archive's path: the command line's way, for a server that is not
 // running.
 func (m *Manager) CollectNow(ctx context.Context, req BundleRequest) (Bundle, string, error) {
-	b, err := m.beginBundle(req)
+	run, err := m.beginBundle(req, false)
 	if err != nil {
 		return Bundle{}, "", err
 	}
-	built, err := m.buildBundle(ctx, b)
-	m.finishBundle(built, err)
-	done, _ := m.Bundle(b.ID)
+	defer close(run.done)
+	built, err := m.buildBundle(ctx, run.begun)
+	m.finishBundle(run, built, err)
+	done, _ := m.Bundle(run.begun.ID)
 	if err != nil {
 		return done, "", err
 	}
-	return done, m.bundleArchive(b.ID), nil
+	return done, m.bundleArchive(run.begun.ID), nil
 }
 
 // ValidWindow reports a window a collection, or a member's part of one, can
@@ -171,10 +186,12 @@ func ValidWindow(from, to time.Time) bool {
 	return from.Before(to) && to.Sub(from) <= MaxBundleWindow
 }
 
-// beginBundle checks a request and records the collection as running.
-func (m *Manager) beginBundle(req BundleRequest) (Bundle, error) {
+// beginBundle checks a request and records the collection as running;
+// inTerm binds it to the term RunTerm holds (StartBundle), refused when the
+// term ended meanwhile.
+func (m *Manager) beginBundle(req BundleRequest, inTerm bool) (*runningBundle, error) {
 	if m.sources == nil {
-		return Bundle{}, fmt.Errorf("diagnostics collection is not available")
+		return nil, fmt.Errorf("diagnostics collection is not available")
 	}
 	now := m.now()
 	if req.To.IsZero() {
@@ -184,20 +201,20 @@ func (m *Manager) beginBundle(req BundleRequest) (Bundle, error) {
 		req.From = req.To.Add(-DefaultBundleWindow)
 	}
 	if !ValidWindow(req.From, req.To) {
-		return Bundle{}, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "the window must end after it starts and span at most 7 days",
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "the window must end after it starts and span at most 7 days",
 			map[string]any{"field": "window", "max": int(MaxBundleWindow.Seconds())})
 	}
 	if id, unknown := m.scope.UnknownDeployment(req.DeploymentIDs); unknown {
-		return Bundle{}, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such deployment", map[string]any{"id": fmt.Sprint(id)})
 	}
 	if uuid, unknown := m.scope.UnknownNode(req.NodeUUIDs); unknown {
-		return Bundle{}, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsScopeUnknown, "no such node", map[string]any{"id": uuid})
 	}
 	instances := append([]string(nil), req.InstanceUUIDs...)
 	if len(req.DeploymentIDs) > 0 {
 		more, err := m.sources.DeploymentInstances(req.DeploymentIDs)
 		if err != nil {
-			return Bundle{}, err
+			return nil, err
 		}
 		instances = append(instances, more...)
 	}
@@ -207,55 +224,103 @@ func (m *Manager) beginBundle(req BundleRequest) (Bundle, error) {
 		// No node named: the nodes the chosen instances are on.
 		running, err := m.sources.InstanceNodes(instances)
 		if err != nil {
-			return Bundle{}, err
+			return nil, err
 		}
 		nodes = sortedUnique(running)
 	}
 	if len(instances) > MaxBundleInstances || len(nodes) > MaxBundleNodes {
-		return Bundle{}, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "a collection reads at most 64 instances and 64 nodes",
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleInvalid, "a collection reads at most 64 instances and 64 nodes",
 			map[string]any{"field": "scope", "max": MaxBundleNodes})
 	}
 
 	m.mu.Lock()
-	if m.bundleRunning != "" {
-		id := m.bundleRunning
+	if m.bundle != nil {
+		id := m.bundle.begun.ID
 		m.mu.Unlock()
-		return Bundle{}, messages.NewProductError(messages.ErrorDiagnosticsBundleRunning, "a diagnostics collection is already running", map[string]any{"bundle": id})
+		return nil, messages.NewProductError(messages.ErrorDiagnosticsBundleRunning, "a diagnostics collection is already running", map[string]any{"bundle": id})
+	}
+	run := &runningBundle{done: make(chan struct{}), written: make(chan struct{})}
+	if inTerm {
+		if m.term == nil {
+			m.mu.Unlock()
+			return nil, errCollectionTermEnded()
+		}
+		run.ctx, run.cancel = context.WithCancel(m.term)
 	}
 	b := Bundle{ID: now.UTC().Format("20060102-150405") + "-" + auth.NewUUID()[:8], RequestedBy: req.RequestedBy, CreatedAt: now,
 		From: req.From, To: req.To, Deployments: append([]uint{}, req.DeploymentIDs...), Instances: instances, Nodes: nodes,
 		Doctor: req.Doctor, Version: m.sources.Version(), State: "running", Items: []BundleItem{}}
-	m.bundleRunning = b.ID
+	run.begun = b
+	m.bundle = run
 	m.mu.Unlock()
 
 	if err := os.MkdirAll(m.BundleDir(), 0o700); err != nil {
-		m.finishBundle(b, err)
-		return Bundle{}, err
+		m.finishBundle(run, b, err)
+		close(run.done)
+		return nil, err
 	}
 	sweepBundles(m.BundleDir(), BundleKeep, now)
 	m.writeBundleManifest(b)
 	m.log.Warn("diagnostics collection started", "bundle", b.ID, "by", req.RequestedBy, "from", req.From.UTC().Format(time.RFC3339),
 		"to", req.To.UTC().Format(time.RFC3339), "deployments", fmt.Sprint(req.DeploymentIDs), "instances", len(instances), "nodes", len(nodes))
-	return b, nil
+	return run, nil
 }
 
-func (m *Manager) finishBundle(b Bundle, err error) {
+// finishBundle writes run's outcome once: the build's own, or the term's
+// end when the build did not stop within the final-write limit
+// (stopBundle). An outcome that comes second is dropped, and the archive a
+// late build packed with it. The slot is freed before the outcome is
+// written, so a caller that reads the collection ended can start the next
+// one at once (GWKS-1073); the collection stays owned here until its
+// manifest is written, so a reader that finds it running and unowned reads
+// it again to the outcome (Bundle), and a term that ends meanwhile waits for
+// that write (RunTerm), so the manifest a later start reads is the outcome
+// rather than running.
+func (m *Manager) finishBundle(run *runningBundle, b Bundle, err error) {
+	m.mu.Lock()
+	second := run.finished
+	if !second {
+		run.finished, run.kept = true, err == nil
+		if m.bundle == run {
+			m.bundle = nil
+		}
+		if m.finishing == nil {
+			m.finishing = map[string]*runningBundle{}
+		}
+		m.finishing[b.ID] = run
+	}
+	kept := run.kept
+	hook := m.outcomeHook
+	m.mu.Unlock()
+	if second {
+		if !kept {
+			_ = os.Remove(m.bundleArchive(b.ID))
+		}
+		m.log.Warn("diagnostics collection outcome dropped: the collection had already ended", "bundle", b.ID, "err", err)
+		return
+	}
 	finished := m.now()
 	b.FinishedAt = &finished
 	b.State = "ready"
 	if err != nil {
 		b.State, b.Error = "failed", err.Error()
+		var pe *messages.ProductError
+		if errors.As(err, &pe) {
+			b.Code = pe.Code()
+		}
 		_ = os.Remove(m.bundleArchive(b.ID))
 	} else if info, statErr := os.Stat(m.bundleArchive(b.ID)); statErr == nil {
 		b.SizeBytes = info.Size()
 	}
+	if hook != nil {
+		hook(b)
+	}
 	m.writeBundleManifest(b)
 	m.mu.Lock()
-	if m.bundleRunning == b.ID {
-		m.bundleRunning = ""
-	}
+	delete(m.finishing, b.ID)
 	m.mu.Unlock()
-	m.log.Warn("diagnostics collection finished", "bundle", b.ID, "state", b.State, "size_bytes", b.SizeBytes, "err", b.Error)
+	close(run.written)
+	m.log.Warn("diagnostics collection finished", "bundle", b.ID, "state", b.State, "code", b.Code, "size_bytes", b.SizeBytes, "err", b.Error)
 }
 
 func (m *Manager) bundleArchive(id string) string {
@@ -327,11 +392,27 @@ func (m *Manager) Bundles() []Bundle {
 	return out
 }
 
-// Bundle reads one collection's manifest.
+// Bundle reads one collection's manifest. A manifest still running that no
+// build here owns is read as failed with DIAGNOSTICS_COLLECTION_INTERRUPTED:
+// the process that built it stopped first (RunTerm also writes it so).
 func (m *Manager) Bundle(id string) (Bundle, bool) {
 	if !validID(id) {
 		return Bundle{}, false
 	}
+	for again := false; ; again = true {
+		b, ok := m.readBundle(id)
+		if !ok || b.State != "running" || m.owns(id) {
+			return b, ok
+		}
+		if again {
+			// Read after the owner let go: its outcome was written first.
+			return interruptedBundle(b), true
+		}
+	}
+}
+
+// readBundle is the collection's manifest as last written.
+func (m *Manager) readBundle(id string) (Bundle, bool) {
 	m.mu.Lock()
 	unsaved, isUnsaved := m.unsaved[id]
 	m.mu.Unlock()

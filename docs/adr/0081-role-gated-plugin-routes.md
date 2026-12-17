@@ -1,10 +1,10 @@
 # ADR 0081: 插件路由按角色授权：路由声明 `access: role`，角色与动作由推送表授予
 
-日期：2026-11-22 · 状态：已接受，尚未实施（补充 [ADR 0071](0071-installable-extensions.md) 决策 8、9、11）；决策 1、5、6、9 与实施顺序第 1 步由提议中的 [ADR 0101](0101-action-authorization.md) 修订（拒绝码统一为 `ACTION_NOT_ALLOWED`，「管理员」指平台管理员）
+日期：2026-11-22 · 状态：已接受，实施顺序第 1 步已实施（2026-12-10），其余尚未实施（补充 [ADR 0071](0071-installable-extensions.md) 决策 8、9、11）；决策 1、5、6、9 与实施顺序第 1 步由提议中的 [ADR 0101](0101-action-authorization.md) 修订（拒绝码统一为 `ACTION_NOT_ALLOWED`，「管理员」指平台管理员）
 
 ## 背景
 
-插件路由的请求管线里，认证之后有一个授权接口点（`authorizeDynamic`，[扩展点](../dev/extensions.md)的第 4 步），今天总是通过。每条路由在签名清单里声明了 `action`（`<包 id>.<动词>`，「授权时用的动作名」），转发给插件的主体里也带着 `route_action`，但核心没有任何东西拿它去对照。
+插件路由的请求管线里，认证之后有一个授权接口点（`authorizeDynamic`，[扩展点](../dev/extensions.md)当时的第 4 步），当时总是通过；ADR 0101 第 5 步去掉了它，检查改在功能门之后。每条路由在签名清单里声明了 `action`（`<包 id>.<动词>`，「授权时用的动作名」），转发给插件的主体里也带着 `route_action`，但核心没有任何东西拿它去对照。
 
 今天能挡住调用方的只有路由的访问级别：`admin`、`admin_session`、`member`、`public`。核心的用户角色只有 `admin` 与 `user` 两个（`users.role`），主体的 `roles` 是只含这一个角色的列表。所以「登录用户里只有一部分人能调这条路由」今天表达不了，只能由每个插件自己读主体、各写一遍判断。
 
@@ -51,4 +51,5 @@ ADR 0071 已经为此留了词汇：T2 包的能力里有「自定义角色」�
 
 ## 实施状态
 
-- 未开始，等第一个要推角色的包。今天 `authorizeDynamic` 总是通过；`roles.core_actions` 之外没有任何角色相关的表种类；主体的 `roles` 只含核心角色。
+- 第 1 步已实施（2026-12-10，随 ADR 0101 第 5 步）。清单 schema 2 接受 `access: role`（schema 1 的清单带它以枚举之外的值拒绝），`role` 路由不能设 `html`，路由清单打印 `[access=role]`。按 ADR 0101 决策 7 的修订以空快照执行：认证与 `member` 相同，功能门之后只有平台管理员通过，其余调用方回 403 `ACTION_NOT_ALLOWED{action, extension}`，所以隐藏功能仍先回 404。`authorizeDynamic` 已去掉，检查在 `dynamic_extension_proxy.go` 的 `serve` 里。`api` 包的测试 `TestARoleRouteTakesOnlyPlatformAdministrators` 覆盖每种调用方：平台管理员拿到的答案与 `admin` 路由逐字节相同，其余调用方得到上面的拒绝。
+- 第 2、3 步未开始，等第一个要推角色的包：`roles.core_actions` 之外没有任何角色相关的表种类，主体的 `roles` 只含核心角色。

@@ -1,10 +1,18 @@
 import { acceleratorMessageParams, hostRequirement } from "../../acceleratorMessages";
 import type { TFunction } from "i18next";
 
-import type { GPUPredicate, ScheduleMessageLike } from "../../api";
+import type { GPUPredicate, ScheduleMessage, ScheduleMessageLike } from "../../api";
 import { countLimitDimensionText } from "../../countLimitText";
 import { durationText } from "../durationText";
 import { formatBytes } from "../../format";
+
+// The controller's reason with the refusal it names already rendered: the
+// translation interpolates {{first}}, which the server sends as a code.
+export function reasonWithFirst(reason: ScheduleMessage, render: (value: ScheduleMessage) => string): ScheduleMessage {
+  const first = reason.params?.first_reason as ScheduleMessage | undefined;
+  if (!first) return reason;
+  return { ...reason, params: { ...reason.params, first: render(first) } };
+}
 
 /** Render a structured scheduler reason while preserving historical strings. */
 export function scheduleText(

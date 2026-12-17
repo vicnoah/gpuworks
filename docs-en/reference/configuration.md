@@ -7,14 +7,19 @@ nohup command contain only `gpuworks serve --config <dir>/server.yaml`). It resi
 so that restoring the database to another machine does not carry over the old machine's addresses.
 
 **Normal installations do not configure the server through environment variables.** The operator-facing exceptions are
-`GPUWORKS_ADMIN_PASSWORD`, which supplies the initial password when the admin account is first created, `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` for emergency startup, and `GPUWORKS_USAGE_REPORT=off`, which disables usage reporting. Older installations also have the compatibility exception described below.
+`GPUWORKS_ADMIN_PASSWORD`, which supplies the initial password when the admin account is first created, `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` for emergency startup, and `GPUWORKS_USAGE_REPORT=off`, which disables usage reporting.
 
-The exception is
-older installations that predate `server.yaml`: their units passed configuration through three Environment entries, `GPUWORKS_ADDR`, `GPUWORKS_DATA_DIR`, and
-`GPUWORKS_TRUSTED_PROXIES`. New versions still read these three variables as a compatibility bridge when neither the command line nor `server.yaml` provides
-the corresponding value, allowing the new binary installed by an older version's `upgrade` to start normally. Subsequently, the new binary's
-`upgrade`, `install`, or `restart` transfers the settings from `install.json` into `server.yaml`, rewrites the unit,
-and deletes `install.json`. The rewritten unit no longer carries these variables.
+A server installed by a release before v26.11.0 has no `server.yaml`: its settings are in `install.json` in the installation directory, and its unit passes them to `serve`
+through three Environment entries, `GPUWORKS_ADDR`, `GPUWORKS_DATA_DIR`, and `GPUWORKS_TRUSTED_PROXIES`.
+This release no longer converts such an installation: when the directory holds `install.json` and no `server.yaml`, `install`, `upgrade`,
+`restart`, `stop`, and `uninstall` all fail with `INSTALLATION_PREDATES_SERVER_YAML`; `serve` without `--config` fails the same way, without starting,
+when one of the three variables is set (and its command-line flag is not given). The refusal changes and removes no file.
+To fix it, download a v26.11 or v26.12 release package and adopt the installation with the `gpuworks` binary in it:
+`gpuworks install --dir <installation directory>`, as root for a systemd installation (`sudo ./gpuworks install --dir <installation directory>`; it moves the settings into `server.yaml`, rewrites the unit and deletes
+`install.json`; the data stays as it is). Then upgrade to this release. Use the binary from the package: in those releases `upgrade`
+accepts only the installed binary, while `install` accepts any. If the installation's own old binary already ran `upgrade` to this release,
+the new version cannot start because of the refusal above; the data was not touched, and the same steps adopt it, then upgrade.
+`serve` with `--config` does not read the three variables; when one is set it logs a warning at start.
 
 Command-line arguments can temporarily override corresponding file values for development or recovery. Overridden listen
 addresses appear as read-only in the console, with the reason shown.
@@ -29,7 +34,7 @@ listen:                    # Example addresses: management 192.0.2.10, node acce
   agent:                   # Node access; defaults to console when omitted
     - 192.0.2.10:8800
     - 198.51.100.10:8800
-  gateway:                 # Inference API /v1; defaults to console when omitted
+  gateway:                 # Inference API /v1 and deployment addresses /serve/; defaults to console when omitted
     - 203.0.113.10:8800
 data_dir: /opt/gpuworks/server/data
 log:
@@ -56,12 +61,13 @@ auth:
 |---|---|---|---|
 | `listen.console` | Detected on first startup | List of `IP:port` addresses for the web console and management API | `--addr` (replaces the entire listen section; all functions use this single address) |
 | `listen.agent` | Same as console | Persistent agent connections, installation script, and agent downloads; installation commands point here | Same as above |
-| `listen.gateway` | Same as console | OpenAI-compatible `/v1` | Same as above |
+| `listen.gateway` | Same as console | OpenAI-compatible `/v1` and deployment addresses `/serve/<served name>/` | Same as above |
 | `data_dir` | `./data` | Database, master.key, metrics and log stores, inference catalog packages, and more | `--data` (the database path can also use `--db`) |
 | `log.file` / `max_size` / `keep` | `<data>/logs/gpuworks-server.log`, 10MB, 20 | File and rotation settings for the service's own logs (`max_size` uses KB/MB/GB in powers of 1024); empty entries use their defaults | `--log-file`, `--log-max-size`, `--log-keep` |
 | `log.level` | info | Log level: `debug` / `info` / `warn` / `error`; other values use info | `--log-level` |
 | `log.stall_report_after` | 3s | When a log write or a store operation waits longer than this, every goroutine's stack is recorded as a stall report (`<data>/diagnostics/stalls/`); `0` turns the reports off. See [Troubleshooting](../how-to/troubleshooting.md#server-卡住或偶发变慢时卡顿报告与现场堆栈) | `--stall-report-after` |
 | `trusted_proxies` | Empty (install writes `127.0.0.1/32, ::1/128`) | Proxies allowed to supply `X-Forwarded-For` / `-Host` / `-Proto` / `-Port`; while exposure (`gpuworks expose`) is enabled, connections from the local host are also trusted and need not be listed ([ADR 0049](../adr/0049-expose-trusts-same-host-connector.md)) | `--trusted-proxies` |
+| `trusted_origins` | Empty | Exact browser origins for management requests arriving through a trusted HTTP proxy when the browser sends no Fetch Metadata. Each entry includes the protocol, host and optional port, for example `https://console.example.com:18800`. Restart after editing. | — |
 | `proxy_protocol_from` | Empty | Source addresses that layer-4 entries (HAProxy `mode tcp` with `send-proxy-v2`, cloud network load balancers) connect to the server from, a list of IPs or CIDRs. A connection from these addresses must begin with a PROXY protocol v1/v2 header, and the server records the client as the header's source (login throttle, access log, node source address); a connection without the header is closed. A header from any other address is also closed, with a warning. Loopback, the unspecified address and the all-addresses range cannot be listed; this host's own commands reach the server over loopback and need no header. Independent of `trusted_proxies`; an unusable list keeps the server from starting, and changes take effect after a restart. See [Deploy in Production](../how-to/deploy-production.md#四层入口haproxy-tcp-模式) and [ADR 0117](../adr/0117-proxy-protocol-from-tcp-entries.md) | `--proxy-protocol-from` |
 | `tls_cert_file` / `tls_key_file` | Empty | Paths to the PEM certificate chain and private key for native HTTPS; both must be set. Non-maintenance listeners use TLS 1.2 or later and require explicit listen IPs; wildcard addresses are unsupported. The local `127.0.0.1` / `::1` maintenance endpoints retain HTTP. See [Production Deployment](../how-to/deploy-production.md#原生-https) | — |
 | `outbound_restrict_private_hosts` | `false` | Strict mode for the management node's outbound HTTP access to private destinations. Disabled by default: ordinary private and local loopback destinations need no allowlist. When `true`, private targets require `outbound_allow_private_hosts` authorization. Changes apply to the next request after saving; special metadata, link-local, and reserved addresses remain denied | — |
@@ -90,7 +96,7 @@ The management web interface uses server-persisted sessions and HttpOnly cookies
 - Changes to the two settings above take effect after restart; the new maximum lifetime is calculated from a new login.
 - Changing or resetting a password revokes all login sessions for that user; logging out revokes only the submitted login credential. Platform API tokens and inference API keys follow their own lifecycles.
 
-When a reverse proxy terminates HTTPS, configure its actual address in `trusted_proxies` and have it forward Host and Proto correctly. If the reverse proxy listens on a non-default port, also forward Host with the port (use `$http_host` in Nginx) or `X-Forwarded-Port`; see [Production Deployment](../how-to/deploy-production.md#反代配置要点控制台). Management write requests from the browser check Origin; trusted HTTPS forwarding headers also determine whether to set Secure cookies, while untrusted forwarding headers are ignored. An entry that passes TCP through without touching HTTP has no forwarding headers to offer; list its source address in `proxy_protocol_from` instead and have it send a PROXY protocol header.
+For HTTPS behind a reverse proxy, list the proxy's source address in `trusted_proxies`. Forwarding the external protocol and host (including a non-default port) lets GPUWorks compare the browser's `Origin` directly. Port 80 for HTTP and port 443 for HTTPS can be omitted. Other ports must match. If the addresses differ, a trusted HTTP proxy may pass the browser's `Sec-Fetch-Site: same-origin` unchanged. An older browser that omits this header can use an exact entry in `trusted_origins`. A successful HTTPS sign-in sets a Secure cookie. See [Production Deployment](../how-to/deploy-production.md#反代配置要点控制台). An entry that passes TCP through without touching HTTP has no forwarding headers to offer; list its source address in `proxy_protocol_from` instead and have it send a PROXY protocol header.
 
 Login is rate-limited separately by client address and account: after 5 failures are recorded, it returns 429 `LOGIN_THROTTLED`, with `Retry-After` indicating the number of seconds before the next attempt is allowed. Subsequent failures use exponential backoff from 1 second to 15 minutes; failure records expire after 30 minutes of inactivity. A successful login clears only that account's records, not failures for other accounts sharing the client address. Unknown accounts receive the same treatment, and forged untrusted forwarding headers cannot change the source address. Both the number of records and concurrent password checks are capped. State is kept in the current server process; endpoints with multiple replicas should also configure shared rate limiting at the reverse proxy.
 
@@ -131,7 +137,7 @@ Budgets and runtime counters belong to this server process; multiple management 
 - Identical `IP:port` entries merge into a single listener that routes by path; functions not served on an address return 404:
   - Console: Web UI, `/api/v1/*` (excluding `/api/v1/agent/connect`), and playground;
   - Node access: `/api/v1/agent/connect`, `/install.sh`, and `/dl/*`;
-  - Inference API: `/v1` and `/v1/*`;
+  - Inference API: `/v1`, `/v1/*`, and deployment addresses `/serve/*`;
   - All listeners respond to `/healthz`.
 - If `listen` is empty on first startup, the server detects the host address from the default route (without a default route, it selects the first IPv4 address on an up, non-loopback, non-virtual interface that is not link-local)
   and writes it back to the file as `<IP>:8800`. If it still cannot find an address, startup fails and prompts you to specify one with `--addr` during installation.
@@ -148,6 +154,18 @@ other keys and comments in the file; a restart is then required to apply the cha
 - nohup installations: run `gpuworks restart --dir <install-dir>` on the server.
 
 If an incorrect address prevents console access, edit `server.yaml` directly and run `gpuworks restart`; local `127.0.0.1` always remains available.
+
+On a member of a control plane cluster, saving and "Restart now" both answer 409 `SERVER_SETTING_PER_MEMBER`: the listen addresses and the restart are each member's own, so edit that member's `server.yaml` on its host and restart the members one at a time (see [Control Plane Cluster Behavior and Boundaries](../explanation/control-plane-cluster.md#边界)).
+
+### Update and Outbound Settings on a Control Plane Cluster
+
+On a control plane cluster, `update_channel`, `auto_check_updates`, `usage_report`, `outbound_restrict_private_hosts` and `outbound_allow_private_hosts` are one set for the whole cluster, kept in the replicated database; the members' `server.yaml` values are not read for them:
+
+- When the cluster does not have one of them yet, the leader of the moment writes the value from its own `server.yaml` (a new cluster gets the values of the member that created it); a value the cluster has is never overwritten. Until then each member acts on its own `server.yaml`.
+- A change to them in Settings, saved through any member, is written to the replicated database and changes no member's `server.yaml`; the member that saved it applies it at once, the others within 5 seconds. A member that cannot read the database keeps the values in effect.
+- When a member starts with `server.yaml` values that differ from the cluster's, it logs one `WARN` line `server.yaml settings differ from the cluster's`, whose `settings` lists the differing keys (not their values); the cluster's values apply.
+- The outbound policy is one for the whole cluster, so every member must be able to reach the network through the same proxy, and the private-host allow list must hold for every member.
+- The automatic check on a cluster only checks and announces new versions; it upgrades no member: a cluster is upgraded with `gpuworks cluster upgrade`.
 
 "Listen addresses" specifies only which addresses the server binds on the local host. Nodes, users, and clients choose which address they actually
 connect to: a domain, reverse proxy, or NAT can forward to a listen address, and the server neither tracks nor records that choice. Changing the node access listen address affects
@@ -175,7 +193,7 @@ New or changed administrator passwords must contain 8–128 Unicode characters a
 
 Sensitive files default to owner-only access (`0600`). A Linux systemd installation explicitly bound to this binary and a non-root service account may use its trusted service group (`0660`); group membership grants access to platform credentials. macOS and standalone servers do not implicitly trust ordinary primary groups. Startup, install and upgrade harden existing credentials, databases and sidecars, and recognized backups; temporary database snapshots are owner-only. Failure to protect a file stops the operation: repair the reported owner/service-group permissions and retry. Generated passwords are not written to service logs.
 
-- Model download mirrors: configure site rules under Settings → Pull Settings; there is no longer a startup argument (`--model-endpoint` remains only for in-process test fixtures: one site rule per site, pointing to that endpoint, without origin fallback, for the management node).
+- Model download mirrors: configure site rules under Settings → Online pulls; there is no longer a startup argument (`--model-endpoint` remains only for in-process test fixtures: one site rule per site, pointing to that endpoint, without origin fallback, for the management node).
 
 ### Plugin Trust and Site Policy
 
@@ -210,7 +228,7 @@ plugins:
 
 ## Pull Proxies and Outbound Access
 
-Configure proxies for model downloads and image pulls under Settings → Pull Settings → Proxies. The "Network" setting and node network overrides no longer exist (`network`, `network:<nodeID>`, `/settings/network`, `/nodes/{uuid}/network`; the last returns 410). Proxies are ordered entries; see [Configure Image and Model Pulls](../how-to/configure-pull-settings.md#代理) for fields, selection behavior, and `no_proxy` syntax:
+Configure proxies for model downloads and image pulls under Settings → Online pulls → Proxies. The "Network" setting and node network overrides no longer exist (`network`, `network:<nodeID>`, `/settings/network`, `/nodes/{uuid}/network`; the last returns 410). Proxies are ordered entries; see [Configure Image and Model Pulls](../how-to/configure-pull-settings.md#代理) for fields, selection behavior, and `no_proxy` syntax:
 
 | Field | Description |
 |---|---|
@@ -228,7 +246,7 @@ Outbound URL hostnames accept only ASCII; convert internationalized domain names
 
 By default, user-configurable HTTP sources on the management node do not restrict ordinary private or local loopback destinations. Private model mirrors, registries, AI endpoints, and OTLP collectors require no additional allowlist configuration. All DNS answers are still checked before connection, and the connection is bound to a validated IP; every redirect step is validated again, and special metadata, link-local, and reserved addresses remain denied. URL credentials, IPv4 mapping, DNS rebinding, and secondary proxy resolution cannot bypass these target checks.
 
-Platform administrators can view and change the policy under **Settings → Security & access → Outbound access policy**. **Restrict access to private hosts** is off by default. When enabled, enter one exact hostname, IP address, or CIDR per line under **Allowed private hosts**. Turning the switch off preserves the entered list. **Save** writes both fields to the active `server.yaml` and applies them to the next request or redirect without restarting.
+Platform administrators can view and change the policy under **Settings → Network & security → Outbound access policy**. **Restrict access to private hosts** is off by default. When enabled, enter one exact hostname, IP address, or CIDR per line under **Allowed private hosts**. Turning the switch off preserves the entered list. **Save** writes both fields to the active `server.yaml` and applies them to the next request or redirect without restarting.
 
 
 With strict mode enabled, HTTP model directories, community repository browsing, manually entered image archive sources, AI services, collectors, credential login tests, model site rules used by the management node, and external benchmarks run from the server offer **Automatically add this host to the allowlist** beside the source address. Create and edit use the same authorization action. Selecting it alone does not save anything. On Save, Parse, Test, or the corresponding action, the platform checks the target again, appends only the selected eligible host to the existing list, and continues the original action. Unselected hosts do not change the list; changing the hostname requires selecting it again.
@@ -301,7 +319,7 @@ Requests prefer the management node's outbound proxy (the first proxy selected i
 
 `agent` and `gpu` each allow at most 16 entries; excess entries are merged into `other`, and names are limited to 64 bytes. No hostnames, IPs, usernames, deployment information, or model information is included. Parameters are sent only to the three built-in release sources: command-line `--source` or self-hosted sites receive ordinary requests without parameters. Parameters accompany checks, so their frequency is the check frequency (at most once per hour for the same channel). With `usage_report` disabled, only `id`, `v`, and `agent` remain. With `auto_check_updates` disabled, no parameters are sent; manual "Check for updates" also never includes parameters. See [User Experience Improvement Program](usage-report.md) for the program's separate daily reports.
 
-**Image pull addresses** are no longer a single setting. They are determined by [Pull Settings](../how-to/configure-pull-settings.md): under Settings → Pull Settings,
+**Image pull addresses** are no longer a single setting. They are determined by [Pull Settings](../how-to/configure-pull-settings.md): under Settings → Online pulls,
 source rules (`/api/v1/pull/source-rules`, where image rules and model site rules share a table), sync groups (`/api/v1/pull/sync-groups`), proxies (`/api/v1/pull/proxies`), and credentials (`/api/v1/pull/credentials`; the old `/api/v1/pull/registry-credentials*` returns 410).
 `PUT /api/v1/settings/image_registry_rewrites`, `image_registry_mirrors`, and image acceleration preset settings return 410 `SETTING_REMOVED`.
 System images no longer include built-in third-party Docker Hub accelerators; official images have a copy on Docker Hub, quay.io, and Huawei Cloud SWR, ordered by reachability on each node.
@@ -344,7 +362,7 @@ The request body is merged into the current value, changing only the keys it con
 
 At startup and every 6 hours after, the server trims events to these two limits, oldest first, in small batches, giving up the database write between batches so other writes are not held up for long; it deletes only as many as the limits require. When the server stops, a trim stops between batches and the next one picks up the rest. The byte count is estimated from the characters of an event's text (message, parameters, event code): a multi-byte character such as Chinese counts as one, so actual usage can exceed the set value.
 
-The memory of processes outside the platform is a reading taken once a minute, not a limit they keep to; when they grow, the headroom keeps them and the instances on the same card from running out of memory. Setting both keys to 0 keeps no headroom; use it only when those processes hold a fixed amount (for example an inference engine that takes its memory once at startup). A change applies at once to later placements, to quota changes in place and to the allocatable memory in the GPU list; running instances are not affected. In the console it is under Settings › Nodes & deployments › Deployment.
+The memory of processes outside the platform is a reading taken once a minute, not a limit they keep to; when they grow, the headroom keeps them and the instances on the same card from running out of memory. Setting both keys to 0 keeps no headroom; use it only when those processes hold a fixed amount (for example an inference engine that takes its memory once at startup). A change applies at once to later placements, to quota changes in place and to the allocatable memory in the GPU list; running instances are not affected. In the console it is under Settings › Inference services › Deployment.
 
 If values saved by older versions lack new keys, those keys use factory defaults when read. If the stored value cannot be parsed or is out of range, the entire value falls back to factory defaults.
 
@@ -358,7 +376,7 @@ The server reads the environment variables listed below. Use `server.yaml` for i
 |---|---|---|---|
 | `GPUWORKS_ADMIN_PASSWORD` | None | Initial password when the admin account is first created; `gpuworks install` also uses it in the order `--password` > this variable > interactive input > random. Read only when creating the account | `gpuworks serve`, `gpuworks install` |
 | `GPUWORKS_ALLOW_DEGRADED_AGENT_STARTUP` | `false` | Emergency startup. An agent preparation failure normally stops the server before database migration. Set to `true` in the server process environment to start with the available platforms. The error log gives the affected agent, cause, recovery path and expected SHA256. Place the complete executable from the same build at `<data>/dl/<agent-name>` using an atomic rename. Downloads and verified upgrades recover on the next request without restarting. If the release manifest itself is unreadable, provide the matching operator manifest for verified upgrades. Remove the switch and restart after recovery. | `gpuworks serve` |
-| `GPUWORKS_ADDR`, `GPUWORKS_DATA_DIR`, `GPUWORKS_TRUSTED_PROXIES` | None | Retained only for old units predating `server.yaml`: take effect only when neither the command line nor `server.yaml` provides the corresponding value; no longer used after `install` takes over | `gpuworks serve` |
+| `GPUWORKS_ADDR`, `GPUWORKS_DATA_DIR`, `GPUWORKS_TRUSTED_PROXIES` | None | No longer read. Units from before v26.11.0 passed the configuration in them; `serve` without `--config` refuses to start with `INSTALLATION_PREDATES_SERVER_YAML` when one is set (and its command-line flag is not given) | `gpuworks serve` |
 | `GPUWORKS_DQLITE_BIN` | `gpuworks-dqlite` beside the server executable | Read only in a Linux build with the `dqlite` tag: path of the database helper. A cluster installation puts the helper beside the server, so it does not need to be set. The cluster's storage tier is neither an environment variable nor a `server.yaml` key: it is settled at installation and recorded in the member's `cluster-enrollment/config.json`; see [Storage tiers](../explanation/control-plane-cluster.md#存储档位) | [Control-plane cluster behaviour and limits](../explanation/control-plane-cluster.md) |
 
 ### Agent Environment Variables
@@ -428,23 +446,45 @@ The following names appear in the code but are not user-configurable settings. D
 - `__GPUWORKS_AGENT_PROCESS_OK__`, `__GPUWORKS_AGENT_PROCESS_WARN__`: Marker strings in the output of verification commands after SSH installation on a cloud provider; they are not environment variables.
 
 <!-- translation-source-sha256: ab89d916f53e3adc2e328c60371f3d5c40187b54bc830f11e32f97e91a18943f # Configuration Reference -->
-<!-- translation-source-sha256: bb06340d8e5e9030b82bce2423fa94deda1d555b7897bd1ba02028796a256692 ## Server Configuration File server.yaml -->
-<!-- translation-source-sha256: 64cd34d2a99b76606a52f12c1fa8fa9543c3df04c71c15c1253e4254941bdd6a ### Management Sessions -->
+
+<!-- translation-source-sha256: a67a1033ec1ce77ff2a7d80d0c4d2571e85a4d823a9dab535dc7fbf11b89093d ## Server Configuration File server.yaml -->
+
+<!-- translation-source-sha256: 934362a313ec8d5e8788abc767afd37e33f00874ee7c6dd78642341ef2950964 ### Management Sessions -->
+
 <!-- translation-source-sha256: b4b7537ec834f28badc079be352e1fbbd35c58bfe41c8f0d8b432a738119d30e ### Peer Relay Resource Limits -->
-<!-- translation-source-sha256: 0f9cebe5ca9c73fa634534ea356eeaa3ac27791558b3b42a9065ce31a744e7bc ### Listen Rules -->
-<!-- translation-source-sha256: cfd33528d96b4be5a0ad0895c30ab1f980c106fd779c64a46a84f6ef1a8aa68c ### Change Listen Addresses in the Console -->
+
+<!-- translation-source-sha256: ae9f3ebffb4a07e2e17b5afc3704c9b196d157e64b179c9bb9d5c1c1b9fb21ee ### Listen Rules -->
+
+<!-- translation-source-sha256: de9fcabb98d71d021a236facc289586e42ca5ee4a06a069091b98ced03bdade3 ### Change Listen Addresses in the Console -->
+
+<!-- translation-source-sha256: 30c9a562f7e5b336297122b7a859aa320f9d3275a09b220b725d115f106f6b35 ### Update and Outbound Settings on a Control Plane Cluster -->
+
 <!-- translation-source-sha256: 38f2a3eb63ce4f3d0029359496132cf591f711703a30563e7c76a9921613b690 ### Command-Line-Only Tuning Arguments -->
-<!-- translation-source-sha256: f8e933bddbacb1864e73c7bd90ecc1da1229c953a296baddf8d4863003201dcf ### Initial Administrator and Keys -->
+
+<!-- translation-source-sha256: 4244b59151ad591a160fcb8d314b5f640a898e7663deaacd48ea53f69d856825 ### Initial Administrator and Keys -->
+
 <!-- translation-source-sha256: 8395807f1cadf9e74b9ed36e0dd6a06dadf66f3436029ccb338b7615a9c4d127 ### Plugin Trust and Site Policy -->
-<!-- translation-source-sha256: b42ea9a8f10360bca1babf453ffc4c366a45fb89d67e8b04f3870749a6e3b0c1 ## Pull Proxies and Outbound Access -->
-<!-- translation-source-sha256: 1290325d6e81db318ea2c530721200a00935ff53cb7e96f7389d775c5b4d5f8c ### Outbound HTTP Proxy Policy -->
-<!-- translation-source-sha256: 211f27db95ac706484c7a7e5c28ddbbd60014773881d2ff1d10ff0e1b7457389 ## Image Catalog and Image Pulls -->
-<!-- translation-source-sha256: 4700eefb151c9a99fec158543dee215422bdfcc3888626c4bf4ddf25b9b1fbdc ## Deployment Policy -->
+
+<!-- translation-source-sha256: a5f81e1550f85ae4c195c11b5a8641094a93167df7392d8029ac158b0881ad4e ## Pull Proxies and Outbound Access -->
+
+<!-- translation-source-sha256: 029d1154c2a040d18c5a665a30b58d21ec808eb7d706518befd6dd2871ae4cb5 ### Outbound HTTP Proxy Policy -->
+
+<!-- translation-source-sha256: 9d7153a42bda0900943f83bd62cde43204a4d19b5c3baaa9d7f03b8cc3542cfb ## Image Catalog and Image Pulls -->
+
+<!-- translation-source-sha256: b0816746b36ad044b94c1d07153be577ff0236cd0e6ac663008dcf3fc670211a ## Deployment Policy -->
+
 <!-- translation-source-sha256: dd1c8bdea1a1f23efe84c9a19f0895de256ca1f7e281acec08d9a61a2360d2f5 ## Environment Variables -->
-<!-- translation-source-sha256: dc0e19553fae3ed8665f11f3ad1c9e8cc98f2fcfd27d721f9e64741dcc36b834 ### Variables Read by the Server -->
+
+<!-- translation-source-sha256: d5e7057011f3853e48650d4cefad8be28ee368e43afe13704769c55da393c5b4 ### Variables Read by the Server -->
+
 <!-- translation-source-sha256: 4f2f126bbf1cb3b480ad22f8383f9c389cb71bd49839b4d77d338b2ae1208a76 ### Agent Environment Variables -->
+
 <!-- translation-source-sha256: e83b889545bc781db014647c1a2ef31619ef878e35a88640148bcdad938b8807 ### Other General-Purpose Variables Read -->
+
 <!-- translation-source-sha256: eb148b0c641c2132abcda95d460feb5369ebeaf448231429ca82ef7abf4cfef1 ### Variables for Testing and Development Only -->
+
 <!-- translation-source-sha256: 2ffcca8478f313bc1166e7cc2552185fd88d3151cdff23b5c107d5e570d4a9df ### Internal Implementation Details -->
-<!-- translation-localized-code-block: 16f32ca36dcdf43dabc0be776f4af0a738b9625b46aa9375c7d4458d2e71c879 7d285066e7bde1e16973225f5a188341cb62b1b1e9224d6a380efb934e67dd0c Reviewed the auth example comments (local_password, external.provision); keys and values unchanged. -->
+
+<!-- translation-localized-code-block: e49acc741bc16e433f7936ee58890daaa51a51d6d08b764c7edba69cdad1290a 25ec1245f66f0c417e38a6d5f308af40f1ecf18f9faa0d724e8baccc2aa2ac57 -->
+
 <!-- translation-localized-code-block: 2a636013886e3274f9549d011376c48f05c387773ed46b7bf2ba8e5018147ee9 dcf0c95e55438a724e2ae70bef18a40f8ba32a257bab9f5a81a715cb374fc0e3 Reviewed the comments of the plugins example, including max_down_grace; keys and values unchanged. -->

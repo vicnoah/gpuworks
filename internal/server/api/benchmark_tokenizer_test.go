@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/pkg/bench/tokenizer"
@@ -288,10 +289,12 @@ func TestBenchmarkTokenizerAutoFetchesFromTheTargetMachineForAServerOrigin(t *te
 	remote := f.placeTokenizer(t, dir)
 
 	got := f.resolve(t, f.autoRequest("server"))
-	if got == remote || !strings.HasPrefix(got, f.admission.handlers.d.Benchmarks.ArtifactDir+string(os.PathSeparator)) {
-		t.Fatalf("ref = %q, want a copy under the artifact directory", got)
+	// The copy is named by its content and referenced the way every member
+	// resolves it (ADR 0120 decision 2.1).
+	if want := "artifact://" + benchexec.TokenizerName(f.file[remote], ".json"); got != want {
+		t.Fatalf("ref = %q, want %q", got, want)
 	}
-	raw, err := os.ReadFile(got)
+	raw, err := os.ReadFile(filepath.Join(f.admission.handlers.d.Benchmarks.ArtifactDir, strings.TrimPrefix(got, "artifact://")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +487,7 @@ func TestCreateBenchmarkTokenizerSourceContract(t *testing.T) {
 	// finished before the next create can be admitted.
 	settle := func(t *testing.T) {
 		t.Helper()
-		runs, err := f.admission.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+		runs, _, err := f.admission.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 		if err != nil {
 			t.Fatal(err)
 		}

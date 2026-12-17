@@ -27,6 +27,27 @@ export interface WakeResult {
   yielded_held?: string[];
 }
 
+// SleepOrderResult is a sleep order's answer. held_back lists the instances
+// the order did not put to sleep because their wake has not landed, each with
+// the code and params a sleep of it alone is refused with; instances then
+// lists those it did.
+export interface SleepOrderResult {
+  status: string;
+  level: number;
+  mode: string;
+  role?: string;
+  instances?: string[];
+  wake_on_request: boolean;
+  held_back?: SleepHeldBack[];
+}
+
+export interface SleepHeldBack {
+  instance: string;
+  code: string;
+  params?: Record<string, unknown>;
+  message: string;
+}
+
 // WakeOptions are the ways a wake order may proceed: role limits it to one
 // PD role, partial wakes what fits, wait leaves the rest waiting for room,
 // yield first puts the occupants of the needed cards to sleep (at yieldLevel,

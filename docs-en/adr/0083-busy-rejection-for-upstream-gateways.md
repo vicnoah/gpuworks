@@ -41,7 +41,11 @@ The gateway in front also needs to know which priority classes the API key it us
 - Changes to the rule (summing across servers, covering deployments whose run slots are unknown) do not change the interface, only the values of `models[].busy_reject` and when rejections happen.
 
 <!-- translation-source-sha256: 8e3f271b1b456a354769ad0069e687f92c4af150cdbf09286799f76440ed7a83 # ADR 0083: Busy Rejection: a Gateway in Front Declares "Don't Queue If Busy", and GPUWorks Decides at Admission -->
+
 <!-- translation-source-sha256: 184166a10f614a40a05d47acc06945ee3ac4629220dd38d383f3cda5c258e9aa ## Background -->
+
 <!-- translation-source-sha256: 46385ca206c75ce63097b516f26f8ad4c32068126262e0230eef95aa358b81cc ## Decision -->
+
 <!-- translation-source-sha256: b5e065bcf5cc203d74bdf77d77e35b12f74990cf22a360ed4375c6c1f9a38abf ## Trade-offs -->
+
 <!-- translation-source-sha256: f03670eb9abcf0bdbd3c76d6538bc0fff5d26bb37d2c1dca0b432566a77dc087 ## Consequences -->

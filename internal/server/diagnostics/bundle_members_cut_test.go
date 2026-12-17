@@ -314,6 +314,7 @@ func TestAMembershipThatCannotBeReadIsReportedAndTheCollectionStands(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, c := clusterFixture(t, now)
+			termForCollections(t, m, time.Second)
 			tc.arrange(c)
 			started, err := m.StartBundle(context.Background(), BundleRequest{RequestedBy: "admin"})
 			if err != nil {

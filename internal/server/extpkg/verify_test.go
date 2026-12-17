@@ -155,7 +155,7 @@ func TestVerifyRefusesInOrder(t *testing.T) {
 			return b
 		}, code: messages.ErrorPluginManifestMismatch},
 		{name: "5 manifest schema too new", build: func(t *testing.T, w *world) *extsign.Built {
-			payload := []byte(`{"min_core_hint":"v28.1","schema":2}`)
+			payload := []byte(`{"min_core_hint":"v28.1","schema":3}`)
 			env, err := extapi.Seal(payload, w.pub.Key.Signer)
 			if err != nil {
 				t.Fatal(err)

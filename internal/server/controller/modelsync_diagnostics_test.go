@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -86,6 +87,9 @@ func TestModelSyncConfirmationTimeoutKeepsAttemptEndpoints(t *testing.T) {
 			}
 			if record["transfer"] != transfer || record["source_ip"] != "192.0.2.10" || record["target_ip"] != "192.0.2.20" || record["source_node"] != src.UUID || record["target_node"] != dst.UUID {
 				t.Fatalf("confirmation evidence lost attempt path: %v", record)
+			}
+			if row, err := st.ModelFileByID(mf.ID); err != nil || row.State != proto.MFDownloadRequired || row.TransferErrorCode != messages.ErrorPeerTargetUnconfirmed {
+				t.Fatalf("unconfirmed copy = %+v err=%v, want download_required %s", row, err, messages.ErrorPeerTargetUnconfirmed)
 			}
 		})
 	}

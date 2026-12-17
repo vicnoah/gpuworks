@@ -24,21 +24,17 @@ func (d *Driver) ImageExists(ctx context.Context, image string) (bool, error) {
 	if err := d.ensureProvisioned(ctx); err != nil {
 		return false, err
 	}
-	cliImage, pinned := udockerCLIImage(image)
 	if d.nativeImageComplete(image) {
 		return true, nil
+	}
+	if !d.cliMayListImage(image) {
+		return false, nil
 	}
 	out, err := d.udo(ctx, "images")
 	if err != nil {
 		return false, err
 	}
-	if !udockerImageListed(out, cliImage) {
-		return false, nil
-	}
-	if !pinned {
-		return true, nil
-	}
-	return d.pinnedImageVerified(image)
+	return d.listedImagePresent(image, out)
 }
 
 // LoadImage imports a docker-save or OCI archive stream. The native loader

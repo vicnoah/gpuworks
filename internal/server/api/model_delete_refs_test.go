@@ -26,7 +26,7 @@ func TestDeletingAModelListsTheDeploymentsThatKeepIt(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/models/%d", model.ID)
 
 	rec := rig.do(rig.session, http.MethodDelete, path, "")
-	want := fmt.Sprintf(`{"code":"MODEL_IN_USE","error":"The model is referenced by a deployment. Delete the related deployments first.","params":{"count":1,"deletable_with_deployments":true,"deployments":[{"id":%d,"instances":0,"name":"shell","state":"stopped"}]}}`, dep.ID)
+	want := fmt.Sprintf(`{"code":"MODEL_IN_USE","error":"The model is referenced by a deployment. Delete the related deployments first.","params":{"count":1,"deletable_with_deployments":true,"deployment_count":1,"deployments":[{"id":%d,"instances":0,"name":"shell","state":"stopped"}]}}`, dep.ID)
 	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("refusal = %d %s\nwant %s", rec.Code, rec.Body, want)
 	}
@@ -46,7 +46,7 @@ func TestDeletingAModelListsTheDeploymentsThatKeepIt(t *testing.T) {
 	if err := rig.st.DB().Create(&store.Instance{TenantID: store.DefaultTenantID, UUID: "live-1", DeploymentID: live.ID, State: "running"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	refusal := fmt.Sprintf(`{"code":"MODEL_IN_USE","error":"The model is referenced by a deployment. Delete the related deployments first.","params":{"count":2,"deletable_with_deployments":false,"deployments":[{"id":%d,"instances":0,"name":"shell","state":"stopped"},{"id":%d,"instances":1,"name":"live","state":"active"}]}}`, dep.ID, live.ID)
+	refusal := fmt.Sprintf(`{"code":"MODEL_IN_USE","error":"The model is referenced by a deployment. Delete the related deployments first.","params":{"count":2,"deletable_with_deployments":false,"deployment_count":2,"deployments":[{"id":%d,"instances":0,"name":"shell","state":"stopped"},{"id":%d,"instances":1,"name":"live","state":"active"}]}}`, dep.ID, live.ID)
 	if got := rig.do(rig.session, http.MethodDelete, path+"?delete_stopped_deployments=true", ""); got.Code != http.StatusConflict || strings.TrimSpace(got.Body.String()) != refusal {
 		t.Fatalf("with a live deployment = %d %s\nwant %s", got.Code, got.Body, refusal)
 	}

@@ -105,7 +105,7 @@ func TestPushedStateHooksAdaptWithoutAllocating(t *testing.T) {
 	// A new snapshot is converted afresh.
 	runCtx, stop := context.WithCancel(ctx)
 	ran := make(chan error, 1)
-	go func() { ran <- state.Run(runCtx) }()
+	go func() { ran <- state.Run(runCtx, nil) }()
 	defer func() { stop(); <-ran }()
 	state.OwnerUp("acme_authority", 1)
 	pusher := pushstate.Pusher{ID: "acme_authority", Publisher: "acme", Grants: grants, Permissions: []string{"push:banners"}, Codes: []string{"ACME_EXPIRED", "ACME_GRACE"}, Generation: 1}

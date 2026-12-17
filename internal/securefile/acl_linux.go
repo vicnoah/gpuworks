@@ -8,28 +8,27 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
-const accessACL = "system.posix_acl_access"
-const defaultACL = "system.posix_acl_default"
+const accessACL = pathtrust.AccessAttribute
 
-func hasACL(f *os.File, attribute string) (bool, error) {
-	_, err := unix.Fgetxattr(int(f.Fd()), attribute, nil)
-	if errors.Is(err, unix.ENODATA) || errors.Is(err, unix.EOPNOTSUPP) {
-		// A missing ACL, or a filesystem without POSIX ACL support, cannot grant
-		// named users access in addition to the mode and trusted group.
-		return false, nil
+// aclError is the error text this package has always given for an ACL check
+// pathtrust could not complete on name; an error pathtrust does not type is
+// returned as it is.
+func aclError(name string, err error) error {
+	var read *pathtrust.ReadError
+	if errors.As(err, &read) {
+		return fmt.Errorf("inspect %s ACL: %w", name, read.Err)
 	}
-	if err != nil {
-		return false, fmt.Errorf("inspect %s ACL: %w", f.Name(), err)
-	}
-	return true, nil
+	return err
 }
 
 func removeAccessACL(f *os.File) error {
-	present, err := hasACL(f, accessACL)
-	if err != nil || !present {
-		return err
+	acl, err := pathtrust.AccessACL(f)
+	if err != nil || acl != pathtrust.ACLPresent {
+		return aclError(f.Name(), err)
 	}
 	// chmod changes the ACL mask, not just the owning group's permissions.
 	// Revoke named-user access before removal, then reaffirm private mode in
@@ -43,9 +42,9 @@ func removeAccessACL(f *os.File) error {
 	if err := f.Chmod(OwnerMode); err != nil {
 		return err
 	}
-	if present, err := hasACL(f, accessACL); err != nil {
-		return err
-	} else if present {
+	if acl, err := pathtrust.AccessACL(f); err != nil {
+		return aclError(f.Name(), err)
+	} else if acl == pathtrust.ACLPresent {
 		return fmt.Errorf("extended ACL remains on %s", f.Name())
 	}
 	return nil
@@ -55,21 +54,14 @@ func removeAccessACL(f *os.File) error {
 // never changes a parent directory: native SQLite sidecars and privileged
 // temporary files must not inherit grants to users outside the trusted group.
 func CheckDirectoryACL(f *os.File) error {
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
+	acl, err := pathtrust.DirectoryACL(f)
+	switch {
+	case errors.Is(err, pathtrust.ErrNotDirectory):
 		return fmt.Errorf("check ACL %s: expected a directory", f.Name())
-	}
-	for _, attribute := range []string{accessACL, defaultACL} {
-		present, err := hasACL(f, attribute)
-		if err != nil {
-			return err
-		}
-		if present {
-			return fmt.Errorf("directory %s has an extended access or default ACL; have its owner remove unexpected ACL grants before retrying", f.Name())
-		}
+	case err != nil:
+		return aclError(f.Name(), err)
+	case acl == pathtrust.ACLPresent:
+		return fmt.Errorf("directory %s has an extended access or default ACL; have its owner remove unexpected ACL grants before retrying", f.Name())
 	}
 	return nil
 }
@@ -78,26 +70,16 @@ func CheckDirectoryACL(f *os.File) error {
 // guards recursive group chmod against reactivating a masked named-user ACL;
 // Policy.Apply remains responsible for descriptor-based permission changes.
 func CheckFileACL(path string) error {
-	before, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !before.Mode().IsRegular() {
+	acl, err := pathtrust.FileACL(path)
+	switch {
+	case errors.Is(err, pathtrust.ErrNotRegular):
 		return fmt.Errorf("check ACL %s: expected a regular file, not a symlink or special file", path)
-	}
-	_, aclErr := unix.Lgetxattr(path, accessACL, nil)
-	after, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
+	case errors.Is(err, pathtrust.ErrChanged):
 		return fmt.Errorf("check ACL %s: file changed during metadata inspection", path)
+	case err != nil:
+		return aclError(path, err)
+	case acl == pathtrust.ACLPresent:
+		return fmt.Errorf("file %s has an extended access ACL; have its owner remove unexpected ACL grants before retrying", path)
 	}
-	if errors.Is(aclErr, unix.ENODATA) || errors.Is(aclErr, unix.EOPNOTSUPP) {
-		return nil
-	}
-	if aclErr != nil {
-		return fmt.Errorf("inspect %s ACL: %w", path, aclErr)
-	}
-	return fmt.Errorf("file %s has an extended access ACL; have its owner remove unexpected ACL grants before retrying", path)
+	return nil
 }

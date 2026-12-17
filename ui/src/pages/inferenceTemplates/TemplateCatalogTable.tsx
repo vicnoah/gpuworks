@@ -7,10 +7,12 @@ import { engineDisplayName } from "../../engineLabels";
 import { Badge } from "../../components/ui/badge";
 import { Tooltip } from "../../components/ui/tooltip";
 import { compactModelMetadata } from "../inferenceTemplateFlat";
+import TemplateExportButton from "./TemplateExportButton";
 import { TemplateMasterStateIcon } from "./TemplateMasterStateIcon";
 import { inputModalitiesOf, inputModalityLabelKey } from "../../modelInference";
 import { useVendorDictionary } from "../../hooks/useVendorDictionary";
-import { compareVendors, vendorFallbackName } from "../../vendors";
+import { compareVendors } from "../../vendors";
+import { vendorName } from "../../vendorName";
 
 // One spelling per value, shared by a column's filter options, its filter test
 // and its cell, so what a cell shows is always something its filter can pick.
@@ -64,7 +66,7 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
       <span className="resource-table-sub" title={model.model_id}>{compactModelMetadata(model) || model.model_id}</span>
     </> },
     { key: "vendor", title: t("columns.vendor"), width: 230,
-      filters: vendors.map(value => ({ value, text: t(`vendor.${value}`, { defaultValue: vendorFallbackName(value) }) })),
+      filters: vendors.map(value => ({ value, text: vendorName(value, t) })),
       onFilter: (value, model) => model.specs.some(spec => specVendor(spec) === value),
       render: (_, model) => <div className="template-table-vendors">{modelVendors(model).map(vendor => <VendorLogo key={vendor} vendor={vendor} size={18} />)}</div> },
     { key: "input", title: t("columns.inputModalities"), width: 150, render: (_, model) => <div className="template-table-tags">{inputModalitiesOf(model.input_modalities).map(value => <Badge key={value} size="sm">{t(inputModalityLabelKey[value])}</Badge>)}</div> },
@@ -79,6 +81,12 @@ export function TemplateCatalogTable({ models, catalogQuery, onRefresh }: {
       })}</div> },
     { key: "engine", title: t("columns.engine"), width: 150, render: (_, model) => <div className="template-table-tags">{[...new Set(model.specs.map(spec => spec.engine))].map(engine => <Badge key={engine} size="sm">{engineDisplayName(engine)}</Badge>)}</div> },
   ];
+  if (models.some(model => model.can_export)) {
+    columns.push({
+      key: "actions", role: "actions", width: 100, title: t("export.actions"),
+      render: (_, model) => model.can_export && <TemplateExportButton model={model} compact />,
+    });
+  }
   return <ResourceTable tableId="inference-template-catalog" rowKey="model_id" columns={columns} data={models}
     onRefresh={onRefresh} pagination={false} emptyDescription={t("flat.empty")} filteredEmptyDescription={t("flat.empty")} />;
 }

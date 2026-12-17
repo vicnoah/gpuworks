@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -297,7 +299,7 @@ func TestManagementSessionWireContractAndPolicy(t *testing.T) {
 		t.Fatal(me.Body.String())
 	}
 	actual, expected = nil, nil
-	if err := json.Unmarshal([]byte(`{"id":1,"username":"admin","role":"admin","local_admin":true,"password_policy":{"min_length":8,"max_length":128}}`), &expected); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":1,"username":"admin","display_name":"","role":"admin","local_admin":true,"can_set_display_name":true,"password_policy":{"min_length":8,"max_length":128},"mfa_methods":[],"tenant":{"id":1,"slug":"default","name":"Default","sign_in_path":"/login"}}`), &expected); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(me.Body.Bytes(), &actual); err != nil || !reflect.DeepEqual(actual, expected) {
@@ -327,7 +329,10 @@ func TestManagementOriginRestoresPortDroppedByProxy(t *testing.T) {
 		{"nginx host without port", "10.1.2.3:4000", "203.0.113.5", "203.0.113.5", "http", "8808", "http://203.0.113.5:8808", http.StatusOK},
 		{"no forwarded host, bare Host", "10.1.2.3:4000", "203.0.113.5", "", "http", "8808", "http://203.0.113.5:8808", http.StatusOK},
 		{"default port stays implicit", "10.1.2.3:4000", "console.example", "console.example", "https", "443", "https://console.example", http.StatusOK},
-		{"default port is not added to Origin", "10.1.2.3:4000", "console.example", "console.example", "https", "443", "https://console.example:443", http.StatusForbidden},
+		{"HTTPS default port explicit on browser", "10.1.2.3:4000", "console.example", "console.example", "https", "443", "https://console.example:443", http.StatusOK},
+		{"HTTPS default port explicit on proxy", "10.1.2.3:4000", "internal:8800", "console.example:443", "https", "", "https://console.example", http.StatusOK},
+		{"HTTP default port explicit on upstream", "198.51.100.7:4000", "console.example:80", "", "", "", "http://console.example", http.StatusOK},
+		{"different non-default ports", "10.1.2.3:4000", "internal:8800", "console.example:8443", "https", "", "https://console.example:18800", http.StatusForbidden},
 		{"forwarded host keeps its own port", "10.1.2.3:4000", "internal:8800", "console.example:9443", "https", "8808", "https://console.example:9443", http.StatusOK},
 		{"IPv6 host", "10.1.2.3:4000", "[2001:db8::1]", "[2001:db8::1]", "http", "8808", "http://[2001:db8::1]:8808", http.StatusOK},
 		{"invalid port is ignored", "10.1.2.3:4000", "203.0.113.5", "203.0.113.5", "http", "eighty", "http://203.0.113.5:8808", http.StatusForbidden},
@@ -406,5 +411,23 @@ func TestManagementOriginTrustsEntryPointConnectorOnThisHost(t *testing.T) {
 				t.Fatalf("body = %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestManagementOriginRejectionLogsOnlyOrigins(t *testing.T) {
+	var logs bytes.Buffer
+	router := Router(Deps{Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+	for _, origin := range []string{"https://console.example:18800", "https://alice:password@example.com/?token=secret"} {
+		req := httptest.NewRequest(http.MethodPost, "http://backend:8800/api/v1/auth/login", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), ErrorManagementOriginRejected) {
+			t.Fatalf("wrong refusal: %d %s", rec.Code, rec.Body)
+		}
+	}
+	got := logs.String()
+	if !strings.Contains(got, `"browser_origin":"https://console.example:18800"`) || !strings.Contains(got, `"observed_origin":"http://backend:8800"`) || strings.Contains(got, "password") || strings.Contains(got, "secret") {
+		t.Fatal("log did not contain just the two sanitized origins")
 	}
 }

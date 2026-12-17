@@ -19,6 +19,8 @@ import (
 func TestMaterialWarmWaitBudgetRepeatedValidRenewalsAndNextGroup(t *testing.T) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	items := negotiatedMaterialItems(t, f, 4)
+	// Published, so the holder routes serve them (ADR 0148 decision 1).
+	f.publish(items)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	firstRelease, secondRelease := make(chan struct{}), make(chan struct{})

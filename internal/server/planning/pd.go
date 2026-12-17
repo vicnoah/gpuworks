@@ -195,6 +195,19 @@ func ValidateRunningPD(p *PDPlacement, engine string) (pdmode.Mode, error) {
 }
 
 func validatePD(p *PDPlacement, engine string, running bool) (pdmode.Mode, error) {
+	mode, err := validatePDShape(p, engine, running)
+	if err != nil {
+		return mode, err
+	}
+	return mode, ValidatePDPolicies(p, mode)
+}
+
+// ValidatePDShape checks a new placement before admission resolves its nodes.
+func ValidatePDShape(p *PDPlacement, engine string) (pdmode.Mode, error) {
+	return validatePDShape(p, engine, false)
+}
+
+func validatePDShape(p *PDPlacement, engine string, running bool) (pdmode.Mode, error) {
 	mode, ok := pdmode.Lookup(p.Mode)
 	if !ok {
 		return pdmode.Mode{}, pdError(messages.ErrorPDModeUnknown, fmt.Sprintf("unknown PD mode %q", p.Mode), map[string]any{"mode": p.Mode, "known": strings.Join(pdmode.Names(), ", ")})
@@ -260,16 +273,21 @@ func validatePD(p *PDPlacement, engine string, running bool) (pdmode.Mode, error
 	if err := mode.CheckPP(p.PP(pdmode.RolePrefill), p.PP(pdmode.RoleDecode)); err != nil && len(p.Units(pdmode.RolePrefill)) > 0 {
 		return mode, err
 	}
+	return mode, nil
+}
+
+// ValidatePDPolicies checks the failure policies of the selected mode.
+func ValidatePDPolicies(p *PDPlacement, mode pdmode.Mode) error {
 	if !mode.ValidFallback(p.Fallback) {
 		allowed := strings.Join(mode.Fallbacks(), ", ")
-		return mode, pdError(messages.ErrorPDFallbackInvalid,
+		return pdError(messages.ErrorPDFallbackInvalid,
 			fmt.Sprintf("PD mode %s does not support fallback %q; allowed values: %s", mode.Name, p.Fallback, allowed),
 			map[string]any{"mode": mode.Name, "value": p.Fallback, "allowed": allowed})
 	}
 	if !mode.ValidKVLoadFailure(p.KVLoadFailure) {
-		return mode, pdError(messages.ErrorPDKVLoadFailureInvalid, fmt.Sprintf("unknown KV load failure policy %q", p.KVLoadFailure), map[string]any{"value": p.KVLoadFailure})
+		return pdError(messages.ErrorPDKVLoadFailureInvalid, fmt.Sprintf("unknown KV load failure policy %q", p.KVLoadFailure), map[string]any{"value": p.KVLoadFailure})
 	}
-	return mode, nil
+	return nil
 }
 
 // peerMemoryVendor is the vendor whose peer-memory module a node needs: its

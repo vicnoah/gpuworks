@@ -64,6 +64,7 @@ func TestGuardPermitsAndRefuses(t *testing.T) {
 		{http.MethodDelete, "/api/v1/inference-templates/spec?model_id=demo%2Fcustom&spec=tuned"},
 		{http.MethodPost, "/api/v1/playground/v1/chat/completions"},
 		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodPost, "/serve/demo/api/v4/score"},
 		{http.MethodGet, "/api/v1/agent/connect"},
 		{http.MethodGet, "/api/v1/events"},
 		{http.MethodGet, "/"},

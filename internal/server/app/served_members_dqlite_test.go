@@ -287,6 +287,13 @@ func (m *servedMember) must(t *testing.T, method, path string, body, into any) {
 // database node up until m serves.
 func (m *servedMember) join(t *testing.T, seed *servedMember) *app.ClusterRaftSession {
 	t.Helper()
+	session, _ := m.joinObserved(t, seed)
+	return session
+}
+
+// joinObserved is join that also returns what the join observed of m's role.
+func (m *servedMember) joinObserved(t *testing.T, seed *servedMember) (*app.ClusterRaftSession, app.ClusterCatchUp) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	invitation := seed.invite(t, m)
@@ -307,11 +314,11 @@ func (m *servedMember) join(t *testing.T, seed *servedMember) *app.ClusterRaftSe
 			t.Fatalf("%s join %s: %v", m.name, step.name, err)
 		}
 	}
-	session, _, err := app.JoinCluster(ctx, m.cfg, target)
+	session, observed, err := app.JoinCluster(ctx, m.cfg, target)
 	if err != nil {
 		t.Fatalf("%s join: %v", m.name, err)
 	}
-	return session
+	return session, observed
 }
 
 // invite asks m's enrollment endpoint for an invitation of joiner.

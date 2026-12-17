@@ -89,7 +89,7 @@ func newNoticeRig(t *testing.T) *noticeRig {
 	client := &distribution.Client{Sources: []string{srv.URL}, Keys: distribution.Keys{"test": public}, IndexTimeout: 2 * time.Second}
 	logs := &bytes.Buffer{}
 	n := &noticeService{store: rig.store, client: func() *distribution.Client { return client }, settings: rig.settings,
-		log: slog.New(slog.NewTextHandler(logs, nil)), now: func() time.Time { return rig.now },
+		log: slog.New(slog.NewTextHandler(logs, nil)), now: func() time.Time { return rig.clock() },
 		started: time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)}
 	return &noticeRig{rig: rig, notices: n, source: source, key: private, logs: logs}
 }
@@ -101,7 +101,7 @@ func notice(id, severity, kind string, published time.Time) distribution.Notice 
 
 func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	base := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	ascendOnly := notice("cve-ascend", distribution.SeverityCritical, distribution.KindSecurity, base)
 	ascendOnly.When.Vendors = []string{"ascend"}
@@ -149,7 +149,7 @@ func TestNoticesListWhatAppliesMostUrgentFirst(t *testing.T) {
 
 func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	base := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	cve := notice("cve-1", distribution.SeverityCritical, distribution.KindSecurity, base)
 	r.source.publish(t, r.key, cve, notice("event-1", distribution.SeverityInfo, distribution.KindEvent, base))
@@ -185,7 +185,7 @@ func TestNoticesFetchPrunesReadMarksAndLogsSecurityOnce(t *testing.T) {
 // one of them; a local build (no build time) is never in a build range.
 func TestNoticesMatchTheServerBuild(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	saved := version.BuildDate
 	t.Cleanup(func() { version.BuildDate = saved })
 	fixed := notice("cve-fixed", distribution.SeverityCritical, distribution.KindSecurity, time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC))
@@ -209,7 +209,7 @@ func TestNoticesMatchTheServerBuild(t *testing.T) {
 
 func TestNoticesRefreshIsThrottled(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
 	r.source.publish(t, r.key)
 	r.notices.Refresh()
 	deadline := time.Now().Add(2 * time.Second)
@@ -238,8 +238,8 @@ func TestNoticesRefreshIsThrottled(t *testing.T) {
 // bell stays empty and nothing is asked, not even in the background.
 func TestNoticesOfAnEditionWithoutAChannelAskNobody(t *testing.T) {
 	r := newNoticeRig(t)
-	r.rig.now = time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
-	r.source.publish(t, r.key, notice("community-only", distribution.SeverityCritical, distribution.KindSecurity, r.rig.now.Add(-time.Hour)))
+	r.rig.setNow(time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC))
+	r.source.publish(t, r.key, notice("community-only", distribution.SeverityCritical, distribution.KindSecurity, r.rig.clock().Add(-time.Hour)))
 	var asked []string
 	recording := &http.Client{Transport: roundTripRecorder(func(req *http.Request) { asked = append(asked, req.URL.String()) })}
 	client := distribution.Profile{Edition: "acme"}.Client(recording)

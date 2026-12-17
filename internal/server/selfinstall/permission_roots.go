@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"gpuworks.ai/gpuworks/pkg/pathtrust"
 )
 
 // sharedApplicationRoot is the historical server install root and also the
@@ -155,20 +156,12 @@ func (i *Installer) checkSharedRootEntries() error {
 			}
 		case !info.Mode().IsRegular():
 			return fmt.Errorf("refusing permission changes in %s: %s is not a regular file", i.layout.Dir, path)
-		case linkCount(info) > 1:
+		case pathtrust.LinkCount(info) > 1:
 			return fmt.Errorf("refusing permission changes in %s: %s has %d hard links, so changing it would change another file too; replace it with a copy",
-				i.layout.Dir, path, linkCount(info))
+				i.layout.Dir, path, pathtrust.LinkCount(info))
 		}
 	}
 	return nil
-}
-
-// linkCount is a file's hard link count, or 1 where the platform hides it.
-func linkCount(info os.FileInfo) uint64 {
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		return uint64(stat.Nlink)
-	}
-	return 1
 }
 
 // rootOwnSharedBinary keeps the binary in the shared application root owned
@@ -188,7 +181,7 @@ func (i *Installer) rootOwnSharedBinary(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || linkCount(info) > 1 {
+	if !info.Mode().IsRegular() || pathtrust.LinkCount(info) > 1 {
 		return fmt.Errorf("installed binary %s must be a regular file with a single link", bin)
 	}
 	if err := i.deps.Run.Run(ctx, Command{Path: "chown", Args: []string{"-h", "0:0", bin}, Sudo: true}); err != nil {

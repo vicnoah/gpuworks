@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Card, DatePicker, Form, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, DatePicker, Form, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,8 @@ import { formatBytes } from "../../format";
 import { nodeDisplayName } from "../../nodeDisplay";
 import { diagnosticsBundleDownloadURL, type DiagnosticsBundle, type DiagnosticsBundleItem } from "../../diagnosticsApi";
 import { HelpTip } from "../../ui-kit/HelpTip";
+import { Notice } from "../../ui-kit/Notice";
+import SettingsSection from "./SettingsSection";
 
 const { Paragraph } = Typography;
 
@@ -44,6 +46,8 @@ export default function DiagnosticsBundleCard() {
   const [busy, setBusy] = useState(false);
 
   const limits = bundles.data?.limits;
+  const silent = bundles.data?.unavailable_members ?? [];
+  const clustered = (bundles.data?.bundles ?? []).some((b) => b.member);
   const running = (bundles.data?.bundles ?? []).some((b) => b.state === "running");
 
   const start = async () => {
@@ -71,15 +75,17 @@ export default function DiagnosticsBundleCard() {
     }
   };
 
+  const failure = (b: DiagnosticsBundle) => (b.code ? productMessageText(tCommon, { code: b.code, message: b.error ?? "" }) : b.error || "—");
   const itemNote = (item: DiagnosticsBundleItem) => item.code ? <>
     {productMessageText(tCommon, { code: item.code, params: item.params, message: item.message ?? "" })}
     {item.evidence && <>{" "}<Typography.Text code>{item.evidence}</Typography.Text></>}
   </> : null;
 
   return (
-    <Card title={t("diagnostics.bundle.title")}>
+    <SettingsSection title={t("diagnostics.bundle.title")}>
       <Paragraph type="secondary">{t("diagnostics.bundle.description", { days: limits?.keep_days ?? 7 })} <HelpTip content={t("diagnostics.bundle.descriptionHelp")} /></Paragraph>
       {bundles.error && <Alert type="error" showIcon message={apiErrorText(tCommon, bundles.error)} style={{ marginBottom: 12 }} />}
+      {silent.length > 0 && <div style={{ marginBottom: 12 }}><Notice tone="warning" title={t("diagnostics.bundle.unavailableMembers", { members: silent.join(", ") })} /></div>}
       <Form layout="vertical" disabled={!isAdmin}>
         <Space wrap size={16} align="start">
           <Form.Item label={t("diagnostics.bundle.window")}>
@@ -136,7 +142,9 @@ export default function DiagnosticsBundleCard() {
         locale={{ emptyText: t("diagnostics.bundle.empty") }}
         pagination={false}
         expandable={{
-          expandedRowRender: (b) => (
+          expandedRowRender: (b) => b.items_omitted ? (
+            <span>{t("diagnostics.bundle.itemsOmitted", { member: b.member })}</span>
+          ) : (
             <Table<DiagnosticsBundleItem>
               size="small"
               rowKey="path"
@@ -154,8 +162,9 @@ export default function DiagnosticsBundleCard() {
         columns={[
           { title: t("diagnostics.bundle.createdAt"), render: (_, b) => `${when(b.created_at)} · ${b.requested_by || "—"}` },
           { title: t("diagnostics.bundle.window"), render: (_, b) => `${when(b.from)} – ${when(b.to)}` },
+          ...(clustered ? [{ title: t("diagnostics.bundle.member"), render: (_: unknown, b: DiagnosticsBundle) => b.member || "—" }] : []),
           { title: t("diagnostics.bundle.state"), render: (_, b) => <Tag color={stateColor(b.state)}>{t(`diagnostics.bundle.bundleState.${b.state}`)}</Tag> },
-          { title: t("diagnostics.bundle.size"), render: (_, b) => (b.state === "ready" ? formatBytes(b.size_bytes) : b.error || "—") },
+          { title: t("diagnostics.bundle.size"), render: (_, b) => (b.state === "ready" ? formatBytes(b.size_bytes) : failure(b)) },
           {
             title: "",
             render: (_, b) =>
@@ -167,6 +176,6 @@ export default function DiagnosticsBundleCard() {
           },
         ]}
       />
-    </Card>
+    </SettingsSection>
   );
 }

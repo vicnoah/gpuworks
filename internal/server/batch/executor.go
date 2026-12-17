@@ -91,7 +91,7 @@ func (r *run) execute(ctx context.Context) {
 	case dispatchErr != nil:
 		r.fail(s.cfg.Clock.Now(), "input_file_unreadable", "the input file cannot be read: "+dispatchErr.Error())
 	default:
-		r.finish(status)
+		r.finish(ctx, status)
 	}
 }
 
@@ -321,8 +321,11 @@ func (r *run) record(customID string, line []byte, succeeded bool) {
 }
 
 // finish ends the batch: it splits the results into the output and error
-// files and records the end.
-func (r *run) finish(status string) {
+// files and records the end. On a member of a control-plane cluster the
+// files are recorded only once a majority of the members hold them (ADR 0120
+// decision 1.6); until then the batch stays unfinished, and a term that
+// ends first leaves it to the next, which assembles the same files again.
+func (r *run) finish(ctx context.Context, status string) {
 	s := r.svc
 	if status != StatusCancelled {
 		if err := s.repo.BeginFinalize(r.b.ID, s.cfg.Clock.Now()); err != nil {
@@ -344,6 +347,21 @@ func (r *run) finish(status string) {
 	}
 	if res.failed > 0 {
 		fin.Error = &File{ID: errID, UserID: r.b.UserID, APIKeyID: r.b.APIKeyID, Purpose: PurposeOutput, Filename: r.b.ID + "_error.jsonl", Bytes: res.errBytes, CreatedAt: now}
+	}
+	for _, f := range []*File{fin.Output, fin.Error} {
+		if f == nil {
+			continue
+		}
+		path, _ := s.filePath(f.ID)
+		digest, err := fileDigest(path)
+		if err != nil {
+			r.fail(s.cfg.Clock.Now(), "results_unreadable", "the results cannot be read: "+err.Error())
+			return
+		}
+		f.SHA256 = digest
+		if !r.holdOutput(ctx, f, path) {
+			return
+		}
 	}
 	if err := s.repo.Finish(r.b.ID, fin); err != nil && !errors.Is(err, ErrTerminal) {
 		r.log("finish", "err", err)
@@ -394,5 +412,30 @@ func (r *run) fail(at time.Time, code, message string) {
 	err := r.svc.repo.Finish(r.b.ID, Finish{Status: StatusFailed, At: at, Completed: completed, Failed: failed, ErrorCode: code, ErrorMessage: message})
 	if err != nil && !errors.Is(err, ErrTerminal) {
 		r.log("finish", "err", err)
+	}
+}
+
+// outputHoldRetry spaces the attempts to have a majority of the members hold
+// an output or error file.
+const outputHoldRetry = 30 * time.Second
+
+// holdOutput has a majority of the members hold the output or error file f
+// at path, trying again until they do, and reports false when ctx ended
+// first.
+func (r *run) holdOutput(ctx context.Context, f *File, path string) bool {
+	for {
+		err := r.svc.holdOnMajority(ctx, f.SHA256, path, f.Bytes)
+		if err == nil {
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		r.log("a result file did not reach a majority of the control-plane members; trying again", "file", f.ID, "bytes", f.Bytes, "err", err)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-r.svc.cfg.Clock.After(outputHoldRetry):
+		}
 	}
 }

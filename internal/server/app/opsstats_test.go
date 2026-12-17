@@ -11,6 +11,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -27,7 +28,7 @@ func newTestOpsStats(t *testing.T, now *time.Time) (*opsStats, *store.Store, *ob
 		t.Fatal(err)
 	}
 	t.Cleanup(obs.Close)
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(replicated.NewGroup(slog.New(slog.DiscardHandler)), dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	ops.observeRequest(finished(17, 3, now, 1000, 800))
 	ops.observeRequest(finished(17, 3, now, 2000, -1))
 	ops.observeRequest(finished(17, 0, now, 10, 0))
-	if err := ops.flushUsage(ctx); err != nil {
+	if err := ops.flushUsage(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	rows := usageRows(t, st)
@@ -90,9 +91,14 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	if key3.Requests != 2 || key3.PromptTokens != 3000 || key3.CachedTokens != 800 || key3.CacheReportedPrompt != 1000 {
 		t.Fatalf("key 3 = %+v", key3)
 	}
-	// Nothing new: no write.
-	if err := ops.flushUsage(ctx); err != nil || len(usageRows(t, st)) != 2 {
-		t.Fatal("an empty flush wrote")
+	// Nothing new: no usage row, and the writer's row all the same, so
+	// an hour nobody served still closes.
+	now = now.Add(time.Minute)
+	if err := ops.flushUsage(ctx, false); err != nil || len(usageRows(t, st)) != 2 {
+		t.Fatal("an empty flush added usage")
+	}
+	if writers, err := st.MeteringWriters(ctx); err != nil || len(writers) != 1 || writers[0].ID != ops.tokens.id || writers[0].LastFlushMS != now.UnixMilli() {
+		t.Fatalf("writers after an empty flush = %+v, %v", writers, err)
 	}
 
 	// The card samples of an ingest batch, not the instance or other series.
@@ -189,7 +195,7 @@ func TestOpsStatsAccumulatesFlushesRollsUpAndRetains(t *testing.T) {
 	ops.mu.Lock()
 	last := ops.last
 	ops.mu.Unlock()
-	if last.retainAt.IsZero() || last.retainErr != "" || last.usageRetainErr != "" || last.flushRows == 0 {
+	if last.retainAt.IsZero() || last.retainErr != "" || last.usageRetainErr != "" || last.flushAt.IsZero() || last.flushErr != "" {
 		t.Fatalf("passes = %+v", last)
 	}
 }
@@ -276,7 +282,7 @@ func TestOpsStatsBackfillsFromTheRequestLogOnce(t *testing.T) {
 	if err := obs.UX().Sync(); err != nil {
 		t.Fatal(err)
 	}
-	ops, err := newOpsStats(dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ops, err := newOpsStats(replicated.NewGroup(slog.New(slog.DiscardHandler)), dir, 72*time.Hour, time.Time{}, st, st, obs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

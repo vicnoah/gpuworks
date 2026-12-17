@@ -23,7 +23,9 @@ import (
 // One new file is read back with a GET, more with the batch read. Before,
 // the GET turned every non-200 answer into "member or length does not match"
 // and the batch read dropped the label, so the pass closed the leader for one
-// pass (GWKS-873).
+// pass (GWKS-873). The proof reads a single file the same way, except that
+// a 404 saying the member holds no copy is no verdict to it: a member that
+// has just joined holds none yet (ADR 0137 decision 7).
 //
 //	GPUWORKS_DQLITE_BIN=<helper> go test -tags=dqlite,nosqlite3 ./internal/server/app -count=1 -run '^TestReadBackRefusalWithoutAVerdictKeepsTheSourceOpen$'
 func TestReadBackRefusalWithoutAVerdictKeepsTheSourceOpen(t *testing.T) {
@@ -37,16 +39,19 @@ func TestReadBackRefusalWithoutAVerdictKeepsTheSourceOpen(t *testing.T) {
 		name   string
 		answer func(http.ResponseWriter)
 		closes bool
+		// unanswered: the proof's single-file read takes the answer as no
+		// verdict, where the pass's read-back takes it as one.
+		unanswered bool
 	}{
-		{"503 authorization unavailable", labelled(materialRefusalAuthorization), false},
-		{"503 receiver not started", labelled(materialRefusalNotStarted), false},
-		{"503 verification interrupted", labelled(materialRefusalInterrupted), false},
-		{"unlabelled 503", func(w http.ResponseWriter) { http.Error(w, "not serving", http.StatusServiceUnavailable) }, true},
-		{"404 missing", func(w http.ResponseWriter) { http.Error(w, "material unavailable", http.StatusNotFound) }, true},
+		{"503 authorization unavailable", labelled(materialRefusalAuthorization), false, false},
+		{"503 receiver not started", labelled(materialRefusalNotStarted), false, false},
+		{"503 verification interrupted", labelled(materialRefusalInterrupted), false, false},
+		{"unlabelled 503", func(w http.ResponseWriter) { http.Error(w, "not serving", http.StatusServiceUnavailable) }, true, false},
+		{"404 missing", func(w http.ResponseWriter) { http.Error(w, materialReplicaAbsentBody, http.StatusNotFound) }, true, true},
 		{"403 with label", func(w http.ResponseWriter) {
 			w.Header().Set(materialRefusalHeader, materialRefusalAuthorization)
 			http.Error(w, "forbidden", http.StatusForbidden)
-		}, true},
+		}, true, false},
 		{"200 naming another member", func(w http.ResponseWriter) {
 			// The batch read's type and cache headers are right: what
 			// differs is the member (and the empty body's length).
@@ -54,18 +59,18 @@ func TestReadBackRefusalWithoutAVerdictKeepsTheSourceOpen(t *testing.T) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Gpuworks-Material-Member", "8")
 			w.WriteHeader(http.StatusOK)
-		}, true},
+		}, true, false},
 	} {
 		for _, files := range []int{1, 2} {
 			name := tc.name + map[int]string{1: " single file", 2: " batch"}[files]
-			t.Run(name, func(t *testing.T) { readBackRefusalCase(t, files, tc.answer, tc.closes) })
+			t.Run(name, func(t *testing.T) { readBackRefusalCase(t, files, tc.answer, tc.closes, tc.unanswered) })
 		}
 	}
 }
 
 // readBackRefusalCase sends n new files to a member whose read-back answers
 // with answer: one file is read back with a GET, more with the batch read.
-func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), closes bool) {
+func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), closes, unanswered bool) {
 	f := newCandidateRemoteSetFixture(t, 7)
 	local := map[string]string{}
 	var files []MaterialFile
@@ -88,6 +93,10 @@ func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), 
 			reads++
 			answer(w)
 			return
+		case r.Method == http.MethodHead:
+			// The proof's probe of a file too large for a batch.
+			answer(w)
+			return
 		case r.Method == http.MethodPost:
 			uploads++
 		}
@@ -96,6 +105,11 @@ func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), 
 	peer.TLS = f.server.TLS.Clone()
 	peer.StartTLS()
 	defer peer.Close()
+	// A pass pushes its manifest before the files it lists; the receiver
+	// takes only those files from the sender (ADR 0148 decision 1). Only
+	// the files the pass sends count as its uploads.
+	pushMaterialManifestForTest(t, f.client, peer.URL, f.clusterID, 11, f.senderKey, items, 7)
+	uploads = 0
 
 	member := store.ClusterTransportMember{ID: 7, EnrollmentOrigin: peer.URL}
 	_, err := replicateMaterialInventoryToPeer(t.Context(), f.store, f.client, member, store.ClusterIdentity{}, f.senderKey, files, local, nil)
@@ -114,12 +128,20 @@ func readBackRefusalCase(t *testing.T, n int, answer func(http.ResponseWriter), 
 	}
 
 	// The proof reads the same way: a refusal without a verdict casts no
-	// vote. A file too large for a batch is read alone, and there anything
-	// else fails the vote. (The batch read counts any 503 as no answer, so
-	// only its refusals without a verdict are asserted.)
+	// vote. A file too large for a batch is probed alone with a HEAD, and
+	// there anything else fails the vote, except a 404, which is no verdict
+	// to the proof: a HEAD answer has no body, so the holder's 404 is no vote
+	// whether it lacks the copy or holds one that differs (ADR 0109 decision
+	// 10, amendment of 2026-12-12). (The batch read counts any 503 as no
+	// answer, so only its refusals without a verdict are asserted.)
 	if n == 1 {
 		err = verifyCandidateRemoteReplica(t.Context(), f.client, peer.URL, items[0].Digest, items[0].Bytes, 7)
-		if _, voteErr := materialPeerVote(err); (voteErr != nil) != closes {
+		_, voteErr := materialPeerVote(err)
+		if unanswered {
+			if voteErr != nil || !errors.Is(err, errMaterialPeerUnanswered) || peerUnansweredReasonOf(err) != string(peerHoldsNoCopy) {
+				t.Fatalf("the proof's vote error %v on a member that holds no copy, want no vote and a no-answer (err %v)", voteErr, err)
+			}
+		} else if (voteErr != nil) != closes {
 			t.Fatalf("the proof's vote error %v, want a failure=%v (err %v)", voteErr, closes, err)
 		}
 	} else if !closes {

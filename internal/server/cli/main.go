@@ -8,7 +8,7 @@
 //	install         install the server as a system service
 //	upgrade         replace the installed server with the published release
 //	restart         restart the installed server so server.yaml takes effect
-//	reset-password  change an admin password
+//	reset-password  change an admin password and remove its second factors
 //	support-bundle  collect diagnostics without the server running
 //	migrate         apply database migrations and exit
 //	plugin          install, verify, enable and uninstall plugin packages; import trust
@@ -116,17 +116,17 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 		}
 	case "uninstall":
 		if err := uninstallCommand(cmdContext(), rest, opt); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("uninstall failed", "err", err)
+			opt.logFailure(log, "uninstall failed", err)
 			return 1
 		}
 	case "restart":
 		if err := restartCommand(cmdContext(), rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("restart failed", "err", err)
+			opt.logFailure(log, "restart failed", err)
 			return 1
 		}
 	case "stop":
 		if err := stopCommand(cmdContext(), rest); err != nil && !errors.Is(err, flag.ErrHelp) {
-			log.Error("stop failed", "err", err)
+			opt.logFailure(log, "stop failed", err)
 			return 1
 		}
 	case "support-bundle":
@@ -191,7 +191,16 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 var errServeLogged = errors.New("server exited")
 
 func serve(log *slog.Logger, args []string, opt Options) (err error) {
+	// Before anything that can fail: a console upgrade's new release that
+	// exits before its start guard still uses up its starts and is rolled
+	// back (docs/adr/0040 amendment 2026-12-09).
+	counted, err := countConsoleUpgradeStart(log, args)
+	if err != nil {
+		return err
+	}
+	preflight := selfinstall.StartPreflight()
 	cfg := app.DefaultConfig()
+	cfg.ServeArgs = append([]string{"serve"}, args...)
 	cfg.Distribution = opt.Distribution
 	cfg.Extensions = opt.Extensions
 	cfg.PluginRoots = opt.pluginRoots()
@@ -225,7 +234,9 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	fs.DurationVar(&stallAfter, "stall-report-after", stallAfter, "record a stall report when a log write or a store operation waits this long (0 turns the reports off)")
 	supervise := fs.Bool(selfinstall.SuperviseFlag, false, "stay in front of the server and start it again whenever it exits, as systemd does for the unit install writes")
 	_ = fs.Parse(args)
-	if *supervise {
+	// A preflight checks the server's own start; a supervisor would start
+	// one for real.
+	if *supervise && !preflight {
 		return superviseServe(log, *configPath, args)
 	}
 	// Read the host identity now, just after the unit's root steps made the
@@ -235,10 +246,12 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	hostidentity.Local()
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	legacy := readLegacyEnv()
+	if err := refusePreServerYAMLEnv(*configPath != "", given, os.Getenv, programDir()); err != nil {
+		return err
+	}
 	var file *serverconfig.File
 	if *configPath != "" {
-		loaded, err := loadServerConfig(*configPath, given["addr"] || legacy.addr != "", serverconfig.SystemHost())
+		loaded, err := loadServerConfig(*configPath, given["addr"], serverconfig.SystemHost())
 		if err != nil {
 			return err
 		}
@@ -267,7 +280,6 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 			cfg.ConfigPath = abs
 		}
 	}
-	applyLegacyEnv(&cfg, legacy, given, file)
 	// A service manager (systemd, launchd) or serve --supervise starts this
 	// server again after it exits, so the console may restart it by exiting.
 	supervised := selfinstall.TakeSupervised()
@@ -275,6 +287,11 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	if logFile == "" {
 		// Keep the log beside the data dir it belongs to.
 		logFile = defaultLogFile(cfg.DataDir)
+	}
+	if preflight {
+		// The running server writes and rotates the log file; a preflight
+		// logs to stderr, which the upgrade reports when it fails.
+		logFile = ""
 	}
 	log, closeLog := serverLogger(logFile, logMaxSize, logKeep, parseLogLevel(level))
 	defer closeLog()
@@ -309,6 +326,7 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	// launchd is a file nothing rotates.
 	slog.SetDefault(log)
 	warnUnclaimedSections(log, file, opt.claimedSections())
+	warnIgnoredPreServerYAMLEnv(log, *configPath, given, os.Getenv)
 	capServerMaxProcs(log)
 
 	defer startStallWatch(log, stallAfter, cfg.DataDir)()
@@ -321,6 +339,13 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	defer close(pprofStop)
 	go debugsrv.Start(log, debugsrv.DefaultWindow, pprofSignals, pprofStop)
 
+	if preflight {
+		// The start guard is next: the running server holds the lock, and
+		// nothing below is the preflight's to do.
+		fmt.Println(selfinstall.StartPreflightOK)
+		return nil
+	}
+
 	// Offline maintenance commands refuse while this lock is held: what they
 	// change, this server keeps in memory and would quietly undo.
 	releaseLock, err := takeServerLock(cfg.DataDir, serverLockWait)
@@ -329,7 +354,9 @@ func serve(log *slog.Logger, args []string, opt Options) (err error) {
 	}
 	defer releaseLock()
 
-	pending, installLayout, err := guardConsoleUpgrade(cfg, log, opt.startPolicy(cfg))
+	policy := opt.startPolicy(cfg)
+	policy.Counted = counted
+	pending, installLayout, err := guardConsoleUpgrade(cfg, log, policy)
 	if err != nil {
 		return err
 	}
@@ -545,9 +572,11 @@ given on the command line overrides the file. Without --config it serves every
 function on --addr. Configure the server through server.yaml; environment
 variables are not a configuration source and are not recommended. The only one
 read is GPUWORKS_ADMIN_PASSWORD (the initial admin password, used once on first
-start). GPUWORKS_ADDR, GPUWORKS_DATA_DIR and GPUWORKS_TRUSTED_PROXIES are still
-honored, only when neither a flag nor server.yaml gives the value, so units
-written before server.yaml existed keep working. The log goes to
+start). Without --config, serve refuses to start when GPUWORKS_ADDR,
+GPUWORKS_DATA_DIR or GPUWORKS_TRUSTED_PROXIES is set: a unit written before
+server.yaml passes them, and that installation must first be adopted with
+"gpuworks install --dir <dir>" run by the binary of a v26.11 or v26.12 package.
+With --config they are ignored, with a warning. The log goes to
 <data>/logs/gpuworks-server.log (rotated, 10MB x 20) and to stderr.`)
 }
 

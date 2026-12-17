@@ -1322,6 +1322,24 @@ func TestResolveLaunchUsesAPIContractHealthEndpoint(t *testing.T) {
 	}
 }
 
+// A contract's health_probe reaches the launch, so the agent reads the
+// health path's answer the way the template asked; without it the launch
+// carries none.
+func TestResolveLaunchCarriesTheAPIContractHealthProbe(t *testing.T) {
+	for contract, want := range map[string]string{
+		`{"health_probe":"responds","operations":[],"routes":[{"name":"a","path":"/a"}]}`: proto.HealthProbeResponds,
+		`{"health_endpoint":"/ready","operations":[{"type":"openai.chat"}]}`:              "",
+	} {
+		launch, err := ResolveLaunch(ResolveLaunchInput{Engine: launchTestEngine{launch: ResolvedLaunch{}}, HealthPath: "/health", APIContract: json.RawMessage(contract)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if launch.HealthProbe != want {
+			t.Errorf("contract %s: health probe = %q, want %q", contract, launch.HealthProbe, want)
+		}
+	}
+}
+
 func TestResolveLaunchValidatesEngineTopologyAfterVariableExpansion(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1574,5 +1592,71 @@ func TestQuirkAppleLoopback(t *testing.T) {
 	linux := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, Vendor: "nvidia"})
 	if linux.Env["GLOO_SOCKET_IFNAME"] != "lo" || linux.Env["NCCL_SOCKET_IFNAME"] != "lo" {
 		t.Fatalf("Linux loopback changed: %v", linux.Env)
+	}
+}
+
+// Single-node non-PD vLLM-Ascend points HCCL and its tensor-parallel socket at
+// loopback alongside Gloo, and carries no NCCL variable. Multi-node and PD
+// launches leave socket-interface selection to the distributed/PD network layers,
+// and template/user overrides remain authoritative.
+func TestQuirkAscendLoopback(t *testing.T) {
+	single := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, TensorParallel: 2, NNodes: 1, Vendor: "ascend"})
+	for _, key := range []string{"GLOO_SOCKET_IFNAME", "HCCL_SOCKET_IFNAME", "TP_SOCKET_IFNAME"} {
+		if single.Env[key] != "lo" {
+			t.Fatalf("%s = %q on single-node Ascend, want lo (env %v)", key, single.Env[key], single.Env)
+		}
+	}
+	if _, ok := single.Env["NCCL_SOCKET_IFNAME"]; ok {
+		t.Fatalf("NCCL_SOCKET_IFNAME set on single-node Ascend: %v", single.Env)
+	}
+
+	alias := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, Vendor: "Huawei"})
+	if alias.Env["HCCL_SOCKET_IFNAME"] != "lo" || alias.Env["TP_SOCKET_IFNAME"] != "lo" {
+		t.Fatalf("vendor alias did not get Ascend loopback: %v", alias.Env)
+	}
+
+	multi := BuildVLLM(Params{ModelPath: "/m", APIPort: 30000, TensorParallel: 2, NNodes: 2, NodeAddress: "198.51.100.31", Vendor: "ascend"})
+	for _, key := range []string{"HCCL_SOCKET_IFNAME", "TP_SOCKET_IFNAME"} {
+		if value := multi.Env[key]; value != "" {
+			t.Fatalf("multi-node Ascend carried %s=%q, want empty/unset", key, value)
+		}
+	}
+	if multi.Env["GLOO_SOCKET_IFNAME"] != "" {
+		t.Fatalf("multi-node Ascend GLOO_SOCKET_IFNAME = %q, want empty marker", multi.Env["GLOO_SOCKET_IFNAME"])
+	}
+
+	pd := BuildVLLM(Params{
+		ModelPath: "/m", APIPort: 30000, TensorParallel: 1, NNodes: 1, Vendor: "ascend",
+		PD: &PDLaunch{Mode: "vllm-ascend-mooncake", Role: "prefill", SideChannelHost: "10.0.0.5", SideChannelPort: 30001},
+	})
+	for _, key := range []string{"HCCL_SOCKET_IFNAME", "TP_SOCKET_IFNAME"} {
+		if value, ok := pd.Env[key]; ok {
+			t.Fatalf("Ascend PD without compute network got %s=%q, want unset", key, value)
+		}
+	}
+
+	eng, err := SelectEngine(EngineVLLM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overridden, err := ResolveLaunch(ResolveLaunchInput{
+		Engine: eng,
+		Params: Params{ModelPath: "/m", APIPort: 30000, TensorParallel: 2, NNodes: 1, Vendor: "ascend"},
+		ContainerOverrides: ContainerOverrides{
+			Env:      map[string]string{"HCCL_SOCKET_IFNAME": "eth0"},
+			EnvUnset: []string{"TP_SOCKET_IFNAME"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overridden.Env["HCCL_SOCKET_IFNAME"] != "eth0" {
+		t.Fatalf("user override lost: %v", overridden.Env)
+	}
+	if _, ok := overridden.Env["TP_SOCKET_IFNAME"]; ok {
+		t.Fatalf("user env_unset did not clear TP_SOCKET_IFNAME: %v", overridden.Env)
+	}
+	if overridden.EnvLayers.System["HCCL_SOCKET_IFNAME"] != "lo" || overridden.EnvLayers.System["TP_SOCKET_IFNAME"] != "lo" {
+		t.Fatalf("system layer provenance missing: %+v", overridden.EnvLayers)
 	}
 }

@@ -81,7 +81,7 @@ func TestPeerCancelRacingCompletionKeepsTheArrivedImage(t *testing.T) {
 // the better reason.
 func TestReceiverFailureStillRefinesAServerSideRelayFailure(t *testing.T) {
 	s, imageID, nodeID := cancelReportStore(t)
-	if err := s.FailImageSyncIfActive(imageID, nodeID, "attempt-1", "image archive transferred, but target docker load did not confirm completion"); err != nil {
+	if err := s.FailImageSyncIfActiveCode(imageID, nodeID, "attempt-1", "image archive transferred, but target docker load did not confirm completion", "PEER_TARGET_UNCONFIRMED"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ApplyImageNodeStatus(imageID, nodeID, proto.ImageNodeStatus{State: ImageStateFailed, TransferID: "attempt-1", Message: "load image archive: no space left on device"}); err != nil {
@@ -91,13 +91,17 @@ func TestReceiverFailureStillRefinesAServerSideRelayFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.State != ImageStateFailed || row.Message != "load image archive: no space left on device" {
-		t.Fatalf("row = state %q message %q", row.State, row.Message)
+	// The node's report replaces "did not confirm", code and all. A report
+	// without a code comes from an older agent and records
+	// PEER_TRANSFER_FAILED (ADR 0127 decision 5).
+	if row.State != ImageStateFailed || row.Message != "load image archive: no space left on device" || row.TransferErrorCode != proto.ErrorPeerTransferFailed {
+		t.Fatalf("row = state %q message %q code %q", row.State, row.Message, row.TransferErrorCode)
 	}
 }
 
 // A retry is a new attempt: it starts without the previous cancel's code, so
-// its own failure is reported.
+// its own failure is reported. The report has no code, as from an older
+// agent, so it records PEER_TRANSFER_FAILED (ADR 0127 decision 5).
 func TestRetryAfterPeerCancelReportsItsOwnFailure(t *testing.T) {
 	s, imageID, nodeID := cancelReportStore(t)
 	if _, err := s.CancelImageNodeTransferIfActive(imageID, nodeID, "attempt-1", "the transfer was cancelled", "PEER_TRANSFER_CANCELED"); err != nil {
@@ -113,7 +117,7 @@ func TestRetryAfterPeerCancelReportsItsOwnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.State != ImageStateFailed || row.Message != "load image archive: unexpected EOF" || row.TransferErrorCode != "" {
+	if row.State != ImageStateFailed || row.Message != "load image archive: unexpected EOF" || row.TransferErrorCode != proto.ErrorPeerTransferFailed {
 		t.Fatalf("row = state %q message %q code %q", row.State, row.Message, row.TransferErrorCode)
 	}
 }

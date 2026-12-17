@@ -127,22 +127,55 @@ func ascendBDF(line string) string {
 }
 
 // ascendTableRow is a chip's text in the card table: its line, and the
-// Bus-Id line under it when the table spans two lines per chip. A line that
-// already carries the Bus-Id is a whole row by itself.
+// continuation line under it when the table spans two lines per chip (with a
+// PCIe Bus-Id on 910B/910C/950PR or NA on UB-attached 950DT). A line that
+// already carries a Bus-Id is a whole row by itself.
 func ascendTableRow(lines []string, i int) string {
 	row := lines[i]
-	if !bdfRE.MatchString(row) && i+1 < len(lines) && bdfRE.MatchString(lines[i+1]) {
+	if !bdfRE.MatchString(row) && i+1 < len(lines) && isAscendContinuationLine(lines[i+1]) {
 		row += "\n" + lines[i+1]
 	}
 	return row
 }
 
-func parseSlashBytes(line string) (float64, float64, bool) {
-	return parseSlashBytesWithDefaultUnit(line, 0)
+func isAscendContinuationLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "|") {
+		return false
+	}
+	if bdfRE.MatchString(trimmed) {
+		return true
+	}
+	cells := strings.Split(strings.Trim(trimmed, "|"), "|")
+	if len(cells) < 3 {
+		return false
+	}
+	// A non-PCIe continuation line (e.g. UB-attached 950DT where Bus-Id is NA)
+	// still carries the memory/HBM `used / total` counters in its final cell
+	// and never carries a chip model name.
+	if !slashValueRE.MatchString(cells[len(cells)-1]) {
+		return false
+	}
+	fields := strings.Fields(strings.NewReplacer("|", " ", "/", " ").Replace(trimmed))
+	if len(fields) >= 2 && isAscendIndex(fields[0]) && ascendName(fields) != "" {
+		return false
+	}
+	return true
 }
 
-func parseSlashBytesWithDefaultUnit(line string, defaultScale float64) (float64, float64, bool) {
+func parseAscendMemorySlash(row string) (float64, float64, bool) {
+	if _, continuation, ok := strings.Cut(row, "\n"); ok {
+		if used, total, found := parseLastSlashBytes(continuation, 1<<20); found {
+			return used, total, true
+		}
+	}
+	return parseLastSlashBytes(row, 1<<20)
+}
+
+func parseLastSlashBytes(line string, defaultScale float64) (float64, float64, bool) {
 	matches := slashValueRE.FindAllStringSubmatch(line, -1)
+	var lastUsed, lastTotal float64
+	found := false
 	for _, m := range matches {
 		used, err1 := strconv.ParseFloat(m[1], 64)
 		total, err2 := strconv.ParseFloat(m[2], 64)
@@ -162,9 +195,9 @@ func parseSlashBytesWithDefaultUnit(line string, defaultScale float64) (float64,
 		case "kib", "kb":
 			scale = 1 << 10
 		}
-		return used * scale, total * scale, true
+		lastUsed, lastTotal, found = used*scale, total*scale, true
 	}
-	return 0, 0, false
+	return lastUsed, lastTotal, found
 }
 
 // ascendColumnValue parses power and temperature from the first half of a 26.x
@@ -194,17 +227,29 @@ func ascendColumnValue(line, column string) (float64, bool) {
 
 func ascendContinuationAICore(row string) (float64, bool) {
 	_, continuation, ok := strings.Cut(row, "\n")
-	if !ok || !bdfRE.MatchString(continuation) {
+	if !ok {
 		return 0, false
 	}
-	fields := strings.Fields(strings.NewReplacer("|", " ", "/", " ").Replace(continuation))
-	for i, field := range fields {
-		if bdfRE.MatchString(field) && i+1 < len(fields) {
-			v, err := strconv.ParseFloat(strings.TrimSuffix(fields[i+1], "%"), 64)
-			return v, err == nil
+	if bdfRE.MatchString(continuation) {
+		fields := strings.Fields(strings.NewReplacer("|", " ", "/", " ").Replace(continuation))
+		for i, field := range fields {
+			if bdfRE.MatchString(field) && i+1 < len(fields) {
+				v, err := strconv.ParseFloat(strings.TrimSuffix(fields[i+1], "%"), 64)
+				return v, err == nil
+			}
 		}
+		return 0, false
 	}
-	return 0, false
+	cells := strings.Split(strings.Trim(strings.TrimSpace(continuation), "|"), "|")
+	if len(cells) < 3 {
+		return 0, false
+	}
+	fields := strings.Fields(cells[len(cells)-1])
+	if len(fields) == 0 || strings.Contains(fields[0], "/") || (len(fields) >= 2 && fields[1] == "/") {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSuffix(fields[0], "%"), 64)
+	return v, err == nil
 }
 
 func isAscendIndex(s string) bool {

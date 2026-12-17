@@ -443,6 +443,11 @@ func TestDecisionExampleHonorsDeclaredQuestionsAndRejectsMalformedOnes(t *testin
 	if dataSize := binary.LittleEndian.Uint32(wavBytes[40:44]); dataSize != minimalWAVSampleCount {
 		t.Fatalf("WAV data size = %d, want %d", dataSize, minimalWAVSampleCount)
 	}
+	// 8-bit mono at 8 kHz: one byte per sample. Shorter clips give the audio
+	// encoder too few mel frames to be sure every checkpoint can run them.
+	if ms := len(wavBytes[44:]) * 1000 / 8000; ms < 100 {
+		t.Fatalf("example WAV lasts %d ms, want at least 100 ms", ms)
+	}
 
 	withState, err := NormalizeContract(Contract{Operations: []Operation{{
 		Type:         OperationDecide,

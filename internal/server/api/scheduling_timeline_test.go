@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -293,20 +294,27 @@ func TestHoldWaitsReadTheGatewaysSeries(t *testing.T) {
 		// before the window 10 had been held; 4 more at m=10, then a restart
 		// and 2 at m=60, 5 at m=120.
 		holdWaitMetric + "_count": {{Labels: map[string]string{"deployment": "5"}, Points: []dto.Point{{ts(-5), 10}, {ts(10), 14}, {ts(60), 2}, {ts(120), 7}}}},
-		holdWaitMetric + "|0.5":   {{Points: []dto.Point{{ts(10), 1000}, {ts(60), 2000}, {ts(120), 3000}}}},
-		holdWaitMetric + "|0.95":  {{Points: []dto.Point{{ts(10), 4000}, {ts(60), 8000}, {ts(120), 30000}}}},
+		holdWaitMetric + "|0.5": {{Labels: map[string]string{"deployment": "5", "quantile": "0.5"}, Points: []dto.Point{{ts(10), 1000}, {ts(60), 2000}, {ts(120), 3000}}},
+			// a deployment not asked about is left out
+			{Labels: map[string]string{"deployment": "7", "quantile": "0.5"}, Points: []dto.Point{{ts(10), 99}}}},
+		holdWaitMetric + "|0.95": {{Labels: map[string]string{"deployment": "5", "quantile": "0.95"}, Points: []dto.Point{{ts(10), 4000}, {ts(60), 8000}, {ts(120), 30000}}}},
 	}
-	h := &apiHandlers{d: Deps{MetricsQuery: func(metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error) {
-		if matchers["deployment"] == "9" {
-			return nil, nil // a deployment the gateway never held a request for
-		}
+	h := &apiHandlers{d: Deps{MetricsQuery: func(_ context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsAnswer, error) {
+		// The store answers the series whose labels hold every matcher.
 		key := metric
 		if q := matchers["quantile"]; q != "" {
 			key += "|" + q
 		}
-		return series[key], nil
+		var out []dto.MonitorSeries
+		for _, s := range series[key] {
+			if dep := matchers["deployment"]; dep != "" && s.Labels["deployment"] != dep {
+				continue
+			}
+			out = append(out, s)
+		}
+		return MetricsAnswer{Series: out}, nil
 	}}}
-	got := h.holdWaits([]uint{5, 9}, from, now)
+	got := h.holdWaits(t.Context(), []uint{5, 9}, from, now)
 	w := got[5]
 	if w.held != 11 {
 		t.Fatalf("held = %d, want 4+2+5", w.held)
@@ -318,7 +326,7 @@ func TestHoldWaitsReadTheGatewaysSeries(t *testing.T) {
 	if _, ok := got[9]; ok {
 		t.Fatal("a deployment with no series has figures")
 	}
-	if none := (&apiHandlers{}).holdWaits([]uint{5}, from, now); len(none) != 0 {
+	if none := (&apiHandlers{}).holdWaits(t.Context(), []uint{5}, from, now); len(none) != 0 {
 		t.Fatalf("without metrics = %v", none)
 	}
 }

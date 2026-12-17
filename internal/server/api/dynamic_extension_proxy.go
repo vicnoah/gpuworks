@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/featuregate"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -32,7 +33,10 @@ const (
 func (e *dynamicEndpoint) serveMatched(w http.ResponseWriter, r *http.Request) {
 	id, _ := r.Context().Value(identityKey{}).(identity)
 	c := DynamicCaller{Kind: dynamicCallerSession, UserID: id.claims.UserID, Username: id.claims.Username, Role: id.claims.Role,
-		PlatformAdmin: id.claims.PlatformAdministrator(), LocalAdmin: id.claims.LocalAdmin}
+		PlatformAdmin: id.claims.PlatformAdministrator(), LocalAdmin: id.claims.LocalAdmin, TenantID: uint(id.claims.TenantID)}
+	if id.claims.InDefaultTenant() {
+		c.TenantID = uint(auth.DefaultTenantID)
+	}
 	if id.token != nil {
 		c.Kind, c.APIKeyID, c.LocalAdmin = dynamicCallerToken, id.token.ID, false
 	}
@@ -50,22 +54,13 @@ func (e *dynamicEndpoint) servePublic(w http.ResponseWriter, r *http.Request) {
 	e.serve(w, r, DynamicCaller{Kind: dynamicCallerPublic})
 }
 
-// authorizeDynamic decides whether caller may take route's action. Every
-// authenticated caller may for now; it sits right after authentication,
-// so a later authorization layer keeps a hidden feature's 404 ahead of a
-// forbidden action's 403 as it is today.
-func authorizeDynamic(DynamicCaller, *DynamicRoute) bool { return true }
-
 // serve takes a matched, authenticated request through the rest of the
-// pipeline: authorization, the feature gate, the assistant rule, the body
-// cap, the audit line and the deadline, then forwards it.
+// pipeline: the feature gate, the assistant rule, the action (the role
+// ceiling with the route's scope, then the restrictions), the body cap, the
+// audit line and the deadline, then forwards it.
 func (e *dynamicEndpoint) serve(w http.ResponseWriter, r *http.Request, c DynamicCaller) {
 	m := matchedFrom(r)
 	route := m.route
-	if !authorizeDynamic(c, route) {
-		writeProductError(w, http.StatusForbidden, messages.ErrorForbidden, "not allowed to call this route", nil)
-		return
-	}
 	if route.Feature != "" {
 		access, ok := e.requireFeature(w, r, route)
 		if !ok {
@@ -77,14 +72,31 @@ func (e *dynamicEndpoint) serve(w http.ResponseWriter, r *http.Request, c Dynami
 		writeProductError(w, http.StatusNotFound, messages.ErrorNotFound, "the assistant does not read this route", nil)
 		return
 	}
-	// The action restrictions of the package's namespace, after the
-	// feature gate and the assistant rule, as on a compiled route (ADR 0101
-	// decision 7). A public route has no caller; any other came through
-	// managementAuth, and without its identity nothing passes.
+	// The route's action, after the feature gate and the assistant rule, as
+	// on a compiled route (ADR 0101 decision 7): the role ceiling with the
+	// route's scope, then the restrictions of the package's namespace. A
+	// public route has no caller; any other came through managementAuth,
+	// and without its identity nothing passes.
 	if c.Kind != dynamicCallerPublic {
 		id, ok := r.Context().Value(identityKey{}).(identity)
 		if !ok {
 			writeProductError(w, http.StatusUnauthorized, ErrorAuthenticationRequired, "authentication required", nil)
+			return
+		}
+		switch auth.RoleCeiling(id.claims.Role, id.claims.InDefaultTenant(), route.Scope.actionScope(), route.level()) {
+		case auth.CeilingAllows:
+		case auth.CeilingAdministratorRequired:
+			writeErr(w, http.StatusForbidden, administratorRequired)
+			return
+		default:
+			writeErr(w, http.StatusForbidden, actionNotAllowed(route.Action, route.Plugin))
+			return
+		}
+		// A role route's action is granted by roles a package pushes (ADR
+		// 0081); none does yet, so only a platform administrator, who needs
+		// no grant, takes it (ADR 0101 decision 7).
+		if route.Access == DynamicRole && !id.claims.PlatformAdministrator() {
+			writeErr(w, http.StatusForbidden, actionNotAllowed(route.Action, route.Plugin))
 			return
 		}
 		if !id.claims.MayExtension(route.Plugin, route.Action) {

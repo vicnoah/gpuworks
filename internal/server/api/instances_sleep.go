@@ -39,7 +39,8 @@ func (a *apiHandlers) sleepInstance(w http.ResponseWriter, r *http.Request) {
 	if a.refuseUnsupportedSleepTargets(w, dep.Engine, members) {
 		return
 	}
-	if !a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(members)}, writeReplicaOrderErr) {
+	// A replica sleeps whole or not at all: its members are one engine.
+	if _, ok := a.orderSleep(w, dep, planning.SleepOrder{Pref: planning.SleepPreference(level), Mode: mode, Held: !wakes, Instances: uuidsOf(members), Whole: true}, writeReplicaOrderErr); !ok {
 		return
 	}
 	a.sleepOrdered(r, dep, level, mode, "replica", "", uuidsOf(members), wakes)
@@ -72,7 +73,10 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 		a.wakeAndWait(w, r, dep, match, members, false, how)
 		return
 	}
-	woken, refused, err := planning.OrderWake(a.d.Store, dep, match, members, false, false)
+	_, refused, err := planning.OrderWake(a.d.Store, dep, match, members, false, false, a.wakeOrdered(r))
+	if writeTenantDisabled(w, err) {
+		return
+	}
 	if err != nil {
 		writeReplicaOrderErr(w, err)
 		return
@@ -81,7 +85,6 @@ func (a *apiHandlers) wakeInstance(w http.ResponseWriter, r *http.Request) {
 		writeWakeRefusal(w, refused)
 		return
 	}
-	a.wakeOrdered(r, dep, uuidsOf(woken))
 	writeJSON(w, http.StatusOK, dto.WakeResult{Status: "waking", Instances: uuidsOf(members)})
 }
 

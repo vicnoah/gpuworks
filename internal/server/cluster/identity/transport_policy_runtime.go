@@ -9,13 +9,18 @@ import (
 )
 
 // RuntimeTransportPolicy owns the durable policy lease until transport stops.
-// Runtime changes may only add allowed keys. Removing keys, changing tombstones,
-// or revoking established connections requires a separate stopped operation.
-// Apply trusts the caller to authenticate and authorize the source snapshot.
+// Runtime changes add allowed keys and revoke keys (docs/adr/0137, decision
+// 6): a revoked key is refused on every handshake after the publication,
+// here and in the database process, which rereads the file. Connections
+// already established with a revoked key are not cut; the membership change
+// takes the member out of the database membership before it revokes, and
+// stops it. A revocation is never lifted, and this member's own key is never
+// revoked here. Apply trusts the caller to authenticate and authorize the
+// source snapshot.
 type RuntimeTransportPolicy struct {
 	// Publication and Close take publicationMu before mu. Disk I/O must not
-	// hold mu: existing TLS peers use the last activated policy while an
-	// additive publication waits for durable confirmation.
+	// hold mu: existing TLS peers use the last activated policy while a
+	// publication waits for durable confirmation.
 	publicationMu sync.Mutex
 	mu            sync.Mutex
 	path          string
@@ -24,6 +29,9 @@ type RuntimeTransportPolicy struct {
 	release       func() error
 	closed        bool
 	closeErr      error
+	// local is this member's own key, once TLS configurations were made
+	// for it; a live update never revokes it. Guarded by mu.
+	local string
 	// confirmed says this owner has seen current's publication made durable:
 	// a publication (or the directory sync that confirms an identical one)
 	// succeeded since it opened. Guarded by publicationMu.
@@ -57,7 +65,7 @@ func (r *RuntimeTransportPolicy) Authorize(key string) error {
 }
 
 // TLSConfigs binds both the pinned authority and local key before returning TLS
-// configurations whose peer checks follow successful additive publications.
+// configurations whose peer checks follow successful publications.
 func (r *RuntimeTransportPolicy) TLSConfigs(trust *Trust, certificate, key []byte, now time.Time) (*tls.Config, *tls.Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -79,6 +87,7 @@ func (r *RuntimeTransportPolicy) TLSConfigs(trust *Trust, certificate, key []byt
 	if err := authorize(fingerprint); err != nil {
 		return nil, nil, errors.New("local member is not authorized by runtime transport policy")
 	}
+	r.local = fingerprint
 	return trust.TLSConfigs(certificate, key, now, r.Authorize)
 }
 
@@ -102,6 +111,7 @@ func (r *RuntimeTransportPolicy) MemberTLSConfigs(trust *Trust, member *MemberCe
 	if err := authorize(fingerprint); err != nil {
 		return nil, nil, errors.New("local member is not authorized by runtime transport policy")
 	}
+	r.local = fingerprint
 	return trust.MemberTLSConfigs(member, r.Authorize)
 }
 
@@ -117,15 +127,25 @@ func (r *RuntimeTransportPolicy) apply(snapshot TransportPolicy, publish func(st
 		r.mu.Unlock()
 		return TransportPolicy{}, errors.New("runtime transport policy is closed")
 	}
-	current := r.current
+	current, local := r.current, r.local
 	r.mu.Unlock()
 	// Only serialized publications replace current or its owned slices.
-	if !slices.Equal(snapshot.RevokedKeys, current.RevokedKeys) {
-		return TransportPolicy{}, errors.New("runtime transport update cannot change revocations")
+	// A live update adds allowed keys and revokes keys; it never lifts a
+	// revocation, never drops a key without revoking it, and never revokes
+	// this member's own key (docs/adr/0137, decision 6).
+	for _, key := range current.RevokedKeys {
+		if !slices.Contains(snapshot.RevokedKeys, key) {
+			return TransportPolicy{}, errors.New("runtime transport update cannot lift a revocation")
+		}
+	}
+	for _, key := range snapshot.RevokedKeys {
+		if key == local && !slices.Contains(current.RevokedKeys, key) {
+			return TransportPolicy{}, errors.New("runtime transport update cannot revoke this member's own key")
+		}
 	}
 	for _, key := range current.AllowedKeys {
-		if !slices.Contains(snapshot.AllowedKeys, key) {
-			return TransportPolicy{}, errors.New("runtime transport update cannot remove allowed keys")
+		if !slices.Contains(snapshot.AllowedKeys, key) && !slices.Contains(snapshot.RevokedKeys, key) {
+			return TransportPolicy{}, errors.New("runtime transport update cannot remove allowed keys without revoking them")
 		}
 	}
 	// A running owner must never bootstrap a missing policy or forget a

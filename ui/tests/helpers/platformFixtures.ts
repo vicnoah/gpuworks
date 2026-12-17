@@ -252,13 +252,19 @@ export interface PlatformServer {
 
 /**
  * Stubs what the page reads on its own: the session, the two lists and the
- * kind schema. A viewer gets the entries without their connect command, as
- * the server sends them. The returned object is live: change its lists and
- * the next read answers with them. `api` is the client under test (imported
- * by the test after its DOM globals exist); the test restores it afterwards.
+ * kind schema. The entries are sent as the server sends them to the caller:
+ * an administrator's login session gets every command; a viewer gets none,
+ * and no remove commands either; an administrator's read or recoverable
+ * platform token (`enrollment: false`) gets the remove commands of a
+ * Kubernetes entry but none of the commands that carry the enrollment token
+ * (the apply and verify commands, a Slurm entry's four). The returned object
+ * is live: change its lists and the next read answers with them. `api` is
+ * the client under test (imported by the test after its DOM globals exist);
+ * the test restores it afterwards.
  */
-export function servePlatforms(api: object, options: { providers?: CloudProvider[] | Error; clusters?: KubeCluster[] | Error; slurm?: SlurmCluster[] | Error; kinds?: ProviderKindInfo[] | Error; categories?: ProviderCategoryInfo[]; admin?: boolean } = {}): PlatformServer {
+export function servePlatforms(api: object, options: { providers?: CloudProvider[] | Error; clusters?: KubeCluster[] | Error; slurm?: SlurmCluster[] | Error; kinds?: ProviderKindInfo[] | Error; categories?: ProviderCategoryInfo[]; admin?: boolean; enrollment?: boolean } = {}): PlatformServer {
   const admin = options.admin !== false;
+  const enrollment = admin && options.enrollment !== false;
   const server: PlatformServer = { reads: { providers: 0, clusters: 0 }, stateQueries: [], providers: options.providers ?? [], clusters: options.clusters ?? [], slurm: options.slurm ?? [] };
   const kinds = options.kinds ?? KINDS;
   Object.assign(api, {
@@ -280,11 +286,15 @@ export function servePlatforms(api: object, options: { providers?: CloudProvider
     kubeClusters: async (): Promise<List<KubeCluster>> => {
       server.reads.clusters += 1;
       if (server.clusters instanceof Error) throw server.clusters;
-      return list(server.clusters.map((cluster) => admin ? cluster : { ...cluster, apply_command: undefined }));
+      return list(server.clusters.map((cluster) => ({
+        ...cluster,
+        ...(enrollment ? {} : { apply_command: undefined, verify_command: undefined }),
+        ...(admin ? {} : { remove_commands: undefined }),
+      })));
     },
     slurmClusters: async (): Promise<List<SlurmCluster>> => {
       if (server.slurm instanceof Error) throw server.slurm;
-      return list(server.slurm.map((entry) => admin ? entry : { ...entry, setup_command: undefined, check_command: undefined, remove_command: undefined, uninstall_agents_command: undefined }));
+      return list(server.slurm.map((entry) => enrollment ? entry : { ...entry, setup_command: undefined, check_command: undefined, remove_command: undefined, uninstall_agents_command: undefined }));
     },
     slurmDefaults: async () => SLURM_DEFAULTS,
     providerKinds: async () => {

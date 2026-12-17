@@ -15,8 +15,8 @@ import (
 
 // Three members over one replicated database, each with its own process
 // state: a data retention, a telemetry export and a pull source rule saved
-// through one member are what the other two act on within
-// settingFollowEvery (plus slack for the read through the database leader),
+// through one member are what the other two act on within one follow of
+// their replicated settings (plus slack for the read through the database leader),
 // before and after the database leader moves; an API key revoked through one
 // member is refused by every member within the same bound. Before, the other
 // members kept the values they had started with until they restarted, and a
@@ -40,27 +40,30 @@ func TestSettingsSavedThroughOneMemberAreFollowedByTheOthers(t *testing.T) {
 	var members []member
 	for _, st := range f.stores {
 		st.SetSecretbox(box)
-		ops, obs := followMemberOps(t, st)
-		tel := mustTelemetry(t, st)
+		ops, obs, settings := followMemberOps(t, st)
+		tel, err := newTelemetryWithPrivateHosts(settings, st, func() []string { return []string{"127.0.0.1"} })
+		if err != nil {
+			t.Fatal(err)
+		}
 		t.Cleanup(tel.exporter.Close)
 		members = append(members, member{ops: ops, obs: obs, tel: tel})
 		// Each member's own loops, at the production interval.
 		loopCtx, stop := context.WithCancel(ctx)
 		opsDone, telDone := make(chan struct{}), make(chan struct{})
 		go func() { defer close(opsDone); ops.run(loopCtx) }()
-		go func() { defer close(telDone); tel.run(loopCtx) }()
+		go func() { defer close(telDone); settings.Follow(loopCtx) }()
 		t.Cleanup(func() { stop(); <-opsDone; <-telDone })
 	}
 	// The design bound is one follow period: a member's loop (or the pull
 	// cache's age, or a cached key's recheck) reads the stored value at most
-	// settingFollowEvery after a save, and the save lands at any phase of
+	// followBound after a save, and the save lands at any phase of
 	// that period, so 5 s is reachable and was observed (4.9 s). The slack
 	// is for the read itself, which goes to the database leader and takes
 	// seconds on a build machine at load 50 or more; it is not part of the
 	// guarantee. Each round logs how long it took, so a drift towards the
 	// slack shows in the log before it fails.
 	const readSlack = 5 * time.Second
-	bound := settingFollowEvery + readSlack
+	bound := followBound + readSlack
 
 	// writeAndFollow saves through member w and waits for the other two.
 	round := 0

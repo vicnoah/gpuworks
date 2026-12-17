@@ -583,6 +583,33 @@ test("relay capacity refusal keeps its localized retry guidance in the task deta
   assert.equal(details.queryByText("raw server capacity message"), null);
 });
 
+// A peer copy's outcome code is shown in the reader's language; the direct
+// dial failure keeps the source's own dial error as its reason.
+for (const language of ["en", "zh"] as const) {
+  test(`${language} peer copy outcomes are localized and a failed dial keeps its reason`, async () => {
+    stubMe("admin");
+    const translated = await createI18n(["models", "storage"], language);
+    // The message is what the controller records: the copy error's full text.
+    const dial = "send peer model archive: direct peer connection failed: dial tcp 192.0.2.2:12001: i/o timeout";
+    render(<I18nextProvider i18n={translated.i18n}><ModelFilesSection model={modelWith({ nodes: [
+      row({ node_uuid: "n1", node_name: "gpu3", state: "download_required", acquisition: "peer", source_node_uuid: "source", transfer_error_code: "PEER_SOURCE_DISCONNECTED", message: "send peer model archive: node session closed: source" }),
+      row({ node_uuid: "n2", node_name: "gpu4", state: "download_required", acquisition: "peer", source_node_uuid: "source", transfer_error_code: "PEER_DIRECT_CONNECT_FAILED", message: dial }),
+    ] })} onChanged={() => {}} /></I18nextProvider>);
+    const expand = (name: string) => {
+      const fileRow = screen.getByText(name, { exact: true }).closest("tr")!;
+      fireEvent.click(within(fileRow).getByRole("button", { name: translated.locale.storage.detail.expand }));
+      return within(fileRow.nextElementSibling as HTMLElement);
+    };
+    const disconnected = translated.locale.common.apiError.PEER_SOURCE_DISCONNECTED;
+    assert.equal(typeof disconnected, "string", "the code has localized copy");
+    const gpu3 = expand("gpu3");
+    assert.ok(gpu3.getByText(disconnected));
+    assert.equal(gpu3.queryByText("send peer model archive: node session closed: source"), null);
+    const failedDial = fill(translated.locale.common.apiError.PEER_DIRECT_CONNECT_FAILED, { reason: dial });
+    assert.ok(expand("gpu4").getByText(failedDial), "the dial error stays visible as the reason");
+  });
+}
+
 // A machine-readable listing category must not hide the address/revision/status
 // that makes the failure reproducible, on either local or shared storage rows.
 const listingFailures = [

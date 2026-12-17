@@ -131,7 +131,9 @@ func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionSt
 	)
 	requests := dto.DataRetentionStore{Kind: "requests", File: "ux.db", FileBytes: fileSize(filepath.Join(a.dataDir, "ux.db"))}
 	if a.obs != nil && a.obs.UX() != nil {
-		if start, ok, err := a.obs.UX().EarliestDayMS(); err != nil {
+		// The earliest day any member keeps; a member that does not answer
+		// can only make it later.
+		if start, ok, _, err := a.obs.fan.EarliestRequestDay(ctx); err != nil {
 			return out, err
 		} else if ok {
 			requests.EarliestMS = &start
@@ -174,7 +176,15 @@ func (a *analyticsAPI) RetentionStatus(ctx context.Context) (dto.DataRetentionSt
 		rollupErr = strings.TrimPrefix(rollupErr+"; token usage: "+last.usageRollupErr, "; ")
 	}
 	out.Rollup = dto.DataRetentionPass{AtMS: passMS(last.rollupAt), Error: rollupErr}
-	out.UsageFlush = dto.UsageFlush{AtMS: passMS(last.flushAt), Rows: last.flushRows, MS: last.flushMS, Error: last.flushErr}
+	out.UsageFlush = dto.UsageFlush{AtMS: passMS(last.flushAt), Rows: last.flushRows, MS: last.flushMS, Error: last.flushErr, LateRows: last.lateRows,
+		UnresolvedWrites: last.unresolvedWrites, UnresolvedSinceMS: passMS(last.unresolvedSince)}
+	metered, err := a.store.MeteringState(ctx, now.UnixMilli(), a.ops.liveSinceMS)
+	if err != nil {
+		return out, err
+	}
+	out.Metering = dto.MeteringStatus{FirstPeriodMS: metered.FirstPeriodMS, ClosedThroughMS: metered.ClosedThroughMS, HourMS: metered.HourMS, CardSamples: metered.CardSamples,
+		PartialSamples: metered.PartialSamples, MinuteKeyLeadMS: metered.MinuteKeyLeadMS,
+		DroppedPendingRows: metered.DroppedRows, DroppedLatestRecordedHourMS: metered.DroppedLatestRecordedHourMS}
 	return out, nil
 }
 

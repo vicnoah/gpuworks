@@ -196,6 +196,30 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 		strings.TrimSpace(rec.Body.String()) != `{"bundles":[],"limits":{"default_window_seconds":3600,"max_window_seconds":604800,"max_nodes":64,"max_instances":64,"keep_days":7}}` {
 		t.Fatalf("empty list = %d %s", rec.Code, rec.Body.String())
 	}
+	// No leadership term has begun: no collection starts, and the answer
+	// says to ask again.
+	if rec := call(admin, http.MethodPost, "/api/v1/diagnostics/bundles", `{"doctor":false}`); rec.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rec.Body.String(), `"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED"`) {
+		t.Fatalf("start between terms = %d %s", rec.Code, rec.Body.String())
+	}
+	termCtx, endTerm := context.WithCancel(context.Background())
+	termDone := make(chan struct{})
+	go func() {
+		defer close(termDone)
+		manager.RunTerm(termCtx, time.Second)
+	}()
+	t.Cleanup(func() { endTerm(); <-termDone })
+	for begun := time.Now().Add(5 * time.Second); ; {
+		// A request refused before anything starts tells when the term holds.
+		rec := call(admin, http.MethodPost, "/api/v1/diagnostics/bundles", `{"deployment_ids":[42]}`)
+		if rec.Code != http.StatusServiceUnavailable {
+			break
+		}
+		if time.Now().After(begun) {
+			t.Fatalf("the term did not begin: %s", rec.Body.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	for body, want := range map[string]string{
 		`nope`:                            `"code":"DIAGNOSTICS_BUNDLE_INVALID"`,
 		`{"from":"yesterday"}`:            `"params":{"field":"window"}`,
@@ -244,6 +268,36 @@ func TestDiagnosticsBundleRoutes(t *testing.T) {
 	}
 	if rec := call(admin, http.MethodGet, "/api/v1/diagnostics/bundles", ""); !strings.Contains(rec.Body.String(), `"id":"`+started.ID+`"`) {
 		t.Fatalf("list = %s", rec.Body.String())
+	}
+}
+
+// A failed collection carries its code beside the English text; one from a
+// manifest written before the code key has the text alone.
+func TestDiagnosticsBundleFailureWire(t *testing.T) {
+	for manifest, want := range map[string]string{
+		`{"id":"b1","created_at":"2026-12-08T10:00:00Z","finished_at":"2026-12-08T10:00:09Z","from":"2026-12-08T09:00:00Z","to":"2026-12-08T10:00:00Z",` +
+			`"state":"failed","code":"DIAGNOSTICS_COLLECTION_TERM_ENDED","error":"this server stopped leading before the diagnostics collection finished; start a new collection","items":[]}`: `{"id":"b1","requested_by":"","created_at":"2026-12-08T10:00:00Z","finished_at":"2026-12-08T10:00:09Z",` +
+			`"from":"2026-12-08T09:00:00Z","to":"2026-12-08T10:00:00Z","deployment_ids":[],"instance_uuids":[],"node_uuids":[],"doctor":false,"state":"failed",` +
+			`"code":"DIAGNOSTICS_COLLECTION_TERM_ENDED","error":"this server stopped leading before the diagnostics collection finished; start a new collection","size_bytes":0,"items":[]}`,
+		`{"id":"b2","created_at":"2026-11-02T10:00:00Z","from":"2026-11-02T09:00:00Z","to":"2026-11-02T10:00:00Z","state":"failed","error":"no space left on device","items":[]}`: `{"id":"b2","requested_by":"","created_at":"2026-11-02T10:00:00Z",` +
+			`"from":"2026-11-02T09:00:00Z","to":"2026-11-02T10:00:00Z","deployment_ids":[],"instance_uuids":[],"node_uuids":[],"doctor":false,"state":"failed",` +
+			`"error":"no space left on device","size_bytes":0,"items":[]}`,
+	} {
+		var b diagnostics.Bundle
+		if err := json.Unmarshal([]byte(manifest), &b); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(bundleDTO(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(raw) != want {
+			t.Fatalf("bundle =\n%s\nwant\n%s", raw, want)
+		}
+		var back dto.DiagnosticsBundle
+		if err := json.Unmarshal(raw, &back); err != nil || back.Code != b.Code || back.Error != b.Error {
+			t.Fatalf("round trip = %+v, %v", back, err)
+		}
 	}
 }
 

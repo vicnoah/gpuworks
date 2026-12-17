@@ -172,7 +172,7 @@ func TestDisableDeletesSessionsAndRefusesEveryCredentialUntilEnabled(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(u.ID, "alice-token", "write", nil)
+	token, _, err := st.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "alice-token", "write", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestOnlyAValidCredentialLearnsItsOwnerIsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(u.ID, "dora-token", PlatformTokenWrite, nil)
+	token, _, err := st.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "dora-token", PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestADisabledOwnersRefusalIsNotCached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(u.ID, "erin-token", PlatformTokenRead, nil)
+	token, _, err := st.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "erin-token", PlatformTokenRead, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

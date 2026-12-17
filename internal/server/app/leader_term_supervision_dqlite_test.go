@@ -188,14 +188,14 @@ func TestALostTermIsRecordedWithinTheDrainLimit(t *testing.T) {
 			close(release)
 		}
 	}
-	stuck := leaderterm.Leader("stuck_final_write", func(ctx context.Context) {
+	stuck := leaderterm.Leader("stuck_final_write", leaderterm.Forgets("a test worker keeps nothing between terms"), func(ctx context.Context) {
 		<-ctx.Done()
 		<-release // the final write that does not return
 	})
 	const limit = 100 * time.Millisecond
 	s := supervise(t, func(context.Context) (bool, error) { return leading.Load(), nil },
 		termTiming{interval: 5 * time.Millisecond, observation: time.Second, drainLimit: limit},
-		stuck, leaderterm.Leader("prompt", blockUntilCancelled))
+		stuck, leaderterm.Leader("prompt", leaderterm.Forgets("a test worker keeps nothing between terms"), blockUntilCancelled))
 	t.Cleanup(free) // runs before the supervisor's cleanup
 	if !s.role(t) {
 		t.Fatal("the term did not begin with a gain")
@@ -262,7 +262,7 @@ func TestAFailedObservationKeepsTheTermWhileTheRoleIsFresh(t *testing.T) {
 				}
 				return true, nil
 			}
-			s := supervise(t, observe, termTiming{interval: 5 * time.Millisecond, observation: time.Second, tolerance: tc.tolerance}, leaderterm.Leader("w", blockUntilCancelled))
+			s := supervise(t, observe, termTiming{interval: 5 * time.Millisecond, observation: time.Second, tolerance: tc.tolerance}, leaderterm.Leader("w", leaderterm.Forgets("a test worker keeps nothing between terms"), blockUntilCancelled))
 			s.role(t)
 			s.watch.waitStarted(t, []string{"w"}, 1)
 			tc.then(&state)
@@ -339,7 +339,7 @@ func TestOneTimedOutObservationKeepsTheTerm(t *testing.T) {
 	}{{1, false}, {2, true}} {
 		t.Run(map[bool]string{false: "one timeout", true: "two timeouts"}[tc.ends], func(t *testing.T) {
 			obs := &stallingObservation{}
-			s := supervise(t, obs.observe, productionTiming, leaderterm.Leader("w", blockUntilCancelled))
+			s := supervise(t, obs.observe, productionTiming, leaderterm.Leader("w", leaderterm.Forgets("a test worker keeps nothing between terms"), blockUntilCancelled))
 			if !s.role(t) {
 				t.Fatal("no gain")
 			}
@@ -380,7 +380,7 @@ func TestOneTimedOutObservationKeepsTheTerm(t *testing.T) {
 func TestAnAnswerNamingAnotherMemberEndsTheTermAtOnce(t *testing.T) {
 	var held atomic.Bool
 	observe := func(context.Context) (bool, error) { return !held.Load(), nil }
-	s := supervise(t, observe, productionTiming, leaderterm.Leader("w", blockUntilCancelled))
+	s := supervise(t, observe, productionTiming, leaderterm.Leader("w", leaderterm.Forgets("a test worker keeps nothing between terms"), blockUntilCancelled))
 	if !s.role(t) {
 		t.Fatal("no gain")
 	}

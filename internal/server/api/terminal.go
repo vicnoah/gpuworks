@@ -56,6 +56,14 @@ func terminalAgentDisconnected() *dto.ProductMessage {
 		Message: "the connection to the node was interrupted, so the terminal session ended; reconnecting opens a new shell"}
 }
 
+// terminalInputFailed is the cause of a session the agent ended because the
+// shell's pty took no more input (proto.TermExitInputFailed): the shell's
+// side ended it, the connection to the node stands.
+func terminalInputFailed() *dto.ProductMessage {
+	return &dto.ProductMessage{Code: ErrorTerminalInputFailed,
+		Message: "the shell on the node stopped taking input, so the terminal session ended; reconnecting opens a new shell"}
+}
+
 // terminalAccessEnded is the cause of a session the server ended because its
 // caller may no longer open the terminal: told so, a revocation does not read
 // as a lost connection that Reconnect would mend.
@@ -351,7 +359,13 @@ func pumpAgentToClient(ctx context.Context, tw *termWriter, stream net.Conn, ses
 			if err != nil {
 				return webterm.ReasonShellExited
 			}
-			writeTermMsg(ctx, tw, termServerMsg{Type: "exit", Code: &code, Reason: reason})
+			msg := termServerMsg{Type: "exit", Code: &code, Reason: reason}
+			if reason == proto.TermExitInputFailed {
+				msg.Reason, msg.Cause = "", terminalInputFailed()
+				writeTermMsg(ctx, tw, msg)
+				return webterm.ReasonInputFailed
+			}
+			writeTermMsg(ctx, tw, msg)
 			return webterm.ReasonShellExited
 		default:
 			// Ignore unknown frame types so a newer agent stays compatible.

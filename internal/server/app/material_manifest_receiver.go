@@ -100,18 +100,17 @@ func verifyReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, r
 	if err != nil {
 		return materialManifest{}, err
 	}
-	digests := make([]string, 0, len(manifest.Files))
-	verified := make(map[string]bool, len(manifest.Files))
-	for _, file := range manifest.Files {
-		if !verified[file.SHA256] {
-			verified[file.SHA256] = true
-			digests = append(digests, file.SHA256)
-		}
+	// The master key and the member identity have no canonical copy on any
+	// member: the receiver checks its own master key at its consumer path
+	// and keeps its own identity (ADR 0148 decision 1).
+	copied := copiedMaterialFiles(manifest)
+	digests := make([]string, 0, len(copied))
+	for _, file := range copied {
+		digests = append(digests, file.SHA256)
 	}
 	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
 		return materialManifest{}, fmt.Errorf("manifest material is not indexed locally: %w", err)
 	}
-	clear(verified)
 	masterSeen := false
 	for _, file := range manifest.Files {
 		if file.Class == MaterialMasterSecret && file.Path == "master.key" {
@@ -120,14 +119,12 @@ func verifyReceivedMaterialManifestBytes(ctx context.Context, st *store.Store, r
 				return materialManifest{}, fmt.Errorf("installed master secret differs from the source manifest: %w", err)
 			}
 		}
-		if verified[file.SHA256] {
-			continue
-		}
+	}
+	for _, file := range copied {
 		path := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
 		if err := verifyReceivedMaterial(ctx, path, file.SHA256, file.Bytes); err != nil {
 			return materialManifest{}, fmt.Errorf("%s material differs locally: %w", file.Class, err)
 		}
-		verified[file.SHA256] = true
 	}
 	if !masterSeen {
 		return materialManifest{}, errors.New("material manifest omits the installed master secret")
@@ -185,7 +182,7 @@ func checkReceivedMaterialRows(ctx context.Context, st *store.Store, receiver *m
 			if nothingAtCanonicalPaths(receiver, missing) {
 				return fmt.Errorf("%w: material replica index is missing an expected digest", errMaterialNeverReceived)
 			}
-			return errors.New("material replica index is missing an expected digest")
+			return errMaterialIndexPending
 		}
 	}
 	return nil
@@ -222,6 +219,16 @@ func verifyReceivedMaterial(ctx context.Context, path, digest string, size int64
 	started := candidateProofStart(ctx)
 	verifiedBytes := int64(0)
 	defer func() { candidateProofObserve(ctx, proofLocalHash, started, verifiedBytes) }()
+	if result, cached, err := cachedMaterialDigest(ctx, path, size); cached {
+		verifiedBytes = result.ReadBytes
+		if errors.Is(err, os.ErrNotExist) {
+			// As without the cache: a missing copy is a finding, never
+			// "not installed yet".
+			err = nil
+			result.Digest = ""
+		}
+		return cachedMaterialVerdict(ctx, result, err, digest, errors.New("received material digest differs"))
+	}
 	file, initial, err := openReceivedMaterial(path, size)
 	if err != nil {
 		return err

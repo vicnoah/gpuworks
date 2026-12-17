@@ -50,6 +50,7 @@ func addServedNode(t *testing.T, m *servedMember, name string, cards int) *serve
 	n.ran = countRuns(n.driver)
 	inventory := proto.NetInventory{Interfaces: []proto.NetInterface{{Name: "fake0", State: "up", Addrs: []string{"127.0.0.1/24"}}}, RDMAPorts: []proto.RDMAPort{}, Management: &proto.ManagementAddress{Interface: "fake0", IP: "127.0.0.1"}}
 	agent := agentapp.New(agentapp.Config{
+		NodeLogs:  agentapp.NoNodeLogs,
 		ServerURL: m.base(), Token: n.token, StateDir: n.state, Driver: n.driver, ForceDriver: runtime.DriverDocker,
 		Prober: testenv.NewFakeProber(gpus), DataLane: true,
 		NetworkInterfaceResolver: func(string) (string, error) { return "fake0", nil },

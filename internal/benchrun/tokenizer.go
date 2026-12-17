@@ -12,6 +12,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/pkg/bench/loadgen"
+	"gpuworks.ai/gpuworks/pkg/bench/metrics"
 	"gpuworks.ai/gpuworks/pkg/bench/tokenizer"
 )
 
@@ -20,35 +21,60 @@ import (
 // their local counts remain estimates, separate from endpoint-reported usage.
 func (e *execution) loadTokenizer(ctx context.Context) error {
 	e.dc.Mode = "estimate"
+	e.tokLoaded = ""
 	ref := strings.TrimSpace(e.run.TokenizerRef)
 	if ref != "" {
-		loaded, err := e.loadTokenizerRef(ctx, ref)
+		loaded, name, err := e.loadTokenizerRef(ctx, ref)
 		if err != nil {
 			e.hooks.Warn(proto.BenchmarkWarningTokenizerLoad)
 			return tokenizerLoadError(err)
 		}
-		e.tok, e.dc.Mode = loaded, "exact"
+		e.tok, e.tokLoaded, e.dc.Mode = loaded, name, "exact"
 	}
 	if (e.dc.Kind == "random" || e.dc.Kind == "agentic") && e.tok == nil {
 		return fmt.Errorf("%s token-length workload requires a tokenizer; select a model repository or upload tokenizer.json before evaluation", e.dc.Kind)
 	}
+	if e.tok == nil {
+		e.tokLoaded = metrics.TokenizerLoadedNone
+	}
 	return nil
 }
 
-// loadTokenizerRef loads ref. An engine reference asks the target itself
-// (tokenizer.LoadEngine); when the target does not serve tokenization and the
-// reference names a fallback, the fallback is loaded instead.
-func (e *execution) loadTokenizerRef(ctx context.Context, ref string) (*tokenizer.Tokenizer, error) {
+// loadTokenizerRef loads ref and says what it loaded, as the evidence names
+// it (metrics.EvidenceExecution.TokenizerLoaded). An engine reference asks
+// the target itself (tokenizer.LoadEngine); when the target does not serve
+// tokenization and the reference names a fallback, the fallback is loaded
+// instead, and the run is warned that its counts are not the engine's: the
+// configured reference alone reads the same either way.
+func (e *execution) loadTokenizerRef(ctx context.Context, ref string) (*tokenizer.Tokenizer, string, error) {
 	fallback, engine := tokenizer.IsEngineRef(ref)
 	if !engine {
-		return tokenizer.LoadRef(ctx, ref)
+		tok, err := e.loadPlainRef(ctx, ref)
+		return tok, ref, err
 	}
 	base, _ := loadgen.NormalizeBaseURL(e.run.Client.BaseURL)
 	tok, err := tokenizer.LoadEngine(ctx, tokenizer.Engine{HTTP: e.run.Client.HTTP, BaseURL: base, APIKey: e.run.Client.APIKey, Model: e.run.Model}, tokenizerSeed(e.run.ID))
 	if err == nil || fallback == "" || ctx.Err() != nil {
-		return tok, err
+		return tok, metrics.TokenizerLoadedEngine, err
 	}
-	return tokenizer.LoadRef(ctx, fallback)
+	tok, err = e.loadPlainRef(ctx, fallback)
+	if err == nil {
+		e.hooks.Warn(proto.BenchmarkWarningTokenizerEngineFallback)
+	}
+	return tok, fallback, err
+}
+
+// loadPlainRef loads a reference that is not the engine's: a file goes
+// through the run's TokenizerFile first, when it has one.
+func (e *execution) loadPlainRef(ctx context.Context, ref string) (*tokenizer.Tokenizer, error) {
+	if file, named := TokenizerFileRef(ref); named && e.run.TokenizerFile != nil {
+		path, err := e.run.TokenizerFile(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		ref = path
+	}
+	return tokenizer.LoadRef(ctx, ref)
 }
 
 // EngineTokenizerRef is the reference naming the target's own tokenizer

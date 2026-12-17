@@ -44,11 +44,11 @@ func TestPlaygroundTokenizeIsGuardedAsThePlaygroundChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readOnly, _, err := st.CreatePlatformToken(admin.ID, "reader", store.PlatformTokenRead, nil)
+	readOnly, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(admin.ID, "reader", store.PlatformTokenRead, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, _, err := st.CreatePlatformToken(admin.ID, "writer", store.PlatformTokenWrite, nil)
+	writer, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(admin.ID, "writer", store.PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

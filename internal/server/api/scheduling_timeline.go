@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"sort"
@@ -57,6 +58,9 @@ func (a *apiHandlers) schedulingTimeline(w http.ResponseWriter, r *http.Request)
 	invalid := func(field, reason string) {
 		writeProductError(w, http.StatusBadRequest, ErrorFieldInvalid, field+" "+reason, map[string]any{"field": field})
 	}
+	// The answer is kept and shared with other askers of the same range, so
+	// this asker leaving does not cut the reads short.
+	ctx := context.WithoutCancel(r.Context())
 	if a.d.SchedulingActivity == nil {
 		writeErr(w, http.StatusNotFound, ErrSchedulingActivityUnavailable)
 		return
@@ -87,7 +91,7 @@ func (a *apiHandlers) schedulingTimeline(w http.ResponseWriter, r *http.Request)
 			invalid("sharing", "is 1, and is asked for without node")
 			return
 		}
-		out, err := a.cachedSharingTimeline(now, rng.win)
+		out, err := a.cachedSharingTimeline(ctx, now, rng.win)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
@@ -99,7 +103,7 @@ func (a *apiHandlers) schedulingTimeline(w http.ResponseWriter, r *http.Request)
 		invalid("node", "names between 1 and "+strconv.Itoa(timelineMaxNodes)+" nodes")
 		return
 	}
-	out, err := a.cachedResidencyTimeline(uuids, rng, now)
+	out, err := a.cachedResidencyTimeline(ctx, uuids, rng, now)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -139,7 +143,7 @@ type timelineCard struct {
 	segs []dto.TimelineSegment
 }
 
-func (a *apiHandlers) residencyTimeline(uuids []string, rng timelineRange, now time.Time) (dto.SchedulingTimeline, error) {
+func (a *apiHandlers) residencyTimeline(ctx context.Context, uuids []string, rng timelineRange, now time.Time) (dto.SchedulingTimeline, error) {
 	out := dto.SchedulingTimeline{
 		Scope: dto.TimelineScopeNode, Window: rng.wire(), Windows: timelineOptions(nodeWindows),
 		Nodes: []dto.TimelineNode{}, Deployments: []dto.TimelineDeployment{}, SwitchesAvailable: rng.switchesKnown(now),
@@ -177,14 +181,14 @@ func (a *apiHandlers) residencyTimeline(uuids []string, rng timelineRange, now t
 	for i, node := range out.Nodes {
 		nodeUUIDs[i] = node.UUID
 	}
-	return a.fillTimeline(out, nodeUUIDs, cards, insts, events, from, to)
+	return a.fillTimeline(ctx, out, nodeUUIDs, cards, insts, events, from, to)
 }
 
 // fillTimeline derives the segments of the instances into the cards' lanes
 // and lists the stats of the deployments whose instances held them, counting
 // only those instances: their awake and present time from the same segments,
 // their yields and wakes from the scheduling activity's counts of the nodes.
-func (a *apiHandlers) fillTimeline(out dto.SchedulingTimeline, nodeUUIDs []string, cards map[uint]map[int]*timelineCard, insts []store.ResidencyInstance, events map[string][]store.ResidencyEvent, from, to time.Time) (dto.SchedulingTimeline, error) {
+func (a *apiHandlers) fillTimeline(ctx context.Context, out dto.SchedulingTimeline, nodeUUIDs []string, cards map[uint]map[int]*timelineCard, insts []store.ResidencyInstance, events map[string][]store.ResidencyEvent, from, to time.Time) (dto.SchedulingTimeline, error) {
 	type derived struct {
 		inst store.ResidencyInstance
 		segs []store.ResidencySegment
@@ -242,7 +246,7 @@ func (a *apiHandlers) fillTimeline(out dto.SchedulingTimeline, nodeUUIDs []strin
 	if out.SwitchesAvailable {
 		switches = a.d.SchedulingActivity.DeploymentsOnNodes(nodeUUIDs, from, to, depIDs)
 	}
-	out.Deployments, err = a.sharingRows(ids, func(id uint, _ store.ResidencyDeployment) (sharingFigures, bool) {
+	out.Deployments, err = a.sharingRows(ctx, ids, func(id uint, _ store.ResidencyDeployment) (sharingFigures, bool) {
 		awake, present := store.SegmentCoverage(segsOf[id])
 		return sharingFigures{ResidencySwitches: switches[id], awakeMS: awake, presentMS: present}, present > 0
 	}, from, to)

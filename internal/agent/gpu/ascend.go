@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,15 +282,75 @@ var ascendSharedDeviceNodes = []string{
 	"/dev/uburma",
 }
 
-// deviceNodeExists is the test seam for the check above; the offline suite
-// must not depend on what the build host happens to have under /dev. A
-// privileged container's own /dev is a copy made at container start, so a
-// device node created later (the driver finishing its init after the agent
-// started) is missing there; statTool checks the host's live /dev instead
-// when CLIs run on it.
-var deviceNodeExists = func(path string) bool {
+// resolveDeviceNodes returns the concrete device node paths for a host path:
+// single device nodes return []string{path}; directory-shaped device trees
+// (such as Ascend 950DT's /dev/uburma/udmac* and /dev/ummu/tid) are expanded
+// recursively to their sorted non-directory entries so nerdctl (which rejects
+// directory `--device` values with "not a device node") and Kubernetes CRI
+// device plugins receive concrete device paths. Missing paths and empty
+// directories return nil; directory read errors are logged as warnings.
+//
+// Overridden in tests so the offline suite does not depend on the build host's
+// /dev. Uses statTool/readDirTool so a containerized agent inspects the host's
+// live /dev.
+var resolveDeviceNodes = resolveHostDeviceNodes
+
+func resolveHostDeviceNodes(path string) []string {
+	fi, err := statTool(path)
+	if err != nil {
+		return nil
+	}
+	if !fi.IsDir() {
+		return []string{path}
+	}
+	const maxDeviceDirDepth = 8
+	var out []string
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > maxDeviceDirDepth {
+			slog.Warn("ascend device directory recursion limit reached", "vendor", accelerator.VendorAscend, "path", dir)
+			return
+		}
+		entries, err := readDirTool(dir)
+		if err != nil {
+			slog.Warn("failed to read ascend device directory", "vendor", accelerator.VendorAscend, "path", dir, "err", err)
+			return
+		}
+		for _, entry := range entries {
+			child := filepath.Join(dir, entry.Name())
+			isDir := entry.IsDir()
+			if !isDir && entry.Type()&os.ModeSymlink != 0 {
+				if cfi, err := statTool(child); err == nil && cfi.IsDir() {
+					isDir = true
+				}
+			}
+			if isDir {
+				walk(child, depth+1)
+				continue
+			}
+			out = append(out, child)
+		}
+	}
+	walk(path, 0)
+	sort.Strings(out)
+	return out
+}
+
+// hostPathExists is the test seam for optional host driver library paths
+// (such as /usr/lib64/urma on Ascend 950DT).
+var hostPathExists = func(path string) bool {
 	_, err := statTool(path)
 	return err == nil
+}
+
+func ascendOptionalHostMounts() []RuntimeMount {
+	var mounts []RuntimeMount
+	for _, m := range ascendOptionalDriverMounts {
+		if hostPathExists(m.Source) {
+			mounts = append(mounts, m)
+		}
+	}
+	return mounts
 }
 
 // ascendNerdctlDriverMounts are the host driver/DCMI paths that the Ascend
@@ -302,12 +363,19 @@ var deviceNodeExists = func(path string) bool {
 //
 // npu-smi is mounted from wherever the host has it: driver packages put it in
 // /usr/local/bin or /usr/local/sbin (openEuler 24.03, driver 25.5.1).
+// Generation-specific libraries (ascendOptionalDriverMounts, e.g. URMA on
+// Ascend 950DT) are appended read-only only when present on the host.
 func ascendNerdctlDriverMounts() []RuntimeMount {
 	smi := "/usr/local/bin/npu-smi"
 	if p, err := lookCLI("npu-smi"); err == nil && filepath.IsAbs(p) {
 		smi = p
 	}
-	return append([]RuntimeMount{{Source: smi, Target: smi, ReadOnly: true}}, ascendDriverMounts...)
+	opt := ascendOptionalHostMounts()
+	mounts := make([]RuntimeMount, 0, 1+len(ascendDriverMounts)+len(opt))
+	mounts = append(mounts, RuntimeMount{Source: smi, Target: smi, ReadOnly: true})
+	mounts = append(mounts, ascendDriverMounts...)
+	mounts = append(mounts, opt...)
+	return mounts
 }
 
 var ascendDriverMounts = []RuntimeMount{
@@ -315,6 +383,10 @@ var ascendDriverMounts = []RuntimeMount{
 	{Source: "/usr/local/Ascend/driver/lib64", Target: "/usr/local/Ascend/driver/lib64", ReadOnly: true},
 	{Source: "/usr/local/Ascend/driver/version.info", Target: "/usr/local/Ascend/driver/version.info", ReadOnly: true},
 	{Source: "/etc/ascend_install.info", Target: "/etc/ascend_install.info", ReadOnly: true},
+}
+
+var ascendOptionalDriverMounts = []RuntimeMount{
+	{Source: "/usr/lib64/urma", Target: "/usr/lib64/urma", ReadOnly: true},
 }
 
 // RuntimeInjectionForDriver implements DriverAwareInjector. A runtime where
@@ -339,6 +411,7 @@ func (p *AscendProber) RuntimeInjectionForDriver(indexes []int, target runtime.T
 		}
 		base.Env[accelerator.AscendEnvRTVisibleDevices] = visible
 		base.Env[accelerator.AscendEnvNPUVisible] = visible
+		base.Mounts = append(base.Mounts, ascendOptionalHostMounts()...)
 		return base
 	}
 	// A runtime with the vendor's plugin, or one nothing is known about,
@@ -353,8 +426,8 @@ func (p *AscendProber) RuntimeInjectionForDriver(indexes []int, target runtime.T
 		devices = append(devices, runtime.Device{Path: fmt.Sprintf("/dev/davinci%d", idx)})
 	}
 	for _, node := range ascendSharedDeviceNodes {
-		if deviceNodeExists(node) {
-			devices = append(devices, runtime.Device{Path: node})
+		for _, resolved := range resolveDeviceNodes(node) {
+			devices = append(devices, runtime.Device{Path: resolved})
 		}
 	}
 	return RuntimeInjection{
@@ -373,27 +446,66 @@ func (p *AscendProber) RuntimeInjectionForDriver(indexes []int, target runtime.T
 	}
 }
 
+// ascendChipTarget addresses one Ascend chip for `npu-smi <verb> -t <type>`
+// calls. Devices such as Ascend 950DT reject `-c` (exit 215); once a chip 0
+// call is rejected that way, omitChip stays set for the remaining calls on
+// that target so follow-up commands omit `-c` directly.
+type ascendChipTarget struct {
+	npu      int
+	chip     int
+	omitChip bool
+}
+
+func (t ascendChipTarget) args(verb, queryType string, extra ...string) []string {
+	args := []string{verb, "-t", queryType, "-i", strconv.Itoa(t.npu)}
+	if !t.omitChip {
+		args = append(args, "-c", strconv.Itoa(t.chip))
+	}
+	return append(args, extra...)
+}
+
+func (t *ascendChipTarget) run(ctx context.Context, runner ascendCommandRunner, verb, queryType string, extra ...string) (string, error) {
+	out, err := runner(ctx, t.args(verb, queryType, extra...)...)
+	if t.chip == 0 && !t.omitChip && npuRejectsChipFlag(out, err) {
+		t.omitChip = true
+		out, err = runner(ctx, t.args(verb, queryType, extra...)...)
+	}
+	return out, err
+}
+
+func (t ascendChipTarget) manualSetDeviceShare() string {
+	return "npu-smi " + strings.Join(t.args("set", "device-share", "-d", "1"), " ")
+}
+
 // EnsureDeviceShare makes the host driver state required for more than one
 // logical container on a chip explicit and idempotent. Query and set address
 // the chip the device index names (-i <npu> -c <chip>): chip 0 of the card on
-// one-chip cards, the chip itself on multi-chip ones.
+// one-chip cards, the chip itself on multi-chip ones. Newer single-chip
+// devices such as Ascend 950DT reject -c (exit 215) and are retried with -i
+// alone.
 func (p *AscendProber) EnsureDeviceShare(ctx context.Context, index int) (bool, error) {
 	npu, chip := p.chipAddress(ctx, index)
-	target := []string{"-t", "device-share", "-i", strconv.Itoa(npu), "-c", strconv.Itoa(chip)}
-	manual := fmt.Sprintf("npu-smi set -t device-share -i %d -c %d -d 1", npu, chip)
-	out, err := runNPU(ctx, append([]string{"info"}, target...)...)
+	target := ascendChipTarget{npu: npu, chip: chip}
+	out, err := target.run(ctx, runNPU, "info", "device-share")
 	if err == nil && strings.Contains(strings.ToLower(out), "true") {
 		return false, nil
 	}
-	setOut, setErr := runNPU(ctx, append(append([]string{"set"}, target...), "-d", "1")...)
+	setOut, setErr := target.run(ctx, runNPU, "set", "device-share", "-d", "1")
 	if setErr != nil {
-		return false, fmt.Errorf("enable Ascend device-share for card %d: %w%s; run: %s", index, setErr, npuOutputDetail(setOut), manual)
+		return false, fmt.Errorf("enable Ascend device-share for card %d: %w%s; run: %s", index, setErr, npuOutputDetail(setOut), target.manualSetDeviceShare())
 	}
-	verified, verifyErr := runNPU(ctx, append([]string{"info"}, target...)...)
+	verified, verifyErr := target.run(ctx, runNPU, "info", "device-share")
 	if verifyErr != nil || !strings.Contains(strings.ToLower(verified), "true") {
-		return false, fmt.Errorf("Ascend device-share for card %d did not become enabled; run: %s", index, manual)
+		return false, fmt.Errorf("Ascend device-share for card %d did not become enabled; run: %s", index, target.manualSetDeviceShare())
 	}
 	return true, nil
+}
+
+func npuRejectsChipFlag(out string, err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(out), "does not support input parameter of -c")
 }
 
 func npuOutputDetail(out string) string {
@@ -408,21 +520,24 @@ func npuOutputDetail(out string) string {
 	return ": " + strings.Join(strings.Fields(out), " ")
 }
 
-// PartitionHardwareID returns the VDie ID format required by vcann-rt's
+// PartitionHardwareID returns the VDie/DDie ID format required by vcann-rt's
 // shared-memory ledger. Some driver-only 910B4 hosts reject the board query;
 // callers deliberately fall back to a stable physical-card identifier there.
 // The query addresses the chip the device index names, whose VDie differs
-// from its sibling's on a multi-chip card.
+// from its sibling's on a multi-chip card; Ascend 950DT rejects -c and reports
+// a DDie ID when queried with -i alone.
 func (p *AscendProber) PartitionHardwareID(ctx context.Context, index int) string {
 	npu, chip := p.chipAddress(ctx, index)
-	out, err := runNPUQuiet(ctx, "info", "-t", "board", "-i", strconv.Itoa(npu), "-c", strconv.Itoa(chip))
+	target := ascendChipTarget{npu: npu, chip: chip}
+	out, err := target.run(ctx, runNPUQuiet, "info", "board")
 	if err != nil {
 		return ""
 	}
 	for _, raw := range strings.Split(out, "\n") {
 		line := strings.TrimSpace(strings.Trim(raw, "|"))
 		key, value, ok := strings.Cut(line, ":")
-		if !ok || !strings.Contains(strings.ToLower(key), "vdie") {
+		lowerKey := strings.ToLower(key)
+		if !ok || (!strings.Contains(lowerKey, "vdie") && !strings.Contains(lowerKey, "ddie")) {
 			continue
 		}
 		return strings.Join(strings.Fields(strings.TrimSpace(value)), "-")

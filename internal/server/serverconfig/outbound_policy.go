@@ -266,6 +266,12 @@ func unsafeOutboundYAML(node *yaml.Node) bool {
 	return false
 }
 
+// OutboundPolicyRevision is the revision a client saves a policy against:
+// a digest of the policy's values alone, the same wherever it is kept.
+func OutboundPolicyRevision(restrict bool, hosts []string) string {
+	return outboundPolicyRevision(restrict, hosts)
+}
+
 func outboundPolicyRevision(restrict bool, hosts []string) string {
 	if hosts == nil {
 		hosts = []string{}

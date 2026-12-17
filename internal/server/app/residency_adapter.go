@@ -1,11 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/lifecycle"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/placewait"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/proxy"
@@ -38,6 +40,10 @@ type residencyAdapter struct {
 	// orders is the server's sleep and wake order lock (the controller's).
 	orders *lifecycle.Orders
 	now    func() time.Time
+	// look is what a tick's look at the cards charged more than they hold
+	// keeps for the next; it lives and ends with this adapter, which is one
+	// term's, and is used from the evaluator's loop alone.
+	look planning.OverlapLook
 }
 
 // Waiters are the deployments with requests held for their wake whose sleep a
@@ -193,7 +199,7 @@ func (a *residencyAdapter) Blocking(id uint) (automation.Blocking, error) {
 	if err != nil || len(refused) == 0 {
 		return automation.Blocking{}, err
 	}
-	targets, blockers, err := planning.YieldTargets(a.store, refused[:1])
+	targets, blockers, err := planning.YieldTargets(a.store, a.orders.Sightings(), refused[:1])
 	if err != nil {
 		return automation.Blocking{}, err
 	}
@@ -214,6 +220,7 @@ func (a *residencyAdapter) Blocking(id uint) (automation.Blocking, error) {
 		// Whether the holder is starting is its replica's own: another
 		// replica of its deployment starting does not hold this one back.
 		out.Holders[index].Starting = out.Holders[index].Starting || anyStarting(target.Members)
+		out.Holders[index].Waking = out.Holders[index].Waking || target.Waking
 	}
 	return out, nil
 }
@@ -241,13 +248,26 @@ func (a *residencyAdapter) Yield(id uint, instances []string, abort bool) (int, 
 	if err != nil {
 		return 0, err
 	}
-	level, refusal, err := planning.OrderSleep(a.store, dep, planning.SleepOrder{
-		Pref: dep.Policy().SleepLevel, Mode: mode, Instances: append([]string{}, instances...),
+	ordered, refusal, err := planning.OrderSleep(a.store, dep, planning.SleepOrder{
+		Pref: dep.Policy().SleepLevel, Mode: mode, Instances: append([]string{}, instances...), Whole: true,
+		Sightings: a.orders.Sightings(),
 	}, a.host)
 	if refusal != nil {
-		return 0, refusal.Err()
+		return 0, sleepRefusalErr(refusal)
 	}
-	return level, err
+	return ordered.Level, err
+}
+
+// sleepRefusalErr is a refused sleep order as the automation reads it: a
+// refusal because a wake has not landed is automation.ErrWakeLanding (and
+// keeps its code), which its sender waits out rather than records as a
+// failure.
+func sleepRefusalErr(refusal *planning.SleepRefusal) error {
+	err := refusal.Err()
+	if refusal.Code == messages.ErrorSleepWakeInFlight {
+		return fmt.Errorf("%w: %w", automation.ErrWakeLanding, err)
+	}
+	return err
 }
 
 // Drain stops (on) or resumes the gateway routing new requests to the

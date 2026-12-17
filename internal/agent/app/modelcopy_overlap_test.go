@@ -126,7 +126,7 @@ func assertNoModelTaskWaiting(t *testing.T, r *storageTestRuntime) {
 
 func modelWriterTask(key, target, acquisition, copySource, endpoint string) proto.ModelFileTask {
 	task := proto.ModelFileTask{
-		Key: key, TargetPath: target, DesiredState: "present", Acquisition: acquisition,
+		Key: key, RelPath: target, DesiredState: "present", Acquisition: acquisition,
 		Source: "huggingface", SourceID: "org/model", Revision: "main", Endpoint: endpoint,
 	}
 	if acquisition == proto.ModelAcquireCopy {
@@ -322,7 +322,7 @@ func TestReconcileReadOnlyTasksDoNotCancelWriter(t *testing.T) {
 			writeModel(t, target, "weights")
 			owner := startBlockedModelWriter(t, r, "owner", target, true)
 			task := proto.ModelFileTask{
-				Key: "reader", TargetPath: "org/model", DesiredState: "present",
+				Key: "reader", RelPath: "org/model", DesiredState: "present",
 				Acquisition: acquisition, TransferID: "peer-transfer",
 			}
 

@@ -45,9 +45,9 @@ func (p *replicatedWriterPool) BeginTx(ctx context.Context, options *sql.TxOptio
 	write := options == nil || !options.ReadOnly
 	tx, err := p.beginTx(ctx, options)
 	if err != nil {
-		return nil, p.guard.classify(err, write, false, "BEGIN")
+		return nil, p.guard.classify(err, write, false, stopCallClassOf(ctx), "BEGIN")
 	}
-	return &stopClassifiedTx{stopBoundTxPool: tx, guard: p.guard, write: write}, nil
+	return &stopClassifiedTx{stopBoundTxPool: tx, guard: p.guard, write: write, class: stopCallClassOf(ctx)}, nil
 }
 
 func (p *replicatedWriterPool) beginTx(ctx context.Context, options *sql.TxOptions) (stopBoundTxPool, error) {
@@ -173,7 +173,7 @@ func (t readOnlyTx) PrepareContext(ctx context.Context, query string) (*sql.Stmt
 // a transaction of its own, so that it carries the admission read too.
 func (p *replicatedWriterPool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	result, committing, err := p.exec(ctx, query, args...)
-	return result, p.guard.classify(err, true, committing, statementVerb(query))
+	return result, p.guard.classify(err, true, committing, stopCallClassOf(ctx), statementVerb(query))
 }
 
 // exec reports with its error whether the statement may have reached the
@@ -214,7 +214,7 @@ func (p *replicatedWriterPool) QueryContext(ctx context.Context, query string, a
 		return nil, errWriteNeedsTransaction
 	}
 	rows, err := p.DB.QueryContext(ctx, query, args...)
-	return rows, p.guard.classify(err, false, false, statementVerb(query))
+	return rows, p.guard.classify(err, false, false, stopCallClassOf(ctx), statementVerb(query))
 }
 
 func (p *replicatedWriterPool) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {

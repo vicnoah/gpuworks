@@ -98,6 +98,12 @@ func verifySource(ctx context.Context, in verifyInput, source string) error {
 	for _, f := range index.Server.Files {
 		files = append(files, f.File)
 	}
+	if index.ImageCatalogV8 != nil {
+		files = append(files, index.ImageCatalogV8.File)
+	}
+	if index.ImageCatalogV7 != nil {
+		files = append(files, index.ImageCatalogV7.File)
+	}
 	if index.ImageCatalogV6 != nil {
 		files = append(files, index.ImageCatalogV6.File)
 	}

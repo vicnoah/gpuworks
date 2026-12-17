@@ -90,6 +90,30 @@ func authorizeEnrollmentMaterial(bundle *enrollmentBundle, st *store.Store, next
 // remains a fresh majority-confirmed write; only the wait is shortened.
 const materialAuthorizationGrantTimeout = 1500 * time.Millisecond
 
+// materialMemberRequestShape answers whether r has the shape every member
+// material request has: no query, a client certificate on this TLS
+// connection and, when emptyBody, no body. It answers the request itself
+// when not.
+func materialMemberRequestShape(w http.ResponseWriter, r *http.Request, emptyBody bool) bool {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		http.Error(w, "invalid material request", http.StatusBadRequest)
+		return false
+	}
+	if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		http.Error(w, "member authentication required", http.StatusUnauthorized)
+		return false
+	}
+	if emptyBody {
+		// Bootstrap reads take no body, bearer token, CSR, or claimed fingerprint.
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1))
+		if err != nil || len(body) != 0 {
+			http.Error(w, "material request must be empty", http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
+}
+
 func authorizeEnrollmentMember(bundle *enrollmentBundle, st *store.Store, emptyBody bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" || r.URL.ForceQuery {

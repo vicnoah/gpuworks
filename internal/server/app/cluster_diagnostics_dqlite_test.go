@@ -113,7 +113,7 @@ func diagnosticsMemberAt(t *testing.T, f *closedFactsTLSFixture, now time.Time, 
 		t.Fatal(err)
 	}
 	local.LogFile = logFile
-	server, err := newClosedFactsEnrollmentServer(f.bundle, f.session, local, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	server, err := newClosedFactsEnrollmentServer(f.bundle, f.session, local, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

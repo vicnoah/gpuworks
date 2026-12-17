@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestACollectionThatCannotBeSavedStillShowsWhyItFailed: on a full disk the
@@ -17,6 +18,7 @@ func TestACollectionThatCannotBeSavedStillShowsWhyItFailed(t *testing.T) {
 		t.Skip("needs a directory this process cannot write")
 	}
 	m, _, _ := newManager(t)
+	termForCollections(t, m, time.Second)
 	logFile := filepath.Join(t.TempDir(), "server.log")
 	_ = os.WriteFile(logFile, nil, 0o600)
 	m.SetSources(&fakeSources{logFile: logFile})

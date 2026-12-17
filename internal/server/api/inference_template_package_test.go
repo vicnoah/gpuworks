@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -86,6 +87,30 @@ func TestImportInferenceTemplatePackagePersistsContentAddressedAssets(t *testing
 	}
 	if len(detail.Specs) != 1 || len(detail.Specs[0].Assets) != 1 || detail.Specs[0].Assets[0].SizeBytes != int64(len(asset)) {
 		t.Fatalf("detail asset facts=%+v", detail.Specs)
+	}
+
+	// Reassemble from the installed spec, including its documentation and asset.
+	selected := httptest.NewRecorder()
+	handler.exportTemplate(selected, httptest.NewRequest(http.MethodGet, "/api/v1/inference-templates/export?model_id=acme/asset-model&spec_source=user&spec_name=asset", nil))
+	if selected.Code != http.StatusOK {
+		t.Fatalf("selected spec export %d: %s", selected.Code, selected.Body)
+	}
+	target := newOfficialCatalogRun(t)
+	imported := target.do(http.MethodPost, "/api/v1/inference-templates/import", selected.Body.Bytes())
+	if imported.Code != http.StatusOK {
+		t.Fatalf("import exported spec %d: %s", imported.Code, imported.Body)
+	}
+	restored, err := target.store.InferenceModelByModelID(model.ModelID)
+	if err != nil || len(restored.Specs) != 1 || restored.Specs[0].Name != "asset" {
+		t.Fatalf("restored spec missing: %v", err)
+	}
+	got, err = target.packages.ReadAsset(restored.Specs[0].PackageDigest, restored.ModelID, "assets/serve.py")
+	if err != nil || !bytes.Equal(got, asset) {
+		t.Fatalf("restored asset=%q err=%v", got, err)
+	}
+	readme, err = target.packages.ReadDocumentation(restored.PackageDigest, restored.ModelID, "README.zh-CN.md")
+	if err != nil || string(readme) != "# 本地使用说明\n" {
+		t.Fatalf("restored readme=%q err=%v", readme, err)
 	}
 
 	exportRouter := chi.NewRouter()
@@ -266,6 +291,11 @@ func TestSameNamedBuiltInAndUserSpecsReadAssetsFromTheirOwnPackages(t *testing.T
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s asset=%q want=%q err=%v", source, got, want, err)
 		}
+	}
+	// Both owners use the same relative path for different bytes. A flat
+	// package cannot silently choose the file belonging to either owner.
+	if files, err := handler.inferenceTemplateFiles(*stored, modelID); err == nil || files != nil || !strings.Contains(err.Error(), "assets/launch.py") {
+		t.Fatalf("conflicting assets should require a narrower selection: %v", err)
 	}
 	// A deployment naming the user spec runs the user spec, whose assets are
 	// the ones its own package holds (read above).

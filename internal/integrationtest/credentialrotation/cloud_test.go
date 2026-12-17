@@ -109,6 +109,7 @@ func (c *cloudFixture) install(ctx context.Context, req provision.SSHInstallRequ
 	driver := testenv.NewFakeDriver("docker")
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	ag := agentapp.New(agentapp.Config{
+		NodeLogs:  agentapp.NoNodeLogs,
 		ServerURL: req.ServerURL, Token: req.Token, StateDir: c.t.TempDir(), Driver: driver, ForceDriver: "docker", DataLane: true,
 		Prober: testenv.NewFakeProber([]proto.GPUInfo{{Index: 0, UUID: "GPU-" + req.Target, Name: "A100", Vendor: "nvidia", PCIeBDF: "0000:01:00.0", MemoryTotalBytes: 80 << 30, Healthy: true}}),
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))

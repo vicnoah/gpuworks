@@ -109,10 +109,19 @@ test("shortening asks first, names what shrinks, and cancelling saves nothing", 
   assert.ok(within(dialog).getByText(new RegExp(d.fields.logs_hours)));
   await user.click(within(dialog).getAllByRole("button", { name: locale.settings.common.cancel }).at(-1)!);
   assert.equal(puts.length, 0);
+  // antd keeps the cancelled dialog in the page through its exit animation,
+  // which never ends under jsdom, with pointer-events: none. Its buttons are
+  // there before the second save opens a dialog, so waiting for any confirm
+  // button could click the closing one (GWKS-964): wait for the new dialog.
+  const closing = new Set(screen.queryAllByRole("dialog", { hidden: true }));
   await user.click(screen.getByRole("button", { name: locale.settings.common.save }));
-  // antd keeps a closing dialog in the page through its exit animation.
-  await waitFor(() => assert.ok(screen.getAllByRole("button", { name: d.shrinkOk }).length > 0));
-  await user.click(screen.getAllByRole("button", { name: d.shrinkOk }).at(-1)!);
+  const reopened = await waitFor(() => {
+    const open = screen.getAllByRole("dialog").filter((el) => !closing.has(el));
+    assert.equal(open.length, 1, "the second save opens one new dialog");
+    return open[0];
+  });
+  assert.ok(within(reopened).getByText(new RegExp(d.fields.logs_hours)));
+  await user.click(within(reopened).getByRole("button", { name: d.shrinkOk }));
   await waitFor(() => assert.equal(puts.length, 1));
   assert.equal(puts[0].logs_hours, 48);
 });

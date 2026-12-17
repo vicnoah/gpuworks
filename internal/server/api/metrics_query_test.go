@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -16,8 +17,9 @@ import (
 // records the parsed window so tests can assert handler-side parameter rules.
 func newMetricsQueryHandler(recorder func(metric string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error)) *apiHandlers {
 	return &apiHandlers{d: Deps{
-		MetricsQuery: func(metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error) {
-			return recorder(metric, startMS, endMS, stepMS)
+		MetricsQuery: func(_ context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsAnswer, error) {
+			series, err := recorder(metric, startMS, endMS, stepMS)
+			return MetricsAnswer{Series: series}, err
 		},
 	}}
 }
@@ -140,7 +142,7 @@ func TestLogsSearchPlumbsTimeBounds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var got LogsFilter
 			handler := &apiHandlers{d: Deps{
-				LogsSearch: func(f LogsFilter) (LogsPage, error) {
+				LogsSearch: func(_ context.Context, f LogsFilter) (LogsPage, error) {
 					got = f
 					return LogsPage{Items: []LogEntry{}}, nil
 				},
@@ -174,7 +176,7 @@ func TestLogsSearchPlumbsTimeBounds(t *testing.T) {
 }
 
 func TestLogsSearchRejectsInvertedWindow(t *testing.T) {
-	handler := &apiHandlers{d: Deps{LogsSearch: func(LogsFilter) (LogsPage, error) {
+	handler := &apiHandlers{d: Deps{LogsSearch: func(context.Context, LogsFilter) (LogsPage, error) {
 		return LogsPage{}, nil
 	}}}
 	req := httptest.NewRequest("GET", "/api/v1/logs/search?q=boom&from=900&to=100", nil)
@@ -187,7 +189,7 @@ func TestLogsSearchRejectsInvertedWindow(t *testing.T) {
 
 func TestLogsSearchFlagsTruncation(t *testing.T) {
 	handler := &apiHandlers{d: Deps{
-		LogsSearch: func(f LogsFilter) (LogsPage, error) {
+		LogsSearch: func(_ context.Context, f LogsFilter) (LogsPage, error) {
 			// Truncation is the store's own call now (logstore.Result
 			// .Truncated) - simulate a full page with more rows behind it.
 			return LogsPage{Items: make([]LogEntry, f.Limit), Truncated: true}, nil
@@ -206,9 +208,9 @@ func TestLogsSearchFlagsTruncation(t *testing.T) {
 
 func TestMetricsQueryPassesLinkAndRoleMatchers(t *testing.T) {
 	var got map[string]string
-	handler := &apiHandlers{d: Deps{MetricsQuery: func(metric string, matchers map[string]string, startMS, endMS, stepMS int64) ([]dto.MonitorSeries, error) {
+	handler := &apiHandlers{d: Deps{MetricsQuery: func(_ context.Context, metric string, matchers map[string]string, startMS, endMS, stepMS int64) (MetricsAnswer, error) {
 		got = matchers
-		return []dto.MonitorSeries{}, nil
+		return MetricsAnswer{Series: []dto.MonitorSeries{}}, nil
 	}}}
 	req := httptest.NewRequest("GET", "/api/v1/metrics/query?metric=gpuworks_node_rdma_rx_bytes_per_sec&node=n1&iface=bond0&hca=mlx5_0:1&role=storage_sync&bogus=x", nil)
 	rec := httptest.NewRecorder()
@@ -272,8 +274,8 @@ func TestMetricsQueryUnknownMetricNamesTheClosestSeries(t *testing.T) {
 	query := func(metric string, data []dto.MonitorSeries) *httptest.ResponseRecorder {
 		h := &apiHandlers{d: Deps{
 			Monitor: &fakeMonitorService{catalog: catalog},
-			MetricsQuery: func(string, map[string]string, int64, int64, int64) ([]dto.MonitorSeries, error) {
-				return data, nil
+			MetricsQuery: func(context.Context, string, map[string]string, int64, int64, int64) (MetricsAnswer, error) {
+				return MetricsAnswer{Series: data}, nil
 			},
 		}}
 		rec := httptest.NewRecorder()
@@ -333,12 +335,12 @@ func TestMetricsQueryNamesTheNodes(t *testing.T) {
 	if err := st.DeleteNode("node-deleted"); err != nil {
 		t.Fatal(err)
 	}
-	h := &apiHandlers{d: Deps{Store: st, MetricsQuery: func(string, map[string]string, int64, int64, int64) ([]dto.MonitorSeries, error) {
-		return []dto.MonitorSeries{
+	h := &apiHandlers{d: Deps{Store: st, MetricsQuery: func(context.Context, string, map[string]string, int64, int64, int64) (MetricsAnswer, error) {
+		return MetricsAnswer{Series: []dto.MonitorSeries{
 			{Labels: map[string]string{"node": "node-a", "gpu": "1"}, Points: []dto.Point{{1000, 1}}},
 			{Labels: map[string]string{"node": "node-gone", "gpu": "0"}, Points: []dto.Point{{1000, 2}}},
 			{Labels: map[string]string{"node": "node-deleted", "gpu": "0"}, Points: []dto.Point{{1000, 3}}},
-		}, nil
+		}}, nil
 	}}}
 	rec := httptest.NewRecorder()
 	h.metricsQuery(rec, httptest.NewRequest("GET", "/api/v1/metrics/query?metric=gpuworks_gpu_utilization&range=1h", nil))

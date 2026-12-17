@@ -136,7 +136,7 @@ func TestEveryRefusalCodeCarriesRetryAfter(t *testing.T) {
 			t.Errorf("%s: %d, Retry-After %q (want %q), refusal %q", code, rec.Code, rec.Header().Get("Retry-After"), want, rec.Header().Get(businessRefusalHeader))
 		}
 	}
-	if persistent != 4 {
-		t.Fatalf("%d persistent codes in the list, want member_revoked, cluster_identity_conflict, target_not_current and forward_peer_not_admitted", persistent)
+	if persistent != 5 {
+		t.Fatalf("%d persistent codes in the list, want member_revoked, cluster_identity_conflict, cluster_data_superseded, target_not_current and forward_peer_not_admitted", persistent)
 	}
 }

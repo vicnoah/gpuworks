@@ -65,6 +65,20 @@ func TestApplyCurrentModelAPIContractOverridesTemplateContract(t *testing.T) {
 	}
 }
 
+// The health endpoint is the engine's, like its routes and probe: a model whose
+// operations are set must not reset it to /health.
+func TestApplyCurrentModelAPIContractKeepsTemplateHealth(t *testing.T) {
+	selection := &templateSelection{APIContract: json.RawMessage(`{"health_endpoint":"/v1/models","health_probe":"responds","operations":[{"type":"openai.chat"}]}`)}
+	applyCurrentModelAPIContract(selection, &store.Model{Operations: `[{"type":"openai.chat"}]`})
+	var got inferenceapi.Contract
+	if err := json.Unmarshal(selection.APIContract, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.HealthEndpoint != "/v1/models" || got.HealthProbe != inferenceapi.HealthProbeResponds {
+		t.Fatalf("health=%q probe=%q want the template's /v1/models responds (raw=%s)", got.HealthEndpoint, got.HealthProbe, selection.APIContract)
+	}
+}
+
 func TestFlatTemplateWeightSourcePrefersReachableNodeCopy(t *testing.T) {
 	st, err := store.Open(memdb.DSN(t, "flat_deployment_weight_source"), bus.New())
 	if err != nil {

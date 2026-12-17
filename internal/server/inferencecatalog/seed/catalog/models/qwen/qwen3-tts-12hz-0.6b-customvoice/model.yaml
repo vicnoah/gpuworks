@@ -64,12 +64,12 @@ specs:
         label:
           en: Language
           zh: 语言
-- name: bf16-vllm-ascend-a3-tts06
-  display_name_zh_cn: 910C (A3) · BF16 · 1 NPU
-  display_name_en: 910C (A3) · BF16 · 1 NPU
+- name: bf16-customvoice-0-6b-vllm-nvidia-turing
+  display_name_zh_cn: Turing · BF16
+  display_name_en: Turing · BF16
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cann9.1-a3-vllm-omni0.30.0-r3
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4
   weights:
     quantization: bf16
     sources:
@@ -81,20 +81,14 @@ specs:
         revision: 70b274883e68023af521a9199603192d58ccdd3f
   weight_bytes: 2498388392
   gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+    vendor: nvidia
+    cc: 7.5..7.9
   args:
   - --omni
-  - --deploy-config
-  - /vllm-workspace/vllm-omni/vllm_omni/deploy/qwen3_tts.yaml
-  env:
-    VLLM_WORKER_MULTIPROC_METHOD: spawn
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.count != 1: return reject(\"the measured\
-      \ recipe runs one device\")\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": 1, \"TP_SIZE\"\
-      : 1, \"SP_DEGREE\": 1}\n"
+  - --dtype
+  - float32
+  - --init-timeout
+  - '1800'
   api:
     health_endpoint: /health
     operations:
@@ -134,12 +128,12 @@ specs:
         label:
           en: Language
           zh: 语言
-- name: bf16-customvoice-0-6b-vllm-nvidia-turing
-  display_name_zh_cn: Turing · BF16
-  display_name_en: Turing · BF16
+- name: bf16-vllm-ascend-a3-tts06
+  display_name_zh_cn: 910C (A3) · BF16 · 1 NPU
+  display_name_en: 910C (A3) · BF16 · 1 NPU
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4
+  image: gpuworks/gpuworks-runner:cann9.1-a3-vllm-omni0.30.0-r3
   weights:
     quantization: bf16
     sources:
@@ -151,14 +145,20 @@ specs:
         revision: 70b274883e68023af521a9199603192d58ccdd3f
   weight_bytes: 2498388392
   gpus:
-    vendor: nvidia
-    cc: 7.5..7.9
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
   args:
   - --omni
-  - --dtype
-  - float32
-  - --init-timeout
-  - '1800'
+  - --deploy-config
+  - /vllm-workspace/vllm-omni/vllm_omni/deploy/qwen3_tts.yaml
+  env:
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.count != 1: return reject(\"the measured\
+      \ recipe runs one device\")\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": 1, \"TP_SIZE\"\
+      : 1, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

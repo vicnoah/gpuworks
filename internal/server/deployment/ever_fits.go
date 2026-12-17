@@ -61,7 +61,7 @@ func (s *Service) poolLaunch(req *dto.DeployRequest, engine deploy.Engine, model
 			Source:     planning.LaunchSourceFromRequest(req.Image, overrides, RequestResourceLayer(req)),
 			ModelMount: modelMount, ComponentMounts: componentMounts,
 			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy),
-			VRAMLimitBytes: int64(req.VRAMLimitGiB * (1 << 30)), PartitionBackend: partitionBackend,
+			VRAMLimitBytes: requestVRAMLimitBytes(req), PartitionBackend: partitionBackend,
 			APIContract: previewSelection.APIContract,
 			// A model larger than the storage's cache cap never fits; the
 			// storage's other refusals only wait (planning.Input.Unloaded).
@@ -143,6 +143,9 @@ func (s *Service) checkEverFits(ctx context.Context, reqs map[string][]string, b
 	}
 	if never.CardCount != nil {
 		return nil, cardCountError(never.CardCount, never.Node, never.Reason)
+	}
+	if never.Shapes == 1 && never.Reason.Code == scheduler.ReasonGPUUtilizationTooLow {
+		return nil, productError(messages.ErrorGPUUtilizationTooLow, never.Reason.Message, never.Reason.Params)
 	}
 	params := map[string]any{"pool": never.Pool, "shapes": never.Shapes}
 	if never.Node != "" {

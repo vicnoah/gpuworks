@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gpuworks.ai/gpuworks/internal/server/api"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/api"
 )
 
 func probeBusiness(ctx context.Context, httpAddr string, timeout time.Duration) string {
@@ -53,6 +55,9 @@ func observeBusiness(ctx context.Context, httpAddr string, timeout time.Duration
 	}
 	if strings.Contains(text, api.ErrorClusterClockSkew) {
 		return "closed: clock differs from the leader's", ""
+	}
+	if response.StatusCode == http.StatusServiceUnavailable && response.Header.Get(proto.RefusalHeader) == proto.RefusalDataSuperseded {
+		return "closed: data superseded by a restore of the cluster", ""
 	}
 	switch response.StatusCode {
 	case http.StatusOK:

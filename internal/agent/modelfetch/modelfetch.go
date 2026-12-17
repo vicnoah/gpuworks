@@ -150,7 +150,8 @@ func (f *Fetcher) List(ctx context.Context, revision string) ([]modelrepo.File, 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			retryAfter, throttled := ThrottleWait(err)
+			retryAfter, retry := download.Retryable(err)
+			_, throttled := ThrottleWait(err)
 			var timeout net.Error
 			if !throttled && (errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout())) {
 				timeouts++
@@ -161,7 +162,7 @@ func (f *Fetcher) List(ctx context.Context, revision string) ([]modelrepo.File, 
 			// retry for a short interruption, then prefer an available fallback;
 			// the last source and explicit throttle waits retain their patience.
 			stalled := timeouts >= StallsBeforeSwitch && f.at < len(f.order)-1
-			if stalled || (!throttled && !IsTransient(err)) || attempt >= maxAttempts {
+			if stalled || !retry || attempt >= maxAttempts {
 				// Whatever else this address answered - a missing repository,
 				// an error status, a portal page that does not parse, no
 				// answer at all - another address may still list it.
@@ -195,12 +196,8 @@ func (f *Fetcher) attempts() int {
 // 429 or 503 on a listing or a file), and how long it asked for (zero when
 // it did not say).
 func ThrottleWait(err error) (time.Duration, bool) {
-	if wait, ok := download.IsThrottled(err); ok {
-		return wait, true
-	}
-	var status *modelrepo.StatusError
-	if errors.As(err, &status) && status.Throttled() {
-		return status.RetryAfter, true
+	if answer, ok := download.AnswerOf(err); ok && answer.Throttled() {
+		return answer.Wait, true
 	}
 	return 0, false
 }
@@ -287,7 +284,7 @@ func (f *Fetcher) fetchFrom(ctx context.Context, candidate proto.ModelFetchCandi
 			}
 		} else {
 			stalls = 0
-			if !IsTransient(err) {
+			if _, retry := download.Retryable(err); !retry {
 				return fmt.Sprintf("failed: %s", address), err
 			}
 		}

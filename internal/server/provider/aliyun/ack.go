@@ -106,7 +106,7 @@ func (d *Driver) ListClusters(ctx context.Context, creds provider.Credentials) (
 		}
 		q := map[string]string{"page_number": strconv.Itoa(page), "page_size": strconv.Itoa(ackPageSize)}
 		if err := d.api.getROA(ctx, creds, csProduct, "DescribeClustersV1", "/api/v1/clusters", q, &resp); err != nil {
-			return nil, fmt.Errorf("list ACK clusters: %w", err)
+			return nil, fmt.Errorf("list ACK clusters: %w", credentialError(err))
 		}
 		all = append(all, resp.Clusters...)
 		if len(resp.Clusters) == 0 || len(all) >= resp.PageInfo.TotalCount {
@@ -129,7 +129,7 @@ func (d *Driver) ListClusters(ctx context.Context, creds provider.Credentials) (
 			NodePools []ackNodePool `json:"nodepools"`
 		}
 		if err := d.api.getROA(ctx, creds, csProduct, "DescribeClusterNodePools", "/clusters/"+c.ClusterID+"/nodepools", nil, &pools); err != nil {
-			return nil, fmt.Errorf("node pools of ACK cluster %s: %w", c.ClusterID, err)
+			return nil, fmt.Errorf("node pools of ACK cluster %s: %w", c.ClusterID, credentialError(err))
 		}
 		known, err := d.instanceTypes(ctx, creds, c.RegionID, pools.NodePools, types)
 		if err != nil {
@@ -231,7 +231,7 @@ func (d *Driver) instanceTypes(ctx context.Context, creds provider.Credentials, 
 			} `json:"InstanceTypes"`
 		}
 		if err := d.api.call(ctx, creds, ecsProduct, region, "DescribeInstanceTypes", params, &resp); err != nil {
-			return nil, fmt.Errorf("instance types in %s: %w", region, err)
+			return nil, fmt.Errorf("instance types in %s: %w", region, credentialError(err))
 		}
 		for _, t := range batch {
 			known[t] = ecsInstanceType{InstanceTypeID: t} // listed below if it exists

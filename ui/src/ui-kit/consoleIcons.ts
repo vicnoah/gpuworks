@@ -31,6 +31,7 @@ import Refresh01 from "@hugeicons/core-free-icons/Refresh01Icon";
 import ArrowDown01 from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowRight01 from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import User from "@hugeicons/core-free-icons/UserIcon";
+import Building03 from "@hugeicons/core-free-icons/Building03Icon";
 import View from "@hugeicons/core-free-icons/ViewIcon";
 import ViewOff from "@hugeicons/core-free-icons/ViewOffIcon";
 import Add01 from "@hugeicons/core-free-icons/Add01Icon";
@@ -77,6 +78,7 @@ export const ConsoleIcon = {
   slurm: createHugeIcon(Hierarchy),
   apiKeys: createHugeIcon(Key01),
   settings: createHugeIcon(Settings01),
+  tenants: createHugeIcon(Building03),
   notifications: createHugeIcon(Notification01),
   assistant: createHugeIcon(AiMagic),
   language: createHugeIcon(Global),

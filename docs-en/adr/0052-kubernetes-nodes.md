@@ -105,11 +105,19 @@ Verification: NVIDIA keeps the shape checked on real hardware with HAMi 2.11; th
 Consequences: no new persisted facts, and the messages between agent and server are unchanged; the agent runs one more exec in the hold container (through the node's containerd, the same as an exec into an instance container, needing no new RBAC). This item supersedes item 7's statement that Ascend's HAMi path was verified only with fixtures in the shape of HAMi's documentation: those fixtures matched the wrong registration annotation and card names.
 
 <!-- translation-source-sha256: 240b936fe8fc9715c8b58ec80e17cde3a30f1420577a68f81e058dfbd8563b9f # ADR 0052: Kubernetes Is Both a Node Source and a Runtime; Cards Are Borrowed from the kubelet on Demand -->
+
 <!-- translation-source-sha256: 9701eb3abc48efdff292e8cf2d64e2f177c0895a2e84c9e81a2307b41ce73d49 ## Background -->
+
 <!-- translation-source-sha256: b033e324f228d10fb7aea9a669dc4eed205f0436afd48c679f81ed6f3904271c ## Decisions -->
+
 <!-- translation-source-sha256: ed305ced42b7eef2d7c6fd4f70209d251e20a4569dfd94e6ff6a981047fda414 ## Trade-offs -->
+
 <!-- translation-source-sha256: 298ba7b5f9b16b22b1100edcec80f5b36ba8d2861039fa81b3ff20fe415f152e ## Consequences -->
+
 <!-- translation-source-sha256: 9d67a644c8e04095166777e0d03f1d916bc8efd2bbf4d1b6c79c48e403f9e6e2 ## Amendment (2026-11-12): Zero Vendor Configuration -->
+
 <!-- translation-source-sha256: fcae9041100df27a9970427686c572f231508c14aa15f14381d9b077df8544e0 ## Amendment (2026-11-12): AMD and Kunlunxin -->
+
 <!-- translation-source-sha256: 4b741b5caaf0424453288c2160d51e85e772ec8ca1750eec5e50a8bb32dd6470 ## Amendment (2026-11-14): Live Settings, AMD and PPU dGPU, NVIDIA CDI Soft Isolation, Events for Refused Enrollment -->
+
 <!-- translation-source-sha256: b2ffc77a57cc42ed56f31d7cf0b3c94300a105f50f37fba853e697638046a841 ## Amendment (2026-12-07): Borrowing Through HAMi per Vendor, and Checking the Container's Device Nodes after a Borrow -->

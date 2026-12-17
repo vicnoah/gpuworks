@@ -220,6 +220,20 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 				"enum":        pdmode.Names(),
 				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there.",
 			},
+			"multi_node": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []string{"nodes", "tp"},
+				"description": "Initial layout of an ordinary multi-node deployment. Each replica selects its own nodes.",
+				"properties": map[string]any{
+					"nodes":    map[string]any{"type": "integer", "minimum": 2},
+					"tp":       map[string]any{"type": "integer", "minimum": 1},
+					"pp":       map[string]any{"type": "integer", "minimum": 0},
+					"replicas": map[string]any{"type": "integer", "minimum": 0},
+				},
+			},
+			"pd_policy": map[string]any{
+				"type": "object", "additionalProperties": false, "description": "The gateway fallback and KV load failure choices for this PD mode.",
+				"properties": map[string]any{"fallback": map[string]any{"type": "string"}, "kv_load_failure": map[string]any{"type": "string"}},
+			},
 			"pd_roles": map[string]any{
 				"type":        "object",
 				"description": "The layout a PD-only spec is written for, by role (needs pd_mode): one instance's TP and PP, the nodes it spans and how many instances a deployment starts with. The deploy form starts from it.",
@@ -310,7 +324,23 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 				"additionalProperties": false,
 				"properties": map[string]any{
 					"health_endpoint": map[string]any{"type": "string", "description": "HTTP health path, e.g. /health."},
-					"tokenizer_ref":   map[string]any{"type": "string", "description": "Verified tokenizer repository, independent of weights: hf://org/repo@<40-hex-commit> or ms://org/repo@<40-hex-commit>. Used by benchmark auto resolution when no node vocabulary is available."},
+					"health_probe":    map[string]any{"type": "string", "enum": []any{"responds"}, "description": "responds: any HTTP answer below 500 from the health path counts as ready, for a service without a health endpoint. Absent: 200 is required."},
+					"routes": map[string]any{
+						"type":        "array",
+						"description": "Callable engines only: the engine's own HTTP interfaces, forwarded unread. Reachable at /serve/<served name><path>, and under /v1 when path starts with /v1/.",
+						"items": map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []string{"name", "path"},
+							"properties": map[string]any{
+								"name":     map[string]any{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$", "description": "lower_snake name, unique in the spec."},
+								"path":     map[string]any{"type": "string", "description": "Client-facing path; a trailing /* makes a prefix route."},
+								"upstream": map[string]any{"type": "string", "description": "Engine path; defaults to path. Ends in /* exactly when path does."},
+								"methods":  map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []any{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}}, "description": "Accepted methods; defaults to [POST]."},
+							},
+						},
+					},
+					"tokenizer_ref": map[string]any{"type": "string", "description": "Verified tokenizer repository, independent of weights: hf://org/repo@<40-hex-commit> or ms://org/repo@<40-hex-commit>. Used by benchmark auto resolution when no node vocabulary is available."},
 					"operations": map[string]any{
 						"type":        "array",
 						"description": "Declared inference operations; endpoints/modes get registry defaults.",

@@ -53,7 +53,8 @@ func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	handler, err := api.ClusterEnrollmentRouter(ctx, api.ClusterEnrollmentDeps{Store: st, Signer: signer, Issuer: bundle.issuer, PublicURL: bundle.info.PublicURL, StorageTier: bundle.info.StorageTier})
+	handler, err := api.ClusterEnrollmentRouter(ctx, api.ClusterEnrollmentDeps{Store: st, Signer: signer, Issuer: bundle.issuer, PublicURL: bundle.info.PublicURL, StorageTier: bundle.info.StorageTier,
+		Membership: clusterMembershipRoutes(st, bundle)})
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +86,7 @@ func prepareEnrollmentServerWithOwner(bundle *enrollmentBundle, st *store.Store,
 			return nil, err
 		}
 		receiver.log = log
+		receiver.digests = newMaterialDigestCache(receiver, log)
 		if err := recoverOrphanedMaterialTransfers(ctx, receiver); err != nil {
 			return nil, err
 		}
@@ -123,4 +125,5 @@ func (a *App) stopEnrollment() {
 		a.log.Warn("enrollment HTTPS forced shutdown", "err", err)
 	}
 	_ = a.enrollment.Wait()
+	a.releaseMaterialDigests(a.enrollment)
 }

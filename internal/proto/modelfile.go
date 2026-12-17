@@ -13,16 +13,8 @@ type ModelFileTask struct {
 	// a local storage, or a node cache). RelPath is relative to the task's
 	// storage root on that node (a shared storage's row, or a row not yet
 	// written), and must name something below it.
-	Path    string `json:"path,omitempty"`
-	RelPath string `json:"rel_path,omitempty"`
-	// TargetPath is Path or RelPath under the name servers and agents used
-	// before the two were split, and in the same either-or form: an agent
-	// told it apart by whether it was absolute. The server still fills it so
-	// an agent that predates Path/RelPath keeps working, and an agent still
-	// reads it when neither new field is set (a server that predates them).
-	// Remove it, with agent/app.legacyTaskTarget, once no agent or server
-	// older than the release that introduced Path/RelPath is supported.
-	TargetPath   string `json:"target_path"`
+	Path         string `json:"path,omitempty"`
+	RelPath      string `json:"rel_path,omitempty"`
 	DesiredState string `json:"desired_state"`  // present | absent
 	RateLimitKBs int    `json:"rate_limit_kbs"` // 0 = unlimited
 	// Candidates are the addresses a download is fetched from, in the order

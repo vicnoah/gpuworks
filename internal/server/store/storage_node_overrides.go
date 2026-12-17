@@ -123,14 +123,3 @@ func (s *Store) PatchStorageNodeOverrides(storageID uint, nodeIDs []uint, patch 
 	}
 	return &storage, nil
 }
-
-// deleteNodeStorageRecords removes selection, reports and pending operations
-// together with a deleted node, so no orphan can trigger later cache work.
-func deleteNodeStorageRecords(tx *gorm.DB, nodeID uint) error {
-	for _, entity := range []any{&StorageNode{}, &StorageNodeState{}, &StorageCacheOperation{}} {
-		if err := tx.Where("node_id = ?", nodeID).Delete(entity).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}

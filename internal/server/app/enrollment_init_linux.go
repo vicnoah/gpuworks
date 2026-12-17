@@ -62,6 +62,9 @@ func InitializeEnrollmentWithTier(ctx context.Context, cfg Config, listen, publi
 	if info, err := os.Lstat(cfg.DBPath + ".dqlite"); err != nil || !info.IsDir() {
 		return result, errors.New("cluster-init requires an existing native single-member database")
 	}
+	if err := refuseInstalledPlugins(cfg.DataDir); err != nil {
+		return result, err
+	}
 	master, err := enrollmentMasterSecret(cfg.DataDir)
 	if err != nil {
 		return result, err

@@ -21,13 +21,16 @@ import (
 type retiringLanes struct {
 	mu     sync.Mutex
 	byNode map[string]map[*yamux.Session]struct{}
+	// ids are the node ids of the UUIDs in byNode, for a deletion that
+	// names its nodes by id (Hub.KickNodes).
+	ids map[uint]string
 }
 
-func (r *retiringLanes) add(node string, lane *yamux.Session) {
+func (r *retiringLanes) add(node string, id uint, lane *yamux.Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byNode == nil {
-		r.byNode = map[string]map[*yamux.Session]struct{}{}
+		r.byNode, r.ids = map[string]map[*yamux.Session]struct{}{}, map[uint]string{}
 	}
 	lanes := r.byNode[node]
 	if lanes == nil {
@@ -35,17 +38,34 @@ func (r *retiringLanes) add(node string, lane *yamux.Session) {
 		r.byNode[node] = lanes
 	}
 	lanes[lane] = struct{}{}
+	if id != 0 {
+		r.ids[id] = node
+	}
 }
 
-func (r *retiringLanes) remove(node string, lane *yamux.Session) {
+func (r *retiringLanes) remove(node string, id uint, lane *yamux.Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if lanes := r.byNode[node]; lanes != nil {
 		delete(lanes, lane)
 		if len(lanes) == 0 {
 			delete(r.byNode, node)
+			delete(r.ids, id)
 		}
 	}
+}
+
+// nodesOf answers the UUIDs of the nodes ids that have lanes retiring.
+func (r *retiringLanes) nodesOf(ids map[uint]bool) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for id := range ids {
+		if node, ok := r.ids[id]; ok {
+			out = append(out, node)
+		}
+	}
+	return out
 }
 
 // closeNode closes every lane retiring for node, outside the index's lock;

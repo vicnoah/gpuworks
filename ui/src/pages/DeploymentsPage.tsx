@@ -1,4 +1,5 @@
 import { Button as DialogButton } from "../components/ui/button";
+import ClippedText from "../ui-kit/ClippedText";
 import { Checkbox } from "../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import { Notice } from "../ui-kit/Notice";
@@ -46,6 +47,7 @@ import { useCopy } from "../components/CopyButton";
 import { useCopyDeploymentExample } from "./useCopyDeploymentExample";
 import { migrateDeploymentColumnPrefs } from "./deploymentColumnPrefs";
 import { HealthCheckHelp, HealthTag } from "../components/DeploymentHealth";
+import DeploymentBatchActions, { type DeploymentBatchTarget } from "./DeploymentBatchActions";
 
 export { actualNodesDiffer, DeploymentRuntimeNodeLinks } from "./DeploymentDetailOverview";
 
@@ -105,6 +107,11 @@ export default function DeploymentsPage() {
     intervalMs: 8000,
   });
   const filtered = search.trim() !== "" || states.length > 0 || nodes.length > 0;
+  // The batch scope is this page's checked rows; another page, order or
+  // filter starts it again.
+  const [selected, setSelected] = useState<DeploymentBatchTarget[]>([]);
+  const stateFilter = states.join(","), nodeFilter = nodes.join(",");
+  useEffect(() => setSelected([]), [search, stateFilter, nodeFilter, sort, pagination.current, pagination.pageSize]);
   const routingPolicies = usePolling(api.routingPolicies, 0);
   const requested = Number(searchParams.get("deployment"));
   const detailId = Number.isInteger(requested) && requested > 0 ? requested : null;
@@ -221,12 +228,25 @@ export default function DeploymentsPage() {
         </>;
       },
     },
-    { key: "model", title: t("page.column.model"), width: 220, serverSort: true, render: (_: unknown, d: DeploymentListItem) => d.model_name || "—" },
+    {
+      key: "model",
+      title: t("page.column.model"),
+      width: 220,
+      serverSort: true,
+      render: (_: unknown, d: DeploymentListItem) => <ClippedText value={d.model_name} fallback="—" />,
+    },
     {
       key: "runtime",
       title: t("page.column.runtime"),
       width: 220,
-      render: (_: unknown, d: DeploymentListItem) => <><span>{d.engine || "—"}</span><Typography.Text type="secondary" className="resource-table-sub">{d.image || t("page.autoImage")}</Typography.Text></>,
+      render: (_: unknown, d: DeploymentListItem) => (
+        <>
+          <ClippedText value={d.engine} fallback="—" />
+          <ClippedText value={d.image} fallback={t("page.autoImage")} className="resource-table-sub" />
+          {/* The server's mark; the drawer explains it and offers the refresh. */}
+          {d.image_sources_outdated && <Typography.Text type="warning" className="resource-table-sub">{t("page.imageSourcesOutdated")}</Typography.Text>}
+        </>
+      ),
     },
     {
       key: "node",
@@ -273,7 +293,7 @@ export default function DeploymentsPage() {
     },
     { key: "health", title: <Space size={0}>{t("page.column.health")}<HealthCheckHelp /></Space>, width: 140, render: (_: unknown, d: DeploymentListItem) => <HealthTag health={d.health} /> },
     // A list row carries the replica counts; the detail lists the instances.
-    { key: "replicas", title: t("page.column.instances"), width: 160, align: "right", serverSort: true, render: (_: unknown, d: DeploymentListItem) => replicaCount(d) },
+    { key: "replicas", title: t("page.column.instances"), width: 160, serverSort: true, render: (_: unknown, d: DeploymentListItem) => replicaCount(d) },
     { key: "created_at", title: t("page.column.createdAt"), width: 180, serverSort: true, render: (_: unknown, d: DeploymentListItem) => formatTime(d.created_at) },
     {
       key: "action",
@@ -321,6 +341,16 @@ export default function DeploymentsPage() {
           sort={sort}
           onSortChange={setSort}
           onFiltersChange={setFilters}
+          toolbarExtra={<DeploymentBatchActions selected={selected} rows={data?.items ?? []} onClear={() => setSelected([])} onDone={() => { setSelected([]); refetch(); }} />}
+          rowSelection={{
+            selectedRowKeys: selected.map((d) => d.id),
+            onChange: (keys, rows) => setSelected((previous) => {
+              const byId = new Map(previous.map((target) => [target.id, target]));
+              for (const { id, name, served_name } of rows) byId.set(id, { id, name, served_name });
+              return keys.flatMap((key) => byId.get(Number(key)) ?? []);
+            }),
+            getCheckboxProps: (d) => ({ "aria-label": t("batch.selectDeployment", { name: d.name }) }),
+          }}
           toolbar={
             <Input.Search
               allowClear

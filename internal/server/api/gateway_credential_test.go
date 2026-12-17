@@ -94,25 +94,25 @@ func TestGatewayCredentialCheckAnswersAsTheGateway(t *testing.T) {
 			return token
 		}, benchexec.CredentialSessionEnded},
 		{"a live platform token", func() string {
-			full, _, err := st.CreatePlatformToken(dora.ID, "live", store.PlatformTokenWrite, nil)
+			full, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(dora.ID, "live", store.PlatformTokenWrite, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return full
 		}, ""},
 		{"a platform token past its expiry", func() string {
-			full, _, err := st.CreatePlatformToken(dora.ID, "expired", store.PlatformTokenWrite, &past)
+			full, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(dora.ID, "expired", store.PlatformTokenWrite, &past)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return full
 		}, benchexec.CredentialPlatformTokenInvalid},
 		{"a deleted platform token", func() string {
-			full, row, err := st.CreatePlatformToken(dora.ID, "deleted", store.PlatformTokenWrite, nil)
+			full, row, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(dora.ID, "deleted", store.PlatformTokenWrite, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.DeletePlatformToken(dora.ID, row.ID); err != nil {
+			if _, err := st.InTenant(store.DefaultTenantID).DeletePlatformToken(dora.ID, row.ID); err != nil {
 				t.Fatal(err)
 			}
 			return full
@@ -128,7 +128,7 @@ func TestGatewayCredentialCheckAnswersAsTheGateway(t *testing.T) {
 
 	// Locking, then disabling, the account refuses its platform token with
 	// that reason; its sign-in sessions end with the lock.
-	full, _, err := st.CreatePlatformToken(dora.ID, "owner-held", store.PlatformTokenWrite, nil)
+	full, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(dora.ID, "owner-held", store.PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestGatewayCredentialCheckThatCannotBeMadeIsNotANo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, _, err := st.CreatePlatformToken(admin.ID, "unread", store.PlatformTokenWrite, nil)
+	full, _, err := st.InTenant(store.DefaultTenantID).CreatePlatformToken(admin.ID, "unread", store.PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

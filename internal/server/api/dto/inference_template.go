@@ -30,6 +30,9 @@ type InferenceTemplateDetail struct {
 }
 
 type InferenceTemplate struct {
+	CanExport        bool `json:"can_export,omitempty"`
+	ExportSingleOnly bool `json:"export_single_only,omitempty"`
+
 	DetectedSupport   *InferenceDetectedSupport `json:"detected_support,omitempty"`
 	ID                uint                      `json:"id"`
 	ModelID           string                    `json:"model_id"`
@@ -76,7 +79,24 @@ type InferencePDRoleShape struct {
 	Units       int `json:"units"`
 }
 
+type InferencePDPolicy struct {
+	Fallback      string `json:"fallback,omitempty"`
+	KVLoadFailure string `json:"kv_load_failure,omitempty"`
+}
+
+type InferenceMultiNode struct {
+	Nodes    int `json:"nodes"`
+	TP       int `json:"tp"`
+	PP       int `json:"pp,omitempty"`
+	Replicas int `json:"replicas,omitempty"`
+}
+
 type InferenceSpecDTO struct {
+	CatalogChannel string `json:"catalog_channel,omitempty"`
+	CatalogVersion string `json:"catalog_version,omitempty"`
+
+	PDPolicy  *InferencePDPolicy  `json:"pd_policy,omitempty"`
+	MultiNode *InferenceMultiNode `json:"multi_node,omitempty"`
 	// PDMode is set on a spec deployed only as PD in that mode.
 	PDMode string `json:"pd_mode,omitempty"`
 	// PDRoles is the layout a PD-only spec is written for, by role: the
@@ -266,20 +286,57 @@ type InferenceTemplateSummary struct {
 	Models     int64 `json:"models"`
 }
 
+type TemplateChipArchitecturePreset struct {
+	ID           string   `json:"id"`
+	Architecture string   `json:"architecture"`
+	Value        string   `json:"value"`
+	Examples     []string `json:"examples,omitempty"`
+}
+
+type TemplateChipVendorProfile struct {
+	Vendor           string                           `json:"vendor"`
+	ExtraField       string                           `json:"extra_field,omitempty"`
+	ExtraRequired    bool                             `json:"extra_required,omitempty"`
+	AllowManualExtra bool                             `json:"allow_manual_extra,omitempty"`
+	Presets          []TemplateChipArchitecturePreset `json:"presets,omitempty"`
+}
+
 type TemplateChip struct {
-	Vendor       string  `json:"vendor"`
-	Name         string  `json:"name"`
-	CC           float64 `json:"cc,omitempty"`
-	Category     string  `json:"category"`
-	Architecture string  `json:"architecture"`
-	ArchID       string  `json:"arch_id,omitempty"`
+	Key          string   `json:"key"`
+	Vendor       string   `json:"vendor"`
+	Name         string   `json:"name"`
+	DisplayName  string   `json:"display_name"`
+	CC           float64  `json:"cc,omitempty"`
+	Category     string   `json:"category"`
+	Architecture string   `json:"architecture"`
+	ArchID       string   `json:"arch_id,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
 }
 
 type DetectedTemplateChip struct {
-	Vendor string `json:"vendor"`
-	Name   string `json:"name"`
-	CC     string `json:"cc,omitempty"`
-	ArchID string `json:"arch_id,omitempty"`
+	Key          string `json:"key"`
+	Vendor       string `json:"vendor"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"display_name,omitempty"`
+	CC           string `json:"cc,omitempty"`
+	ArchID       string `json:"arch_id,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
+}
+
+type TemplateChipMatchPreview struct {
+	Models     int64 `json:"models"`
+	Deployable int64 `json:"deployable"`
+}
+
+type TemplateChipResolution struct {
+	Status            string                      `json:"status"`
+	Chip              *DetectedTemplateChip       `json:"chip,omitempty"`
+	SuggestedChip     *TemplateChip               `json:"suggested_chip,omitempty"`
+	SuggestedVendor   string                      `json:"suggested_vendor,omitempty"`
+	SuggestedDetected bool                        `json:"suggested_detected,omitempty"`
+	MatchPreview      *TemplateChipMatchPreview   `json:"match_preview,omitempty"`
+	FieldErrors       map[string]string           `json:"field_errors,omitempty"`
+	VendorProfiles    []TemplateChipVendorProfile `json:"vendor_profiles,omitempty"`
 }
 
 // InferenceTemplateEvaluation is the answer of POST /inference-templates/evaluate:
@@ -298,4 +355,35 @@ type InferenceTemplateImportResult struct {
 	Models        int              `json:"models"`
 	PackageDigest string           `json:"package_digest"`
 	Warnings      []messages.Issue `json:"warnings,omitempty"`
+}
+
+type TemplateChannels struct {
+	Channels       []string `json:"channels"`
+	DefaultChannel string   `json:"default_channel"`
+}
+
+type OnlineTemplateList = List[OnlineTemplateSpec]
+
+// OnlineTemplates lists the compatible specs in the signed publication.
+type OnlineTemplates struct {
+	Channel string `json:"channel"`
+	OnlineTemplateList
+	CanImport     bool   `json:"can_import"`
+	Version       string `json:"version"`
+	PackageDigest string `json:"package_digest"`
+}
+
+type OnlineTemplateSpec struct {
+	ModelID         string `json:"model_id"`
+	SpecName        string `json:"spec_name"`
+	DisplayNameZHCN string `json:"display_name_zh_cn,omitempty"`
+	DisplayNameEN   string `json:"display_name_en,omitempty"`
+	Engine          string `json:"engine"`
+}
+
+type OnlineTemplateImported struct {
+	Channel    string `json:"channel"`
+	TemplateID uint   `json:"template_id"`
+	SpecName   string `json:"spec_name"`
+	Version    string `json:"version"`
 }

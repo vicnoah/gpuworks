@@ -27,6 +27,34 @@ specs:
   api:
     health_endpoint: /health
     operations: [{type: openai.chat, endpoint: /v1/chat/completions, mode: stream}]
+- name: bf16-vllm-ppu-40c06982
+  display_name_zh_cn: PPU · BF16
+  display_name_en: PPU · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-14B
+        revision: 40c069824f4251a91eefaf281ebe4c544efd3e18
+    - modelscope:
+        repo_id: Qwen/Qwen3-14B
+        revision: 6b837d17776dcf0f91d781839615d0271a065dc7
+  weight_bytes: 29536665640
+  gpus:
+    vendor: ppu
+    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+  args:
+  - --trust-remote-code
+  - --skip-mm-profiling
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
 - name: bf16-sglang-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16
   display_name_en: Ampere+ · BF16
@@ -109,34 +137,6 @@ specs:
     language: starlark
     resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
       : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-vllm-ppu-40c06982
-  display_name_zh_cn: PPU · BF16
-  display_name_en: PPU · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-14B
-        revision: 40c069824f4251a91eefaf281ebe4c544efd3e18
-    - modelscope:
-        repo_id: Qwen/Qwen3-14B
-        revision: 6b837d17776dcf0f91d781839615d0271a065dc7
-  weight_bytes: 29536665640
-  gpus:
-    vendor: ppu
-    name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
-  args:
-  - --trust-remote-code
-  - --skip-mm-profiling
   api:
     health_endpoint: /health
     operations:

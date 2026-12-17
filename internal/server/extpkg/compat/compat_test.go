@@ -90,7 +90,7 @@ func TestInstalledReadsCurrentManifests(t *testing.T) {
 		}
 	}
 	write("acme_a", "1.0.0", `{"created":"2026-11-18T00:00:00Z","files":[{"path":"locales/en.json","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","size":2}],"id":"acme_a","protocol":{"max":1,"min":1},"publisher":"acme","schema":1,"storage":{"ha":"shipped","kind":"sqlite","state_version":2},"version":"1.0.0"}`)
-	write("acme_b", "1.0.0", `{"min_core_hint":"v29.1","schema":2}`)
+	write("acme_b", "1.0.0", `{"min_core_hint":"v29.1","schema":3}`)
 	write("acme_c", "1.0.0", "")
 	pkgs, err := Installed(d)
 	if err != nil || len(pkgs) != 3 {

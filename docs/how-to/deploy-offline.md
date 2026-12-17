@@ -24,15 +24,31 @@
 先确定要哪些镜像：在镜像页「系统镜像」里按引擎（vLLM、SGLang 等）和加速卡找到版本，记下 tag，例如
 `cuda13.0-sglang0.5.21-r2`（完整引用是 `gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2`）。
 
-再从阿里云盘下载对应的归档，不需要装 Docker，网络不好时也比拉 Docker Hub 稳：
+> [!TIP]
+> **优先从阿里云盘直下离线归档**：外网机无需安装 Docker，弱网环境下也比拉取 Docker Hub 更稳定，且归档内已包含规范镜像引用，导入后无需重新打 tag。
+>
+> 下载地址：<https://bj20013.apps.aliyunfile.com/disk/s/pweW8krgZfw?domainId=bj20013>
 
-<https://bj20013.apps.aliyunfile.com/disk/s/pweW8krgZfw?domainId=bj20013>
+网盘按「引擎-框架」分目录存放，文件名格式为 `gpuworks-runner_<tag>_linux-<架构>.tar.gz`（按计算节点的 CPU 架构选 `amd64` 或 `arm64`，昇腾服务器多为 `arm64`，文件名中的 `910b`、`a3`、`310p`、`950` 表示芯片型号）：
 
-- 按「引擎-框架」分目录：`vllm-cuda/`、`sglang-cuda/`、`vllm-omni-cuda/`、`vllm-cann/`、`sglang-cann/`、`vllm-omni-cann/`、
-  `vllm-dtk/`、`sglang-dtk/`、`vllm-hggc/`、`sglang-hggc/`、`vllm-rocm/`，System One 决策模型的镜像在 `systemone-cuda/`。
-- 文件名是 `gpuworks-runner_<tag>_linux-<架构>.tar.gz`。按计算节点的 CPU 架构选 `amd64` 或 `arm64`（昇腾服务器多为 `arm64`）；
-  昇腾文件名里的 `910b`、`a3`、`310p`、`950` 是芯片型号。
-- 归档里已经是规范镜像引用，导入后不需要再打 tag。网盘上通常只有各系列的当前版本，其他版本见[用 Docker 自己导出镜像](#用-docker-自己导出镜像)。
+```filetree {title="阿里云盘离线镜像归档目录结构"}
+offline-images/
+├── vllm-cuda/          # NVIDIA CUDA · vLLM 镜像归档
+├── sglang-cuda/        # NVIDIA CUDA · SGLang 镜像归档
+├── vllm-omni-cuda/     # NVIDIA CUDA · vLLM-Omni 多模态镜像归档
+├── systemone-cuda/     # System One 决策模型镜像归档
+├── vllm-cann/          # 昇腾 CANN · vLLM 镜像归档（910b / a3 / 310p / 950）
+├── sglang-cann/        # 昇腾 CANN · SGLang 镜像归档
+├── vllm-omni-cann/     # 昇腾 CANN · vLLM-Omni 镜像归档
+├── vllm-dtk/           # 海光 DTK · vLLM 镜像归档
+├── sglang-dtk/         # 海光 DTK · SGLang 镜像归档
+├── vllm-hggc/          # 平头哥 PPU HGGC · vLLM 镜像归档
+├── sglang-hggc/        # 平头哥 PPU HGGC · SGLang 镜像归档
+├── vllm-rocm/          # AMD ROCm · vLLM 镜像归档
+└── gpuworks-agent/     # Kubernetes DaemonSet 用 agent 运行环境镜像归档
+```
+
+网盘上通常只有各系列的当前版本，其他版本见[用 Docker 自己导出镜像](#用-docker-自己导出镜像)。
 
 ### 4. 在外网机上下载模型
 
@@ -57,24 +73,37 @@ Kubernetes 节点填写工作节点宿主机上的文件路径，例如 `/data/r
 
 管理员可以在节点分布展开「已存在」的节点，点击「用本地文件替换」，输入新归档的绝对路径并确认。多个标签指向同一镜像 ID 时，可以另填目标标签。如果归档包含不同镜像，请选择其中一个已有标签。正在该节点传输的同一镜像会继续原任务。
 
-首次添加自定义镜像时，打开「自定义镜像 → 添加自定义镜像」，「导入方式」默认选中「从计算节点本地文件导入」。选择归档所在的在线节点并填写绝对路径。点击路径旁的「解析」，计算节点会从归档中读取镜像名和 tag，并回填「镜像引用」。归档配置中声明的推理引擎、引擎版本、框架、框架版本和宿主架构也会回填，缺失字段可手动补齐。有多个引用时可点选，没有标签时可手动填写。对于只含一个无标签镜像的 Docker 归档，节点用本次加载得到的镜像 ID 给它打上手填的标签。使用「用本地文件替换」时，同名标签会改为指向新镜像。节点核对 ID 后才报告「已存在」。未压缩的 tar 会跳过镜像层读取元数据。gzip tar 需要顺序解压，单次解析限时一分钟，超时后可手动填写引用。确认引用、引擎、框架及框架版本后提交。控制台先登记镜像，再打开该版本的「节点分布」。如果平台已记录该节点持有镜像，页面会提示「该节点已有此镜像」。需要覆盖时，请选择「用本地文件替换」。其他情况下，可在节点分布查看加载进度。路径仅用于这次导入。加载失败时，已登记的版本仍可在「节点分布」中重新选择文件导入。
+**首次添加自定义镜像（从计算节点本地文件导入）**：
 
-**登记节点已有镜像**：在「自定义镜像 → 添加自定义镜像」选择「从计算节点已有镜像导入」，再选择在线节点。列表显示当前运行时能看到的带标签镜像。选中一行即可读取引擎、版本、框架和架构，补齐必填字段后点击「添加镜像」。Docker 节点直接登记选中的镜像。nerdctl 节点可以切换来源 namespace；独立节点默认部署到 `gpuworks`，Kubernetes 节点部署到 kubelet 使用的 `k8s.io`。目标已有相同镜像时直接登记。需要跨 namespace 复制时，平台先登记版本，再由节点在后台复制当前平台的镜像。可在「节点分布」查看已复制字节或取消任务，关闭页面后任务继续。节点核对完成后才显示「已存在」。复制失败或取消后，可重新选择节点镜像提交。若部署 namespace 中的同名标签指向不同镜像，平台提示冲突并保留原镜像。
+1. 打开**自定义镜像 → 添加自定义镜像**，保持默认的「从计算节点本地文件导入」，选择存放归档的在线节点并填写文件绝对路径。
+2. 点击路径旁的**解析**：计算节点会读取归档中的镜像名、tag，以及配置声明的推理引擎、引擎版本、框架、框架版本与宿主架构并自动回填；未压缩的 tar 会跳过镜像层读取元数据，gzip tar 需顺序解压（单次解析限时 1 分钟，超时或缺失字段可手动填写）。
+3. 若归档包含多个引用可点选其一；若仅含一个无标签 Docker 镜像，节点会用本次加载得到的镜像 ID 自动打上你手填的标签。核对引用、引擎、框架及框架版本后提交。
+4. 控制台先登记镜像，再打开该版本的**节点分布**展示加载进度；节点核对镜像 ID 后状态变为「已存在」。若平台已记录该节点持有同名镜像，页面会提示「该节点已有此镜像」，需要覆盖时选择**用本地文件替换**（同名标签会改为指向新镜像）。路径仅用于本次导入，加载失败后可在节点分布重新选择文件导入。
+
+**登记节点已有镜像（从计算节点已有镜像导入）**：
+
+1. 在**自定义镜像 → 添加自定义镜像**中选择「从计算节点已有镜像导入」，并选定目标在线节点。
+2. 从运行时可见的带标签镜像列表中选中一行，平台自动读取引擎、版本、框架与架构；补齐必填字段后点击**添加镜像**。
+3. 运行时处理规则：
+   - **Docker 节点**：直接登记选中的本地镜像。
+   - **nerdctl 节点**：可切换来源 namespace；独立节点默认部署到 `gpuworks`，Kubernetes 节点部署到 kubelet 使用的 `k8s.io`。目标 namespace 已有相同镜像时直接登记；需跨 namespace 复制时，平台先登记版本再在后台复制当前平台镜像，可在**节点分布**查看已复制字节或取消任务（关闭页面不影响后台执行），核对完成后显示「已存在」。若部署 namespace 中同名标签已指向不同镜像，平台提示冲突并保留原镜像。
+   - 复制失败或取消后，可重新选择该节点镜像提交。
 
 同一镜像版本在同一节点上已有活跃传输时，同时提交本地导入、URL 导入、自动拉取或节点间同步不会重复启动传输。取消后可重新提交；旧任务的迟到失败不会覆盖新任务。
 
-也可以登录节点后手动导入容器运行时：
+也可以登录节点后按所用容器运行时手动导入，导入约一分钟后，镜像页对应节点会显示「已存在」：
 
-```bash
-# Docker 节点
+```bash {tab="Docker" group="runtime" value="docker"}
 docker load -i gpuworks-runner_<tag>_linux-amd64.tar.gz
-# nerdctl 节点（昇腾常见）：先解压，且必须带 gpuworks 命名空间，否则平台看不到
+```
+
+```bash {tab="nerdctl（昇腾常见）" value="nerdctl"}
+# 先解压，且必须带 -n gpuworks 命名空间，否则平台看不到
 gunzip -c gpuworks-runner_<tag>_linux-arm64.tar.gz | nerdctl -n gpuworks load
 ```
 
-约一分钟后，镜像页对应节点显示「已存在」。udocker（runveil）节点用 agent 自带的命令导入，`<image-ref>` 填镜像页上显示的完整镜像引用：
-
-```bash
+```bash {tab="runveil（udocker）" value="runveil"}
+# <image-ref> 填镜像页上显示的完整镜像引用
 sudo gpuworks-agent runveil load -i gpuworks-runner_<tag>_linux-amd64.tar.gz <image-ref>
 ```
 
@@ -124,7 +153,7 @@ docker save "$REF" | gzip > gpuworks-runner_cuda13.0-sglang0.5.21-r2_linux-amd64
 
 udocker（runveil）节点，或不方便登录节点时，可以在控制台里导入。节点须保持与 server 连接；即使节点不能访问归档来源，也可由 server 中转。
 
-开始前，确认 server 能读取归档。普通内网来源及下面的本机回环地址默认无需白名单；仅当开启严格模式时才需要白名单；平台管理员可在**设置 → 安全与访问 → 出站访问策略**管理，或由主机管理员直接编辑 `server.yaml` 的 `outbound_restrict_private_hosts` 和 `outbound_allow_private_hosts` 授权来源。两个字段保存后下一次请求生效，无需重启 server，见[HTTP 导入前提](import-from-http.md)。
+开始前，确认 server 能读取归档。普通内网来源及下面的本机回环地址默认无需白名单；仅当开启严格模式时才需要白名单；平台管理员可在**设置 → 网络与安全 → 出站访问策略**管理，或由主机管理员直接编辑 `server.yaml` 的 `outbound_restrict_private_hosts` 和 `outbound_allow_private_hosts` 授权来源。两个字段保存后下一次请求生效，无需重启 server，见[HTTP 导入前提](import-from-http.md)。
 
 1. 把归档放到管理节点能访问的 HTTP 地址。最简单的是拷到管理节点上，就地起一个临时文件服务：
 
@@ -143,7 +172,7 @@ Docker 与 udocker 节点可以直接用 `.tar.gz`；nerdctl 节点请先解压�
 节点多、长期离线、镜像经常更新时，可以把镜像同步进内网 registry（Harbor 等），一次配置后部署就和在线时一样自动拉取：
 
 1. 同步镜像时保持原来的仓库路径，例如 `registry.corp.example/gpuworks/gpuworks-runner:<tag>`。
-2. 设置 → 拉取设置 → 来源规则，加一条 `gpuworks/` → `registry.corp.example/gpuworks/`，并关闭「允许回源」，节点就不会再去公网拉。
+2. 设置 → 在线拉取 → 来源规则，加一条 `gpuworks/` → `registry.corp.example/gpuworks/`，并关闭「允许回源」，节点就不会再去公网拉。
    仓库要登录时配[凭据](configure-pull-settings.md#凭据)，规则写法见[来源规则](configure-pull-settings.md#来源规则)。
 
 ### Kubernetes 集群的 agent 镜像
@@ -191,9 +220,15 @@ agent 程序本身由 server 下发和升级，平时升级 server 不用再导�
 
 ### 更新镜像目录和推理模板
 
-想用比内嵌更新的系统镜像目录与推理模板目录时：在外网机上从任一发布源（如 `https://dl.gpuworks.ai`）下载签名索引中 `image_catalog_v6.path` 对应的文件（读 schema 5 的服务使用 `image_catalog_v5.path`，v26.12.0 及之前的服务使用 `image_catalog_v4.path`，更旧的服务使用 `<channel>/manifest.json`）
-与 `<channel>/index.json` 里列出的 `catalog/templates/<sha256>.tar.gz`，在设置页「版本与更新」点「上传 manifest」「上传目录包」，
-规则见[镜像目录](../reference/image-families.md#更新目录)。离线环境里「检查更新」会因为发布源不可达返回 502 `UPDATE_SOURCES_UNAVAILABLE`，不改库。
+在联网电脑上，从所用发布源（如 `https://dl.gpuworks.ai`）获取 Release 或 Nightly 渠道的签名索引 `<channel>/index.json`。
+
+**推理模板**　从同一发布源下载 `template_catalog.path` 指向的 `catalog/templates/<sha256>.tar.gz`，用 `template_catalog.sha256` 校验后将文件带到离线环境。
+
+管理员在「设置 → 版本与更新」选择「上传目录包」导入整个官方目录。此操作会替换内置档位并保留用户档位。如果只想导入其他集群单独导出的模型或档位，请在「推理模板」选择「导入模板 → 本地文件」。
+
+**系统镜像目录**　下载签名索引中 `image_catalog_v8.path` 对应的文件（读 schema 7 的服务使用 `image_catalog_v7.path`，读 schema 6 的服务使用 `image_catalog_v6.path`，读 schema 5 的服务使用 `image_catalog_v5.path`，v26.12.0 及之前的服务使用 `image_catalog_v4.path`，更旧的服务使用 `<channel>/manifest.json`）。将文件带到离线环境，在「设置 → 版本与更新」选择「上传 manifest」。规则见[镜像目录](../reference/image-families.md#更新目录)。
+
+离线环境里「检查更新」会因为发布源不可达返回 502 `UPDATE_SOURCES_UNAVAILABLE`，不改库。
 
 ## 离线边界
 

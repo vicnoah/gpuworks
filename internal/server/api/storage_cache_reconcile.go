@@ -15,7 +15,7 @@ import (
 func (a *apiHandlers) reconcileStorageCache(w http.ResponseWriter, r *http.Request) {
 	storage, err := a.d.Store.StorageByID(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
-		writeStoreErr(w, err)
+		writeStoreErr(w, r, err)
 		return
 	}
 	if storage.Type != proto.StorageNFSCache {

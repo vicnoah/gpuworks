@@ -78,7 +78,7 @@ var refusalsOfAReopening = []string{refusalNoKnownLeader, refusalLeaderUnreachab
 // refusalsThatEndAReopening are the states an operator has to act on: rule 3
 // stops answering as an upgrade at once when one appears.
 var refusalsThatEndAReopening = []string{
-	refusalMemberRevoked, refusalIdentityConflict, refusalProofNotEligible, refusalClockSkew,
+	refusalMemberRevoked, refusalIdentityConflict, refusalDataSuperseded, refusalProofNotEligible, refusalClockSkew,
 	refusalTargetNotCurrent, refusalPeerNotAdmitted,
 }
 

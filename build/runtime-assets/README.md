@@ -50,3 +50,10 @@ An absent UUID variable preserves the older agent ABI via
 `CUDA_VISIBLE_DEVICES`; an explicitly empty, invalid or duplicate UUID list
 never falls back to another identity. The v4 behavioral probe independently
 locates the requested UUID and checks its quota.
+
+The HGGC 13 runtime and CUDA compatibility library also resolve driver
+functions through an explicit `libhggc.so` handle. Patch 0004 routes their
+lookups through the existing quota library and caps the device capacity
+reported to the worker. The quota library still calls the real driver.
+Run `go test ./internal/assets -run TestPPURuntimeUsesSliceThroughExplicitDriverHandle`
+on Linux amd64 to verify both paths against a simulated 96 GiB card.

@@ -3,19 +3,25 @@ import { VENDOR_ASSETS, VENDOR_LOGO_INK } from "./vendorAssets";
 import { useTranslation } from "react-i18next";
 import { useVendorDictionary } from "../hooks/useVendorDictionary";
 import { vendorBrand, vendorForFramework } from "../vendors";
+import { vendorName as vendorDisplayName } from "../vendorName";
 
 // The colour and letter of the drawn mark for vendors without artwork of
 // their own. A vendor the server lists and this table does not is drawn in
 // the neutral colour with the first letter of its name.
-const META: Record<string, { label?: string; labelKey?: string; color: string; mark: string }> = {
-  nvidia: { label: "NVIDIA", color: "#76b900", mark: "N" },
-  amd: { label: "AMD", color: "#ed1c24", mark: "A" },
-  ascend: { labelKey: "vendor.ascend", color: "#c8102e", mark: "A" },
-  ppu: { labelKey: "vendor.ppu", color: "#1677ff", mark: "P" },
-  hygon: { labelKey: "vendor.hygon", color: "#6b4fbb", mark: "H" },
-  kunlunxin: { labelKey: "vendor.kunlunxin", color: "var(--brand)", mark: "K" },
-  apple: { labelKey: "vendor.apple", color: "#555555", mark: "M" },
-  unknown: { labelKey: "vendor.unknown", color: "#8c8c8c", mark: "?" },
+const META: Record<string, { color: string; mark: string }> = {
+  nvidia: { color: "#76b900", mark: "N" },
+  amd: { color: "#ed1c24", mark: "A" },
+  ascend: { color: "#c8102e", mark: "A" },
+  ppu: { color: "#1677ff", mark: "P" },
+  hygon: { color: "#6b4fbb", mark: "H" },
+  kunlunxin: { color: "var(--brand)", mark: "K" },
+  iluvatar: { color: "#0b6fd6", mark: "I" },
+  metax: { color: "var(--brand)", mark: "M" },
+  apple: { color: "#555555", mark: "M" },
+  // The vendor's own mark ships under public/vendor-logos, so the letter is
+  // only the fallback: Apple already holds "M", hence T for 摩尔线程's Threads.
+  mthreads: { color: "#d6002a", mark: "T" },
+  unknown: { color: "#8c8c8c", mark: "?" },
 };
 export { vendorForFramework };
 
@@ -64,16 +70,16 @@ export default function VendorLogo({
   size?: number;
   style?: CSSProperties;
 }) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation("vendor");
   useVendorDictionary();
   const vendor = logoVendor(vendorName ?? framework);
   const brand = vendorBrand(vendor);
-  const meta = META[vendor] ?? { label: brand, color: META.unknown.color, mark: (brand ?? "?").charAt(0).toUpperCase() };
-  const label = meta.label || t(meta.labelKey!);
+  const meta = META[vendor] ?? { color: META.unknown.color, mark: (brand ?? "?").charAt(0).toUpperCase() };
+  const label = vendorDisplayName(vendor, t);
   return (
     <span
       className={`vendor-logo vendor-logo-${vendor}`}
-      title={`${label} · ${(vendorName || framework || t("vendor.unknownFramework")).toUpperCase()}`}
+      title={`${label} · ${(vendorName || framework || t("unknownFramework")).toUpperCase()}`}
       style={{ display: "inline-flex", alignItems: "center", gap: 6, ...style }}
     >
       {hasVendorMark(vendor) ? (

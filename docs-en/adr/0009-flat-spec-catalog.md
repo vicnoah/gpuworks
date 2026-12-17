@@ -37,6 +37,9 @@ Adopt a **flat spec format** derived from gpustack's `model-catalog.yaml`: one f
 2026-11-13 addition: weight sources also accept `local`, reusing the logical identity in `WeightSource` to reference a registered local model. It carries no node, absolute path or database ID and is not a public download provider. Existing models, copies, storage permissions and sync-group rules remain authoritative. Missing registrations create no empty model and are never replaced by public repositories with the same name. Existing mirror and local-copy reuse for HF/ModelScope templates keeps its rules.
 
 <!-- translation-source-sha256: a53d8f5c574936139c49ab83576d4b53be51b7b2a208179884eeccdbe0800588 # ADR 0009: A Flat Spec Catalog Replaces the Five-Layer Evidence Model -->
+
 <!-- translation-source-sha256: 2a66bc92273d23bc6a10b9d24a7fa42fc4b7bc590a329856fd24ede3440a34f2 ## Background -->
+
 <!-- translation-source-sha256: 3de1556d5821111ff73f4b98af998543997698bde9da82a6fdbb708bbe65641c ## Decision -->
+
 <!-- translation-source-sha256: be9c64dbdca1fa522b9b74825ec772c68b425392ac853dc9a14d2b76d5036476 ## Consequences -->

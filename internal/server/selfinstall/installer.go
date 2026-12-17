@@ -42,6 +42,19 @@ type Installer struct {
 	// stepLogFile is where this run's step commands write their stderr
 	// (stepLog); nil until the first one runs.
 	stepLogFile *os.File
+	// releaseGuard refuses a switch to a release the data in dataDir is too
+	// new for (WithReleaseGuard); nil allows every release.
+	releaseGuard func(ctx context.Context, dataDir, release, builtAt string) error
+}
+
+// WithReleaseGuard makes Upgrade ask guard, with the data directory, the
+// target release and the build time its source reports, before it switches the binary, --force or not: a release
+// the data is too new for is refused before anything is staged (ADR 0094
+// decision 7.4). The build reads the data's version markers in guard; this
+// package does not open the database.
+func (i *Installer) WithReleaseGuard(guard func(ctx context.Context, dataDir, release, builtAt string) error) *Installer {
+	i.releaseGuard = guard
+	return i
 }
 
 // New builds an installer for a layout.

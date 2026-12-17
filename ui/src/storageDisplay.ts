@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { APIError, apiErrorText } from "./apiError";
+import { APIError, apiErrorText, referrerNames } from "./apiError";
 
 /** The type names a person reads: local storage, NFS, NFS with local cache, mounted shared directory. */
 export function storageTypeLabel(t: TFunction, type?: string): string {
@@ -57,13 +57,13 @@ export function storageReasonParts(t: TFunction, code?: string): StorageReasonPa
 
 /**
  * A failed storage action as text: the server's error in the person's language,
- * and for a storage a deployment still uses, which deployments (#id).
+ * and for a storage a deployment still uses, which deployments, by name.
  */
 export function storageErrorText(t: TFunction, error: unknown): string {
   const base = apiErrorText((key, options) => t(key, { ns: "common", ...options }), error);
   if (error instanceof APIError && error.code === "STORAGE_IN_USE") {
-    const ids = Array.isArray(error.params?.deployment_ids) ? (error.params.deployment_ids as number[]) : [];
-    if (ids.length > 0) return `${base} (${ids.map((id) => `#${id}`).join(", ")})`;
+    const names = referrerNames(error.params?.deployments);
+    if (names) return `${base} (${names})`;
   }
   return base;
 }

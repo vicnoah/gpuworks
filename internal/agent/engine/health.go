@@ -72,7 +72,7 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 			return false
 		}
 		if err == nil && st.Exists && !st.Running {
-			failure, msg := e.exitedFailure(ctx, id, st, spec.VRAMLimitBytes, proto.PhaseHealthCheck, "container OOM-killed", fmt.Sprintf("container exited (code %d)", st.ExitCode))
+			failure, msg := e.exitedFailure(ctx, id, st, spec, proto.PhaseHealthCheck, "container OOM-killed", fmt.Sprintf("container exited (code %d)", st.ExitCode))
 			e.failAfterContainer(ctx, spec, failure, msg)
 			return false
 		}
@@ -96,7 +96,7 @@ func (e *Engine) probeAndReportStartup(ctx context.Context, spec proto.InstanceD
 					return false
 				}
 			}
-			ready := resp.StatusCode == http.StatusOK
+			ready := proto.HealthAnswerReady(spec.HealthProbe, resp.StatusCode)
 			if ready && readiness.Service == "strata" {
 				var childAbsent bool
 				ready, lastResult, childAbsent = strataChildReady(ctx, client, spec.APIPort, resp.StatusCode, readiness, decodeErr)
@@ -398,7 +398,7 @@ func (e *Engine) probeHeadlessAndReport(ctx context.Context, spec proto.Instance
 					failure, msg = proto.RuntimeFailure{Code: proto.ErrorContainerUnhealthy, Phase: proto.PhaseHealthCheck}, "headless worker is unhealthy"
 					e.attachOutput(ctx, id, spec.VRAMLimitBytes, &failure, false)
 				} else {
-					failure, msg = e.exitedFailure(ctx, id, st, spec.VRAMLimitBytes, proto.PhaseHealthCheck, "headless worker OOM-killed", fmt.Sprintf("headless worker exited (code %d)", st.ExitCode))
+					failure, msg = e.exitedFailure(ctx, id, st, spec, proto.PhaseHealthCheck, "headless worker OOM-killed", fmt.Sprintf("headless worker exited (code %d)", st.ExitCode))
 				}
 				e.failAfterContainer(ctx, spec, failure, msg)
 				return false

@@ -185,6 +185,20 @@ test("a viewer sees the entries without commands or actions", async () => {
   assert.deepEqual(await rowActions(await rowOf("lab-new")), { shown: [], folded: [] });
 });
 
+// The setup commands carry the enrollment token: a read or a recoverable
+// platform token of an administrator is answered without them, a login
+// session with them (the tests above). The opened entry then waits with no
+// command and no token on the page.
+test("an administrator's answer without the enrollment commands opens to the waiting line with no setup command and no token", async () => {
+  servePlatforms(api, { slurm: [waiting], categories, enrollment: false });
+  const { user } = renderPage();
+  await user.click(within(await rowOf("lab-new")).getByRole("button", { name: "Expand row" }));
+  assert.ok(await screen.findByText(s.detail.waiting));
+  assert.equal(screen.queryAllByLabelText(s.setup.command, { selector: "pre" }).length, 0);
+  assert.equal(document.body.textContent?.includes(SETUP_COMMAND), false);
+  assert.equal(document.body.textContent?.includes("secret-token"), false);
+});
+
 test("an entry made by hand offers Edit and Copy in its row and folds View script, Uninstall, Revoke and Delete into More, the destructive ones last", async () => {
   servePlatforms(api, { slurm: [joined], categories });
   renderPage();

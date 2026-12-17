@@ -125,6 +125,7 @@ func (a *apiHandlers) getUpdates(w http.ResponseWriter, r *http.Request) {
 	status.Server.SelfUpgrade, status.Server.SelfUpgradeBlocker = blocker == "", blocker
 	status.Server.InstallDir = a.serverSettings().InstallDir()
 	status.Server.UpgradeCommand = hostUpgradeCommand(blocker, status.Server.InstallDir, hasChannel)
+	status.Server.SuperviseHostCommand, status.Server.SuperviseContainerCommand = superviseCommands(blocker, status.Server.InstallDir)
 	state, err := a.d.Store.OfficialCatalogState()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -531,4 +532,19 @@ func hostUpgradeCommand(blocker, installDir string, hasChannel bool) string {
 		command += " --archive <file>"
 	}
 	return command
+}
+
+// superviseCommands are the two commands the settings page offers an
+// installed server nothing would restart, the case hostUpgradeCommand gives
+// none for: on its host, restart hands it to its supervisor; in a container,
+// the supervised serve becomes the container's start command. Either puts it
+// where the console can upgrade it. Every other server gets neither, and the
+// page shows them as sent and builds none of its own (GWKS-975).
+func superviseCommands(blocker, installDir string) (host, container string) {
+	if blocker != "no_service_manager" || installDir == "" {
+		return "", ""
+	}
+	binary := filepath.Join(installDir, "gpuworks")
+	return binary + " restart --dir " + installDir,
+		binary + " serve --supervise --config " + filepath.Join(installDir, "server.yaml")
 }

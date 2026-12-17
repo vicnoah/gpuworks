@@ -75,14 +75,19 @@ func TestStateIsEnforcedAfterACoreRestartBeforeAnyPluginRuns(t *testing.T) {
 	if len(held) != 4 {
 		t.Fatalf("held after restart = %+v", held)
 	}
-	// Owners holding state were recorded down from this boot.
-	snap, err := st.LoadPushedState(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	// Owners holding state are down from this boot; the term's writer
+	// records it, not the load.
+	if n := st.writes.Load(); n != 0 {
+		t.Fatalf("the load made %d writes", n)
 	}
-	if len(snap.Down) != 2 || len(snap.Markers) != len(Markers()) {
-		t.Fatalf("down=%+v markers=%+v", snap.Down, snap.Markers)
-	}
+	h.run()
+	h.waitFor("the owners recorded down", func() bool {
+		snap, err := st.LoadPushedState(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(snap.Down) == 2 && len(snap.Markers) == len(Markers())
+	})
 }
 
 func TestLoadFailsClosed(t *testing.T) {
@@ -132,14 +137,53 @@ func TestLoadFailsClosed(t *testing.T) {
 		}
 	})
 	t.Run("recording owners down fails", func(t *testing.T) {
+		// The term's first commit records them; one that fails is
+		// committed again by the next tick.
 		st := openStore(t, "")
 		h := newHarness(t, st, newFakeClock("2026-12-01T00:00:00Z")).load().run()
 		h.push(pusherOf(acmeAuthority), extapi.KindAvailability, 1, backupFull)
 		h.stop()
-		st.failWrites.Store(1)
-		if err := newHarness(t, st, newFakeClock("2026-12-01T00:00:00Z")).s.Load(ctx); !errors.Is(err, errInjected) {
-			t.Fatalf("load = %v", err)
+		if _, err := st.Store.WritePushedState(ctx, &pstate.Batch{Up: []string{"acme_authority"}}); err != nil {
+			t.Fatal(err)
 		}
+		st.failWrites.Store(1)
+		again := newHarness(t, st, newFakeClock("2026-12-01T00:00:00Z")).load()
+		writes := st.writes.Load()
+		again.run()
+		again.waitFor("the down record written after a failed commit", func() bool {
+			snap, err := st.LoadPushedState(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(snap.Down) == 1 && snap.Down[0].Owner == "acme_authority"
+		})
+		if st.writes.Load()-writes < 2 {
+			t.Fatal("the down record was not written again after the failed commit")
+		}
+	})
+	t.Run("the store cannot be read as a term begins", func(t *testing.T) {
+		// The term waits and reads again; nothing waiting is committed
+		// on what it last held.
+		st := openStore(t, "")
+		h := newHarness(t, st, newFakeClock("2026-12-01T00:00:00Z")).load()
+		st.failLoad.Store(true)
+		resumed := make(chan struct{})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = h.s.Run(ctx, func() { close(resumed) }) }()
+		select {
+		case <-resumed:
+			t.Fatal("the term ran on state it could not read")
+		case <-time.After(100 * time.Millisecond):
+		}
+		st.failLoad.Store(false)
+		select {
+		case <-resumed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the term did not read the store again")
+		}
+		cancel()
+		<-done
 	})
 }
 

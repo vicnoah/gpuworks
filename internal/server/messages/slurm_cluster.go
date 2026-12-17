@@ -11,7 +11,7 @@ const (
 	// name. Param name.
 	ErrorSlurmClusterNameTaken = "SLURM_CLUSTER_NAME_TAKEN"
 	// ErrorSlurmClusterHasNodes: the cluster still has nodes; remove them
-	// first.
+	// first. Param node_count.
 	ErrorSlurmClusterHasNodes = "SLURM_CLUSTER_HAS_NODES"
 	// ErrorSlurmClusterNodesOnline: deleting the cluster with its nodes was
 	// asked for, but some of their agents are connected: uninstall them first
@@ -23,8 +23,8 @@ const (
 	ErrorSlurmClusterNodesHaveInstances = "SLURM_CLUSTER_NODES_HAVE_INSTANCES"
 	// ErrorSlurmClusterNodesInUse: deleting the cluster with its nodes was
 	// asked for, but deployments name some of the nodes, even stopped ones:
-	// delete them first. Params deployments [{id, name, state, instances}] and count, the
-	// deployments that do.
+	// delete them first. Params deployments [{id, name, state, instances}],
+	// deployment_count and count (the same number, for older clients).
 	ErrorSlurmClusterNodesInUse = "SLURM_CLUSTER_NODES_IN_USE"
 	// ErrorSlurmClusterSourceTaken: an entry was already made from the cloud
 	// account's cluster. Param cluster.

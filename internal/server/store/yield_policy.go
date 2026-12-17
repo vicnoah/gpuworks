@@ -54,6 +54,16 @@ func (s *Store) SetDeploymentYieldPolicy(id uint, p yieldpolicy.Policy) error {
 // placement reads them on every node it plans, so the rows are kept until
 // the bus reports a deployment change or sharingTTL passes, whichever is
 // first; the copy handed out is the caller's.
+//
+// Looking again is not reading again. The arbiter's tick is longer than
+// sharingTTL and the bus reports a change of any deployment, so nearly every
+// look of a running fleet comes after one or the other, and with thousands
+// of sharing deployments reading and decoding their rows each time is the
+// cost of the loop. A look reads which deployments share and the version of
+// each (updated_at as stored, which every write the store makes to a
+// deployment sets; compared for being the same, never for order) and reads
+// the rows only when that differs from what it keeps, or when the rows are
+// older than sharingMaxAge.
 func (s *Store) SharingDeployments() ([]Deployment, error) {
 	var generation uint64
 	if s.Bus != nil {
@@ -62,17 +72,40 @@ func (s *Store) SharingDeployments() ([]Deployment, error) {
 	c := &s.sharing
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ok && c.generation == generation && time.Since(c.at) < sharingTTL {
+	now := elapsedClock()
+	if c.ok && c.generation == generation && now.Sub(c.at) < sharingTTL {
 		return slices.Clone(c.rows), nil
 	}
 	var out []Deployment
-	err := acrossTenants(s.reader()).db.Where("desired_state = ? AND yield_policy NOT IN ?", DeployActive, []string{"", yieldpolicy.Never}).
-		Order("id").Find(&out).Error
+	var versions []deploymentVersionRow
+	kept := false
+	err := s.reader().Transaction(func(tx *gorm.DB) error {
+		query, args := sharingDeploymentVersionsQuery()
+		if err := acrossTenants(tx).db.Raw(query, args...).Scan(&versions).Error; err != nil {
+			return err
+		}
+		if c.ok && now.Sub(c.read) < sharingMaxAge && slices.Equal(versions, c.versions) {
+			kept = true
+			return nil
+		}
+		where, args := sharingDeploymentWhere()
+		return acrossTenants(tx).db.Model(&Deployment{}).Where(where, args...).Order("id").Find(&out).Error
+	})
 	if err != nil {
 		return nil, err
 	}
-	c.rows, c.generation, c.at, c.ok = out, generation, time.Now().UTC(), true
+	if kept {
+		c.generation, c.at = generation, now
+		return slices.Clone(c.rows), nil
+	}
+	c.rows, c.versions, c.generation, c.at, c.read, c.ok = out, versions, generation, now, now, true
 	return slices.Clone(out), nil
+}
+
+// sharingDeploymentWhere is the condition, on deployments, of a deployment
+// that shares cards by yield policy: active, and of any policy but never.
+func sharingDeploymentWhere() (string, []any) {
+	return "deployments.desired_state = ? AND deployments.yield_policy NOT IN ?", []any{DeployActive, []string{"", yieldpolicy.Never}}
 }
 
 // sharingTTL bounds how long SharingDeployments keeps its rows even with no
@@ -80,13 +113,27 @@ func (s *Store) SharingDeployments() ([]Deployment, error) {
 // late at most.
 const sharingTTL = 5 * time.Second
 
-// sharingCache is SharingDeployments' copy of its rows.
+// sharingMaxAge bounds how long SharingDeployments keeps rows whose versions
+// have not moved before reading them again all the same: a write that set no
+// updated_at (a migration's) is seen this late at most.
+const sharingMaxAge = 5 * time.Minute
+
+// sharingCache is SharingDeployments' copy of its rows: the versions they
+// were read at, the bus generation and time of the last look (at), and when
+// the rows themselves were read (read).
 type sharingCache struct {
 	mu         sync.Mutex
 	rows       []Deployment
+	versions   []deploymentVersionRow
 	generation uint64
-	at         time.Time
+	at, read   time.Time
 	ok         bool
+}
+
+// deploymentVersionRow is a row of sharingDeploymentVersionsQuery.
+type deploymentVersionRow struct {
+	ID      uint
+	Updated string
 }
 
 // deploymentServiceColumns are the columns migrations 182 and 186 added to

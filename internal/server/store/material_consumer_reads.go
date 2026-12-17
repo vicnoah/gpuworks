@@ -1,6 +1,12 @@
 package store
 
-import "context"
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+)
 
 // The readers below list the rows whose files a cluster member must hold.
 // They select only the columns that name those files.
@@ -8,7 +14,7 @@ import "context"
 // OfflineImageBlobRows returns images that carry an offline blob.
 func (s *Store) OfflineImageBlobRows(ctx context.Context) ([]Image, error) {
 	var rows []Image
-	err := s.db.WithContext(ctx).Model(&Image{}).Select("offline_blob_path", "offline_blob_sha256", "offline_blob_bytes").Where("offline_blob_path <> ''").Find(&rows).Error
+	err := s.db.WithContext(ctx).Model(&Image{}).Select("id", "offline_blob_path", "offline_blob_sha256", "offline_blob_bytes").Where("offline_blob_path <> ''").Find(&rows).Error
 	return rows, err
 }
 
@@ -23,17 +29,17 @@ func (s *Store) BenchmarkTokenizerRows(ctx context.Context) ([]BenchmarkRun, err
 }
 
 // BenchmarkDetailRows returns benchmark points of every tenant that name a
-// detail file.
+// detail file, with the run and sequence number the reference binds to.
 func (s *Store) BenchmarkDetailRows(ctx context.Context) ([]BenchmarkPoint, error) {
 	var rows []BenchmarkPoint
-	err := acrossTenants(s.db.WithContext(ctx)).db.Model(&BenchmarkPoint{}).Select("detail_path").Where("detail_path <> ''").Find(&rows).Error
+	err := acrossTenants(s.db.WithContext(ctx)).db.Model(&BenchmarkPoint{}).Select("id", "run_id", "seq", "detail_path").Where("detail_path <> ''").Find(&rows).Error
 	return rows, err
 }
 
 // ModelLogoRows returns models that name a logo file.
 func (s *Store) ModelLogoRows(ctx context.Context) ([]Model, error) {
 	var rows []Model
-	err := s.db.WithContext(ctx).Model(&Model{}).Select("logo_path").Where("logo_path <> ''").Find(&rows).Error
+	err := s.db.WithContext(ctx).Model(&Model{}).Select("id", "logo_path").Where("logo_path <> ''").Find(&rows).Error
 	return rows, err
 }
 
@@ -68,4 +74,51 @@ func (s *Store) AdmittedMaterialManifests(ctx context.Context, clusterID string)
 		Where("material_manifest_records.cluster_id = ?", clusterID).
 		Find(&rows).Error
 	return rows, err
+}
+
+// MaterialHolder is one member that may hold the bytes of one digest.
+type MaterialHolder struct {
+	Digest   string
+	MemberID uint64
+}
+
+// MaterialHoldersWithPrefix lists, for every digest that starts with
+// prefix, the members that may hold its bytes: those with a receipt for it
+// (another member sent it to them) and those that indexed it as a local
+// replica (they received or wrote it themselves). The list is ordered by
+// digest, then member, without repeats. Either row is only a hint: receipts
+// are never deleted and a member may have removed the bytes since, so a
+// reader asks the member and checks the bytes before it counts on them (ADR
+// 0120 decision 1.3). prefix is lowercase hex, which a digest is; both
+// reads are ranges on the tables' digest-leading primary keys.
+func (s *Store) MaterialHoldersWithPrefix(ctx context.Context, prefix string) ([]MaterialHolder, error) {
+	if prefix == "" || len(prefix) > 64 || strings.Trim(prefix, "0123456789abcdef") != "" {
+		return nil, errors.New("material holder lookup requires a lowercase hex digest prefix")
+	}
+	// Every digest with the prefix sorts in [prefix, prefix+"g"): "g" is
+	// above every hex digit.
+	upper := prefix + "g"
+	// Member IDs are stored as the signed bit pattern of the uint64.
+	type row struct {
+		Digest   string
+		MemberID int64
+	}
+	var receipts, replicas []row
+	if err := s.db.WithContext(ctx).Model(&MaterialRemoteReceipt{}).Select("digest", "member_id").Where("digest >= ? AND digest < ?", prefix, upper).Scan(&receipts).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.WithContext(ctx).Model(&MaterialReplica{}).Select("digest", "member_id").Where("digest >= ? AND digest < ?", prefix, upper).Scan(&replicas).Error; err != nil {
+		return nil, err
+	}
+	holders := make([]MaterialHolder, 0, len(receipts)+len(replicas))
+	for _, r := range append(receipts, replicas...) {
+		holders = append(holders, MaterialHolder{Digest: r.Digest, MemberID: uint64(r.MemberID)})
+	}
+	slices.SortFunc(holders, func(a, b MaterialHolder) int {
+		if c := strings.Compare(a.Digest, b.Digest); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.MemberID, b.MemberID)
+	})
+	return slices.Compact(holders), nil
 }

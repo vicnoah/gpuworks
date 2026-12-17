@@ -34,7 +34,11 @@ The first proposal argued that such a change cannot render on any existing page,
 - A deleted locale file walks every page as usual: the locales load by directory glob, so no importer changes with it.
 
 <!-- translation-source-sha256: 906caa9b1d348a016f653619ecdedc19866cef18d97f47e721210d517c05a62b # ADR 0086: ui-check Walks No Pages for a Change That Only Adds Error Code Texts, a Deliberate Narrowing of Coverage -->
+
 <!-- translation-source-sha256: 33ca8de99f1fb7665457313df553fba0fa019c4fe135e2cf24d0d4c957d6f125 ## Background -->
+
 <!-- translation-source-sha256: afe8470c7956fb3d84608eba4e69ea61dd24a4cf395471cf8d188f5470ce3158 ## Decision -->
+
 <!-- translation-source-sha256: eab6b35fb5f8b2e2973d56bf2a0e3fb3e8501a8a0c577824a796c95b88934009 ## Trade-offs -->
+
 <!-- translation-source-sha256: 0372363e732c40563710a9a5a47f2257287da28d11d222d2bcbb2cb8c6b293c0 ## Consequences -->

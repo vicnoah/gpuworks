@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -48,6 +49,10 @@ type Config struct {
 	// ConfigPath is server.yaml; empty means the listen addresses cannot be
 	// edited from the console.
 	ConfigPath string
+	// ServeArgs are the arguments this server was started with, "serve"
+	// first: a console upgrade starts the new release once with them before
+	// it stops this one (selfinstall.Deps.ServeArgs).
+	ServeArgs []string
 	// Sections are server.yaml's extensions sections, by module name, raw;
 	// each module decodes its own strictly. Nil without server.yaml.
 	Sections map[string]yaml.Node
@@ -84,6 +89,12 @@ type Config struct {
 	// and edition) that update checks, notices, catalog updates and console
 	// upgrades read; the zero value is distribution.Community().
 	Distribution distribution.Profile
+	// OutsideTransport, when set, carries what the server asks outside the
+	// installation of its own accord (the distribution channel with its
+	// notices, the usage report and the community image browser) in place
+	// of the server's outbound transport. Only an in-process harness sets
+	// it, so that a test server asks nothing outside the machine.
+	OutsideTransport http.RoundTripper
 	// PeerRelay is machine-scoped archive relay policy, resolved at startup.
 	PeerRelay serverconfig.PeerRelay
 	// Experience, when set, makes this server the experience environment's
@@ -111,6 +122,8 @@ type Config struct {
 	OutboundAllowPrivateHosts    []string
 	OutboundRestrictPrivateHosts bool
 	StorageProbeRoots            []string
+	// TrustedOrigins are exact browser origins for the trusted-proxy fallback.
+	TrustedOrigins []string
 	// StorageDeniedPaths are the directories no storage may use; nil is the
 	// built-in list, and an empty list denies none beyond the path form rules.
 	StorageDeniedPaths []string
@@ -227,7 +240,7 @@ func masterSecret(cfg Config, policies ...securefile.Policy) (string, error) {
 func (cfg Config) sessionPolicy(proxies *auth.ProxyTrust) auth.SessionPolicy {
 	return auth.SessionPolicy{
 		IdleTimeout: cfg.SessionIdleTimeout, MaxLifetime: cfg.SessionMaxLifetime,
-		Proxies: proxies, Cookie: cfg.sessionCookie(), LocalPassword: cfg.AuthLocalPassword,
+		Proxies: proxies, TrustedOrigins: cfg.TrustedOrigins, Cookie: cfg.sessionCookie(), LocalPassword: cfg.AuthLocalPassword,
 	}
 }
 

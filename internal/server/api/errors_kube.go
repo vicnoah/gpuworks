@@ -1,5 +1,7 @@
 package api
 
+import "gpuworks.ai/gpuworks/internal/server/messages"
+
 // Kubernetes cluster codes (/kube/clusters, /kube/enroll).
 const (
 	// ErrorKubeClusterInvalid: a cluster parameter cannot be used
@@ -8,7 +10,7 @@ const (
 	// ErrorKubeClusterNameTaken: another cluster already has {name}.
 	ErrorKubeClusterNameTaken = "KUBE_CLUSTER_NAME_TAKEN"
 	// ErrorKubeClusterHasNodes: the cluster still has nodes; remove them first.
-	ErrorKubeClusterHasNodes = "KUBE_CLUSTER_HAS_NODES"
+	ErrorKubeClusterHasNodes = messages.ErrorKubeClusterHasNodes
 	// ErrorKubeEnrollRefused: the enrollment token is unknown, revoked or
 	// belongs to another cluster ({reason}: unknown_token | other_cluster).
 	ErrorKubeEnrollRefused = "KUBE_ENROLL_REFUSED"

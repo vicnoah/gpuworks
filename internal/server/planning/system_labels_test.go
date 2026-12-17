@@ -58,7 +58,7 @@ func TestSystemLabelsDescribeTheNodesOwnFacts(t *testing.T) {
 	if display, code := displayOf(labels, nodelabel.KeyNode, "node-uuid"); display != "gpu3" || code != "" {
 		t.Fatalf("node display = %q/%q, want the node name and no code", display, code)
 	}
-	if display, code := displayOf(labels, nodelabel.KeyVendor, "nvidia"); display != "NVIDIA" || code != "common:vendor.nvidia" {
+	if display, code := displayOf(labels, nodelabel.KeyVendor, "nvidia"); display != "NVIDIA" || code != "vendor:nvidia" {
 		t.Fatalf("vendor display = %q/%q", display, code)
 	}
 	if display, code := displayOf(labels, nodelabel.KeyGPUArch, "ada"); display != "Ada" || code != "" {

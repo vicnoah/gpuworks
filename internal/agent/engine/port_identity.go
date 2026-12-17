@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -84,26 +83,12 @@ func containsPort(ports []int, port int) bool {
 }
 
 // servedName is the model name the engine is told to answer under: the
-// server's ServedModelName. A desired state from a server that predates the
-// field is read the old way (legacyServedName).
+// server's ServedModelName, "" when the launch fixes none (no
+// --served-model-name, or one the shell still expands). Every server in the
+// support window sends the field (ADR 0122), so the command line is not read
+// here: a name the server could not fix is not one to check.
 func servedName(spec proto.InstanceDesiredState) string {
-	if spec.ServedModelName != "" {
-		return spec.ServedModelName
-	}
-	return legacyServedName(spec)
-}
-
-var servedNameFlag = regexp.MustCompile(`--served-model-name(?:=|\s+)("[^"]*"|'[^']*'|\S+)`)
-
-// legacyServedName reads --served-model-name off the command line, for a
-// desired state from a server without ServedModelName. It can go once no
-// server older than the field is supported.
-func legacyServedName(spec proto.InstanceDesiredState) string {
-	m := servedNameFlag.FindStringSubmatch(strings.Join(append(append([]string{}, spec.Entrypoint...), spec.Argv...), " "))
-	if m == nil {
-		return ""
-	}
-	return strings.Trim(m[1], `"'`)
+	return spec.ServedModelName
 }
 
 // errForeignEngine says the API port answered for a model this instance does

@@ -22,7 +22,6 @@ type fakeCardHealth struct {
 	detail    proto.CardCheckDetail
 	detailErr error
 	asked     []string
-	forgotten []string
 }
 
 func (f *fakeCardHealth) Node(uuid string) (cardhealth.NodeSnapshot, bool) {
@@ -36,8 +35,6 @@ func (f *fakeCardHealth) Detail(_ context.Context, uuid, ident, check string) (p
 	f.asked = append(f.asked, uuid+"/"+ident+"/"+check)
 	return f.detail, f.detailErr
 }
-
-func (f *fakeCardHealth) ForgetNode(uuid string, _ uint) { f.forgotten = append(f.forgotten, uuid) }
 
 // cardHealthFixture is node drain-a with two cards in the store and a report
 // of their checks in memory: card 0 fine, card 1's PCIe link warning, NVLink

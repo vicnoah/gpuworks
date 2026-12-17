@@ -85,64 +85,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-sglang-nvidia-general
-  display_name_zh_cn: Ampere 及以上 · BF16
-  display_name_en: Ampere+ · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  args:
-  - --enable-metrics
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-VL-4B-Instruct
-        revision: ebb281ec70b05090aa6165b016eac8ec08e71b17
-    - modelscope:
-        repo_id: Qwen/Qwen3-VL-4B-Instruct
-        revision: 0196dc7bb23f3c742616147c3254d0e4f1207787
-  weight_bytes: 8887292732
-  gpus:
-    vendor: nvidia
-    cc: '>=8.0'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
-- name: bf16-sglang-nvidia-rtx-3090
-  display_name_zh_cn: RTX 3090 · BF16
-  display_name_en: RTX 3090 · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3-VL-4B-Instruct
-        revision: ebb281ec70b05090aa6165b016eac8ec08e71b17
-    - modelscope:
-        repo_id: Qwen/Qwen3-VL-4B-Instruct
-        revision: 0196dc7bb23f3c742616147c3254d0e4f1207787
-  weight_bytes: 8887292732
-  gpus:
-    vendor: nvidia
-    cc: '8.6'
-    # pci.ids adds a closing bracket; anchoring the model name excludes RTX 3090 Ti.
-    name: '(^| )RTX 3090\]?$'
-  args:
-  - --enable-metrics
-  - --mem-fraction-static
-  - '0.80'
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-ascend-de8534ab
   display_name_zh_cn: 910B (A2) · BF16
   display_name_en: 910B (A2) · BF16
@@ -201,6 +143,64 @@ specs:
     resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
       each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
       \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-nvidia-general
+  display_name_zh_cn: Ampere 及以上 · BF16
+  display_name_en: Ampere+ · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  args:
+  - --enable-metrics
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-VL-4B-Instruct
+        revision: ebb281ec70b05090aa6165b016eac8ec08e71b17
+    - modelscope:
+        repo_id: Qwen/Qwen3-VL-4B-Instruct
+        revision: 0196dc7bb23f3c742616147c3254d0e4f1207787
+  weight_bytes: 8887292732
+  gpus:
+    vendor: nvidia
+    cc: '>=8.0'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-sglang-nvidia-rtx-3090
+  display_name_zh_cn: RTX 3090 · BF16
+  display_name_en: RTX 3090 · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cuda13.0-sglang0.5.21-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3-VL-4B-Instruct
+        revision: ebb281ec70b05090aa6165b016eac8ec08e71b17
+    - modelscope:
+        repo_id: Qwen/Qwen3-VL-4B-Instruct
+        revision: 0196dc7bb23f3c742616147c3254d0e4f1207787
+  weight_bytes: 8887292732
+  gpus:
+    vendor: nvidia
+    cc: '8.6'
+    # pci.ids adds a closing bracket; anchoring the model name excludes RTX 3090 Ti.
+    name: '(^| )RTX 3090\]?$'
+  args:
+  - --enable-metrics
+  - --mem-fraction-static
+  - '0.80'
   api:
     health_endpoint: /health
     operations:

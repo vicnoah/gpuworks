@@ -64,8 +64,9 @@ func (c *Controller) expireModelSyncConfirmation(key string, run *modelSyncRun, 
 				"The target was receiving this transfer when it was taken over, but it stopped receiving and did not report completion. Retry peer sync or choose public download.",
 				messages.ErrorPeerTransferInterrupted)
 		} else {
-			_ = c.store.SetModelSyncDownloadRequired(refOf(dstMF), run.transferID,
-				"Peer transfer was confirmed, but the target did not report completion. Retry peer verification or choose public download.")
+			_ = c.store.SetModelSyncDownloadRequiredCode(refOf(dstMF), run.transferID,
+				"Peer transfer was confirmed, but the target did not report completion. Retry peer verification or choose public download.",
+				messages.ErrorPeerTargetUnconfirmed)
 		}
 	}
 	c.clearModelSync(key, run)

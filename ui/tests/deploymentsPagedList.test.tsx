@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, test, type TestContext } from "node:test";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -8,14 +8,30 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 
 const closeChannels = trackMessageChannels();
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot", "File", "Blob", "KeyboardEvent", "Document"] as const) {
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/", pretendToBeVisual: true });
+for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "SVGElement", "Element", "Node", "MutationObserver", "ShadowRoot", "File", "Blob", "KeyboardEvent", "MouseEvent", "PointerEvent", "Document", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
   Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
 }
 Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true });
 Object.defineProperty(globalThis, "getComputedStyle", { value: (element: Element) => dom.window.getComputedStyle(element), configurable: true });
 Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) });
-class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
+class ResizeObserverStub {
+  private targets = new Set<Element>();
+  constructor(private notify: ResizeObserverCallback) {}
+  private onResize = (event: Event) => {
+    const target = event.currentTarget as Element;
+    this.notify([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this);
+  };
+  observe(target: Element) {
+    this.targets.add(target);
+    target.addEventListener("testresize", this.onResize);
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target);
+    target.removeEventListener("testresize", this.onResize);
+  }
+  disconnect() { this.targets.forEach((target) => this.unobserve(target)); }
+}
 Object.defineProperty(globalThis, "ResizeObserver", { value: ResizeObserverStub, configurable: true });
 Object.defineProperties(dom.window.HTMLElement.prototype, {
   attachEvent: { configurable: true, value() {} },
@@ -36,9 +52,10 @@ await i18n.use(initReactI18next).init({
 });
 
 const { MemoryRouter, useLocation } = await import("react-router-dom");
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
+const { TooltipProvider } = await import("../src/components/ui/tooltip.tsx");
 const { default: DeploymentsPage } = await import("../src/pages/DeploymentsPage.tsx");
 import type { DeploymentListItem, DeploymentPage, ListQuery } from "../src/api";
 import { sortColumn } from "./helpers/sortColumn";
@@ -91,10 +108,91 @@ function renderPage(serve: (query: ListQuery) => Promise<DeploymentPage>, path =
   api.deployments = async () => { throw new Error("the list page fetched every deployment"); };
   api.nodes = async () => { throw new Error("the list page fetched every node without an open detail"); };
   api.routingPolicies = async () => list([]);
-  render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={[path]}><DeploymentsPage /><LocationProbe /></MemoryRouter></I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><MemoryRouter initialEntries={[path]}><TooltipProvider delayDuration={0}><DeploymentsPage /></TooltipProvider><LocationProbe /></MemoryRouter></I18nextProvider>);
 }
 
-const rowNames = () => screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent);
+// The first column is the rows' selection; the name follows it.
+const rowNames = () => screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[1].textContent);
+
+// jsdom has no layout; change the available width independently of a field's text.
+function mockFieldWidths(t: TestContext, longValues: string[]) {
+  const column = { width: 160 };
+  t.mock.getter(dom.window.Element.prototype, "scrollWidth", function (this: Element) {
+    return longValues.includes(this.textContent ?? "") ? 320 : 160;
+  });
+  t.mock.getter(dom.window.Element.prototype, "clientWidth", () => column.width);
+  return column;
+}
+
+test("only clipped deployment fields reveal their full text on hover and keyboard focus", async (t) => {
+  const model = "org/very-long-model-name-instruct-quantized";
+  const image = "registry.example.com/runner/accelerated-inference:latest";
+  const engine = "vllm";
+  mockFieldWidths(t, [model, image]);
+  renderPage(fakeServer([{ ...fleet[0], model_name: model, engine, image }]).serve);
+  const row = within((await screen.findByText("svc-45")).closest("tr")!);
+  const modelField = row.getByText(model);
+  const shortField = row.getByText(engine);
+  const imageField = row.getByText(image);
+  const user = userEvent.setup({ document: dom.window.document });
+
+  await user.hover(modelField);
+  assert.equal((await screen.findByRole("tooltip")).textContent, model);
+  await user.unhover(modelField);
+  await waitFor(() => assert.equal(screen.queryByRole("tooltip")?.textContent ?? null, null));
+
+  row.getByRole("button", { name: "svc-45" }).focus();
+  await user.tab();
+  assert.ok(document.activeElement === modelField, "Tab reaches the clipped model");
+  assert.equal((await screen.findByRole("tooltip")).textContent, model);
+  await user.tab();
+  assert.ok(document.activeElement === imageField, "Tab skips the visible engine and reaches the clipped image");
+  await waitFor(() => assert.equal(screen.getByRole("tooltip").textContent, image));
+
+  await user.tab();
+  await waitFor(() => assert.equal(screen.queryByRole("tooltip")?.textContent ?? null, null));
+  await user.hover(shortField);
+  assert.equal(shortField.tabIndex, -1);
+  assert.equal(screen.queryByRole("tooltip")?.textContent ?? null, null);
+});
+
+test("widening a clipped model column closes its tooltip without losing keyboard focus", async (t) => {
+  const model = "org/model-with-a-long-name";
+  const column = mockFieldWidths(t, [model]);
+  renderPage(fakeServer([{ ...fleet[0], model_name: model }]).serve);
+  const field = await screen.findByText(model);
+  const user = userEvent.setup({ document: dom.window.document });
+  screen.getByRole("button", { name: "svc-45" }).focus();
+  await user.tab();
+  assert.equal((await screen.findByRole("tooltip")).textContent, model);
+
+  column.width = 320;
+  act(() => { field.dispatchEvent(new dom.window.Event("testresize")); });
+  await waitFor(() => assert.equal(screen.queryByRole("tooltip")?.textContent ?? null, null));
+  assert.ok(document.activeElement === field, "focus stays on the same model field");
+  assert.equal(field.tabIndex, -1);
+  assert.equal(field.getAttribute("aria-describedby"), null);
+  await user.tab();
+  assert.ok(document.activeElement !== field, "Tab continues past the now visible model");
+});
+
+test("refreshing a model to a shorter name removes its tooltip and tab stop", async (t) => {
+  const model = "org/model-with-a-long-name";
+  mockFieldWidths(t, [model]);
+  const rows = [{ ...fleet[0], model_name: model }];
+  renderPage(fakeServer(rows).serve);
+  const field = await screen.findByText(model);
+  const user = userEvent.setup({ document: dom.window.document });
+  await user.hover(field);
+  assert.equal((await screen.findByRole("tooltip")).textContent, model);
+
+  rows[0] = { ...rows[0], model_name: "tiny" };
+  fireEvent.click(screen.getByRole("button", { name: commonLocale.dataTable.refresh }));
+  const updated = await within(field.closest("tr")!).findByText("tiny");
+  await waitFor(() => assert.equal(screen.queryByRole("tooltip")?.textContent ?? null, null));
+  assert.equal(updated.tabIndex, -1);
+  assert.equal(updated.getAttribute("aria-describedby"), null);
+});
 
 test("a legacy empty served name stays empty rather than copying the model name", async () => {
   const server = fakeServer([{ ...fleet[0], served_name: "" }]);
@@ -372,7 +470,7 @@ test("runtime node filter applies on the server with state and resets paging", a
   renderPage(server.serve);
   await screen.findByText("svc-45");
   const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
-  assert.ok(headers[1]?.includes("State"));
+  assert.ok(headers[2]?.includes("State"));
   assert.ok(headers.indexOf("Served name") > headers.findIndex((header) => header?.includes("Compute Node")));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   await screen.findByText("svc-25");
@@ -402,7 +500,7 @@ test("saved page size and widths keep the new default column order on upgrade", 
     renderPage(server.serve);
     await screen.findByText("svc-45");
     assert.equal(server.queries[0].page_size, 50);
-    assert.ok(screen.getAllByRole("columnheader")[1].textContent?.includes("State"));
+    assert.ok(screen.getAllByRole("columnheader")[2].textContent?.includes("State"));
     const saved = JSON.parse(localStorage.getItem(key)!);
     assert.deepEqual(saved.widths, { state: 180 });
     assert.deepEqual(saved.hidden, ["targetNode"]);

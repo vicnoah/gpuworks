@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Card, Col, Row, Segmented, Space, Typography } from "antd";
 import { useTranslation } from "react-i18next";
-import { api, type MetricPoint, type MetricSeries } from "../../api";
+import { api, type MemberCoverage, type MetricPoint, type MetricSeries } from "../../api";
 import type { NetworkDetail, NetworkNode } from "../../networkTypes";
 import TimeSeriesChart from "../../components/TimeSeriesChart";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 import { rangeWindow } from "../../monitorRange";
 import { formatBitRate, isAcceleratorRDMA, isHostRDMA } from "./networkDisplay";
 
@@ -44,6 +45,7 @@ export default function NetworkMonitorPanel({ network }: { network: NetworkDetai
   const [range, setRange] = useState<Range>("1h");
   const [data, setData] = useState<Partial<Record<Metric, MetricSeries[]>> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [coverage, setCoverage] = useState<MemberCoverage[]>([]);
   // The window the answered queries covered: a range ends when it was asked.
   const [queryWindow, setQueryWindow] = useState<[number, number] | undefined>(undefined);
 
@@ -51,8 +53,14 @@ export default function NetworkMonitorPanel({ network }: { network: NetworkDetai
     let alive = true;
     setData(null);
     const asked = Date.now();
-    Promise.all(METRICS.map(async (metric) => [metric, (await api.metricsQuery(metric, { range, step: STEPS[range] })).items] as const))
-      .then((pairs) => { if (alive) { setData(Object.fromEntries(pairs)); setQueryWindow(rangeWindow(range, asked)); setError(null); } })
+    Promise.all(METRICS.map(async (metric) => [metric, await api.metricsQuery(metric, { range, step: STEPS[range] })] as const))
+      .then((answers) => {
+        if (!alive) return;
+        setData(Object.fromEntries(answers.map(([metric, answer]) => [metric, answer.items])));
+        setCoverage(answers.map(([, answer]) => answer));
+        setQueryWindow(rangeWindow(range, asked));
+        setError(null);
+      })
       .catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [range]);
@@ -98,6 +106,7 @@ export default function NetworkMonitorPanel({ network }: { network: NetworkDetai
         <Typography.Text type="secondary">{t("monitor.scope")}</Typography.Text>
       </Space>
       {error && <Alert type="error" showIcon message={t("monitor.loadFailed", { detail: error })} />}
+      <MemberCoverageNotice coverages={coverage} />
       {nodes.length === 0 ? (
         <Typography.Text type="secondary">{t("detail.noNodes")}</Typography.Text>
       ) : (

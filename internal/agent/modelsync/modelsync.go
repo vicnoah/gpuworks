@@ -164,9 +164,9 @@ func (r *Receiver) serve(ctx context.Context, ttl time.Duration, opts ReceiveOpt
 			case ctx.Err() != nil:
 				err = ctx.Err()
 			case channelClosed(expired):
-				err = errors.New("model sync receiver expired")
+				err = classify(errors.New("model sync receiver expired"), ErrReceiveInterrupted)
 			default:
-				err = fmt.Errorf("accept model sync: %w", err)
+				err = classify(fmt.Errorf("accept model sync: %w", err), ErrReceiveInterrupted)
 			}
 			r.finish(receiveResult{Err: err})
 			slog.Warn("model sync receiver ended", "err", err)
@@ -193,6 +193,11 @@ func (r *Receiver) serve(ctx context.Context, ttl time.Duration, opts ReceiveOpt
 		}
 		if !authenticated && ctx.Err() == nil && !channelClosed(expired) {
 			continue
+		}
+		// A connection that failed before the archive started ends the
+		// receiver only once it expired: no archive arrived.
+		if !authenticated && ctx.Err() == nil {
+			receiveErr = classify(receiveErr, ErrReceiveInterrupted)
 		}
 		r.finish(receiveResult{Result: result, Err: receiveErr})
 		if receiveErr != nil {
@@ -255,6 +260,11 @@ func receiveConnection(ctx context.Context, conn net.Conn, opts ReceiveOptions) 
 		_, receiveErr = io.Copy(io.Discard, measured)
 	}
 	measured.finishProgress()
+	// The callback may report a stream that stopped as its own failure
+	// (docker load exits on a truncated archive); the stream says why.
+	if receiveErr != nil && measured.failed != nil {
+		receiveErr = classify(receiveErr, measured.failed)
+	}
 	result := Result{Bytes: measured.bytes, SHA256: hex.EncodeToString(measured.hash.Sum(nil))}
 	ack := acknowledgement{OK: receiveErr == nil, Bytes: result.Bytes, SHA256: result.SHA256}
 	if receiveErr != nil {

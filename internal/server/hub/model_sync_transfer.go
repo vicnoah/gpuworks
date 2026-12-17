@@ -10,6 +10,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 type archiveRelay func(context.Context, string, string, any) (json.RawMessage, error)
@@ -81,7 +82,9 @@ func coordinateModelCopy(ctx context.Context, req proto.ModelSyncCopyRequest, to
 	}, true)
 	if err != nil {
 		stop()
-		return proto.ModelSyncCopyResult{TransferID: req.TransferID}, fmt.Errorf("start target model receiver: %w", err)
+		// A remount refusal says which side refused: the copy's retry ends
+		// it with that side's code (ADR 0116 decision 5).
+		return proto.ModelSyncCopyResult{TransferID: req.TransferID}, fmt.Errorf("start target model receiver: %w", messages.PeerRemountRefused(true, err))
 	}
 	var listen proto.ModelSyncListenResult
 	if err := json.Unmarshal(listenRaw, &listen); err != nil {
@@ -107,7 +110,7 @@ func coordinateModelCopy(ctx context.Context, req proto.ModelSyncCopyRequest, to
 	}, true, req.AllowRelay, call, relays)
 	if err != nil {
 		stop()
-		return proto.ModelSyncCopyResult{TransferID: req.TransferID}, fmt.Errorf("send peer model archive: %w", err)
+		return proto.ModelSyncCopyResult{TransferID: req.TransferID}, fmt.Errorf(modelSendFailedPrefix+": %w", messages.PeerRemountRefused(false, err))
 	}
 	var sent proto.ModelSyncTransferResult
 	if err := json.Unmarshal(sendRaw, &sent); err != nil {

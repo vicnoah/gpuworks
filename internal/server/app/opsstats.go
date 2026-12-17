@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/replicated"
 	"gpuworks.ai/gpuworks/internal/server/rollup"
 	"gpuworks.ai/gpuworks/internal/server/schedactivity"
 	"gpuworks.ai/gpuworks/internal/server/statsdb"
@@ -35,6 +36,9 @@ type opsStats struct {
 	now   func() time.Time
 
 	requests *rollup.Requests
+	// tokens writes the token usage out as this process's metering writer
+	// (opsstats_tokens.go).
+	tokens   *tokenWriter
 	gpus     *rollup.GPUs
 	gpuTimes *rollup.GPUTimes
 	// sched is the scheduling activity (schedactivity.go).
@@ -42,11 +46,22 @@ type opsStats struct {
 	// cardModels names each card's model as the inventory last did, for the
 	// GPU rows a flush writes; refreshed with every card-time sample.
 	cardModels atomic.Pointer[map[rollup.GPUKey]string]
+	// meteringSamples counts this process's metering workers running
+	// (opsstats_metering.go): while one runs it takes the minute's sample
+	// for both copies of card time, and run does not take one of its own. A
+	// count rather than a flag, so a term that ends after the next began
+	// does not hand the sample back.
+	meteringSamples atomic.Int32
+	// minuteKeys holds the key of the last metering minute this process
+	// took (opsstats_metering.go).
+	minuteKeys meteringMinuteKeys
 
 	// fallback is what the configuration asks for, used when the setting
 	// row is broken.
-	fallback  store.DataRetention
-	retention atomic.Pointer[store.DataRetention]
+	fallback store.DataRetention
+	// retention is the replicated setting; its Group follows it and
+	// OnChange applies it (apply).
+	retention *replicated.Setting[store.DataRetention]
 	// liveSinceMS is when live accumulation began (store.UsageRollupState):
 	// what ended before it is only known from the one-off fill.
 	liveSinceMS int64
@@ -59,16 +74,6 @@ type opsStats struct {
 	rolledThrough rollup.Day
 	mu            sync.Mutex
 	last          opsPasses
-
-	// The following of the setting (setting_follow.go): followEvery is how
-	// often the loop re-reads it (settingFollowEvery; tests shorten it);
-	// followFailing is whether the last re-read failed, so a database that
-	// does not answer for a while is logged once; applyMu orders putting a
-	// retention in effect, so a save and a follow that read before the save
-	// committed cannot leave the older value.
-	followEvery   time.Duration
-	followFailing atomic.Bool
-	applyMu       sync.Mutex
 }
 
 // opsPasses are the last maintenance results the status reports.
@@ -83,6 +88,14 @@ type opsPasses struct {
 	// size grows with the key x deployment combinations in use.
 	flushRows int
 	flushMS   int64
+	// lateRows counts the usage and card time rows this process's writes
+	// moved out of a closed metering hour since it started (ADR 0103
+	// decision 2).
+	lateRows int64
+	// unresolvedWrites and unresolvedSince are this process's token writes
+	// of unknown outcome and when the oldest was made (zero when none).
+	unresolvedWrites int
+	unresolvedSince  time.Time
 }
 
 const (
@@ -99,14 +112,14 @@ const (
 // configuration on a first start, records when live accumulation began (at
 // since on a first start, or now when since is zero) and hooks the GPU
 // samples of every metrics ingest batch.
-func newOpsStats(dataDir string, metricsRetention time.Duration, since time.Time, st, term *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
+func newOpsStats(settings *replicated.Group, dataDir string, metricsRetention time.Duration, since time.Time, st, term *store.Store, obs *observability, log *slog.Logger) (*opsStats, error) {
 	stats, err := statsdb.Open(filepath.Join(dataDir, "stats.db"))
 	if err != nil {
 		return nil, err
 	}
 	o := &opsStats{
 		log: log, store: st, term: term, stats: stats, obs: obs, now: time.Now,
-		requests: rollup.NewRequests(), gpus: rollup.NewGPUs(), gpuTimes: rollup.NewGPUTimes(),
+		requests: rollup.NewRequests(), tokens: newTokenWriter(st), gpus: rollup.NewGPUs(), gpuTimes: rollup.NewGPUTimes(),
 		fallback: store.DefaultDataRetention(metricsRetention, serverTimeZone()),
 		kick:     make(chan struct{}, 1), usageKick: make(chan struct{}, 1),
 	}
@@ -119,8 +132,15 @@ func newOpsStats(dataDir string, metricsRetention time.Duration, since time.Time
 		log.Warn("metrics_retention is only the first start's default; the data retention setting decides",
 			"setting_hours", current.MetricsHours, "configured_hours", o.fallback.MetricsHours)
 	}
-	o.retention.Store(&current)
-	o.followEvery = settingFollowEvery
+	// Every member follows the setting and applies what another member
+	// saved (ADR 0120 background); a read that fails keeps the retention in
+	// effect rather than the configured default.
+	if o.retention, err = replicated.New(settings, st, replicated.Spec[store.DataRetention]{Key: string(store.SettingDataRetention), Fallback: o.fallback,
+		Codec: replicated.Codec[store.DataRetention]{Decode: store.DecodeDataRetention(o.fallback), Encode: store.EncodeDataRetention}}); err != nil {
+		stats.Close()
+		return nil, err
+	}
+	o.retention.OnChange(o.apply)
 	if since.IsZero() {
 		since = o.now()
 	}
@@ -161,18 +181,35 @@ func serverTimeZone() string {
 }
 
 // Retention is the setting in effect.
-func (o *opsStats) Retention() store.DataRetention { return *o.retention.Load() }
+func (o *opsStats) Retention() store.DataRetention { return o.retention.Get() }
 
 // SetRetention validates, stores and applies a new setting at once.
 func (o *opsStats) SetRetention(r store.DataRetention) error {
-	if err := o.store.SetDataRetention(r); err != nil {
-		return err
-	}
-	o.applyMu.Lock()
-	defer o.applyMu.Unlock()
-	o.apply(r)
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), opsStatsFlushTime)
+	defer cancel()
+	return o.retention.Save(ctx, r)
 }
+
+// followRetention reads the setting now and applies it when another member
+// changed it: the settings page does before it shows the setting.
+func (o *opsStats) followRetention() { _ = o.retention.Refresh() }
+
+// apply puts r in effect (the setting's OnChange) and asks for a retention
+// pass by it.
+func (o *opsStats) apply(r store.DataRetention) {
+	o.applyRequestLogLimits(r)
+	for _, kick := range o.retentionKicks() {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// retentionKicks are the loops that retain by the setting and run a pass
+// when it changes: this member's stats.db maintenance and the leader's token
+// usage retention (runUsageMaintenance).
+func (o *opsStats) retentionKicks() []chan struct{} { return []chan struct{}{o.kick, o.usageKick} }
 
 func (o *opsStats) applyRequestLogLimits(r store.DataRetention) {
 	if o.obs != nil && o.obs.UX() != nil {
@@ -249,68 +286,23 @@ func (o *opsStats) sampleGPUTime(at time.Time, interval time.Duration) error {
 	if err != nil {
 		return err
 	}
-	models := make(map[rollup.GPUKey]string, len(snap.Cards))
-	for _, c := range snap.Cards {
-		if node, ok := snap.NodeUUIDs[c.NodeID]; ok {
-			models[rollup.GPUKey{NodeUUID: node, GPUIndex: c.Index, GPUUUID: c.UUID}] = c.Name
-		}
-	}
-	o.cardModels.Store(&models)
-	if !r.GPUTime {
-		return nil
-	}
-	type cardKey struct {
-		node  uint
-		ident string
-	}
-	byIdent := make(map[cardKey]store.GPU, len(snap.Cards))
-	cards := make([]rollup.Card, 0, len(snap.Cards))
-	for _, c := range snap.Cards {
-		byIdent[cardKey{c.NodeID, c.Ident}] = c
-		if c.Ownership != "" {
-			continue // owned elsewhere: never the platform's to schedule
-		}
-		// A held card counts as capacity once an operator enables scheduling
-		// on it (CanTakeWork); one a deployment was pinned to by hand does
-		// not, since the scheduler never uses it on its own (ADR 0068).
-		cards = append(cards, rollup.Card{Model: c.Name, Schedulable: c.CanTakeWork()})
-	}
-	holdings := make([]rollup.Holding, 0, len(snap.Holdings))
-	for _, h := range snap.Holdings {
-		held := rollup.Holding{DeploymentID: h.DeploymentID}
-		for _, ident := range h.Idents {
-			card, ok := byIdent[cardKey{h.NodeID, ident}]
-			if !ok {
-				continue // its node is offline or the card is gone
-			}
-			share := 1.0
-			if h.VRAMLimitBytes > 0 && card.MemoryTotal > 0 {
-				share = min(1, float64(h.VRAMLimitBytes)/float64(card.MemoryTotal))
-			}
-			held.Cards = append(held.Cards, rollup.HeldCard{Model: card.Name, Share: share})
-		}
-		holdings = append(holdings, held)
-	}
-	o.gpuTimes.Sample(at, interval, holdings, cards)
+	o.sampleAnalytics(at, interval, readHeldCards(snap), r)
 	return nil
 }
 
-// flushUsage writes the token usage delta; a failed write is given back.
-func (o *opsStats) flushUsage(ctx context.Context) error {
-	delta := o.requests.TakeUsage()
-	if len(delta) == 0 {
-		return nil
+// sampleAnalytics hands one reading of the held cards to the analytics:
+// the card models of the GPU rows, and the card time of stats.db when it is
+// kept.
+func (o *opsStats) sampleAnalytics(at time.Time, interval time.Duration, h heldCards, r store.DataRetention) {
+	o.cardModels.Store(&h.models)
+	if !r.GPUTime {
+		return
 	}
-	started := o.now()
-	err := o.store.AddUsage(ctx, delta)
-	if err != nil {
-		o.requests.GiveBackUsage(delta)
+	holdings := make([]rollup.Holding, len(h.instances))
+	for i, in := range h.instances {
+		holdings[i] = rollup.Holding{DeploymentID: in.DeploymentID, Cards: in.Cards}
 	}
-	o.mu.Lock()
-	o.last.flushAt, o.last.flushRows, o.last.flushMS = o.now(), len(delta), o.now().Sub(started).Milliseconds()
-	o.last.flushErr = errText(err)
-	o.mu.Unlock()
-	return err
+	o.gpuTimes.Sample(at, interval, holdings, h.cards)
 }
 
 // flushStats writes the quality, GPU and card time deltas to stats.db; a
@@ -355,16 +347,13 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// run is the statistics' loop: flushes, card-time samples, day roll-ups and
-// retention, until ctx ends; then a last flush.
+// run is the statistics' loop: stats.db flushes, card-time samples, day
+// roll-ups and retention, until ctx ends; then a last flush. The token
+// usage is written by runTokenWrites.
 func (o *opsStats) run(ctx context.Context) {
-	usageTick := time.NewTicker(usageFlushEvery)
 	statsTick := time.NewTicker(statsFlushEvery)
 	gpuTick := time.NewTicker(gpuTimeEvery)
 	maintainTick := time.NewTicker(maintainEvery)
-	followTick := time.NewTicker(o.followEvery)
-	defer followTick.Stop()
-	defer usageTick.Stop()
 	defer statsTick.Stop()
 	defer gpuTick.Stop()
 	defer maintainTick.Stop()
@@ -382,34 +371,32 @@ func (o *opsStats) run(ctx context.Context) {
 		case <-ctx.Done():
 			o.finalFlush()
 			return
-		case <-usageTick.C:
-			if err := o.flushUsage(ctx); err != nil {
-				o.log.Warn("token usage flush failed; kept for the next one", "err", err)
-			}
 		case <-statsTick.C:
 			if err := o.flushStats(ctx); err != nil {
 				o.log.Warn("statistics flush failed; kept for the next one", "err", err)
 			}
 			o.flushScheduling(ctx, false)
 		case at := <-gpuTick.C:
+			if o.meteringSamples.Load() > 0 {
+				continue
+			}
 			if err := o.sampleGPUTime(at, gpuTimeEvery); err != nil {
 				o.log.Warn("card time sample failed", "err", err)
 			}
 		case <-maintainTick.C:
 			maintain(false)
-		case <-followTick.C:
-			o.followRetention()
 		case <-o.kick:
 			maintain(true)
 		}
 	}
 }
 
-// finalFlush writes what accumulated when the server stops.
+// finalFlush writes what accumulated when the server stops; its token write
+// marks this process's metering writer done.
 func (o *opsStats) finalFlush() {
 	ctx, cancel := context.WithTimeout(context.Background(), opsStatsFlushTime)
 	defer cancel()
-	if err := o.flushUsage(ctx); err != nil {
+	if err := o.flushUsage(ctx, true); err != nil {
 		o.log.Warn("final token usage flush failed", "err", err)
 	}
 	if err := o.flushStats(ctx); err != nil {

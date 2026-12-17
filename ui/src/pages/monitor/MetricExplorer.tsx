@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, monitorSeriesURL, usePolling, type MonitorMetricSource, type MonitorRange, type MonitorSeriesParams } from "../../api";
 import { rangeWindow } from "../../monitorRange";
 import TimeSeriesChart from "../../components/TimeSeriesChart";
+import { MemberCoverageNotice } from "../../components/MemberCoverageNotice";
 import { explorerSeriesName } from "./monitorSeries";
 
 // The explorer lists the server's metric catalog (GET /api/v1/monitor/metrics)
@@ -103,6 +104,7 @@ function ExplorerBody({ range }: { range: MonitorRange }) {
           />
         </Field>
       </Space>
+      <MemberCoverageNotice coverages={[data]} className="monitor-coverage-notice" />
       <TimeSeriesChart series={series} height={220} seriesName={seriesName} xRange={chartWindow} />
       {quantileFamilies.has(metric) && (
         <Typography.Text type="secondary" style={{ fontSize: 12, display: "block", marginTop: 6 }}>

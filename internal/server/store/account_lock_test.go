@@ -81,7 +81,7 @@ func TestLockAndUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := st.CreatePlatformToken(u.ID, "jo-token", PlatformTokenWrite, nil)
+	token, _, err := st.InTenant(DefaultTenantID).CreatePlatformToken(u.ID, "jo-token", PlatformTokenWrite, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

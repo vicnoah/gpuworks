@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/messages"
@@ -121,6 +122,11 @@ func validateExecutableContract(modelID string, spec *InferenceSpec) error {
 	if spec.API != nil {
 		if err := validateAPIContract(where, spec.API); err != nil {
 			return err
+		}
+		// A registered engine speaks the registered operations; only a
+		// callable one serves interfaces of its own (ADR 0139).
+		if len(spec.API.Routes) > 0 && spec.Engine != engines.Callable {
+			return fmt.Errorf("%s api.routes are only for engine %s, not %s", where, engines.Callable, spec.Engine)
 		}
 	}
 	if err := validateMetricsPort(modelID, spec); err != nil {

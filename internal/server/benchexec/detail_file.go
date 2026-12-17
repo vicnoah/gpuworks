@@ -145,8 +145,8 @@ func SalvageDetail(staged string, limit int64) (string, int, error) {
 }
 
 // PublishDetail publishes the file at staged as the detail of point
-// seq of run runID and returns the published path, which is what the point
-// may then reference. The caller removes staged once it no longer needs it
+// seq of run runID and returns the published path. The point then references
+// its base name, never the path (ADR 0118 decision 12). The caller removes staged once it no longer needs it
 // (after committing the reference). The name carries the content's
 // SHA-256: the bytes are synced, linked to the name without replacing it and
 // the directory synced before the caller commits the reference. The same

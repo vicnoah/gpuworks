@@ -9,6 +9,7 @@ import { formatTime } from "../../i18n/datetime";
 import { localizedText } from "../../i18n/localizedText";
 import { cardReturnText } from "../../kubeClusters";
 import { kubeClusterNodesPath } from "../../nodeSources";
+import KubeConflictsNotice from "../kubernetes/KubeConflictsNotice";
 import KubeEntryActions from "../kubernetes/KubeEntryActions";
 import KubeEntryStatus from "../kubernetes/KubeEntryStatus";
 import KubeNamespaceShared from "../kubernetes/KubeNamespaceShared";
@@ -125,7 +126,10 @@ export default function ClusterGroup({ cluster, entry, unread = false, colSpan, 
     >
       <SpanRow colSpan={colSpan} className="ps-11">
         {/* The facts' own box is the size container: a table cell cannot be one. */}
-        <div className="[container-type:inline-size]"><FactList facts={facts} /></div>
+        <div className="flex flex-col gap-3 [container-type:inline-size]">
+          {entry && <KubeConflictsNotice conflicts={entry.conflicts} />}
+          <FactList facts={facts} />
+        </div>
       </SpanRow>
       {editingPools && entry && <KubePoolsDrawer cluster={entry} onClose={() => setEditingPools(false)} onSaved={clusters.reload} />}
     </TableGroup>

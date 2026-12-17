@@ -172,6 +172,19 @@ func TotalRequests(requests []Request) int {
 	return total
 }
 
+// stoppedByContext reports whether err is a cancel of ctx rather than the
+// request failing. net/http ends a request with context.Cause(ctx), so under a
+// context canceled with a cause (the server's executor cancels a run that
+// way) the error is that cause, possibly wrapped, not context.Canceled. What
+// ctx.Err() says decides: a cause that ends ctx at its deadline keeps the
+// deadline's outcome, which matches only context.DeadlineExceeded.
+func stoppedByContext(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
+		return true
+	}
+	return ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Cause(ctx))
+}
+
 func (c Client) Do(ctx context.Context, req Request) (out Result, err error) {
 	out.OutputBudget, out.Stream = req.MaxTokens, req.Stream
 	out.Metrics.StartedAt = time.Now().UTC()
@@ -187,7 +200,7 @@ func (c Client) Do(ctx context.Context, req Request) (out Result, err error) {
 		if err != nil {
 			err = c.redactError(err)
 			out.Metrics.Error = err
-			out.Metrics.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil
+			out.Metrics.Canceled = stoppedByContext(ctx, err)
 		}
 	}()
 	if c.HTTP == nil {

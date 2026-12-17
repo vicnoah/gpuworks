@@ -170,8 +170,7 @@ func decodeStrict(object string, data []byte, v any) error {
 	}
 	if ferr := checkShape(reflect.TypeOf(v).Elem(), tree, ""); ferr != nil {
 		if ferr.rule == "" {
-			return newError(ErrorWireUnknownField, map[string]any{"object": object, "field": ferr.field},
-				"%s: unknown field %s", object, ferr.field)
+			return unknownField(object, ferr.field)
 		}
 		return malformed(object, ferr)
 	}
@@ -186,6 +185,13 @@ func decodeStrict(object string, data []byte, v any) error {
 		return malformed(object, &fieldError{field: field, rule: RuleType})
 	}
 	return nil
+}
+
+// unknownField is the error of a field the object's version does not
+// define.
+func unknownField(object, field string) *Error {
+	return newError(ErrorWireUnknownField, map[string]any{"object": object, "field": field},
+		"%s: unknown field %s", object, field)
 }
 
 func malformed(object string, f *fieldError) *Error {

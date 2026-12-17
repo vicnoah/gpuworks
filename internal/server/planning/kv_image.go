@@ -3,6 +3,7 @@ package planning
 import (
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	enginenames "gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -67,5 +68,22 @@ func (l *catalogImageLookup) kvOffload() deploy.ImageKVOffload {
 		DiskTier:      enginenames.KVTierSupport(l.image.KVDiskTier),
 		NeedsHMAOff:   l.image.KVNeedsHMAOff,
 		DiskMinKernel: l.image.KVDiskMinKernel,
+	}
+}
+
+// ImageCapabilitiesOf reads the deployment policy for an explicitly selected image.
+func ImageCapabilitiesOf(images ImageRefReader, ref string) deploy.ImageCapabilities {
+	return lookupCatalogImage(images, ref).capabilities()
+}
+
+func (l *catalogImageLookup) capabilities() deploy.ImageCapabilities {
+	if l.row() == nil {
+		return deploy.ImageCapabilities{}
+	}
+	return deploy.ImageCapabilities{
+		KVOffload:         l.kvOffload(),
+		DGPUSupported:     l.image.DGPUSupported,
+		MooncakeSupported: l.image.MooncakeSupported,
+		Vendor:            accelerator.VendorBrand(accelerator.FrameworkVendor(l.image.Framework)),
 	}
 }

@@ -60,7 +60,7 @@ func TestFollowNodeLogsStampsSourceAndCapsRate(t *testing.T) {
 	})
 	go func() {
 		defer close(batches)
-		n.followNodeLogs(ctx, reader)
+		n.followNodeLogs(ctx, reader, 0, nil, nil)
 	}()
 
 	// EOF flushes the final batch before the producer closes the channel.

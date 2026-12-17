@@ -16,11 +16,13 @@ import (
 // nothing about a ticket it does not hold.
 var ErrSignInTicketInvalid = errors.New("the sign-in ticket is not valid")
 
-// IssueSignInTicket makes a one-time sign-in ticket for the user linked
-// through identityID, bound to source and handle, valid for ttl (ADR 0085
-// decision 3). The store keeps only its hash. Expired tickets are swept in
-// the same transaction, so the table holds the sign-ins of the last ttl.
-func (s *Store) IssueSignInTicket(userID, identityID uint, source, handle string, ttl time.Duration) (string, error) {
+// IssueSignInTicket makes a one-time sign-in ticket for the tenant's user
+// linked through identityID, bound to source and handle, valid for ttl (ADR
+// 0085 decision 3). The ticket records the tenant, which decides where its
+// redemption signs in (ADR 0094 decision 4). The store keeps only its hash.
+// Expired tickets of every tenant are swept in the same transaction, so the
+// table holds the sign-ins of the last ttl.
+func (t *TenantStore) IssueSignInTicket(userID, identityID uint, source, handle string, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		return "", errors.New("sign-in ticket lifetime must be positive")
 	}
@@ -29,11 +31,11 @@ func (s *Store) IssueSignInTicket(userID, identityID uint, source, handle string
 		return "", errors.New("could not generate a sign-in ticket")
 	}
 	now := time.Now().UTC()
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("expires_at <= ?", now).Delete(&SignInTicket{}).Error; err != nil {
+	err := t.s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sweepExpiredSignInTickets(tx, now); err != nil {
 			return err
 		}
-		return tx.Create(&SignInTicket{TokenHash: HashToken(raw), UserID: userID, IdentityID: identityID,
+		return t.mark(tx).Create(&SignInTicket{TenantID: t.id, TokenHash: HashToken(raw), UserID: userID, IdentityID: identityID,
 			Source: source, Handle: handle, ExpiresAt: now.Add(ttl)}).Error
 	})
 	if err != nil {
@@ -52,14 +54,14 @@ func (s *Store) DiscardSignInTicket(ticket string) error {
 		return nil
 	}
 	hash := HashToken(ticket)
-	var seen int64
-	if err := s.reader().Model(&SignInTicket{}).Where("token_hash = ?", hash).Count(&seen).Error; err != nil {
+	seen, err := signInTicketSeen(s.reader(), hash)
+	if err != nil {
 		return err
 	}
 	if seen == 0 {
 		return nil
 	}
-	return s.db.Where("token_hash = ?", hash).Delete(&SignInTicket{}).Error
+	return deleteSignInTicket(s.db, hash).Error
 }
 
 // RedeemSignInTicket uses a ticket once. A ticket that reaches redemption is
@@ -67,7 +69,8 @@ func (s *Store) DiscardSignInTicket(ticket string) error {
 // cannot be tried again; one presented where it cannot reach redemption is
 // spent by DiscardSignInTicket. Every ticket presented is spent. It answers the ticket's account when the ticket is unexpired,
 // was issued for source and bound to handle, and the account may sign in; a
-// disabled account is ErrUserDisabled, a locked one an AccountLockedError
+// disabled tenant is ErrTenantDisabled, a disabled account ErrUserDisabled,
+// a locked one an AccountLockedError
 // (ADR 0100 decision 1), anything else ErrSignInTicketInvalid.
 // A redeemed ticket records the sign-in on its identity link. Any other error
 // is the database's, and the transaction rolled back: the ticket is not spent.
@@ -82,8 +85,8 @@ func (s *Store) RedeemSignInTicket(ticket, source, handle string) (*User, error)
 		return nil, ErrSignInTicketInvalid
 	}
 	hash := HashToken(ticket)
-	var seen int64
-	if err := s.reader().Model(&SignInTicket{}).Where("token_hash = ?", hash).Count(&seen).Error; err != nil {
+	seen, err := signInTicketSeen(s.reader(), hash)
+	if err != nil {
 		return nil, err
 	}
 	if seen == 0 {
@@ -93,9 +96,9 @@ func (s *Store) RedeemSignInTicket(ticket, source, handle string) (*User, error)
 	// outcome is decided inside the transaction, which commits in every
 	// case once the ticket was found: its deletion must stand.
 	var outcome error
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		var t SignInTicket
-		if err := tx.Where("token_hash = ?", hash).First(&t).Error; err != nil {
+		if err := signInTicketByHash(tx, hash, &t); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				outcome = ErrSignInTicketInvalid
 				return nil
@@ -105,7 +108,7 @@ func (s *Store) RedeemSignInTicket(ticket, source, handle string) (*User, error)
 		if s.signInRedeemHook != nil {
 			s.signInRedeemHook(tx)
 		}
-		del := tx.Where("token_hash = ?", t.TokenHash).Delete(&SignInTicket{})
+		del := deleteSignInTicket(tx, t.TokenHash)
 		if del.Error != nil {
 			return del.Error
 		}
@@ -120,19 +123,27 @@ func (s *Store) RedeemSignInTicket(ticket, source, handle string) (*User, error)
 			outcome = ErrSignInTicketInvalid
 			return nil
 		}
-		// A ticket does not record its tenant until step 3 of ADR 0094.
-		if err := credentialOwners(tx).First(&user, t.UserID).Error; err != nil {
+		// The ticket names its tenant; its account is read there.
+		if err := credentialAccounts(tx, t.TenantID).First(&user, t.UserID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				outcome = ErrSignInTicketInvalid
 				return nil
 			}
 			return err
 		}
+		refusal := tenantRefusalTx(tx, t.TenantID)
+		if errors.Is(refusal, ErrTenantDisabled) {
+			outcome = refusal
+			return nil
+		}
+		if refusal != nil {
+			return refusal
+		}
 		if refusal := AccountRefusalWithLock(&user, AccountUseSignIn, now); refusal != nil {
 			outcome = refusal
 			return nil //nolint:nilerr // The refusal is the redemption's answer; the spent ticket still commits.
 		}
-		return credentialOwnerLinks(tx).Where("id = ? AND user_id = ?", t.IdentityID, t.UserID).Update("last_sign_in_at", now).Error
+		return credentialAccountLinks(tx, t.TenantID).Where("id = ? AND user_id = ?", t.IdentityID, t.UserID).Update("last_sign_in_at", now).Error
 	})
 	if err != nil {
 		return nil, err

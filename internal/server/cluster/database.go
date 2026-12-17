@@ -21,6 +21,14 @@ import (
 
 var ErrUnavailable = errors.New("replicated database requires a Linux build with the dqlite build tag")
 
+// ErrMembershipChangeInProgress means the database leader refused a role
+// change or a removal because it is still carrying out another one, such as
+// promoting a spare whose log is still catching up. The refused request
+// changed nothing. Raft bounds the change in progress (at most ten catch-up
+// rounds, none longer than five seconds), so the same request can be made
+// again once it ends.
+var ErrMembershipChangeInProgress = errors.New("the database leader is still carrying out another membership change")
+
 // DatabaseConfig contains transport settings, not admission credentials. The
 // caller must authorize a joining member before giving it cluster TLS material.
 type DatabaseConfig struct {
@@ -100,6 +108,8 @@ type Database struct {
 	transfer                func(context.Context, uint64) error
 	remove                  func(context.Context, uint64) error
 	assign                  func(context.Context, uint64, string) error
+	answers                 func(context.Context, string) error
+	weigh                   func(context.Context, string, uint64) error
 	ready                   func(context.Context) error
 	presented               func(context.Context) (*x509.Certificate, error)
 	closed                  atomic.Bool
@@ -156,6 +166,27 @@ func (d *Database) Assign(ctx context.Context, id uint64, role string) error {
 		return ErrUnavailable
 	}
 	return d.assign(ctx, id, role)
+}
+
+// Answers asks the database node at address, over the authenticated
+// transport, which member leads. It reports whether that node answered, not
+// what it said: a node that answers without knowing a leader still answers.
+func (d *Database) Answers(ctx context.Context, address string) error {
+	if d == nil || d.answers == nil {
+		return ErrUnavailable
+	}
+	return d.answers(ctx, address)
+}
+
+// Weigh sets the weight of the database node at address. The leader's role
+// adjustment demotes the voter of the highest weight first and promotes the
+// spare of the lowest; the node keeps its weight in memory only, until its
+// process stops. Callers decide whether a weight is wanted.
+func (d *Database) Weigh(ctx context.Context, address string, weight uint64) error {
+	if d == nil || d.weigh == nil {
+		return ErrUnavailable
+	}
+	return d.weigh(ctx, address, weight)
 }
 
 func (d *Database) Close() error {
@@ -219,7 +250,8 @@ func (c DatabaseConfig) validate() error {
 	return nil
 }
 
-// ApplyTransportPolicySnapshot allows only additive authorization changes on an
+// ApplyTransportPolicySnapshot allows only tightening authorization changes
+// (keys added or revoked, no revocation lifted) on an
 // explicitly authorized transport. It does not grant Raft membership/readiness.
 func (d *Database) ApplyTransportPolicySnapshot(snapshot identity.TransportPolicy) (identity.TransportPolicy, error) {
 	if d == nil || d.transportPolicy == nil {

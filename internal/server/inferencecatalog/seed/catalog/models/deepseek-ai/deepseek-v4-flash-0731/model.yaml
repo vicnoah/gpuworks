@@ -278,55 +278,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: fp8-sglang-ppu-m890p-tp8-256k
-  display_name_zh_cn: PPU M890P · FP8 · 8 卡
-  display_name_en: PPU M890P · FP8 · 8 GPUs
-  scenario: balanced
-  engine: sglang
-  image: reg.docker.alibaba-inc.com/ai_container/asllm:1.10.16-890P-pytorch2.10.0-ubuntu24.04-sail2.1.0-cuda13.0-sglang0.5.13-vllm0.23.0-py312
-  weights:
-    quantization: fp8
-    sources:
-    - huggingface:
-        repo_id: deepseek-ai/DeepSeek-V4-Flash-0731
-        revision: 7872f01b1d1fe23eabc4c98b48bffcef5a386062
-    - modelscope:
-        repo_id: deepseek-ai/DeepSeek-V4-Flash-0731
-        revision: f981a343464c25f82b901e5882716b3b2fa514de
-  weight_bytes: 166898661074
-  gpus:
-    vendor: ppu
-    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
-  args:
-  - --trust-remote-code
-  - --tp-size
-  - '${TP_SIZE}'
-  - --pp-size
-  - '${PP_SIZE}'
-  - --context-length
-  - '262144'
-  - --mem-fraction-static
-  - '0.9'
-  - --host
-  - 0.0.0.0
-  - --enable-metrics
-  - --enable-cache-report
-  env:
-    HF_HUB_OFFLINE: '1'
-    TRANSFORMERS_OFFLINE: '1'
-  placement:
-    language: starlark
-    resolver: |
-      def resolve(gpu):
-          if gpu.count != 8:
-              return reject("M890P profile requires exactly 8 GPUs")
-          return {"GPU_COUNT": 8, "TP_SIZE": 8, "PP_SIZE": 1, "SP_DEGREE": 1}
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 # 950DT runs this model from the plain BF16 checkpoint, not from the W8A8
 # weights the A2 and A3 profiles above use, and therefore takes no
 # `--quantization ascend`. The published recipe is eight devices with pure data
@@ -403,6 +354,55 @@ specs:
   placement:
     language: starlark
     resolver: "def resolve(gpu):\n    if gpu.count != 8: return reject(\"the published 950DT recipe runs exactly 8 devices\")\n    if gpu.min_memory_gib < 96: return reject(\"each device requires at least 96 GiB\")\n    return {\"GPU_COUNT\": 8, \"TP_SIZE\": 1, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: fp8-sglang-ppu-m890p-tp8-256k
+  display_name_zh_cn: PPU M890P · FP8 · 8 卡
+  display_name_en: PPU M890P · FP8 · 8 GPUs
+  scenario: balanced
+  engine: sglang
+  image: reg.docker.alibaba-inc.com/ai_container/asllm:1.10.16-890P-pytorch2.10.0-ubuntu24.04-sail2.1.0-cuda13.0-sglang0.5.13-vllm0.23.0-py312
+  weights:
+    quantization: fp8
+    sources:
+    - huggingface:
+        repo_id: deepseek-ai/DeepSeek-V4-Flash-0731
+        revision: 7872f01b1d1fe23eabc4c98b48bffcef5a386062
+    - modelscope:
+        repo_id: deepseek-ai/DeepSeek-V4-Flash-0731
+        revision: f981a343464c25f82b901e5882716b3b2fa514de
+  weight_bytes: 166898661074
+  gpus:
+    vendor: ppu
+    name: (^|[^A-Za-z0-9])(?:ZW[ _-]?)?M890P([^A-Za-z0-9]|$)
+  args:
+  - --trust-remote-code
+  - --tp-size
+  - '${TP_SIZE}'
+  - --pp-size
+  - '${PP_SIZE}'
+  - --context-length
+  - '262144'
+  - --mem-fraction-static
+  - '0.9'
+  - --host
+  - 0.0.0.0
+  - --enable-metrics
+  - --enable-cache-report
+  env:
+    HF_HUB_OFFLINE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+  placement:
+    language: starlark
+    resolver: |
+      def resolve(gpu):
+          if gpu.count != 8:
+              return reject("M890P profile requires exactly 8 GPUs")
+          return {"GPU_COUNT": 8, "TP_SIZE": 8, "PP_SIZE": 1, "SP_DEGREE": 1}
   api:
     health_endpoint: /health
     operations:

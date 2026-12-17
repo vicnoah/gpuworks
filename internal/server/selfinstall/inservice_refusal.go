@@ -31,6 +31,10 @@ type StartPolicy struct {
 	// ErrorCodes is the build's error-code mapping (cli.Options.ErrorCodes),
 	// for the install history.
 	ErrorCodes func(error) error
+	// Counted means this start was already counted in the marker before
+	// the server read its configuration (CountStartEarly): the guard does
+	// not count it again.
+	Counted bool
 }
 
 // refusesDatabase is the error this build's start returns for the main

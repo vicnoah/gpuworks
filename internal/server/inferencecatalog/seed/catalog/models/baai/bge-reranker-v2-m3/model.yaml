@@ -61,84 +61,6 @@ specs:
     - type: openai.rerank
       endpoint: /v1/rerank
       mode: sync
-- name: bf16-sglang-ascend-c60cce82
-  display_name_zh_cn: 910B (A2) · BF16
-  display_name_en: 910B (A2) · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cann9.0-910b-sglang0.5.18-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: BAAI/bge-reranker-v2-m3
-        revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
-    - modelscope:
-        repo_id: BAAI/bge-reranker-v2-m3
-        revision: e099d4b9cdbd291b1569d416f19aaa6523570bc3
-  weight_bytes: 2293265134
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --enable-metrics
-  - --is-embedding
-  - --attention-backend
-  - ascend
-  - --device
-  - npu
-  - --dtype
-  - bfloat16
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.rerank
-      endpoint: /v1/rerank
-      mode: sync
-- name: bf16-sglang-ascend-a3-c60cce82
-  display_name_zh_cn: 910C (A3) · BF16
-  display_name_en: 910C (A3) · BF16
-  scenario: balanced
-  engine: sglang
-  image: gpuworks/gpuworks-runner:cann9.0-a3-sglang0.5.18-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: BAAI/bge-reranker-v2-m3
-        revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
-    - modelscope:
-        repo_id: BAAI/bge-reranker-v2-m3
-        revision: e099d4b9cdbd291b1569d416f19aaa6523570bc3
-  weight_bytes: 2293265134
-  gpus:
-    vendor: ascend
-    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
-  args:
-  - --enable-metrics
-  - --is-embedding
-  - --attention-backend
-  - ascend
-  - --device
-  - npu
-  - --dtype
-  - bfloat16
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
-      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
-      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.rerank
-      endpoint: /v1/rerank
-      mode: sync
 - name: fp32-callable-hygon-a033394e
   display_name_zh_cn: K100 / BW · FP32
   display_name_en: K100 / BW · FP32
@@ -226,6 +148,84 @@ specs:
     operations:
     - type: openai.rerank
       endpoint: /rerank
+      mode: sync
+- name: bf16-sglang-ascend-c60cce82
+  display_name_zh_cn: 910B (A2) · BF16
+  display_name_en: 910B (A2) · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cann9.0-910b-sglang0.5.18-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: BAAI/bge-reranker-v2-m3
+        revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
+    - modelscope:
+        repo_id: BAAI/bge-reranker-v2-m3
+        revision: e099d4b9cdbd291b1569d416f19aaa6523570bc3
+  weight_bytes: 2293265134
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910B[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --enable-metrics
+  - --is-embedding
+  - --attention-backend
+  - ascend
+  - --device
+  - npu
+  - --dtype
+  - bfloat16
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.rerank
+      endpoint: /v1/rerank
+      mode: sync
+- name: bf16-sglang-ascend-a3-c60cce82
+  display_name_zh_cn: 910C (A3) · BF16
+  display_name_en: 910C (A3) · BF16
+  scenario: balanced
+  engine: sglang
+  image: gpuworks/gpuworks-runner:cann9.0-a3-sglang0.5.18-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: BAAI/bge-reranker-v2-m3
+        revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
+    - modelscope:
+        repo_id: BAAI/bge-reranker-v2-m3
+        revision: e099d4b9cdbd291b1569d416f19aaa6523570bc3
+  weight_bytes: 2293265134
+  gpus:
+    vendor: ascend
+    name: (^|[^A-Za-z0-9])910C[A-Za-z0-9]*([^A-Za-z0-9]|$)
+  args:
+  - --enable-metrics
+  - --is-embedding
+  - --attention-backend
+  - ascend
+  - --device
+  - npu
+  - --dtype
+  - bfloat16
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    if gpu.min_memory_gib < 32: return reject(\"\
+      each GPU requires at least 32 GiB\")\n    return {\"GPU_COUNT\": gpu.count,\
+      \ \"TP_SIZE\": gpu.count, \"SP_DEGREE\": 1}\n"
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.rerank
+      endpoint: /v1/rerank
       mode: sync
 - name: bf16-vllm-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16

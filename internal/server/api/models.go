@@ -34,7 +34,7 @@ func (a *apiHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !query.paged {
-		writeJSON(w, http.StatusOK, dto.NewList(modelsMatching(a.modelDTOs(models), query, filter, order)))
+		writeJSON(w, http.StatusOK, dto.NewList(modelsForTenant(requestTenant(r), modelsMatching(a.modelDTOs(models), query, filter, order)...)))
 		return
 	}
 	writeJSON(w, http.StatusOK, modelPage(a.modelDTOs(models), query, filter, order))
@@ -179,7 +179,7 @@ func (a *apiHandlers) deleteModel(w http.ResponseWriter, r *http.Request) {
 	by := requestDeleter(r)
 	deleted, err := a.d.Store.DeleteModel(id, withIdle, by)
 	if err != nil {
-		if refusal := modelDeleteRefusalOf(err, by); refusal.product {
+		if refusal := modelDeleteRefusalOf(r, err); refusal.product {
 			writeProductError(w, refusal.status, refusal.Code, refusal.Message, refusal.Params)
 		} else {
 			writeErr(w, refusal.status, err)
@@ -203,13 +203,13 @@ type modelDeleteRefusal struct {
 	dto.ProductMessage
 }
 
-func modelDeleteRefusalOf(err error, by store.Deleter) modelDeleteRefusal {
-	var refused *store.ModelReferenceError
+func modelDeleteRefusalOf(r *http.Request, err error) modelDeleteRefusal {
+	var refused *store.InUseError
 	status := http.StatusInternalServerError
 	switch {
 	case errors.As(err, &refused):
 		return modelDeleteRefusal{status: http.StatusConflict, product: true, ProductMessage: dto.ProductMessage{
-			Code: ErrorModelInUse, Message: "The model is referenced by a deployment. Delete the related deployments first.", Params: modelInUseParams(refused, by)}}
+			Code: refused.Code, Message: refused.Error(), Params: refused.Params(requestTenant(r))}}
 	case errors.Is(err, store.ErrNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, store.ErrCacheDeletionPending), errors.Is(err, store.ErrStateChanged):
@@ -217,13 +217,6 @@ func modelDeleteRefusalOf(err error, by store.Deleter) modelDeleteRefusal {
 	}
 	code, params := messages.HTTPErrorCode(status, err)
 	return modelDeleteRefusal{status: status, ProductMessage: dto.ProductMessage{Code: code, Message: err.Error(), Params: params}}
-}
-
-// modelInUseParams says which deployments of by's tenant keep a model, how
-// many of other tenants do, and whether by may delete them all with it
-// (deploymentReferenceParams).
-func modelInUseParams(refused *store.ModelReferenceError, by store.Deleter) map[string]any {
-	return deploymentReferenceParams(refused.Deployments, by)
 }
 
 // updateModelInferenceConfig stores the model's editable operation contract
@@ -276,7 +269,23 @@ func (a *apiHandlers) getModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.modelDTO(m, true))
+	writeJSON(w, http.StatusOK, modelsForTenant(requestTenant(r), a.modelDTO(m, true))[0])
+}
+
+// modelsForTenant is models as a caller of tenant reads them. The models
+// are the platform's catalog, the same for every tenant, but where their
+// files lie is the fleet's: a caller outside the default tenant gets no
+// nodes[] and no storages[] (ADR 0099 decision 6), as the paged list and
+// the template weight models leave them out for everyone. The filters have
+// already been applied to the full rows, so a presence filter means the same
+// for every tenant.
+func modelsForTenant(tenant store.TenantID, models ...dto.Model) []dto.Model {
+	if tenant != store.DefaultTenantID {
+		for i := range models {
+			models[i].Nodes, models[i].Storages = nil, nil
+		}
+	}
+	return models
 }
 
 func (a *apiHandlers) syncModelToNode(w http.ResponseWriter, r *http.Request) {

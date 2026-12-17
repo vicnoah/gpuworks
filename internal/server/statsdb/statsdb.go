@@ -26,6 +26,17 @@ import (
 // schema is refused rather than misread.
 const schemaVersion = 4
 
+// tenantsSchemaVersion is the user_version of a file that may hold the
+// records of a tenant beside the default one: the layout is
+// schemaVersion's, and the higher number makes a release that reads only up
+// to schemaVersion refuse the file (sqliteutil.RaiseTenancy, ADR 0136
+// decision 8.2). While the main database has one tenant the file keeps
+// schemaVersion, so a rollback to such a release opens it. A later change of
+// layout takes a version above this one, with an empty step making version 5
+// (schemaSteps[4]) so a file marked 5 migrates as one of version 4's layout,
+// and moves the mark above the new layout's version.
+const tenantsSchemaVersion = 5
+
 // schemaSteps take a file from one version to the next: step i makes
 // version i+1.
 var schemaSteps = [][]string{schemaV1, schemaV2, schemaV3, schemaV4}
@@ -84,12 +95,29 @@ func (s *Store) initSchema() error {
 	if err := s.writer.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return fmt.Errorf("read stats db version: %w", err)
 	}
-	if version > schemaVersion {
-		return fmt.Errorf("%w (schema %d, this release reads %d)", ErrNewerSchema, version, schemaVersion)
+	if version > tenantsSchemaVersion {
+		return fmt.Errorf("%w (schema %d, this release reads %d)", ErrNewerSchema, version, tenantsSchemaVersion)
 	}
-	if version == schemaVersion {
-		return nil
+	if version < schemaVersion {
+		if err := s.migrate(version); err != nil {
+			return err
+		}
 	}
+	// The tenancy record is additive and leaves the version as it is.
+	if _, err := s.writer.Exec(sqliteutil.TenancyTableDDL); err != nil {
+		return fmt.Errorf("create the tenancy record: %w", err)
+	}
+	for _, stmt := range idIndexDDL() {
+		if _, err := s.writer.Exec(stmt); err != nil {
+			return fmt.Errorf("create the id indexes: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrate brings a file at version to schemaVersion: the steps and the
+// version stamp commit together.
+func (s *Store) migrate(version int) error {
 	tx, err := s.writer.Begin()
 	if err != nil {
 		return err
@@ -106,6 +134,17 @@ func (s *Store) initSchema() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// Tenancy is the main database's highest tenancy version this file has been
+// written under, 0 before a server recorded one (RaiseTenancy).
+func (s *Store) Tenancy() (int, error) { return sqliteutil.ReadTenancy(s.writer) }
+
+// RaiseTenancy records the main database's tenancy version; the record never
+// goes down, and from a second tenant on the file is marked
+// tenantsSchemaVersion.
+func (s *Store) RaiseTenancy(version int) error {
+	return sqliteutil.RaiseTenancy(s.writer, version, tenantsSchemaVersion)
 }
 
 // Close closes the file.

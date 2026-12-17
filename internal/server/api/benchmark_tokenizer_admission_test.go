@@ -1,15 +1,20 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -37,7 +42,7 @@ func TestCreateBenchmarkRejectsEmptyExplicitTokenizerReference(t *testing.T) {
 						if reference != "omitted" {
 							body["tokenizer_ref"] = reference
 						}
-						before, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+						before, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -55,7 +60,7 @@ func TestCreateBenchmarkRejectsEmptyExplicitTokenizerReference(t *testing.T) {
 						if rec.Code != http.StatusBadRequest || wire.Code != ErrorBenchmarkParameterInvalid || wire.Params.Field != "tokenizer_ref" {
 							t.Errorf("missing tokenizer admitted or wrong error: status=%d body=%s", rec.Code, rec.Body.String())
 						}
-						after, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+						after, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -124,30 +129,37 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, origin, source, reference string
+		code                            string
 	}{
-		{"server path, no source", "server", "", outside},
-		{"server path, upload source", "server", "upload", outside},
-		{"server path behind the engine", "server", "", "engine:" + outside},
-		{"server path beside the artifact directory", "server", "upload", filepath.Join(a.handlers.d.Benchmarks.ArtifactDir, "..", "tokenizer-123.json")},
-		{"server file in the artifact directory that upload did not name", "server", "upload", filepath.Join(a.handlers.d.Benchmarks.ArtifactDir, "detail.jsonl.gz")},
-		{"relative path from the server", "server", "upload", "tokenizer.json"},
-		{"uploaded name that does not exist", "server", "upload", filepath.Join(dir, "tokenizer-missing.json")},
-		{"uploaded name that links out of the directory", "server", "upload", linked},
-		{"uploaded tokenizer spelled with a dot segment", "server", "upload", dir + "/./tokenizer-123.json"},
-		{"uploaded tokenizer spelled with a double slash", "server", "upload", dir + "//tokenizer-123.json"},
-		{"artifact reference the server cannot resolve yet", "server", "upload", "artifact://tokenizer-123.json"},
-		{"node path spelled with a dot segment", node.UUID, "upload", "/models/./m/tokenizer.json"},
-		{"artifact reference from a node", node.UUID, "upload", "artifact://tokenizer-123.json"},
-		{"relative path from a node", node.UUID, "upload", "models/tokenizer.json"},
-		{"unknown scheme", node.UUID, "upload", "s3://bucket/tokenizer.json"},
+		{name: "server path, no source", origin: "server", reference: outside},
+		{name: "server path, upload source", origin: "server", source: "upload", reference: outside},
+		{name: "server path behind the engine", origin: "server", reference: "engine:" + outside},
+		{name: "server path beside the artifact directory", origin: "server", source: "upload", reference: filepath.Join(a.handlers.d.Benchmarks.ArtifactDir, "..", "tokenizer-123.json")},
+		{name: "server file in the artifact directory that upload did not name", origin: "server", source: "upload", reference: filepath.Join(a.handlers.d.Benchmarks.ArtifactDir, "detail.jsonl.gz")},
+		{name: "relative path from the server", origin: "server", source: "upload", reference: "tokenizer.json"},
+		{name: "uploaded name that does not exist", origin: "server", source: "upload", reference: filepath.Join(dir, "tokenizer-missing.json")},
+		{name: "uploaded name that links out of the directory", origin: "server", source: "upload", reference: linked},
+		{name: "uploaded tokenizer spelled with a dot segment", origin: "server", source: "upload", reference: dir + "/./tokenizer-123.json"},
+		{name: "uploaded tokenizer spelled with a double slash", origin: "server", source: "upload", reference: dir + "//tokenizer-123.json"},
+		{name: "artifact reference nobody holds", origin: "server", source: "upload", reference: "artifact://tokenizer-0123456789abcdef.json"},
+		{name: "artifact reference that links out of the directory", origin: "server", source: "upload", reference: "artifact://tokenizer-linked.json"},
+		{name: "artifact reference to a name upload does not write", origin: "server", source: "upload", reference: "artifact://detail.jsonl.gz"},
+		{name: "node path spelled with a dot segment", origin: node.UUID, source: "upload", reference: "/models/./m/tokenizer.json"},
+		{name: "artifact reference from a node", origin: node.UUID, source: "upload", reference: "artifact://tokenizer-123.json", code: ErrorBenchmarkTokenizerNotOnNode},
+		{name: "artifact reference behind the engine from a node", origin: node.UUID, reference: "engine:artifact://tokenizer-123.json", code: ErrorBenchmarkTokenizerNotOnNode},
+		{name: "relative path from a node", origin: node.UUID, source: "upload", reference: "models/tokenizer.json"},
+		{name: "unknown scheme", origin: node.UUID, source: "upload", reference: "s3://bucket/tokenizer.json"},
 	} {
+		if tc.code == "" {
+			tc.code = ErrorBenchmarkTokenizerNotManaged
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			body := map[string]any{"name": "unmanaged tokenizer", "target_kind": "instance", "deployment_id": dep.ID, "load_origin": tc.origin, "tokenizer_ref": tc.reference, "allow_conflict": true}
 			if tc.source != "" {
 				body["tokenizer_source"] = tc.source
 			}
 			raw, _ := json.Marshal(body)
-			before, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			before, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,10 +171,10 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &wire); err != nil {
 				t.Fatalf("status=%d body=%s: %v", rec.Code, rec.Body.String(), err)
 			}
-			if rec.Code != http.StatusBadRequest || wire.Code != ErrorBenchmarkTokenizerNotManaged || wire.Params["tokenizer_ref"] != tc.reference {
-				t.Fatalf("status=%d body=%s, want 400 %s naming the reference", rec.Code, rec.Body.String(), ErrorBenchmarkTokenizerNotManaged)
+			if rec.Code != http.StatusBadRequest || wire.Code != tc.code || wire.Params["tokenizer_ref"] != tc.reference {
+				t.Fatalf("status=%d body=%s, want 400 %s naming the reference", rec.Code, rec.Body.String(), tc.code)
 			}
-			after, err := a.store.InTenant(store.DefaultTenantID).ListBenchmarkRuns()
+			after, _, err := a.store.InTenant(store.DefaultTenantID).BenchmarkRunPage(store.BenchmarkRunFilter{}, 0, 200)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,6 +191,8 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 		{"node path shaped like a server upload", node.UUID, "upload", "/srv/benchmark-artifacts/tokenizer-x.json"},
 		{"uploaded tokenizer from the server", "server", "upload", managed},
 		{"uploaded tokenizer behind the engine from the server", "server", "", "engine:" + managed},
+		{"artifact reference to an uploaded tokenizer from the server", "server", "upload", "artifact://tokenizer-123.json"},
+		{"artifact reference behind the engine from the server", "server", "", "engine:artifact://tokenizer-123.json"},
 		{"repository behind the engine from the server", "server", "", "engine:hf://org/model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,5 +207,47 @@ func TestCreateBenchmarkRefusesATokenizerFileTheRunCannotRead(t *testing.T) {
 				t.Fatalf("status=%d body=%s, want 202 keeping %q", rec.Code, rec.Body.String(), tc.reference)
 			}
 		})
+	}
+}
+
+// ADR 0120 decision 2.3, at creation: a member asked to create a run with a
+// tokenizer another member took, before the material pass brought it here,
+// fetches it from the holder, stores it under its name and admits the run
+// with the reference unchanged. A holder that answers nothing leaves the run
+// refused.
+func TestCreateBenchmarkFetchesAnArtifactTokenizerThisMemberLacks(t *testing.T) {
+	a := newBenchmarkAdmission(t, "benchmark_fetch_artifact_tokenizer")
+	a.handlers.d.Server = StaticServerSettings{Loopback: "http://127.0.0.1:1"}
+	dep, _ := a.managedTarget(t, "fetched-artifact-tokenizer")
+	body := []byte(`{"model":{"vocab":{"held":0}}}`)
+	name := benchexec.TokenizerName(body, ".json")
+	var held []byte
+	fetched := 0
+	a.handlers.d.Benchmarks.Tokenizers = benchexec.TokenizerFiles{Fetch: func(_ context.Context, asked string) ([]byte, error) {
+		fetched++
+		if asked != name || held == nil {
+			return nil, errors.New("no reachable member holds the material")
+		}
+		return held, nil
+	}}
+	create := func() *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(map[string]any{"name": "fetched tokenizer", "target_kind": "instance", "deployment_id": dep.ID, "load_origin": "server", "tokenizer_source": "upload", "tokenizer_ref": "artifact://" + name, "allow_conflict": true})
+		return a.create(t, string(raw))
+	}
+	if rec := create(); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), ErrorBenchmarkTokenizerNotManaged) {
+		t.Fatalf("create with no holder: status=%d body=%s, want 400 %s", rec.Code, rec.Body.String(), ErrorBenchmarkTokenizerNotManaged)
+	}
+	held = body
+	rec := create()
+	var created benchmarkDTO
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &created) != nil || created.TokenizerRef != "artifact://"+name {
+		t.Fatalf("create with a holder: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(a.handlers.d.Benchmarks.ArtifactDir, name))
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("fetched tokenizer on this member = %q, %v", got, err)
+	}
+	if fetched != 2 {
+		t.Fatalf("fetches = %d, want one per create that lacked the file", fetched)
 	}
 }

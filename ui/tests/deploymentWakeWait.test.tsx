@@ -18,6 +18,7 @@ const userEvent = (await import("@testing-library/user-event")).default;
 const { api } = await import("../src/api.ts");
 const { yieldOffered } = await import("../src/pages/DeploymentWakeWait.tsx");
 const { APIError } = await import("../src/apiError.ts");
+const { message: feedback } = await import("../src/ui-kit/feedback/index.tsx");
 const { formatTime } = await import("../src/i18n/datetime.ts");
 const { default: SleepControls } = await import("../src/pages/DeploymentSleepControls.tsx");
 type Deployment = import("../src/api.ts").Deployment;
@@ -302,4 +303,36 @@ test("the sleep dialog starts from the deployment's default and the order carrie
   await user.click(box);
   await user.click(screen.getByRole("button", { name: locale.deployments.sleepMode.confirm }));
   await waitFor(() => assert.deepEqual(orders, [[1, 1, "wait", undefined, false]]));
+});
+
+// A sleep of the deployment with a replica still waking puts the others to
+// sleep and holds that one back (the server's held_back): the drawer says how
+// many of each, and why, in the words a sleep of that replica alone is
+// refused with - not that the sleep started.
+test("a sleep that held a waking replica back says so with the server's reason", async () => {
+  stub(async () => ({ status: "waking" }));
+  api.sleepDeployment = (async () => ({
+    status: "sleeping", level: 1, mode: "wait", instances: ["inst-b"], wake_on_request: false,
+    held_back: [{ instance: "inst-a", code: "SLEEP_WAKE_IN_FLIGHT", params: { instances: ["inst-a"], limit_sec: 600, waited_sec: 95 }, message: "the instances are still waking" }],
+  })) as typeof api.sleepDeployment;
+  const awakeInstance = (uuid: string, index: number) => ({ ...instance(uuid, index), sleep_level: 0, desired_sleep: 0, asleep: false });
+  const user = mount(asleep({ replicas: 2, instances: [awakeInstance("inst-a", 0), awakeInstance("inst-b", 1)] }));
+  // The held-back toast goes through the console's feedback bridge; the
+  // started toast is still antd's, read off the notices this order adds (an
+  // earlier case's toast may still be up).
+  const warnings: unknown[] = [];
+  const warning = feedback.warning;
+  feedback.warning = ((content: unknown) => { warnings.push(content); return () => {}; }) as typeof feedback.warning;
+  try {
+    const before = new Set(document.querySelectorAll(".ant-message-notice"));
+    const notices = () => [...document.querySelectorAll(".ant-message-notice")].filter((n) => !before.has(n));
+    await user.click(screen.getByRole("button", { name: sl.quickAction }));
+    await user.click(await screen.findByRole("button", { name: locale.deployments.sleepMode.confirm }));
+    const reason = i18n.t("deployments:sleepWakeInFlight.waitedLimit", { waited: i18n.t("deployments:duration.minutes", { value: 2 }), limit: i18n.t("deployments:duration.minutes", { value: 10 }) });
+    const want = i18n.t("deployments:sleep.heldBack", { slept: 1, held: 1, reason });
+    await waitFor(() => assert.deepEqual(warnings, [want]));
+    assert.ok(!notices().some((n) => n.textContent === sl.quickStarted), "a sleep that held a replica back said it started");
+  } finally {
+    feedback.warning = warning;
+  }
 });

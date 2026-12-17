@@ -98,7 +98,7 @@ func TestEvictStopsTheRunningDownloadBeforeRemovingIt(t *testing.T) {
 	target := filepath.Join(n.ModelsRoot(), "org", "model")
 	n.reconcileModelFile(context.Background(), proto.ModelFileTask{
 		Key: "3-4", Source: "huggingface", SourceID: "org/model", Revision: "main",
-		Endpoint: endpoint, TargetPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
+		Endpoint: endpoint, RelPath: "org/model", DesiredState: "present", Acquisition: proto.ModelAcquireDownload,
 	})
 	select {
 	case <-started:

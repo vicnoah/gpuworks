@@ -117,15 +117,23 @@ func (s *suite) callRoute(t *testing.T, h *plugintest.Harness, r extapi.RouteDec
 
 // principal is what the server signs for a request to r: a signed-in
 // platform administrator, or nobody for a public route, expiring after
-// the route's timeout.
+// the route's timeout. A package of manifest schema 2 is told the
+// administrator's tenant, the default one, as the server tells it.
 func (s *suite) principal(h *plugintest.Harness, r extapi.RouteDecl) *extapi.Principal {
 	p := h.Principal(r.Action, r.Pattern)
+	if s.m.Schema >= extapi.ManifestSchema2 {
+		p.TenantID = defaultTenantID
+	}
 	if r.Access == extapi.RoutePublic {
 		p = &extapi.Principal{Kind: extapi.PrincipalPublic, RequestID: p.RequestID, RouteAction: r.Action, Route: r.Pattern}
 	}
 	p.Exp = extapi.PrincipalExpiry(time.Now(), r.TimeoutS)
 	return p
 }
+
+// defaultTenantID is the id of the default tenant, the tenant of the
+// accounts that exist before any other tenant is made.
+const defaultTenantID = 1
 
 // otherAction is the action of the next declared route, in manifest order,
 // whose action differs from action, so a plugin that accepts any of its

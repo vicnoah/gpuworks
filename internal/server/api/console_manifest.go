@@ -11,27 +11,36 @@ import (
 
 // consoleManifest answers GET /console/manifest: the edition, the declared
 // features' availability, the extensions' menu entries the viewer's features
-// leave visible, the banners for this viewer, and the core actions the
+// leave visible (none for a viewer outside the default tenant, who reaches
+// no extension route, ADR 0101 decision 7), the banners for this viewer,
+// the core actions the
 // viewer may take (its role ceiling less the action restrictions, ADR 0101
-// decision 11).
+// decision 11), and whether the console names tenants to it: its own
+// tenant in the account menu and, to one who may manage tenants, the tenants
+// page (ADR 0136 decisions 11.7 and 11.10).
 func (a *apiHandlers) consoleManifest(w http.ResponseWriter, r *http.Request) {
 	ext := a.d.Extensions
-	out := dto.ConsoleManifest{Edition: ext.Edition, Features: []dto.ConsoleFeature{}, Nav: []dto.NavContribution{}, Banners: []dto.ConsoleBanner{}, Actions: []string{}}
+	out := dto.ConsoleManifest{Edition: ext.Edition, Features: []dto.ConsoleFeature{}, Nav: []dto.NavContribution{}, Banners: []dto.ConsoleBanner{}, Actions: []string{}, ExperienceAvailable: a.experienceOffered()}
 	if out.Edition == "" {
 		out.Edition = "community"
 	}
 	for _, s := range ext.Features.States() {
 		out.Features = append(out.Features, consoleFeature(s))
 	}
+	claims, signedIn := a.claimsFromRequest(r)
 	for _, n := range a.extensionNav {
+		if signedIn && !claims.InDefaultTenant() {
+			break
+		}
 		if n.Feature != "" && ext.Features.Access(featuregate.Key(n.Feature)) == featuregate.Hidden {
 			continue
 		}
 		out.Nav = append(out.Nav, n)
 	}
-	claims, signedIn := a.claimsFromRequest(r)
 	if signedIn {
 		out.Actions = claims.Actions()
+		out.TenantShown = a.tenancyInUse(r.Context(), claims)
+		out.TenantsAvailable = out.TenantShown && claims.May(auth.ActionTenantsManage)
 	}
 	for _, b := range ext.Banners {
 		for _, banner := range b.Banners(r.Context(), claims) {
@@ -88,4 +97,17 @@ func consoleFeature(s featuregate.State) dto.ConsoleFeature {
 		f.Limits = append(f.Limits, limit)
 	}
 	return f
+}
+
+// experienceOffered reports whether this server offers the experience
+// environment: an Experience implementation is wired and does not refuse the
+// environment as a whole (for example on a control-plane cluster member).
+func (a *apiHandlers) experienceOffered() bool {
+	if a.d.Experience == nil {
+		return false
+	}
+	if refusal, ok := a.d.Experience.(ExperienceRefusal); ok && refusal.Refused() != nil {
+		return false
+	}
+	return true
 }

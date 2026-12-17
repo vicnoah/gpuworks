@@ -68,6 +68,7 @@ var modes = map[string]Mode{
 		AddressEnv:           append([]string{"VLLM_HOST_IP"}, ascendCards.AddressEnv...),
 		InterfaceEnv:         append(append([]string(nil), ascendCards.InterfaceEnv...), "GLOO_SOCKET_IFNAME", "TP_SOCKET_IFNAME"),
 		Transport:            TransportHCCL,
+		RequiresMooncake:     true,
 		ConnectorPortKey:     "kv_port",
 		ConnectorParallelism: true,
 	},
@@ -122,6 +123,7 @@ var modes = map[string]Mode{
 		FirstRequestCompiles: true,
 		PeerMemory:           true,
 		Transport:            TransportMooncakeRDMA,
+		RequiresMooncake:     true,
 	},
 	// vLLM's MooncakeConnector on T-Head PPU over RDMA, as sglang-ppu-mooncake.
 	// The prefill engine answers its one-token copy without kv_transfer_params;
@@ -147,6 +149,7 @@ var modes = map[string]Mode{
 		SynthesizedHandoff:  true,
 		PeerMemory:          true,
 		Transport:           TransportMooncakeRDMA,
+		RequiresMooncake:    true,
 	},
 	// vLLM's MooncakeConnector on Hygon DCU: the Hygon vLLM 0.21 image runs it
 	// on a Mooncake transfer engine built for DTK (TCP, RDMA and an intra-host
@@ -164,10 +167,15 @@ var modes = map[string]Mode{
 	// hygon/Qwen3.8-27B-Channel-INT8-w8a8). The TP pairing is the engine's
 	// (TPAny): unequal TP is untried, hybrid models' whole-page move above
 	// is r4's at equal TP only.
+	// Also verified on Moore Threads MTT S4000 (2 cards in one host at TP 1,
+	// Qwen3.5-0.8B hybrid GDN + full attention, custom S4000 vLLM 0.28.1 image
+	// with mooncake-transfer-engine-musa 0.3.14 and NHD KV layout): 1P+1D
+	// SynthesizedHandoff over Mooncake TCP achieved 3,671 MB/s with zero failed
+	// transfers and bit-identical output to non-PD decode.
 	"vllm-mooncake": {
 		Name:                 "vllm-mooncake",
 		Engine:               engines.VLLM,
-		Vendors:              []string{accelerator.VendorHygon},
+		Vendors:              []string{accelerator.VendorHygon, accelerator.VendorMooreThreads},
 		SameVendor:           true,
 		Roles:                []string{RoleDecode, RolePrefill},
 		Connector:            "MooncakeConnector",
@@ -176,13 +184,14 @@ var modes = map[string]Mode{
 		TP:                   TPAny,
 		TwoStagePaths:        []string{"/v1/chat/completions", "/v1/completions"},
 		TransferMetricsRole:  RoleDecode,
-		VerifiedVersions:     "0.21.0",
+		VerifiedVersions:     "0.21.0, 0.28.1",
 		ScalableToZero:       []string{RolePrefill},
 		DecodeServesAlone:    true,
 		KVLoadFailures:       []string{KVLoadFail, KVLoadRecompute},
 		ExtraPortsFixed:      map[string]int{RolePrefill: 1},
 		SynthesizedHandoff:   true,
 		Transport:            TransportMooncake,
+		RequiresMooncake:     true,
 		HybridKVCacheManager: true,
 	},
 	// SGLang on Hygon DCU with Mooncake's RDMA transport between the hosts'
@@ -209,8 +218,9 @@ var modes = map[string]Mode{
 		Unverified:                 true,
 		// A generating health check queues a fake request on the prefill
 		// side, and a large model's first requests are slow to answer.
-		Env:       map[string]string{"SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION": "0"},
-		Transport: TransportMooncakeRDMA,
+		Env:              map[string]string{"SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION": "0"},
+		Transport:        TransportMooncakeRDMA,
+		RequiresMooncake: true,
 	},
 	// SGLang on T-Head PPU with the mooncake backend: Mooncake's NVLink
 	// transport over legacy IPC handles copies the KV card to card inside one
@@ -250,5 +260,6 @@ var modes = map[string]Mode{
 		EngineArgs:           []string{"--disable-overlap-schedule"},
 		FirstRequestCompiles: true,
 		Transport:            TransportIPC,
+		RequiresMooncake:     true,
 	},
 }

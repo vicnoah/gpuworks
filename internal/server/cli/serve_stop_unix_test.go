@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/testenv/testport"
+	"gpuworks.ai/gpuworks/internal/version"
 )
 
 const serveStopChildEnv = "GPUWORKS_SERVE_STOP_TEST_CHILD"
@@ -21,6 +22,12 @@ const serveStopChildEnv = "GPUWORKS_SERVE_STOP_TEST_CHILD"
 func serveStopTestChild() {
 	if os.Getenv(serveStopChildEnv) != "1" {
 		return
+	}
+	if os.Getenv(panicBeforeMainEnv) == "1" {
+		panic("a package of this release panics while it initialises")
+	}
+	if release := os.Getenv(testReleaseEnv); release != "" {
+		version.Version = release
 	}
 	options := Options{}
 	if os.Getenv(handoverNewerBuildEnv) == "1" {

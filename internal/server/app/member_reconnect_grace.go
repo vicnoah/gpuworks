@@ -26,12 +26,13 @@ func (o memberLeaderObservations) Latest() (uint64, bool) {
 // memberReconnectGrace is the hub's reconnect grace on this member: a direct
 // agent session whose connection ended is written offline only when the
 // agent has not registered again through another member within it (ADR 0110
-// decision 12).
+// decision 12). It is given only to a member that serves the member route
+// (routesMemberSessions): the route's server runs the leader observation the
+// grace waits for (GWKS-981).
 func memberReconnectGrace(f *memberForward) hub.ReconnectGraceConfig {
 	tier := cluster.ProcessStorageTier()
 	return hub.ReconnectGraceConfig{
-		Grace:         hub.ReconnectGrace(tier.Stretch),
-		ObserveWithin: tier.Stretch(memberLeaderFresh),
-		Observations:  memberLeaderObservations{f: f},
+		Grace:        hub.ReconnectGrace(tier.Stretch),
+		Observations: memberLeaderObservations{f: f},
 	}
 }

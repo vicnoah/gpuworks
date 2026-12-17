@@ -9,6 +9,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // FileRef names one model-file row: a model in a storage on a node. NodeID 0
@@ -266,6 +267,9 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 	if (current.TransferErrorCode == "PEER_RELAY_BUSY" || current.TransferErrorCode == "PEER_TRANSFER_CANCELED") && !proto.ModelFileStateReady(st.State) {
 		return nil
 	}
+	if modelSourceAccountStands(current, st) {
+		return nil
+	}
 	// A node that looked for a ready copy on its own disk and did not find
 	// it takes the row back; while the row is not ready, the same report is
 	// a task's check that ran ahead of the transfer filling the directory.
@@ -288,14 +292,23 @@ func (s *Store) UpdateModelFileStatus(nodeID uint, st proto.ModelFileStatus) err
 		"state":    st.State,
 		"rate_bps": st.RateBytesPerS, "message": st.Message,
 	}
+	// PEER_TARGET_UNCONFIRMED says the target did not report; a report from
+	// it is its own account and replaces that one.
 	if proto.ModelFileStateReady(st.State) || st.State == proto.MFCanceled || proto.IsModelDownloadErrorCode(current.TransferErrorCode) ||
-		current.TransferErrorCode == proto.ErrorStorageRemounting {
+		current.TransferErrorCode == proto.ErrorStorageRemounting || current.TransferErrorCode == messages.ErrorPeerTargetUnconfirmed {
 		updates["transfer_error_code"] = ""
 	}
 	// A download or copy parked while its storage is remounted says so until
 	// its next report (ADR 0116 decision 5).
 	if st.State == proto.MFPending && st.TransferErrorCode == proto.ErrorStorageRemounting && st.TransferID == current.TransferID {
 		updates["transfer_error_code"] = st.TransferErrorCode
+	}
+	// A peer copy's target says why it failed (GWKS-1048).
+	if st.State == proto.MFFailed && current.Acquisition == proto.ModelAcquirePeer &&
+		st.TransferID != "" && st.TransferID == current.TransferID && peerTargetReportReplaces(current.TransferErrorCode) {
+		updates["transfer_error_code"] = peerTargetFailureCode(st.TransferErrorCode)
+	} else if modelSourceAccountEnded(current, st) {
+		delete(updates, "message") // the source's reason stays with its code
 	}
 	if st.State == proto.MFFailed && current.Acquisition == proto.ModelAcquireDownload &&
 		st.TransferID != "" && st.TransferID == current.TransferID && proto.IsModelDownloadErrorCode(st.TransferErrorCode) {
@@ -489,12 +502,6 @@ func (s *Store) updateRef(ref FileRef, updates map[string]any, reason string) er
 		s.publishModelFile(mf.ID, reason)
 	}
 	return res.Error
-}
-
-// SetModelSyncDownloadRequired parks an unfinished transfer until the user
-// picks another source.
-func (s *Store) SetModelSyncDownloadRequired(ref FileRef, transferID, message string) error {
-	return s.SetModelSyncDownloadRequiredCode(ref, transferID, message, "")
 }
 
 // SetModelSyncSource records the user-selected peer for the next sync.

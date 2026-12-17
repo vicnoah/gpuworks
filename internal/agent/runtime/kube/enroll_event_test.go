@@ -198,3 +198,30 @@ func TestEnrollRefusalCarriesTheHoldingEntry(t *testing.T) {
 		t.Fatalf("events = %+v", evs)
 	}
 }
+
+func TestReportPodWarningWritesAWarningEventOnTheAgentsPod(t *testing.T) {
+	k, _, _, uid := refusalFixture(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ReportPodWarning(context.Background(), k.Client(), testNS, testAgentPod, testNode, HostAgentConflictReason, "host agent conflict message", log)
+
+	evs := k.Events(testNS)
+	if len(evs) != 1 {
+		t.Fatalf("events = %+v, want 1", evs)
+	}
+	ev := evs[0]
+	want := kubeapi.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: testNS, Name: testAgentPod, UID: uid}
+	if ev.Involved != want || ev.Reason != HostAgentConflictReason || ev.Type != "Warning" || ev.Message != "host agent conflict message" {
+		t.Fatalf("event = %+v, want Warning %s on %+v", ev, HostAgentConflictReason, want)
+	}
+	if ev.Source.Component != "gpuworks-agent" || ev.Source.Host != testNode {
+		t.Errorf("source = %+v", ev.Source)
+	}
+
+	// Missing pod name or forbidden RBAC stays non-fatal.
+	ReportPodWarning(context.Background(), k.Client(), testNS, "", testNode, HostAgentConflictReason, "ignored", log)
+	k.DenyEvents = true
+	ReportPodWarning(context.Background(), k.Client(), testNS, testAgentPod, testNode, HostAgentConflictReason, "forbidden", log)
+	if len(k.Events(testNS)) != 1 {
+		t.Fatalf("events after no-op and 403 = %d, want 1", len(k.Events(testNS)))
+	}
+}

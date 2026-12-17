@@ -69,7 +69,7 @@ func TestOutputExpiresAtFollowsTheRetention(t *testing.T) {
 // The refusal of a window names the accepted range from the constants.
 func TestWindowRefusalNamesTheRange(t *testing.T) {
 	r := newRig(t, Config{}, echo)
-	f, err := r.svc.Upload(testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
+	f, err := r.svc.Upload(t.Context(), testOwner, "in.jsonl", strings.NewReader(inputLines(1)))
 	if err != nil {
 		t.Fatal(err)
 	}

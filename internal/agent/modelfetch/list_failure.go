@@ -7,8 +7,8 @@ import (
 	"net"
 	"syscall"
 
+	"gpuworks.ai/gpuworks/internal/agent/download"
 	"gpuworks.ai/gpuworks/internal/proto"
-	"gpuworks.ai/gpuworks/pkg/modelrepo"
 )
 
 // ListingErrorCode classifies the final listing failure, never an in-flight
@@ -29,17 +29,19 @@ func ListingErrorCode(err error) string {
 		}
 		return code
 	}
-	if status, ok := err.(*modelrepo.StatusError); ok {
-		switch status.Code {
-		case 404, 410:
+	// Only the answer err itself is: a wrapped one is reached by the
+	// unwrapping below, so a group of different causes stays without one.
+	if answer, ok := download.OwnAnswerOf(err); ok {
+		switch {
+		case answer.Code == 404 || answer.Code == 410:
 			return proto.ErrorModelDownloadSourceNotFound
-		case 401, 403:
+		case answer.Code == 401 || answer.Code == 403:
 			return proto.ErrorModelDownloadSourceAccessDenied
-		case 429:
+		case answer.Code == 429:
 			return proto.ErrorModelDownloadSourceThrottled
-		case 408, 500, 502, 503, 504:
+		case answer.Transient():
 			return proto.ErrorModelDownloadNetworkExhausted
-		case 400, 405, 422, 501, 505:
+		case answer.Code == 400 || answer.Code == 405 || answer.Code == 422 || answer.Code == 501 || answer.Code == 505:
 			return proto.ErrorModelDownloadSourceRejected
 		default:
 			return ""

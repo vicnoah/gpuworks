@@ -5,6 +5,16 @@ ability to serve traffic. The GPU planner then generates candidate GPU sets, and
 GPU memory fit (capacity closer to the requirement scores higher). Every retained and rejected candidate is included in schedule_explain,
 and the deployment page and API show the same explanation.
 
+```mermaid
+flowchart LR
+  Req["Deployment request (materialized LaunchConfig)"] --> Filter["Feasibility Filters (online / framework / image & model / dGPU / serving)"]
+  Filter --> Planner["GPU Planner (healthy GPUs first, then warning GPUs; GPU.UsableFor)"]
+  Planner --> Scorer["Scorer (interconnect topology / TP compactness / memory fit)"]
+  Scorer --> Explain["schedule_explain (unified explanation for kept & rejected candidates)"]
+  Filter -.->|"Rejection reason"| Explain
+  Planner -.->|"Rejection reason (least demanding candidate)"| Explain
+```
+
 Accelerators with fault-level health do not participate in scheduling. Accelerators with warning-level health, such as GPU memory rows pending reset or a Warning from vendor tools, are eligible, but the planner first plans using only healthy GPUs.
 It includes warning-level GPUs only when healthy GPUs cannot fit the workload. The selected plan then carries the `degraded_gpus_used` reason and lists the GPUs used.
 For health classification and evidence collection, see [Troubleshooting](../how-to/troubleshooting.md#加速卡待复位显存故障等健康状态).
@@ -28,6 +38,8 @@ all GPUs are treated as free and present, and no disk space is consumed. If no s
 specification count, and one node's rejection reason: the first node whose cards meet the template's GPU requirement, so that a memory shortfall, say, comes with the required and available memory;
 only when no node's cards meet the requirement is it the first node, refused because its cards do not, wherever the nodes whose cards do not meet it come in the list. Deployments that cannot fit only *right now* because GPUs are occupied, GPUs are temporarily unhealthy, disks are temporarily full, or nodes are offline are created normally and wait.
 If 1,000 nodes have only three specifications, only three trials are needed. Scaling up does not perform a separate check: the deployment shape and candidate pool were already validated at creation.
+
+For a whole GPU, `gpu_memory_utilization` sets the budget per card. On a 32 GiB card with 7.5 GiB of weights per GPU, 0.2 allows only 6.4 GiB. At 0.3 the weights fit within 9.6 GiB, but estimated startup still needs 11.9 GiB. Evaluation reports a failed `gpu_memory_utilization` check for this shortfall. Creating a deployment against a pool of one hardware shape returns `GPU_MEMORY_UTILIZATION_TOO_LOW`. The `weights_fit` parameter indicates whether the per-card weights fit the budget. Increase the fraction and evaluate again to see the new budget.
 
 The per-GPU memory requirement is estimated from the registered model's on-disk weight size by default, so an engine that offloads weights to host memory or quantizes at load time can be refused by the estimate. When the estimate itself is the refusal (`no_fit`, the template declares no memory, and the estimate does not fit even an empty card), `DEPLOYMENT_NEVER_FITS` and the evaluation's node reason carry `memory_contract_hint: true`, and the UI says that the template can declare the engine's real per-GPU memory with a placement resolver. See [When the Engine Really Uses Less Memory Than Estimated](../reference/inference-catalog-spec.md#引擎实际显存低于估算时offload加载时量化). The refusal itself is unchanged.
 
@@ -79,10 +91,9 @@ are materialized into one complete launch configuration (ADR 0020). Estimation, 
 is an error, not a fallback: `scheduler.Request.Validate` rejects it, and scheduling returns
 `invalid_request`, indicating that a caller bypassed the write boundary.
 
-The core GPU memory estimation logic is in pkg/estimate. It selects a KV adapter by model family (standard, MLA, sliding window, no KV, or fallback)
-to calculate KV cache bytes, then adds fixed costs from the engine profile: engine overhead, context reserve, and graph reserve.
-internal/server/estimate then divides the weight and multimodal encoder bytes evenly across candidate GPUs according to the tensor parallel count.
-The weight bytes themselves are derived by modelmeta from the model repository's file list or safetensors index and passed as an argument; pkg/estimate
+internal/server/estimate computes the per-GPU memory need: it divides the weights (including multimodal encoder weights) and the multimodal encoder's runtime cache
+(estimated by pkg/estimate from the model configuration) evenly across candidate GPUs according to the tensor parallel count, then adds the engine's fixed reserve (see below).
+The weight bytes themselves are derived by modelmeta from the model repository's file list or safetensors index and passed as an argument; the estimate
 does not parse weights. Estimation divides memory only by tensor parallelism and does not model pipeline parallelism. For PP values and restrictions in multi-node deployments, see [Multi-Node Inference](../how-to/multi-node-inference.md).
 Each data-parallel replica holds its own copy of the weights, with one exception: vLLM with `--enable-expert-parallel` (or `-ep`)
 and DP > 1. The expert-parallel group is then TP × DP and the routed experts are spread over every replica, so the cards of one replica
@@ -91,6 +102,9 @@ where 10% is the assumed non-expert share (measured large MoE models sit below i
 the estimate errs high); disk admission still counts the whole checkpoint. A model with a larger non-expert part is slightly underestimated,
 and its template can state the measured per-GPU memory through its placement resolver.
 
+KV cache bytes per token are not derived from the configuration: they depend on how the engine lays out the cache, which config.json does not state and which engines may count differently. The inference catalog records each engine's own `kv_bytes_per_token` separately by engine
+(recorded at a 2-byte element width and generated by scripts/estimate-calib/kv_layout.py); a deployment whose KV dtype is wider or narrower scales it by the ratio. When the KV dtype is `auto` or empty, the compute dtype determines the ratio.
+
 The input shape for estimation comes from pkg/modelconfig. The same architectural facts can be expressed differently across repositories and are normalized when read: layer/head counts
 (num_layers, decoder_layers), nesting locations for attention configuration (text_config, llm_config, talker_config,
 language_config), hybrid layer types (layer_types, layers_block_type, hybrid_override_pattern,
@@ -98,16 +112,82 @@ linear_attn_config), MLA ranks, field names in Mistral's native params.json, and
 Python-written Infinity/NaN values in config.json. For documents with multiple stacks, such as Qwen2.5-Omni's thinker/talker, one stack is selected before filling in missing values,
 so the talker's head_dim does not leak into the thinker.
 
-For hybrid models such as Kimi-Linear/K3, Nemotron-H, and Qwen3.5,
-only attention layers that actually have K/V contribute to bytes per token; linear attention/SSM layers retain only recurrent state. Models declaring
-`kv_cache: false`, such as diffusion models and pure encoders, produce a definitive "no KV cache" result, distinct from "configuration unavailable."
+Models declaring `kv_cache: false`, such as diffusion models and pure encoders, produce a definitive "no KV cache" result, distinct from "no KV bytes recorded yet."
 
 Shapes for prebuilt models are distributed with the catalog (see `docs/reference/inference-catalog-package.md`), because template deployments
 do not register models and the server cannot access restricted repositories. Models registered by users still use the fetched config.json as the source of truth.
 
-On the server, internal/server/estimate adds three things to the shared result: per-engine CUDA graph reserves
-(1 GiB each for vLLM and SGLang, from deploy.Profile.GraphReserveBytes), a hardware dtype/quantization matrix that determines
-bf16/fp8/fp4 support by accelerator arch family, and wake estimates (L1/L2 offload seconds, calculated from RAM/disk bandwidth).
+The engine's fixed reserve is computed in one place (`ReserveBytes` in internal/server/estimate), and the scheduler, the GPU ledger, and the deploy form all read it.
+The reserve is a base plus a driver slice. The base is the engine's own declared reserve when its profile has one (`deploy.Profile.ReserveBase`, such as SGLang);
+otherwise it is the measured vLLM figure: with CUDA graphs on, 1330 MiB on Turing/Ampere/Ada and older architectures and 4300 MiB on other architectures
+(Hopper, Blackwell, and architectures or vendors that have not been measured); with CUDA graphs off, 410 MiB and 1540 MiB respectively.
+The driver slice is memory a process cannot allocate, charged as 768 MiB × GPU memory utilization, including for engines that declare a `ReserveBase`.
+Apple Silicon has no driver slice: the declared reserve when there is one, otherwise 2560 MiB. The measurements and the harness are in scripts/estimate-calib/.
+
+Combining per-GPU startup estimation with dGPU physical-card ledger accounting (see [How Scheduling Accounts for a dGPU Instance](dgpu.md#调度怎么算一个-dgpu-实例)), the per-GPU memory budget formulas are:
+
+$$
+M_{\text{full}} = \frac{M_{\text{weights}} + M_{\text{mm}}}{\text{TP}} + M_{\text{KV}} + M_{\text{reserve}} + 768 \times u \quad (\text{MiB})
+$$
+
+$$
+M_{\text{dGPU,NVIDIA}} = Q_{\text{limit}} + 512\text{ MiB}, \qquad M_{\text{dGPU,other}} = Q_{\text{limit}} + M_{\text{reserve}} + 768 \times u \quad (\text{MiB})
+$$
+
+- **Full GPU (\(M_{\text{full}}\))**: weights and multimodal cache divided by \(\text{TP}\) + KV cache + engine fixed reserve base (`1330` or `4300 MiB`) + driver slice (`768 × util MiB`).
+- **NVIDIA dGPU (\(M_{\text{dGPU,NVIDIA}}\))**: physical card ledger = dGPU memory limit \(Q_{\text{limit}}\) (must cover weights, KV cache, and engine overhead inside the limit) + CUDA context reserve (`512 MiB`).
+- **Non-NVIDIA dGPU (\(M_{\text{dGPU,other}}\))** (Ascend, PPU, Hygon, AMD): physical card ledger = dGPU memory limit \(Q_{\text{limit}}\) + full engine fixed reserve base (`4300 MiB`) + driver slice (`768 × util MiB`).
+
+Using the `7.5 GiB` (`7680 MiB`) per-GPU weight example from above, together with an illustrative `2048 MiB` KV cache budget, `gpu_memory_utilization = 0.9` (driver slice `768 × 0.9 ≈ 691 MiB`), and CUDA graphs enabled, the chart below compares full-GPU, NVIDIA dGPU, and non-NVIDIA dGPU accounting:
+
+```echarts {height="340px"}
+title:
+  text: "Per-GPU Memory Composition & dGPU Accounting Illustration (MiB, CUDA Graphs On, util=0.9)"
+  left: center
+tooltip:
+  trigger: axis
+  axisPointer:
+    type: shadow
+legend:
+  bottom: 0
+grid:
+  left: 64
+  right: 24
+  top: 56
+  bottom: 56
+xAxis:
+  type: category
+  data:
+    - "Full GPU (Ampere/Ada)"
+    - "Full GPU (Hopper/Non-NVIDIA)"
+    - "NVIDIA dGPU"
+    - "Non-NVIDIA dGPU"
+yAxis:
+  type: value
+  name: "MiB"
+series:
+  - name: "Weights / TP (7.5 GiB example)"
+    type: bar
+    stack: mem
+    data: [7680, 7680, 7680, 7680]
+  - name: "KV Cache (illustrative)"
+    type: bar
+    stack: mem
+    data: [2048, 2048, 2048, 2048]
+  - name: "Engine Fixed Reserve (1330 / 4300)"
+    type: bar
+    stack: mem
+    data: [1330, 4300, 1330, 4300]
+  - name: "Driver Slice (768×0.9)"
+    type: bar
+    stack: mem
+    data: [691, 691, 0, 691]
+  - name: "CUDA Context (512)"
+    type: bar
+    stack: mem
+    data: [0, 0, 512, 0]
+```
+The server also checks bf16/fp8/fp4 support by accelerator arch family (the hardware dtype/quantization matrix).
 Available space on the model disk comes from models path usage reported by the agent, not total root disk capacity. Unknown or invalid data is treated as
 unknown/0 to avoid overcommitting.
 
@@ -119,5 +199,10 @@ When a template declares managed writable directories (`dirs`), the disk holding
 Parallelism is a runtime fact: ordinary specs derive tp from the number of allocated GPUs; multi-node or special topologies express it explicitly through args. This
 avoids duplicating tp/nodes in the catalog, where they could conflict with the actual GPU set, and lets the preview and actual controller share ResolveLaunch.
 
-<!-- translation-source-sha256: b85436aa827ce6f0a9fb89a47bbf49ed50011645add01224bc0dc3cc8afd8a52 # Scheduling and GPU Memory Estimation -->
-<!-- translation-source-sha256: 7cdcbbc4f9ae71fadd773807dbd7011dc99803df831b7293246e8936c121ec4a ## Node Placement for Single-Node Replicas -->
+<!-- translation-source-sha256: bd38c0f0c20dc335237c3a9c317b65d7ba4e00f2131c6aae6b62379834184cd3 # Scheduling and GPU Memory Estimation -->
+
+<!-- translation-source-sha256: 8d52bc8a9f5d23bfac96972deb8baa860724f17ce6a80d41d2e1fa6a08540fb6 ## Node Placement for Single-Node Replicas -->
+
+<!-- translation-localized-code-block: 02b5119f0236da3c89904ff851966758f1db088ae44f4688419b8bca88f2b37a a923ff9fe97705574232a3f73b9b7448af6b8adb6203e3cf258b25527b88f4f0 -->
+
+<!-- translation-localized-code-block: 796a400052d4f3081a1790e1504b57d1f7a687eb2fc3cf984670b23c77638100 7e082452099420d193cde5c66e990f4e4d86542ab6f06b9256ce429e09eee9d8 -->

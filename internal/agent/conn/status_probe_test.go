@@ -111,3 +111,41 @@ func TestReportStatusMarksOnlyInventoryTimeouts(t *testing.T) {
 		})
 	}
 }
+
+type topoProber struct {
+	gpu.FixedProber
+	topo string
+}
+
+func (p *topoProber) Topology(context.Context) string { return p.topo }
+
+func TestReportStatusEnrichesUnknownNUMAFromTopology(t *testing.T) {
+	p := &topoProber{
+		FixedProber: gpu.FixedProber{
+			VendorName: "ascend",
+			GPUs: []proto.GPUInfo{
+				{Index: 0, Vendor: "ascend", ArchID: "950DT", NUMANode: -1, Healthy: true},
+				{Index: 1, Vendor: "ascend", ArchID: "950DT", NUMANode: 2, Healthy: true},
+			},
+		},
+		topo: "\tNPU0\tNPU1\tCPU Affinity\tNUMA Affinity\n" +
+			"NPU0\t X \tUB\t0-31\t0\n" +
+			"NPU1\tUB\t X \t32-63\t1\n",
+	}
+	ctrl := &nopRWC{}
+	c := New(Credentials{NodeUUID: "node-1"}, nil, &inboundHandlers{}, p, slog.Default())
+	c.ctrl = ctrl
+	c.reportStatus(context.Background())
+
+	var env proto.Envelope
+	if err := json.Unmarshal(ctrl.BytesCopy(), &env); err != nil {
+		t.Fatal(err)
+	}
+	var st proto.NodeStatus
+	if err := json.Unmarshal(env.D, &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.GPUs) != 2 || st.GPUs[0].NUMANode != 0 || st.GPUs[1].NUMANode != 2 {
+		t.Fatalf("GPUs = %+v, want NPU0=0 (enriched) and NPU1=2 (preserved)", st.GPUs)
+	}
+}

@@ -31,6 +31,7 @@ Changing and recovering:
 - While you can sign in, choose **Change password** in the account menu at the top right of the console. It changes only your own password and asks for the current one; checking the current password shares the login throttle.
 - Afterwards all of the user's management sessions end; platform API tokens and API keys keep working. When `initial-credentials` records this user, the server tries to delete it (`reset-password` does the same).
 - For a forgotten password, an administrator runs `gpuworks reset-password` on the server; without `--password` it prompts twice in the terminal without echo, which keeps the password out of command history.
+- An account can enroll an authenticator app (TOTP) under "Two-factor authentication" in the account menu; password sign-in then also asks for a code, see [Two-factor authentication](api.md#两步验证). When the device is lost, an administrator resets the account's two-factor authentication on the accounts page; for a local administrator an operator runs `gpuworks reset-password` (which also removes it).
 - The console of the experience mode cannot change its password; the main console manages it under **Settings › General › Feature experience mode**.
 
 ## Credential Encryption and Installation Files
@@ -94,11 +95,19 @@ Private files retain their own 0600 permissions.
 For security model tradeoffs (reliance on reverse proxy TLS, token visibility in target processes, and trust boundaries), see [Security Model](../explanation/security-model.md). Production deployments should also back up the database and master key, and rotate the admin password/API key.
 
 <!-- translation-source-sha256: c9ce93fd4823244e35879da7e24461e9a84ffec265a5fcfbcd2ec63319e6ebcb # Security Defaults Checklist -->
+
 <!-- translation-source-sha256: aac3119b73509a682a6ec67c6f42ef53ec1fdfa62b50855dc07acf49b1423697 ## Management Sessions and API Tokens -->
-<!-- translation-source-sha256: 06efdb235396d02fc597b8e0091392f333d6af9eb4663ce3e746a6f987f167a7 ## Administrator Password -->
+
+<!-- translation-source-sha256: 11f56ce194a20ecbe689d67da9e3ee058c89b6908df3ff0dde80aeac2bc84cb7 ## Administrator Password -->
+
 <!-- translation-source-sha256: bb990b7fda19035c050662b07f523381206c5e0c76b29c7cb2e23a7b4d71adb1 ## Credential Encryption and Installation Files -->
+
 <!-- translation-source-sha256: 582510246b3bea0f808e8375b784ba9f6999a3cc1002313cdafa4cf3102eddc4 ### Agent Installation -->
+
 <!-- translation-source-sha256: c23bee76d4b2a5e61d30b0d9679be219be185065ea8282b6f65d85fd17c15bc3 ### Control Plane Installation and Upgrades -->
+
 <!-- translation-source-sha256: 1f975bcab6fcf09a56e72f4ff68bfc2e7a2c16c7504bc9f64de7ecb2492c249e ## Host Access from Inference Containers -->
+
 <!-- translation-source-sha256: fd0c5424e439da2be0e3d92acedded1073cc6c0326c12004f973de495eab8d24 ## Directory Permissions for udocker/runveil -->
+
 <!-- translation-source-sha256: 09a437d60caa4714d647529929a7e618b2c6d5b4fe4936c1f6f047a76c6b6a21 ## Network Connections and Terminal Access -->

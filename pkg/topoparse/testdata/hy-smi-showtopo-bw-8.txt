@@ -1,0 +1,70 @@
+
+================================= System Management Interface ==================================
+================================================================================================
+Link accessible between HCUs
+          HCU[0]    HCU[1]    HCU[2]    HCU[3]    HCU[4]    HCU[5]    HCU[6]    HCU[7]    
+HCU[0]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[1]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[2]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[3]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[4]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[5]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[6]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+HCU[7]    TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      TRUE      
+================================================================================================
+================================================================================================
+Weight between HCUs
+          HCU[0]    HCU[1]    HCU[2]    HCU[3]    HCU[4]    HCU[5]    HCU[6]    HCU[7]    
+HCU[0]    0         15        15        15        15        15        15        15        
+HCU[1]    15        0         15        15        15        15        15        15        
+HCU[2]    15        15        0         15        15        15        15        15        
+HCU[3]    15        15        15        0         15        15        15        15        
+HCU[4]    15        15        15        15        0         15        15        15        
+HCU[5]    15        15        15        15        15        0         15        15        
+HCU[6]    15        15        15        15        15        15        0         15        
+HCU[7]    15        15        15        15        15        15        15        0         
+================================================================================================
+================================================================================================
+Hops between HCUs
+          HCU[0]    HCU[1]    HCU[2]    HCU[3]    HCU[4]    HCU[5]    HCU[6]    HCU[7]    
+HCU[0]    0         1         1         1         1         1         1         1         
+HCU[1]    1         0         1         1         1         1         1         1         
+HCU[2]    1         1         0         1         1         1         1         1         
+HCU[3]    1         1         1         0         1         1         1         1         
+HCU[4]    1         1         1         1         0         1         1         1         
+HCU[5]    1         1         1         1         1         0         1         1         
+HCU[6]    1         1         1         1         1         1         0         1         
+HCU[7]    1         1         1         1         1         1         1         0         
+================================================================================================
+================================================================================================
+Link Type between HCUs
+          HCU[0]    HCU[1]    HCU[2]    HCU[3]    HCU[4]    HCU[5]    HCU[6]    HCU[7]    
+HCU[0]    None      HSW       HSW       HSW       HSW       HSW       HSW       HSW       
+HCU[1]    HSW       None      HSW       HSW       HSW       HSW       HSW       HSW       
+HCU[2]    HSW       HSW       None      HSW       HSW       HSW       HSW       HSW       
+HCU[3]    HSW       HSW       HSW       None      HSW       HSW       HSW       HSW       
+HCU[4]    HSW       HSW       HSW       HSW       None      HSW       HSW       HSW       
+HCU[5]    HSW       HSW       HSW       HSW       HSW       None      HSW       HSW       
+HCU[6]    HSW       HSW       HSW       HSW       HSW       HSW       None      HSW       
+HCU[7]    HSW       HSW       HSW       HSW       HSW       HSW       HSW       None      
+================================================================================================
+================================================================================================
+HCU[0]		: (Topology) Numa Node 0
+HCU[0]		: (Topology) Numa Affinity 0
+HCU[1]		: (Topology) Numa Node 3
+HCU[1]		: (Topology) Numa Affinity 3
+HCU[2]		: (Topology) Numa Node 2
+HCU[2]		: (Topology) Numa Affinity 2
+HCU[3]		: (Topology) Numa Node 1
+HCU[3]		: (Topology) Numa Affinity 1
+HCU[4]		: (Topology) Numa Node 4
+HCU[4]		: (Topology) Numa Affinity 4
+HCU[5]		: (Topology) Numa Node 7
+HCU[5]		: (Topology) Numa Affinity 7
+HCU[6]		: (Topology) Numa Node 6
+HCU[6]		: (Topology) Numa Affinity 6
+HCU[7]		: (Topology) Numa Node 5
+HCU[7]		: (Topology) Numa Affinity 5
+================================================================================================
+======================================== End of SMI Log ========================================
+

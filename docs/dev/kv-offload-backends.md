@@ -50,13 +50,16 @@ KV 卸载后端决定实例的 KV 缓存在 GPU 之外由谁保存：引擎自�
   未设置其他值时的渲染结果。
 - **前端**：引擎画像的 `kv_backends` 列出可选后端（`ProfileForTarget` 按厂商过滤），部署表单每项一张卡片，
   选中时 `projectDraft` 取消该项 `replaces` 中的键；画像不再列出的已选后端（换了目标）不发送并被取消。
+  同一个谓词也决定目标画像发布哪些 KV 卸载参数（`kvParamsForTarget`）：引擎自带的层属于默认行，默认行不支持的厂商
+  （如昇腾上的 vLLM）画像里没有内存层及依赖它的键，表单显示「当前引擎未提供」；选择器 `kv_offload_backend`
+  的选项与 `kv_backends` 一致，没有可选后端时不发布。
   部署详情里每个实例带 `kv_offload_backend`（`{id, label}`，服务端按实例的 PD 角色裁剪），实例面板据此显示。
   `ui/src` 不写后端 id。
 
 ## 镜像对原生层的声明
 
 原生后端（vLLM 自己的内存层与磁盘层）能不能跑，取决于镜像里的引擎构建，不取决于厂商（[ADR 0098](../adr/0098-kv-offload-capability-of-an-image.md)）。
-镜像目录里每个版本可以声明四个事实，来源是 `build/runner-images/matrix.yaml` 各档的 `kv_offload` 块，经镜像清单写进
+镜像目录里每个版本可以声明四个事实，来源是 `build/runner-images/matrix.yaml` 各档的 `capabilities.kv_offload`，经镜像清单写进
 `images` 表（`kv_memory_tier`、`kv_disk_tier`、`kv_needs_hma_off`、`kv_disk_min_kernel`）。只有系统镜像行带声明，每次目录同步按清单整体覆盖；
 社区与自定义镜像、目录里查不到的镜像都不声明，行为不变。
 

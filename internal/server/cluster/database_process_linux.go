@@ -147,7 +147,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		}, nil)
 		stopQuery()
 		<-queried
-		return stopDatabaseNode(process, helperStopWait)
+		return stopDatabaseNode(process, cfg.stopWait())
 	}}
 	go func() {
 		defer close(queried)
@@ -217,7 +217,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 			return err
 		}
 		defer c.Close()
-		return c.Remove(ctx, id)
+		return membershipChangeRefusal(c.Remove(ctx, id))
 	}
 	db.assign = func(ctx context.Context, id uint64, role string) error {
 		var nodeRole client.NodeRole
@@ -236,7 +236,24 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 			return err
 		}
 		defer c.Close()
-		return c.Assign(ctx, id, nodeRole)
+		return membershipChangeRefusal(c.Assign(ctx, id, nodeRole))
+	}
+	db.answers = func(ctx context.Context, address string) error {
+		c, err := client.New(ctx, address, client.WithDialFunc(dial))
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		_, err = c.Leader(ctx)
+		return err
+	}
+	db.weigh = func(ctx context.Context, address string, weight uint64) error {
+		c, err := client.New(ctx, address, client.WithDialFunc(dial))
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		return c.Weight(ctx, weight)
 	}
 	db.presented = func(ctx context.Context) (*x509.Certificate, error) {
 		return presentedMemberCertificate(ctx, cfg.DialTLS, info.Address)

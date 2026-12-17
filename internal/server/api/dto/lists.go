@@ -1,6 +1,9 @@
 package dto
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // List is a whole collection: every element, with Total = len(Items). Every
 // unpaged collection answers with it rather than a bare array
@@ -85,6 +88,9 @@ type DeploymentListItem struct {
 	NodeUUID         string             `json:"node_uuid"`
 	NodeName         string             `json:"node_name,omitempty"`
 	NodeNames        []string           `json:"node_names,omitempty"`
+	// ImageSourcesOutdated has the meaning and the value it has on
+	// Deployment: the row marks it, the drawer offers the refresh.
+	ImageSourcesOutdated bool `json:"image_sources_outdated,omitempty"`
 	// RuntimeNodes and RuntimeNodeNames are where the deployment's instances
 	// run now, as on Deployment. node_uuid/node_name/node_names beside them
 	// stay the placement target, so a row can show where a deployment was
@@ -396,3 +402,34 @@ type TemplateWeightMatch struct {
 	Subfolder    string `json:"subfolder,omitempty"`
 	ReuseModelID uint   `json:"reuse_model_id,omitempty"`
 }
+
+// Coverage says which control-plane members a read over member-local data
+// covers. Each member keeps the logs, samples and request records it
+// received, and a read asks every member for its part (ADR 0120 decision
+// 4.2, docs/adr/0120-member-local-data-in-a-cluster.md). Partial says the
+// answer may lack what some member holds; UnavailableMembers names the
+// members that did not answer, or did not answer in full (none named: the
+// membership itself was not known, so only the serving member's part is
+// in). Both are absent on a single server and when every member answered.
+// A client shows a gap where a member did not answer, never zero.
+type Coverage struct {
+	Partial            bool     `json:"partial,omitempty"`
+	UnavailableMembers []string `json:"unavailable_members,omitempty"`
+}
+
+// Join is the coverage of two reads that make one answer together: partial
+// when either is, each member named once, sorted.
+func (c Coverage) Join(other Coverage) Coverage {
+	out := Coverage{Partial: c.Partial || other.Partial}
+	for _, name := range append(slices.Clone(c.UnavailableMembers), other.UnavailableMembers...) {
+		if !slices.Contains(out.UnavailableMembers, name) {
+			out.UnavailableMembers = append(out.UnavailableMembers, name)
+		}
+	}
+	slices.Sort(out.UnavailableMembers)
+	return out
+}
+
+// MemberCoverage is Coverage, embedded under this name in an answer that
+// already has a field named Coverage (MonitorDistributions).
+type MemberCoverage = Coverage

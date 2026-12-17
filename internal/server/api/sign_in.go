@@ -111,9 +111,13 @@ const (
 )
 
 func (a *apiHandlers) signInOptions(w http.ResponseWriter, r *http.Request) {
+	page, ok := a.signInPageTenant(w, r)
+	if !ok {
+		return
+	}
 	local := a.sessionPolicy.Normalized().LocalPassword
 	out := dto.SignInOptions{LocalPassword: local, PasswordForm: passwordFormShown, Entries: []dto.SignInEntry{},
-		Refusal: a.signInRefusal(r)}
+		Refusal: a.signInRefusal(r), Tenant: page}
 	for _, o := range a.d.Extensions.SignIns {
 		if !a.signInAvailable(o) {
 			continue

@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -17,7 +18,7 @@ import (
 // run at. The file is validated while it is
 // saved; one that is refused, or an endpoint it does
 // not fit, leaves nothing behind.
-func (s *Service) CreateFromUpload(owner Owner, mr *multipart.Reader) (Batch, error) {
+func (s *Service) CreateFromUpload(ctx context.Context, owner Owner, mr *multipart.Reader) (Batch, error) {
 	var (
 		endpoint, window, model, class string
 		saved                          *File
@@ -51,7 +52,7 @@ func (s *Service) CreateFromUpload(owner Owner, mr *multipart.Reader) (Batch, er
 				s.discard(owner, saved)
 				return Batch{}, invalid("invalid_multipart", "file", "the request has more than one file")
 			}
-			f, st, err := s.upload(owner, part.FileName(), part)
+			f, st, err := s.upload(ctx, owner, part.FileName(), part)
 			if err != nil {
 				return Batch{}, err
 			}
@@ -60,6 +61,10 @@ func (s *Service) CreateFromUpload(owner Owner, mr *multipart.Reader) (Batch, er
 	}
 	if saved == nil {
 		return Batch{}, invalid("missing_required_parameter", "file", "file is required")
+	}
+	if class != "" && !owner.ChoosesPriorityClass {
+		s.discard(owner, saved)
+		return Batch{}, priorityClassRefused
 	}
 	if endpoint == "" {
 		if stats.MixedLine > 0 {
@@ -79,7 +84,7 @@ func (s *Service) CreateFromUpload(owner Owner, mr *multipart.Reader) (Batch, er
 // OpenBatchFile opens the input, output or error file of a batch for its
 // owner: kind is "input", "output" or "error". The file's metadata comes
 // with it.
-func (s *Service) OpenBatchFile(owner Owner, batchID, kind string) (File, *os.File, error) {
+func (s *Service) OpenBatchFile(ctx context.Context, owner Owner, batchID, kind string) (File, *os.File, error) {
 	b, err := s.Batch(owner, batchID)
 	if err != nil {
 		return File{}, nil, err
@@ -89,7 +94,7 @@ func (s *Service) OpenBatchFile(owner Owner, batchID, kind string) (File, *os.Fi
 		return File{}, nil, notFound(CodeFileNotFound, "The batch has no "+kind+" file")
 	}
 	// The files of a batch are its owner's by definition, whoever asks.
-	return s.OpenFile(Owner{TenantID: b.TenantID, All: true}, id)
+	return s.OpenFile(ctx, Owner{TenantID: b.TenantID, All: true}, id)
 }
 
 // FileOf reads a file of tenant without checking who in it asks; for a

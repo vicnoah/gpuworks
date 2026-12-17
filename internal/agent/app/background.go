@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 
@@ -16,7 +17,14 @@ import (
 // the lifetime of the agent process. Emissions route through the currently
 // bound connection sender and are dropped while offline (the server re-derives
 // on reconnect; metrics are best-effort).
-func (n *NodeRuntime) StartBackground(ctx context.Context, nodeUUID string) {
+//
+// stopped closes once the part of that work that writes the agent's state
+// directory after ctx ends has returned: the node-log follower, which saves
+// its position as its stream ends. An agent has not stopped before then
+// (Agent.Run waits for it), and whoever owns the state directory must not
+// take it away earlier.
+func (n *NodeRuntime) StartBackground(ctx context.Context, nodeUUID string) (stopped <-chan struct{}) {
+	followerStopped := make(chan struct{})
 	col := collector.New(nodeUUID, n.prober, n.runningInstances, func(b proto.MetricBatch) {
 		n.emit(proto.TMetrics, b)
 	}, n.log)
@@ -42,7 +50,12 @@ func (n *NodeRuntime) StartBackground(ctx context.Context, nodeUUID string) {
 	// A simulated node's host is not the machine it stands for: its logs
 	// are not that machine's to ship.
 	if n.host.ShipsHostLogs() {
-		go n.shipNodeLogs(ctx)
+		go func() {
+			defer close(followerStopped)
+			n.shipNodeLogs(ctx)
+		}()
+	} else {
+		close(followerStopped)
 	}
 	go n.shipSelfLogs(ctx)
 	go n.retryLogs(ctx, logRetryInterval)
@@ -59,6 +72,28 @@ func (n *NodeRuntime) StartBackground(ctx context.Context, nodeUUID string) {
 		go engine.NewKVDiskSweeper(nodeUUID, n.engine.KVDiskTargets, func(samples []proto.MetricSample) {
 			n.emit(proto.TMetrics, proto.MetricBatch{Samples: samples})
 		}, n.log).Run(ctx)
+	}
+	return followerStopped
+}
+
+// backgroundStopWait bounds how long a stopping agent waits for
+// StartBackground's stopped: the follower's stream ends with the agent's
+// context (journalctl is killed), and saving the position is one small file.
+const backgroundStopWait = 5 * time.Second
+
+// waitStopped waits for stopped (nil: nothing was started) up to limit, and
+// reports whether it closed.
+func waitStopped(stopped <-chan struct{}, limit time.Duration) bool {
+	if stopped == nil {
+		return true
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 

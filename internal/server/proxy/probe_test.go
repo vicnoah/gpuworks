@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -11,7 +12,10 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/healthcheck"
+	"gpuworks.ai/gpuworks/internal/server/store"
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
+	fakehandler "gpuworks.ai/gpuworks/test/fake-engine/handler"
 )
 
 // A probe takes a client request's path to a replica and back, but leaves
@@ -65,6 +69,55 @@ func TestAProbeIsAnsweredButNotAccounted(t *testing.T) {
 	}
 	if len(records) != 1 {
 		t.Errorf("records = %d", len(records))
+	}
+}
+
+type rerankProbe struct {
+	gateway *Proxy
+	target  healthcheck.Target
+}
+
+func (p rerankProbe) Targets(context.Context) ([]healthcheck.Target, error) {
+	return []healthcheck.Target{p.target}, nil
+}
+
+func (p rerankProbe) Probe(ctx context.Context, id uint, path string, body map[string]any) healthcheck.Reply {
+	r := p.gateway.Probe(ctx, id, path, body)
+	return healthcheck.Reply{NoReplica: r.NoReplica, HTTPStatus: r.HTTPStatus, InstanceUUID: r.InstanceUUID, Message: r.Message}
+}
+
+func TestRerankProbeReachesTheDeclaredEndpoint(t *testing.T) {
+	for _, tc := range []struct{ engine, path string }{
+		{"sglang", "/v1/rerank"},
+		{"vllm", "/v1/rerank"},
+		{"vllm", "/rerank"},
+	} {
+		t.Run(tc.engine+tc.path, func(t *testing.T) {
+			engine := fakehandler.New(fakehandler.Options{Model: "omni", Dialect: tc.engine})
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || r.URL.Path != tc.path || string(body) != `{"documents":["1"],"model":"omni","query":"1"}` {
+					t.Errorf("engine received %s %s, read error %v", r.URL.Path, body, err)
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				engine.ServeHTTP(w, r)
+			})
+			p, acct, _, id, closeUpstream := newAccountingProxyFor(t, upstream, &store.Deployment{Engine: tc.engine})
+			defer closeUpstream()
+			probe := rerankProbe{gateway: p, target: healthcheck.Target{
+				DeploymentID: id, Kind: healthcheck.KindRerank, Path: tc.path, Active: true, Threshold: time.Minute,
+			}}
+			checker := healthcheck.New(probe, probe, nil)
+			checker.Start(t.Context())
+			checker.Wait()
+			last, ok := checker.Health(id).Last()
+			if !ok || last.Status != healthcheck.StatusOK || last.HTTPStatus != http.StatusOK || last.InstanceUUID != "omni-instance" {
+				t.Fatalf("rerank probe = %+v", last)
+			}
+			if _, samples := acct.snapshotAndClearDirty(); len(samples) != 0 {
+				t.Errorf("rerank probe was accounted: %+v", samples)
+			}
+		})
 	}
 }
 

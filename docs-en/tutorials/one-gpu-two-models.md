@@ -17,7 +17,8 @@ All screenshots in this tutorial show the English UI, including both running dep
 | Enough host memory | L1 sleep requires enough memory to hold model A's weights |
 | A client terminal that can reach the gateway | Install `curl` and use Bash. You do not need to log in to the GPU node or change the working directory |
 
-The 12 GiB and 16 GiB limits below have been verified in the RTX 4090 (48 GiB) environment described above. For other environments, evaluate first, then use actual startup and request results to confirm whether you can continue.
+> [!TIP] Scaling dGPU Memory Quotas on 24 GiB GPUs
+> The `12 GiB` and `16 GiB` limits below were verified on a 48 GiB RTX 4090 and exceed 24 GiB combined. If you use a common 24 GiB GPU (such as a standard RTX 4090, RTX 3090, or L4), do not copy these values verbatim—scale the quotas down proportionally (for example, `10 GiB` + `10 GiB`, or use smaller / quantized models and a tighter maximum context length). For any environment other than the example, evaluate on the right first, then use actual startup and request results to confirm whether you can continue.
 
 ## 1. Confirm the Target GPU and Prepare the Models
 
@@ -141,9 +142,8 @@ Only proceed to the sleep experiment after both requests succeed.
 
 ![Model A deployment with the Sleeping · L1 (Quick / Memory) status label and a Wake action](../assets/screenshots/en/tutorial-dgpu-sleep.png)
 
-*Use the orange **Sleeping · L1 (Quick / Memory)** label to confirm that sleep is complete. The adjacent **Running** label does not mean the instance can still handle inference requests at this point.*
-
-`503` may appear before sleep completes, so check both the sleep label and the request result.
+> [!NOTE] Interpreting “Running” Alongside “Sleeping”
+> Use the orange **Sleeping · L1 (Quick / Memory)** label to confirm that sleep is complete. The adjacent **Running** label only indicates that the container process remains alive under management; it does not mean the instance can still handle inference requests at this point. In addition, `503` may appear before sleep completes, so check both the sleep label and the request result.
 
 ## 6. Wake A and Verify Both Models Again
 
@@ -154,14 +154,25 @@ Only proceed to the sleep experiment after both requests succeed.
 **Final result**: A and B share one GPU and can be called separately. Once A finishes entering sleep, only A is rejected by the gateway, while B continues responding. After A finishes waking, both can be called again. For sleep levels, failure handling, and other deployment forms, see [Operate Sleep/Wake](../how-to/sleep-wake.md).
 
 <!-- translation-source-sha256: a3f3a2b386df039b52f8dc0c9289874a48e90d5d57233bc184423ecaa2ac381d # Run Two Models on One GPU -->
-<!-- translation-source-sha256: 2eb66fc4c6754d2d6884c83039d27991a2cee6a44876dbc73064854fe0dc76f1 ## Before You Begin -->
+
+<!-- translation-source-sha256: 2f6f607f7a3e68dd4b26370c1aea31c40397fb762f3639dfd39a6db736514284 ## Before You Begin -->
+
 <!-- translation-source-sha256: 5513200abaefd5474f27d3307f525be021c37db9ec3cd9eb6f8e7db3dab0a455 ## 1. Confirm the Target GPU and Prepare the Models -->
+
 <!-- translation-source-sha256: 88129ed0baaeee5fe68cc7dabd75292b473c7aec7cf3ea2d8525da58b7219ab3 ### Register and Download Both Models -->
+
 <!-- translation-source-sha256: 33133c58248a3489aae37d81656d19f662bf7ce7da2f9cfd578ea8eef51ec889 ## 2. Configure and Start Model A -->
+
 <!-- translation-source-sha256: 8968ffc95b423fdbfc837e4986c4e66d5e8ba034f0147b166b1d7cafcbdb9428 ## 3. Start Model B on the Same GPU -->
+
 <!-- translation-source-sha256: 1a26f66db00a2dec96007db58700623cb79a2ead02aebbb50f151e25371720a5 ## 4. Call Each Model -->
-<!-- translation-source-sha256: ecd211b738e20a176d563ca6d34fb7182d7036e351e404101f266d6d742a47f9 ## 5. Put A to Sleep and Confirm That B Still Responds -->
+
+<!-- translation-source-sha256: e3944b0618725a9ae210bffb5d57959d83e533f09e3be433d3a7b798c1c5c918 ## 5. Put A to Sleep and Confirm That B Still Responds -->
+
 <!-- translation-source-sha256: 15b6b6912a951119f8e548c8edf2446951d573ccb40c522485985c059e4b479e ## 6. Wake A and Verify Both Models Again -->
+
 <!-- translation-localized-code-block: d4b632e922e42023709ff8e006cf6f0f4c3fe0edba53584b4f2aef32218c5331 943b0e690a15439afca5aa2fc702235dea8ce54b59602880e70ff9b85ce56170 Reviewed translation of user-visible prompt text only; shell syntax, endpoint, model name, and request settings are unchanged. -->
+
 <!-- translation-localized-code-block: 655656e1f1c87f2d4e57b1f650567f2933ba4e9864b121d56437af838cce929e 1ddaf398e17973142781e19075a5497d7324836e0380af7651dd77170aae03ad Reviewed translation of user-visible prompt text only; shell syntax, endpoint, model name, and request settings are unchanged. -->
+
 <!-- translation-localized-code-block: 0f36322fa79c3d7e4874c51906c3dffb961740075d0a88a8091a2d235df5bf28 63547763cb38880d84a015e487f72fdf3ae4aa8ee4fab1405061864214a90f7e Reviewed translation of user-visible prompt text only; shell syntax, endpoint, model name, and request settings are unchanged. -->

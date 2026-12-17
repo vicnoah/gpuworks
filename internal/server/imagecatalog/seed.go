@@ -21,7 +21,7 @@ var seedJSON []byte
 var ErrManifestInvalid = errors.New("image manifest is invalid")
 
 // ErrLegacyProjection identifies a lossy system catalog published for older servers.
-var ErrLegacyProjection = errors.New("image catalog is the schema 3 projection for older servers")
+var ErrLegacyProjection = errors.New("image catalog is a projection for older servers")
 
 // ErrConflict marks an import refused because a community or custom row owns
 // a catalog series name or image ref.

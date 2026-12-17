@@ -62,8 +62,13 @@ GWKS-709: a request named only the Hygon DTK image `gpuworks/gpuworks-runner:dtk
 Trade-off: automatic placement can no longer put one vendor's image on another vendor's node. When that is really wanted, choose the node with manual placement, which returns to a warning.
 
 <!-- translation-source-sha256: 4ddfa5d18deb47e1c892281202914b84a8200ff82379a4d62785cbd2f671e788 # ADR 0019: Keep Only Runtime Facts in the Image Catalog and Use Compatibility for Ranking and Warnings -->
+
 <!-- translation-source-sha256: 90cf1e4fdbcc6c728a7469cfd04b9e7c8a2bd6b9ac2c557e9d9364855d6a5811 ## Context -->
+
 <!-- translation-source-sha256: 23b0fb07f3466c1a9f0d0f79824d9db4747982939748579f73408e92c493bb3d ## Decision -->
+
 <!-- translation-source-sha256: 54285f5c2872428d15ef0df272988338ebbaef29f1cafca7813bf9767f34a262 ## Impact -->
+
 <!-- translation-source-sha256: fceb48a3152d53745fe202f0a41ebf27a0af795235bc20955e31348cadd84c6a ## Amendment (2026-12-02): The Driver Floor of the Platform's Own CUDA Images Is a Hard Constraint -->
+
 <!-- translation-source-sha256: 63d2924b7a50fe412347ba9941e8b757a1451df9c6aac01f3520f7bf275c3728 ## Amendment (2026-12-04): Automatic Placement Chooses Nodes by the Vendor of an Explicit Image -->

@@ -5,6 +5,7 @@ import { api, usePolling, type Instance, type MetricPoint, type MetricSeries, ty
 import TimeSeriesChart, { autoValueFmt } from "./TimeSeriesChart";
 import EmptyState from "./EmptyState";
 import EngineMetricsNotice from "./EngineMetricsNotice";
+import { MemberCoverageNotice } from "./MemberCoverageNotice";
 import { RangeHeader, useMetricRange, useMetricWindow } from "./MetricWindow";
 import { MetricStat } from "./InferenceMetricsPanel";
 import { resolveRange, stepString, type TimeRangeSelection } from "../timeRange";
@@ -91,6 +92,7 @@ export default function DeploymentMetricsPanel({ instances, deploymentId, onSele
     && liveInstances.every((inst) => inst.state === "running");
   return (
     <div className="deployment-metric-panel">
+      <MemberCoverageNotice coverages={[signals]} className="mb-3" />
       {error && !signals ? (
         <Alert type="error" showIcon message={t("metrics.loadFailed")} description={error.message} style={{ marginBottom: 12 }} />
       ) : noEngineNoTraffic ? (

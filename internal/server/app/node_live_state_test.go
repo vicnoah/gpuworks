@@ -35,7 +35,7 @@ func TestMonitorUsesLiveConnectionWithoutDiscardingRunningObservation(t *testing
 			if err := fx.st.SetNodeState(fx.node.UUID, tc.stored); err != nil {
 				t.Fatal(err)
 			}
-			svc := newMonitorAPIServiceOn(nil, fx.st, fx.ts, func() time.Time { return fx.now }, nil, nil, nil, func(string) bool { return tc.live }).At(fx.now)
+			svc := newMonitorAPIServiceOn(nil, fx.st, fx.ts, nil, func() time.Time { return fx.now }, nil, nil, nil, func(string) bool { return tc.live }).At(fx.now)
 			detail, err := svc.Deployment(t.Context(), fx.dep.ID, time.Hour)
 			if err != nil {
 				t.Fatal(err)

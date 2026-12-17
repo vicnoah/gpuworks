@@ -389,7 +389,7 @@ func installVerifiedJoinedCatalogReading(ctx context.Context, cfg Config, st *st
 	}
 	var digests []string
 	if err := read(func() (err error) {
-		digests, err = st.CompleteCatalogPackageReferences(ctx)
+		digests, _, err = catalogPackageMaterialDigests(ctx, st)
 		return err
 	}); err != nil {
 		return err

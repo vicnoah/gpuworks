@@ -1,25 +1,34 @@
 package batch
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // Upload saves and validates an input file (purpose "batch", the only one).
-// A refused file leaves nothing behind.
-func (s *Service) Upload(owner Owner, filename string, src io.Reader) (File, error) {
-	f, _, err := s.upload(owner, filename, src)
+// A refused file leaves nothing behind. On a member of a control-plane
+// cluster the file is committed only once a majority of the members hold its
+// bytes; ctx ending stops the copy and commits nothing.
+func (s *Service) Upload(ctx context.Context, owner Owner, filename string, src io.Reader) (File, error) {
+	f, _, err := s.upload(ctx, owner, filename, src)
 	return f, err
 }
 
 // upload is Upload that also tells what validating the file found.
-func (s *Service) upload(owner Owner, filename string, src io.Reader) (File, inputStats, error) {
+func (s *Service) upload(ctx context.Context, owner Owner, filename string, src io.Reader) (File, inputStats, error) {
 	if !strings.EqualFold(filepath.Ext(cleanFilename(filename)), ".jsonl") {
 		return File{}, inputStats{}, invalid(CodeInvalidFileExtension, "file", "a batch input file must be JSON Lines with the .jsonl extension")
 	}
@@ -31,7 +40,8 @@ func (s *Service) upload(owner Owner, filename string, src io.Reader) (File, inp
 		return File{}, inputStats{}, err
 	}
 	defer os.Remove(tmp.Name())
-	stats, verr := scanInput(src, tmp)
+	hash := sha256.New()
+	stats, verr := scanInput(src, io.MultiWriter(tmp, hash))
 	if cerr := tmp.Close(); verr == nil && cerr != nil {
 		return File{}, inputStats{}, cerr
 	}
@@ -41,11 +51,21 @@ func (s *Service) upload(owner Owner, filename string, src io.Reader) (File, inp
 	f := File{
 		ID: randomID("file-"), TenantID: owner.TenantID, UserID: owner.UserID, APIKeyID: owner.APIKeyID, Purpose: PurposeBatch,
 		Filename: cleanFilename(filename), Bytes: stats.Bytes, Lines: stats.Lines, Endpoint: stats.Endpoint,
-		CreatedAt: s.cfg.Clock.Now().UTC(),
+		SHA256: hex.EncodeToString(hash.Sum(nil)), CreatedAt: s.cfg.Clock.Now().UTC(),
 	}
 	dst, _ := s.filePath(f.ID)
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return File{}, inputStats{}, err
+	}
+	// Bytes that do not reach a majority are referenced by no row; they are
+	// left for the members' cleanup of unreferenced bytes.
+	if err := s.holdOnMajority(ctx, f.SHA256, dst, f.Bytes); err != nil {
+		_ = os.Remove(dst)
+		if ctx.Err() != nil {
+			return File{}, inputStats{}, ctx.Err()
+		}
+		s.cfg.Log.Warn("batch: an upload did not reach a majority of the control-plane members", "file", f.ID, "bytes", f.Bytes, "err", err)
+		return File{}, inputStats{}, notReplicated(err)
 	}
 	if err := s.repo.CreateFile(f); err != nil {
 		_ = os.Remove(dst)
@@ -77,8 +97,11 @@ func (s *Service) File(owner Owner, id string) (File, error) {
 }
 
 // OpenFile opens a file's bytes. A file whose bytes are gone (removed with
-// the retention) is not found.
-func (s *Service) OpenFile(owner Owner, id string) (File, *os.File, error) {
+// the retention) is not found. On a member of a control-plane cluster that
+// does not have them, they are fetched from a member that does (ADR 0120
+// decision 1.3): a file no member is known to hold is BATCH_FILE_LOST, one
+// whose holders do not answer BATCH_FILE_MEMBER_UNAVAILABLE.
+func (s *Service) OpenFile(ctx context.Context, owner Owner, id string) (File, *os.File, error) {
 	f, err := s.File(owner, id)
 	if err != nil {
 		return File{}, nil, err
@@ -86,6 +109,17 @@ func (s *Service) OpenFile(owner Owner, id string) (File, *os.File, error) {
 	path, err := s.filePath(f.ID)
 	if err != nil {
 		return File{}, nil, notFound(CodeFileNotFound, "No such File object: "+id)
+	}
+	if s.cfg.Materials.Replicated() {
+		here, tried, err := s.ensureLocal(ctx, f)
+		switch {
+		case err != nil:
+			return File{}, nil, err
+		case !here && f.SHA256 == "":
+			return File{}, nil, fileLost(id)
+		case !here:
+			return File{}, nil, memberUnavailable(id, tried)
+		}
 	}
 	fh, err := os.Open(path)
 	if err != nil {
@@ -205,12 +239,21 @@ func (s *Service) CreateBatch(owner Owner, req CreateRequest) (Batch, error) {
 		if errors.Is(err, ErrPriorityClassGone) {
 			return Batch{}, invalid(CodePriorityClass, "priority_class", "no request priority class is named "+class)
 		}
+		if errors.Is(err, ErrTenantDisabled) {
+			return Batch{}, tenantDisabled
+		}
 		return Batch{}, err
 	}
 	s.launch(b)
 	b.Warnings = warnings
 	return b, nil
 }
+
+// priorityClassRefused refuses a priority class to an upload whose owner
+// may not choose one (Owner.ChoosesPriorityClass), whatever the name: the
+// answer does not tell which classes exist.
+var priorityClassRefused = &Error{Status: http.StatusForbidden, Type: "permission_error", Code: messages.ErrorActionNotAllowed,
+	Message: "this account may not choose a request priority class", Params: map[string]any{"action": auth.ActionPriorityClassesAssign.Name()}}
 
 // checkPriorityClass refuses a priority class that does not exist and
 // returns the name as stored; none is always fine.

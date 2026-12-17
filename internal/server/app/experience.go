@@ -73,6 +73,19 @@ func experienceLauncher(cfg Config, log *slog.Logger) api.Experience {
 	return experiencelaunch.New(lc, log.With("component", "experience"))
 }
 
+// memberExperience is the experience environment this server offers: none on
+// a member of a control plane cluster, whose routes refuse it with 409
+// (ADR 0120 decision 6.5); the launcher elsewhere.
+func memberExperience(cfg Config, ha haRuntime, log *slog.Logger) api.Experience {
+	if ha != nil && ha.clusterMember() {
+		return api.ClusterMemberExperience{}
+	}
+	if launcher := experienceLauncher(cfg, log); launcher != nil {
+		return launcher
+	}
+	return nil
+}
+
 // experienceLaunchConfig places the environment beside cfg's console: on
 // each console address at the port experiencePortOffset above the first
 // console port, with the server's certificate. ok is false where there is

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // A Slurm cluster joins like a Kubernetes one (kube_cluster.go): the entry
@@ -380,7 +381,8 @@ func (s *Store) DeleteSlurmCluster(uuid string) error {
 			return err
 		}
 		if n > 0 {
-			return ErrSlurmClusterHasNodes
+			return &InUseError{Code: messages.ErrorSlurmClusterHasNodes, Referrers: []ReferrerGroup{{Kind: "node", Count: int(n)}},
+				Fallback: "remove the cluster's nodes first", Err: ErrSlurmClusterHasNodes}
 		}
 		if err := tx.Where("cluster_id = ?", c.ID).Delete(&SlurmGPUNode{}).Error; err != nil {
 			return err

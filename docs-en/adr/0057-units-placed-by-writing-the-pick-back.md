@@ -64,8 +64,13 @@ Letting multi-node and PD place automatically runs into one structural fact: acr
 - Manual cross-vendor deployments stored before the upgrade are left alone; they are refused only when their node list or replica list is changed.
 
 <!-- translation-source-sha256: 9eeaf0ed98d52088fe1466e886ca3b8b119bf1e52a302d97833b6e46edf685de # ADR 0057: The Platform Places Multi-Node and PD Units by Writing the Pick Back into the Units -->
+
 <!-- translation-source-sha256: 97e3efa9411a520b82d6d4e5b81156d734444be26145f68674607a95893529cf ## Background -->
+
 <!-- translation-source-sha256: 9158fdbf8248f7fdc4c0bcf8e08992bb45b0c582cda834c9f5a693ecc82acd0e ## Decisions -->
+
 <!-- translation-source-sha256: ab7763d05a6a8f5fd8c336fd5fd23f3ddb223c615c87d016452d92619c8ddcc6 ## Trade-offs -->
+
 <!-- translation-source-sha256: 919ed266e7ad0396518bfcd18787df9c809680b38689a8c66211658e70ff3f01 ## Consequences -->
+
 <!-- translation-source-sha256: 218cc7f438768f3b2155729e383eb1e01ae103a8712856341fbeef6cc97f8438 ## Revision (2026-12-02): Vendor and Architecture of Manual Multi-Node Replicas -->

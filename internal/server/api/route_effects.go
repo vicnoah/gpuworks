@@ -3,11 +3,8 @@ package api
 import (
 	"net/http"
 	"net/url"
-	"strings"
-	"sync"
 
 	"gpuworks.ai/gpuworks/internal/server/aihelper"
-	"gpuworks.ai/gpuworks/internal/server/auth"
 )
 
 // Route effects (docs/adr/0133-assistant-and-token-changes-by-effect.md):
@@ -95,8 +92,12 @@ var routeEffects = map[string]aihelper.Effect{
 	"POST /api/v1/apikeys":                                       effectIrreversible,
 	"POST /api/v1/auth/activity":                                 effectRead,
 	"POST /api/v1/auth/login":                                    effectRead,
+	"POST /api/v1/auth/login/mfa":                                effectRead,
 	"POST /api/v1/auth/logout":                                   effectRecoverable,
 	"POST /api/v1/auth/password":                                 effectIrreversible,
+	"POST /api/v1/auth/mfa/totp/enrollment":                      effectIrreversible,
+	"POST /api/v1/auth/mfa/totp":                                 effectIrreversible,
+	"POST /api/v1/auth/mfa/{method}/remove":                      effectIrreversible,
 	"POST /api/v1/batches":                                       effectRecoverable,
 	"POST /api/v1/batches/{id}/cancel":                           effectIrreversible,
 	"POST /api/v1/benchmarks":                                    effectRecoverable,
@@ -109,6 +110,7 @@ var routeEffects = map[string]aihelper.Effect{
 	"POST /api/v1/deployments/preflight":                         effectRead,
 	"POST /api/v1/deployments/{id}/catalog-template":             effectRead,
 	"POST /api/v1/deployments/{id}/clone":                        effectRecoverable,
+	"POST /api/v1/deployments/{id}/image-sources/refresh":        effectRecoverable,
 	"POST /api/v1/deployments/{id}/restart":                      effectRecoverable,
 	"POST /api/v1/deployments/{id}/schedule":                     effectRecoverable,
 	"POST /api/v1/deployments/{id}/sleep":                        effectRecoverable,
@@ -133,6 +135,7 @@ var routeEffects = map[string]aihelper.Effect{
 	"POST /api/v1/images/{id}/nodes/{uuid}/sync":                 effectRecoverable,
 	"POST /api/v1/images/{id}/nodes/{uuid}/sync/probe":           effectRead,
 	"POST /api/v1/images/{id}/nodes/{uuid}/sync/retry":           effectRecoverable,
+	"POST /api/v1/inference-templates/channels/{channel}":        effectRecoverable,
 	"POST /api/v1/inference-templates/clone":                     effectRecoverable,
 	"POST /api/v1/inference-templates/evaluate":                  effectRead,
 	"POST /api/v1/inference-templates/import":                    effectRecoverable,
@@ -145,6 +148,7 @@ var routeEffects = map[string]aihelper.Effect{
 	"POST /api/v1/kube/clusters/{uuid}/apply":                    effectIrreversible,
 	"POST /api/v1/kube/clusters/{uuid}/remove":                   effectIrreversible,
 	"POST /api/v1/kube/clusters/{uuid}/revoke":                   effectIrreversible,
+	"POST /api/v1/kube/conflict":                                 effectIrreversible,
 	"POST /api/v1/kube/enroll":                                   effectIrreversible,
 	"POST /api/v1/kube/precheck":                                 effectRead,
 	"POST /api/v1/mcp":                                           effectRead,
@@ -229,14 +233,24 @@ var routeEffects = map[string]aihelper.Effect{
 	"POST /api/v1/updates/prefetch":                              effectRecoverable,
 	"POST /api/v1/updates/server":                                effectIrreversible,
 	"POST /api/v1/updates/server/upload":                         effectIrreversible,
+	"POST /api/v1/users":                                         effectIrreversible,
+	"POST /api/v1/tenants":                                       effectIrreversible,
+	"PATCH /api/v1/tenants/{id}":                                 effectRecoverable,
+	"POST /api/v1/tenants/{id}/disable":                          effectIrreversible,
+	"POST /api/v1/tenants/{id}/enable":                           effectIrreversible,
 	"POST /api/v1/users/{id}/disable":                            effectIrreversible,
+	"POST /api/v1/users/{id}/password":                           effectIrreversible,
+	"POST /api/v1/users/{id}/grant-admin":                        effectIrreversible,
+	"POST /api/v1/users/{id}/revoke-admin":                       effectIrreversible,
 	"POST /api/v1/users/{id}/enable":                             effectIrreversible,
 	"POST /api/v1/users/{id}/identities":                         effectIrreversible,
 	"POST /api/v1/users/{id}/lock":                               effectIrreversible,
 	"POST /api/v1/users/{id}/revoke-api-keys":                    effectIrreversible,
 	"POST /api/v1/users/{id}/unlock":                             effectIrreversible,
+	"POST /api/v1/users/{id}/mfa/reset":                          effectIrreversible,
 	"PUT /api/v1/apikeys/{prefix}/priority":                      effectRecoverable,
 	"PUT /api/v1/apikeys/{prefix}/scope":                         effectIrreversible,
+	"PUT /api/v1/auth/display-name":                              effectIrreversible,
 	"PUT /api/v1/data-retention":                                 effectIrreversible,
 	"PUT /api/v1/deployments/{id}":                               effectRecoverable,
 	"PUT /api/v1/deployments/{id}/dgpu":                          effectRecoverable,
@@ -286,7 +300,23 @@ var routeEffects = map[string]aihelper.Effect{
 	"PUT /api/v1/updates/auto-check":                             effectIrreversible,
 	"PUT /api/v1/updates/channel":                                effectIrreversible,
 	"PUT /api/v1/usage-report/enabled":                           effectIrreversible,
+	"PUT /api/v1/users/{id}/display-name":                        effectIrreversible,
 	"QUERY /api/v1/playground/v1/*":                              effectIrreversible,
+}
+
+// credentialReads are the GET routes that answer with a credential, and
+// what handing it out does. Every other GET is a read. The two below answer
+// with a cluster's enrollment token (the Kubernetes manifest, the Slurm
+// setup commands): whoever holds it brings machines into the platform as
+// agents, which no later request undoes, so they are irreversible and only
+// a write token or a login session reaches them (docs/adr/0133 decision 1,
+// "when in doubt, irreversible"). The Slurm setup script is not listed: it
+// carries a placeholder in place of the token (slurm_script.go).
+// TestNoGETHandsANarrowTokenACredential asks every GET for the credentials,
+// so one that starts handing one out without a line here fails.
+var credentialReads = map[string]aihelper.Effect{
+	"GET /api/v1/kube/clusters/{uuid}/manifest": effectIrreversible,
+	"GET /api/v1/slurm/clusters/{uuid}/setup":   effectIrreversible,
 }
 
 // previewQueries are routes whose query makes a request a preview: an
@@ -297,10 +327,16 @@ var previewQueries = map[string]string{
 
 // routeEffect is what method on pattern with query does. An unlisted non-GET
 // route is irreversible: a scope or a mode never reaches further than its
-// name says because a route was forgotten.
+// name says because a route was forgotten. A GET is a read unless it hands
+// out a credential (credentialReads).
 func routeEffect(method, pattern string, query url.Values) aihelper.Effect {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	case http.MethodGet:
+		if e, ok := credentialReads[method+" "+pattern]; ok {
+			return e
+		}
+		return effectRead
+	case http.MethodHead, http.MethodOptions:
 		return effectRead
 	}
 	key := method + " " + pattern
@@ -337,16 +373,31 @@ var assistantKeptWrites = map[string]string{
 	"DELETE /api/v1/platform-tokens/{id}":               "platform credentials",
 	"POST /api/v1/auth/activity":                        "the console session",
 	"POST /api/v1/auth/login":                           "the console session",
+	"POST /api/v1/auth/login/mfa":                       "the console session",
 	"POST /api/v1/auth/logout":                          "the console session",
 	"POST /api/v1/auth/password":                        "an account password",
+	"POST /api/v1/auth/mfa/totp/enrollment":             "an account's second factors",
+	"POST /api/v1/auth/mfa/totp":                        "an account's second factors",
+	"POST /api/v1/auth/mfa/{method}/remove":             "an account's second factors",
+	"PUT /api/v1/auth/display-name":                     "accounts",
 	"POST /api/v1/notices/read":                         "the console's notices",
 	"DELETE /api/v1/users/{id}/identities/{identityID}": "accounts",
+	"POST /api/v1/users":                                "accounts",
+	"POST /api/v1/tenants":                              "tenants",
+	"PATCH /api/v1/tenants/{id}":                        "tenants",
+	"POST /api/v1/tenants/{id}/disable":                 "tenants",
+	"POST /api/v1/tenants/{id}/enable":                  "tenants",
 	"POST /api/v1/users/{id}/disable":                   "accounts",
+	"POST /api/v1/users/{id}/password":                  "an account password",
+	"POST /api/v1/users/{id}/grant-admin":               "accounts",
+	"POST /api/v1/users/{id}/revoke-admin":              "accounts",
 	"POST /api/v1/users/{id}/enable":                    "accounts",
 	"POST /api/v1/users/{id}/identities":                "accounts",
 	"POST /api/v1/users/{id}/lock":                      "accounts",
 	"POST /api/v1/users/{id}/revoke-api-keys":           "accounts",
 	"POST /api/v1/users/{id}/unlock":                    "accounts",
+	"POST /api/v1/users/{id}/mfa/reset":                 "accounts",
+	"PUT /api/v1/users/{id}/display-name":               "accounts",
 	"DELETE /api/v1/plugins/overrides/{oid}":            "plugin administration",
 	"DELETE /api/v1/plugins/{id}":                       "plugin administration",
 	"POST /api/v1/plugins/install":                      "plugin administration",
@@ -380,6 +431,7 @@ var assistantKeptWrites = map[string]string{
 	"PUT /api/v1/nodes/{uuid}/server-dial-address":      "a node's connection",
 	"POST /api/v1/ssh-key/rotate":                       "the platform's SSH key",
 	"PUT /api/v1/ssh-key":                               "the platform's SSH key",
+	"POST /api/v1/kube/conflict":                        "cluster enrollment",
 	"POST /api/v1/kube/enroll":                          "cluster enrollment",
 	"POST /api/v1/slurm/enroll":                         "cluster enrollment",
 	"POST /api/v1/slurm/gpu-nodes":                      "cluster enrollment",
@@ -411,31 +463,4 @@ var assistantKeptWrites = map[string]string{
 	"POST /api/v1/playground/v1/*":                      "the playground's proxy to model endpoints",
 	"PUT /api/v1/playground/v1/*":                       "the playground's proxy to model endpoints",
 	"QUERY /api/v1/playground/v1/*":                     "the playground's proxy to model endpoints",
-}
-
-// actionEffects is, for each action of a core non-GET route, the most any of
-// its routes does: what a token's scope must reach to take the action.
-var actionEffects = sync.OnceValue(func() map[string]aihelper.Effect {
-	rank := map[aihelper.Effect]int{effectRead: 0, effectRecoverable: 1, effectIrreversible: 2}
-	out := map[string]aihelper.Effect{}
-	for key, act := range coreRouteActions {
-		method, pattern, _ := strings.Cut(key, " ")
-		if method == "*" || method == http.MethodGet || method == http.MethodHead {
-			continue
-		}
-		e := routeEffect(method, pattern, nil)
-		if cur, ok := out[act.Name()]; !ok || rank[e] > rank[cur] {
-			out[act.Name()] = e
-		}
-	}
-	return out
-})
-
-// actionEffect is what act does at most; an action no core write route
-// takes - a read - is a read.
-func actionEffect(act auth.Action) aihelper.Effect {
-	if e, ok := actionEffects()[act.Name()]; ok {
-		return e
-	}
-	return effectRead
 }

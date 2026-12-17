@@ -48,8 +48,62 @@ Once the assistant can write, the logs, events and model output it reads may car
 - `internal/server/aihelper/changes_test.go`: the four modes' decisions; `change_api` running, holding and refusing; a round's hold limit; `call_api` only previews; the answer closing once changes are held; confirmed changes made first and stopped at a failure; the streamed `action` event.
 - `internal/server/app/aiservice_changes_test.go`: the mode reaches the system prompt and the tool list, held changes stream as events, and once confirmed they are made and their results handed back to the model.
 
+## Supplement (2026-12-09): A GET That Hands Out a Credential or Opens a Session Is Not a Read (GWKS-1020)
+
+Context: decision 1 counts every GET as `read`. Three kinds of GET are not reads, so a `read` token reached them too:
+- The terminal, `GET /nodes/{uuid}/terminal`, upgrades to a WebSocket and opens a root shell on a node or in a container.
+- `GET /kube/clusters/{uuid}/manifest` and `GET /slurm/clusters/{uuid}/setup` hand out the cluster's enrollment token.
+- The cluster list, the Slurm list and the node detail have fields that carry credentials, which also went to a `read` token: in the first two, the apply, verify, setup, check, remove and uninstall commands; in the node detail, the node token (the agent's identity) and the install command.
+
+Decision (definition change):
+
+1. **The terminal takes a login session only**: it is mounted under `sessionOnly`, and every platform token, `write` included, gets `403 PLATFORM_TOKEN_NOT_ALLOWED`. A `write` token opened the terminal before; this is a behaviour change.
+2. **A GET that hands out a credential has its effect registered**: the `credentialReads` table in `route_effects.go` registers the two routes above as `irreversible`, and a GET is `read` only when the table does not list it. Why: whoever holds an enrollment token can bring machines into the platform, which no later request undoes; this follows decision 1's "when in doubt, `irreversible`". So neither a `read` nor a `recoverable` token gets them: the first gets `PLATFORM_TOKEN_READ_ONLY`, the second `PLATFORM_TOKEN_RECOVERABLE_ONLY`. An action's effect (what DTO projections use) takes such GETs into account. `GET /slurm/clusters/{uuid}/script` is not registered: its token is already replaced by a placeholder.
+3. **Fields that carry a credential are projected by `Claims.Offers`**:
+   - the command fields of a cluster or Slurm entry, by whether the caller is offered `clusters.manage`;
+   - a node detail's `token` and `install_command`, by whether it is offered `nodes.access`.
+
+   Both actions include irreversible routes, so only a `write` token and a login session get them; the other fields are unchanged. The writes that answer with an entry project the same way: when a `recoverable` token edits an entry, the response has no apply command.
+4. **Guards**:
+   - `TestEveryUpgradingRouteTakesOnlyASession` finds in the source the handlers that call `websocket.Accept` (indirectly through a function of the package too); the routes they serve must refuse every platform token, or have their effect registered.
+   - `TestNoGETHandsANarrowTokenACredential` asks every GET of the route inventory with a `read` and a `recoverable` token (`{uuid}` filled with each entity of the fixture) and fails when an answer holds a node token, a cluster enrollment token, or an SSH password or private key. A route added later is checked without being listed.
+
+   Not covered: what a streamed answer (SSE, a log follow) writes after its first half second; the enterprise build's extension routes, which that build will cover the same way.
+
+## Supplement (2026-12-10): Each Action's Effect Is Declared, No Longer Derived from Its Routes (GWKS-1021)
+
+Context: decision 2 projects the DTO action fields and the console manifest's `actions` by "the highest effect among the action's routes", and decision 2 of the 2026-12-09 supplement adds the GETs that hand out a credential. The derivation looked only at the non-GET core routes and `credentialReads`, and came out too low in three places, so `read` and `recoverable` tokens were offered actions whose every request they would be refused:
+- Routes of any method (`*`) were skipped: `playground.use` is mounted only on `* /playground/v1/*` and derived as `read`, while its POST, judged by its route, is `irreversible`.
+- The routes do not show what the action does: the terminal of `nodes.terminal` takes a login session only, the `/v1` routes of `batches.submit` are not core routes, and `apikeys.manage_all` is only checked by handlers on part of a request.
+- Actions with no routes yet (`tenants.manage`, `held_actions.*`, `audit.read`, `audit.verify`) were all derived as `read`.
+
+How a request is judged by its route (`tokensWithinScope`) is not affected; these tokens never got those operations. What was wrong is what they were offered.
+
+Decision (definition change):
+
+1. **Each action declares its effect in `internal/server/api/action_effects.go`**; the DTO action fields, the console manifest's `actions` and `Claims.Offers` all read this table, replacing decision 2's "projected by the highest effect among the action's routes" and the last sentence of decision 2 of the 2026-12-09 supplement. An action with no row is treated as `irreversible`.
+2. **A declared effect is not below its core routes**: a route of any method (`*`) counts as a GET and as every method `route_effects.go` registers for the same path, and a GET that hands out a credential counts as `credentialReads` says. A row equal to its routes gives no reason; a row above its routes, or for an action with no core route, states the reason in the row.
+3. **Actions with no route of their own, or whose routes do not show what they do**, follow decision 1's "when in doubt, `irreversible`":
+   - `irreversible`: `playground.use` (the derived effect corrected, no reason needed), `nodes.terminal`, `batches.submit`, `apikeys.manage_all`, `tenants.manage`, `held_actions.decide`, `held_actions.collect`, `held_actions.cancel`.
+   - `read`: `batches.read_all`, `audit.read`, `audit.verify`, `held_actions.read`.
+   When a waiting route goes in, it is checked against decision 2: a route higher than the row means the row has to be raised.
+4. **Behaviour change**: `read` and `recoverable` tokens are no longer offered the eight `irreversible` actions above (the console manifest's `actions`, and the DTO fields projected from those actions). Login sessions and `write` tokens are unchanged; which requests pass is unchanged.
+5. **Guards**:
+   - `TestEveryActionHasADeclaredEffect`: every action of the vocabulary has a row, and the table has no row for anything outside it.
+   - `TestDeclaredActionEffectsAreNotBelowTheirRoutes`: checks each row against decision 2, and an action of a `/v1` batch write route cannot be `read`.
+   - `TestActionsBeyondTheirRoutesAreIrreversible`: the lists above written out by hand, so lowering a row back to `read` fails.
+   - `TestConsoleManifestActionsStayWithinTheTokensScope`: what the manifest offers for each action equals what its declared effect allows; the exemption it kept for these actions is removed.
+
 <!-- translation-source-sha256: 12ec270b71d7a0403ecabab2d27c49490ef13670adc13871e828d4c8c5d03bd0 # ADR 0133: The AI Assistant, MCP and Platform Tokens Change the Platform by Each Route's Effect; the Assistant Has Four Permission Modes, and Changes That Need Confirmation Go to the User Statelessly -->
+
 <!-- translation-source-sha256: 789a69fb93b2bb91ac330a586e539c1afa618a0840e753f083de770d2cb0d729 ## Context -->
+
 <!-- translation-source-sha256: 9a8aee67f257e37f50a8b554c12d4a509144a901eff489c7d6624a2349b6224d ## Decision -->
+
 <!-- translation-source-sha256: f37fb558273c69da7adfa0b2437461fb6223eb91bf464bdad58c0741ee80baa2 ## Trade-offs -->
-<!-- translation-source-sha256: dc8331351b24e74eb3579073fbaf673a9e7239e3e1fd22291df441ae4bd48bd4 ## Verification -->
+
+<!-- translation-source-sha256: 9aa0cec20bf6f9bdff37b3709c9d87980f0f6ca6ae9a27dc1ad2d8d23a4a52c5 ## Verification -->
+
+<!-- translation-source-sha256: f14227c5abe078e3cbcdaf1ae95aba6fc8b836c3a8d7b6b3c81e3cb5bcfe302f ## Supplement (2026-12-09): A GET That Hands Out a Credential or Opens a Session Is Not a Read (GWKS-1020) -->
+
+<!-- translation-source-sha256: 44487a8a870eee41d46f59a2e53660b30bb02fa650dc16bf6d16d28358727c3b ## Supplement (2026-12-10): Each Action's Effect Is Declared, No Longer Derived from Its Routes (GWKS-1021) -->

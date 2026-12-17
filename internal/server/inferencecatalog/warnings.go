@@ -59,7 +59,7 @@ func specWarnings(modelID string, spec InferenceSpec) []*messages.ProductError {
 			"Callable spec "+spec.Name+" of "+modelID+" declares no api.metrics, so the monitoring center shows no engine metrics for it unless its /metrics happens to use vLLM or SGLang metric names.",
 			params()))
 	}
-	if spec.API == nil || spec.API.HealthEndpoint == "" {
+	if spec.API == nil || (spec.API.HealthEndpoint == "" && spec.API.HealthProbe == "") {
 		warnings = append(warnings, messages.NewProductError(messages.WarningCatalogHealthEndpointUndeclared,
 			"Callable spec "+spec.Name+" of "+modelID+" declares no api.health_endpoint, so its readiness is probed on the default /health.",
 			params()))

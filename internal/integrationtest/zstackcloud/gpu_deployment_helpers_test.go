@@ -70,6 +70,7 @@ func newGPUDeploymentTest(t *testing.T, options cloudGPUAPIOptions) *gpuDeployme
 			return provision.SSHInstallReport{}, errors.New("unexpected or repeated agent installation")
 		}
 		agent := agentapp.New(agentapp.Config{
+			NodeLogs:  agentapp.NoNodeLogs,
 			ServerURL: req.ServerURL, Token: req.Token, StateDir: stateDir,
 			Driver: driver, ForceDriver: "docker", DataLane: true,
 			Prober: testenv.NewFakeProber([]proto.GPUInfo{

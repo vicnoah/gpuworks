@@ -59,6 +59,7 @@
       "createdAt": "创建时间"
     },
     "autoImage": "自动解析",
+    "imageSourcesOutdated": "镜像来源已过期",
     "openPlayground": "打开试验场",
     "copyCurl": "复制 curl",
     "runtimeUnavailable": "运行时就绪后才能使用",
@@ -84,6 +85,7 @@
     "deep": "深度/重载",
     "quickStarted": "已发起休眠（内存/L1）",
     "deepStarted": "已发起深度休眠（L2）",
+    "heldBack": "已休眠 {{slept}} 个副本；{{held}} 个还在唤醒，未休眠。{{reason}}",
     "failed": "休眠失败：{{detail}}",
     "lastFailure": "上次休眠/唤醒失败",
     "wakeStarted": "已发起唤醒",
@@ -158,7 +160,67 @@
     "forceWarning": "不会联系计算节点或云平台",
     "forceDescription": "请确认远端实例已经关闭；仍在运行的容器或云资源需要单独清理。"
   },
+  "batch": {
+    "aria": "批量操作",
+    "selectDeployment": "选择 {{name}}",
+    "selected": "已选 {{count}} 项",
+    "clear": "清除选择",
+    "progress": "已处理 {{done}}/{{total}}",
+    "summary": "成功 {{done}} 个，跳过 {{skipped}} 个，已不存在 {{notFound}} 个，失败 {{failed}} 个",
+    "failedList": "失败的部署",
+    "targets": "将操作的部署",
+    "none": "所选的部署都不适用此操作",
+    "skipped": "跳过 {{count}} 个",
+    "skip": {
+      "notOnPage": "不在当前页",
+      "notStopped": "未停止",
+      "stopped": "已停止",
+      "deleting": "正在删除"
+    },
+    "start": {
+      "button": "启动",
+      "confirm_one": "启动 {{count}} 个部署？",
+      "confirm_other": "启动 {{count}} 个部署？",
+      "action_one": "启动 {{count}} 个部署",
+      "action_other": "启动 {{count}} 个部署",
+      "result": "批量启动结果"
+    },
+    "stop": {
+      "button": "停止",
+      "confirm_one": "停止 {{count}} 个部署？",
+      "confirm_other": "停止 {{count}} 个部署？",
+      "body": "停止后不再提供服务，并释放所占 GPU。",
+      "action_one": "停止 {{count}} 个部署",
+      "action_other": "停止 {{count}} 个部署",
+      "result": "批量停止结果"
+    },
+    "restart": {
+      "button": "重启",
+      "strategy": "重启方式",
+      "confirm_one": "重启 {{count}} 个部署？",
+      "confirm_other": "重启 {{count}} 个部署？",
+      "action_one": "重启 {{count}} 个部署",
+      "action_other": "重启 {{count}} 个部署",
+      "result": "批量重启结果"
+    },
+    "delete": {
+      "button": "删除",
+      "confirm_one": "删除 {{count}} 个部署？",
+      "confirm_other": "删除 {{count}} 个部署？",
+      "action_one": "删除 {{count}} 个部署",
+      "action_other": "删除 {{count}} 个部署",
+      "forceAction_one": "强制删除 {{count}} 个部署",
+      "forceAction_other": "强制删除 {{count}} 个部署",
+      "result": "批量删除结果",
+      "inUse_one": "其中 {{count}} 个部署仍在使用中，删除会中断服务。",
+      "inUse_other": "其中 {{count}} 个部署仍在使用中，删除会中断服务。",
+      "typeToConfirm": "输入 {{word}} 以确认删除"
+    }
+  },
   "detail": {
+    "builtinTemplateSource": "内置模板",
+    "savedTemplateSource": "用户模板",
+    "onlineOrigin": "{{model}} / {{spec}} · {{channel}} · {{version}}",
     "serviceOverview": "服务概览",
     "modelAndEngine": "模型与引擎",
     "configuredRuntime": "引擎 / 配置镜像",
@@ -197,6 +259,13 @@
     "start": "启动",
     "started": "已发起启动",
     "startFailed": "启动失败：{{detail}}",
+    "imageSources": {
+      "outdated": "仍按创建部署时模板列出的镜像来源拉取",
+      "outdatedFix": "模板的来源已改。刷新后改用模板当前的来源，下次拉取生效，不重启实例。",
+      "refresh": "刷新来源",
+      "refreshed": "镜像来源已刷新，下次拉取生效",
+      "refreshFailed": "刷新镜像来源失败：{{detail}}"
+    },
     "restart": {
       "strategyRolling": "逐个替换副本（其余副本照常服务）",
       "strategyAll": "全部一起重启",
@@ -214,6 +283,7 @@
     },
     "retry": {
       "exhausted": "有一个副本连续失败 {{attempts}} 次，已停止重建：{{reason}}",
+      "exhausted_one": "有一个副本连续失败 {{attempts}} 次，已停止重建：{{reason}}",
       "action": "重试",
       "editAndRetry": "修改参数并重试",
       "failed": "重试失败：{{detail}}"
@@ -333,7 +403,8 @@
         "failed": "更新 PD 角色实例失败：{{detail}}"
       },
       "retry": {
-        "exhausted": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}"
+        "exhausted": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}",
+        "exhausted_one": "{{role}}第 {{index}} 个实例（{{node}}）连续失败 {{attempts}} 次，已停止重试：{{reason}}"
       },
       "readyUnits": "角色单元就绪 {{ready}} / {{desired}}"
     },
@@ -466,13 +537,17 @@
       "DEPLOYMENT_RESTARTED": "已请求重启，共 {{instances}} 个实例",
       "DEPLOYMENT_ROLLING_RESTARTED": "已请求滚动重启，共 {{replicas}} 个副本",
       "DEPLOYMENT_ROLLING_STALLED": "滚动重启暂停：副本 {{replica}} 连续失败 {{attempts}} 次已放弃，重试该副本后继续",
+      "DEPLOYMENT_ROLLING_STALLED_one": "滚动重启暂停：副本 {{replica}} 连续失败 {{attempts}} 次已放弃，重试该副本后继续",
       "DEPLOYMENT_DGPU_QUOTA_CHANGED": "dGPU 显存上限 {{from}} → {{to}}：{{live}} 个实例立即生效，{{pending}} 个重启后生效",
       "DEPLOYMENT_COMPONENT_DOWNLOAD": "组件 {{component}}（{{model}}，{{bytes}}）开始下载到共享存储「{{storage}}」，由 {{node}} 写入一次，各节点共用这一份",
       "DEPLOYMENT_EDITED": "配置已修改（{{count}} 项：{{fields}}）；生效方式：{{apply}}",
+      "DEPLOYMENT_UNSCHEDULABLE": "无法放置：{{reason}}",
       "DEPLOYMENT_PRIORITY_SCHEDULING_OFF": "请求优先级调度已记为关闭：这个部署的启动从未开启它。{{priorityReason}}",
       "REPLICA_RESTARTED": "已请求重启实例 {{instance}} 所在的副本",
       "UNIT_RETRY_EXHAUSTED": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
+      "UNIT_RETRY_EXHAUSTED_one": "已放弃重试：连续失败 {{attempts}} 次（{{reason}}）",
       "UNIT_RETRIED": "已请求重试：清除了 {{attempts}} 次失败记录",
+      "UNIT_RETRIED_one": "已请求重试：清除了 {{attempts}} 次失败记录",
       "REPLICA_REBUILT": "副本 {{replica}} 失败后已自动重建（第 {{attempt}} 次尝试，放在 {{node}}）{{reasonNote}}",
       "REPLICAS_CHANGED": "副本数 {{from}} → {{to}}{{roleNote}}",
       "SLEEP_ORDERED": "已下达休眠（L{{level}}）：{{scope}}{{modeNote}}{{wakeNote}}",
@@ -488,16 +563,21 @@
       "SCHEDULE_ACTION_FAILED": "定时{{action}}失败：{{reason}}",
       "SCHEDULE_ACTION_FAILED_preempt": "让出 GPU 时{{action}}失败：{{reason}}",
       "SCHEDULE_ACTION_SKIPPED": "定时{{action}}已跳过：平台当前的限制不允许，下一次到点时再判断",
+      "SCHEDULE_ACTION_SKIPPED_wake_in_flight": "定时{{action}}已跳过：到点时部署还在唤醒，直到超出补执行的时间窗口仍未醒来",
       "YIELDED_FOR_WAKE": "已休眠（L{{level}}），为 {{deployment}} 的唤醒让位",
       "YIELDED_FOR_WAKE_other_tenant": "已休眠（L{{level}}），为别的租户的一个部署的唤醒让位",
+      "RESIDENCY_OVERLAP": "与 {{other}} 同时醒在 GPU {{gpu}} 上，这张卡放不下两者：按出让策略让卡",
+      "WAKE_NOT_LANDED": "实例 {{instances}} 的唤醒在 {{limit}}内没有完成：按失败处理，之后下达的休眠照常执行",
       "NODE_REPLACED": "节点失联重调度：节点 {{from}} 离线超过 {{after}}，{{what}} {{target}}",
       "NODE_REPLACE_REVERTED": "{{what}} 在 {{from}} 上跑起来前节点 {{to}} 已恢复，重调度已撤回",
       "NODE_REPLACE_NO_CANDIDATE": "节点 {{nodes}} 持续离线，但没有别的节点能接收它们的副本",
       "NODE_DRAIN_MOVED": "{{what}} 已从排空中的节点迁走",
       "UNIT_PLACED": "自动放置：{{what}} 已放到 {{to}}{{from}}{{cause}}",
-      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "镜像 {{image}} 要求驱动 ≥ {{minimum_driver}}，没有节点满足，副本已放到驱动 {{driver}} 的节点 {{node}}"
+      "DEPLOYMENT_DRIVER_BELOW_FLOOR": "镜像 {{image}} 要求驱动 ≥ {{minimum_driver}}，没有节点满足，副本已放到驱动 {{driver}} 的节点 {{node}}",
+      "DEPLOYMENT_IMAGE_SOURCES_REFRESHED": "镜像来源改为模板当前的：{{before}} → {{after}}，下次拉取生效"
     },
     "actorNote": "（操作人：{{actor}}）",
+    "imageSourcesNone": "无",
     "reasonNote": "；上次失败：{{reason}}",
     "pdTransport": {
       "rdma": "RDMA",
@@ -614,7 +694,9 @@
       "retry": "重试",
       "earlierEventsHidden": "更早的事件未显示",
       "streamFailed": "实时日志已中断：服务端拒绝了日志流",
-      "streamRetrying": "正在重新连接实时日志"
+      "streamRetrying": "正在重新连接实时日志",
+      "streamEnded": "实时日志已停止：{{reason}}",
+      "streamRetryingBecause": "正在重新连接实时日志：{{reason}}"
     },
     "noLogs": "实例未运行，无日志流",
     "noMetrics": "实例未运行，无推理指标",
@@ -1123,10 +1205,12 @@
     },
     "reason": {
       "not_running": "部署没有在运行，或没有运行中的实例。先启动它，再另存为模板。",
+      "topology_incomplete": "请等待所有节点上的实例就绪。PD 分离部署还需要 Prefill 和 Decode 两个角色都就绪。",
+      "role_shape_mismatch": "同一个 PD 角色的各个实例跨越的节点数不同，当前模板格式无法保存这种布局。",
       "distributed": "多机部署暂不支持另存为模板。",
       "pd": "PD 分离部署暂不支持另存为模板。",
       "no_gpu_facts": "运行中的实例没有绑定到具体的卡，不知道它是在哪种卡上测的。",
-      "template_assets": "源模板带随包文件，单个 YAML 装不下。请在模板编辑器里修改模板。",
+      "template_assets": "无法读取或校验部署使用的原始附件。请确认源模板包及附件仍然可用。",
       "components": "源模板使用了组件模型，单个 YAML 无法解析。请在模板编辑器里修改模板。",
       "weights_not_public": "当前权重来源不支持另存为模板。请使用已注册的本地模型，或 Hugging Face、ModelScope 仓库。",
       "revision_unpinned": "权重版本是分支名而不是 commit。把模型固定到一个 commit 后重新部署。",
@@ -1147,6 +1231,8 @@
     "rebuild": "重新生成",
     "yaml": "模板 YAML",
     "download": "下载 YAML",
+    "downloadPackage": "下载模板包",
+    "packaged": "此部署使用随包附件。下载和保存都包含附件，以下 YAML 仅供预览。",
     "copyEvidence": "复制测试记录",
     "evidenceCopied": "测试记录已复制",
     "save": "保存到目录",
@@ -1175,12 +1261,19 @@
     "transferred": "已传输 {{size}}",
     "reload": "重新获取"
   },
+  "sleepWakeInFlight": {
+    "waited": "要休眠的实例还在从休眠中唤醒（唤醒已下达 {{waited}}）。请稍后待它们醒来后再试。",
+    "waitedLimit": "实例还在唤醒（已等 {{waited}}）。醒来后再试，超过 {{limit}}仍未醒就照常休眠。",
+    "limit": "实例还在唤醒。醒来后再试，超过 {{limit}}仍未醒就照常休眠。"
+  },
   "wakeRefusalError": {
     "listSeparator": "、",
     "sleepers": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。休眠中的部署 {{sleepers}} 仍占着这张卡的部分显存，停止它们可以释放。",
     "unknown": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。"
   },
   "runtimeFailure": {
-    "oomKilledAtLimitError": "容器在内存上限 {{limit}} 处被终止（退出码 {{exit_code}}），请调高部署的内存上限。"
+    "oomKilledAtLimitError": "容器在内存上限 {{limit}} 处被终止（退出码 {{exit_code}}），请调高部署的内存上限。",
+    "oomKilledAtLimitRunningError": "容器在内存上限 {{limit}} 处被终止，请调高部署的内存上限。",
+    "oomKilledRunningError": "容器因内存耗尽被终止。"
   }
 }

@@ -33,6 +33,8 @@ func (serviceModule) Run(ctx context.Context) error { <-ctx.Done(); return nil }
 
 func (serviceModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
 
+func (serviceModule) Handover() ServiceHandover { return Forgets("a test service keeps nothing") }
+
 // runOnlyModule has a background loop and no Placement: a Service written
 // before placements were declared.
 type runOnlyModule struct{ namedModule }
@@ -44,6 +46,30 @@ type unplacedModule struct{ namedModule }
 
 func (unplacedModule) Run(ctx context.Context) error         { <-ctx.Done(); return nil }
 func (unplacedModule) Placement() (ServicePlacement, string) { return 0, "" }
+
+// silentLeaderModule runs OnLeader without saying what the next term makes
+// of its work in flight.
+type silentLeaderModule struct{ namedModule }
+
+func (silentLeaderModule) Run(ctx context.Context) error         { <-ctx.Done(); return nil }
+func (silentLeaderModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
+
+// memberHandoverModule runs on every member and still declares a handover,
+// which only a leader-only service has.
+type memberHandoverModule struct{ namedModule }
+
+func (memberHandoverModule) Run(ctx context.Context) error { <-ctx.Done(); return nil }
+func (memberHandoverModule) Placement() (ServicePlacement, string) {
+	return OnEveryMember, "reads this member's own files"
+}
+func (memberHandoverModule) Handover() ServiceHandover { return Resumes("the store") }
+
+// blankHandoverModule runs OnLeader and resumes from nowhere.
+type blankHandoverModule struct{ namedModule }
+
+func (blankHandoverModule) Run(ctx context.Context) error         { <-ctx.Done(); return nil }
+func (blankHandoverModule) Placement() (ServicePlacement, string) { return OnLeader, "" }
+func (blankHandoverModule) Handover() ServiceHandover             { return Resumes("  ") }
 
 // Without modules the API is the community API: the same routes, route by
 // route.
@@ -165,7 +191,10 @@ func TestBusinessWorkerPlanHoldsTheModulesServicesInTheirPlacement(t *testing.T)
 
 // A module whose Service declares no placement stops New, and so does a
 // module with a background loop and no Placement method at all, which would
-// otherwise silently stop being run: no loop runs without a placement.
+// otherwise silently stop being run: no loop runs without a placement. A
+// service OnLeader that does not say what the next term makes of its work in
+// flight stops New too (ADR 0109 decision 2, the term handover amendment), as
+// does a handover on a service with no terms.
 func TestAModuleServiceWithoutAPlacementStopsNew(t *testing.T) {
 	for _, tc := range []struct {
 		module Module
@@ -173,6 +202,9 @@ func TestAModuleServiceWithoutAPlacementStopsNew(t *testing.T) {
 	}{
 		{unplacedModule{"loose"}, "extension loose: service: worker extension_loose has no placement"},
 		{runOnlyModule{"older"}, "extension older: service: it has Run but no Placement"},
+		{silentLeaderModule{"silent"}, "extension silent: service: it runs OnLeader but has no Handover"},
+		{blankHandoverModule{"blank"}, "extension blank: service: worker extension_blank runs only on the leader without saying what the next term makes of the work a term had in flight"},
+		{memberHandoverModule{"member"}, "extension member: service: worker extension_member runs on every member, which has no terms to hand over between"},
 	} {
 		dir := t.TempDir()
 		cfg := Config{Addr: "127.0.0.1:0", DataDir: dir, DBPath: filepath.Join(dir, "gpuworks.db"), AdminUser: "admin", AdminPassword: "gpuworks-test-password-2026",

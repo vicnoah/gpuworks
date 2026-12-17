@@ -48,7 +48,7 @@ func TestServerDialReconnectAfterRestartDoesNotWaitForPersistedOnlineToExpire(t 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.RunServerDialReconnect(ctx, time.Hour)
+		h.RunServerDialReconnect(ctx, time.Hour, st.ServerDialNodesContext)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 3*time.Second, func() bool { return h.Online(node.UUID) }, "fresh server to reconnect a persisted-online node on its first pass")

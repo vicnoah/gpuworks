@@ -52,7 +52,9 @@ func verifyCandidateRemoteMaterialSetsWithProgress(ctx context.Context, client *
 		if err := add(pointer.Digest, pointer.Bytes); err != nil {
 			return err
 		}
-		for _, file := range manifest.Files {
+		// A peer holds no copy of the master key or the member identity
+		// (ADR 0148 decision 1).
+		for _, file := range copiedMaterialFiles(manifest) {
 			if err := add(file.SHA256, file.Bytes); err != nil {
 				return err
 			}

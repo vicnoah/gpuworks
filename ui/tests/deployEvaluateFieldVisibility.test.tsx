@@ -91,12 +91,13 @@ const imagesLocale = JSON.parse(
     "utf8",
   ),
 );
+const vendorLocale = JSON.parse(fs.readFileSync(new URL("../src/i18n/locales/en/vendor.json", import.meta.url), "utf8"));
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   resources: {
-    en: { deploy: deployLocale, common: commonLocale, images: imagesLocale },
+    en: { deploy: deployLocale, common: commonLocale, images: imagesLocale, vendor: vendorLocale },
   },
   defaultNS: "common",
   interpolation: { escapeValue: false },
@@ -279,7 +280,7 @@ async function openDeployPage() {
   // Evaluation waits for the required target accelerator, as a person picks it.
   const vendor = await screen.findByRole("combobox", { name: new RegExp(deployLocale.basic.targetVendor) });
   fireEvent.mouseDown(vendor);
-  fireEvent.click(await screen.findByTitle(deployLocale.basic.vendor.nvidia));
+  fireEvent.click(await screen.findByTitle(vendorLocale.nvidia));
 }
 
 test("a duplicate mount target is attributed to the mounts list, and the replica error to its own field", async () => {

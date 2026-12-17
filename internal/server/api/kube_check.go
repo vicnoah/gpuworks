@@ -31,6 +31,7 @@ func (a *apiHandlers) kubePrecheck(w http.ResponseWriter, r *http.Request) {
 		AgentImageSource: firstNonEmpty(strings.TrimSpace(req.AgentImageSource), kubemanifest.DefaultAgentImageSource),
 		NodeSelector:     strings.TrimSpace(req.NodeSelector),
 		ImagePullSecret:  strings.TrimSpace(req.ImagePullSecret),
+		StateDir:         firstNonEmpty(strings.TrimSpace(req.StateDir), kubeDefaultStateDir),
 	}
 	if !kubemanifest.ValidAgentImageSource(c.AgentImageSource) {
 		kubeInvalid(w, "agent_image_source", "must be one of "+strings.Join(kubemanifest.AgentImageSources, ", "))
@@ -53,7 +54,7 @@ func (a *apiHandlers) kubePrecheck(w http.ResponseWriter, r *http.Request) {
 	image := kubeAgentImage(c)
 	script, err := kubemanifest.Precheck(kubemanifest.Params{
 		Namespace: c.Namespace, ServerURL: c.ServerURL, AgentImage: image,
-		NodeSelector: sel, ImagePullSecret: c.ImagePullSecret,
+		NodeSelector: sel, ImagePullSecret: c.ImagePullSecret, StateDir: c.StateDir,
 	})
 	if err != nil {
 		kubeInvalid(w, "manifest", err.Error())

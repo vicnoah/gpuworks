@@ -4,6 +4,9 @@ package dto
 // deployment's requests as the gateway saw them - those in flight now
 // (view=live) or those finished within the range (view=history).
 type MonitorRequests struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	// View is "live" or "history".
 	View string `json:"view"`
 	// AsOf is when the answer was taken, Unix milliseconds.
@@ -155,6 +158,10 @@ type MonitorRequestSegment struct {
 // MonitorDistributions is GET /monitor/distributions: the shape of the
 // requests finished within the range, one deployment's or every one's.
 type MonitorDistributions struct {
+	// MemberCoverage names the control-plane members whose request records
+	// the answer lacks (ADR 0120 decision 4.2); the field Coverage below is
+	// the grids' own.
+	MemberCoverage
 	FromMS int64 `json:"from_ms"`
 	ToMS   int64 `json:"to_ms"`
 	// TokenBuckets are the token buckets' lower bounds: bucket i holds
@@ -217,6 +224,9 @@ type MonitorRequestsQuery struct {
 // requests carrying a trace id or a request id, across deployments, newest
 // first.
 type MonitorRequestLookup struct {
+	// Coverage names the control-plane members whose samples or request
+	// records the answer lacks (ADR 0120 decision 4.2).
+	Coverage
 	AsOf int64 `json:"as_of"`
 	// FromMS and ToMS are the window searched, Unix milliseconds.
 	FromMS int64 `json:"from_ms"`

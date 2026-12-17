@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/go-1.26-00ADD8.svg" alt="Go 1.26">
-  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
+  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Kunlunxin%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
 </p>
 
 <p align="center">
@@ -24,15 +24,15 @@
 </p>
 
 GPUWorks 是一个超轻量的 GPU 管理和模型即服务（MaaS）平台，整个控制面连同 Web 界面下载只有 40 MB 左右。一条命令接入自有 GPU 服务器、
-租来的云主机或容器或一台 Mac，选一个模型，GPUWorks 会估算它需要多少显存、选好卡、启动 vLLM 或 SGLang 或推理模板定义好的 Strata、ninfer、……，并通过统一的 OpenAI 兼容入口对外提供服务。
-NVIDIA、AMD Instinct 与 Ryzen AI Max、华为昇腾、平头哥 PPU、海光 DCU 和 Apple Silicon 可以在同一个集群里并存。
+租来的云主机或容器或一台 Mac，选一个模型，GPUWorks 会估算它需要多少显存、选好卡、启动 vLLM、SGLang 或推理模板定义的其他推理引擎，并通过统一的 OpenAI 兼容入口对外提供服务。
+NVIDIA、AMD Instinct 与 Ryzen AI Max、华为昇腾、平头哥 PPU、海光 DCU、昆仑芯和 Apple Silicon 可以在同一个集群里并存。
 
 平台的核心是统一的算力池：今天接入裸机、公有云主机、私有云虚拟机，以及已有的 Kubernetes 和 Slurm 集群；
 在这个算力池之上，GPUWorks 现在提供模型服务，之后也会在同一批加速器上运行微调与训练任务。
 
 ## 亮点
 
-- **验证过的模型 × 芯片组合，一键部署。** 内置目录为 404 个模型提供 1,295 份启动规格：每种卡型对应的镜像、引擎、启动参数和固定的权重版本。
+- **验证过的模型 × 芯片组合，一键部署。** 内置目录为 418 个模型提供 1,337 份启动规格：每种卡型对应的镜像、引擎、启动参数和固定的权重版本。
   我们在 NVIDIA、AMD、昇腾、PPU 和 Apple 真机上跑通过的组合都带着已知可用的启动配置，选好模型点部署即可，不用自己摸索参数。
   覆盖 Qwen、DeepSeek、GLM、Kimi、MiniMax、Llama、Gemma、gpt-oss，以及 embedding、rerank、语音、图像和视频模型。
 - **异构加速器，统一调度。** NVIDIA、AMD、昇腾、PPU、海光、昆仑芯和 Apple Silicon 节点接入同一个集群，调度器把每个部署放到其启动规格支持的硬件上。
@@ -52,8 +52,8 @@ NVIDIA、AMD Instinct 与 Ryzen AI Max、华为昇腾、平头哥 PPU、海光 D
 - **OpenAI 兼容网关。** `/v1` 下提供 chat、completions、embeddings、rerank、音频、图像、视频和 realtime；
   `/v1/messages`、`/v1/responses` 透传。支持最少请求、前缀亲和、故障转移三种路由，API 令牌和按令牌的 token 用量统计。
 - **看得清发生了什么。** GPU 与引擎指标、可检索的日志、带时间线的单请求追踪（可导出 OTLP）、进入主机和容器的 Web 终端，
-  以及能扫并发、找 SLA 上限的内置压测。
-- **AI 助手与 MCP。** 在界面里直接问集群的问题，或让 Claude Code 等 MCP 客户端接入只读 MCP 端点。
+  以及能扫并发、找 SLA 上限的内置评测。
+- **AI 助手与 MCP。** 在界面里直接问集群的问题并按权限模式执行受控运维操作，或让 Claude Code 等 MCP 客户端接入平台 MCP 端点。
 - **离线可用。** 从镜像包或 HTTP 文件服务器导入镜像与模型，节点之间互相同步模型。
 
 ## 快速开始
@@ -112,7 +112,7 @@ curl http://<server>:8800/v1/chat/completions \
 | **Apple Silicon**（M1–M5，macOS 15+） | ✅ vllm-metal、MLX、llama.cpp 以本机进程运行 | — | — | — | — |
 
 ✅ 真机验证 · 🧪 实验性 · — 不支持或未验证。NVIDIA 以外的 sleep/wake 已在昇腾 910C、PPU ZW810E、海光 K100、AMD MI300X 上真机验证，
-所测版本与限制见[如何选择功能](docs/explanation/choosing-features.md#sleepwake多个模型轮流用一张卡)。
+所测版本与限制见[功能选择指南](docs/explanation/choosing-features.md#sleepwake多个模型轮流用一张卡)。
 GPU 通过厂商命令行工具（`nvidia-smi`、`npu-smi`、`ppu-smi`、`hy-smi`、`xpu-smi`）或 AMD 的 amdgpu sysfs 与 KFD 探测，不依赖 NVML，也不需要 cgo。
 各组合的详细状态见[厂商支持矩阵](docs/reference/support-matrix.md)和[昇腾 CANN 矩阵](docs/reference/ascend-support-matrix.md)。
 
@@ -132,7 +132,7 @@ GPU 通过厂商命令行工具（`nvidia-smi`、`npu-smi`、`ppu-smi`、`hy-smi
 | 语音 | Qwen3-ASR、Whisper large-v3、Qwen3-TTS、GLM-TTS、Voxtral、FishAudio S2-Pro |
 | 图像 / 视频 | Qwen-Image、GLM-Image、Stable Diffusion 3.5、Wan 2.1 / 2.2、LTX-2.5、Cosmos3 |
 
-目录共 404 个模型、来自 80 个组织，1,295 份启动规格（NVIDIA 780、昇腾 218、PPU 217、海光 42、AMD 18、Apple 18、昆仑芯 2）。
+目录共 418 个模型、来自 85 个组织，1,337 份启动规格（NVIDIA 807、昇腾 224、PPU 203、海光 54、AMD 20、Apple 18、摩尔线程 9、昆仑芯 2）。
 目录之外的模型可以从 Hugging Face、ModelScope、本地目录、NFS 或 HTTP 文件服务器注册，用自定义参数部署。
 
 ## 截图
@@ -142,8 +142,8 @@ GPU 通过厂商命令行工具（`nvidia-smi`、`npu-smi`、`ppu-smi`、`hy-smi
 | ![概览](docs/assets/screenshots/readme/overview.zh.webp) **概览**：NVIDIA、PPU、昇腾、海光混合的集群 | ![调度分析](docs/assets/screenshots/readme/scheduling.zh.webp) **调度分析**：多个模型轮流共用 GPU，逐卡可查 |
 | ![监控](docs/assets/screenshots/readme/monitor.zh.webp) **监控**（生产环境 7 天）：延迟、请求分布、并发与 KV Cache | ![用量分析](docs/assets/screenshots/readme/usage.zh.webp) **用量分析**：按小时、API 令牌与模型统计 token |
 | ![PD 分离](docs/assets/screenshots/readme/pd.zh.webp) **PD 分离**（昇腾 910C）：KV 交接、延迟拆解、在途请求 | ![健康检查](docs/assets/screenshots/readme/health-ai.zh.webp) **GPU 健康检查**，AI 助手给出诊断 |
-| ![网络测试](docs/assets/screenshots/readme/network.zh.webp) **网络测试**：HCCS 全卡互通矩阵 | ![压测](docs/assets/screenshots/readme/benchmark.zh.webp) **压测报告**：吞吐、TTFT、延迟 |
-| ![推理模板](docs/assets/screenshots/readme/templates.zh.webp) **模型目录**：按厂商与引擎给出启动规格 | ![Playground](docs/assets/screenshots/readme/playground.zh.webp) **Playground** 直接对话任意部署 |
+| ![网络测试](docs/assets/screenshots/readme/network.zh.webp) **网络测试**：HCCS 全卡互通矩阵 | ![评测报告](docs/assets/screenshots/readme/benchmark.zh.webp) **评测报告**：吞吐、TTFT、延迟 |
+| ![推理模板](docs/assets/screenshots/readme/templates.zh.webp) **模型目录**：按厂商与引擎给出启动规格 | ![试验场](docs/assets/screenshots/readme/playground.zh.webp) **试验场** 直接对话任意部署 |
 
 ## 架构
 
@@ -180,9 +180,9 @@ flowchart LR
 | 我想…… | 去这里 |
 |---|---|
 | 先跑起来 | [从零启动](docs/tutorials/getting-started.md) · [安装 server](docs/how-to/install-server.md) · [接入节点](docs/how-to/connect-nodes.md) |
-| 让卡装下更多模型 | [怎么选特性](docs/explanation/choosing-features.md) · [dGPU](docs/how-to/dgpu.md) · [sleep/wake](docs/how-to/sleep-wake.md) · [一张卡跑两个模型](docs/tutorials/one-gpu-two-models.md) |
+| 让卡装下更多模型 | [功能选择指南](docs/explanation/choosing-features.md) · [dGPU](docs/how-to/dgpu.md) · [sleep/wake](docs/how-to/sleep-wake.md) · [一张卡跑两个模型](docs/tutorials/one-gpu-two-models.md) |
 | 跑更大的模型或更多流量 | [多机推理](docs/how-to/multi-node-inference.md) · [PD 分离](docs/how-to/pd-disaggregation.md) · [扩副本](docs/tutorials/scale-model-replicas.md) |
-| 压测与排障 | [压测](docs/how-to/benchmark.md) · [监控与日志](docs/how-to/monitor-and-logs.md) · [追踪慢请求](docs/tutorials/trace-slow-request.md) · [排障指南](docs/how-to/troubleshooting.md) |
+| 评测与排障 | [评测](docs/how-to/benchmark.md) · [监控与日志](docs/how-to/monitor-and-logs.md) · [追踪慢请求](docs/tutorials/trace-slow-request.md) · [排障指南](docs/how-to/troubleshooting.md) |
 | 对接 | [OpenAI 网关](docs/reference/openai-gateway.md) · [REST API](docs/reference/api.md) · [MCP](docs/how-to/use-mcp.md) · [CLI](docs/reference/cli.md) |
 | 上生产 | [生产部署清单](docs/how-to/deploy-production.md) · [离线部署](docs/how-to/deploy-offline.md) · [升级](docs/how-to/upgrade-and-compatibility.md) · [安全](docs/reference/security.md) |
 

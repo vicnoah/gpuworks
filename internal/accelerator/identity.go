@@ -85,6 +85,16 @@ func kunlunArch(archID, _ string) Arch {
 	return Arch{ID: archID}
 }
 
+// mthreadsArch keeps the MUSA architecture identity the prober read off the
+// card. The reported id is already the vendor's own spelling (mp_22 for the
+// S4000's quyuan2), so there is nothing to derive from it.
+func mthreadsArch(archID, _ string) Arch {
+	if archID == "" {
+		return Arch{}
+	}
+	return Arch{ID: archID, Family: archID}
+}
+
 // StoredArchID is the ArchID kept for a reported GPU. NVIDIA's sm_XY is a
 // function of the compute capability, so it is not kept when the capability
 // is; every other vendor's ArchID is the raw identity its probe found.
@@ -150,10 +160,13 @@ func nvidiaFamily(major, minor int) string {
 	}
 }
 
-// ascendFamily maps an Ascend chip identity (910B4, 910C, 310P3) to its
-// generation. The first-generation 910 is not one: its chip name, Ascend910,
-// is also what 910C reports, so only the probe's card layout tells them apart
-// and an identity that still reads Ascend910 is left without a family.
+// ascendFamily maps an Ascend chip identity (910B4, 910C, 310P3, 950DT, 950PR)
+// to its generation. The first-generation 910 is not one: its chip name,
+// Ascend910, is also what 910C reports, so only the probe's card layout tells
+// them apart and an identity that still reads Ascend910 is left without a
+// family. 950PR and 950DT share the "950" generation family (for runner images
+// and architecture grouping) while keeping distinct Arch.ID values so catalog
+// specs match each SKU separately.
 func ascendFamily(archID string) string {
 	id := strings.ToUpper(archID)
 	switch {
@@ -163,6 +176,8 @@ func ascendFamily(archID string) string {
 		return "910c"
 	case strings.Contains(id, "310P"):
 		return "310p"
+	case strings.Contains(id, "950"):
+		return "950"
 	default:
 		return ""
 	}

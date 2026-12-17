@@ -90,6 +90,10 @@
   gap: 4px;
 }
 
+.template-model-facts {
+  grid-template-columns: repeat(var(--fact-columns, 1), minmax(5.5rem, 0.8fr) minmax(0, 2fr));
+}
+
 .template-engine-switch {
   margin: 14px 0;
 }
@@ -159,9 +163,6 @@
   white-space: pre-wrap;
 }
 
-.template-operation-usage { padding-bottom: 14px; border-bottom: 1px solid #edf0f4; }
-.template-operation-usage:last-child { border-bottom: 0; }
-.template-operation-usage h5.ant-typography { margin: 0; }
 .template-operation-usage pre { max-height: 360px; overflow: auto; padding: 12px; border-radius: 6px; background: #101828; color: #e5ebf4; font: var(--font-size-body)/var(--line-height-code) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
 
 @media (max-width: 900px) {
@@ -184,29 +185,6 @@
   overflow: auto;
   resize: none;
 }
-
-.template-yaml-error {
-  flex: none;
-  margin-top: 12px;
-  padding: 10px 14px;
-  border: 1px solid #ffccc7;
-  border-radius: 8px;
-  background: #fff2f0;
-  font-size: 13px;
-}
-
-.template-yaml-error-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-  font-weight: 600;
-  color: #cf1322;
-}
-
-.template-yaml-error-line { display: flex; align-items: baseline; gap: 8px; }
-.template-yaml-error-jump { padding: 0; border: 0; background: none; color: #1677ff; cursor: pointer; text-decoration: underline; font-size: 13px; white-space: nowrap; }
-.template-yaml-error-text { color: #5f2120; word-break: break-word; }
 
 .template-yaml-codemirror {
   flex: 1;

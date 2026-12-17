@@ -188,3 +188,14 @@ test("a non-PD deployment always shows its prefill, however small", async () => 
   assert.ok(screen.getByRole("listitem", { name: "Prefill 4 ms" }));
   assert.ok(screen.getByText("Prefill"));
 });
+
+test("a member that did not answer is named above the breakdown, and an answer from every member names none", async () => {
+  api.monitorLatency = async () => breakdown({ partial: true, unavailable_members: ["m3:9001"] });
+  renderBreakdown();
+  assert.ok(await screen.findByText(/Member m3:9001 did not answer/));
+  cleanup();
+  api.monitorLatency = async () => breakdown();
+  renderBreakdown();
+  await screen.findByRole("listitem", { name: /Gateway/ });
+  assert.ok(!screen.queryByText(/did not answer/));
+});

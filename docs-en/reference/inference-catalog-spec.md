@@ -11,6 +11,9 @@ If the two documents conflict, the code takes precedence. When you find an incon
 
 The parser (`ParseYAML`) follows these rules throughout this document:
 
+> [!IMPORTANT]
+> **Strict validation and lowercase normalization**: `ParseYAML` enforces `KnownFields(true)`, rejecting any typo or retired field on import. Case-insensitive fields (`model_id`, `source`, `engine`, `quantization`, `vendor`) are normalized to lowercase and must be unique within their scope.
+
 - **Unknown keys are rejected outright** (`KnownFields(true)`); retired fields cannot silently survive import.
 - A file contains exactly one YAML document.
 - Export (`MarshalYAML`) also validates first, so every exported document can be imported again.
@@ -18,6 +21,31 @@ The parser (`ParseYAML`) follows these rules throughout this document:
   normalized to lowercase before storage. model_id and spec names must be unique within their respective scopes.
 
 ## Overview
+
+```markmap
+# model.yaml (models[])
+## Model Metadata
+- model_id (unique org/repo ID)
+- display_title / parameter_count / architecture
+- input_modalities (text / image / audio / video)
+- context_length / kv_bytes_per_token / model_config
+- readme_zh_cn / readme_en
+- unsupported[] (explicit unavailability rules & reasons)
+## Specs (specs[])
+- Identity & Runtime: name / scenario / engine / image / image_sources
+- Weights & Components
+  - weights (quantization + sources[])
+  - weight_bytes / components[] / assets[]
+- Hardware Matching (gpus)
+  - vendor / cc / name regex
+- Container & Launch Controls
+  - args / env / entrypoint / pre_start_script
+  - shm_bytes / memlock_unlimited / start_timeout_sec
+  - cpu_limit_millis / memory_limit_bytes / docker_args
+- Executable Contracts
+  - placement (Starlark resolver)
+  - api (health_endpoint / operations[] / routes[])
+```
 
 ```yaml
 models:                       # FlatCatalog: a single top-level models list
@@ -126,6 +154,8 @@ models:                       # FlatCatalog: a single top-level models list
 | `env` | Nonempty keys | Container environment variables; values support `${VAR}` expansion |
 | `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-mooncake`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) |
 | `pd_roles` | Optional layout by role; requires `pd_mode`. Each role: `tp` (required, ≥ 1), `pp`, `nodes` (how many nodes one instance spans), `units` (initial instance count); the last three default to 1 | The PD deployment form is pre-filled with the roles and instances from it. See [PD Layout and Manual Command](#pd-版式与手工命令) |
+| `multi_node` | Optional object. `nodes` and `tp` are required. `pp` and `replicas` each default to 1. | Initial layout for an ordinary multi-node spec, such as `{nodes: 2, tp: 1, pp: 2, replicas: 1}`. Choose nodes and the rendezvous address at deployment time. |
+| `pd_policy` | Optional object with `fallback` and `kv_load_failure` | Initial failure policies supported by the selected PD mode. |
 | `manual_command` | Optional string, a shell script (not a JSON argv), ≤ 64 KiB | The manual command a deployment uses by default. A PD spec's script must reference `${GPUWORKS_PD_ROLE}`. See [PD Layout and Manual Command](#pd-版式与手工命令) |
 | `pre_start_argv` / `pre_start_script` | **Mutually exclusive**; argv entries are nonempty; script ≤ 64 KiB | Runs **inside the container** (not on the host), on **every container start**, before the engine starts: the agent writes it into `/gpuworks/pre-start.sh` (`/bin/sh`, `set -eu`, ending with `exec` of the engine command) and makes that the entrypoint. It sees the container's full environment: the spec's and the deployment's `env` and the accelerator variables the agent injects; `${GPUWORKS_*}` variables are [expanded](#变量展开) by the server at deploy time. Any failing step (a nonzero exit, an unset variable) makes the container exit before the engine starts, and the instance fails as an exited container with the output as evidence; if the wrapper itself cannot be written, the instance fails with `PRE_START_PREPARE_FAILED` |
 | `assets[]` | See below | Small files distributed with the package |
@@ -613,7 +643,13 @@ Special cases:
 
 `example_input` provides a ready-to-run value for models that require a specific format (such as the tagged prompt for `pfnet/plamo-2-translate`):
 the curl / Python examples under "Usage" on the template page and the initial input of every Playground page use it instead of a generic example, preserving it exactly (including multiple lines and trailing newlines).
-It only affects examples and initial values and never rewrites actual requests. Keys must be the operation's primary text input, and values must be nonempty. The primary input of `openai.chat`, `messages`, is a list, so it accepts only the key `message`: the text of the first user message (such as `<image> SVG:` for `baidu/unlimited-svg`), which Playground prefills in an empty conversation. `systemone.decide` accepts `state` (state string) and `questions` (a JSON object string of questions without duplicate keys, preserving declared Choice candidate ordering; when `questions` is declared without `state`, `state` defaults to `""`, and required multi-value `audio` inputs receive a minimal valid WAV placeholder data URL). Examples also include `request_defaults`.
+It only affects examples and initial values and never rewrites actual requests. Keys normally name the operation's primary text input, and values must be nonempty. The primary input of `openai.chat`, `messages`, is a list, so it accepts only the key `message`: the text of the first user message (such as `<image> SVG:` for `baidu/unlimited-svg`), which Playground prefills in an empty conversation. `systemone.decide` accepts `state` (state string) and `questions` (a JSON object string of questions without duplicate keys, preserving declared Choice candidate ordering; when `questions` is declared without `state`, `state` defaults to `""`, and required multi-value `audio` inputs receive a minimal valid WAV placeholder data URL). Examples also include `request_defaults`.
+
+`openai.audio.speech` can also set examples for declared `text`, `select`, or `audio` inputs, such as `voice: casual_female`.
+For `data_url` audio, supply a local WAV filename such as `"@reference.wav"` and prepare a few seconds of clear speech in WAV format before running the example. Use this field with a model and runner that support reference audio. The curl snippet uses `python3` to encode the file, and the Python snippet performs the same conversion before sending the request.
+
+Local WAV filenames apply to single-valued audio inputs. Both snippets save synthesized audio to `speech.wav` by default. An explicit supported `response_format` selects the matching extension, such as `speech.pcm`. Other formats use `speech.audio`. If that name matches a reference file, the snippets use a numbered filename. If the output file already exists, change the `output` path in the snippet before running it.
+These field values appear in the usage examples. Playground inputs and API request defaults are controlled by their own contract fields. Deployment and Playground speech examples can fill in a missing example voice from the selected template. Model-level examples and defaults take precedence.
 
 Playground merges `request_defaults` per page ([ADR 0015](../adr/0015-playground-request-composition.md)): form pages merge it into the request as fixed values; the chat page uses it to initialize the parameter panel, checking and filling the fields the panel has and putting the rest into "Extra parameters", where the user can change them. It does not rewrite requests that call the API directly; server-side default sampling belongs in the engine arguments (`--override-generation-config` for vLLM).
 
@@ -623,6 +659,39 @@ When a template creates a deployment, if the deployment's model does not yet hav
 `input_modalities`) are written to the model as its initial operations. The deployment page, Playground, and its proxy read only the operations
 on the model. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
 Preview (evaluate) does not write to the model.
+
+### api.routes: A Callable Engine's Own Interfaces
+
+When an `engine: callable` service has HTTP interfaces of its own (paths outside `/v1`, or none of the operations above), declare them in `routes` instead of writing another path-mapping layer into the container ([ADR 0139](../adr/0139-template-declared-routes-and-deployment-address.md)). An `api` block may hold `routes` and no `operations`.
+
+```yaml
+api:
+  health_probe: responds           # optional: any 2xx-4xx from the health path is ready, for a service without a health endpoint
+  routes:
+  - name: inference                # unique in the spec, lower_snake
+    path: /api/v4/bianque-inference  # the path clients call
+  - name: inference_v1             # an alias under /v1 as well, called by model name
+    path: /v1/bianque-inference
+    upstream: /api/v4/bianque-inference  # the engine path; the path when omitted
+  - name: threshold
+    path: /api/v4/bianque-threshold
+    methods: [GET, POST]           # [POST] when omitted
+  - name: files                    # prefix route: /files/a/b -> /data/a/b
+    path: /files/*
+    upstream: /data/*
+    methods: [GET]
+```
+
+- Every deployment can be called at its own address: `/serve/<served name><path>`, for example `POST /serve/bianque/api/v4/bianque-inference`; a `/` in the served name is written as `%2F`. A route whose `path` is under `/v1/` is also reachable on the shared `/v1` address (the model name picks the deployment). See [deployment addresses in the OpenAI-compatible gateway](openai-gateway.md#部署地址) for the address and its error codes.
+- Only declared paths are reachable; of the undeclared paths, a deployment address reaches only `/v1/...`.
+- Paths hold only characters a URL carries unescaped (not `$` or `!`), with no empty, `.` or `..` segment and no `?` or `#`; `*` only as a trailing `/*`, and `path` and `upstream` are both prefixes or neither. Names and paths do not repeat within a spec. An exact match wins, else the longest prefix; a path whose rest after the prefix holds a `.` or `..` segment does not match.
+- Platform paths (such as `/v1/chat/completions`, `/v1/models`, `/v1/tokenize`, `/v1/responses`) cannot be declared; use `operations` for them. A prefix route never matches a platform path at run time either.
+- Only `engine: callable` may write `routes`; for any other engine the import fails.
+- A request on a route is forwarded as it came: the gateway neither reads nor changes its body (fields such as `model` and `priority` arrive unchanged) or reply, and picks a replica, retries, accounts and records it as usual; token usage is recorded as unknown.
+- Routes follow the template snapshot the deployment was created with: after editing the template, update the deployment for it to take effect.
+- A deployment with routes and no operation has no server health check, and does not appear in the Playground or in benchmarks. The "call example" of the deployment details gives curl and Python for the first route at the deployment address.
+
+`health_probe: responds` makes readiness take any 2xx–4xx answer from the health path (`health_endpoint`, `/health` by default) as ready; a 5xx or no connection is not: the service is ready once its HTTP side answers, even with 404. This is more reliable than checking the port, but may still come before the service has finished loading inside; write `health_endpoint` when there is a readiness endpoint. A deployment that uses it is scheduled only on agents that support the probe; a node with an older agent reports `agent_capability_missing` (capability `launch.health_probe_responds`), which an agent upgrade fixes.
 
 ### api.tokenizer_ref: Independent Tokenizer Source
 
@@ -816,7 +885,7 @@ Warnings do not block import. A successful import response includes the same `wa
 | Warning Code | Trigger | Consequence |
 |---|---|---|
 | `CATALOG_CALLABLE_METRICS_UNDECLARED` | `engine: callable` without `api.metrics` | Monitoring has no engine metrics for this spec unless the engine's `/metrics` happens to use vLLM / SGLang metric names (see [Declare Engine Metrics for an Inference Template](../how-to/declare-engine-metrics.md)) |
-| `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` without `api.health_endpoint` | Readiness probes use the default `/health`; no warning is shown for `vllm` / `sglang`, whose engines provide `/health` natively |
+| `CATALOG_HEALTH_ENDPOINT_UNDECLARED` | `engine: callable` with neither `api.health_endpoint` nor `api.health_probe` | Readiness probes use the default `/health`; no warning is shown for `vllm` / `sglang`, whose engines provide `/health` natively |
 | `CATALOG_ARG_PASSED_THROUGH` | A dictionary parameter in `args` carries a value the dictionary cannot read (`params.flag` / `value` / `key`) | Passed to the engine verbatim; the deploy form and the memory estimate do not see the value |
 | `CATALOG_DISPLAY_PROFILE_RETIRED` | The spec still sets `display_profile` or `gpus.display_target` | Both are ignored; the UI shows `display_name_zh_cn` / `display_name_en` (or `name` when there is neither) |
 | `CATALOG_PERFORMANCE_TRADEOFFS_NOT_KEPT` | The spec sets `performance_tradeoffs` | Validated but not kept: the platform reads these reasons only from the built-in catalog (see [performance_tradeoffs](#performance_tradeoffs降速参数的理由)) |
@@ -834,40 +903,82 @@ Warnings do not block import. A successful import response includes the same `wa
 - The image catalog (system image manifest) is a separate domain. For the format, see
   [Image Catalog and Inference Image Families](image-families.md#manifest-格式).
 
-<!-- translation-source-sha256: 987d33a952651d5b137a2c3a48aacfbf40b3efecfc00a4738e536304577ec69c # Inference Catalog model.yaml Syntax Reference -->
-<!-- translation-source-sha256: 79a18bb26e45b993d195fe01087ba9566f53e634117deada735b9a7a0bcd2e6a ## Overview -->
+<!-- translation-source-sha256: dc0c4964eb5c8dd06f357c008700466293c5a6c3016840750a5f8a700759f302 # Inference Catalog model.yaml Syntax Reference -->
+
+<!-- translation-source-sha256: bbb5b289ae22be1b58ec985de63b4f2945c762c102c6ce21b5f1efb32dc39aed ## Overview -->
+
 <!-- translation-source-sha256: d1cab9aa487c9a1159b67fd447e19bf5893c615e86468538eb50068dd1c9d3b7 ## Model-Level Fields -->
-<!-- translation-source-sha256: 3e050a5693fb46ef522f80f97cbeb107bf48ef54bcffce48423f28f0d5f3835f ## Spec-Level Fields -->
+
+<!-- translation-source-sha256: ad5f5a207d9977ebf4127634276c49c4968d57073a2c2bf90fca68e10046b27b ## Spec-Level Fields -->
+
 <!-- translation-source-sha256: c7802809c3d1a55c04b154b72206569ba0d5115d1b54316d2d1078865922bf53 ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
+
 <!-- translation-source-sha256: da0b0a8be2391dca43fb283b931a3583caec9c661ce1118fe70a91643b7bda93 ### weights.sources: Compact Single-Key Form -->
+
 <!-- translation-source-sha256: bee9f386d67fd025872be87fc0d6417ca7ea768faa95f1e839f32af63e0822f4 ### image_sources: Image Sources Declared by the Template -->
+
 <!-- translation-source-sha256: ad7eaab32f35f7cd46870557a94a23d13cc8e4863699c8207732d7291eac22d4 ### GPU Selectors (gpus / unsupported[].gpus) -->
+
 <!-- translation-source-sha256: 10f8e878fe47c8726cfd234b9ccbd6beffa018e6242632cb689e45ea41bff5fe ### Display Names -->
+
 <!-- translation-source-sha256: e3430d7e59546f9f0e233c4f700ce07ec690a95a04bb7273d626354f5d919d1f ### assets[] -->
+
 <!-- translation-source-sha256: 83b305081ab8f015fcc842b0f7d0a0d03a0c7e75846702aff54692db07c1894d ### PD Layout and Manual Command -->
+
 <!-- translation-source-sha256: 176db8f4df2199f8502e798a84e1bb3533e61144f0f1fb94e41a3f8367d0e7dd ## What the Template Declares and What the Platform Provides -->
+
 <!-- translation-source-sha256: ca8ad9d228ec55ff4037230581f5a1230b2b5fed81b4a0103dfa73df72cd835d ## entrypoint: The Sole Declaration Point for Entrypoint Overrides -->
+
 <!-- translation-source-sha256: 8aa019b6e8ab20f918555f11275840ef6da3032607bd6140c43350c2e156f044 ## placement: Starlark Topology Derivation -->
+
 <!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
+
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
+
 <!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
-<!-- translation-source-sha256: 422f551f21b4d515b4b27624ed86e9aadd1b20b5d899221e00d590b20244b69e ## api: External HTTP Contract -->
+
+<!-- translation-source-sha256: 1e72298d021e805bb637a9104c27c7e5a3088de47cfc538580f0a748a073d93b ## api: External HTTP Contract -->
+
+<!-- translation-source-sha256: 84231f16b4517156fcbf9445ca1870b6549f70bf8285d18ea1b5f52a99256f05 ### api.routes: A Callable Engine's Own Interfaces -->
+
 <!-- translation-source-sha256: 75cb40c1939c8cdde57f7bd9725a60ef6833cac64140a595a9d88c85da2a1c7f ### api.tokenizer_ref: Independent Tokenizer Source -->
+
 <!-- translation-source-sha256: 7a250e5a02165b91282a0bc517187d409ca0a3991ff66ccde34262b5bda86067 ### api.metrics: Engine Metric Mapping -->
+
 <!-- translation-source-sha256: c43a7f1c915e00849d832b88aa1423056a03dc492634a4d24793ca3c94807e8d ### api.request_stats: Per-Request Statistics in Responses -->
+
 <!-- translation-source-sha256: 9203eaf09250b38d293f241e7f2aee52baa7d892ee3c1ebfa30c885089dc3235 ## components: Multiple Weight Sets -->
+
 <!-- translation-source-sha256: 5ffa7b32ad221104b1942267515674a5d244169f2e115e30796d882f6ccf52d0 ## dirs: Managed Writable Directories -->
+
 <!-- translation-source-sha256: 7620f9348a37aef34bcf86161854f38f331c06682ad4a107b572bec32258b27f ## performance_tradeoffs: Reasons for Performance-Costing Settings -->
-<!-- translation-source-sha256: 2ebe9bf5d43fdc1e745261f42679fd5503d1e94c1c37aaa7ffffdc4a46edbf40 ## Pre-Import Checks and Warnings -->
+
+<!-- translation-source-sha256: 515ba8a77b40d4f5e932fc37eec50942028f131570481c4331a265f72fcc2dec ## Pre-Import Checks and Warnings -->
+
 <!-- translation-source-sha256: 439b1bcae33f36e507bd1217f4552947335ee6d22d0072b928a34e3ba1fbd9ac ## Validation Entry Points and Tools -->
+
+<!-- translation-localized-code-block: 3e5694a6529ca60afdc25493059eb0c8e8e71bdb9d0f46fd0424d00ded01e286 43b0a1c4a4f1e1a27284e8fc4fcad5773d4805262965453b6a8303852f9fb92e -->
+
 <!-- translation-localized-code-block: af007ac86b0112ecdaccb7a2ecf7dfb1426bdc6b3724cb644b7d4ac5188f6867 0ea2b12ae080ffebed1ecae5117c62853c7ecc31c89a9ad75bab6fba7eca6371 -->
+
 <!-- translation-localized-code-block: 9a54a7271e193f98f78581cbb5fb446f8d5d1aa46c942d8f4fb3536f5f81b115 22ec1397368cfc809b65ad278feb838b5690c611dd587bc022c6e151b5596d99 Translate YAML comments and illustrative user-facing reason text. -->
+
 <!-- translation-localized-code-block: 4cf9267c119973bda779b8e29a9ad818c097c803df34a09ac14492502ab9dce2 e78acb98a7a082fdad6d2080ea7754cc18152f1bec68f60c312e46e33f3bfd59 -->
+
 <!-- translation-localized-code-block: e28686136fbe7b0d12c9c674730602018dfcabbdcc80267b7c135df4b687c67b 6d4450e6bdb0328e860e63ffa596f48efb38a084deedd3530509a23dae9149ec -->
+
 <!-- translation-localized-code-block: 06db934de28e923689ee3d7a5291cfb9c5c39413ce9a4c3a87dfc3b0d6dc051d 213afdd99d9dc95fee88560f64a09e012578484b424f46c160ffd92f44b8bd72 Translate YAML comments and illustrative user-facing reason text. -->
+
 <!-- translation-localized-code-block: 0db7a21f5d58dc3f0536ef0b3909ce67ba6415f6c0e158dbee9122f79b1f2209 8da5a4455c5d0ab53369e8e0b4455543b9acd70a2615f7faf4b34b620d9cd204 Translate the inline shell comment. -->
+
 <!-- translation-localized-code-block: a611f2e8254725bdcf88ae19eb23c532ef8c679903131a8881bbd61f09aafdb2 33859cded67f664966175739bc36d429175e7fe4c8f3d71422f40719d24be6e6 Translate YAML comments and illustrative user-facing reason text. -->
+
 <!-- translation-localized-code-block: 151f143ab24f08d036968baacae07125b714bca63c205ea0be8ae3812a2a220d 0b8efcb47cc8de90a335fd7271f5781fdf5b97c8a3d1895f20384d6c79655113 -->
+
+<!-- translation-localized-code-block: 1fced4bdc0dd29e915c647711f033046825c128d62d206a3dc8dcebf8161f9cd 8ca795e635f087b91c47976bb466975f3272906be2af895b11068359cb01db7d -->
+
 <!-- translation-localized-code-block: ed93aa7d8dc7ab4de4eb6a57ba14a8d08385ab5c6f68ce1d01d09b1520808e6c 6eea2db5a786a386d47baff90f8f621ce18884b6a8f127c011e81e77c4de00ed -->
+
 <!-- translation-localized-code-block: a7d524edd753182838ebcc0b5d00da0acb23a4e6ceb9481fd31f031c520b6138 7454b07423d39cda5d3f4e571f923044557c02bd167ecf53284bb63e4e601388 Translate YAML comments and illustrative user-facing reason text. -->
+
 <!-- translation-localized-code-block: cb01e807364a6fa35f11fd6e177ffbbcbfe444a9860c0043a088d4693962c102 7c96acf3d55e07b7b1526005845a7f4eaae06818f9de255105ab3e2d2216985f Translate YAML comments and illustrative user-facing reason text. -->

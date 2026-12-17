@@ -171,3 +171,29 @@ func TestDeploymentExampleReadFailureIsAServerError(t *testing.T) {
 		t.Fatalf("model gone = %d %s, want 409 %s", rec.Code, rec.Body.String(), want)
 	}
 }
+
+// A callable deployment whose model declares no operation but whose template
+// declares routes of its own interface is called on its first route, at the
+// deployment's own address.
+func TestDeploymentExampleOfARoutesOnlyDeploymentIsItsFirstRoute(t *testing.T) {
+	st, err := store.Open(memdb.DSN(t, "deployment_example_routes"), bus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &apiHandlers{d: Deps{Store: st}}
+	model, err := st.UpsertModel(&store.Model{Source: "local", SourceID: "demo/bianque", Revision: "main", Name: "bianque"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := createDeployment(st, &store.Deployment{Name: "bianque", ServedName: "bianque", ModelID: model.ID, Engine: "callable",
+		CatalogSelectionSnapshot: `{"api":{"operations":[],"routes":[{"name":"inference","path":"/api/v4/bianque-inference"}]}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := getExample(t, h, dep.ID, "?base_url="+url.QueryEscape("http://gw.example.com:8800"))
+	const wire = `{"request":{"method":"POST","endpoint":"/serve/bianque/api/v4/bianque-inference","content_type":"application/json","body":{}},"curl":"curl -X POST \"http://gw.example.com:8800/serve/bianque/api/v4/bianque-inference\" \\\n  -H \"Authorization: Bearer $GPUWORKS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  --data '{}'","python":`
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), wire) {
+		t.Fatalf("example = %d %s", rec.Code, rec.Body.String())
+	}
+}

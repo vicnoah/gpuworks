@@ -4,14 +4,18 @@ Every heading of level 1-3 opens a section; text before the first such heading
 belongs to the first section. A translated page ends with a block of HTML
 comments that records what was reviewed: one line per section, in page order,
 with the reviewed sha256 of the matching section of the Chinese docs/ page and
-the English heading it belongs to, then any approved localized code blocks:
+the English heading it belongs to, then any approved localized code blocks,
+each line apart from the next by a blank line:
 
     <!-- translation-source-sha256: <sha256 of the Chinese section> ## Nodes -->
+
     <!-- translation-localized-code-block: <source sha256> <translation sha256> [reason] -->
 
-Changes to different sections rewrite different lines of the block, so merge
-requests that edit the same page only conflict over it when they edit the same
-or neighbouring sections.
+The blank lines are there for merges. git treats changes to adjacent lines
+as one conflict, so with the lines packed together two branches that edited
+neighbouring sections conflicted in the block; with an unchanged line between
+every two markers they merge cleanly, and only two edits of the same section
+(or a section added next to one the other branch edited) still conflict.
 Only the trailing run of marker lines (blank lines allowed in between) counts.
 A marker line anywhere else outside code blocks is reported: it is usually left
 over from resolving a merge conflict on the block.
@@ -20,9 +24,8 @@ the GitHub release takes its notes from this module run as a script:
 
     python3 docs-site/translation_markers.py docs-en/releases/<tag>.md
 
-Two branches that edit the same or neighbouring sections rewrite the same or
-adjacent lines, so merging them conflicts in this block even when both
-translations merge cleanly. The block is derived, never merged by hand:
+Two branches that edit the same section rewrite the same line, so merging
+them conflicts in this block even when both translations merge cleanly. The block is derived, never merged by hand:
 without_marker_conflict drops what git left there, and recording the hashes
 again writes the block that is true of the merged page.
 """
@@ -148,7 +151,7 @@ def render(body: str, section_sha256: list[str], code_blocks: dict) -> str:
     for (source, target), reason in code_blocks.items():
         suffix = f" {reason}" if reason else ""
         lines.append(f"<!-- translation-{CODE_BLOCK}: {source} {target}{suffix} -->")
-    return body.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n"
+    return body.rstrip("\n") + "\n\n" + "\n\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":

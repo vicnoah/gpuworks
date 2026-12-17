@@ -34,6 +34,9 @@ func launchAgentCapabilities(launch deploy.ResolvedLaunch) []string {
 	if launch.Resources.Limited() {
 		caps = append(caps, proto.CapLaunchResourceLimits)
 	}
+	if launch.HealthProbe == proto.HealthProbeResponds {
+		caps = append(caps, proto.CapHealthProbeResponds)
+	}
 	return caps
 }
 

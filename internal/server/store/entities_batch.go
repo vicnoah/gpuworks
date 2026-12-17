@@ -53,7 +53,13 @@ type BatchFile struct {
 	Lines int `gorm:"not null;default:0"`
 	// Endpoint is the url every request of an input file asks for; empty when
 	// they differ, which no batch accepts.
-	Endpoint  string    `gorm:"size:40;not null;default:''"`
+	Endpoint string `gorm:"size:40;not null;default:''"`
+	// SHA256 is the SHA-256 of the file's bytes, lowercase hex: on a member
+	// of a control-plane cluster the bytes may be on other members only,
+	// and they are found and checked by it (ADR 0120 decision 1). Empty for
+	// a file written before the column (migration 312) that no member has
+	// taken over yet.
+	SHA256    string    `gorm:"column:sha256;size:64;not null;default:''"`
 	CreatedAt time.Time `gorm:"index:idx_batch_files_user_created,priority:2;index:idx_batch_files_created,priority:1;index:idx_batch_files_tenant_created,priority:2"`
 }
 

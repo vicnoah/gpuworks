@@ -6,13 +6,19 @@ package proto
 // words of their own, and doctor findings with a level ("warning", "error")
 // instead of a status. Mixed-version clusters are permanent, so this is not a
 // migration step: the server folds every report through these functions as it
-// arrives, and nothing downstream sees the old words.
+// arrives, and nothing downstream sees the old words. The old words are read
+// for agents inside the support window (ADR 0122); each table below carries
+// its marker.
 
 // legacyCardCheckPending is the state an older agent gave a check that had not
 // run yet.
+//
+// compat: until v26.11 agents that predate the five check statuses
 const legacyCardCheckPending = "pending"
 
 // legacyCardCheckSkips are the skip reasons an older agent sent.
+//
+// compat: until v26.11 agents that predate the five check statuses
 var legacyCardCheckSkips = map[string]string{
 	"busy":         CardCheckSkipBusy,
 	"foreign":      CardCheckSkipForeign,
@@ -23,6 +29,8 @@ var legacyCardCheckSkips = map[string]string{
 }
 
 // legacyDoctorLevels are the finding levels an older agent sent.
+//
+// compat: until v26.11 agents that predate the five check statuses
 var legacyDoctorLevels = map[string]string{
 	"warning": CheckWarn,
 	"error":   CheckFail,

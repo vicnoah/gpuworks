@@ -23,6 +23,9 @@ type activeModelSync struct {
 	receiver   *agentmodelsync.Receiver
 	canceled   atomic.Bool
 	relayDone  chan struct{}
+	// keptExisting is a transfer whose target already held the completed
+	// copy it carried: the copy was kept and the archive discarded.
+	keptExisting atomic.Bool
 }
 
 func (n *NodeRuntime) reportModelSyncStatus(active *activeModelSync, status proto.ModelFileStatus) {
@@ -34,23 +37,23 @@ func (n *NodeRuntime) reportModelSyncStatus(active *activeModelSync, status prot
 func (n *NodeRuntime) rpcModelSyncListen(ctx context.Context, params json.RawMessage) (any, error) {
 	var p proto.ModelSyncListenParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	p.TransferID = strings.TrimSpace(p.TransferID)
 	p.Key = strings.TrimSpace(p.Key)
 	p.TargetPath = strings.TrimSpace(p.TargetPath)
 	if p.TransferID == "" || p.Key == "" || p.TargetPath == "" || strings.TrimSpace(p.Token) == "" {
-		return nil, errors.New("model sync listen requires transfer_id, key, target_path, and token")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("model sync listen requires transfer_id, key, target_path, and token"))
 	}
 	cleanTarget, err := proto.CleanModelSyncTargetPath(p.TargetPath)
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	p.TargetPath = cleanTarget
 	// A model larger than the archive limit would be cut off only after its
 	// limit's worth had crossed the network, so it is refused before listening.
 	if !modelArchiveFits(p.ExpectedFileBytes) {
-		return nil, fmt.Errorf("model sync of %d bytes exceeds the %d-byte transfer limit", p.ExpectedFileBytes, modelArchiveHardLimit)
+		return nil, peerRefusal(proto.ErrorPeerArchiveTooLarge, fmt.Errorf("model sync of %d bytes exceeds the %d-byte transfer limit", p.ExpectedFileBytes, modelArchiveHardLimit))
 	}
 	n.syncMu.Lock()
 	if current := n.modelSyncs[p.Key]; current != nil {
@@ -61,33 +64,33 @@ func (n *NodeRuntime) rpcModelSyncListen(ctx context.Context, params json.RawMes
 
 	bindHost, advertiseHosts, err := agentmodelsync.ListenAddrs(p.BindIP)
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	root, ready, err := n.storageRoot(proto.ModelFileTask{StorageID: p.StorageID})
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTargetStorageUnavailable, err)
 	}
 	if !ready {
-		return nil, errors.New("the target storage is not ready on this node")
+		return nil, peerRefusal(proto.ErrorPeerTargetStorageUnavailable, errors.New("the target storage is not ready on this node"))
 	}
 	absTarget, err := resolveStorageTarget(root, storageTarget{Rel: p.TargetPath})
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	// The receiver passes its mount point's gate before it registers in
 	// modelSyncs, so a remount either counts it as in use or keeps it out
 	// until the new mount is on (storages_remount.go).
 	leave, err := n.storageWork().enter(ctx, absTarget, remountWait)
 	if err != nil {
-		return nil, err
+		return nil, remountRefusal(err)
 	}
 	defer leave()
 	if !n.storageWork().backedFor(proto.ModelFileTask{StorageID: p.StorageID}) {
-		return nil, errors.New("the target storage is not mounted on this node any more")
+		return nil, peerRefusal(proto.ErrorPeerTargetStorageUnavailable, errors.New("the target storage is not mounted on this node any more"))
 	}
 	if p.ExpectedFileBytes > 0 {
 		if err := n.checkDownloadSpace(p.StorageID, absTarget, p.ExpectedFileBytes); err != nil {
-			return nil, err
+			return nil, peerRefusal(spaceRefusalCode(err), err)
 		}
 	}
 	started := time.Now()
@@ -100,7 +103,9 @@ func (n *NodeRuntime) rpcModelSyncListen(ctx context.Context, params json.RawMes
 		BindHost: bindHost, AdvertiseHosts: advertiseHosts, Token: p.Token,
 		MaxBytes: modelArchiveLimit(p.ExpectedFileBytes),
 		Receive: func(ctx context.Context, r io.Reader) error {
-			return n.receiveModelArchiveAtomic(ctx, absTarget, r)
+			kept, err := n.receiveModelArchiveAtomic(ctx, absTarget, r)
+			active.keptExisting.Store(kept)
+			return err
 		},
 		Progress: func(done int64) {
 			seconds := time.Since(started).Seconds()
@@ -122,9 +127,9 @@ func (n *NodeRuntime) rpcModelSyncListen(ctx context.Context, params json.RawMes
 	if err != nil {
 		n.reportModelSyncStatus(active, proto.ModelFileStatus{
 			Key: p.Key, State: proto.MFFailed, Path: absTarget, Message: boundedModelSyncMessage(err),
-			TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer,
+			TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer, TransferErrorCode: proto.ErrorPeerTransferFailed,
 		})
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	active.receiver = receiver
 	n.syncMu.Lock()
@@ -157,6 +162,7 @@ func (n *NodeRuntime) waitModelSync(active *activeModelSync, p proto.ModelSyncLi
 		n.reportModelSyncStatus(active, proto.ModelFileStatus{
 			Key: p.Key, State: proto.MFFailed, Path: absTarget, Message: boundedModelSyncMessage(err),
 			BytesTotal: p.ExpectedFileBytes, TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer,
+			TransferErrorCode: modelReceiveFailureCode(err),
 		})
 		return
 	}
@@ -164,14 +170,22 @@ func (n *NodeRuntime) waitModelSync(active *activeModelSync, p proto.ModelSyncLi
 	if err != nil {
 		n.reportModelSyncStatus(active, proto.ModelFileStatus{
 			Key: p.Key, State: proto.MFFailed, Path: absTarget, Message: boundedModelSyncMessage(err),
-			TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer,
+			TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer, TransferErrorCode: proto.ErrorPeerCopyInvalid,
 		})
 		return
+	}
+	// The message describes what is on disk: the archive's digest when the
+	// received copy was installed, and that the copy already there was kept
+	// when it was the same one (the archive's digest would describe bytes
+	// that were discarded).
+	message := fmt.Sprintf("peer sync verified: archive=%d sha256=%s", result.Bytes, result.SHA256)
+	if active.keptExisting.Load() {
+		message = fmt.Sprintf("peer sync verified: kept the identical completed copy already on this node; received archive=%d discarded", result.Bytes)
 	}
 	n.reportModelSyncStatus(active, proto.ModelFileStatus{
 		Key: p.Key, State: proto.MFPresent, Path: absTarget,
 		BytesTotal: fileBytes, BytesDone: fileBytes, TransferBytesDone: result.Bytes,
-		Message:    fmt.Sprintf("peer sync verified: archive=%d sha256=%s", result.Bytes, result.SHA256),
+		Message:    message,
 		TransferID: p.TransferID, Acquisition: proto.ModelAcquirePeer,
 	})
 }
@@ -183,14 +197,14 @@ func (n *NodeRuntime) rpcModelSyncSend(ctx context.Context, params json.RawMessa
 func (n *NodeRuntime) modelSyncSend(ctx context.Context, params json.RawMessage, raw net.Conn) (any, error) {
 	var p proto.ModelSyncSendParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	if strings.TrimSpace(p.SourcePath) == "" || strings.TrimSpace(p.Token) == "" || len(p.Endpoints) == 0 || strings.TrimSpace(p.Fingerprint) == "" {
-		return nil, errors.New("model sync send parameters are incomplete")
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, errors.New("model sync send parameters are incomplete"))
 	}
 	localIP, err := agentmodelsync.LocalIP(p.SourceIP)
 	if err != nil {
-		return nil, err
+		return nil, peerRefusal(proto.ErrorPeerTransferFailed, err)
 	}
 	transport := "direct"
 	if raw != nil {
@@ -201,13 +215,23 @@ func (n *NodeRuntime) modelSyncSend(ctx context.Context, params json.RawMessage,
 	// marks the read (storages_remount.go).
 	leave, err := n.storageWork().enter(ctx, p.SourcePath, remountWait)
 	if err != nil {
-		return nil, err
+		return nil, remountRefusal(err)
 	}
 	release := n.storageWork().holdRead(p.SourcePath)
 	leave()
 	defer release()
+	// A source whose copy is not there or not complete, or cannot be read,
+	// says so before it connects to the target.
+	if _, err := validateModelDir(n.resolveModelPath(p.SourcePath)); err != nil {
+		return nil, peerRefusal(sourceCopyCheckCode(err), err)
+	}
 	writeArchive := func(w io.Writer) error {
-		return n.StreamModelArchive(ctx, p.SourcePath, agentmodelsync.RateLimitedWriter(ctx, w, p.RateLimitKBs))
+		out := &archiveWriter{w: agentmodelsync.RateLimitedWriter(ctx, w, p.RateLimitKBs)}
+		err := n.StreamModelArchive(ctx, p.SourcePath, out)
+		if sourceCopyFailed(ctx, err, out) {
+			return &sourceCopyError{err: err, code: proto.ErrorPeerSourceReadFailed}
+		}
+		return err
 	}
 	var result agentmodelsync.Result
 	if raw != nil {
@@ -219,7 +243,7 @@ func (n *NodeRuntime) modelSyncSend(ctx context.Context, params json.RawMessage,
 		if p.AllowRelay && errors.Is(err, agentmodelsync.ErrDirectUnavailable) {
 			return proto.ModelSyncTransferResult{DirectDialError: err.Error()}, nil
 		}
-		return nil, err
+		return nil, peerRefusal(peerSendFailureCode(err), err)
 	}
 	return proto.ModelSyncTransferResult{Bytes: result.Bytes, SHA256: result.SHA256}, nil
 }

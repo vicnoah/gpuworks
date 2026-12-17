@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -15,14 +16,15 @@ import (
 // outside identity source. Every change is logged with who made it.
 
 // logAccountChange records an account change: the acting administrator, the
-// account, the action and, for a link, its source. The subject is never
-// logged: it is an identity source's id for a person.
-func (a *apiHandlers) logAccountChange(r *http.Request, action string, target uint, source string) {
+// account, the tenant the account is in (a platform administrator may act
+// in another one with ?tenant_id=), the action and, for a link, its source.
+// The subject is never logged: it is an identity source's id for a person.
+func (a *apiHandlers) logAccountChange(r *http.Request, tenant *store.TenantStore, action string, target uint, source string) {
 	if a.d.Log == nil {
 		return
 	}
 	actor, _ := a.claimsFromRequest(r)
-	attrs := []any{"action", action, "actor_user_id", actor.UserID, "target_user_id", target}
+	attrs := []any{"action", action, "actor_user_id", actor.UserID, "target_user_id", target, "tenant_id", uint64(tenant.Tenant())}
 	if source != "" {
 		attrs = append(attrs, "source", source)
 	}
@@ -32,12 +34,14 @@ func (a *apiHandlers) logAccountChange(r *http.Request, action string, target ui
 // userDTO is u as an administrator sees it, with its view (store.AccountViews).
 func userDTO(u store.User, v store.AccountView) dto.User {
 	out := dto.User{
-		ID: u.ID, Username: u.Username, Role: u.Role, LocalAdmin: u.IsLocalAdmin(),
+		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role, LocalAdmin: u.IsLocalAdmin(),
 		Disabled: v.State == store.AccountDisabled, DisabledAt: v.DisabledSince,
 		State: string(v.State), APIKeysActive: v.APIKeysActive, APIKeysUsable: v.APIKeysUsable,
 		Actions: dto.UserActions{CanLock: v.Actions.Lock, CanUnlock: v.Actions.Unlock, CanDisable: v.Actions.Disable,
-			CanEnable: v.Actions.Enable, CanRevokeAPIKeys: v.Actions.RevokeAPIKeys},
-		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
+			CanEnable: v.Actions.Enable, CanRevokeAPIKeys: v.Actions.RevokeAPIKeys,
+			CanGrantAdmin: v.Actions.GrantAdmin, CanRevokeAdmin: v.Actions.RevokeAdmin, CanResetMFA: v.Actions.ResetMFA},
+		MFAMethods: mfaMethodNames(v.MFAMethods),
+		CreatedAt:  u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
 	if v.Lock != nil {
 		out.Lock = &dto.UserLock{Reason: v.Lock.Reason, LockedAt: v.Lock.Since, Until: v.Lock.Until}
@@ -87,14 +91,33 @@ func externalIdentityDTO(i store.UserIdentity) dto.ExternalIdentity {
 	}
 }
 
-// listUsers answers every account, disabled ones included: an administrator
-// manages accounts, and a console has to show what it has disabled.
+// listUsers answers the tenant's accounts, disabled ones included: an
+// administrator manages accounts, and a console has to show what it has
+// disabled. With page or page_size it answers one dto.ListPage read from the
+// store a page at a time, as the console reads it; without them, every
+// account (the original response, kept for scripts). No other filter is
+// taken, so q and state are refused rather than ignored.
 func (a *apiHandlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	if a.d.Store == nil {
 		writeProductError(w, http.StatusServiceUnavailable, ErrorAuthNotConfigured, "management auth is not configured", nil)
 		return
 	}
-	tenant := a.callerTenant(r)
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersRead)
+	if !ok {
+		return
+	}
+	q, err := parseListQuery(r, nil)
+	if err == nil && r.URL.Query().Has("q") {
+		err = listFilterError("q", r.URL.Query().Get("q"))
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if q.paged {
+		a.listUsersPage(w, tenant, q)
+		return
+	}
 	rows, err := tenant.ListUsers()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -106,6 +129,22 @@ func (a *apiHandlers) listUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, dto.NewList(items))
+}
+
+// listUsersPage answers the page q asks for, reading only that page's
+// accounts and the tenant's count.
+func (a *apiHandlers) listUsersPage(w http.ResponseWriter, tenant *store.TenantStore, q listQuery) {
+	rows, total, err := tenant.UserPage(q.offset(), q.pageSize)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	items, err := userDTOs(tenant, rows)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto.ListPage[dto.User]{Items: items, Page: q.page, PageSize: q.pageSize, Total: int(total)})
 }
 
 // disableUser disables an account: its sessions end at once, and its sign-in,
@@ -127,11 +166,14 @@ func (a *apiHandlers) setUserDisabled(w http.ResponseWriter, r *http.Request, di
 	if !ok {
 		return
 	}
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
 	var (
 		u   *store.User
 		err error
 	)
-	tenant := a.callerTenant(r)
 	if disabled {
 		u, err = tenant.DisableUser(id)
 	} else {
@@ -144,7 +186,7 @@ func (a *apiHandlers) setUserDisabled(w http.ResponseWriter, r *http.Request, di
 	if disabled {
 		action = "disable"
 	}
-	a.logAccountChange(r, action, id, "")
+	a.logAccountChange(r, tenant, action, id, "")
 	writeUser(w, tenant, u)
 }
 
@@ -171,7 +213,11 @@ func (a *apiHandlers) listUserIdentities(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if _, err := a.d.Store.UserByID(id); err != nil {
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersRead)
+	if !ok {
+		return
+	}
+	if _, err := tenant.UserByID(id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeProductError(w, http.StatusNotFound, ErrorUserNotFound, "no account has this id", map[string]any{"id": id})
 			return
@@ -179,7 +225,7 @@ func (a *apiHandlers) listUserIdentities(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	rows, err := a.d.Store.ExternalIdentities(id)
+	rows, err := tenant.ExternalIdentities(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -199,11 +245,15 @@ func (a *apiHandlers) linkUserIdentity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
 	var req dto.ExternalIdentityRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	row, err := a.d.Store.LinkIdentity(id, req.Source, req.Subject)
+	row, err := tenant.LinkIdentity(id, req.Source, req.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeProductError(w, http.StatusNotFound, ErrorUserNotFound, "no account has this id", map[string]any{"id": id})
@@ -220,7 +270,7 @@ func (a *apiHandlers) linkUserIdentity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	a.logAccountChange(r, "link", id, row.Source)
+	a.logAccountChange(r, tenant, "link", id, row.Source)
 	writeJSON(w, http.StatusCreated, externalIdentityDTO(*row))
 }
 
@@ -235,7 +285,11 @@ func (a *apiHandlers) unlinkUserIdentity(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	removed, err := a.d.Store.UnlinkIdentity(id, identityID)
+	tenant, ok := a.accountTenant(w, r, auth.ActionUsersManage)
+	if !ok {
+		return
+	}
+	removed, err := tenant.UnlinkIdentity(id, identityID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeProductError(w, http.StatusNotFound, ErrorExternalIdentityNotFound,
@@ -245,7 +299,7 @@ func (a *apiHandlers) unlinkUserIdentity(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	a.logAccountChange(r, "unlink", id, removed.Source)
+	a.logAccountChange(r, tenant, "unlink", id, removed.Source)
 	w.WriteHeader(http.StatusNoContent)
 }
 

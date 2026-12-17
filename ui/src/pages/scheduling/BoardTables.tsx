@@ -12,7 +12,7 @@ import type { BoardPending, BoardUpcoming, BoardWaitingWake } from "../../schedu
 import ResourceTable, { type ResourceColumn } from "../../components/resourceTable/ResourceTable";
 import { Tooltip, TooltipPortalContainer } from "../../components/ui/tooltip";
 import { formatTime } from "../../i18n/datetime";
-import { reasonWithFirst } from "../DeploymentPlacementStatus";
+import { reasonWithFirst } from "../deploy/deploySchedule";
 import { scheduleText } from "../deploy/deploySchedule";
 import { durationText } from "../durationText";
 

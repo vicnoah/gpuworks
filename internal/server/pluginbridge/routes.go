@@ -27,6 +27,10 @@ type Route struct {
 	// Codes are the product codes the package's manifest lists (shared by
 	// its routes; nil for a route that is down).
 	Codes []string
+	// CallerTenant reports that the principal names the caller's tenant
+	// (extapi.Principal.TenantID): the package's manifest is at schema 2
+	// or later. A schema 1 package receives the principal it always did.
+	CallerTenant bool
 
 	// manifest binds authorization to the verified build that declared this route.
 	manifest extapi.Digest
@@ -210,6 +214,7 @@ func compileRoutes(entries map[string]extpkg.Entry, known map[string]knownRoutes
 			r := &Route{Plugin: id, Version: version, Decl: d, MaxBody: d.MaxBody, Timeout: time.Duration(d.TimeoutS) * time.Second, Down: down, Codes: codes}
 			if e.Verified != nil {
 				r.manifest = e.Verified.Digest
+				r.CallerTenant = e.Verified.Manifest.Schema >= extapi.ManifestSchema2
 			}
 			if r.MaxBody == 0 {
 				r.MaxBody = extapi.DefaultRouteMaxBody

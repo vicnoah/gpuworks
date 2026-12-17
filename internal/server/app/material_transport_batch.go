@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 const materialBatchPath = materialReplicaPath + "/batch"
@@ -63,8 +65,10 @@ func materialBatchLength(files []materialBatchItem) (int64, error) {
 }
 
 // serveMaterialBatch streams current canonical bytes, not stored receipts.
-// Authentication and one confirmed material grant are enforced by the route.
-func serveMaterialBatch(w http.ResponseWriter, r *http.Request, receiver *materialReceiver) {
+// The route admits the caller; servable is the holder gate's check of the
+// requested digests, made before any file is opened, and answers the
+// request itself when it refuses (ADR 0148 decision 1).
+func serveMaterialBatch(w http.ResponseWriter, r *http.Request, receiver *materialReceiver, servable func([]string) bool) {
 	if r.Header.Get("Content-Type") != "application/json" || strings.TrimSpace(r.Header.Get("Authorization")) != "" || r.ContentLength > maxMaterialBatchRequestBytes {
 		http.Error(w, "invalid material batch request", http.StatusBadRequest)
 		return
@@ -81,6 +85,13 @@ func serveMaterialBatch(w http.ResponseWriter, r *http.Request, receiver *materi
 		http.Error(w, "invalid material batch entries", http.StatusBadRequest)
 		return
 	}
+	digests := make([]string, 0, len(request.Files))
+	for _, item := range request.Files {
+		digests = append(digests, item.Digest)
+	}
+	if !servable(digests) {
+		return
+	}
 	files := make([]*os.File, 0, len(request.Files))
 	identities := make([]os.FileInfo, 0, len(request.Files))
 	defer func() {
@@ -92,7 +103,7 @@ func serveMaterialBatch(w http.ResponseWriter, r *http.Request, receiver *materi
 		path := filepath.Join(receiver.root, item.Digest[:2], item.Digest)
 		file, identity, err := openReceivedMaterial(path, item.Bytes)
 		if err != nil {
-			http.Error(w, "material batch source unavailable", http.StatusNotFound)
+			http.Error(w, materialBatchAbsentBody, http.StatusNotFound)
 			return
 		}
 		files = append(files, file)
@@ -183,6 +194,12 @@ func verifyRemoteMaterialBatchLimit(ctx context.Context, client *http.Client, en
 	if response.StatusCode == http.StatusServiceUnavailable {
 		return materialBatchLegacyCount, remoteMaterialBatchUnavailable(response)
 	}
+	if response.StatusCode == http.StatusNotFound {
+		return materialBatchLegacyCount, materialNotFound(response)
+	}
+	if refused := remoteMaterialBatchRefused(response); refused != nil {
+		return materialBatchLegacyCount, refused
+	}
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != materialBatchType || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Gpuworks-Material-Member") != strconv.FormatUint(expectedMemberID, 10) || response.ContentLength != length {
 		return materialBatchLegacyCount, fmt.Errorf("remote material batch response metadata differs: status=%d content_type_match=%t cache_control_match=%t member_match=%t content_length=%d expected_length=%d",
 			response.StatusCode, response.Header.Get("Content-Type") == materialBatchType,
@@ -197,6 +214,23 @@ func verifyRemoteMaterialBatchLimit(ctx context.Context, client *http.Client, en
 		return maxMaterialBatchCount, nil
 	}
 	return materialBatchLegacyCount, nil
+}
+
+// remoteMaterialBatchRefused is the no verdict of a holder that refused the
+// read before it opened a file: a coded MATERIAL_READ_FORBIDDEN, or a 429
+// for its limit of reads under way (ADR 0148 decisions 1 and 8). Neither
+// says anything about the bytes, and whose admission counts is the grants'
+// question, so a member list that changed during the check stays no answer
+// (ADR 0095 decision 17). Any other status keeps failing the proof; nil for
+// those.
+func remoteMaterialBatchRefused(response *http.Response) error {
+	switch {
+	case response.StatusCode == http.StatusTooManyRequests:
+	case response.StatusCode == http.StatusForbidden && response.Header.Get(materialManifestRefusalHeader) == messages.ErrorMaterialReadForbidden:
+	default:
+		return nil
+	}
+	return &materialBatchRefusal{status: newMaterialHolderStatus(response, errRemoteMaterialBatchUnavailable.Error()+": HTTP "+strconv.Itoa(response.StatusCode))}
 }
 
 func verifyMaterialBatchBody(ctx context.Context, body io.Reader, files []materialBatchItem) error {

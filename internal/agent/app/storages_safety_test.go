@@ -61,9 +61,8 @@ func TestResolveStorageTarget(t *testing.T) {
 }
 
 // A task names its target in Path (absolute) or RelPath (below the storage
-// root); only a server that predates the two sends TargetPath alone, and the
-// agent then tells the kinds apart the way it always did.
-func TestTaskTargetReadsTheExplicitFieldsAndTheLegacyOne(t *testing.T) {
+// root).
+func TestTaskTargetReadsTheExplicitFields(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "own", "copy")
 	cases := []struct {
 		name string
@@ -72,9 +71,6 @@ func TestTaskTargetReadsTheExplicitFieldsAndTheLegacyOne(t *testing.T) {
 	}{
 		{"Path", proto.ModelFileTask{Path: abs}, storageTarget{Abs: abs}},
 		{"RelPath", proto.ModelFileTask{RelPath: "Qwen/Qwen3-8B"}, storageTarget{Rel: "Qwen/Qwen3-8B"}},
-		{"the new fields win over TargetPath", proto.ModelFileTask{RelPath: "new", TargetPath: abs}, storageTarget{Rel: "new"}},
-		{"legacy absolute", proto.ModelFileTask{TargetPath: abs}, storageTarget{Abs: abs}},
-		{"legacy relative", proto.ModelFileTask{TargetPath: "Qwen/Qwen3-8B"}, storageTarget{Rel: "Qwen/Qwen3-8B"}},
 		{"nothing", proto.ModelFileTask{}, storageTarget{}},
 	}
 	for _, tc := range cases {
@@ -82,17 +78,16 @@ func TestTaskTargetReadsTheExplicitFieldsAndTheLegacyOne(t *testing.T) {
 			t.Errorf("%s: target = %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-	// The same tasks resolve to the same directory whichever form carried them.
-	root := filepath.Join(t.TempDir(), "root")
-	for _, pair := range [][2]proto.ModelFileTask{
-		{{Path: abs}, {TargetPath: abs}},
-		{{RelPath: "Qwen/Qwen3-8B"}, {TargetPath: "Qwen/Qwen3-8B"}},
-	} {
-		explicit, err1 := resolveStorageTarget(root, taskTarget(pair[0]))
-		legacy, err2 := resolveStorageTarget(root, taskTarget(pair[1]))
-		if err1 != nil || err2 != nil || explicit != legacy {
-			t.Errorf("explicit %q (%v) != legacy %q (%v)", explicit, err1, legacy, err2)
-		}
+}
+
+// The model.write stream header carries one path of either kind.
+func TestHeaderTargetTellsTheKindsApart(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "own", "copy")
+	if got := headerTarget(abs); got != (storageTarget{Abs: abs}) {
+		t.Errorf("absolute header = %+v", got)
+	}
+	if got := headerTarget("Qwen/Qwen3-8B"); got != (storageTarget{Rel: "Qwen/Qwen3-8B"}) {
+		t.Errorf("relative header = %+v", got)
 	}
 }
 
@@ -131,15 +126,15 @@ func TestModelFileTaskRefusesPathsOutsideTheStorage(t *testing.T) {
 	r.checkStorages(context.Background(), true)
 
 	tasks := map[string]proto.ModelFileTask{
-		"staging is the root":        {Key: "f1", TargetPath: "Qwen/a", Staging: "."},
-		"staging is the incoming":    {Key: "f2", TargetPath: "Qwen/a", Staging: ".gpuworks/incoming"},
-		"staging escapes":            {Key: "f3", TargetPath: "Qwen/a", Staging: "../elsewhere"},
-		"staging is absolute":        {Key: "f4", TargetPath: "Qwen/a", Staging: shared},
-		"staging is a model":         {Key: "f5", TargetPath: "Qwen/a", Staging: "Keep/me"},
-		"staging is the plane's own": {Key: "f6", TargetPath: "Qwen/a", Staging: ".gpuworks/incoming/cp-a"},
-		"target is the root":         {Key: "f7", TargetPath: ".", Staging: proto.StagingRelPath("cp-a", "x")},
-		"target escapes":             {Key: "f8", TargetPath: "../x", Staging: proto.StagingRelPath("cp-a", "x")},
-		"target is empty":            {Key: "f9", TargetPath: ""},
+		"staging is the root":        {Key: "f1", RelPath: "Qwen/a", Staging: "."},
+		"staging is the incoming":    {Key: "f2", RelPath: "Qwen/a", Staging: ".gpuworks/incoming"},
+		"staging escapes":            {Key: "f3", RelPath: "Qwen/a", Staging: "../elsewhere"},
+		"staging is absolute":        {Key: "f4", RelPath: "Qwen/a", Staging: shared},
+		"staging is a model":         {Key: "f5", RelPath: "Qwen/a", Staging: "Keep/me"},
+		"staging is the plane's own": {Key: "f6", RelPath: "Qwen/a", Staging: ".gpuworks/incoming/cp-a"},
+		"target is the root":         {Key: "f7", RelPath: ".", Staging: proto.StagingRelPath("cp-a", "x")},
+		"target escapes":             {Key: "f8", RelPath: "../x", Staging: proto.StagingRelPath("cp-a", "x")},
+		"target is empty":            {Key: "f9", RelPath: ""},
 	}
 	for name, task := range tasks {
 		task.StorageID, task.DesiredState = 2, "present"

@@ -39,10 +39,29 @@ func TestRevokedClosesEveryRetiringLaneOfTheNode(t *testing.T) {
 			retire: endAgentGone.end,
 			then: func(t *testing.T, f *sessionEndFixture) {
 				waitFor(t, sessionEndWait, func() bool { return f.h.session(f.uuid) == nil }, "the session to leave the table")
+				node, err := f.h.store.NodeByUUID(f.uuid)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if err := f.h.store.DeleteNode(f.uuid); err != nil {
 					t.Fatal(err)
 				}
-				f.h.Kick(f.uuid) // as the node delete handler does (KickNode)
+				// As the subscriber that forgets deleted nodes does, by the
+				// id the deletion announces (app/node_forget.go).
+				f.h.KickNodes([]uint{node.ID + 1000, node.ID})
+			},
+			closes: true,
+		},
+		{
+			name:   "an earlier session's retiring lane, then the node is deleted",
+			retire: endReplaced.end,
+			then: func(t *testing.T, f *sessionEndFixture) {
+				live := f.h.session(f.uuid)
+				if live == nil {
+					t.Fatal("no live session to kick")
+				}
+				f.h.KickNodes([]uint{live.nodeID})
+				waitFor(t, sessionEndWait, func() bool { return live.endedFor() == endRevoked }, "the live session to end as revoked")
 			},
 			closes: true,
 		},
@@ -130,22 +149,25 @@ func TestRetiringLanesLeaveNoMemory(t *testing.T) {
 	var r retiringLanes
 	a, _ := yamuxPairData(t)
 	b, _ := yamuxPairData(t)
-	r.add("n1", a)
-	r.add("n1", b)
-	r.add("n2", a)
+	r.add("n1", 1, a)
+	r.add("n1", 1, b)
+	r.add("n2", 2, a)
 	if got := r.count("n1"); got != 2 {
 		t.Fatalf("n1 retiring = %d, want 2", got)
 	}
-	r.remove("n1", a)
-	r.remove("n1", b)
-	r.remove("n1", b) // twice is harmless
-	r.remove("n2", a)
-	if len(r.byNode) != 0 {
-		t.Fatalf("the index kept %d nodes after their lanes left", len(r.byNode))
+	if got := r.nodesOf(map[uint]bool{1: true, 3: true}); len(got) != 1 || got[0] != "n1" {
+		t.Fatalf("nodes of ids 1 and 3 = %v, want n1", got)
+	}
+	r.remove("n1", 1, a)
+	r.remove("n1", 1, b)
+	r.remove("n1", 1, b) // twice is harmless
+	r.remove("n2", 2, a)
+	if len(r.byNode) != 0 || len(r.ids) != 0 {
+		t.Fatalf("the index kept %d nodes and %d ids after their lanes left", len(r.byNode), len(r.ids))
 	}
 	r.closeNode("n3") // a node with nothing retiring
 	c, _ := yamuxPairData(t)
-	r.add("n4", c)
+	r.add("n4", 4, c)
 	r.closeNode("n4")
 	if !waitClosed(c) {
 		t.Fatal("closeNode left the node's lane open")

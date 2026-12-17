@@ -66,15 +66,20 @@ func TestPrefillStageP95ComesFromTheStageRow(t *testing.T) {
 		{X: uxrecord.LatencyRow(string(uxrecord.SegmentGateway)), Y: uxrecord.LatencyBin(90000), N: 50},
 	}}}
 	svc := requestsService(src)
-	pd := svc.withPrefillStageP95(context.Background(), 7, requestsNow, &dto.MonitorPD{})
+	pd, _ := svc.withPrefillStageP95(context.Background(), 7, requestsNow, &dto.MonitorPD{})
 	if pd.PrefillStageP95Ms == nil || *pd.PrefillStageP95Ms != round1(uxrecord.LatencyBinMS(uxrecord.LatencyBin(800))) {
 		t.Fatalf("p95 = %v", pd.PrefillStageP95Ms)
 	}
-	empty := requestsService(&fakeRequests{}).withPrefillStageP95(context.Background(), 7, requestsNow, &dto.MonitorPD{})
+	empty, _ := requestsService(&fakeRequests{}).withPrefillStageP95(context.Background(), 7, requestsNow, &dto.MonitorPD{})
 	if empty.PrefillStageP95Ms != nil {
 		t.Fatal("p95 without cells")
 	}
-	if requestsService(src).withPrefillStageP95(context.Background(), 7, requestsNow, nil) != nil {
+	if none, _ := requestsService(src).withPrefillStageP95(context.Background(), 7, requestsNow, nil); none != nil {
 		t.Fatal("a non-PD deployment got a summary")
+	}
+	// A member that did not answer is named with the p95 it leaves out.
+	src.silent = dto.Coverage{Partial: true, UnavailableMembers: []string{"m3:9001"}}
+	if _, cover := requestsService(src).withPrefillStageP95(context.Background(), 7, requestsNow, &dto.MonitorPD{}); !cover.Partial || cover.UnavailableMembers[0] != "m3:9001" {
+		t.Fatalf("coverage = %+v", cover)
 	}
 }

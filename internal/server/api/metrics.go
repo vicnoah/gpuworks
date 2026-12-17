@@ -17,7 +17,7 @@ import (
 // over range; a missing end defaults to now, a missing start to end-range.
 func (a *apiHandlers) metricsQuery(w http.ResponseWriter, r *http.Request) {
 	if a.d.MetricsQuery == nil {
-		writeJSON(w, http.StatusOK, dto.NewList[dto.MonitorSeries](nil))
+		writeJSON(w, http.StatusOK, MetricsSeries{List: dto.NewList[dto.MonitorSeries](nil)})
 		return
 	}
 	q := r.URL.Query()
@@ -51,15 +51,16 @@ func (a *apiHandlers) metricsQuery(w http.ResponseWriter, r *http.Request) {
 			matchers[key] = v
 		}
 	}
-	res, err := a.d.MetricsQuery(metric, matchers, start.UnixMilli(), end.UnixMilli(), step.Milliseconds())
+	answer, err := a.d.MetricsQuery(r.Context(), metric, matchers, start.UnixMilli(), end.UnixMilli(), step.Milliseconds())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	res := answer.Series
 	// No data under a name the catalog does not define is a misspelt metric,
 	// not an empty window: say so, with the names it is closest to. Data
 	// under any name is answered, catalogued or not.
-	if len(res) == 0 && a.d.Monitor != nil {
+	if len(res) == 0 && !answer.Partial && a.d.Monitor != nil {
 		if similar, known := similarMetrics(a.d.Monitor.Metrics(), metric); !known {
 			writeProductError(w, http.StatusBadRequest, ErrorMetricUnknown, "unknown metric "+metric+"; similar: "+strings.Join(similar, ", "),
 				map[string]any{"metric": metric, "similar": strings.Join(similar, ", ")})
@@ -67,7 +68,21 @@ func (a *apiHandlers) metricsQuery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.nameSeries(res)
-	writeJSON(w, http.StatusOK, dto.NewList(res))
+	writeJSON(w, http.StatusOK, MetricsSeries{List: dto.NewList(res), Coverage: answer.Coverage})
+}
+
+// MetricsAnswer is a range query's series and the members it covers.
+type MetricsAnswer struct {
+	Series []dto.MonitorSeries
+	dto.Coverage
+}
+
+// MetricsSeries is GET /metrics/query's answer: the series, one per label
+// set, and the members whose samples are in them. A member that did not
+// answer leaves a gap in the series, not zeros.
+type MetricsSeries struct {
+	dto.List[dto.MonitorSeries]
+	dto.Coverage
 }
 
 // nameSeries adds display-only labels to the series of an answer: node_name

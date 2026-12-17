@@ -56,9 +56,15 @@ This ADR opens nothing new: only the core renders the drop-in's content, and the
 Implemented: the rendering of the drop-in and the install hook (`internal/server/cli/host_identity.go`), the reader (`internal/server/hostidentity`), the read once at server start (`internal/server/cli/main.go`), the removal of the old mechanism, and the test that runs these steps as root and checks the service account's rights (`TestHostIdentityDropInAsRoot`, another unit's copy directory of another service group left alone included; it runs the steps split at blanks, not through systemd's own tokenizer, and on no particular systemd version). Both CIs run it as root in strict mode (`GPUWORKS_TEST_STRICT=1`, so a missing root fails rather than skips): GitLab's `core-test` job runs as root itself; GitHub's `test` job, in its first shard, has the runner account build the test binary and runs it with `sudo`.
 
 <!-- translation-source-sha256: 0f79afd925bf4eeb7c9d48deae60439678627b359b29ee305b228f9aee7c7f7b # ADR 0092: The Host Identity's Root Pre-start Steps Run Only System Tools, Never the Server Binary -->
+
 <!-- translation-source-sha256: 282b69fc9ebb9afc94f505a2ca635fab6e38fd9371ef5660f4343185a1207657 ## Background -->
+
 <!-- translation-source-sha256: f632a847ef442b1faa28c0cd7b43cb8c3d4a2b3645d20a3d9f5f4875896ceda6 ## Decision -->
+
 <!-- translation-source-sha256: 33b9106692759cf91a9159bf88459fdb2fa981783c3f38fd1b41a41f5d588dff ## Extension level -->
+
 <!-- translation-source-sha256: 2d0c76d70a84a7265d7aeb8459f4e926365d3165842083ee7e832d2b84a8d831 ## Trade-offs -->
+
 <!-- translation-source-sha256: 8e88c2fc33e159a399d29e7cd217c7d4e089b9c8a4ed6968b2436bebd7f5e3c2 ## Consequences -->
+
 <!-- translation-source-sha256: 6cf15bc49904a85707e83960ce0fca3efb3351689bbed35d2d60c695e22a6737 ## Implementation status -->

@@ -23,6 +23,30 @@ The KV cache stores keys and values for tokens in request history. Sleep discard
 
 L2 has no setting to choose which disk to use. Wake still reads the model directory mounted by the deployment. If NFS is unavailable, rereading may stall or fail.
 
+> [!WARNING] Host memory and model-directory availability requirements
+> - **L1 sleep** requires host RAM to hold offloaded weights (typically 1.4–1.9× weight size); if available memory is insufficient, the server returns `409 SLEEP_HOST_MEMORY_INSUFFICIENT` and you should use L2.
+> - **L2 sleep** reloads weights from the mounted model directory on wake; if NFS is offline or unmounted, wake can stall or fail.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client / Operator
+  participant GW as Gateway & Controller
+  participant A as Node Agent
+  participant E as vLLM Instance
+  C->>GW: Issue sleep (L1/L2, wait/abort)
+  GW->>GW: Stop dispatching new traffic
+  GW->>A: Forward sleep command
+  A->>E: Drain in-flight requests and free VRAM (L1 to RAM / L2 discard)
+  E-->>GW: State becomes asleep (container stays running)
+  Note over C,E: When a new request arrives with wake-on-request enabled
+  C->>GW: POST /v1/chat/completions
+  GW->>A: Hold request and issue wake command
+  A->>E: Restore weights and KV cache (L1 ~2.5s / L2 reload from disk)
+  E-->>GW: Instance ready
+  GW->>E: Release held request and stream response
+```
+
 ## What Happens to In-Flight Requests During Sleep
 
 Choose an option in the sleep confirmation page:
@@ -151,6 +175,7 @@ Details of yielding:
 
 - Occupants sleep at L1 by default; when the host memory of their node cannot hold L1, the platform switches to L2 automatically. Use `yield_level=2` to ask for L2 directly. `yield_level=1` is the yield policy's `auto`: L1 first, falling back to L2, and the yielding wake is not refused because L1 does not fit; a yield and a yielding wake follow the same rule.
 - If any occupant cannot sleep (a deployment that is not sleep-capable, the last awake role of a PD deployment, or a card held by a process outside the platform), the whole request is refused with 409 `WAKE_YIELD_BLOCKED` (`occupants` lists the names) and nothing changes.
+- If an occupant that has to give way was itself just woken and its wake has not landed, the request is refused with 409 as well, code `SLEEP_WAKE_IN_FLIGHT` (its `waited_sec` parameter is how many seconds its wake has waited, `limit_sec` how long a wake has to land), and nothing is put to sleep; wait for it to wake and try again. Putting a replica to sleep by hand while it is still waking gets the same code; putting the whole deployment to sleep holds back only the replicas still waking and puts the others to sleep, and the console says how many were held back and why. A wake not landed within 10 minutes counts as failed (the timeline records `WAKE_NOT_LANDED`), and the sleeps after it go ahead.
 - A deployment put to sleep follows its own yield policy: one whose policy is not never yields is woken by a request and takes its cards back by the rules (as with the platform's own yield, one yielding wake does not drop it out of the turn-taking); one that never yields stays in held sleep and, unless a schedule says otherwise or someone wakes it, does not wake up by itself. The timeline records `YIELDED_FOR_WAKE`, whose `wake_on_request` parameter says which of the two it is; the result message in the UI lists them separately too.
 
 Once waiting starts, the waiting instances' hold is cleared: they are meant to be awake, so a request that arrives while they wait is held by the gateway for that wake, and the residency arbiter may make room for it under the yield policies, instead of getting a 503 (before, the hold stayed until the wake landed). Instances not in this wake keep their holds.
@@ -188,13 +213,25 @@ When one instance fails to sleep, only its own desired state and any still-activ
 - Stopping an instance differs from sleep: stop actually stops and removes the running container. Click **Start** in deployment details (`POST /api/v1/deployments/{id}/start`) to recover.
 
 <!-- translation-source-sha256: 08c97b9f46bfe9a8b1db54975f8541a892d916a877caa6026374d2b158397abc # Sleep and Wake Operations -->
-<!-- translation-source-sha256: aee82febe4ad2bb01f40b34913247a7259ce9e47b7c8713a61fbe612d04287a6 ## Two Levels -->
+
+<!-- translation-source-sha256: 03e1d8ca71f273047770c7461ce469e2c2e37f70a4f4b87d58b814f517e96ead ## Two Levels -->
+
 <!-- translation-source-sha256: 57d4b8d83c57417d18ea01e14b781a6bf53fdd6c6d3a468d9117805d2d91389b ## What Happens to In-Flight Requests During Sleep -->
+
 <!-- translation-source-sha256: 511172006e1d718c4b0d3f3fc2ecc3ca4a89a385af612e4795a5042b9a8f6cf4 ## Put an Entire Deployment to Sleep -->
+
 <!-- translation-source-sha256: 45afaf25004af0333ea370473277c050e99ca8c4f4015bdb1d758c4824877e63 ## Confirming That a Deployment Is Asleep -->
+
 <!-- translation-source-sha256: 3e697c28a82b270cdf215faccd830bc1a833ea07fee25e8f82dc565389bc11cd ## Partial Sleep: Replicas and PD Roles -->
+
 <!-- translation-source-sha256: 5094299b8e76a6614cbae1adf38e9c6d3943e3b9ed5a8a25005262e9c9cb175b ## Host Memory Check Before L1 Sleep -->
+
 <!-- translation-source-sha256: 1597a6f000b1b1c5d8f42ded63c2d100532c260f72b37797b576b0e65a67fd80 ## What the GPU Can Do After Sleep -->
+
 <!-- translation-source-sha256: 429e30b3456894eaaa49950c7f2247b237aeff858d8b490f82b263077d603105 ## Wake -->
-<!-- translation-source-sha256: e43452f23297cd87ce66ba2d6952f265c267943b3aa767277380afb1e7dd74ed ### Wait or Yield When It Does Not Fit -->
+
+<!-- translation-source-sha256: dd3bbc936eaa29ee801e3695cfe58ad7faa58d88355ebed4f67806765abd7564 ### Wait or Yield When It Does Not Fit -->
+
 <!-- translation-source-sha256: 3a1a8bf02970cc5000540d3a63c8a591f8a264eb111301e9e8ff3134170521ce ## Limitations -->
+
+<!-- translation-localized-code-block: 1659ebb39abe9fe48407ed374617ee63e8e070163ef3d65c2ea6a48fe4afcb00 5b4be8d28a1df0896d120cef699398ecd89b40e7473b79f7b438ee85a96645c5 -->

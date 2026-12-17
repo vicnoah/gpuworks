@@ -36,6 +36,11 @@ func (f *fakeCatalogTemplates) Export(_ context.Context, id uint, includeEnv []s
 
 func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handler, string, string) {
 	t.Helper()
+	return catalogTemplateRouterWithSnapshot(t, exporter, "")
+}
+
+func catalogTemplateRouterWithSnapshot(t *testing.T, exporter CatalogTemplates, snapshot string) (http.Handler, string, string) {
+	t.Helper()
 	st, err := store.Open(memdb.DSN(t, ""), bus.New())
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +52,7 @@ func catalogTemplateRouter(t *testing.T, exporter CatalogTemplates) (http.Handle
 	// exporter does (ADR 0099 decision 6), so deployment 7 is a row. A test
 	// that builds the router twice opens the same database again.
 	if _, err := st.InTenant(store.DefaultTenantID).Deployment(7); errors.Is(err, store.ErrNotFound) {
-		if _, err := createDeployment(st, &store.Deployment{ID: 7, Name: "exported", ServedName: "exported"}); err != nil {
+		if _, err := createDeployment(st, &store.Deployment{ID: 7, Name: "exported", ServedName: "exported", CatalogSelectionSnapshot: snapshot}); err != nil {
 			t.Fatal(err)
 		}
 	} else if err != nil {
@@ -221,5 +226,48 @@ func TestInferenceTemplateDeleteRequiresAdministrator(t *testing.T) {
 		if code != tc.status {
 			t.Errorf("%s delete = %d %s, want %d", tc.role, code, body, tc.status)
 		}
+	}
+}
+
+func TestCatalogTemplateAttachmentRequiresTemplateManagement(t *testing.T) {
+	exporter := &fakeCatalogTemplates{out: dto.CatalogTemplateExport{Package: []byte("package")}}
+	// As persisted by deploy.CatalogSelection.Encode for an attached file.
+	router, member, admin := catalogTemplateRouterWithSnapshot(t, exporter, `{"runtime_assets":[{"file":"init.py"}]}`)
+	const path = "/api/v1/deployments/7/catalog-template"
+	if code, body := callRouter(t, router, member, http.MethodPost, path, "{}"); code != http.StatusForbidden || strings.Contains(body, "package_base64") {
+		t.Fatalf("unexpected member response %d", code)
+	}
+	if len(exporter.calls) != 0 {
+		t.Fatal("member triggered a probe before authorization")
+	}
+	code, body := callRouter(t, router, admin, http.MethodPost, path, "{}")
+	var out dto.CatalogTemplateExport
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil || string(out.Package) != "package" {
+		t.Fatalf("admin export %d", code)
+	}
+	// Pin the public key and the padded base64 encoding independently of
+	// the Go field tag used to decode the response above.
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &wire); err != nil || string(wire["package_base64"]) != `"cGFja2FnZQ=="` {
+		t.Fatalf("attachment wire value = %s, error = %v", wire["package_base64"], err)
+	}
+}
+
+func TestCatalogTemplateChecksPackageAfterSnapshotChanges(t *testing.T) {
+	// The second read sees a package that the first snapshot did not have.
+	exporter := &fakeCatalogTemplates{out: dto.CatalogTemplateExport{Package: []byte("package")}}
+	router, member, _ := catalogTemplateRouter(t, exporter)
+	code, body := callRouter(t, router, member, http.MethodPost, "/api/v1/deployments/7/catalog-template", "{}")
+	if code != http.StatusForbidden || len(exporter.calls) != 1 || strings.Contains(body, "package_base64") {
+		t.Fatalf("unexpected member response %d, calls %d", code, len(exporter.calls))
+	}
+}
+
+func TestCatalogTemplateUnreadableSnapshotDoesNotStartExport(t *testing.T) {
+	exporter := &fakeCatalogTemplates{}
+	router, member, _ := catalogTemplateRouterWithSnapshot(t, exporter, `{"runtime_assets":`)
+	code, _ := callRouter(t, router, member, http.MethodPost, "/api/v1/deployments/7/catalog-template", "{}")
+	if code != http.StatusInternalServerError || len(exporter.calls) != 0 {
+		t.Fatalf("invalid selection: response %d, calls %d", code, len(exporter.calls))
 	}
 }

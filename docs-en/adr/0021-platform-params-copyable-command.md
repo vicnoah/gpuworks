@@ -22,6 +22,9 @@ The result makes the flag column untruthful: `/engines` would claim that a key i
 - First example: `kv_disk_limit_gib` (disk KV cache capacity limit, in GiB), marked `Automatic`. When unset, it is twice the GPU memory occupied by model weights; you can enter a value manually.
 
 <!-- translation-source-sha256: 274e2185a23d4442fbb8c8fdb2b362d3e28ec422e52a5543368900994751a153 # ADR 0021: Separate Platform Parameters From Engine Parameters—Displayed Commands Must Run When Copied -->
+
 <!-- translation-source-sha256: 7acb6e0a69227ad4eb2dd1985afadc6ab3952d1819130ecdccef130725c05aee ## Context -->
+
 <!-- translation-source-sha256: 459803812c85e483abf42303ef9717177219d2daa19443fefb2ccbdcf13ec739 ## Decision -->
+
 <!-- translation-source-sha256: 2faeb545846bc28eee8917b2776a8e14bad3e2cd5beeb0685f0987a1f076fe38 ## Consequences -->

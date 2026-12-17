@@ -22,6 +22,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/cluster/identity"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -62,7 +63,7 @@ func (f *restartMaterialFixture) grant(ctx context.Context) (uint64, []store.Clu
 }
 
 func (f *restartMaterialFixture) check(ctx context.Context) (store.MaterialManifestRecord, error) {
-	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, slices.Clone(f.members), f.grant)
+	return checkMaterialReplicationRestartWithGrant(ctx, f.root, f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, slices.Clone(f.members), nil, f.grant)
 }
 
 func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixture {
@@ -178,8 +179,8 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 		}
 	}
 	if fault == "published-logo" {
-		// A model logo the source already published, as after a completed
-		// pass that followed the model's registration.
+		// A model logo this member holds, referenced before its publication;
+		// no manifest lists it (ADR 0148 decision 2).
 		body := []byte("restart published model logo")
 		name := materialTestDigest(body) + ".png"
 		bodies["model-logos/"+name] = body
@@ -190,7 +191,7 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 	for name, body := range bodies {
 		write(filepath.Join(f.root, name), body)
 	}
-	inventory, err := InspectRequiredMaterials(t.Context(), f.root, f.st)
+	inventory, err := inspectTrustRootMaterials(t.Context(), f.root, f.st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,13 +229,17 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 		f.receivers = append(f.receivers, receiver)
 		replicas := map[string]string{}
 		for _, file := range manifest.Files {
-			body, err := os.ReadFile(paths[file.SHA256])
+			body, err := os.ReadFile(filepath.Join(f.root, file.Path))
 			if err != nil {
 				t.Fatal(err)
 			}
-			canonical := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
-			write(canonical, body)
-			replicas[file.SHA256] = canonical
+			// No member holds a canonical copy of the master key or the
+			// member identity (ADR 0148 decision 1).
+			if !memberdata.Secret(file.Class) {
+				canonical := filepath.Join(receiver.root, file.SHA256[:2], file.SHA256)
+				write(canonical, body)
+				replicas[file.SHA256] = canonical
+			}
 			if file.Class != MaterialMemberIdentity {
 				write(filepath.Join(root, file.Path), body)
 			}
@@ -287,9 +292,6 @@ func newRestartMaterialFixture(t *testing.T, fault string) *restartMaterialFixtu
 				return
 			}
 			checked, err := verifyReceivedMaterialManifestBytes(r.Context(), f.st, receiver, f.expected, current)
-			if err == nil {
-				err = checkMaterialConsumerReferences(r.Context(), f.st, receiver, checked)
-			}
 			if err == nil {
 				err = checkInstalledMaterialManifest(r.Context(), receiver, checked)
 			}

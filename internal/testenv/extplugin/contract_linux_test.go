@@ -32,7 +32,7 @@ import (
 // appMounts are the routes a running server adds to the API's own
 // inventory for the dependencies it wires (the console, the gateway, the
 // playground's proxy, the install script), every method of each.
-var appMounts = []string{"/*", "/v1/*", "/api/v1/playground/v1/*", "/install.sh"}
+var appMounts = []string{"/*", "/v1/*", "/serve/*", "/api/v1/playground/v1/*", "/install.sh"}
 
 // With nothing installed the server is the community server: the API's
 // golden route inventory (plugin administration among it) plus only the
@@ -54,7 +54,7 @@ func TestContractNothingInstalledIsTheCommunityServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all)-len(got) != 3*10+1 || !slices.Equal(got, want) {
+	if len(all)-len(got) != 4*10+1 || !slices.Equal(got, want) {
 		t.Fatalf("routes with nothing installed differ from the community routes:\n%s\nvs\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	status, body := sv.do(http.MethodGet, "/api/v1/console/manifest", nil)

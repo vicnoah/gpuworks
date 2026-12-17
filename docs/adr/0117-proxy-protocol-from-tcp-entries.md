@@ -53,6 +53,10 @@ server 有三处要知道客户端是谁：登录失败限流（按客户端地�
 
    leader 收到后把它们放进请求上下文，`ClientAddr`、`PeerAddr`、`Origin` 直接取用，`Peer` 对这个请求一律为假：任何转发头都不再按 leader 自己的名单判一次。转发出去的 `X-Forwarded-*` 本来就被 `Rewrite` 删掉，leader 也不依赖它们。这六个成员通道头和原有的一样，公共端收到时先删掉（客户端伪造不了），leader 服务前也删掉；算出的来源不是纯 `http(s)://host` 时（HTTP/1.0 不带 Host、可信代理给的 `X-Forwarded-Host` 是逗号列表），成员不发来源头，leader 按请求的 Host 与 TLS 标记自己算，与请求直接落到 leader 时一样；leader 收到的来源头不是纯来源时同样忽略，不回 400。agent 会话中继只带 agent 地址，leader 把它当作客户端，同样不再按自己的名单判。
 
+   **控制台管理请求的代理身份（修订）。** 接收连接的成员在公共入口清除客户端带来的成员通道头，重新设置 `X-Gpuworks-Member-Remote-Addr`，第一个值仍是请求的 `RemoteAddr`。仅当直接对端是可信 HTTP 代理（含 ADR 0049 的同机连接器）时，它才追加第二个值 `trusted-http-proxy`。滚动升级时，旧成员也会覆盖这个头，旧 leader 只读第一个值。另起一个头会让旧成员把它不认识的客户端字段转给新 leader。新 leader 仅在已认证的成员通道上读取这个标记，用于管理请求的来源校验；对成员转发请求调用 `Peer` 仍返回假。
+
+   管理写请求遇到 `Sec-Fetch-Site: same-site` 或 `cross-site` 时一律拒绝，即使两个来源相同。浏览器提供有效的 `Origin` 时，服务端按协议、主机和有效端口与观察到的来源比对。如果代理改写地址导致比对失败，只有经可信 HTTP 代理的请求可使用后备规则。浏览器明确标记 `same-origin` 时通过。浏览器未发送 `Sec-Fetch-Site` 时，其来源须与 `trusted_origins` 中一项精确匹配。四层入口转来的请求没有这项代理身份。
+
 8. **修订 [ADR 0049](0049-expose-trusts-same-host-connector.md) 决策 3。** "只有一份信任判断"改为两层，各一份：
    - 四层：`proxy_protocol_from` 决定谁的 PROXY 头指名客户端，在连接层判定一次；
    - 七层：`auth.ProxyTrust`（`trusted_proxies` 与 expose 期间的同机信任）决定谁的转发头被采信，控制台的来源与 Secure Cookie、限流、访问日志与 hub 共用它（hub 的 agent 来源改为直接用 `ClientAddr`，不再自己走一遍 `X-Forwarded-For`）；

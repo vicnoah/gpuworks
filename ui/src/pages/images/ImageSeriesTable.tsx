@@ -11,7 +11,8 @@ import { Tooltip } from "../../components/ui/tooltip";
 import { useVendorDictionary } from "../../hooks/useVendorDictionary";
 import { ConfirmPopover } from "../../ui-kit/ConfirmPopover";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
-import { compareVendors, vendorFallbackName } from "../../vendors";
+import { compareVendors } from "../../vendors";
+import { vendorName } from "../../vendorName";
 
 type Props = {
   rows: ImageSeries[];
@@ -30,7 +31,7 @@ export default function ImageSeriesTable({ rows, loading, updatedAt, onRefresh, 
   const { t: tc } = useTranslation("common");
   const vendors = useVendorDictionary();
   const vendorLabel = useCallback(
-    (vendor: string) => tc(`vendor.${vendor}`, { defaultValue: vendorFallbackName(vendor) }),
+    (vendor: string) => vendorName(vendor, tc),
     [tc, vendors],
   );
   const [query, setQuery] = useState("");
@@ -94,12 +95,11 @@ export default function ImageSeriesTable({ rows, loading, updatedAt, onRefresh, 
       onFilter: (value, row) => row.framework === value,
       render: (_value, row) => row.framework || "—",
     },
-    { key: "version_count", title: t("seriesTable.column.count"), width: 100, align: "right", sortValue: (row) => row.version_count, render: (_value, row) => row.version_count },
+    { key: "version_count", title: t("seriesTable.column.count"), width: 100, sortValue: (row) => row.version_count, render: (_value, row) => row.version_count },
     {
       key: "coverage",
       title: t("seriesTable.column.coverage"),
       width: 120,
-      align: "right",
       sortValue: (row) => row.present_nodes,
       render: (_value, row) => `${row.present_nodes} / ${row.total_nodes}`,
     },

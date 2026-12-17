@@ -63,9 +63,16 @@ func (c Claims) InDefaultTenant() bool {
 	return c.TenantID == 0 || c.TenantID == DefaultTenantID
 }
 
-// Ceiling is the role ceiling's answer for the caller and action a.
+// Ceiling is the role ceiling's answer for the caller and action a. A
+// caller outside the default tenant is also held to the tenant action
+// allowlist (OpenToTenants): an action not on it is CeilingActionNotAllowed,
+// before its level is asked, as a platform action is.
 func (c Claims) Ceiling(a Action) Ceiling {
-	return RoleCeiling(c.Role, c.InDefaultTenant(), a.Scope(), a.Level())
+	defaultTenant := c.InDefaultTenant()
+	if !defaultTenant && !OpenToTenants(a) {
+		return CeilingActionNotAllowed
+	}
+	return RoleCeiling(c.Role, defaultTenant, a.Scope(), a.Level())
 }
 
 // May reports whether the caller may take action a: within its role

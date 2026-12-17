@@ -64,6 +64,12 @@ type Combined struct {
 	// read; nil when no row is in force.
 	countRows   map[string]countlimit.Limit
 	countLimits *countlimit.Limits
+
+	// tenantCapacity is the lowest tenant capacity of every owner, which
+	// the creation of a tenant reads: the core's default (only the default
+	// tenant, tenantCapacityNotSet) when no owner's table is in force, nil
+	// when the tables in force set none.
+	tenantCapacity *TenantCapacity
 }
 
 // capacitySnap is the core capacity selection's last outcome: the caps it
@@ -124,6 +130,7 @@ type Evaluator interface {
 	Banners(admin bool) []Banner
 	ActionRestrictions() *auth.ActionRestrictions
 	CountLimits() *countlimit.Limits
+	TenantCapacity() *TenantCapacity
 }
 
 var _ Evaluator = (*State)(nil)
@@ -139,6 +146,48 @@ func (s *State) ActionRestrictions() *auth.ActionRestrictions { return s.cur.Loa
 // path and the write checks read them through countlimit.Counter; nil
 // limits nothing.
 func (s *State) CountLimits() *countlimit.Limits { return s.cur.Load().countLimits }
+
+// TenantCapacity is the tenant capacity in force (ADR 0136 decision 11.4):
+// at most Max tenants, the default tenant counted, and the pre-built
+// refusal of a creation past it, the pushing owner's notice or the core's
+// own when no owner's table is in force. NotRead: this member's term has
+// not read pushed state back yet, so the capacity is not known and every
+// creation is refused with Refuse (TENANT_CAPACITY_NOT_READ), to be tried
+// again.
+type TenantCapacity struct {
+	Max     int64
+	Refuse  *messages.ProductError
+	NotRead bool
+}
+
+// The core's tenant capacities (ADR 0136 decision 11.4, amended
+// 2026-12-13), pre-built so the read allocates nothing.
+var (
+	// tenantCapacityNotSet holds the installation to its default tenant
+	// while no owner's tenant capacity table is in force.
+	tenantCapacityNotSet = &TenantCapacity{Max: 1,
+		Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotSet, messages.TenantCapacityNotSetFallback, nil)}
+	// tenantCapacityNotRead refuses every creation until the term has read
+	// pushed state back.
+	tenantCapacityNotRead = &TenantCapacity{NotRead: true,
+		Refuse: messages.NewProductError(messages.ErrorTenantCapacityNotRead, messages.TenantCapacityNotReadFallback, nil)}
+)
+
+// TenantCapacity is the tenant capacity in force (ADR 0136 decision 11.4),
+// every owner's combined by the lowest: two atomic loads. The creation of a
+// tenant and the tenant list read it. It is the core's default, only the
+// default tenant, while no owner's table is in force, and nil when the
+// tables in force set none. Until this member's leadership term has read
+// pushed state back (Run), the snapshot it holds may be one an earlier
+// term on another member has since replaced, so it answers NotRead
+// instead: a creation fails closed for that moment rather than being
+// judged against a capacity that may be stale or absent.
+func (s *State) TenantCapacity() *TenantCapacity {
+	if !s.readBack.Load() {
+		return tenantCapacityNotRead
+	}
+	return s.cur.Load().tenantCapacity
+}
 
 // Availability answers featuregate.Source: one atomic load and one map
 // lookup. A key no installed package answers for is locked with

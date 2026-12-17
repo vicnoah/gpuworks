@@ -696,7 +696,7 @@ func TestNodeListCarriesTheGeneratedSystemLabels(t *testing.T) {
 		// The default local storage applies to every node.
 		"gpuworks.ai/storage=" + strconv.FormatUint(uint64(n.store.DefaultLocalStorageID()), 10) + "|default|",
 		"gpuworks.ai/storage-sync-network=management|Management network|networks:management.name",
-		"gpuworks.ai/vendor=nvidia|NVIDIA|common:vendor.nvidia",
+		"gpuworks.ai/vendor=nvidia|NVIDIA|vendor:nvidia",
 	}
 	if !reflect.DeepEqual(rendered, want) {
 		t.Fatalf("system labels =\n%s\nwant\n%s", strings.Join(rendered, "\n"), strings.Join(want, "\n"))

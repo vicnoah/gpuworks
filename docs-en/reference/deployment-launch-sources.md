@@ -26,6 +26,29 @@ The image itself is only a runtime artifact: the image catalog provides no launc
 
 ## Layers at a Glance
 
+```mermaid
+flowchart TB
+    subgraph Server["Control Plane Merge Point: deploy.ResolveLaunch (Preview == Sent)"]
+        direction TB
+        L1["1-3. Engine Baseline + Parameter Dictionary + GPU Dialect Fallbacks"]
+        L2["4-5. Scheduler-Derived Values + Template Spec (args / env / shm / docker_args)"]
+        L3["6-7. Topology Injection (Multi-node / PD / RDMA, Platform-Owned) + Finalization"]
+        L4["8-9. User Input (Fields / extra_args) + Container Overrides (env / mounts / shm / mode)"]
+        L1 --> L2 --> L3 --> L4
+    end
+    Spec["proto.ResolvedLaunch\n(Serialized into Instance.DesiredStateJSON)"]
+    subgraph Node["Compute Node Execution"]
+        direction TB
+        L10["10. Agent Injection: Model Mounts / Pre-start Wrapper / Device & dGPU Env (Overrides All)"]
+        L11["11. Runtime Assembly: Fixed docker run Flags (--name / --restart / --network)"]
+        L10 --> L11
+    end
+    L4 --> Spec --> L10
+```
+
+> [!TIP]
+> **Precedence at a glance**: Ordinary arguments and environment variables resolve as **User overrides > Template spec > Engine baseline** (conflicting values return `LAUNCH_CONFIG_CONFLICT`). **Topology PD connectors, agent device/dGPU environment variables, and fixed runtime flags** are platform-owned and cannot be overridden.
+
 The layers are listed in merge order. Later layers generally override earlier ones; entries marked "fill in missing values" or "platform-owned" follow their own rules:
 "fill in missing values" takes effect only if the item is not yet set; override restrictions for "platform-owned" items are described in the corresponding row.
 
@@ -47,7 +70,7 @@ The layers are listed in merge order. Later layers generally override earlier on
 
 | Engine | Command | Baseline Env |
 |---|---|---|
-| vLLM | `vllm serve <model-path>`, `--host 127.0.0.1`, `--port`, `--served-model-name` (the deployment alias; the model path `/model` when no alias is set; omitted when headless); `--tensor-parallel-size` is always injected, and `--pipeline-parallel-size` is injected when greater than 1 | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `VLLM_HOST_IP=127.0.0.1`, `GLOO_SOCKET_IFNAME=lo`, `NCCL_SOCKET_IFNAME=lo` |
+| vLLM | `vllm serve <model-path>`, `--host 127.0.0.1`, `--port`, `--served-model-name` (the deployment alias; the model path `/model` when no alias is set; omitted when headless); `--tensor-parallel-size` is always injected, and `--pipeline-parallel-size` is injected when greater than 1 | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `VLLM_HOST_IP=127.0.0.1`, `GLOO_SOCKET_IFNAME=lo`, `NCCL_SOCKET_IFNAME=lo` (single-node non-PD Ascend uses `HCCL_SOCKET_IFNAME=lo` and `TP_SOCKET_IFNAME=lo` without `NCCL_SOCKET_IFNAME`; Apple uses `GLOO_SOCKET_IFNAME=lo0` without `NCCL_SOCKET_IFNAME`) |
 | SGLang | `python -m sglang.launch_server --model-path … --tp-size --pp-size --host --port --served-model-name` (all in the entrypoint; `--served-model-name` as for vLLM) | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` |
 | callable | `gpuworks-callable` (usually replaced by the template entrypoint); argv contains only template and user arguments. The template places platform facts using variables such as `${MODEL_PATH}`, `${API_HOST}`, and `${API_PORT}` (ADR 0036) | Same as above, with template env merged in |
 
@@ -220,6 +243,9 @@ evaluation warns with `MANUAL_COMMAND_PORT_UNSTATED` or `MANUAL_COMMAND_PORT_TAK
 | `docker_args` | Appended to `docker run` in order, after the template spec's own `docker_args`; the final arguments also include platform-appended RDMA options and `--ulimit memlock=-1:-1` from the template spec's `memlock_unlimited`; see "The three-layer order of docker run arguments" | See the table below |
 | `entrypoint_display`, `cmd_display`, `command_mode`, `command_includes_preparation` | See command modes | — |
 
+Declare extra mounts in `container_overrides.extra_mounts`. If NFS is already mounted on the compute node, set `host_path` to its absolute path on that node and `container_path` to the path inside the container.
+Preview, create and edit reject `container_overrides.mounts` or a mount row's `storage` with `REQUEST_FIELD_MISPLACED`. The `params.field` and `params.use` values give the rejected and supported paths. Edit drafts for existing deployments omit these ignored fields and keep the effective mount settings.
+
 ### `/dev/shm` Size
 
 vLLM puts the CPU memory tier (dictionary parameter `kv_offloading_size`, in GiB) in `/dev/shm`. The required space equals the entire memory tier
@@ -227,6 +253,17 @@ vLLM puts the CPU memory tier (dictionary parameter `kv_offloading_size`, in GiB
 If the container's `/dev/shm` is smaller, the engine exits at startup with `Insufficient space in /dev/shm`. Therefore, `ResolveLaunch`
 derives the size using the following rules. `cpu_bytes_to_use` in `--kv-transfer-config` reads the same value used here
 (`deploy.KVCPUTierBytes`):
+
+```mermaid
+flowchart LR
+    IPC{"docker_args has\n--ipc=host?"}
+    IPC -->|Yes| Host["Share host /dev/shm\n(omit --shm-size)"]
+    IPC -->|No| Explicit{"Deployment sets\nshm_bytes?"}
+    Explicit -->|Yes| Check{"shm_bytes >=\nKV CPU tier?"}
+    Check -->|No| Err["Reject: SHM_BELOW_KV_CPU_TIER"]
+    Check -->|Yes| UseExp["Use explicit shm_bytes"]
+    Explicit -->|No| Derive["Take max:\nmax(16 GiB + KV CPU tier, template shm_bytes)"]
+```
 
 | Situation | `/dev/shm` |
 |---|---|
@@ -258,6 +295,9 @@ Some engines need to lock large amounts of host memory into RAM (for example, De
 - The spec value is saved with the deployment's spec snapshot; later template changes do not affect existing deployments.
 
 ### Container CPU and Memory Limits
+
+> [!NOTE]
+> **Three-layer fallback and sentinel values**: Limits resolve in order **Deployment (`container_resources`) > Template spec snapshot > Site default (per-card × GPU count) > Unlimited**. At any layer, `0` inherits the next layer and `-1` explicitly disables the limit. Do not pass `--cpus` or `--memory` in `docker_args` (rejected with `DOCKER_ARG_USE_RESOURCE_FIELD`).
 
 The container's CPU limit (a CFS quota in millicores, not pinning) and its hard memory limit each take the first layer that states a value: deployment > template spec snapshot > site default > none ([ADR 0121](../adr/0121-container-cpu-and-memory-limits.md)). In every layer `0` inherits the next one, `-1` is an explicit no limit, and a value below `-1` returns `CONTAINER_LIMIT_INVALID` (`params.resource` is `cpu` or `memory`; a template spec is refused on import with `CATALOG_CPU_LIMIT_INVALID` / `CATALOG_MEMORY_LIMIT_INVALID`). The deployment layer is the create and edit request's `container_resources` (an edit that leaves it out keeps it, see the [API reference](api.md)), the template layer is the spec's `cpu_limit_millis` and `memory_limit_bytes`, and the site default is the per-card value of the `container_resources` setting times the instance's cards, an instance without cards counting as one. The evaluation response's `resources` shows the result.
 
@@ -447,30 +487,61 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 - [Deploy Models](../how-to/deploy-models.md), [Multi-Node Inference](../how-to/multi-node-inference.md), [PD Disaggregation](../how-to/pd-disaggregation.md)
 
 <!-- translation-source-sha256: 80866c720eec3704f4c4c35ffc04a92217177fb0b31d16cecacdc779a5aeff4e # Deployment Launch Parameter Sources -->
+
 <!-- translation-source-sha256: 5e99ba37c02aaf654a4b3ad3f0eca30d3c09def5f30a817d9f402eecc7c97de3 ## Single Source of Truth and Two Boundaries -->
-<!-- translation-source-sha256: 95c975c07050d8ba781c9f7cda7799ad97f144a4ff19fdd8a289212d1504994c ## Layers at a Glance -->
-<!-- translation-source-sha256: 6a2fcc27cc96f75659122ac47beb16d3203191e8bf1c23d8bb092637a6a6e244 ## Engine Baseline -->
+
+<!-- translation-source-sha256: 06acb1e6fa3992a750086ab5f3a508059db6a93e29da7f766f08e97ab8295c5c ## Layers at a Glance -->
+
+<!-- translation-source-sha256: a5701ae039f6c510d32da1bfa3e2cbcf6285cd357913b0987a7d98740f36f1de ## Engine Baseline -->
+
 <!-- translation-source-sha256: 9182790a3584e17825946558804ae1cd8b359c45ed587d55eed89ba31d31ccbf ## Parameter Dictionary -->
+
 <!-- translation-source-sha256: 6b487cfe74683ab95af8bc04b27fb4752ce73fe017067ca7c72532f40aa10050 ## GPU/Chip Dialects -->
+
 <!-- translation-source-sha256: 9680430205c7f1f6a48b9522e102381f0670171b97e4894feaaad023b7aa5985 ## Scheduler-Derived Values -->
+
 <!-- translation-source-sha256: 12100def49e9995ce68f3fc71fa0df9030f0c16391bedf769b684010b6ada18c ## Inference Template Specs -->
+
 <!-- translation-source-sha256: b72681d90b73277c964104e81d249d128b93e6178482fbb22e8aac033ac02133 ## Topology -->
+
 <!-- translation-source-sha256: b6b39ba843a7c8fd6f321f4105e02fbcf504073d1f642472825c08faa4db713f ### Multi-Node Peers File (`GPUWORKS_PEERS_FILE`) -->
+
 <!-- translation-source-sha256: 0fedf9b59e4bb3f5a97769e0acbb6cb1bdbf3c687a8935194dce04dd76b173e1 ## User Input and Container Overrides -->
+
 <!-- translation-source-sha256: a7595de5ab55ab4dc0ed406f98c2889ac44ca9472ae285c6f9b3049e14c949b4 ### Parameters -->
+
 <!-- translation-source-sha256: 536d15fca7a4b3981b4ac3936010f9e38fa801004d9afd0a2fdae6d800db4cbe ### Command Modes -->
-<!-- translation-source-sha256: 6ff242f687da796ded8d92c25a7446dd30ec4e438aae0c044e83c49272420f7b ### Container Override Fields -->
-<!-- translation-source-sha256: 7cc2b6f33347b0d9b66ba63c9c4a0fb6af8b5a417fdc665815d0d36051f8a48f ### `/dev/shm` Size -->
+
+<!-- translation-source-sha256: d1b10084dee37f3464b89b6431733bfeaf1b48124507a513139752e47d84b98c ### Container Override Fields -->
+
+<!-- translation-source-sha256: ebc0bbe8d8e2014e7059972042e4bc30016dcc3764faed0ea2e1e7639bdad8f5 ### `/dev/shm` Size -->
+
 <!-- translation-source-sha256: 48a7b71d1828df37d9707175d380a78ceddfc7234253976351bd0422b9d84871 ### Locked Memory (memlock) -->
-<!-- translation-source-sha256: f7477b3329db98d912ad95cf7ff04e3cce49afa299dcc0a42f6e51f1bf70cdf1 ### Container CPU and Memory Limits -->
+
+<!-- translation-source-sha256: c8b74df74c44aa1a132de024a9094858e376bdbc5880f3a8323d531c41e9d542 ### Container CPU and Memory Limits -->
+
 <!-- translation-source-sha256: eff371b0fb65c4ff21140a51c92e187284d66a31bf159ce7c23c8b83f580eed6 ### The three-layer order of docker run arguments -->
+
 <!-- translation-source-sha256: c030419fbac669d444e937e6a59a9ab381818dc1cdd03428c23a5d7f343f166c ### Disallowed Docker Arguments -->
+
 <!-- translation-source-sha256: acbc9c6908e312c1b2a3b3c5106c95e4bf6b9511665a6bf1c5020647865f72d2 ### Items That Take Host Access -->
+
 <!-- translation-source-sha256: 13ed96d4f837d2c998271123794b6045552ece0b226e2d96380f21679b47211e ### Environment Variables Vendor Runtimes Read -->
+
 <!-- translation-source-sha256: 99b335171c079ef2ccccf80c3e3dd11b85713797d865528d365392695d2b9565 ## Startup Wait Limit -->
+
 <!-- translation-source-sha256: 26d8436b6d37095616a101da2443a1ef6de6e162268e69fb1fe09d8f3e77b157 ## Environment Variable Layers -->
+
 <!-- translation-source-sha256: 5db8a885d66eb6f5288f23c22744d0c85031fbd017e3af540a33d47061712e2d ## Variable Expansion -->
+
 <!-- translation-source-sha256: 38e730186c44012ec302aafdf7bd2e7436355222231687e119dd6edd8177ef7d ## Agent Injection -->
+
 <!-- translation-source-sha256: 8726e92ccab82993e82b6a6784882697af08ee5e4c185866e0f9d09e50c13d99 ## Runtime Assembly -->
+
 <!-- translation-source-sha256: 7458cea11e4c8b0e87bcf9b6871c25b82d6f36953dc9b2116d085dc942761d5e ## Related Documentation -->
+
+<!-- translation-localized-code-block: af594284e9bbc173ba753a2a8321ab3e9e9f5582020b5b42d2653b07f58b9e17 cc0021b3e81fed82eec84dddb5905c21846ac74962aa09eaa1c6129b7fcffe1c -->
+
+<!-- translation-localized-code-block: 1fa1e589720da5001bd0b81f3fe53f3a01027aeb587ea776b59abee5af102393 69e370cc139ac7254b8c13535bc399df2a2136365af7294f9b01d398d1d48789 -->
+
 <!-- translation-localized-code-block: 87810a25cc9d7f6adbb697b3c419cb2727115525f01d20d8ba378215c02d16e7 9f5706e114d2dd907dd8185a9c7d45f2bdd0387155df33a59bb6930888f598f1 Translate explanatory comments and placeholders in runtime assembly illustration. -->

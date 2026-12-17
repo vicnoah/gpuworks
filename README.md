@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/go-1.26-00ADD8.svg" alt="Go 1.26">
-  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
+  <img src="https://img.shields.io/badge/accelerators-NVIDIA%20%7C%20AMD%20%7C%20Ascend%20%7C%20PPU%20%7C%20Hygon%20%7C%20Kunlunxin%20%7C%20Apple%20Silicon-76B900.svg" alt="Accelerators">
 </p>
 
 <p align="center">
@@ -25,9 +25,9 @@
 
 GPUWorks is an ultra-lightweight GPU management and Model-as-a-Service (MaaS) platform. The whole control plane, web
 UI included, is a 40 MB download. Join your own GPU servers, rented cloud instances or containers, or a Mac
-with one command, pick a model, and GPUWorks estimates the memory it needs, picks the GPUs, starts vLLM, SGLang or any
-engine an inference template defines (Strata, ninfer, …), and serves it behind one OpenAI-compatible endpoint.
-NVIDIA, AMD Instinct and Ryzen AI Max, Huawei Ascend, T-Head PPU, Hygon DCU and Apple Silicon run side by side in the
+with one command, pick a model, and GPUWorks estimates the memory it needs, picks the GPUs, starts vLLM, SGLang, or any
+other engine defined by an inference template, and serves it behind one OpenAI-compatible endpoint.
+NVIDIA, AMD Instinct and Ryzen AI Max, Huawei Ascend, T-Head PPU, Hygon DCU, Kunlunxin, and Apple Silicon run side by side in the
 same cluster.
 
 The pool of capacity is the core: bare-metal servers, public cloud instances, private cloud VMs, and existing
@@ -36,8 +36,8 @@ on the same accelerators.
 
 ## Highlights
 
-- **Verified model × accelerator combinations deploy in one click.** The built-in catalog ships 1,295 launch specs
-  for 404 models: image, engine, flags and pinned weight revisions for each GPU type. The combinations we have run
+- **Verified model × accelerator combinations deploy in one click.** The built-in catalog ships 1,337 launch specs
+  for 418 models: image, engine, flags and pinned weight revisions for each GPU type. The combinations we have run
   on real NVIDIA, AMD, Ascend, PPU and Apple hardware come with launch settings that are known to work, so you pick a
   model and press deploy instead of hunting for flags. Qwen, DeepSeek, GLM, Kimi, MiniMax, Llama, Gemma, gpt-oss,
   plus embedding, rerank, speech, image and video models.
@@ -71,8 +71,7 @@ on the same accelerators.
   keys, per-key token usage.
 - **See what is going on.** GPU and engine metrics, searchable logs, per-request traces with a timeline (OTLP export),
   a web terminal into hosts and containers, and a built-in benchmark that sweeps concurrency and finds the SLA limit.
-- **AI assistant and MCP.** Ask questions about the cluster in the UI, or connect Claude Code / any MCP client to the
-  read-only MCP endpoint.
+- **AI assistant and MCP.** Ask questions about the cluster in the UI—and optionally run policy-gated platform actions—or connect Claude Code / any MCP client to the platform MCP endpoint.
 - **Air-gapped ready.** Import images and models from archives or an HTTP file server, and sync models between nodes.
 
 ## Quick start
@@ -159,8 +158,8 @@ engine and accelerator. The deploy page recommends the specs that match the mode
 | Speech | Qwen3-ASR, Whisper large-v3, Qwen3-TTS, GLM-TTS, Voxtral, FishAudio S2-Pro |
 | Image / video | Qwen-Image, GLM-Image, Stable Diffusion 3.5, Wan 2.1 / 2.2, LTX-2.5, Cosmos3 |
 
-Catalog totals: 404 models from 80 organizations, 1,295 launch specs (780 NVIDIA, 218 Ascend, 217 PPU, 42 Hygon,
-18 AMD, 18 Apple, 2 Kunlunxin). Models outside the catalog can be registered from Hugging Face, ModelScope, a local
+Catalog totals: 418 models from 85 organizations, 1,337 launch specs (807 NVIDIA, 224 Ascend, 203 PPU, 54 Hygon,
+20 AMD, 18 Apple, 9 Moore Threads, 2 Kunlunxin). Models outside the catalog can be registered from Hugging Face, ModelScope, a local
 directory, NFS or an HTTP file server and deployed with your own arguments.
 
 ## Screenshots

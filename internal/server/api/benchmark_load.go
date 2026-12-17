@@ -12,7 +12,8 @@ import (
 )
 
 // validateBenchmarkLoad checks the advanced load settings of a new run:
-// warmup, the request timeout, and open-loop arrivals, which only the parameter-scan mode drives.
+// warmup, the request timeout, and open-loop arrivals, which only the parameter-scan mode drives
+// and whose settings a closed-loop run does not take.
 // The adaptive modes bisect on concurrency, which an arrival rate replaces.
 func validateBenchmarkLoad(mode string, raw json.RawMessage, dc dataset.Config) error {
 	doc, err := validateBenchmarkSearch(mode, raw, dc)
@@ -36,6 +37,13 @@ func validateBenchmarkLoad(mode string, raw json.RawMessage, dc dataset.Config) 
 	}
 	if doc.OpenLoop() && mode != "" && mode != string(search.Grid) {
 		return productError(ErrorBenchmarkOpenLoopMode, "arrival-rate load is only available in the parameter-scan mode", map[string]any{"mode": mode})
+	}
+	// A field the document's load model never reads would be a plan the run
+	// does not follow: a closed-loop point ends after its request count, not
+	// after point_duration_s (GWKS-929).
+	if fields := doc.InapplicableFields(); len(fields) > 0 {
+		return productError(ErrorBenchmarkLoadFieldNotApplicable, fields[0]+" applies only to arrival-rate load; points at a concurrency end after their request count",
+			map[string]any{"field": fields[0], "load_model": string(doc.LoadModel())})
 	}
 	if len(doc.RequestRates) > benchmeta.MaxRequestRates {
 		return outOfRange("request_rates", 1, benchmeta.MaxRequestRates)
@@ -90,5 +98,8 @@ func (a *apiHandlers) benchmarkLoadSupport(origin string, raw json.RawMessage) (
 }
 
 // legacyAgentRequestTimeout is the fixed per-request bound of an agent
-// without CapBenchRequestTimeout.
+// without CapBenchRequestTimeout. It goes together with the request-timeout
+// warning in benchmarkLoadSupport that compares with it.
+//
+// compat: until v26.11 agents without CapBenchRequestTimeout
 const legacyAgentRequestTimeout = 5 * time.Minute

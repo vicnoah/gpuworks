@@ -27,6 +27,8 @@ The **Scheduling policy** card in deployment details keeps these settings in one
 
 ## Scheduling Board
 
+![Scheduling Analysis board showing cluster GPU heatmap, scheduling activity, and shared deployments](../assets/screenshots/readme/scheduling.webp)
+
 Open **Scheduling Analysis** from the “Overview” group of the left menu (`/scheduling`, right below “Usage analytics”). The upper half shows the whole cluster, the lower half the queues and the history:
 
 - **Summary strip**: the total number of cards in the cluster; how many are serving, asleep, free, held by a process outside the platform, faulty, or on an offline node (six disjoint classes that add up to the total); and contention - wakes waiting for room, requests the gateway holds for a wake right now, yields in the last hour - plus the deployments waiting for placement and the schedule actions in the next 24 hours. These figures are computed by the server for the whole cluster and do not change with the filters below.
@@ -227,6 +229,7 @@ Request fields: `action` (`sleep` / `wake` / `replicas`), `weekdays` (0 for Sund
 - **An entry in a time zone the server does not know does not run and has no next run time.** A time zone the server does not know is rejected when an entry is created or edited (`SCHEDULE_TIMEZONE_UNKNOWN`), so this only happens when the server later loses that zone's data; the API gives no `next_at` for such an entry and the evaluator does not run it, so the two agree and the entry is never quietly run in the server's zone instead.
 - When an action fails (the deployment cannot sleep, it does not fit, and so on), the timeline records `SCHEDULE_ACTION_FAILED` and the occurrence still counts as handled; it is not retried on every tick.
 - **A scheduled wake that does not fit**: replicas that fit wake first and the rest go into a waiting wake (timeline `WAKE_WAITING`) rather than failing outright.
+- **A scheduled sleep that meets a wake not landed yet** (an instance of the deployment ordered awake, its engine not awake yet) does not fail either: a sleep ordered for it then would read as landed on the report from before the wake (`SLEEP_WAKE_IN_FLIGHT`), so only that replica is held back; the other replicas sleep as usual and the timeline records `AUTO_SLEEP` (with `instances`). Each tick then tries the replica held back again, and once its wake lands it sleeps for that occurrence, with another `AUTO_SLEEP`. A wake not landed within 10 minutes counts as failed: the sleep goes ahead and the timeline records `WAKE_NOT_LANDED`. The follow-up lasts only for the term: after a leader change the replica held back stays awake until the next scheduled sleep. Only when it is still not done at the end of the catch-up window (12 hours) is it given up, recorded as `SCHEDULE_ACTION_SKIPPED` (`reason_code` `SLEEP_WAKE_IN_FLIGHT`).
 
 ### Validation When Creating
 
@@ -433,6 +436,8 @@ Automatic actions are written to the deployment timeline (event kind `automation
 | `WAKE_WAIT_TIMEOUT` | The wait ended after 30 minutes | `trigger`, `instances`, `waited_sec` |
 | `SCHEDULE_ACTION_FAILED` | An automatic action did not succeed and is not retried | `trigger`, `action`, `reason`, `reason_code`, `schedule_id`, `level`, `replicas`, `role` (PD); a failed yielding sleep also has `for_deployment` (replaced by `for_other_tenant` for another tenant's deployment, as in `AUTO_SLEEP`) |
 | `YIELDED_FOR_WAKE` | Recorded on the deployment put to sleep to make room: for whom, and to which level; the scheduling history links the deployment named by `for_deployment`; when it gave way to another tenant's deployment, the tenant's timeline does not name that deployment (no `deployment` or `for_deployment`, and `for_other_tenant` instead) | `deployment`, `for_deployment`, `for_other_tenant`, `instances`, `level` |
+| `RESIDENCY_OVERLAP` | The residency arbiter found two sleepable sharing deployments awake together on a card that cannot hold both (no one waiting for the card); recorded on the one whose turn of serving began earlier, which gives way by its yield policy, once while the overlap lasts, and again if it ends and comes back or the term changes. The yield that follows is recorded as an `AUTO_SLEEP` (`trigger: preempt`, with `overlap: true`) and sleeps with `mode=wait`, cutting off no request in flight (the 2026-12-09 amendment of [ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md)) | `for_deployment` (the other one on the card; another tenant's deployment is not named, `for_other_tenant` instead), `node_id`, `gpu`, `instances` |
+| `WAKE_NOT_LANDED` | A wake did not land within 10 minutes (how long the agent gives one wake order, from the wake order; from the server's first sighting of it waking when neither the timeline nor the server's memory tells when the wake was ordered) and counts as failed: a sleep ordered since goes ahead and no longer waits for it (decision 8 of the 2026-12-09 amendment of [ADR 0059](../adr/0059-service-levels-and-the-residency-arbiter.md)). Counted as a failure in the scheduling history; check why the instance's engine did not wake | `instances`, `limit_sec`, `waited_sec` (when the timeline or the order the server remembers tells when the wake was ordered) |
 
 An order an operator gives through the API is also written to the deployment timeline (event kind `schedule`) with `actor` (the user name):
 
@@ -457,20 +462,37 @@ For the events of node-loss rescheduling after a node is lost and of drain moves
 - The evaluator runs inside the server process; nothing happens automatically while the server is down, and after it recovers only the newest entry within 12 hours is made up.
 
 <!-- translation-source-sha256: 560f54e1f215dbf40d77a934a5fea50cb4083de9c0a66f3094b47f1891ce3ee7 # Use Scheduling Analysis: Schedules, Yield Policies, and Waiting Wakes -->
+
 <!-- translation-source-sha256: 500b04554c12cb8a4e7ef325340c3f601fcd51e757e700c8cf739af4b1d3b1e3 ## What Scheduling Analysis Does -->
-<!-- translation-source-sha256: 2a95b65b1d3ad7bf38c8d27b9d532d9f9acd880c0587d00ebbf22537b3271987 ## Scheduling Board -->
+
+<!-- translation-source-sha256: 78f4d7a981a1fc329ab732f453b5e6fe780a43440c4bf9817011924b61f6275d ## Scheduling Board -->
+
 <!-- translation-source-sha256: fbd5603cb0bd46bee2871c20ec703c42ab0f6428683b0834a1f07859ee15c2a8 ### Residency Timeline -->
+
 <!-- translation-source-sha256: b4ff2cd8587af216c9ba2a56c301e26225f15e43e3f01ec5e7e80b76880bcb44 ## Scheduling Activity -->
+
 <!-- translation-source-sha256: b661ace5960bd8c848c3c0feaeaac03458b7ab4f33b5bf524ecd50bd7fd5fd31 ## Schedules -->
-<!-- translation-source-sha256: c2e3eb2ca3dcf9406c41cf38eaddc0af15162ab646087b1ca3faf1950f3fe4b3 ### What Happens When an Occurrence Is Due -->
+
+<!-- translation-source-sha256: 600c0e108766ba75cbdd359c1a064cc0c6616077687dc2541595ee5b8ad47f3c ### What Happens When an Occurrence Is Due -->
+
 <!-- translation-source-sha256: 6d455fa70ba1032c81d59d3731a2d6e35a9f1c3770d95b12d563e3c713db1cd2 ### Validation When Creating -->
+
 <!-- translation-source-sha256: 009d1319e85e65c0b2575f097bafb6bf48d77a7a846e5cd1cca8fc7839822262 ## Waiting Wakes and Yielding Wakes -->
+
 <!-- translation-source-sha256: 898c437d118de0d0500eb69e24d9004f62e5bdb3010dfb4c61f9672d368efae7 ## Yield Policy -->
+
 <!-- translation-source-sha256: 21009b01da4474b4a260d23b7ee23c0503b7e257e0e0b7ee169f4d66c848c91a ### Policies and Parameters -->
+
 <!-- translation-source-sha256: fd4baf8fef5659e4f85c23cc413714ea3bc6cee42bd73d50437702076e2f93c9 ### Configuring It -->
+
 <!-- translation-source-sha256: a7d8308a42c446e840b643da43189cb8c861a00bd4cc1ee049913b4d367e2aa2 ### Choosing a Yield Policy -->
+
 <!-- translation-source-sha256: f581b30447a20f24d9bbdb958f53f7f5db1072489ec67694786c5c43d81ce553 ### How a New Deployment Gets onto a Shared Card -->
+
 <!-- translation-source-sha256: 83c9d1dd209e8ca9d7a2a9ed7f79490f19ad4bd4feaa2068b0165d3d86fe4fc2 ## 调度记录 -->
+
 <!-- translation-source-sha256: 89794a190b6707e9fd247eb1e3ee454da99606670f835d5f928be8d781915b15 ## First Placement Nodes -->
-<!-- translation-source-sha256: c334383d31049e50cdda49b61d51a0b28d26009e068e5944b33c92c7f51e3f93 ## Timeline Events -->
+
+<!-- translation-source-sha256: eb3fcde61cc2014b731dc122d7c5c89f5d5bcf4b8e090e8cea1aae9aa5ceaf31 ## Timeline Events -->
+
 <!-- translation-source-sha256: e9bedbade3cb1769c2334b50d2ed49e70fd308e179c74a5715f105fbcda1fef5 ## Limitations -->

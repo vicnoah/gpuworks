@@ -45,6 +45,8 @@ to let automatic placement use such a card too, expand it in the node detail's G
 scheduling uses cards without such processes first. Sharing a card isolates memory only; compute and bandwidth are shared, and the instance panel shows a shared-card note. See
 [Card Is in Use by Processes Outside the Platform](troubleshooting.md#卡被平台外进程占用).
 
+When vcann-rt on Ascend rejects an allocation, GPUWorks checks the byte counts in the log. It reports `DGPU_MEMORY_LIMIT_EXCEEDED` when the memory already in use plus the requested allocation exceeds the quota. The cause includes the requested allocation in `params.requested_bytes`, the sum in `params.needed_bytes`, and the slice quota in `params.limit_bytes`. Older agents may report only the last two fields. For example, if 4082 MiB of a 4096 MiB quota is already in use, a 20 MiB request has 14 MiB available and falls short by 6 MiB. This shortfall applies to that allocation. Later model loading and inference may require more memory.
+
 ## Adjust dGPU Quotas
 
 This action changes the quota of the **deployment that owns the slice**. It supports only single-node deployments with an existing dGPU quota. Whole-card, multi-node, and PD deployments cannot be adjusted here.
@@ -84,5 +86,7 @@ The deployment timeline records “dGPU memory limit A → B” with the counts 
 `dGPU memory limit reached on GPU N: the engine needed X GiB, its limit is Y GiB`.
 
 <!-- translation-source-sha256: 0e22cc20e3de958312968368f2eaf8a7fa31c5cd0400e049731d93766c0e0457 # Enable and Troubleshoot dGPU -->
-<!-- translation-source-sha256: e35c0f7afb3c5d31efab3a4f42b4bdaf8f6f70d466917c2e2fd79dbd3c8a8ec5 ## Check Capabilities and Deploy -->
+
+<!-- translation-source-sha256: 24a4564c66e27fc50e9090e3093ae8c5f27d475dc6891822823d05da7f3ae2c5 ## Check Capabilities and Deploy -->
+
 <!-- translation-source-sha256: 77459e6997e30868907847181b3df78abdd93a92b646a9c8612ce91b0a9cb076 ## Adjust dGPU Quotas -->

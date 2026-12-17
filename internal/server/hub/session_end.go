@@ -2,6 +2,7 @@ package hub
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/libp2p/go-yamux/v5"
 )
@@ -169,6 +170,33 @@ func (h *Hub) Kick(uuid string) {
 		s.End(endRevoked)
 	}
 	h.retiring.closeNode(uuid)
+}
+
+// KickNodes kicks (Kick) the deleted nodes ids, named by id as the deletion
+// announces them (store.NodeDeleted): the live session of each, and the
+// lanes retiring for it, whichever session retired them. Nodes this hub
+// holds nothing of are left alone.
+func (h *Hub) KickNodes(ids []uint) {
+	if len(ids) == 0 {
+		return
+	}
+	gone := make(map[uint]bool, len(ids))
+	for _, id := range ids {
+		gone[id] = true
+	}
+	h.mu.RLock()
+	var nodes []string
+	for uuid, s := range h.sessions {
+		if gone[s.nodeID] {
+			nodes = append(nodes, uuid)
+		}
+	}
+	h.mu.RUnlock()
+	nodes = append(nodes, h.retiring.nodesOf(gone)...)
+	slices.Sort(nodes)
+	for _, uuid := range slices.Compact(nodes) {
+		h.Kick(uuid)
+	}
 }
 
 // endedFor reports the reason the session ended for, empty while it lives.

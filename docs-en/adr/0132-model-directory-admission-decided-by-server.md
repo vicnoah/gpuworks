@@ -38,7 +38,11 @@ Meanwhile, a registered directory is removed whole on deletion (the agent's `rpc
 - `TestForceRegistrationThroughRealAgent` (real agent): forced registration and refusal; after forcing a parent directory holding two models and deleting it, the directory and its files are still there.
 
 <!-- translation-source-sha256: 53f138992f20d96f1585ff5187e40b8e7f904876dd4441f8d55d89fd99cda791 # ADR 0132: The server decides model directory registration from the facts the agent reports; force passes everything but a refusal list, the findings it goes past are only logged, a registered directory is checked again before deletion, and `model.register_path` is not kept -->
+
 <!-- translation-source-sha256: 05d1a9e9474efc38c203e82f8f0197b1bd93a96763804f02782ebc08e7955c6f ## Context -->
+
 <!-- translation-source-sha256: e1261bae7b769d8c4d12de393f11daf9cf64433df2d261150f1d31da20d03bfb ## Decision -->
+
 <!-- translation-source-sha256: 91cc3f434c849c09451fd9f48901e56ed1ba245eb7c5ef57f63586ccc263cd2d ## Trade-offs -->
+
 <!-- translation-source-sha256: 5040b8688d883b7688d6a0126f1a7d757f369c6693e7b6cf67a3f6303e48d6a1 ## Verification -->

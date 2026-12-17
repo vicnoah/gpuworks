@@ -119,14 +119,6 @@ func TestForgetLeavesNothingUnderTheEntry(t *testing.T) {
 	if !m.holds(2) {
 		t.Fatal("forgetting one entry dropped another")
 	}
-	m.ListChanged(2)
-	m.mu.Lock()
-	_, digests := m.reports[2]
-	_, seen := m.seen[2]
-	m.mu.Unlock()
-	if digests || !seen {
-		t.Fatalf("ListChanged dropped digests %v, kept what was seen %v", !digests, seen)
-	}
 }
 
 func intp(n int) *int { return &n }

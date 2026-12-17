@@ -63,7 +63,7 @@ func TestResidencyAdapterFindsTheHolderAndPutsItToSleep(t *testing.T) {
 	if b, err := res.Blocking(dep.ID); err != nil || len(b.Holders) != 0 || b.Blocked {
 		t.Fatalf("blocking before its wake waits = %+v err=%v", b, err)
 	}
-	result, err := auto.Wake(dep.ID, false)
+	result, err := auto.Wake(dep.ID, false, nil)
 	if err != nil || len(result.Waiting) != 1 {
 		t.Fatalf("wake = %+v err=%v", result, err)
 	}
@@ -93,7 +93,7 @@ func TestResidencyAdapterFindsTheHolderAndPutsItToSleep(t *testing.T) {
 	if err := st.UpdateInstanceStatus(proto.InstanceStatus{UUID: "batch-1", State: proto.InstRunning, SleepLevel: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if woken, err := auto.WakeWaiting(dep.ID, result.Waiting); err != nil || len(woken) != 1 {
+	if woken, err := auto.WakeWaiting(dep.ID, result.Waiting, nil); err != nil || len(woken) != 1 {
 		t.Fatalf("waiting wake after the yield = %v err=%v", woken, err)
 	}
 	if policy, ok := res.Wakeable(other.ID); !ok || policy.Yield != yieldpolicy.Anytime {
@@ -112,7 +112,7 @@ func TestResidencyAdapterHolderStartingIsItsOwnReplicas(t *testing.T) {
 	if _, err := st.CreateInstance(&store.Instance{UUID: "batch-2", DeploymentID: other.ID, NodeID: dep.NodeID, State: proto.InstPending, NNodes: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := auto.Wake(dep.ID, false); err != nil {
+	if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := res.Blocking(dep.ID)
@@ -180,7 +180,7 @@ func TestResidencyAdapterBlockingAndHeldSleeps(t *testing.T) {
 	if err := st.DB().Model(&store.Deployment{}).Where("id = ?", other.ID).Update("sleepable", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := auto.Wake(dep.ID, false); err != nil {
+	if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := res.Blocking(dep.ID); err != nil || !b.Blocked {
@@ -210,7 +210,7 @@ func TestResidencyAdapterBlockingAndHeldSleeps(t *testing.T) {
 func TestResidencyAdapterYieldsAtL2WhenTheHostCannotHoldTheWeights(t *testing.T) {
 	res, auto, st, dep, other := residencyFixture(t)
 	res.host = func(string) (int64, int64, bool) { return 1 << 30, 64 << 30, true }
-	if _, err := auto.Wake(dep.ID, false); err != nil {
+	if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	level, err := res.Yield(other.ID, []string{"batch-1"}, false)
@@ -244,7 +244,7 @@ func TestResidencyAdapterYieldFollowsTheHoldersSleepLevelPreference(t *testing.T
 			if err := st.SetDeploymentYieldPolicy(other.ID, yieldpolicy.Policy{Yield: yieldpolicy.Anytime, SleepLevel: c.pref, Unfinished: yieldpolicy.UnfinishedAbort, HoldMaxSec: 1800}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := auto.Wake(dep.ID, false); err != nil {
+			if _, err := auto.Wake(dep.ID, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			level, err := res.Yield(other.ID, []string{"batch-1"}, false)

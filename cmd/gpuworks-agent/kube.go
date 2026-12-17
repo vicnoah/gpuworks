@@ -24,6 +24,85 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
+// errKubeHostAgentConfig is why a Kubernetes DaemonSet agent refuses a state
+// directory that already carries a host-installed gpuworks-agent.conf.
+var errKubeHostAgentConfig = errors.New("state directory already belongs to a host-installed gpuworks agent")
+
+// kubeInClusterClient opens the pod's in-cluster Kubernetes API client; tests
+// replace it so startup conflict events can be verified against kubefake.
+var kubeInClusterClient = kubeapi.InCluster
+
+// kubeRunCLIsOnHost is gpu.RunCLIsOnHost; tests override it so exercising
+// prepareKubeRun does not flip the package-wide cliOnHost switch shared by
+// the whole test binary.
+var kubeRunCLIsOnHost = gpu.RunCLIsOnHost
+
+// kubeConflictHTTPClient is the HTTP client used to report local startup
+// conflicts to the server; tests may replace it.
+var kubeConflictHTTPClient *http.Client
+
+// checkKubeHostAgentConfig refuses to start a Kubernetes DaemonSet agent
+// (--driver=kube enrolling with GPUWORKS_KUBE_ENROLL_TOKEN, without an
+// explicit --token/GPUWORKS_TOKEN) against a state directory that already
+// contains a host-installed gpuworks-agent.conf. Without this check,
+// launch.resolve would silently inherit the standalone node's TOKEN (and
+// other host-install fields) from gpuworks-agent.conf, skipping Kubernetes
+// enrollment and breaking the node once either entry is changed or removed.
+func checkKubeHostAgentConfig(log *slog.Logger, stateDir, serverURL string, explicitToken bool, getenv func(string) string) error {
+	if explicitToken || strings.TrimSpace(getenv("GPUWORKS_KUBE_ENROLL_TOKEN")) == "" {
+		return nil
+	}
+	confPath := agentconf.Path(stateDir)
+	_, err := os.Stat(confPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		err = fmt.Errorf("check %s: %w", confPath, err)
+		reportKubeStartupWarning(log, serverURL, kube.HostAgentConflictReason, "", err.Error(), explicitToken, getenv)
+		return err
+	}
+	err = fmt.Errorf("%w (%s exists): a Kubernetes DaemonSet agent refuses to reuse a host-installed agent's state directory or node token. "+
+		"Uninstall the host agent (gpuworks-agent uninstall) — or, if the host agent is no longer used, delete %s directly — and remove the standalone node in the GPUWorks console, "+
+		"or delete the cluster entry and recreate it with a separate state directory", errKubeHostAgentConfig, confPath, confPath)
+	reportKubeStartupWarning(log, serverURL, kube.HostAgentConflictReason, kube.ConflictReasonHostAgentConf, err.Error(), explicitToken, getenv)
+	return err
+}
+
+// reportKubeStartupWarning writes the refusal reason to the container's
+// termination log, reports any closed conflict reason to the control plane
+// (when enrolling via GPUWORKS_KUBE_ENROLL_TOKEN), and emits a Warning event on
+// the pod so `kubectl describe pod` and the console both surface why it exited.
+func reportKubeStartupWarning(log *slog.Logger, serverURL, eventReason, conflictReason, message string, explicitToken bool, getenv func(string) string) {
+	if conflictReason != "" {
+		writeTerminationLog(kube.HostAgentConflictCode + "\n" + message)
+	} else {
+		writeTerminationLog(message)
+	}
+	nodeName := strings.TrimSpace(getenv("GPUWORKS_KUBE_NODE_NAME"))
+	if !explicitToken {
+		enrollToken := strings.TrimSpace(getenv("GPUWORKS_KUBE_ENROLL_TOKEN"))
+		if serverURL != "" && enrollToken != "" && nodeName != "" && conflictReason != "" {
+			if err := kube.ReportConflict(context.Background(), kubeConflictHTTPClient, serverURL, enrollToken, nodeName, conflictReason); err != nil && log != nil {
+				log.Warn("could not report the host-agent conflict to the control plane", "node", nodeName, "reason", conflictReason, "err", err)
+			}
+		}
+	}
+	ns := strings.TrimSpace(getenv("GPUWORKS_KUBE_NAMESPACE"))
+	pod := strings.TrimSpace(getenv("GPUWORKS_KUBE_POD_NAME"))
+	if ns == "" || pod == "" {
+		return
+	}
+	api, err := kubeInClusterClient()
+	if err != nil {
+		if log != nil {
+			log.Warn("could not open the Kubernetes API client for the startup warning event", "pod", pod, "reason", eventReason, "err", err)
+		}
+		return
+	}
+	kube.ReportPodWarning(context.Background(), api, ns, pod, nodeName, eventReason, message, log)
+}
+
 // kubeAcquireTokenOrStandBy prepares a Kubernetes driver's run
 // (prepareKubeRun) and, when conf has no token yet, trades the cluster's
 // enrollment token for one — storing it and the cluster's idle-return grace
@@ -31,8 +110,11 @@ import (
 // accelerator this build can manage on Kubernetes is on the bus yet.
 // stoodBy true means run must return now, with err exactly as is (possibly
 // nil, from ctx ending or a failed restart).
-func kubeAcquireTokenOrStandBy(log *slog.Logger, conf *agentconf.Config, cfg *agentapp.Config, stateDir string) (stoodBy bool, err error) {
-	if err := prepareKubeRun(stateDir); err != nil {
+func kubeAcquireTokenOrStandBy(log *slog.Logger, conf *agentconf.Config, cfg *agentapp.Config, stateDir string, explicitToken bool) (stoodBy bool, err error) {
+	if err := checkKubeHostAgentConfig(log, stateDir, conf.Server, explicitToken, os.Getenv); err != nil {
+		return true, err
+	}
+	if err := prepareKubeRun(log, stateDir, conf.Server, explicitToken); err != nil {
 		return true, err
 	}
 	if strings.TrimSpace(conf.Token) != "" {
@@ -68,7 +150,7 @@ var kubeEnrollRefusalEventInterval = kube.EnrollRefusalEventInterval
 // server answers, since the DaemonSet may be applied before the server can
 // be reached.
 func enrollKubeNode(ctx context.Context, log *slog.Logger, cfg agentapp.Config) (kube.Identity, error) {
-	api, err := kubeapi.InCluster()
+	api, err := kubeInClusterClient()
 	if err != nil {
 		return kube.Identity{}, err
 	}
@@ -154,15 +236,20 @@ func alignKubeAgent(log *slog.Logger, serverURL, token string) {
 // anything else, enrollment included: every vendor's CLIs run on the host
 // (the manifest grants no vendor mounts), and only one gpuworks-agent
 // process runs this node's workload at a time.
-func prepareKubeRun(stateDir string) error {
+func prepareKubeRun(log *slog.Logger, stateDir, serverURL string, explicitToken bool) error {
 	// A Kubernetes DaemonSet pod gets no vendor mounts: every vendor's CLIs
 	// and driver libraries are the host's, found by walking the host's own
 	// file system (internal/agent/gpu's hostexec.go).
-	gpu.RunCLIsOnHost()
+	kubeRunCLIsOnHost()
 	// Only one gpuworks agent may run this node's workload at a time; see
 	// acquireAgentLock. A pod does not wait for a previous holder: the
 	// kubelet restarts a refused one.
 	if _, err := acquireAgentLock(stateDir); err != nil {
+		if errors.Is(err, errAgentAlreadyRunning) {
+			err = fmt.Errorf("%w: if a host-installed gpuworks agent is running on this node, uninstall it (gpuworks-agent uninstall) and remove the standalone node in the GPUWorks console, or delete the cluster entry and recreate it with a separate state directory; if a previous Kubernetes agent pod is still shutting down, this pod will recover on restart", err)
+			reportKubeStartupWarning(log, serverURL, kube.StateDirLockedReason, kube.ConflictReasonStateDirLocked, err.Error(), explicitToken, os.Getenv)
+			return err
+		}
 		writeTerminationLog(err.Error())
 		return err
 	}

@@ -260,7 +260,7 @@ func TestConcurrentWakesUnderTheLifecycleLockAdmitOnlyOne(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		woken, _, err := OrderWake(st, d, match, Sleepers(insts), false, true)
+		woken, _, err := OrderWake(st, d, match, Sleepers(insts), false, true, store.WakeRecord{Code: store.EventWakeOrdered})
 		return len(woken), err
 	}
 	results := make(chan int, 2)

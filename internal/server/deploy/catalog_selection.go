@@ -34,6 +34,9 @@ import (
 // field directly does not change the document, because the stored bytes - not
 // the typed view - are what a row means (see TestCatalogSelectionIgnoresDirectFieldWrites).
 type CatalogSelection struct {
+	CatalogChannel string `json:"catalog_channel,omitempty"`
+	CatalogVersion string `json:"catalog_version,omitempty"`
+
 	// Acquisition is the acquisition record the create request stated
 	// (model_source, image_pull), kept as raw JSON: it is client vocabulary the
 	// api layer owns, and this package only stores and returns it.
@@ -298,6 +301,27 @@ func (s *CatalogSelection) SetTemplateArgs(args []string) error {
 	return nil
 }
 
+// SetImageSources replaces the further pull references the snapshot records
+// for its image with sources, the template's current ones: the one change an
+// operator makes to a deployment's record of its template without editing
+// the deployment (ADR 0038 decision 8, 2026-12-09 amendment). Like
+// SetTemplateArgs it writes the stored document in place, so the rest of the
+// row keeps its own bytes; no sources removes the key, which reads as none.
+func (s *CatalogSelection) SetImageSources(sources []string) error {
+	if len(sources) == 0 {
+		s.ImageSources = nil
+		s.deleteDocumentField("image_sources")
+		return nil
+	}
+	s.ImageSources = slices.Clone(sources)
+	encoded, err := json.Marshal(s.ImageSources)
+	if err != nil {
+		return fmt.Errorf("encode image sources: %w", err)
+	}
+	s.setDocumentField("image_sources", encoded)
+	return nil
+}
+
 // ImageSourcesFor returns the further pull references the template declared for
 // its image (ADR 0038) when image is the image this deployment was created with.
 // The API records the sources only when that image was the template's own
@@ -350,6 +374,21 @@ func (s CatalogSelection) AcquisitionField(name string) json.RawMessage {
 		return nil
 	}
 	return fields[name]
+}
+
+// deleteDocumentField removes one key from the decoded document, if there is
+// one, the way setDocumentField writes one.
+func (s *CatalogSelection) deleteDocumentField(key string) {
+	if s.raw == nil {
+		return
+	}
+	detached := make(map[string]json.RawMessage, len(s.raw))
+	for existing, raw := range s.raw {
+		if existing != key {
+			detached[existing] = raw
+		}
+	}
+	s.raw = detached
 }
 
 // setDocumentField writes one key into the decoded document, if there is one.

@@ -1,0 +1,64 @@
+{
+  "menu": "租户",
+  "title": "租户",
+  "description": "每个租户有自己的账号，用户在租户自己的登录页登录。",
+  "create": "新建租户",
+  "loadFailed": "无法读取租户列表。",
+  "column": {
+    "name": "名称",
+    "slug": "Slug",
+    "signInPage": "登录页",
+    "state": "状态",
+    "created": "创建时间",
+    "actions": "操作"
+  },
+  "state": {
+    "enabled": "已启用",
+    "disabled": "已停用"
+  },
+  "rename": "重命名",
+  "renameTenant": "重命名 {{name}}",
+  "createDialog": {
+    "title": "新建租户",
+    "slug": "Slug",
+    "slugHint": "租户登录页地址的一部分，建好后不能修改。",
+    "name": "名称",
+    "admin": "第一个管理员",
+    "adminHint": "可选。用户名留空时，可以以后再添加管理员。",
+    "username": "用户名",
+    "password": "密码",
+    "passwordHint": "可选。不设密码时，这个管理员经链接的外部身份登录。",
+    "displayName": "显示名",
+    "submit": "新建"
+  },
+  "created": "已新建 {{name}}，它的用户在 {{path}} 登录。",
+  "renameDialog": {
+    "title": "重命名租户",
+    "name": "名称",
+    "submit": "保存"
+  },
+  "renamed": "租户已重命名。",
+  "disable": "停用",
+  "disableTenant": "停用 {{name}}",
+  "enable": "启用",
+  "enableTenant": "启用 {{name}}",
+  "reason": {
+    "admin": "管理员",
+    "policy": "策略",
+    "security": "安全"
+  },
+  "disabledSince": "{{reason}}，自 {{time}}",
+  "disableDialog": {
+    "title": "停用 {{name}}",
+    "effect": "用户立即登出，凭据被拒，不再开始新的工作；运行中的照常运行。",
+    "replicas": "节点故障失去的副本在租户重新启用之前不会补上。",
+    "reason": "原因",
+    "submit": "停用"
+  },
+  "disabled": "已停用 {{name}}。",
+  "enableConfirm": {
+    "title": "启用 {{name}}？",
+    "effect": "用户可以重新登录，凭据恢复可用，等待的副本会被放置。"
+  },
+  "enabled": "已启用 {{name}}。"
+}

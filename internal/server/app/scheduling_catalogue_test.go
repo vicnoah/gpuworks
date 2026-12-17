@@ -6,6 +6,7 @@ import (
 
 	"gpuworks.ai/gpuworks/internal/server/automation"
 	"gpuworks.ai/gpuworks/internal/server/controller"
+	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -31,11 +32,13 @@ func TestSchedulingCatalogueCoversTheRecordedCodes(t *testing.T) {
 		{automation.EventScheduleActionFailed, store.EventKindAutomation, store.SchedulingAuto},
 		{automation.EventScheduleActionSkipped, store.EventKindAutomation, store.SchedulingAuto},
 		{automation.EventYieldedForWake, store.EventKindAutomation, store.SchedulingAuto},
+		{automation.EventResidencyOverlap, store.EventKindAutomation, store.SchedulingAuto},
 		{controller.EventUnitPlaced, store.EventKindAutomation, store.SchedulingAuto},
 		{controller.EventNodeDrainMoved, store.EventKindAutomation, store.SchedulingAuto},
 		{controller.EventNodeReplaced, store.EventKindAutomation, store.SchedulingFailure},
 		{controller.EventNodeReplaceReverted, store.EventKindAutomation, store.SchedulingFailure},
 		{controller.EventNodeReplaceNoCandidate, store.EventKindAutomation, store.SchedulingFailure},
+		{planning.EventWakeNotLanded, store.EventKindAutomation, store.SchedulingFailure},
 		{store.EventReplicaRebuilt, store.EventKindLifecycle, store.SchedulingFailure},
 		{store.EventUnitRetryExhausted, store.EventKindSchedule, store.SchedulingFailure},
 		{store.EventDeploymentUnschedulable, store.EventKindSchedule, store.SchedulingFailure},

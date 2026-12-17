@@ -29,6 +29,9 @@ func privateHostPermissions(cfg Config, log *slog.Logger) func() []string {
 var _ api.OutboundPolicySettings = (*serverSettings)(nil)
 
 func (s *serverSettings) OutboundAllowPrivateHosts() []string {
+	if s.cluster != nil {
+		return s.cluster.PrivateHosts()
+	}
 	if s.readPrivateHosts != nil {
 		return s.readPrivateHosts()
 	}

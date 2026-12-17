@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -22,11 +24,14 @@ type logsHarness struct {
 	token  string
 	signer *auth.TokenSigner
 
-	searchF    *LogsFilter
-	contextReq [6]any
-	window     LogsWindow
-	page       LogsPage
-	buckets    []LogsBucket
+	searchF       *LogsFilter
+	contextReq    [6]any
+	contextMember string
+	window        LogsWindow
+	page          LogsPage
+	buckets       []LogsBucket
+	coverage      dto.Coverage
+	searchErr     error
 }
 
 func newLogsHarness(t *testing.T) *logsHarness {
@@ -48,19 +53,20 @@ func newLogsHarness(t *testing.T) *logsHarness {
 	h.router = Router(Deps{
 		Store:      st,
 		AuthSigner: signer,
-		LogsSearch: func(f LogsFilter) (LogsPage, error) {
+		LogsSearch: func(_ context.Context, f LogsFilter) (LogsPage, error) {
 			captured := f
 			h.searchF = &captured
-			return h.page, nil
+			return h.page, h.searchErr
 		},
-		LogsContext: func(instance, node string, ts, id int64, before, after int) (LogsWindow, error) {
-			h.contextReq = [6]any{instance, node, ts, id, before, after}
+		LogsContext: func(_ context.Context, a LogsAnchor) (LogsWindow, error) {
+			h.contextReq = [6]any{a.Instance, a.Node, a.TS, a.ID, a.Before, a.After}
+			h.contextMember = a.Member
 			return h.window, nil
 		},
-		LogsHistogram: func(f LogsFilter, bucketMS int64) ([]LogsBucket, error) {
+		LogsHistogram: func(_ context.Context, f LogsFilter, bucketMS int64) (LogsBuckets, error) {
 			captured := f
 			h.searchF = &captured
-			return h.buckets, nil
+			return LogsBuckets{List: dto.NewList(h.buckets), Coverage: h.coverage}, nil
 		},
 	})
 	h.token = token

@@ -300,7 +300,10 @@ func TestSelfUpgradeRefusesAnotherEdition(t *testing.T) {
 		settingsErr.Params["release"] != "v2.0.0" || settingsErr.Params["release_edition"] != "acme" || settingsErr.Params["edition"] != "community" {
 		t.Fatalf("err = %#v", err)
 	}
-	if !strings.Contains(settingsErr.Fallback, "--allow-edition-change") {
+	// The way out is the release package's own install (ADR 0093): an
+	// upgrade by the installed binary, with or without
+	// --allow-edition-change, does not switch.
+	if !strings.Contains(settingsErr.Fallback, "install --dir") || strings.Contains(settingsErr.Fallback, "--allow-edition-change") {
 		t.Fatalf("fallback = %q", settingsErr.Fallback)
 	}
 	if *restarts != 0 {

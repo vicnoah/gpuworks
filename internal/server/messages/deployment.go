@@ -7,6 +7,8 @@ import "gpuworks.ai/gpuworks/internal/proto"
 // storage checks they run. The API package aliases the ones its own handlers
 // answer with too.
 const (
+	// ErrorDGPUQuotaImageUnsupported names a selected image that cannot enforce the requested memory quota.
+	ErrorDGPUQuotaImageUnsupported = "DGPU_QUOTA_IMAGE_UNSUPPORTED"
 	// ErrorServedNameInUse: another deployment serves under the name.
 	ErrorServedNameInUse = "SERVED_NAME_IN_USE"
 	// ErrorDeploymentOperationsUndeclared: the deployment's model {model}
@@ -40,6 +42,7 @@ const (
 	ErrorComputeNetworkNone                     = "COMPUTE_NETWORK_NONE"
 	ErrorComputeNetworkMixed                    = "COMPUTE_NETWORK_MIXED"
 	ErrorComputeNetworkMismatch                 = "COMPUTE_NETWORK_MISMATCH"
+	ErrorComputeNetworkNoAddress                = "COMPUTE_NETWORK_NO_ADDRESS"
 	ErrorModelFilePathOccupied                  = "MODEL_FILE_PATH_OCCUPIED"
 	ErrorModelSourceUnavailable                 = "MODEL_SOURCE_UNAVAILABLE"
 	ErrorPreflightMinimumNodes                  = "PREFLIGHT_MINIMUM_NODES"
@@ -51,6 +54,7 @@ const (
 	ErrorPreflightDurationInvalid               = "PREFLIGHT_DURATION_INVALID"
 	ErrorPreflightNodeInvalid                   = "PREFLIGHT_NODE_INVALID"
 	ErrorPreflightNodeOffline                   = "PREFLIGHT_NODE_OFFLINE"
+	ErrorPreflightNodesNotVisible               = "PREFLIGHT_NODES_NOT_VISIBLE"
 	ErrorStorageDisabled                        = "STORAGE_DISABLED"
 	ErrorStorageNotWritable                     = "STORAGE_NOT_WRITABLE"
 	ErrorStorageUnavailableOnNode               = "STORAGE_UNAVAILABLE_ON_NODE"
@@ -132,3 +136,14 @@ const (
 const (
 	RecommendationReasonNoLayout = "no_layout"
 )
+
+// ErrorDeploymentImageSourcesCurrent: the deployment's record of its
+// template's image sources ({deployment}) is not out of date - its template
+// spec is gone, it runs another image than the spec's, or the sources
+// already match - so there is nothing to refresh (ADR 0038, 2026-12-09
+// amendment).
+const ErrorDeploymentImageSourcesCurrent = "DEPLOYMENT_IMAGE_SOURCES_CURRENT"
+
+// ErrorDeploymentDeleting: the deployment is being deleted, so a change to
+// it is refused.
+const ErrorDeploymentDeleting = "DEPLOYMENT_DELETING"

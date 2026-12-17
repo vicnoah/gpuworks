@@ -79,7 +79,7 @@ func TestPlatformTokenTheStoreCannotCheckIs503(t *testing.T) {
 	if err := rig.st.DB().Where("name = ?", "t-write").Find(&rows).Error; err != nil || len(rows) != 1 {
 		t.Fatalf("token rows = %+v %v", rows, err)
 	}
-	if _, err := rig.st.DeletePlatformToken(rows[0].UserID, rows[0].ID); err != nil {
+	if _, err := rig.st.InTenant(store.DefaultTenantID).DeletePlatformToken(rows[0].UserID, rows[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	for name, bearer := range map[string]string{

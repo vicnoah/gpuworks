@@ -49,6 +49,14 @@ func newTokenRig(t *testing.T, with ...func(*Deps)) *tokenRig {
 	for _, f := range with {
 		f(&deps)
 	}
+	// What the rig was given no local stand-in for is refused under this
+	// test's name (publicSourceRecorder.forTest).
+	if deps.Outside.Channel == nil {
+		deps.Outside.Channel = publicSources.forTest(t).channel()
+	}
+	if deps.Outside.Community == nil {
+		deps.Outside.Community = publicSources.forTest(t).browser()
+	}
 	return &tokenRig{t: t, h: Router(deps), st: st, signer: signer, session: session}
 }
 

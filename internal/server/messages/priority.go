@@ -51,7 +51,8 @@ const (
 	ErrorPriorityClassBuiltin = "PRIORITY_CLASS_BUILTIN"
 	// ErrorPriorityClassInUse: the class is the default, bound to a live key,
 	// or what a batch still sending requests or an evaluation still running
-	// runs at.
+	// runs at. Params is_default, api_key_count, batch_count and
+	// benchmark_count.
 	ErrorPriorityClassInUse = "PRIORITY_CLASS_IN_USE"
 	// ErrorPriorityClassNotFound: no class has the name.
 	ErrorPriorityClassNotFound = "PRIORITY_CLASS_NOT_FOUND"

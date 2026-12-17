@@ -75,8 +75,9 @@ func adoptCards(st proto.NodeStatus) cardAdoption {
 //
 // failingSince is when the node's probes started failing, if they are
 // failing: a failure keeps it, so it says how long the vendor tool has not
-// answered rather than restating the time of the latest report.
-func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now time.Time, adopt cardAdoption, failingSince *time.Time) {
+// answered rather than restating the time of the latest report. storedTopo
+// is the node's topo_json before this report.
+func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now time.Time, adopt cardAdoption, failingSince *time.Time, storedTopo string) {
 	if acceleratorProbeOK(st) {
 		updates["gpu_probe_error"] = ""
 		updates["gpu_probe_failed_at"] = nil
@@ -97,7 +98,14 @@ func acceleratorReportUpdates(updates map[string]any, st proto.NodeStatus, now t
 	}
 	if st.TopoRaw != "" {
 		updates["topo_raw"] = st.TopoRaw
-		if tj := parseTopoJSON(st.TopoRaw, st.GPUs); tj != "" {
+	}
+	// A matrix that parses replaces the stored topology. One that does not
+	// keeps a stored matrix (a garbled answer does not erase a good one) and
+	// otherwise leaves the cards' NUMA groups, which the report states anyway.
+	if tj := parseTopoJSON(st.TopoRaw, st.GPUs); tj != "" {
+		updates["topo_json"] = tj
+	} else if !topoJSONHasMatrix(storedTopo) {
+		if tj := numaOnlyTopoJSON(st.GPUs); tj != "" && tj != storedTopo {
 			updates["topo_json"] = tj
 		}
 	}

@@ -1,12 +1,21 @@
 import { getJSON, listQueryString, sendJSON, type CursorPage, type List, type ListQuery } from "../http";
 import type { CatalogTemplateExport } from "../inferenceTemplates";
 import type { DistributedPreflightResponse } from "../evaluate";
-import type { WakeOptions, WakeResult } from "../wake";
+import type { SleepOrderResult, WakeOptions, WakeResult } from "../wake";
 import type { InstanceEvent } from "../instances";
 import type { Deployment, DeploymentCandidateStatus, DeploymentCandidates, DeploymentDraft, DeploymentEditBody, DeploymentEditPlan, DeploymentEditResult, DeploymentPage, NodeReplacement, PdScaleRequest, PdScaleUnitInput, UnitSuggestion, UnitsPlacementMode } from "../deployments";
 import type { DGPUQuotaResult } from "../dgpus";
 import type { OperationExample } from "../../inferenceApi";
 import { eventPageQuery } from "./transport";
+
+// deploymentEventQuery is a deployment timeline's page and time window.
+function deploymentEventQuery(page?: { limit?: number; before?: number; since?: string; until?: string }): string {
+  const query = new URLSearchParams(eventPageQuery(page).slice(1));
+  if (page?.since) query.set("since", page.since);
+  if (page?.until) query.set("until", page.until);
+  const qs = query.toString();
+  return qs ? `?${qs}` : "";
+}
 
 // wakeOnRequestQuery is a sleep order's wake_on_request parameter; none
 // leaves the choice to the server's default.
@@ -61,6 +70,10 @@ export const deploymentsApi = {
       includeEnv.length ? { include_env: includeEnv } : {},
       signal,
     ),
+  // refreshDeploymentImageSources has the deployment pull by its template's
+  // current image sources from its next pull on; nothing restarts.
+  refreshDeploymentImageSources: (id: number) =>
+    sendJSON<Deployment>("POST", `/api/v1/deployments/${id}/image-sources/refresh`),
   cloneDeployment: (id: number, name?: string) =>
     sendJSON<Deployment>(
       "POST",
@@ -83,9 +96,10 @@ export const deploymentsApi = {
   // sleepDeployment orders every live instance to sleep, or with role only a
   // PD deployment's instances of that role. wakeOnRequest says whether a
   // request wakes what it puts to sleep; absent, the server's default for the
-  // deployment (sleep_wakes_on_request).
+  // deployment (sleep_wakes_on_request). Replicas still waking are held back
+  // and the rest sleep (held_back).
   sleepDeployment: (id: number, level: number, mode: "wait" | "abort" = "wait", role?: string, wakeOnRequest?: boolean) =>
-    sendJSON<void>("POST", `/api/v1/deployments/${id}/sleep?level=${level}&mode=${mode}${role ? `&role=${encodeURIComponent(role)}` : ""}${wakeOnRequestQuery(wakeOnRequest)}`),
+    sendJSON<SleepOrderResult>("POST", `/api/v1/deployments/${id}/sleep?level=${level}&mode=${mode}${role ? `&role=${encodeURIComponent(role)}` : ""}${wakeOnRequestQuery(wakeOnRequest)}`),
   // releaseSleepHold lets requests wake the deployment's held sleepers
   // without waking them; it answers the instances released.
   releaseSleepHold: (id: number) =>
@@ -166,8 +180,10 @@ export const deploymentsApi = {
       "/api/v1/deployments/preflight",
       body,
     ),
-  deploymentEvents: (id: number, page?: { limit?: number; before?: number }) =>
+  // since and until (RFC 3339, both ends included) cut the timeline to the
+  // entries written in that window; the server pages within it.
+  deploymentEvents: (id: number, page?: { limit?: number; before?: number; since?: string; until?: string }) =>
     getJSON<CursorPage<InstanceEvent>>(
-      `/api/v1/deployments/${id}/events${eventPageQuery(page)}`,
+      `/api/v1/deployments/${id}/events${deploymentEventQuery(page)}`,
     ),
 };

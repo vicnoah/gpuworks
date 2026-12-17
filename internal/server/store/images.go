@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog/pullref"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 const (
@@ -141,6 +142,8 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		// Only the image catalog declares what an engine build does with
 		// KV offload (ADR 0098).
 		img.RegistryDigest, img.VLLMOmni = "", nil
+		img.DGPUSupported = nil
+		img.MooncakeSupported = nil
 		img.KVMemoryTier, img.KVDiskTier, img.KVNeedsHMAOff, img.KVDiskMinKernel = "", "", false, ""
 	}
 	var existingSource Image
@@ -188,7 +191,7 @@ func (s *Store) UpsertImage(img *Image) (*Image, error) {
 		return nil, fmt.Errorf("image %q already belongs to source %q; cannot change it to %q", img.ImageRef, existing.Source, img.Source)
 	}
 	img.ID = existing.ID
-	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "enabled"}
+	columns := []any{"series_id", "name", "engine", "engine_version", "framework", "framework_version", "variant", "arch", "source", "deprecated", "deprecated_since", "size_bytes", "notes", "offline_blob_sha256", "registry_sources", "auto_select", "rolling_tag", "upstream_gone", "kv_memory_tier", "kv_disk_tier", "kv_needs_hma_off", "kv_disk_min_kernel", "registry_digest", "vllm_omni", "dgpu_supported", "mooncake_supported", "enabled"}
 	if existing.Source == "official" {
 		// The catalog owns a system row's description and registry
 		// references. Two things on it belong to this cluster and survive every
@@ -354,12 +357,12 @@ func (s *Store) DeleteImage(id uint) error {
 	if !deletableImageSource(image.Source) {
 		return fmt.Errorf("%w: official image versions cannot be deleted", ErrCatalogManaged)
 	}
-	counts, err := s.ImageReferenceCounts([]string{image.ImageRef})
+	kinds, err := imageReferenceKinds(s.db, []string{image.ImageRef})
 	if err != nil {
 		return err
 	}
-	if inUse := counts[image.ImageRef]; inUse > 0 {
-		return fmt.Errorf("%w: image is referenced %d time(s) by deployments, instances, or models", ErrReferenced, inUse)
+	if refused := imageInUse(kinds); refused != nil {
+		return refused
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("image_version_id = ?", id).Delete(&ImageNode{}).Error; err != nil {
@@ -405,16 +408,12 @@ func (s *Store) DeleteImageSeries(id uint) error {
 		refs = append(refs, image.ImageRef)
 		ids = append(ids, image.ID)
 	}
-	counts, err := s.ImageReferenceCounts(refs)
+	kinds, err := imageReferenceKinds(s.db, refs)
 	if err != nil {
 		return err
 	}
-	inUse := 0
-	for _, n := range counts {
-		inUse += n
-	}
-	if inUse > 0 {
-		return fmt.Errorf("%w: image series is referenced %d time(s) by deployments, instances, or models", ErrReferenced, inUse)
+	if refused := imageInUse(kinds); refused != nil {
+		return refused
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		if len(ids) > 0 {
@@ -596,10 +595,6 @@ func (s *Store) UpsertImageNode(row *ImageNode) (*ImageNode, error) {
 	return &existing, nil
 }
 
-func (s *Store) FailImageSyncIfActive(imageID, nodeID uint, transferID, message string) error {
-	return s.FailImageSyncIfActiveCode(imageID, nodeID, transferID, message, "")
-}
-
 // FailImageNodeIfUnchanged fails a transfer that stopped reporting.
 //
 // A pull or a URL fetch runs on the node, so the server only knows it is alive
@@ -777,9 +772,12 @@ func (s *Store) ApplyImageNodeStatus(imageID, nodeID uint, st proto.ImageNodeSta
 		// measured independently by the node's inventory.
 		updates["size_bytes"], updates["transferred_bytes"] = int64(0), int64(0)
 	}
-	if st.State == ImageStatePresent {
+	// PEER_TARGET_UNCONFIRMED says the target did not report its load; its
+	// report is its own account and replaces that one.
+	if st.State == ImageStatePresent || (st.State == ImageStateFailed && current.TransferErrorCode == messages.ErrorPeerTargetUnconfirmed) {
 		updates["transfer_error_code"] = ""
 	}
+	applyPeerImageTargetReport(updates, &current, st)
 	if st.State == ImageStatePresent || st.State == ImageStateFailed {
 		updates["transfer_id"] = ""
 		completedID := st.TransferID
