@@ -80,7 +80,7 @@ func (a *apiHandlers) cancelModelDownload(w http.ResponseWriter, r *http.Request
 	if executor != 0 && a.d.NodeSync != nil {
 		if node, err := a.d.Store.NodeByID(executor); err == nil {
 			// Intent is already durable. An offline writer receives it on reconnect.
-			_ = a.d.NodeSync.SyncNode(node.UUID)
+			_ = a.d.NodeSync.SyncNodeContext(r.Context(), node.UUID)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"state": canceled.State, "message": canceled.Message})

@@ -310,6 +310,22 @@ Reset a user's password by modifying the database directly, without going throug
 - On a SQLite main database, run as the operator; `sudo` is not required. If database permissions are insufficient, the operation fails with the database's own permission error. For a replicated database see [Maintenance commands on a replicated database](#副本库上的维护命令): stop the server, and run with `sudo` or as the service account.
 - Do not write passwords or keys to shell history or logs.
 
+## gpuworks admin-session
+
+Request a short-lived (15-minute, non-renewable) platform administrator session as root on a control-plane cluster member host from the running local server, so an operator without an existing session can list, remove, or replace members and issue invitations through the enrollment management routes while cluster business is closed ([ADR 0109](../adr/0109-member-serving-state.md) decision 19).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--user USER` | `admin` | Existing default-tenant platform administrator username |
+| `--data DIR` | Same as `reset-password` | Data directory |
+
+- Must be run as root on the member host (the server enforces peer uid 0 via `SO_PEERCRED`); otherwise exits with `ADMIN_SESSION_ROOT_REQUIRED`.
+- Applies only to cluster-runtime builds on a cluster member data directory; otherwise exits with `ADMIN_SESSION_NOT_A_MEMBER` (use `reset-password` on a standalone server).
+- Connects to the running server over `<data>/admin-session.sock` (addressed through an open directory fd so `--data` paths longer than 108 bytes work); if the server is not running, exits with `ADMIN_SESSION_SERVER_NOT_RUNNING`.
+- The account must be an existing, enabled, unlocked platform administrator in the default tenant; otherwise exits with `ADMIN_SESSION_USER_REFUSED` (`reason`: `not_found`, `not_admin`, `disabled`, `locked`).
+- Refuses when the member's management plane is closed due to superseded data (`CLUSTER_DATA_SUPERSEDED`), clock skew (`CLUSTER_CLOCK_SKEW`), revocation/non-admission, or an own trust-root negative verdict (`CLUSTER_UNAVAILABLE` with `reason`), or if a database write majority cannot commit within 10 seconds (`CLUSTER_UNAVAILABLE`).
+- Prints the session credential to stdout only (never to logs or files); the server writes an `audit=true` `local_admin_session` audit log line without the credential.
+
 ## gpuworks plugin
 
 Verifies, installs, lists, enables, disables and uninstalls signed plugin packages, shows the state a package pushed, imports trust updates, revocation lists and package indexes offline, and checks compatibility before a downgrade. The formats and the verification order are in [Plugin Protocol and Wire Formats](plugin-protocol.md); the design is [ADR 0071](../adr/0071-installable-extensions.md). While the server runs, its plugin host starts and supervises the enabled packages (see [Extension Points](../dev/extensions.md#可安装扩展)); these subcommands handle only the packages and trust in the data directory and start no process.
@@ -578,8 +594,18 @@ First use `--dry-run` (or `--dry-run --json`) to inspect installation/state owne
 By default, active workloads and critical unknowns must be addressed before confirmation and uninstallation. Critical resources are checked again after confirmation. Unknown GPU observations are shown explicitly and cannot establish that GPUs were released. Binaries, models, and logs remain; success means that the selected component was removed.
 
 - On Linux, if the unit's state directory matches this directory, first run `disable --now gpuworks-agent.service`, then stop `run` processes with the same binary and explicit `--state` directory (including nohup), and wait for them to exit. Then delete `/etc/systemd/system/gpuworks-agent.service` and run `daemon-reload`. Finally, delete `<state>/identity.json`, the PID file, and `<state>/gpuworks-agent.conf` (which contains the token). If the unit belongs to another state directory (another agent on the same host), leave it untouched and stop only this directory's processes. Refuse to execute if the state directory cannot be read from the unit.
+- On restricted container nodes without `CAP_SYS_PTRACE` (such as Vast containers), reading `/proc/<pid>/exe` may fail with a permission error. When a candidate process's command line matches the current binary and `--state`, its `Name` in `/proc/<pid>/status` matches, and `<state>/agent.lock` holds an active exclusive flock recording that PID, uninstall verifies ownership through the lock and completes shutdown and cleanup normally. When `/proc/<pid>/fd` is permission-denied, `agent.listeners.observation` degrades to `warn` instead of blocking uninstallation.
 - On macOS, remove the LaunchDaemon and the executor's LaunchAgent (under `sudo`, the user who invoked sudo), and delete `identity.json` and `gpuworks-agent.conf` from their respective state directories. If a LaunchDaemon exists but root permissions are unavailable, report an error and exit with 1.
 - Exit with a nonzero status if stopping or cleanup fails or times out. Retain binaries, models, logs, and the state directory.
+
+On Linux, when `agent.safety.processes` is `unknown`, it carries a `code` (and optional `params.pid`), the sanitized OS error class in `details`, and manual stop/cleanup fallback steps in `action`; `--keep-resources` does not bypass installation safety checks:
+
+| `code` | Meaning |
+|---|---|
+| `UNINSTALL_AGENT_PROC_DIR_UNREADABLE` | `/proc` itself could not be listed, so running agent processes could not be inventoried |
+| `UNINSTALL_AGENT_PROCESS_CMDLINE_UNREADABLE` | `/proc/<pid>/cmdline` of process `params.pid` could not be read and `/proc/<pid>/status` could not rule it out as this installation's agent |
+| `UNINSTALL_AGENT_PROCESS_EXE_UNREADABLE` | `/proc/<pid>/exe` of candidate process `params.pid` could not be read and ownership could not be confirmed from an active exclusive flock on `<state>/agent.lock` |
+| `UNINSTALL_AGENT_EXECUTABLE_UNAVAILABLE` | The running uninstall binary's own executable path could not be resolved |
 
 ## Node Installation Script install.sh
 
@@ -723,6 +749,8 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 5c69344d93c43707d42a46ca45c3fe05cdad010c7a4dd439604c40a489990018 ## gpuworks reset-password -->
 
+<!-- translation-source-sha256: 807ea698f63ce244c7e347ac5e48c14578464e1c18a0fd24dc4bbdcdfa054eb4 ## gpuworks admin-session -->
+
 <!-- translation-source-sha256: 8ab3f76bb3608709747109c3fb952e6731feca704604241b677e3f0880f4862a ## gpuworks plugin -->
 
 <!-- translation-source-sha256: 7a23a1428c7c79f1645435aa352b7ff08437f18750aa32400d77e6b108251105 ### Maintenance commands on a replicated database -->
@@ -749,7 +777,7 @@ Maintain each model's `model_config` in the inference catalog package (the subse
 
 <!-- translation-source-sha256: 0c79f8b4998ff2bb1ced5f353f8a7c76d56a7bbc77a8d693c96e77bc57e33df5 ## gpuworks-agent install-service -->
 
-<!-- translation-source-sha256: aa89e7ece65dcf45b5f9ce4f83bb37d845cef29a98bd1654d77df1cb861fc91f ## gpuworks-agent uninstall -->
+<!-- translation-source-sha256: bc8710d1cea435e16659d05c0350b81cfd7e57cd7cb33546e81b4bf71b03c47a ## gpuworks-agent uninstall -->
 
 <!-- translation-source-sha256: 1e41be4970bd2d73ce3f79aab2fd5cfe961379c19d28f17b30f480c49798ee94 ## Node Installation Script install.sh -->
 

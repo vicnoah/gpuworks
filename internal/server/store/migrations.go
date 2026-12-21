@@ -1448,6 +1448,12 @@ var migrations = []migration{
 	{Version: 322, Name: "inference_spec_catalog_origin", Apply: addInferenceSpecCatalogOrigin},
 	{Version: 323, Name: "image_mooncake", Apply: migrateImageMooncake},
 	{Version: 324, Name: "metering_facts", Apply: addMeteringFacts},
+	{Version: 325, Name: "cluster_admission_member_id_and_replacement", Apply: addClusterAdmissionMemberIDAndReplacement},
+	{Version: 326, Name: "batch_result_segments", Apply: createBatchResultSegments},
+	{Version: 327, Name: "replicated_stats_rollup", Apply: addReplicatedStatsRollup},
+	{Version: 328, Name: "material_wanted_indexes", Apply: createMaterialWantedIndexes},
+	{Version: 329, Name: "instance_sleep_order_gen", Apply: addInstanceSleepOrderGen},
+	{Version: 330, Name: "provider_ssh_host_keys", Apply: createProviderSSHHostKeys},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

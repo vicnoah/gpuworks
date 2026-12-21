@@ -400,6 +400,8 @@ const (
 	ErrorLaunchConfigConflict = "LAUNCH_CONFIG_CONFLICT"
 	// ErrorLaunchConfigUnsetConflict is likewise produced by deploy.Materialize.
 	ErrorLaunchConfigUnsetConflict = "LAUNCH_CONFIG_UNSET_CONFLICT"
+	// ErrorLaunchConfigTemplateConflict is likewise produced by deploy.Materialize.
+	ErrorLaunchConfigTemplateConflict = "LAUNCH_CONFIG_TEMPLATE_CONFLICT"
 	// The docker argument codes are produced by deploy.ValidateDockerArgs
 	// and spelled out here for the same inventory reason; the pairs are asserted
 	// equal by TestDockerArgCodesMatchTheirProducer.
@@ -564,6 +566,10 @@ const (
 // is made on the member's host, in its server.yaml ({config_path}), then the
 // members are restarted one at a time (ADR 0120 decision 6.4).
 const ErrorServerSettingPerMember = "SERVER_SETTING_PER_MEMBER"
+
+// ErrorServerSettingReadOnly refuses a write to a server.yaml-backed setting
+// on a single server started without server.yaml, where changes cannot persist.
+const ErrorServerSettingReadOnly = "SERVER_SETTING_READ_ONLY"
 
 // ErrorExperienceClusterMember refuses every experience environment route on
 // a member of a control plane cluster ({reason}: cluster_member): its process

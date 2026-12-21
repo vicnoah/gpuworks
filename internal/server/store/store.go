@@ -99,7 +99,12 @@ type storeState struct {
 	scheduleEvents atomic.Uint64
 	// priorityGen counts priority class changes (PriorityClassGeneration).
 	priorityGen atomic.Uint64
-	secretbox   *auth.Secretbox
+	// hasBatchFileSHA256 and hasBatchResultSegments latch true once the store
+	// observes those post-v26.12 schema additions so live serving reads avoid
+	// repeated schema probes while pre-upgrade backup snapshots degrade cleanly.
+	hasBatchFileSHA256     atomic.Bool
+	hasBatchResultSegments atomic.Bool
+	secretbox              *auth.Secretbox
 	// apiKeys remembers verified gateway keys so /v1 does not pay argon2id
 	// and a last_used write on every request (apikey_cache.go).
 	apiKeys apiKeyCache
@@ -137,13 +142,14 @@ type storeState struct {
 	// is SQLite (runtime_backend.go).
 	backend                       RuntimeBackend
 	refreshTransportAuthorization func(context.Context) error
+	transportAdmissionsObserver   atomic.Pointer[func(ClusterIdentity, []ClusterAdmission)]
 	confirmTransportAuthorization transportAuthorizationConfirmation
 	grantClusterMembership        clusterMembershipGrant
 	confirmedMembership           atomic.Pointer[confirmedClusterMembership]
 	// writerGuard refuses the writes of a cluster member that is no longer
 	// admitted. Nil on a store that is not replicated.
 	writerGuard                *writerGuard
-	grantClusterMembershipKeys func(context.Context, ClusterIdentity, []string) (uint64, []ClusterTransportMember, error)
+	grantClusterMembershipKeys func(context.Context, ClusterIdentity, []string) (uint64, ClusterMembershipGrant, error)
 	// verifiedMaterialReceipts is bound with the membership grants.
 	verifiedMaterialReceipts verifiedMaterialReceiptRecorder
 	// diagnosticLogger is configured before the Store is shared with workers.
@@ -154,7 +160,12 @@ type storeState struct {
 	presentedDatabaseCertificate func(context.Context) (*x509.Certificate, error)
 	// nodeLeader is what the replicated database's own node says about its
 	// leader; nil on a store without one.
-	nodeLeader func() cluster.NodeLeader
+	nodeLeader      func() cluster.NodeLeader
+	nodeLeaderWatch func() (cluster.NodeLeader, <-chan struct{})
+	// localLeadership is what the replicated database's own node says about
+	// whether it leads and how many leadership losses it has seen; nil on a
+	// store without one.
+	localLeadership func() cluster.LocalLeadership
 	// handoverNode is the replicated database's own node for a handover
 	// of the leadership; nil on a store without one.
 	handoverNode *cluster.HandoverNode
@@ -264,6 +275,19 @@ func (s *Store) NodeByID(id uint) (*Node, error) {
 	}
 	if err == nil {
 		n.HasSSHCredential, err = s.HasNodeSSHCredential(n.ID)
+	}
+	return &n, err
+}
+
+// NodeByIDContext loads a node with GPUs by primary key on the read pool bounded by ctx.
+func (s *Store) NodeByIDContext(ctx context.Context, id uint) (*Node, error) {
+	var n Node
+	err := s.withCards(s.reader().WithContext(ctx), func(q *gorm.DB) error { return q.First(&n, id).Error })
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err == nil {
+		n.HasSSHCredential, err = s.HasNodeSSHCredentialContext(ctx, n.ID)
 	}
 	return &n, err
 }
@@ -486,11 +510,25 @@ func (s *Store) RegenerateNodeToken(uuid string) (*Node, string, error) {
 	return n, token, err
 }
 
-// SetNodeState updates the connection state and last-seen time.
+// SetNodeState updates the connection state and last-seen time using the
+// database's UTC clock.
 func (s *Store) SetNodeState(uuid, state string) error {
-	now := time.Now().UTC()
+	return s.SetNodeStateAt(uuid, state, time.Time{})
+}
+
+// SetNodeStateAt updates the connection state and last-seen time to at (or
+// the database's UTC clock when zero).
+func (s *Store) SetNodeStateAt(uuid, state string, at time.Time) error {
+	if at.IsZero() {
+		var err error
+		if at, err = dbNow(s.db); err != nil {
+			return err
+		}
+	} else {
+		at = at.UTC()
+	}
 	res := s.db.Model(&Node{}).Where("uuid = ?", uuid).
-		Updates(map[string]any{"state": state, "last_seen_at": now})
+		Updates(map[string]any{"state": state, "last_seen_at": at})
 	if res.Error != nil {
 		return res.Error
 	}

@@ -95,8 +95,11 @@ type NodeStreams interface {
 	// agent.upgrade RPC (agent pulls /dl/) is used instead.
 	UpgradeAgent(nodeUUID, goos, arch string) (pushed bool, err error)
 	// DataLaneAttached reports whether a node's data lane is attached now.
-	// The storage-files streams need it and never wait for one.
 	DataLaneAttached(nodeUUID string) bool
+	// AwaitDataLane waits up to the hub's data-lane reattach budget (bounded
+	// by ctx) for nodeUUID to have a live session with an attached data lane.
+	// It never falls back to ctrl (ADR 0024).
+	AwaitDataLane(ctx context.Context, nodeUUID string) error
 	// UploadStorageFile sends body on a storage.upload stream (hdr names the
 	// storage, target, staging, size, extraction) and returns the agent's
 	// verdict. The stream is half-closed only when body ends cleanly; a body
@@ -154,7 +157,7 @@ type Deps struct {
 	InspectImage    func(ctx context.Context, imageID uint, nodeUUID string) (proto.ImageInspectResult, error)
 	ImageExists     func(ctx context.Context, ref, nodeUUID string) (bool, error)
 	CatalogPackages *packages.Store
-	ModelLogoDir    string
+	ModelLogos      ModelLogoHooks
 	// ForgetInitialCredentials removes the install-time admin credentials
 	// file once the account it records has changed its password.
 	ForgetInitialCredentials func(username string) error
@@ -267,6 +270,20 @@ type BenchmarkHooks struct {
 	// Executions stops a server-origin run this member's leader term is
 	// executing (benchexec.Executor). Nil: this server executes none.
 	Executions BenchmarkExecutions
+	// FetchDetail brings a published per-request detail file to path on a
+	// cluster member when it is not on disk yet (ADR 0148 decision 5).
+	// Returns messages.MaterialNotOnThisMember when no holder answers.
+	// Nil on a single server.
+	FetchDetail func(ctx context.Context, name, digest, path string) error
+}
+
+// ModelLogoHooks stores and fetches content-addressed model logo files under
+// Dir, calling Keep on writes and Fetch on misses on a cluster member
+// (ADR 0148 decision 5).
+type ModelLogoHooks struct {
+	Dir   string
+	Keep  func(ctx context.Context, digest, path string, size int64) error
+	Fetch func(ctx context.Context, digest, path string) error
 }
 
 // BenchmarkExecutions is what a cancellation asks of the server-side
@@ -282,6 +299,20 @@ type HealthHooks struct {
 	// MemberAnswers is what a control-plane cluster member says of itself on
 	// the authenticated /api/v1/healthz; nil on a server that is no member.
 	MemberAnswers func(context.Context) dto.MemberAnswers
+	// LeaderTermSince is when this control-plane cluster member's current
+	// leadership term began (zero outside a term, nil on a single server), for
+	// reads answered from process memory (ADR 0120 decision 8).
+	LeaderTermSince func() time.Time
+	// ClusterClock returns this member's best estimate of the cluster leader's
+	// UTC wall clock for evaluating replicated credential lifetimes on local
+	// routes such as authenticated /api/v1/healthz; nil uses local time.
+	ClusterClock func() time.Time
+	// WatchLeaderStream, on a control-plane cluster member, returns a channel
+	// that closes when this member loses leadership or its business generation
+	// ends, plus whether this member is currently serving as leader. When
+	// leading is false, /api/v1/events refuses before opening with 503
+	// CLUSTER_LEADER_CHANGING. Nil on a single server.
+	WatchLeaderStream func() (lost <-chan struct{}, leading bool)
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations

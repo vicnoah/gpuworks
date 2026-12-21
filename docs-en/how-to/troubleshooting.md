@@ -224,7 +224,7 @@ Once fixed, confirm the node appears on the Compute Nodes page and is online. If
 
 ## A Control-Plane Cluster Member Refuses Requests
 
-**Symptom**: requests sent through one member get 503 with the body `member business service is not ready`.
+**Symptom**: requests sent through one member get 503 whose body has `code` `CLUSTER_MEMBER_NOT_READY` (`error` `member business service is not ready`).
 
 **How to confirm**: read the code in the response header `X-Gpuworks-Refusal` (meanings in [Control-Plane Cluster Behaviour and Limits](../explanation/control-plane-cluster.md#故障时的行为)), then look in that member's server log for why it closed its business (`<install-dir>` is that member's installation directory):
 
@@ -641,7 +641,7 @@ A card passed through to a virtual machine or without a driver is not this node'
 
 ### Card Is in Use by Processes Outside the Platform
 
-A card marked “In use outside the platform” has compute processes that the platform did not start (such as a vLLM process started by a user).
+A card marked “In use outside the platform” has compute processes the agent classified as external, such as a vLLM process started by a user.
 The card takes no whole-card deployment until these processes exit; hover to see process names and GPU memory usage. After they exit, the card is released only once 3 readings in a row (about 3 minutes) find it free,
 and until then it still shows the processes last seen: a job somebody starts and stops every minute would otherwise move the card in and out of scheduling with every report. The agent does not make this determination just after restarting, before it receives
 which instances it should run—otherwise its own instances would be treated as external processes. It also skips this check if probing failed in the current round;
@@ -663,10 +663,17 @@ A deployment is admitted by the memory left: the card's total, less what the pro
 less the headroom kept beside them (5% of the card, at least 4 GiB), less what the platform's instances already claim, must cover the deployment's memory limit plus the partition overhead.
 When it does not fit, the refusal (`no_fit`) lists what the processes hold and the headroom, and in the deploy form the card can be picked only for such a deployment. A card without scheduling enabled is still not shared, even when picked,
 and is refused as “In use outside the platform”, for: a whole-card deployment; a process the vendor tool gives no memory figure for, or a card Kubernetes gave to another pod
-(what such use may grow to is not known); and a node whose agent is older—sharing needs an agent that, once a platform instance is on the card, keeps reporting the outside processes that were already there
-(each of the platform's engines keeps one process on the card, so processes beyond the number of platform instances there are foreign, including a workload restarted under a new PID or a job started beside ours; a process that exits still has its memory held back until 3 free readings in a row) until every platform instance there sleeps or has left and the card is examined in full again, and keeps that record in its state directory across restarts; an older agent drops them once the first instance starts, and the card would read as free.
-A deployment that sleeps is not placed on such a card either (`held_outside_platform_sleep`): while those processes run, a sleeping instance could not be woken there.
-A card holding only partition instances is read by the same slot rule by a newer agent, so an outside process that starts there later is reported too; a card holding a whole-card instance that was never shared with outside processes is not read this way: a process that appears there is not reported as outside the platform, since the agent cannot tell it from its own instance's. On a held card whose outside use is unknown, raising a dGPU quota in place is refused, and the GPU list shows no available memory. The rationale is in [ADR 0068](../adr/0068-partitions-share-cards-with-foreign-processes-by-memory.md).
+(what such use may grow to is not known), or a node running an older agent. An older agent drops the record of external processes when the first platform instance starts, so the card appears free.
+An agent that supports sharing keeps reporting those processes until all platform instances on the card have gone to sleep or left and the agent checks the card in full again. The agent keeps the record in its state directory across restarts.
+A deployment that sleeps is also excluded (`held_outside_platform_sleep`). Its instances could not wake up on that card while the external processes were still running.
+
+**Why can 4 dGPU instances have 5 GPU processes?** One instance can run several processes. On a card running only partition instances, agents that support ownership checks try to identify which processes belong to each instance when processes outnumber instances or the previous report showed external activity.
+For example, on Kubernetes with containerd, the agent can look up the host PID of the root process in each instance pod's `engine` container and trace the process tree.
+Once verified, the SGLang main process and scheduler in the same container both count as platform processes. The agent still reports an independent process with the same name as external and tracks external jobs that start later or restart with a new PID.
+If the lookup times out, a container PID is missing, or the process tree is incomplete, the agent estimates ownership using at most one process per instance. It may report additional processes as external.
+Once verification resumes, the agent clears the previous record after 3 consecutive readings with no external processes.
+
+On a card running a whole-card instance that has never shared the card with external processes, the agent cannot tell who owns a new process and does not report it as external. On a held card whose outside use is unknown, raising a dGPU quota in place is refused, and the GPU list shows no available memory. The rationale is in [ADR 0068](../adr/0068-partitions-share-cards-with-foreign-processes-by-memory.md).
 
 **Slow inference: check the instance's shared-card note**. When an instance's cards are shared with processes outside the platform, the instance panel's "Notes" names the cards and how much memory the outside processes hold (`INSTANCE_CARD_SHARED_OUTSIDE`, or `..._UNKNOWN` when that is not known):
 memory is isolated, but compute and bandwidth are shared with them, which can slow inference. The note appears at the next refresh after the processes are reported, and goes once they leave and the card is released.
@@ -1250,7 +1257,7 @@ While it waits for the health check of a container it has just created, the agen
 
 No stall is declared in these cases, and the start timeout remains the limit:
 
-- **A signal cannot be observed**: an instance with no card; cards whose metrics cannot be read, lack memory or utilization, or whose memory is the host's pool (unified memory); runtimes that cannot name the container's processes (nerdctl, kube); processes whose read and write counters cannot be read (an agent that is not root while the container's processes are, or a kernel without task I/O accounting). So only single-node instances on docker and udocker are declared stalled.
+- **A signal cannot be observed**: an instance with no card; cards whose metrics cannot be read, lack memory or utilization, or whose memory is the host's pool (unified memory); runtimes that do not supply process information to the startup stall detector (nerdctl, kube); processes whose read and write counters cannot be read (an agent that is not root while the container's processes are, or a kernel without task I/O accounting). So only single-node instances on docker and udocker are declared stalled.
 - **It may be waiting for someone else**: the ranks of a multi-node deployment; any time while another instance on the same node is being started or stopped.
 - **It is not a new start**: a container adopted after an agent restart, and an engine that was ready once and is recovering.
 - **Too few observations**: a verdict needs at least 10 observations in a row that found nothing moving, none more than 3 minutes after the one before; a longer gap starts the count over.
@@ -1557,6 +1564,7 @@ Not every write fails once the disk fills: SQLite first uses up the space it alr
    While the disk is full, the console's "Collect diagnostics" cannot write either, and the list shows the collection as failed (`no space left on device`). Run [`gpuworks support-bundle`](../reference/cli.md#gpuworks-support-bundle) on the server host instead, with `--out` on another disk that has room. `server/disk.json` in it records the size and free space of these directories' filesystems, and the size of each entry in every directory. `disk.json` lists only what these directories hold: when free space is 0 but their contents add up to far less than the size, the space is taken by another directory on the same filesystem (such as `/var/log` on the same root partition); keep looking with `du -xsh /*`.
 2. Retry once space is freed; the server does not need a restart. While writes fail, the server log file stops, and records still go to stderr (`journalctl -u gpuworks` under systemd). Within 30 seconds of space coming back the log file resumes, starting with a `log file writes resumed` line that carries the number of records dropped (`dropped`) and when writing stopped (`since`).
 3. Do not restart the server before freeing space: with 0 bytes free it cannot start, since SQLite cannot even create its shared-memory file. The exit reason, `msg="server exited"`, then adds to the original error how much the data directory's disk has left (`the disk holding the data directory … has 0 B free of …`). Start it again once there is room.
+4. **Control-plane cluster members**: each member samples its data directory headroom every 10 seconds (`low` below `16 MiB + 2 × S`, at least 144 MiB; `critical` below `8 MiB + S`, at least 72 MiB, where `S` is the newest snapshot size floored at 64 MiB). When the leader reaches `critical`, it hands leadership to a voter at level `ok` (with a 5-minute cooldown); if no `ok` voter is available, the leader refuses management-API writes with HTTP 507 `SERVER_STORAGE_FULL` (while inference, sign-in, agent connections and reads continue), drops and counts metrics, and keeps reading and drops logs while writing `warn` gap markers. After freeing space on that member's disk, two consecutive samples above the threshold recover automatically without manual cluster actions; if a member fills between samples and its database helper exits, freeing space lets systemd restart it and catch up.
 
 ## Forgotten Admin Password
 
@@ -1704,7 +1712,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 3646f23327eb7040e89b7665dbdb63fe6486f25645d8d35e68a8983e1f589f6c ## Slurm Node Does Not Join or Does Not Come Online -->
 
-<!-- translation-source-sha256: 458d84393eef4f1a17fe5059f494737a99b66a5daa26bee0f10712081a2d8ae7 ## A Control-Plane Cluster Member Refuses Requests -->
+<!-- translation-source-sha256: 3809009ddfdaa070a136ae453b9f99702c7501acd7b371b524dad08299a46438 ## A Control-Plane Cluster Member Refuses Requests -->
 
 <!-- translation-source-sha256: fc8263c67b6c2225a36d30fbd133f1a560cc7ba87dbb0da987cb34f48aef0e05 ## Automatic Recovery After a Node Disconnects -->
 
@@ -1732,7 +1740,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: f21b0e1066763e69c4b7a21b31d457963df4ad672a72d602f692c25d3260ec54 ### Enabling or Disabling Scheduling on a Card by Hand -->
 
-<!-- translation-source-sha256: ea953d23612e21c2dd6138b94e0c8e87f6b306c392842579fed602afacdcca64 ### Card Is in Use by Processes Outside the Platform -->
+<!-- translation-source-sha256: 0d9958c510d808ea6b49936ece1adb98e71ca9e92b6be80d9f79ded5a37ef74c ### Card Is in Use by Processes Outside the Platform -->
 
 <!-- translation-source-sha256: 13f5bcd92b822ca98eee304c3b8abb770dc00adaaf99922bfd175f416305b74f ### Diagnosis Finds an Unrecognized Accelerator -->
 
@@ -1784,7 +1792,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: e1d5d8802656ff8ba1315b1c00583c96ddad43bc3cc3b74b55dc91d2379525db ### Insufficient GPU Memory or an Incorrect Startup Command -->
 
-<!-- translation-source-sha256: a8500622a26910b2a9e68112161e73a389f60a6434d476b2bb423090c5cfa44c ### Distinguish the Two Startup Timeouts -->
+<!-- translation-source-sha256: 49412c0c530c265898495f1fa33852369a18f632e3bca7fe3a072c9526abebbf ### Distinguish the Two Startup Timeouts -->
 
 <!-- translation-source-sha256: 9fc0546899e8801217945461926cdfddbf92aeaebba15b22768f0392951830e5 ### Container Exits After Reaching Running -->
 
@@ -1808,7 +1816,7 @@ When filing an issue or asking for help, attach a [diagnostics archive](#无法�
 
 <!-- translation-source-sha256: 3b9bd45c354e3073dc0f5409212c860a80f62f127a30e9819da2c6a8338d6430 ## Reverse Proxy Batches Streaming Output or Truncates Long Requests -->
 
-<!-- translation-source-sha256: 81e18958b5bcfae45dda667e516faaf018d2cb221db969636794a3ff6ac384e8 ## An Operation Reports "The Server Host's Disk Is Full" -->
+<!-- translation-source-sha256: dfe9143f7badc36cca911e7978ae45f0f1fc7c61adf48041566546ecc9693e9f ## An Operation Reports "The Server Host's Disk Is Full" -->
 
 <!-- translation-source-sha256: b0834e1bb1b00d344ab133dd87553f7399555d48589d4f1005833f1b338f7d74 ## Forgotten Admin Password -->
 

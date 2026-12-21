@@ -30,10 +30,19 @@ type GPU struct {
 	SleepingBytes  int64
 	NUMANode       int
 	// Schedulable is whether work may go on this card at all
-	// (store.GPU.CanTakeWork): this node's own, at a level that serves,
-	// and not held outside the platform - or one an operator enabled
-	// scheduling on, whatever the platform judged.
+	// (store.Node.CardTakesWork): this node's own, at a level that serves,
+	// not held outside the platform - or one an operator enabled
+	// scheduling on, whatever the platform judged - and carried by the
+	// node's runtime.
 	Schedulable bool
+	// RuntimeRefusal is why this node's runtime does not carry the card
+	// (store.Node.CardRuntimeRefusal), nil when it does: the vendor lists
+	// no runtime the node reports, or the node reported none and the
+	// vendor needs a particular host. It is one reason a card takes no
+	// work that is not a fault and that no decision about the card
+	// changes, so the refusal names it (ReasonRuntimeUnsupported /
+	// ReasonRuntimeUnreported) rather than the card's health.
+	RuntimeRefusal *Reason
 	// HeldOutsidePlatform marks a card a process outside the platform is
 	// using — one reason it is not Schedulable that is not a fault, and
 	// that the refusal names so an operator looks at the right thing.
@@ -92,13 +101,29 @@ func (g GPU) unclaimed() int64 { return g.MemoryTotal - g.AllocatedBytes - g.Sle
 func (g GPU) Empty() bool { return g.AllocatedBytes <= 0 }
 
 // CapacityFor is the memory this GPU offers a request: its unclaimed memory when
-// the request shares the GPU (a dGPU memory limit), or the engine's
-// utilization-adjusted total when the request takes the GPU whole. A whole-GPU
-// request must still pass the residue check in UsableFor: vLLM needs that
-// utilization amount free before it can start.
+// the request shares the GPU (a dGPU memory limit), the full card when an
+// explicit placement contract applies to an engine that does not size itself by
+// utilization (ContractUsesFullCard), or the engine's utilization-adjusted
+// total when the request takes the GPU whole. A whole-GPU request must still
+// pass the residue check in UsableFor: vLLM needs that utilization amount free
+// before it can start.
 func (g GPU) CapacityFor(req Request) int64 {
 	if req.PerGPULimitBytes > 0 || g.SharedByMemory {
 		return g.Available()
+	}
+	if req.fullCardContract {
+		return g.MemoryTotal
+	}
+	return int64(float64(g.MemoryTotal) * req.GPUMemUtil)
+}
+
+// startupReservation is the free memory a whole-GPU candidate requires at
+// startup beside any sleeping residue: for utilization-sized engines, their
+// utilization share of the card; for an explicit full-card placement contract,
+// the contracted per-device need itself.
+func (g GPU) startupReservation(req Request, need int64) int64 {
+	if req.fullCardContract {
+		return need
 	}
 	return int64(float64(g.MemoryTotal) * req.GPUMemUtil)
 }
@@ -144,8 +169,7 @@ func (g GPU) UsableFor(req Request, need int64) bool {
 	// zero-need pass is structural eligibility; defer this check until the real
 	// candidate requirement is known so the explanation can name the residue.
 	if req.PerGPULimitBytes == 0 && !g.SharedByMemory && need > 0 && g.SleepingBytes > 0 {
-		startupReservation := int64(float64(g.MemoryTotal) * req.GPUMemUtil)
-		if startupReservation > g.MemoryTotal-g.SleepingBytes {
+		if g.startupReservation(req, need) > g.MemoryTotal-g.SleepingBytes {
 			return false
 		}
 	}
@@ -230,11 +254,22 @@ type Request struct {
 	// use for startup, when its managed settings provide a usable estimate.
 	// The slice's claim on the physical card is independent of this budget.
 	DGPUStartupBudgetBytes int64
-	PartitionBackend       string
+	// DGPUStartupOffloadBytes is the per-GPU weight offload allowance deducted
+	// from the GPU-resident startup weight estimate when checking
+	// DGPUStartupBudgetBytes.
+	DGPUStartupOffloadBytes int64
+	PartitionBackend        string
 	// UtilizationIsShare says the engine takes GPUMemUtil of the card for
 	// itself (vLLM, SGLang); on a GPU shared by memory that share, not only
 	// its startup need, is what it claims (GPU.Claim).
 	UtilizationIsShare bool
+	// ContractUsesFullCard says an explicit per-device memory requirement from
+	// EvaluateCandidate is compared against the full card rather than
+	// MemoryTotal × GPUMemUtil. Engines without a gpu_memory_utilization
+	// parameter (such as callable) set this so templates declaring >90% VRAM
+	// are not capped by the engine profile's placeholder default utilization.
+	ContractUsesFullCard bool
+	fullCardContract     bool
 	// Features are the platform features the deployment needs beyond running
 	// its engine; a node whose vendor lacks one is filtered out.
 	Features []accelerator.Feature

@@ -532,6 +532,10 @@ func (f upgradeStreams) UpgradeAgent(uuid, goos, arch string) (bool, error) {
 
 func (upgradeStreams) DataLaneAttached(string) bool { return false }
 
+func (upgradeStreams) AwaitDataLane(context.Context, string) error {
+	return errFakeDataLaneUnavailable
+}
+
 func (upgradeStreams) UploadStorageFile(context.Context, string, proto.StreamHeader, io.Reader) (proto.StorageFilesStatus, error) {
 	return proto.StorageFilesStatus{}, errors.New("storage upload not used")
 }
@@ -701,7 +705,7 @@ func TestNodeDoctorEndpointRequiresRPC(t *testing.T) {
 	req = req.WithContext(chiRouteContext(req.Context(), map[string]string{"uuid": "node-doctor"}))
 	rec := httptest.NewRecorder()
 
-	h.nodeDoctor(rec, req)
+	servedOn("POST /api/v1/nodes/{uuid}/doctor", h.nodeDoctor)(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}

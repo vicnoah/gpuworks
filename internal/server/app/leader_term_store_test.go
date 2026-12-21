@@ -35,21 +35,22 @@ func memberStore(why string) leaderStore { return leaderStore{member: why} }
 // services it calls (the hub's sessions, the provider service, the
 // gateway's route table) are those services' and are not counted here.
 var leaderWorkerStores = map[string]leaderStore{
-	"controller":         termView(),
-	"stale_nodes":        termView(),
-	"event_retention":    termView(),
-	"cluster_nodes":      termView(),
-	"server_dial_redial": termView(),
-	"ssh_recovery":       termView(),
-	"pd_verifier":        termView(),
-	"automation":         termView(),
-	"health_checks":      termView(),
-	"card_health":        termView(),
-	"usage_report":       termView(),
-	"notices":            termView(),
-	"debug_session":      termView(),
-	"batches":            termView(),
-	"benchmarks":         termView(),
+	"controller":                termView(),
+	"stale_nodes":               termView(),
+	"event_retention":           termView(),
+	"cluster_nodes":             termView(),
+	"server_dial_redial":        termView(),
+	"ssh_recovery":              termView(),
+	"pd_verifier":               termView(),
+	"automation":                termView(),
+	"health_checks":             termView(),
+	"card_health":               termView(),
+	"usage_report":              termView(),
+	"notices":                   termView(),
+	"debug_session":             termView(),
+	"batches":                   termView(),
+	"benchmarks":                termView(),
+	"cluster_admission_release": termView(),
 	// The day roll-ups, retention and fill write through the term's view;
 	// the roll-up first flushes this member's own request counts, which
 	// ops_statistics writes on every member.
@@ -58,6 +59,9 @@ var leaderWorkerStores = map[string]leaderStore{
 	"metering":                   termView(),
 	"extension_plugins":          termView(),
 	"extension_scheduling_holds": termView(),
+	// The once-per-database data rewrites and once-per-build embedded catalog
+	// replay, through the term's view.
+	"database_steps": termView(),
 	// On a cluster only: the seed writes through the rows it is given.
 	"replicated_settings_seed": termView(),
 }

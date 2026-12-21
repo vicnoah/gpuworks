@@ -65,6 +65,11 @@ func (t *MaterialReadTx) BatchFileDigestsAcrossTenants(ctx context.Context) ([]B
 	return t.store.BatchFileDigestsAcrossTenants(ctx)
 }
 
+// BatchResultSegmentRows is Store.BatchResultSegmentRows in the snapshot.
+func (t *MaterialReadTx) BatchResultSegmentRows(ctx context.Context) ([]BatchResultSegment, error) {
+	return t.store.BatchResultSegmentRows(ctx)
+}
+
 // AdmittedMaterialManifests is Store.AdmittedMaterialManifests in the
 // snapshot: the trust-root pointers a baseline reads with its wanted set
 // (ADR 0148 decision 8).
@@ -76,4 +81,46 @@ func (t *MaterialReadTx) AdmittedMaterialManifests(ctx context.Context, clusterI
 // snapshot.
 func (t *MaterialReadTx) MaterialHoldersWithPrefix(ctx context.Context, prefix string) ([]MaterialHolder, error) {
 	return t.store.MaterialHoldersWithPrefix(ctx, prefix)
+}
+
+// MaterialTableCounts is Store.MaterialTableCounts in the snapshot.
+func (t *MaterialReadTx) MaterialTableCounts(ctx context.Context) (MaterialTableCounts, error) {
+	return t.store.MaterialTableCounts(ctx)
+}
+
+// OfflineImageBlobRowsSince is Store.OfflineImageBlobRowsSince in the snapshot.
+func (t *MaterialReadTx) OfflineImageBlobRowsSince(ctx context.Context, wm MaterialTableWatermark) ([]MaterialImageRow, MaterialTableWatermark, error) {
+	return t.store.OfflineImageBlobRowsSince(ctx, wm)
+}
+
+// CatalogPackageRowsSince is Store.CatalogPackageRowsSince in the snapshot.
+func (t *MaterialReadTx) CatalogPackageRowsSince(ctx context.Context, source CatalogPackageSource, wm MaterialTableWatermark) ([]MaterialCatalogPackageRow, MaterialTableWatermark, error) {
+	return t.store.CatalogPackageRowsSince(ctx, source, wm)
+}
+
+// BenchmarkDetailRowsSince is Store.BenchmarkDetailRowsSince in the snapshot.
+func (t *MaterialReadTx) BenchmarkDetailRowsSince(ctx context.Context, wm MaterialTableWatermark) ([]MaterialBenchmarkPointRow, MaterialTableWatermark, error) {
+	return t.store.BenchmarkDetailRowsSince(ctx, wm)
+}
+
+// ModelLogoRowsSince is Store.ModelLogoRowsSince in the snapshot.
+func (t *MaterialReadTx) ModelLogoRowsSince(ctx context.Context, wm MaterialTableWatermark) ([]MaterialModelLogoRow, MaterialTableWatermark, error) {
+	return t.store.ModelLogoRowsSince(ctx, wm)
+}
+
+// BenchmarkTokenizerRowsSince is Store.BenchmarkTokenizerRowsSince in the
+// snapshot.
+func (t *MaterialReadTx) BenchmarkTokenizerRowsSince(ctx context.Context, wm MaterialTableWatermark) ([]MaterialBenchmarkRunRow, MaterialTableWatermark, error) {
+	return t.store.BenchmarkTokenizerRowsSince(ctx, wm)
+}
+
+// BatchFileRowsSince is Store.BatchFileRowsSince in the snapshot.
+func (t *MaterialReadTx) BatchFileRowsSince(ctx context.Context, wm MaterialBatchWatermark) ([]MaterialBatchFileRow, MaterialBatchWatermark, bool, error) {
+	return t.store.BatchFileRowsSince(ctx, wm)
+}
+
+// BatchResultSegmentRowsSince is Store.BatchResultSegmentRowsSince in the
+// snapshot.
+func (t *MaterialReadTx) BatchResultSegmentRowsSince(ctx context.Context, wm MaterialBatchWatermark) ([]MaterialBatchResultSegmentRow, MaterialBatchWatermark, bool, error) {
+	return t.store.BatchResultSegmentRowsSince(ctx, wm)
 }

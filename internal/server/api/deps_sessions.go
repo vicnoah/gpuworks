@@ -68,6 +68,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Analytics.Usage":                          memberNone,
 	"AuthSigner.Sign":                          memberNone,
 	"AuthSigner.Verify":                        memberNone,
+	"AuthSigner.VerifyAt":                      memberNone,
 	"Batches.Cancel":                           memberNone,
 	"Batches.CreateFromUpload":                 memberRead, // checks the models through the shared lists and preparation
 	"Batches.Dictionary":                       memberRead, // model states through the shared lists and preparation
@@ -76,8 +77,11 @@ var depsMemberGroups = map[string]memberGroup{
 	"Batches.List":                             memberNone, // model states through the shared lists and preparation
 	"Benchmarks.ArtifactDir":                   memberNone,
 	"Benchmarks.Executions.Cancel":             memberCall, // waits for the run's requests to instances to end
+	"Benchmarks.FetchDetail":                   memberNone, // fetches a published detail file from another member
 	"Benchmarks.Tokenizers.Path":               memberNone, // a missing file comes from another control-plane member
+	"Benchmarks.Tokenizers.PathForRun":         memberNone, // retries across sync intervals from another control-plane member
 	"Benchmarks.Tokenizers.Store":              memberNone,
+	"Benchmarks.Tokenizers.StoreExisting":      memberNone,
 	"Bus.Advance":                              memberNone,
 	"Bus.Generation":                           memberNone,
 	"Bus.Publish":                              memberNone,
@@ -90,14 +94,18 @@ var depsMemberGroups = map[string]memberGroup{
 	"CatalogPackages.Load":                     memberNone,
 	"CatalogPackages.LoadContext":              memberNone,
 	"CatalogPackages.Pack":                     memberNone,
+	"CatalogPackages.PackContext":              memberNone,
 	"CatalogPackages.Prune":                    memberNone,
 	"CatalogPackages.Put":                      memberNone,
 	"CatalogPackages.PutArchive":               memberNone,
 	"CatalogPackages.PutLoaded":                memberNone,
 	"CatalogPackages.PutOfficial":              memberNone,
 	"CatalogPackages.ReadAsset":                memberNone,
+	"CatalogPackages.ReadAssetContext":         memberNone,
 	"CatalogPackages.ReadDocumentation":        memberNone,
+	"CatalogPackages.ReadDocumentationContext": memberNone,
 	"CatalogPackages.Remove":                   memberNone,
+	"CatalogPackages.SetMaterials":             memberNone,
 	"CatalogTemplates.Export":                  memberCall, // probes the running instance through the gateway
 	"Diagnostics.DebugStatus":                  memberNone,
 	"Diagnostics.ListBundles":                  memberNone, // asks the other control-plane members, no agent
@@ -154,8 +162,11 @@ var depsMemberGroups = map[string]memberGroup{
 	"Extensions.SignIns":                       memberNone,
 	"FetchModelMeta":                           memberNone,
 	"ForgetInitialCredentials":                 memberNone,
+	"Health.ClusterClock":                      memberNone, // leader-adjusted UTC clock for local credential checks
+	"Health.LeaderTermSince":                   memberNone, // when this cluster member's leadership term began
 	"Health.MemberAnswers":                     memberNone, // the control-plane cluster member's own answers
 	"Health.SessionCount":                      memberRead,
+	"Health.WatchLeaderStream":                 memberNone, // closes open /api/v1/events streams on leadership loss
 	"ImageExists":                              memberCall,
 	"ImageFetch.Cancel":                        memberCall,
 	"ImageFetch.Pull":                          memberCall,
@@ -172,7 +183,9 @@ var depsMemberGroups = map[string]memberGroup{
 	"MetricsIngest":                            memberNone,
 	"MetricsLatest":                            memberNone,
 	"MetricsQuery":                             memberNone,
-	"ModelLogoDir":                             memberNone,
+	"ModelLogos.Dir":                           memberNone,
+	"ModelLogos.Fetch":                         memberNone, // fetches a missing logo from another control-plane member
+	"ModelLogos.Keep":                          memberNone,
 	"ModelTransfers.Cancel":                    memberCall,
 	"ModelTransfers.Copy":                      memberCall,
 	"ModelTransfers.Probe":                     memberCall,
@@ -221,6 +234,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"NodeRuntime.RestartRuntime":               memberCall,
 	"NodeRuntime.RuntimeProxy":                 memberRead,
 	"NodeRuntime.UCXNetlinkHang":               memberRead,
+	"NodeStreams.AwaitDataLane":                memberCall,
 	"NodeStreams.DataLaneAttached":             memberRead,
 	"NodeStreams.OpenLargeFileRead":            memberCall,
 	"NodeStreams.OpenLogtail":                  memberCall,
@@ -232,18 +246,23 @@ var depsMemberGroups = map[string]memberGroup{
 	"NodeSync.RequestSync":                     memberCall,
 	"NodeSync.ResetServerDialBackoff":          memberCall, // makes the server dial the node now
 	"NodeSync.SyncNode":                        memberCall,
+	"NodeSync.SyncNodeContext":                 memberCall,
 	"Notices.List":                             memberNone,
 	"Notices.MarkRead":                         memberNone,
 	"Notices.Refresh":                          memberNone,
 	"Online":                                   memberRead,
 	"OpenTerminal":                             memberCall,
+	"Orders.BeginTerm":                         memberNone,
 	"Orders.ConsumePlacementHint":              memberNone,
+	"Orders.EndTerm":                           memberNone,
 	"Orders.ForgetPlacementHint":               memberNone,
 	"Orders.ForgetPlacementHints":              memberNone,
 	"Orders.ForgetWakeSightings":               memberNone,
 	"Orders.HintPlacement":                     memberNone,
 	"Orders.Lock":                              memberNone,
+	"Orders.LockForTerm":                       memberNone,
 	"Orders.NextPlacementHint":                 memberNone,
+	"Orders.RequireTerm":                       memberNone,
 	"Orders.Sightings":                         memberNone,
 	"Outside.AllowPrivateHosts":                memberNone,
 	"Outside.Channel.Download":                 memberNone,
@@ -284,6 +303,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.ForgetAccount":                  memberNone,
 	"Providers.HPCClusters":                    memberNone,
 	"Providers.HPCSharedModelDir":              memberNone,
+	"Providers.ImportLegacyHostKeys":           memberNone,
 	"Providers.Install":                        memberCall, // installs the agent over SSH
 	"Providers.InstanceDetail":                 memberNone,
 	"Providers.KindCapabilities":               memberNone,
@@ -300,6 +320,7 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.ServerDialAddress":              memberNone,
 	"Providers.SetAgentBinaryReader":           memberNone,
 	"Providers.SetConnectionTestRunner":        memberNone,
+	"Providers.SetDataDir":                     memberNone,
 	"Providers.SetDriver":                      memberNone,
 	"Providers.SetSSHPrechecker":               memberNone,
 	"Providers.ShownHPCClusters":               memberNone,
@@ -310,6 +331,8 @@ var depsMemberGroups = map[string]memberGroup{
 	"Providers.TestConnection":                 memberNone,
 	"Providers.TestSavedConnection":            memberNone,
 	"Providers.Update":                         memberNone,
+	"Providers.ValidateLegacyHostKeys":         memberNone,
+	"Providers.WithStore":                      memberNone,
 	"ProxyV1.ServeHTTP":                        memberCall,
 	"RecentRejects":                            memberRead, // the hub's record of refused agent handshakes
 	"Recovery.Trigger":                         memberCall,

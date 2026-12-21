@@ -62,7 +62,7 @@ func Main(args []string, opt Options) int {
 var builtinCommands = []string{
 	"serve", "version", "-v", "--version", "database-migration", databaseMigrationsCommand, selfinstall.EditionCommand, selfinstall.ConsoleUpgradeProtocolCommand,
 	"install", "upgrade", "uninstall", "restart", "stop", "support-bundle",
-	"reset-password", "migrate", "plugin", "expose", experiencelaunch.Command, pluginexec.Command,
+	"reset-password", "admin-session", "migrate", "plugin", "expose", experiencelaunch.Command, pluginexec.Command,
 	"help", "-h", "--help",
 }
 
@@ -137,6 +137,11 @@ func Run(log *slog.Logger, args []string, stderr io.Writer, opt Options) int {
 	case "reset-password":
 		if err := opt.resetPassword(log, rest); err != nil && !errors.Is(err, flag.ErrHelp) {
 			opt.logFailure(log, "reset password failed", err)
+			return 1
+		}
+	case "admin-session":
+		if err := opt.adminSession(cmdContext(), rest, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+			opt.logFailure(log, "admin session failed", err)
 			return 1
 		}
 	case "migrate":
@@ -417,20 +422,8 @@ func (o Options) migrate(log *slog.Logger, args []string) error {
 		return fmt.Errorf("open migration database %s: %w; use the installed gpuworks binary or run it with the service owner's privileges (sudo when required)", cfg.DBPath, err)
 	}
 	defer st.Close()
-	applyEmbedded, build, err := app.EmbeddedCatalogsDue(st, log)
-	if err != nil {
+	if err := runMigratePostSteps(st, log); err != nil {
 		return err
-	}
-	if applyEmbedded {
-		if err := app.SyncInferenceCatalog(st); err != nil {
-			return err
-		}
-		if err := app.SyncImageCatalog(st, log); err != nil {
-			return err
-		}
-		if err := st.RecordEmbeddedCatalogsApplied(build); err != nil {
-			return err
-		}
 	}
 	version, err := st.CurrentMigration()
 	if err != nil {
@@ -553,6 +546,7 @@ usage:
                  [--log-file PATH] [--log-max-size 10MB] [--log-keep 20]
                  [--log-level info] [--stall-report-after 3s] [--supervise]
   gpuworks reset-password [--user admin] [--password NEW_PASSWORD] [--data DIR] [--db PATH]
+  gpuworks admin-session [--user admin] [--data DIR]
   gpuworks migrate [--data ./data] [--db PATH]
   gpuworks support-bundle [--data DIR] [--since 1h | --from T --to T]
                           [--deployments IDS] [--instances UUIDS] [--out PATH]

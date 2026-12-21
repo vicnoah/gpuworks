@@ -16,6 +16,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/diagnostics"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/provision"
 	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -26,6 +27,12 @@ import (
 // live process; a database that stalls must not keep it, or a drain that
 // waits on it, from finishing.
 var healthCountWait = time.Second
+
+// healthNotReadyCountWait caps the node count read on /api/v1/healthz when the
+// member already reports business_ready=false, so a minority member answers
+// promptly with its member diagnostics instead of waiting a full second on an
+// unreachable quorum (GWKS-963).
+var healthNotReadyCountWait = 250 * time.Millisecond
 
 func (a *apiHandlers) health(w http.ResponseWriter, r *http.Request) {
 	nodes, sessions, counted := a.healthCounts(r)
@@ -47,7 +54,11 @@ func (a *apiHandlers) managementHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	health := dto.MemberHealth{Liveness: Liveness(), MemberAnswers: a.d.Health.MemberAnswers(r.Context())}
-	if nodes, sessions, counted := a.healthCounts(r); counted {
+	countWait := healthCountWait
+	if !health.BusinessReady {
+		countWait = min(countWait, healthNotReadyCountWait)
+	}
+	if nodes, sessions, counted := a.healthCountsWithin(r, countWait); counted {
 		health.Nodes, health.Sessions = &nodes, &sessions
 	}
 	// The answers change with the member's state; no cache may keep them.
@@ -59,8 +70,13 @@ func (a *apiHandlers) managementHealth(w http.ResponseWriter, r *http.Request) {
 // request, and the agent connections; counted is false when the nodes could
 // not be counted.
 func (a *apiHandlers) healthCounts(r *http.Request) (nodes, sessions int, counted bool) {
-	ctx, cancel := context.WithTimeout(r.Context(), healthCountWait)
+	return a.healthCountsWithin(r, healthCountWait)
+}
+
+func (a *apiHandlers) healthCountsWithin(r *http.Request, limit time.Duration) (nodes, sessions int, counted bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
+	ctx = rpccontext.WithAdmissionWait(ctx, limit)
 	nodes, err := a.d.Store.CountNodesContext(ctx)
 	if err != nil {
 		return 0, 0, false
@@ -221,11 +237,14 @@ func normalizeInstallServerURL(raw string) (string, error) {
 }
 
 func (a *apiHandlers) listRejects(w http.ResponseWriter, r *http.Request) {
-	if a.d.RecentRejects == nil {
-		writeJSON(w, http.StatusOK, dto.NewList[dto.AgentReject](nil))
-		return
+	var items []dto.AgentReject
+	if a.d.RecentRejects != nil {
+		items = a.d.RecentRejects()
 	}
-	writeJSON(w, http.StatusOK, dto.NewList(a.d.RecentRejects()))
+	writeJSON(w, http.StatusOK, dto.AgentRejectList{
+		List:        dto.NewList(items),
+		MemoryScope: a.memoryScope(),
+	})
 }
 
 func (a *apiHandlers) listUpgradeErrors(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +275,7 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 	a.fillNodeUCXNetlinkHang(views)
 	a.fillNodeAgentServerURL(views)
 	a.fillNodeContainerResourceLimits(views)
+	a.fillNodeSleepOrderGen(views)
 	writeJSON(w, http.StatusOK, views[0])
 }
 
@@ -288,7 +308,7 @@ func (a *apiHandlers) nodeDoctor(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
@@ -310,7 +330,7 @@ func (a *apiHandlers) nodeDoctor(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) updateNodeRuntime(w http.ResponseWriter, r *http.Request) {
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
@@ -368,11 +388,15 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.d.CallNode == nil {
-		writeProductError(w, http.StatusServiceUnavailable, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
+		writeUnavailable(w, ErrorNodeRPCUnavailable, "node RPC is not configured", nil)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
 	if a.d.Online != nil && !a.d.Online(uuid) {
+		if a.nodeSessionReconnecting(uuid) {
+			writeErr(w, http.StatusServiceUnavailable, messages.NodeSessionReconnectingRefusal(uuid))
+			return
+		}
 		writeProductError(w, http.StatusConflict, ErrorNodeOffline, "node is offline", nil)
 		return
 	}
@@ -407,6 +431,14 @@ func (a *apiHandlers) upgradeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "upgrading"})
+}
+
+// nodeSessionReconnecting reports whether nodeUUID has no live session on this
+// member right now but is still recorded online in the store within the
+// leader-takeover / reconnect grace window.
+func (a *apiHandlers) nodeSessionReconnecting(nodeUUID string) bool {
+	rc, ok := a.d.NodeRuntime.(interface{ SessionReconnecting(string) bool })
+	return ok && rc.SessionReconnecting(nodeUUID)
 }
 
 func (a *apiHandlers) renameNode(w http.ResponseWriter, r *http.Request) {

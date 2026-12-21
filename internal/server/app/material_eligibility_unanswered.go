@@ -45,14 +45,17 @@ func (e *materialEligibility) carriedUntil(deadline time.Time) time.Time {
 // askPeersAfter runs the contact check after an attempt that brought no
 // answer, bounded by the retry interval, and reports whether a majority
 // answered and when the check started. It asks nothing after any other
-// outcome, or without a contact check.
+// outcome, without a contact check, or while admission is already closed or
+// latched (ADR 0109 decision 11: an expired or closed proof is reopened only
+// by a successful proof, never by peer contact).
 func (e *materialEligibility) askPeersAfter(ctx context.Context, started time.Time, ready bool, err error) (bool, time.Time) {
 	e.mu.Lock()
 	contact, interval, window := e.contact, e.interval, e.timing.window()
 	now := e.now()
+	closed := e.answered || e.deadline.IsZero() || e.lapsedUnseen(now)
 	e.mu.Unlock()
 	lateSuccess := err == nil && ready && !now.Before(started.Add(window))
-	if contact == nil || ctx.Err() != nil || !(lateSuccess || (err != nil && store.ProofUnanswered.Unanswered(err))) {
+	if contact == nil || closed || ctx.Err() != nil || !(lateSuccess || (err != nil && store.ProofUnanswered.Unanswered(err))) {
 		return false, time.Time{}
 	}
 	check, cancel := context.WithTimeout(ctx, interval)
@@ -135,13 +138,24 @@ func (e *materialEligibility) outlivedWindow(parent, proofCtx context.Context, e
 }
 
 // ranOutUnanswered reports a member whose admission ran out after a proof
-// that succeeded, with no refusal since: a renewal that ends without an
-// answer then closes as that expiry (proof_expired), whose grace window a
-// success, a verdict or the window's end decides (ADR 0109 decisions 9 and
-// 11). A member that never proved has nothing that ran out. Called with e.mu
-// held.
+// that succeeded, with no refusal or negative verdict since: a renewal that
+// ends without an answer then closes as that expiry (proof_expired), whose
+// grace window a success, a verdict or the window's end decides (ADR 0109
+// decisions 9 and 11). A member that never proved has nothing that ran out.
+// Called with e.mu held.
 func (e *materialEligibility) ranOutUnanswered(now time.Time) bool {
-	return !e.provedAt.IsZero() && e.refusal == "" && (e.deadline.IsZero() || !now.Before(e.deadline))
+	return !e.provedAt.IsZero() && e.refusal == "" && !e.negativeVerdict && (e.deadline.IsZero() || !now.Before(e.deadline))
+}
+
+// hadNegativeVerdict reports whether a negative verdict or unclassified answer
+// arrived since the last successful proof.
+func (e *materialEligibility) hadNegativeVerdict() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.negativeVerdict
 }
 
 // undisturbed reports a proof nobody cancelled, invalidated or stopped and

@@ -13,6 +13,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/memberdata"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -47,6 +48,10 @@ type Deps struct {
 	// (benchrun.Run.TokenizerFile). Its zero value opens references as
 	// written.
 	Tokenizers TokenizerFiles
+	// Materials keeps published server-origin detail files in this member's
+	// canonical material copies and replica index before a point row commits
+	// their name (ADR 0148 decision 4). Nil on a single server.
+	Materials *memberdata.Materials
 	// MetricsIngest, when set, receives process samples for the TSDB.
 	MetricsIngest func(node string, samples []proto.MetricSample)
 	// Transport is the guarded outbound transport external load goes through.
@@ -235,7 +240,7 @@ func (t *term) start(e *Executor, run *store.BenchmarkRun) {
 			t.mu.Unlock()
 			close(ex.done)
 		}()
-		e.Execute(ctx, t.writes, run)
+		e.execute(ctx, t.ctx, t.writes, run)
 	}()
 }
 

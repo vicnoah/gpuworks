@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -16,6 +17,27 @@ import (
 var proofClusterLostPolicy = store.ProofClusterLost.Also(func(err error) bool {
 	return errors.Is(err, errCandidateMaterialNoMajority) || errors.Is(err, errRemoteMaterialBatchUnavailable)
 })
+
+// proofDatabaseContentionPolicy: transient database writer contention,
+// statement interruption, or membership change observed during a proof without
+// any refusal, file error, or missing-row finding. Treating these as
+// unanswered keeps post-migration reopening holds and proof grace windows from
+// collapsing on startup write contention (GWKS-763). Bare io.EOF stays a
+// finding at every proof stage; unexpected EOFs and lost connections are
+// handled by ProofClusterLost (excluding file errors).
+var proofDatabaseContentionPolicy = store.AnswerPolicy{
+	NoAnswer: store.CauseWriterBusy | store.CauseInterrupted | store.CauseMembershipChanged,
+	Verdict:  store.CauseRefused | store.CausePhaseChanged | store.CauseNoRow | store.CauseFile,
+	Joined:   store.EveryBranchAlone,
+}
+
+// manifestReadTransientPolicy: transient database busy or interrupt responses
+// while a manifest receiver reads its rows, with no refusal or file finding.
+var manifestReadTransientPolicy = store.AnswerPolicy{
+	NoAnswer: store.CauseWriterBusy | store.CauseInterrupted,
+	Verdict:  store.CauseRefused | store.CausePhaseChanged | store.CauseNoRow | store.CauseFile,
+	Joined:   store.EveryBranchAlone,
+}
 
 // peerUnreachablePolicy: a peer contributed no material copy because it
 // could not be reached, by the request's own failure or by what its answer
@@ -30,5 +52,13 @@ var peerUnreachablePolicy = store.PeerUnreachable.Also(func(err error) bool {
 })
 
 func proofClusterLost(err error) bool { return proofClusterLostPolicy.Unanswered(err) }
+
+func proofDatabaseUnanswered(err error) bool {
+	return cluster.RefusedForCheckpoint(err) || proofDatabaseContentionPolicy.Unanswered(err)
+}
+
+func manifestReadTransientUnanswered(err error) bool {
+	return cluster.RefusedForCheckpoint(err) || manifestReadTransientPolicy.Unanswered(err)
+}
 
 func peerUnreachable(err error) bool { return peerUnreachablePolicy.Unanswered(err) }

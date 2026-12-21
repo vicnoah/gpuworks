@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,21 +80,47 @@ func serveInstanceLogs(h *apiHandlers, uuid string) *httptest.ResponseRecorder {
 	route.URLParams.Add("uuid", uuid)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
 	rec := httptest.NewRecorder()
-	h.instanceLogs(rec, req)
+	// As the router serves it: the request's scope outside, its write ledger
+	// opened where the handler begins.
+	answerScope(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, end := beginLedger(w, r, "GET /api/v1/instances/{uuid}/logs")
+		defer end()
+		h.instanceLogs(w, r)
+	})).ServeHTTP(rec, req)
 	return rec
 }
 
 // While the node's agent is away the stream cannot open; the answer says when
-// to ask again, so the console retries instead of giving up (GWKS-769).
+// to ask again, so the console retries instead of giving up (GWKS-769). It is
+// the registered refusal before work of the route, (GET
+// /api/v1/instances/{uuid}/logs, SERVICE_UNAVAILABLE): the handler's ledger
+// opened and nothing was sent inside it (ADR 0147 decision 2). So is the
+// refusal of a server without the node streams.
 func TestInstanceLogsAgentAwayAnswersRetryAfter(t *testing.T) {
 	var opened []string
 	h, node := newLogtailHandlers(t, func(nodeUUID, ref string) (net.Conn, error) {
 		opened = append(opened, nodeUUID+"/"+ref)
 		return nil, errors.New("node not connected: " + nodeUUID)
 	})
+	watch := watchLedgers(t)
 	rec := serveInstanceLogs(h, "inst-logs")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503; body %s", rec.Code, rec.Body)
+	}
+	if opened, _, _, inside, _ := watch.seen(); opened != 1 || len(inside) != 0 {
+		t.Fatalf("ledgers opened %d, sent %v before the refusal; want one handler that sent nothing", opened, inside)
+	}
+	if !refusalsBeforeWork["GET /api/v1/instances/{uuid}/logs"]["SERVICE_UNAVAILABLE"] {
+		t.Fatal("the refusal is not registered for its route")
+	}
+	watch.reset()
+	without := &apiHandlers{d: h.d}
+	without.d.NodeStreams = nil
+	if rec := serveInstanceLogs(without, "inst-logs"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"SERVICE_UNAVAILABLE"`) {
+		t.Fatalf("without node streams = %d %s, want the 503 refusal", rec.Code, rec.Body)
+	}
+	if opened, _, _, inside, _ := watch.seen(); opened != 1 || len(inside) != 0 {
+		t.Fatalf("without node streams: ledgers opened %d, sent %v", opened, inside)
 	}
 	if got := rec.Header().Get("Retry-After"); got != "2" {
 		t.Fatalf("Retry-After = %q, want 2", got)
@@ -140,7 +167,7 @@ func TestInstanceLogsStreamsTheAgentLines(t *testing.T) {
 	}
 	// An agent that writes no end frame (an older one, or a stream cut off)
 	// ends with a reason the console may follow again after.
-	want := "data: first\n\ndata: second\n\n" +
+	want := string(pingFrame) + "data: first\n\ndata: second\n\n" +
 		"event: end\ndata: " + `{"code":"LOG_STREAM_ENDED","error":"the live log ended without a reason; following again","retry":true}` + "\n\n"
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("body = %q, want %q", got, want)
@@ -193,7 +220,7 @@ func TestInstanceLogsEndsWithTheAgentsReason(t *testing.T) {
 		t.Run(tc.end.Code, func(t *testing.T) {
 			h, _ := newLogtailHandlers(t, agentStream(lines.String()+frame(tc.end)))
 			rec := serveInstanceLogs(h, "inst-logs")
-			want := "data: ready\n\ndata: \x1e{\"code\":\"LOG_FOLLOW_BROKEN\"}\n\n" + "event: end\ndata: " + tc.want + "\n\n"
+			want := string(pingFrame) + "data: ready\n\ndata: \x1e{\"code\":\"LOG_FOLLOW_BROKEN\"}\n\n" + "event: end\ndata: " + tc.want + "\n\n"
 			if got := rec.Body.String(); got != want {
 				t.Fatalf("body\n%q\nwant\n%q", got, want)
 			}
@@ -276,5 +303,35 @@ func TestInstanceLogsNodeBackDuringTheOpenGetsRetryAfter(t *testing.T) {
 	rec := serveInstanceLogs(h, "inst-logs")
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "2" {
 		t.Fatalf("status = %d, Retry-After = %q, body %s; want 503 with Retry-After 2", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+}
+
+func TestInstanceLogsEmitsKeepalivePingWhileQuiet(t *testing.T) {
+	if logStreamKeepalive != 2*time.Second {
+		t.Fatalf("logStreamKeepalive = %v, want 2s", logStreamKeepalive)
+	}
+	old := logStreamKeepalive
+	logStreamKeepalive = 20 * time.Millisecond
+	defer func() { logStreamKeepalive = old }()
+
+	h, _ := newLogtailHandlers(t, func(string, string) (net.Conn, error) {
+		server, client := net.Pipe()
+		go func() {
+			_, _ = server.Write([]byte("booting\n"))
+			time.Sleep(65 * time.Millisecond)
+			_ = server.Close()
+		}()
+		return client, nil
+	})
+	rec := serveInstanceLogs(h, "inst-logs")
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+	}
+	body := rec.Body.String()
+	if !strings.HasPrefix(body, string(pingFrame)) {
+		t.Fatalf("expected immediate initial keepalive ping on open, got %q", body)
+	}
+	if !strings.Contains(body, "data: booting\n\n") || strings.Count(body, string(pingFrame)) < 2 {
+		t.Fatalf("expected initial + periodic keepalive pings alongside log line, got %q", body)
 	}
 }

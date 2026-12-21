@@ -79,7 +79,7 @@ func providerCategories(kinds []provider.KindInfo) []providerCategoryDTO {
 // getProvider exposes an explicit edit projection, never the credential object.
 func (a *apiHandlers) getProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	p, err := a.d.Store.GetProvider(parseUint(chi.URLParam(r, "id")))
@@ -104,7 +104,7 @@ func (a *apiHandlers) getProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -134,7 +134,7 @@ func (a *apiHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) updateProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -169,7 +169,7 @@ func (a *apiHandlers) updateProvider(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandlers) syncProvider(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
@@ -251,7 +251,7 @@ func (a *apiHandlers) providerInstances(w http.ResponseWriter, r *http.Request) 
 
 func (a *apiHandlers) createProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req provider.CreateInstanceRequest
@@ -271,7 +271,7 @@ func (a *apiHandlers) createProviderInstance(w http.ResponseWriter, r *http.Requ
 
 func (a *apiHandlers) deleteProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	err := a.d.Providers.DeleteInstance(r.Context(), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "externalID"))
@@ -284,7 +284,7 @@ func (a *apiHandlers) deleteProviderInstance(w http.ResponseWriter, r *http.Requ
 
 func (a *apiHandlers) powerProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req struct {
@@ -313,7 +313,7 @@ func (a *apiHandlers) powerProviderInstance(w http.ResponseWriter, r *http.Reque
 
 func (a *apiHandlers) resizeProviderInstance(w http.ResponseWriter, r *http.Request) {
 	if a.d.Providers == nil {
-		writeErr(w, http.StatusServiceUnavailable, errNoProviders)
+		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
 	var req provider.ResizeInstanceRequest
@@ -369,7 +369,7 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	// never serves stale or cached settings.
 	m, err := allSettingsWithReadRetry(r.Context(), a.d.Store.RuntimeBackend(), a.d.Store.AllSettings, store.ClusterMembershipGrantTimeout)
 	if err != nil {
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	// Values are JSON strings; return them parsed for convenience.
@@ -387,14 +387,16 @@ func (a *apiHandlers) getSettings(w http.ResponseWriter, r *http.Request) {
 	delete(out, store.SettingBranding.String())
 	// Data retention has its bounds and status beside it on its own route.
 	delete(out, store.SettingDataRetention.String())
-	// The business settings a cluster keeps here instead of server.yaml are
-	// read through their own routes, as on a single server (ADR 0120).
-	for k := range out {
-		if store.IsServerFileSetting(store.SettingKey(k)) {
-			delete(out, k)
-		}
+	// Access address is validated and converged through its own route only.
+	delete(out, store.SettingAccessAddress.String())
+	// The business settings a cluster keeps here instead of server.yaml that
+	// have their own routes are read through those routes, as on a single
+	// server (ADR 0120).
+	for k := range serverFileSettingRoutes {
+		delete(out, k.String())
 	}
 	out[store.SettingDeploymentPolicy.String()] = deploymentPolicyJSON(m[store.SettingDeploymentPolicy.String()])
+	a.overlayAuthSessionSettings(out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -439,6 +441,10 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	if key == store.SettingDataRetention.String() {
 		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "data_retention is set through PUT /api/v1/data-retention", map[string]any{"setting": key, "route": "/api/v1/data-retention"})
+		return
+	}
+	if key == store.SettingAccessAddress.String() {
+		writeProductError(w, http.StatusBadRequest, ErrorSettingHasOwnRoute, "access_address is set through PUT /api/v1/access-address", map[string]any{"setting": key, "route": "/api/v1/access-address"})
 		return
 	}
 	if route, ok := serverFileSettingRoutes[store.SettingKey(key)]; ok {
@@ -524,10 +530,18 @@ func (a *apiHandlers) putSetting(w http.ResponseWriter, r *http.Request) {
 	// This is the one boundary where an untyped key legitimately enters the
 	// store; every in-process caller names a store.Setting* constant instead.
 	if err := setSettingWithWriteRetry(r.Context(), a.d.Store.RuntimeBackend(), func(ctx context.Context) error {
+		if handled, err := a.saveAuthOrSessionSetting(ctx, store.SettingKey(key), body); handled {
+			return err
+		}
 		return a.d.Store.SetBusinessSetting(ctx, store.SettingKey(key), string(body))
 	}, settingsWriteRetryBudget); err != nil {
+		var settingsErr *ServerSettingsError
+		if errors.As(err, &settingsErr) {
+			writeServerSettingsError(w, err)
+			return
+		}
 		a.logSettingWriteError(r, err)
-		writeErr(w, settingsStoreErrorStatus(a.d.Store.RuntimeBackend(), err), err)
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	if key == "orphan_cleanup" {

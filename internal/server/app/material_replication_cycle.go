@@ -5,7 +5,10 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
+
+	"gorm.io/gorm"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -23,7 +26,26 @@ import (
 // publication does not change, such as a peer's installed copy), returns the
 // verdict, so its pass closes and the next one forces an installation, as
 // before.
-func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, members []store.ClusterTransportMember, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
+func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBundle, sourceID uint64, sourceKey string, expected store.ClusterIdentity, grant store.ClusterMembershipGrant, installedDigest string, sameMembers, forceInstall bool, carried materialVeto) error {
+	return a.replicateMaterialCycleWith(ctx, bundle, sourceID, sourceKey, expected, grant, installedDigest, sameMembers, forceInstall, carried,
+		checkMaterialReplicationRestart,
+		replicateRequiredMaterialsObserving,
+	)
+}
+
+func (a *App) replicateMaterialCycleWith(
+	ctx context.Context,
+	bundle *enrollmentBundle,
+	sourceID uint64,
+	sourceKey string,
+	expected store.ClusterIdentity,
+	grant store.ClusterMembershipGrant,
+	installedDigest string,
+	sameMembers, forceInstall bool,
+	carried materialVeto,
+	checkRestart func(context.Context, string, *store.Store, *enrollmentBundle, uint64, string, store.ClusterIdentity, store.ClusterMembershipGrant, *materialScanStability) (store.MaterialManifestRecord, error),
+	replicate func(context.Context, string, *store.Store, *enrollmentBundle, string, bool, *slog.Logger, func(context.Context) error, func(MaterialInventory) error, func(store.MaterialManifestRecord)) error,
+) error {
 	veto := carried
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
@@ -41,20 +63,22 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	// publication before it may copy or publish anything (ADR 0148
 	// decision 3).
 	judgeOwn := false
+	checkCtx := withOwnCanonicalReplicaObserver(withMaterialDigests(ctx, a.currentMaterialDigests()), a.observeOwnCanonicalReplica)
 	if selfChecked {
-		pointer, err := checkMaterialReplicationRestart(ctx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members, &a.materialStability)
+		pointer, err := checkRestart(checkCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, grant, &a.materialStability)
 		judgeOwn = errors.Is(err, errMaterialOwnRewritten) || errors.Is(err, errMaterialRestartAlone)
 		a.logMaterialMembersPending(err)
 		if canceled := ctx.Err(); canceled != nil {
 			if materialCycleHasLiveCause(err) {
 				if materialReplicationFailureInvalidates(err) {
-					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+					a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 				}
 				return veto.result(errors.Join(err, canceled))
 			}
 			return veto.result(canceled)
 		}
 		if err == nil && pointer.Digest == installedDigest {
+			a.materialRestartConfirmed(grant.Authorized(), sourceID, pointer.Digest)
 			return veto.result(nil)
 		}
 		if err == nil {
@@ -63,7 +87,7 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 		if materialReplicationFailureInvalidates(err) {
 			// Repairing the bytes cannot erase this failure or revive the
 			// previous proof. A new readiness proof must establish authority.
-			a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+			a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 			veto = veto.with(err, closeMaterialCheck)
 		}
 		// A member that answered "not received" is asked again by this
@@ -78,16 +102,33 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 	if err := ctx.Err(); err != nil {
 		return veto.result(err)
 	}
-	err := replicateRequiredMaterialsObserving(ctx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
+	if errors.Is(veto.err, errMaterialSSHHostKeysMalformed) {
+		// Never publish a corrupted ssh-hostkeys.json as the new trust root,
+		// whether found by the startup check (carried) or the periodic restart check.
+		return veto.result(nil)
+	}
+	replicateCtx := withMaterialLocalCopyObserver(
+		withMaterialPeerNotReceived(ctx, &a.materialPeerNotReceived),
+		materialLocalCopyObserver{
+			onFileCopied: func(path string) {
+				a.materialStability.clearMismatchPath(materialRelativePath(a.cfg.DataDir, path))
+			},
+			onAllCopied: func() {
+				a.materialStability.clearMismatches()
+				a.materialUnstableObserved(time.Now().UTC(), a.materialStability.unstableCount())
+			},
+		},
+	)
+	err := replicate(replicateCtx, a.cfg.DataDir, a.store, bundle, installedDigest, forceInstall, a.log, a.yieldWarmMaterialBatch,
 		func(inventory MaterialInventory) error {
-			now := time.Now()
+			now := time.Now().UTC()
 			// The periodic check judges this member's own material against
 			// its publication; a pass it skipped judges the scan instead, so
 			// such a difference is a verdict on every pass, enforced when
 			// the pass publishes (ADR 0095 decision 3). New material alone
 			// is not one.
 			if (!selfChecked || judgeOwn) && veto.err == nil {
-				err := checkOwnPublishedMaterial(ctx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory, &a.materialStability)
+				err := checkOwnPublishedMaterial(checkCtx, a.cfg.DataDir, a.store, sourceID, sourceKey, expected, inventory, &a.materialStability)
 				a.materialUnstableObserved(now, a.materialStability.unstableCount())
 				if errors.Is(err, errMaterialOwnRewritten) {
 					// Files still being written are neither published nor
@@ -95,8 +136,12 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 					return err
 				}
 				if err != nil && materialReplicationFailureInvalidates(err) {
-					a.invalidateCandidateMaterialEligibility(closeMaterialCheck)
+					a.invalidateCandidateMaterialEligibilityOutcome(closeMaterialCheck, materialPassOutcomeOf(err).verdict())
 					veto = veto.with(err, closeMaterialCheck)
+					if errors.Is(err, errMaterialSSHHostKeysMalformed) {
+						// Never publish a corrupted ssh-hostkeys.json as the new trust root.
+						return err
+					}
 				}
 			}
 			return nil
@@ -109,7 +154,48 @@ func (a *App) replicateMaterialCycle(ctx context.Context, bundle *enrollmentBund
 			}
 			a.enforceAtPublication(&veto)
 		})
+	a.observeMaterialLocalDigestMismatch(err)
 	return veto.result(err)
+}
+
+// materialRestartConfirmed clears any in-flight local copy-mismatch streaks
+// and per-peer pushed-manifest refusal streaks once a startup or periodic
+// self-check confirms every peer and local file matches digest.
+func (a *App) materialRestartConfirmed(members []store.ClusterTransportMember, sourceID uint64, digest string) {
+	a.materialStability.clearMismatches()
+	a.materialUnstableObserved(time.Now().UTC(), a.materialStability.unstableCount())
+	a.observeMaterialPeersConfirmed(members, sourceID, digest)
+}
+
+func (a *App) observeMaterialLocalDigestMismatch(err error) {
+	var mismatch *materialLocalDigestMismatch
+	switch {
+	case errors.As(err, &mismatch):
+		a.materialStability.recordMismatch(materialRelativePath(a.cfg.DataDir, mismatch.Path))
+		a.materialUnstableObserved(time.Now().UTC(), a.materialStability.unstableCount())
+	case err == nil:
+		a.materialStability.clearMismatches()
+		a.materialUnstableObserved(time.Now().UTC(), a.materialStability.unstableCount())
+	}
+}
+
+// publishLoneMaterialManifest publishes the manifest of a member alone in
+// its configuration, with no peer to verify it, and calls onPublished when
+// the pointer is new.
+func publishLoneMaterialManifest(ctx context.Context, st *store.Store, expected store.ClusterIdentity, routeID uint64, localKey, digest string, size int64, onPublished func(store.MaterialManifestRecord)) error {
+	published, err := st.MaterialManifestBySource(ctx, int64(routeID))
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	pointer := store.MaterialManifestRecord{SourceMemberID: int64(routeID), ClusterID: expected.ClusterID, SourceKey: localKey, Digest: digest, Bytes: size}
+	same := err == nil && published.SourceMemberID == pointer.SourceMemberID && published.ClusterID == pointer.ClusterID && published.SourceKey == pointer.SourceKey && published.Digest == pointer.Digest && published.Bytes == pointer.Bytes
+	if err := materialPublicationFailure(st.PublishMaterialManifest(ctx, expected, routeID, localKey, digest, size, nil)); err != nil {
+		return err
+	}
+	if !same && onPublished != nil {
+		onPublished(pointer)
+	}
+	return nil
 }
 
 // Context cancellation may coincide with an independently observed live failure.
@@ -130,4 +216,25 @@ func materialCycleHasLiveCause(err error) bool {
 		return materialCycleHasLiveCause(wrapped.Unwrap())
 	}
 	return err != context.Canceled && err != context.DeadlineExceeded
+}
+
+func shouldMaterializeManifest(force bool, installedDigest, currentDigest string, transferred bool) bool {
+	return force || installedDigest != currentDigest || transferred
+}
+
+func materialInstallationDue(now, lastInstall time.Time, interval time.Duration, sameMembers bool) bool {
+	return !sameMembers || lastInstall.IsZero() || now.Before(lastInstall) || now.Sub(lastInstall) >= 15*interval
+}
+
+// A successful full pass gives new local references a five-tick upper bound.
+// A shorter remote verification pass finds lost copies without rescanning the
+// source or reinstalling unchanged consumer paths on every tick.
+func materialReplicationDue(now time.Time, interval time.Duration, lastFull, lastProbe time.Time, sameMembers bool) (full, probe bool) {
+	if !sameMembers || lastFull.IsZero() || now.Before(lastFull) || now.Sub(lastFull) >= materialFullSyncTicks*interval {
+		return true, false
+	}
+	if lastProbe.IsZero() || now.Before(lastProbe) || now.Sub(lastProbe) >= 2*interval {
+		return false, true
+	}
+	return false, false
 }

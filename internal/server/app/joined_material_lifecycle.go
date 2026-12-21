@@ -187,7 +187,9 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(initial, "initial")) }()
+		defer func() {
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, initial, "initial"))
+		}()
 	}
 	err := a.prepareJoinedMaterialRuntime(ctx)
 	// Classification hands the store over even when the stop interrupts
@@ -206,16 +208,45 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 			}
 			return err
 		}
-		defer func() { resultErr = errors.Join(resultErr, closeJoinedEnrollment(prepared, "prepared")) }()
+		defer func() {
+			resultErr = errors.Join(resultErr, closeJoinedEnrollment(a.log, prepared, "prepared"))
+		}()
 	}
+	if !a.legacyClosed && a.store != nil {
+		memberLabel := a.cfg.DataDir
+		if route, ok := a.store.ClusterSessionRoute(); ok && route.ID != 0 {
+			memberLabel = fmt.Sprintf("%d", route.ID)
+		}
+		adminSock, sockErr := startAdminSessionServer(a.cfg.DataDir, a.store, memberLabel, a.managementClosure, a.log)
+		if sockErr != nil {
+			return sockErr
+		}
+		defer func() {
+			if err := adminSock.Close(); err != nil {
+				resultErr = errors.Join(resultErr, memberStopError(a.log, "close_admin_session_socket", "", "close admin session socket", err))
+			}
+		}()
+	}
+	var backfiller interface{ Run(context.Context) }
 	if !a.legacyClosed {
+		// Run the first synchronous MemberID backfill round before material
+		// eligibility starts so the first proof and GrantClusterMembership see
+		// this member's written ID (ADR 0137 decision 19).
+		if bf := a.buildMemberIDBackfiller(); bf != nil {
+			bf.RunFirstRound(ctx)
+			backfiller = bf
+		}
 		if err := a.startClosedMaterialEligibility(ctx); err != nil {
 			return err
 		}
 		defer func() { resultErr = errors.Join(resultErr, a.stopJoinedMaterialEligibility()) }()
 	}
 	var control sync.WaitGroup
+	if backfiller != nil {
+		control.Go(func() { backfiller.Run(ctx) })
+	}
 	if !a.legacyClosed && a.store.TransportAuthorizationEnabled() {
+		a.store.SetTransportAdmissionsObserver(newPeerOriginsPersister(a.cfg.DataDir, a.log))
 		control.Go(func() {
 			runTransportAuthorization(ctx, a.closedTransportAuthorizationRefresh(a.store.RefreshTransportAuthorization), a.log, time.Second, 5*time.Second)
 		})
@@ -225,6 +256,10 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 		// A leader that stalls past the election timeout hands over
 		// (ADR 0125 decision 9); the stop waits for an attempt under way.
 		defer runtime.startStallHandover(ctx, a)()
+		// Sample member data directory headroom every 10 s, poll peers every
+		// 30 s while leading, and hand off leadership proactively on critical
+		// headroom (ADR 0109 decision 7).
+		defer runtime.startStorageHeadroom(ctx, a)()
 	}
 	if !a.legacyClosed {
 		// Each complete material iteration belongs to enrollment's tracker.
@@ -234,15 +269,18 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 	}
 	defer func() {
 		// The member's Run ends with this, however the lifecycle got here
-		// (a failed enrollment server too): mark before cancel, which ends
-		// the proof's worker and so starts the generation's drain.
+		// (a failed enrollment server too): mark before cancel, then close
+		// business admission right away so route withdrawal and the
+		// generation's drain begin immediately instead of waiting for an
+		// in-flight material proof or control loop to exit first.
 		a.markServerStopping()
 		cancel()
+		a.closeBusinessAdmission(closeMemberStopping)
 		control.Wait()
 		shutdown, done := context.WithTimeout(context.Background(), memberBusinessStopTimeoutFor(cluster.ProcessStorageTier()))
 		defer done()
 		if err := a.stopClosedBusiness(shutdown); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("stop joined business generation: %w", err))
+			resultErr = errors.Join(resultErr, memberStopError(a.log, "stop_joined_business_generation", a.closedBusinessDrainStep(), "stop joined business generation", err))
 		}
 	}()
 	if a.enrollment == nil {
@@ -275,11 +313,11 @@ func (a *App) runJoinedMaterialLifecycle(run context.Context, materialInterval t
 // the member's other stop steps that wait for storage: memberStopStep of the
 // process's tier (ADR 0112, decision 10). which names the listener in the
 // error.
-func closeJoinedEnrollment(server *enrollmentServer, which string) error {
+func closeJoinedEnrollment(log *slog.Logger, server *enrollmentServer, which string) error {
 	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
 	defer done()
 	if err := server.Close(shutdown); err != nil {
-		return fmt.Errorf("close %s joined enrollment: %w", which, err)
+		return memberStopError(log, "close_"+which+"_joined_enrollment", "", fmt.Sprintf("close %s joined enrollment", which), err)
 	}
 	return nil
 }
@@ -292,7 +330,7 @@ func (a *App) stopJoinedMaterialEligibility() error {
 	shutdown, done := context.WithTimeout(context.Background(), memberStopStep(cluster.ProcessStorageTier()))
 	defer done()
 	if err := a.stopClosedMaterialEligibility(shutdown); err != nil {
-		return fmt.Errorf("stop joined material eligibility: %w", err)
+		return memberStopError(a.log, "stop_joined_material_eligibility", "", "stop joined material eligibility", err)
 	}
 	return nil
 }

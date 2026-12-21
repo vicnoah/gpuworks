@@ -11,6 +11,8 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `fp4-vllm-nvidia-b300-tp2` | B300 × 2 | vLLM 0.34 (`cuda13.0-vllm0.34.0-r1`): TP2, Engram tables in host memory (`--engram-config {"cpu_offload":true}`), FP8 KV, 1M context, up to 256 concurrent sequences; about 141 GiB of weights per GPU, and the placement script declares 166 GiB per GPU |
 | `fp4-sglang-nvidia-b200-tp4` | B200 / B300 / GB300 × 4 | SGLang `dev-dsv41` (image `gpuworks/gpuworks-runner:cuda13.0-sglang0.5.19.dsv41.1214.20260911-r1`): the upstream Blackwell low-latency command, EP4, DSpark speculative decoding (block 5), 1M context |
 | `fp4-vllm-nvidia-h200-tp4-engram-host` | H200 / H20 (141 GB) × 4 | vLLM 0.34: TP4, Engram tables in host memory, 1M context; about 79 GiB of weights per GPU. An 8-GPU machine can run two replicas |
+| `fp4-vllm-nvidia-h200-dp8-ep` | H100 / H800 / H200 / H20 × 8 | vLLM 0.34, **throughput**: DP8 + EP8 (data-parallel attention with a KV cache per GPU, experts sharded by expert parallelism); the two Engram tables (188.8 GiB) are kept once in `/dev/shm` and shared by the eight replicas (`shm_bytes` 224 GiB); about 46 GiB of weights per GPU, up to 128 concurrent sequences per GPU. On H200 the eight GPUs hold about 260 million tokens of KV |
+| `fp4-vllm-nvidia-h200-tp8-dspark` | H200 / H20 (141 GB) × 8 | vLLM 0.34, **low latency**: TP8, Engram tables on the GPUs, DSpark speculative decoding (`--speculative-config {"method":"dspark"}`), about 72 GiB of weights per GPU; fastest single stream, use the DP8 recipe above 64 concurrent requests |
 | `fp4-sglang-nvidia-rtx-pro-6000-tp4-engram-host` | RTX PRO 6000 Blackwell (96 GB) × 4 | SGLang 1.0 nightly (`nightly-dev-20261214-42783e2d`, image `gpuworks/gpuworks-runner:cuda13.4-sglang1.0.0.dsv41.1214.20261214-r1`): EP4, Engram tables in host memory (`--engram-config {"placement":"cpu"}`), 128K context, up to 64 concurrent requests |
 | `vq-ds4-nvidia-gb10-single` | DGX Spark (GB10, 128 GB unified memory) × 1 | ds4-dfm-rs (`b9a630f0`, image `gpuworks/ds4-dfm-rs-dsv41:b9a630f0-r1`) with Baekpica's 1214 VQ GGUF: VQ-coded routed experts, Q4_K elsewhere, native MTP head, 113.6 GB resident; Engram tables read from NVMe; vision tower included for image input. Serves one sequence at a time. About 317.6 GB of weights from Hugging Face or ModelScope (`gpuworks/DeepSeek-V4.1-Flash-1214-VQ-GGUF`) |
 | `vq-ds4-nvidia-gb10-single-relaxed` | DGX Spark (GB10) × 1 | Same, image `b9a630f0-r2` with `DS41_RELAX_P=0.05`: at temperature 0 a draft token the target gives probability ≥ 5% is accepted too. About 25% faster on code, HumanEval 1–2 points lower (lossy); requests with temperature > 0 are not affected |
@@ -19,9 +21,15 @@ The weights are the original mixed FP8/FP4 checkpoint, 48 shards, 510.3 GB. The 
 | `fp8-pico-nvidia-gb10-tp4-turbo` | Same | max-speed plus relaxed draft acceptance and MoE expert pruning on verify rows: about 1.6× at one stream, **lossy** (one-stream GSM8K 94.5%, default 99.0%) |
 | `fp8-pico-nvidia-gb10-tp4-ring` | DGX Spark (GB10) × 4, **switchless ring** | The default recipe's engine and weights over a cabled ring (`--topology ring`); **not yet verified on hardware** |
 | `exl3-tensorfold-nvidia-gb10-tp2` | DGX Spark (GB10) × 2, one GPU per node, RoCE | Mia's AI Lab 1214 two-node recipe (TensorFold `83b5b7f1` + 74 patches) on Mia-AiLab's EXL3 2.9 bpw weights with per-rank packed Engram tables, TP2, 1M context, 8 concurrent slots, image input, Anthropic `/v1/messages`; see below |
+| `maya-xs-nvidia-rtx4090-48g` | RTX 4090 48G × 1 | Project Maya 1.2.19 (`cuda13.0-maya1.2.19-r4`) on the Maya-XS IQ1_S GGUF (about 1.6-bit experts, 283 GB with the DSpark drafter and vision tower): the experts that do not fit in VRAM are pinned in host RAM and the Engram tables are read from disk; DSpark, 4 conversations of 256K context each, image input; see below |
+| `maya-xs-nvidia-rtx3090-x2` | RTX 3090 24G × 2 | Same engine and weights, layers split over both cards |
+| `maya-xs-nvidia-rtx5090-32g` | RTX 5090 32G × 1 | Same engine and weights; VRAM holds only about 19% of the experts, so decode is much slower than on the 96G card; see below |
+| `maya-xs-nvidia-rtx5090-96g` | RTX 5090 96G (modded) × 1 | Same engine and weights; about 79% of the experts fit in VRAM, single-stream decode about 150 tok/s; see below |
 | `w4a8-sglang-hygon-bw-dp8-dspark` | Hygon BW1000 (64 GiB) × 8, single node | SGLang 0.5.23 (`dtk26.04-sglang0.5.23-r4`): W4A8 weights (`gpuworks/DeepSeek-V4.1-Flash-1214-Channel-INT4-w4a8`), 189 GiB Engram host offload, DP8+EP8 DeepEP/DeepGEMM + DSPARK block 5, 4 zero-extra-VRAM fused Triton kernels + pure single-stream graph folding, Radix prefix cache; see measurements below |
 | `w4a8-sglang-ppu-810e-tp8-dspark` | T-Head PPU-ZW810E (96 GB) × 8 | SGLang 0.5.23 (`hggc13.0-sglang0.5.23-r1`): loads the official FP8/FP4 weights directly, uses the bundled SM 8.0 asset to dequantize `[32,32]` MXFP8 dense layers to BF16, convert routed experts at load time via MSE-optimal per-channel clipping to INT4 W4A8 (PPU DeepGEMM INT8×INT4), and optimize small-batch `wo_a` projections, Engram in host memory, DSpark (block 5) + graph-overlap & sparse-indexer tuning (`--chunked-prefill-size 8192`), 256K context, ~16.23M KV tokens |
 | `fp4-sglang-ppu-810e-tp8-1m` | T-Head PPU-ZW810E (96 GB) × 8 | Same image and official weights, keeps native MXFP4 W4A16 routed experts without speculative decoding, full 1M context, ~15.35M KV tokens |
+| `fp8-sglang-ppu-m890p-dp8-dspark-1m` | ZW-M890P (144 GiB, ~126.7 GiB visible) × 8, single node | SGLang 0.5.23 (`hggc13.0-sglang0.5.23-r6`): official 1214 mixed FP8/FP4 weights, DP8 + EP8 + DP-LM-Head, W4A4 MXFP4 MegaMoE + FlashMLA Mega + DSPARK (block 5), 189.1 GiB Engram in host RAM, Track B load-time `channelwise` FP8 repacking (zero extra VRAM), v4.1 lossless pre-`lm_head` sync (`0/300` bad chars), DeepSelect 1M OOM row-chunking (`--mem-fraction-static 0.76`), PCCL `lo` bootstrap, and 7,200 s cold-start readiness budget. Verified on 8× ZW-M890P: `c=1` 196.9 tok/s, `c=64` 3,084.9, `c=256` 6,711.8 (peak 16,915), `209.5K` prefill 10.34 s (18.4K/card), `GSP c=2048` 24,641.5 tok/s, and 1M (1,027,066 tokens) 4/4 with 0 OOM. L2 HiCache is omitted by default so hosts with < 1 TiB RAM stay safe (optional on ≥ 1 TiB RAM hosts) |
+| `fp8-sglang-ppu-m890p-tp8-cp8-dspark-1m` | ZW-M890P (144 GiB) × 8, single node (**TP8+CP8 variant not yet independently benchmarked**) | Same `r6` image and hardening stack as `dp8`, substituting TP8 + EP8 + CP8 (`interleave`) for DP8 to favor single-stream long-context TTFT |
 
 The recipes that keep Engram in host memory need at least ~200–256 GiB of free host memory (≥ 384 GiB recommended for 8× Hygon BW1000; PPU recipes also request 256 GiB `/dev/shm` and `memlock_unlimited`). The vLLM recipes use a CUDA 13 image and need host driver 580 or newer.
 
@@ -53,6 +61,32 @@ Container nodes (RunPod / Vast, no docker, udocker runtime), server and agent on
 - Start to ready: about 13 minutes for B300 × 4 SGLang, 17 minutes for B300 × 2 vLLM, 30 minutes for H200 × 4 vLLM (compilation is slower under udocker), 13 minutes for RTX PRO 6000. The vLLM recipes set `VLLM_ENGINE_READY_TIMEOUT_S` to 3600.
 - Choosing: on Blackwell, two-GPU vLLM has the better prefill and high-concurrency throughput, and four-GPU SGLang with DSpark is fastest for a single stream. On Hopper, use vLLM.
 - RTX PRO 6000 concurrent throughput depends on the GPU interconnect topology: the table comes from a machine whose four GPUs sit in pairs behind the same PCIe switch (`nvidia-smi topo -m` shows PIX). On machines where each GPU connects to the CPU directly (NODE) or across sockets (SYS), 16 streams reached only about 190–220 tok/s. Check the topology when choosing a machine.
+
+## Measurements: 8 × H200 (2026-12-17)
+
+Vast 8 × H200 SXM (all-to-all NVSwitch, 2 × Xeon Platinum 8568Y+, 2 TB memory). The same vLLM command the platform generates ran directly on the machine, and load came from `gpuworks-agent bench` (the platform's benchmark implementation): random input with `ignore_eos` fixed-length output, three times the concurrency in requests per point (twice for 1K/8K). The baseline is `fp4-vllm-nvidia-h200-tp4-engram-host` (4 GPUs) above, on the same machine and workload.
+
+**1K input / 1K output: output throughput (tok/s) and per-user speed (tok/s/user)**
+
+| Recipe | GPUs | 1 | 16 | 64 | 256 | 512 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TP4 · Engram in host memory (baseline) | 4 | 134 (136/user) | 1,390 | 3,312 | 6,430 (TPOT 38.7 ms) | — |
+| `fp4-vllm-nvidia-h200-tp8-dspark` | 8 | **318 (309/user, TPOT 3.2 ms)** | **1,628** | 3,039 | 3,258 | — |
+| `fp4-vllm-nvidia-h200-dp8-ep` | 8 | — | 1,233 | **3,939** | **9,926** | **15,891 (TPOT 29.6 ms)** |
+
+**Other lengths on the DP8 recipe**
+
+| Workload | 16 | 64 | 256 |
+| --- | ---: | ---: | ---: |
+| 8K input / 1K output: output / total throughput | 1,110 / 10,224 | 3,256 / 29,999 | 6,615 / **60,940** |
+| 1K input / 8K output: output throughput | 1,301 | 4,298 | **10,895** (TPOT 23.3 ms) |
+
+- Long-input time to first token on the TP8 DSpark recipe (single stream): 32K 0.77 s, 128K 3.03 s, 200K 4.85 s; DSpark accepts 1.65 extra draft tokens per step on average.
+- Keeping the Engram tables on the GPUs in the DP8 recipe (`{"cpu_offload":false,"embedding_across_dp":true}`) is less than 1% faster than one shared copy in host memory (16,030 against 15,891 at 512), so the recipe uses host memory: it frees about 24 GiB per GPU, and H100 / H800 (80 GB) fit by memory as well (measured on H200 only).
+- 8-GPU TP without speculation scales badly with batch size (714 tok/s at 16): the single KV head is stored on every GPU and every layer all-reduces. Use DP8 for high concurrency and TP8 + DSpark for single users.
+- DSpark is faster up to 64 concurrent requests; from 256 the draft verification costs compute (DP8 + DSpark reaches only 11,155 at 512).
+- The MoE kernel stays at the default (humming): `--moe-backend marlin` is about 25% slower, the triton kernel does not support this model's activation, and `--all2all-backend deepep_low_latency` overflows its buffer at startup.
+- The 8-GPU recipes need Docker nodes: on docker-less udocker nodes a single PRoot tracer handles the system calls of all eight ranks and startup takes well over an hour; `embedding_across_dp` also passes file descriptors between processes, which does not work under PRoot.
 
 ## Features
 
@@ -87,12 +121,13 @@ Measured on 8 × PPU-ZW810E (96 GiB HBM3 each, single CPU socket ICN fabric, dri
 | `fp4-sglang-ppu-810e-tp8-1m` 29.6K / 98.7K TTFT | 7.72 s / **9.20 s (10,732 tok/s)** |
 
 - Both PPU-ZW810E recipes set `--max-running-requests 64` to match `--cuda-graph-max-bs-decode 64`, avoiding eager-mode fallback under heavy concurrency.
+- Both PPU-ZW810E recipes set `--dist-timeout` and `--watchdog-timeout` to `3600`, matching `start_timeout_sec`, so other ranks do not time out while rank 0 compiles DeepGEMM kernels during a cold start. Adjust both together with the startup limit.
 - Place all 8 cards within a single CPU socket's ICN domain when deploying on 16-card hosts.
 
 ## Notes
 
 - This template only lists recipes measured on the 1214 weights. The 1017 template's 8-GPU H200 SGLang, DeepInfer, Hyperflare, pico, and Ascend 910C/A3 recipes depend on 1017-specific converted weights or have not been verified on 1214, so they are not copied here; the DGX Spark recipes use weights re-converted from 1214, see below.
-- On docker-less udocker nodes, eight ranks loading weights at once are slowed down by PRoot's system-call overhead (8-GPU TP did not finish loading within 30 minutes), so H200 uses the 4-GPU recipe; standard Docker nodes are not affected.
+- On docker-less udocker nodes, eight ranks loading weights at once are slowed down by PRoot's system-call overhead (8-GPU TP did not finish loading within 30 minutes), so on those nodes H200 uses the 4-GPU recipe; on standard Docker nodes use the DP8 (throughput) or TP8 DSpark (low latency) recipe for eight GPUs.
 - vLLM 0.31 (`cuda12.9-vllm0.31.0-r2`) lacks the B300 (SM103) `cooperative_topk` kernel and fails on B300 with `no kernel image is available`; use the 0.34 image.
 
 ## Hygon BW1000 (8 cards · W4A8 · Engram offload · DSPARK)
@@ -262,3 +297,25 @@ GSM8K first 200 98.5%, HumanEval 164 97.0% (4 streams, greedy). Eight slots take
 **Prefill** (measured the same way): 0.93 / 3.1 / 11.5 / 49.6 / 110 s to first token at 2K / 8K / 32K / 128K / 256K input, i.e. 2,100–2,800 tok/s; concurrent requests are prefilled one after another, so 8 requests of 8K arriving together total about 2,600 tok/s with 3.3–24.9 s to first token.
 
 Compared with the four-node default recipe: about 0.65× at one stream and 0.7× at four, with at most 8 concurrent streams (126 on four nodes); it needs only two boxes.
+
+## Consumer GPUs (Project Maya)
+
+RTX 4090 48G, 2 × RTX 3090 24G and RTX 5090 (32G stock card and 96G modded card) run the model with [Project Maya](https://github.com/mw00/project-maya) 1.2.19 and its Maya-XS IQ1_S GGUF (about 1.6-bit routed experts) plus the DSpark drafter and the vision tower, 283.3 GB in all. The weights do not fit in VRAM by design: the engine fills the card with experts, pins the rest in host RAM and reads the 161 GB of Engram tables from disk through the page cache.
+
+- **Host memory**: at least 128 GB of RAM (the engine itself uses about 74–93 GB on the 4090 and the 3090 pair, about 29 GB on the 96G 5090); 256 GB or more recommended, so the page cache can also hold the Engram tables. Without that, cold prefill of new text can be several times slower. The template cannot enforce this, so check it before deploying. About 290 GB of NVMe for the weights; the first start builds the engine's index of the weights (about a minute) and loading takes 30–70 s with a warm page cache and a few minutes from a cold disk.
+- **Weights**: ModelScope `gpuworks/DeepSeek-V4.1-Flash-1214-Maya-GGUF` (preselected) holds exactly the nine files the recipe reads. The Hugging Face repository `peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF` also holds a partial Maya-S folder; the launcher serves the Maya-XS folder (`--quant Maya-XS`) and ignores it.
+- **Defaults** (measured on the 4090 and the 3090 pair): DSpark on, 4 conversations (`--parallel 4`, which also keeps 4 conversations in the prefix cache), 256K tokens of context per conversation, vision on. Managed directory `/var/cache/maya` keeps the index and what the engine learns between restarts.
+- **CPU cores**: when the container's CPU quota is below half the CPUs it can see, the launcher passes `--cpu-threads <quota>` and sets `MAYA_DS4_STREAM=0` (no expert streams from RAM over PCIe). Otherwise the engine sizes its threads from the visible CPUs and is throttled: on the 96G 5090 with a 24-CPU quota and 208 visible CPUs, single-stream decode was about 45 tok/s; with the threads set but streaming kept, 57–124 tok/s; with both, 93–172 tok/s. Explicit values win.
+- **Thinking is on by default.** A request turns it off with `chat_template_kwargs.enable_thinking=false` (or `reasoning_effort: "none"`); `chat_template_kwargs.thinking` has no effect on this engine.
+- **Usage**: a single-user or small-team interactive setup. Prompts are prefilled one after another, so every new prompt above a few hundred tokens costs several seconds before the first token, while prefix-cache hits answer in well under a second.
+
+### Measured (December 2026, one stream, DSpark on, 4 conversations, 256K context)
+
+| Hardware | Decode | Cold prefill (new text, no cache hit) |
+| --- | ---: | --- |
+| RTX 4090 48G × 1 | 60–67 tok/s | 470 / 2,165 / 2,936 tok/s at 2K / 32K / 124K |
+| RTX 3090 24G × 2 | 62–67 tok/s | ~500 / 950 / 1,300 / 1,540 tok/s at 2K / 8K / 28K / 124K |
+| RTX 5090 32G × 1 (1 conversation, 128K) | about 19–26 tok/s | 2K / 8K / 32K / 127K: 1,161 / 2,760 / 3,648 / 4,172 tok/s |
+| RTX 5090 96G × 1 (CPU quota 24) | 142–151 tok/s | 2K / 32K / 125K / 241K: 1,510 / 3,907 / 4,646 / 4,506 tok/s |
+
+Accuracy (thinking off, greedy): GSM8K first 200 97.5–98.5%, HumanEval 164 97.0–98.2% (4090, 3090 pair and 96G 5090). Compared item by item with the official API (unquantized), easy sets show no loss and hard sets lose 3.5–5 points: GPQA Diamond (thinking high, 198 items) 86.9% vs 91.9%, MMLU-Pro (980 items, thinking off) 81.1% vs 85.9%, mostly because the quantized model reasons longer (GPQA mean 7,280 vs 4,029 tokens); give hard questions a larger `max_tokens`. The prefix cache works with images: a picture is reused when the next request continues the same conversation or repeats it, so append-only multi-turn chats do not re-read the picture; changing the text after the picture in the same turn re-reads the picture and the text after it.

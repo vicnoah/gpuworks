@@ -5,9 +5,29 @@ import (
 	"net/http"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// streamConnectedEvent is the initial node event payload sent when /api/v1/events
+// opens. On a single server MemoryScope is omitted so the wire payload stays
+// {"reason":"connected"}.
+type streamConnectedEvent struct {
+	Reason string `json:"reason"`
+	dto.MemoryScope
+}
+
+// streamEndEvent is the terminal "end" SSE payload sent when /api/v1/events
+// closes proactively so clients reconnect and resync cleanly.
+type streamEndEvent struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+	Retry bool   `json:"retry"`
+}
+
+const eventStreamLeaderLostFallback = "this control-plane member is no longer the leader; reconnect to follow live updates"
 
 // nodeStatusWindow bounds how often one stream forwards routine node status
 // reports. Every agent reports once a minute, so a thousand nodes would
@@ -39,8 +59,23 @@ var pingFrame = []byte("event: ping\ndata: {}\n\n")
 // The UI re-fetches affected resources on each event (events carry no payload),
 // which keeps the stream tiny and the client logic idempotent.
 func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
-	if !a.managementStreamAllowed(r, auth.NoAction) {
+	// The sign-in the route's check read as the request came in; the clock
+	// below checks it again while the stream is open, and only ends the
+	// stream (ADR 0147 decision 3 B: nothing in the handler may answer a
+	// failed check after the ledger opened).
+	if _, ok := a.requestIdentity(w, r); !ok {
 		return
+	}
+	var leaderLost <-chan struct{}
+	if a.d.Health.WatchLeaderStream != nil {
+		var leading bool
+		leaderLost, leading = a.d.Health.WatchLeaderStream()
+		if !leading {
+			writeErr(w, http.StatusServiceUnavailable, messages.Retryable(
+				messages.ErrorClusterLeaderChanging, time.Second, nil, eventStreamLeaderLostFallback,
+			).Because("not_the_leader"))
+			return
+		}
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -61,7 +96,7 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 	// Prime the client so it does an initial fetch on connect, and show it at
 	// once that this stream sends keepalives (the console only watches for
 	// silence on a stream that has sent a ping).
-	writeSSE(w, "node", map[string]string{"reason": "connected"})
+	writeSSE(w, "node", streamConnectedEvent{Reason: "connected", MemoryScope: a.memoryScope()})
 	_, _ = w.Write(pingFrame)
 	fl.Flush()
 
@@ -75,6 +110,14 @@ func (a *apiHandlers) events(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-leaderLost:
+			writeSSE(w, "end", streamEndEvent{
+				Code:  messages.ErrorClusterLeaderChanging,
+				Error: eventStreamLeaderLostFallback,
+				Retry: true,
+			})
+			fl.Flush()
 			return
 		case <-authTicker.C:
 			// The clock catches what no event here announces: a login

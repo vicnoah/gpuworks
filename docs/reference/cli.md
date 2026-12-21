@@ -310,6 +310,22 @@ SQLite 主库的清单读的是一份私有副本，不碰安装目录里的库�
 - SQLite 主库：以操作员身份运行、不需要 `sudo`；数据库权限不足时按其自身的权限错误失败。副本库见[副本库上的维护命令](#副本库上的维护命令)：要停服，并以 `sudo` 或服务账户执行。
 - 密码和 key 不要写进 shell history 或日志。
 
+## gpuworks admin-session
+
+在控制面集群成员主机上以 root 向运行中的本机 server 请求一个短时效（15 分钟、不可续期）平台管理员会话，用于在全集群业务关闭、管理员没有已有会话时通过注册监听的管理面接口列出、移除、更换成员或签发邀请（[ADR 0109](../adr/0109-member-serving-state.md) 决策 19）。
+
+| flag | 默认值 | 说明 |
+|---|---|---|
+| `--user USER` | `admin` | 已存在的默认租户平台管理员账户名 |
+| `--data DIR` | 同 `reset-password` | 数据目录 |
+
+- 必须以 root 在成员主机上执行（服务端通过 `SO_PEERCRED` 校验对端 uid 为 0）；不是 root 返回 `ADMIN_SESSION_ROOT_REQUIRED`。
+- 仅适用于带集群运行时的构建且数据目录为集群成员；否则返回 `ADMIN_SESSION_NOT_A_MEMBER`（单机请用 `reset-password`）。
+- 通过本机套接字 `<data>/admin-session.sock`（经目录文件描述符寻址，不受 `--data` 路径长度 108 字节限制）联系运行中的 server；server 未运行返回 `ADMIN_SESSION_SERVER_NOT_RUNNING`。
+- 账户须为默认租户中已存在、未停用、未锁定的平台管理员，否则返回 `ADMIN_SESSION_USER_REFUSED`（参数 `reason`：`not_found`、`not_admin`、`disabled`、`locked`）。
+- 成员自身因数据被取代（`CLUSTER_DATA_SUPERSEDED`）、时钟偏差超限（`CLUSTER_CLOCK_SKEW`）、不在准入中或信任根档否定结论（`CLUSTER_UNAVAILABLE` 带 `reason`）关闭管理面时拒绝签发；10 秒内凑不到数据库写入多数返回 `CLUSTER_UNAVAILABLE`。
+- 会话凭据仅打印到标准输出，不写日志也不落盘；服务端记一条 `audit=true` 的 `local_admin_session` 审计日志（不含凭据）。
+
 ## gpuworks plugin
 
 校验、安装、列出、启停与卸载签名插件包，查看包推送的状态，离线导入信任更新、吊销列表与包索引，并在降级前检查兼容性。格式与校验顺序见[插件协议与线上格式](plugin-protocol.md)，设计见 [ADR 0071](../adr/0071-installable-extensions.md)。server 运行时，插件宿主拉起并监管已启用的包（见[扩展点](../dev/extensions.md#可安装扩展)）；这些子命令只处理数据目录里的包与信任，不拉起进程。
@@ -578,8 +594,18 @@ gpuworks-agent doctor --connectivity --state /opt/gpuworks --json
 默认先要求处理活动负载和关键未知项，再确认并卸载；关键资源在确认后重新检查。GPU 观测未知会明确展示，不能据此承诺 GPU 已释放。二进制、模型和日志仍保留，卸载成功只表示所选组件移除完成。
 
 - Linux 上 unit 的 state 就是这个目录时先 `disable --now gpuworks-agent.service`，再停止相同二进制及显式 `--state` 目录的 `run` 进程（包括 nohup），等待进程退出；随后删除 `/etc/systemd/system/gpuworks-agent.service` 并 `daemon-reload`，最后删除 `<state>/identity.json`、PID 文件和 `<state>/gpuworks-agent.conf`（里面有 token）。unit 属于另一个 state 目录（同一主机上的另一个 agent）时不动它，只停这个目录的进程；unit 里读不出 state 时拒绝执行。
+- 在没有 `CAP_SYS_PTRACE` 等受限容器节点（如 Vast 容器）上，读取 `/proc/<pid>/exe` 可能返回权限错误；当候选进程的命令行匹配当前二进制与 `--state`、`/proc/<pid>/status` 中的进程名一致，且 `<state>/agent.lock` 正在由该 PID 独占持锁时，卸载会据此确认进程归属并正常完成停止与清理；`/proc/<pid>/fd` 权限受限时，`agent.listeners.observation` 降为 `warn` 而不阻塞卸载。
 - macOS 上移除 LaunchDaemon 与（执行者的，`sudo` 下是发起 sudo 的用户的）LaunchAgent，并删除各自 state 目录里的 `identity.json` 和 `gpuworks-agent.conf`；存在 LaunchDaemon 而没有 root 权限时报错并以 1 退出。
 - 停止、清理失败或超时以非零状态退出；保留二进制、模型、日志和 state 目录。
+
+Linux 上 `agent.safety.processes` 为 `unknown` 时带 `code`（与可选 `params.pid`），具体错误类别写在 `details` 里，并在 `action` 中给出手动停止与清理步骤；`--keep-resources` 不会绕过安装安全检查：
+
+| `code` | 含义 |
+|---|---|
+| `UNINSTALL_AGENT_PROC_DIR_UNREADABLE` | 无法列出 `/proc` 目录，无法清点运行中的 agent 进程 |
+| `UNINSTALL_AGENT_PROCESS_CMDLINE_UNREADABLE` | 无法读取进程 `params.pid` 的 `/proc/<pid>/cmdline`，且无法通过 `/proc/<pid>/status` 排除它是当前安装的 agent |
+| `UNINSTALL_AGENT_PROCESS_EXE_UNREADABLE` | 无法读取候选进程 `params.pid` 的 `/proc/<pid>/exe`，且无法通过活跃的 `<state>/agent.lock` 独占锁确认归属 |
+| `UNINSTALL_AGENT_EXECUTABLE_UNAVAILABLE` | 无法解析当前卸载二进制自身的可执行路径 |
 
 ## 节点安装脚本 install.sh
 

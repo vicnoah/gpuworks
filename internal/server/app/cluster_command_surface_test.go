@@ -2,12 +2,14 @@ package app_test
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
 	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/selfinstall"
 )
 
@@ -33,7 +35,7 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_                                                                                 = selfinstall.UnitConfig{}
 		// A member's unit, the installer's handover wait and an upgrade's
 		// stop-timeout drop-in all take the stop bound of the member's tier
-		// (ADR 0112 decision 10; enterprise ADR 0053 decision 10).
+		// (ADR 0112 decision 10; enterprise ADR 0055 decision 10).
 		_ func(storagetier.Tier) time.Duration = app.MemberStopTimeout
 		_                                      = selfinstall.UnitConfig{}.StopTimeout
 		_ func(time.Duration) string           = selfinstall.StopTimeoutDropIn
@@ -49,10 +51,27 @@ func TestClusterCommandsReachTheInstallationSurface(t *testing.T) {
 		_ func(string) ([]app.ClusterBackup, error) = app.ListClusterBackups
 		_ func(string, int) ([]string, error)       = app.PruneClusterBackups
 		_                                           = app.ClusterBackupManifest{}.Migrations
+		_                                           = app.ClusterBackupManifest{}.MissingMaterials
+		_                                           = app.ClusterBackupManifest{}.MissingObservability
+		_                                           = app.ClusterBackupMissingMaterial{}
+		_                                           = app.ClusterBackupMissingObservability{}
 		_                                           = app.ClusterBackupOptions{}.Timeout
+		_                                           = app.ClusterBackupOptions{}.ExcludeObservability
+		_                                           = app.ClusterBackupOptions{}.ObservabilityMaxBytes
+		_ int64                                     = app.DefaultClusterBackupObservabilityMaxBytes
 		_                                           = app.ClusterRestoreOptions{}.ConfigFile
 		_ error                                     = app.ErrClusterBackupInvalid
 		_                                           = dto.ClusterInvitationResponse{}
+		// Closed-member extension channel (ADR 0154).
+		_ app.ClosedMemberAnswerer
+		_ app.ClosedMemberStreamer
+		_                                                                                                                     = app.ClusterPeerEndpoint{}
+		_ func(context.Context, app.Config, string, string, string, []byte) ([]byte, error)                                   = app.AskClosedMember
+		_ func(context.Context, app.Config, string, string, string, []byte, io.Writer) error                                  = app.StreamClosedMember
+		_ func(context.Context, app.Config, string, string, string, time.Duration) (enrollment.ClusterUpgradeResponse, error) = app.ClusterUpgradeStepOnPeer
+		_ func(context.Context, app.Config, time.Duration) ([]app.ClusterPeerEndpoint, error)                                 = app.DiscoverClusterPeers
+		_ string                                                                                                              = enrollment.ClusterExtensionPrefix
+		_ func(string) (string, bool, bool)                                                                                   = enrollment.ParseClusterExtensionPath
 	)
 	if selfinstall.ConsoleProtocolReplica > selfinstall.ConsoleUpgradeProtocol {
 		t.Fatalf("the cluster floor %d is above the protocol this build answers, %d", selfinstall.ConsoleProtocolReplica, selfinstall.ConsoleUpgradeProtocol)

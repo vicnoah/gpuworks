@@ -88,12 +88,20 @@ const killModeLine = "KillMode=mixed\n"
 //     server starts is either stopped on the server's close path or survives
 //     SIGKILL. The agent's unit differs again (KillMode=process): it must not
 //     kill the inference containers it started.
+//   - RestartPreventExitStatus=3 stops systemd from looping Restart=always
+//     when the server exits with status 3 for an unrecoverable condition that
+//     needs operator intervention rather than blind restarts.
 //   - TimeoutStopSec gives graceful shutdown room to finish in-flight model and
 //     image syncs before systemd escalates to SIGKILL: 30 seconds, longer for
 //     a cluster member on a tier slower than slow-storage (StopTimeout).
 //   - Delegate=yes hands the unit's cgroup to the server, which moves itself
 //     into a leaf of it and gives each plugin a cgroup with memory, CPU and
 //     process limits.
+//   - LimitCORE=0 sets RLIMIT_CORE to zero for the service and its children
+//     (including the gpuworks-dqlite database helper), so a crash does not
+//     write in-memory credentials or the replicated database to a file core
+//     dump. Operators troubleshooting a crash can override it in a systemd
+//     drop-in together with GPUWORKS_DQLITE_ALLOW_CORE=1.
 //
 // The command-line install writes this unit, and every command-line upgrade
 // under systemd writes it again before it stops the service, with the
@@ -127,9 +135,11 @@ func RenderUnit(cfg UnitConfig) string {
 	fmt.Fprintf(&b, "ExecStartPre=/usr/bin/test -x %s\n", systemdQuote(cfg.Binary))
 	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=3\n")
+	b.WriteString("RestartPreventExitStatus=3\n")
 	fmt.Fprintf(&b, "TimeoutStopSec=%d\n", stopTimeoutSeconds(cfg.StopTimeout))
 	b.WriteString(killModeLine)
 	b.WriteString("Delegate=yes\n")
+	b.WriteString("LimitCORE=0\n")
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")
 	return b.String()

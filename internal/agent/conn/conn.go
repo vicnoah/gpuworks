@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,6 +176,8 @@ type Conn struct {
 	tel        telemetry
 	// redialWait waits before the next data-lane attempt; nil waits on a timer.
 	redialWait func(context.Context, time.Duration) bool
+	// redialNow returns the current time for data-lane redial windows; nil uses time.Now.
+	redialNow func() time.Time
 
 	// localMu guards the local end of the connection to the server and whether
 	// it goes through an HTTP proxy; they decide the management address.
@@ -183,9 +186,13 @@ type Conn struct {
 	viaProxy bool
 
 	// trace records smoke stage timings. It is nil for a normal connection.
-	trace             *smokeTrace
-	observation       connectionObservation
-	diagnosticRunning atomic.Bool
+	trace              *smokeTrace
+	observation        connectionObservation
+	diagnosticRunning  atomic.Bool
+	accessAddr         *AccessAddressMigration
+	regAccessAddr      *proto.AccessAddress
+	serverCtrlLiveness bool
+	smokeClient        *http.Client
 }
 
 // discoverProber is the accelerator probe a normal connection runs when the
@@ -278,7 +285,7 @@ func helloCapabilitiesForRuntime(prober gpu.Prober, runtimeDriver string) []stri
 		// name; the handler must provide the concrete PTY implementation.
 	}
 	caps = append(caps, proto.CapNetworkUpdate, proto.CapBench, proto.CapBenchWarmup, proto.CapBenchArrival, proto.CapBenchInteractivity, proto.CapBenchEvidence, proto.CapBenchRequestTimeout, proto.CapImagePullCandidates,
-		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds)
+		proto.CapStorageFiles, proto.CapCardChecks, proto.CapLaunchNameVerbatim, proto.CapPeersFile, proto.CapStorageRemount, proto.CapHealthProbeResponds, proto.CapAccessAddress, proto.CapSleepOrderGen)
 	if upgradeSupported() {
 		caps = append(caps, proto.CapUpgradePush)
 		if kubeboot.Running() {
@@ -542,6 +549,9 @@ func (c *Conn) reportStatus(ctx context.Context) {
 func (c *Conn) handleInbound(env proto.Envelope) {
 	if env.T == proto.TDataLaneLost { // the connection's own, with or without handlers
 		c.handleDataLaneLost(env)
+		return
+	}
+	if c.handleAccessAddressInbound(env) {
 		return
 	}
 	if c.handlers == nil {

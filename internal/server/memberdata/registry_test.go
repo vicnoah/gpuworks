@@ -103,8 +103,11 @@ func TestLookupAnswersTheMostSpecificPath(t *testing.T) {
 		{"gpuworks.db.dqlite/.transport/node.key", "gpuworks.db.dqlite/.transport/", KindMaterial, true},
 		{"gpuworks.db.join/transport-policy.json", "gpuworks.db.join/transport-policy.json", KindDerivedTrustRoot, true},
 		{"gpuworks.db.dqlite/cluster.yaml", "gpuworks.db.dqlite/", KindMemberLocalByDesign, true},
+		{"cluster-peer-origins.json", "cluster-peer-origins.json", KindMemberLocalByDesign, true},
 		{"diagnostics/bundles/b-1.tar.gz", "diagnostics/bundles/", KindMemberLocalFanOut, true},
+		{"obs-replicas/2/metrics.db", "obs-replicas/", KindMemberLocalFanOut, true},
 		{"diagnostics/stalls/1.txt", "diagnostics/", KindMemberLocalByDesign, true},
+		{"material-quarantine/offline-image/20261218T000000Z-x.tar", "material-quarantine/", KindMemberLocalByDesign, true},
 		{"plugins/acme/data/state.db", "plugins/", KindMemberLocalByDesign, true},
 		{"plugins/.index/acme/index.json", "plugins/", KindMemberLocalByDesign, true},
 		{"batch-files/file-1", "batch-files/", KindMaterial, true},
@@ -131,7 +134,7 @@ func TestBackupNamesComeFromTheRegistry(t *testing.T) {
 	if want := []string{"batch-files", "benchmark-artifacts", "catalog-packages", "dl", "images", "material-replicas", "model-logos"}; !slices.Equal(directories, want) {
 		t.Errorf("directories archived under data/ = %v, want %v", directories, want)
 	}
-	if want := []string{"compshare-hostkeys.json", "ssh-hostkeys.json"}; !slices.Equal(files, want) {
+	if want := []string{"ssh-hostkeys.json"}; !slices.Equal(files, want) {
 		t.Errorf("files archived under data/ = %v, want %v", files, want)
 	}
 	directories, files = BackupOwnNames()
@@ -157,7 +160,7 @@ func TestBackupNamesComeFromTheRegistry(t *testing.T) {
 // Declared answers the names directly under the data directory the registry
 // covers.
 func TestDeclaredTopLevelNames(t *testing.T) {
-	for _, name := range []string{"master.key", "plugins", "gpuworks.db.join", "logs.db", "agent-cache"} {
+	for _, name := range []string{"master.key", "plugins", "gpuworks.db.join", "logs.db", "agent-cache", "material-quarantine", "obs-replicas"} {
 		if !Declared(name) {
 			t.Errorf("Declared(%q) = false", name)
 		}
@@ -210,7 +213,7 @@ func TestConsumerPathIsEachClassRule(t *testing.T) {
 		{ClassBenchmarkDetail, "benchmark-artifacts/tokenizer-0123.json", true},
 		{ClassModelLogo, "model-logos/logo.png", true},
 		{ClassSSHHostKeys, "ssh-hostkeys.json", true},
-		{ClassSSHHostKeys, "compshare-hostkeys.json", true},
+		{ClassSSHHostKeys, "compshare-hostkeys.json", false},
 		{ClassSSHHostKeys, "ssh-hostkeys.json.tmp", false},
 		{ClassAgentOverride, "dl/gpuworks-agent-linux-amd64", true},
 		{ClassBatchFile, "batch-files/file-1", true},

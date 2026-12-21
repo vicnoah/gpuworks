@@ -10,9 +10,11 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	dqlitedriver "github.com/canonical/go-dqlite/v3/driver"
 
+	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -35,11 +37,13 @@ func TestEveryMaterialPassOutcomeIsDecided(t *testing.T) {
 	}{
 		passPendingUnpublished:       {fmt.Errorf("self-check: %w", errMaterialInventoryUnpublished), false},
 		passPendingMember:            {&materialMemberPending{member: 4, source: 1, digest: "d", err: errMaterialNeverReceived}, false},
+		passPendingPeersUnbound:      {&store.MaterialPeersUnboundError{Configured: 3, Bound: 1}, false},
 		passPendingCheckpoint:        {checkpointBusyFixture(), false},
 		passPendingUnreachable:       {unreachable, false},
 		passPendingUndecided:         {fmt.Errorf("grant: %w", dqlitedriver.ErrNoAvailableLeader), false},
 		passPendingMembershipChanged: {materialMembershipChangedDuring("full replication", 1, "https://a.invalid", grown), false},
 		passPendingRewritten:         {fmt.Errorf("persist: %w", &materialLocalDigestMismatch{Class: MaterialMemberIdentity, Path: "/data/cluster-enrollment/server.pem", err: errMaterialTransferDigestMismatch}), false},
+		passPendingMaintenance:       {store.ErrMaintenanceNotServing, false},
 		passMemberAbsent:             {materialMembershipChangedDuring("full replication", 1, "https://a.invalid", members[1:]), true},
 		passCanceled:                 {context.Canceled, true},
 		passVerdict:                  {fmt.Errorf("transfer: %w", errMaterialTransferDigestMismatch), true},
@@ -77,6 +81,11 @@ func TestEveryMaterialPassOutcomeIsDecided(t *testing.T) {
 		{fmt.Errorf("pass: %w", errors.Join(rows[passPendingMembershipChanged].err, rows[passMemberAbsent].err)), passMemberAbsent},
 		{emptyJoin{}, passUnclassified},
 		{fmt.Errorf("probe: %w", &materialMemberWithoutOrigin{member: 4}), passPendingUnreachable},
+		{fmt.Errorf("restart: %w", store.ErrMaintenancePhaseChanged), passPendingMaintenance},
+		{fmt.Errorf("restart: %w", errMaterialRestartPointerChanged), passVerdict},
+		{errors.Join(store.ErrMaintenanceNotServing, errMaterialRestartPointerChanged), passVerdict},
+		{errors.Join(dqlitedriver.Error{Code: 5, Message: "database is locked"}, errMaterialTransferDigestMismatch), passVerdict},
+		{errors.Join(context.Canceled, errMaterialTransferDigestMismatch), passVerdict},
 	} {
 		if got := materialPassOutcomeOf(tc.err); got != tc.want {
 			t.Errorf("%v: outcome %q, want %q", tc.err, got, tc.want)
@@ -140,3 +149,46 @@ type emptyJoin struct{}
 
 func (emptyJoin) Error() string   { return "empty join" }
 func (emptyJoin) Unwrap() []error { return nil }
+
+func TestMaterialPassOutcomeClassifiesDigestCacheNoVerdictAsUndecided(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"pending", fmt.Errorf("own canonical check: %w", materialdigest.ErrPending)},
+		{"changed", fmt.Errorf("own canonical check: %w", materialdigest.ErrChanged)},
+		{"stale", fmt.Errorf("own canonical check: %w", &materialdigest.StaleError{Path: "material-replicas/aa/aaa", Age: 90 * time.Second, Limit: 45 * time.Second})},
+		{"closed", fmt.Errorf("own canonical check: %w", materialdigest.ErrClosed)},
+	}
+	for _, tc := range cases {
+		if got := materialPassOutcomeOf(tc.err); got != passPendingUndecided {
+			t.Errorf("%s: materialPassOutcomeOf = %q, want %q", tc.name, got, passPendingUndecided)
+		}
+		if materialReplicationFailureInvalidates(tc.err) {
+			t.Errorf("%s: transient digest cache error invalidated eligibility", tc.name)
+		}
+	}
+}
+
+// GWKS-873: an authenticated peer 404 (holds_no_copy or serves_no_route) is a
+// typed no-verdict answer (ADR 0137 decision 7), so a replication pass keeps
+// the source open as pending_undecided instead of falling into unclassified
+// and closing business admission. A verdict joined with it still closes.
+func TestMaterialPassOutcomeClassifiesPeerUnansweredAsUndecided(t *testing.T) {
+	for _, reason := range []peerUnansweredReason{peerHoldsNoCopy, peerServesNoRoute} {
+		err := fmt.Errorf("read back material batch from member 7: %w", &materialPeerUnanswered{reason: reason, status: 404})
+		if got := materialPassOutcomeOf(err); got != passPendingUndecided {
+			t.Errorf("%s: materialPassOutcomeOf = %q, want %q", reason, got, passPendingUndecided)
+		}
+		if materialReplicationFailureInvalidates(err) {
+			t.Errorf("%s: peer unanswered 404 closed the source", reason)
+		}
+		joined := errors.Join(err, errMaterialTransferDigestMismatch)
+		if got := materialPassOutcomeOf(joined); got != passVerdict {
+			t.Errorf("%s joined with verdict: materialPassOutcomeOf = %q, want %q", reason, got, passVerdict)
+		}
+		if !materialReplicationFailureInvalidates(joined) {
+			t.Errorf("%s joined with verdict: did not close the source", reason)
+		}
+	}
+}

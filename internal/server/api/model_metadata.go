@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -211,7 +212,7 @@ func (a *apiHandlers) applyClientModelMetadata(ctx context.Context, entity *stor
 		}
 	}
 	a.applyFetchedMetadata(ctx, entity, meta)
-	if cached := a.cacheUploadedModelLogo(logoData); cached != "" {
+	if cached := a.cacheUploadedModelLogo(ctx, logoData); cached != "" {
 		entity.LogoPath = cached
 	}
 }
@@ -225,8 +226,8 @@ func clampModelREADME(readme string) string {
 	return readme[:maxModelREADMEBytes]
 }
 
-func (a *apiHandlers) cacheUploadedModelLogo(dataURL string) string {
-	if strings.TrimSpace(a.d.ModelLogoDir) == "" {
+func (a *apiHandlers) cacheUploadedModelLogo(ctx context.Context, dataURL string) string {
+	if strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
 		return ""
 	}
 	prefix, encoded, ok := strings.Cut(dataURL, ",")
@@ -242,11 +243,34 @@ func (a *apiHandlers) cacheUploadedModelLogo(dataURL string) string {
 	if ext == "" {
 		return ""
 	}
-	name, err := storeModelLogo(a.d.ModelLogoDir, body, ext)
+	name, err := storeModelLogo(a.d.ModelLogos.Dir, body, ext)
 	if err != nil {
 		return ""
 	}
+	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
+		return ""
+	}
 	return name
+}
+
+func (a *apiHandlers) keepStoredModelLogo(ctx context.Context, name string, size int64) error {
+	if a.d.ModelLogos.Keep == nil {
+		return nil
+	}
+	if size <= 0 {
+		return errors.New("model logo size must be positive")
+	}
+	digest, ok := store.ModelLogoDigest(name)
+	if !ok {
+		return fmt.Errorf("model logo name %q carries no digest", name)
+	}
+	if err := a.d.ModelLogos.Keep(ctx, digest, filepath.Join(a.d.ModelLogos.Dir, name), size); err != nil {
+		if a.d.Log != nil {
+			a.d.Log.WarnContext(ctx, "model logo could not be indexed in canonical material copies", "logo", name, "err", err)
+		}
+		return err
+	}
+	return nil
 }
 
 func hasFetchedMetadata(meta *modelmeta.Meta) bool {
@@ -313,7 +337,7 @@ func (a *apiHandlers) refreshModelMetadata(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *apiHandlers) cacheModelLogo(ctx context.Context, rawURL string) string {
-	if strings.TrimSpace(rawURL) == "" || strings.TrimSpace(a.d.ModelLogoDir) == "" {
+	if strings.TrimSpace(rawURL) == "" || strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
 		return ""
 	}
 	parsedURL, err := url.Parse(strings.TrimSpace(rawURL))
@@ -354,15 +378,18 @@ func (a *apiHandlers) cacheModelLogo(ctx context.Context, rawURL string) string 
 	if ext == "" {
 		return ""
 	}
-	name, err := storeModelLogo(a.d.ModelLogoDir, body, ext)
+	name, err := storeModelLogo(a.d.ModelLogos.Dir, body, ext)
 	if err != nil {
+		return ""
+	}
+	if err := a.keepStoredModelLogo(ctx, name, int64(len(body))); err != nil {
 		return ""
 	}
 	return name
 }
 
 func (a *apiHandlers) getModelLogo(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(a.d.ModelLogoDir) == "" {
+	if strings.TrimSpace(a.d.ModelLogos.Dir) == "" {
 		writeErr(w, http.StatusNotFound, store.ErrNotFound)
 		return
 	}
@@ -376,7 +403,17 @@ func (a *apiHandlers) getModelLogo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, store.ErrNotFound)
 		return
 	}
-	f, err := os.Open(filepath.Join(a.d.ModelLogoDir, name))
+	target := filepath.Join(a.d.ModelLogos.Dir, name)
+	f, err := os.Open(target)
+	if err != nil && errors.Is(err, os.ErrNotExist) && a.d.ModelLogos.Fetch != nil {
+		if digest, ok := store.ModelLogoDigest(name); ok {
+			if fetchErr := a.d.ModelLogos.Fetch(r.Context(), digest, target); fetchErr != nil {
+				writeErr(w, http.StatusServiceUnavailable, fetchErr)
+				return
+			}
+			f, err = os.Open(target)
+		}
+	}
 	if err != nil {
 		writeErr(w, http.StatusNotFound, store.ErrNotFound)
 		return

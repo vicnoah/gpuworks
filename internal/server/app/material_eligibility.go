@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/cluster/storagetier"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -40,23 +41,34 @@ type materialEligibility struct {
 	// Stop was seen since the last successful proof. From then on an attempt
 	// that brings no answer extends nothing; only a successful proof clears it.
 	answered bool
+	// negativeVerdict is set when a non-refusal negative verdict or
+	// unclassified answer was seen since the last successful proof (not a bare
+	// expiry or no-answer). Expiry after one closes as closeProofFailed with
+	// proof_missing and opens no grace window (ADR 0109 decision 9, GWKS-1117).
+	negativeVerdict bool
 	// refusal is the refusal code of the database's refusal of this member
 	// that a proof ended on, cleared by the next successful proof. While it
 	// stands the closed member answers with it, not "no proof yet".
 	refusal string
+	// managementClose records the last membership or own-trust-root negative
+	// cause that closed this member; cleared only by a successful proof
+	// (ADR 0109 decision 19).
+	managementClose admissionCloseCause
+	membershipClose admissionCloseCause
 	// superseded is the refusal behind refusalDataSuperseded, for its
 	// coded answer (docs/adr/0137); nil otherwise.
-	superseded    *clustergeneration.SupersededError
-	expiry        *time.Timer
-	epoch         uint64
-	cancel        context.CancelFunc
-	proofCtx      context.Context
-	proofParent   context.Context
-	proofEpoch    uint64
-	runCtx        context.Context
-	running       bool
-	stopped       bool
-	onInvalidated func(admissionCloseCause)
+	superseded           *clustergeneration.SupersededError
+	expiry               *time.Timer
+	epoch                uint64
+	cancel               context.CancelFunc
+	proofCtx             context.Context
+	proofParent          context.Context
+	proofEpoch           uint64
+	runCtx               context.Context
+	running              bool
+	stopped              bool
+	onInvalidated        func(admissionCloseCause)
+	onInvalidatedVerdict func(admissionCloseCause, bool)
 	// onOutcome is told, after a proof was decided and any invalidation it
 	// caused was delivered, whether it was accepted as a fresh confirmation.
 	onOutcome func(proved bool)
@@ -73,7 +85,8 @@ type materialEligibility struct {
 	peerRecheck chan struct{}
 	// upgrade is told whether each renewal was blocked by a cluster upgrade
 	// (material_upgrade_block.go); nil tells nobody.
-	upgrade *clusterUpgradeHold
+	upgrade     *clusterUpgradeHold
+	leaderWatch func() (cluster.NodeLeader, <-chan struct{})
 }
 
 func newMaterialEligibility(now func() time.Time, prove func(context.Context) (bool, error), interval time.Duration) *materialEligibility {
@@ -134,6 +147,7 @@ func (e *materialEligibility) setIdleRest(rest time.Duration) {
 func (e *materialEligibility) setOnInvalidated(fn func(admissionCloseCause)) {
 	e.mu.Lock()
 	e.onInvalidated = fn
+	e.onInvalidatedVerdict = nil
 	e.mu.Unlock()
 }
 
@@ -220,6 +234,10 @@ func (e *materialEligibility) eligibleForResult(minRemaining time.Duration) (boo
 			}
 			return false, "headroom", 0
 		}
+		cause, reason := closeProofExpired, "expired"
+		if e.negativeVerdict {
+			cause, reason = closeProofFailed, "proof_missing"
+		}
 		e.admitUntil(time.Time{})
 		e.bridging = false
 		// An expiry is not reopened by a renewal without an answer; only a
@@ -228,9 +246,9 @@ func (e *materialEligibility) eligibleForResult(minRemaining time.Duration) (boo
 		onInvalidated := e.onInvalidated
 		e.mu.Unlock()
 		if onInvalidated != nil {
-			onInvalidated(closeProofExpired)
+			onInvalidated(cause)
 		}
-		return false, "expired", remaining
+		return false, reason, remaining
 	}
 	ready := minRemaining <= 0 || proofRemains(e.deadline, now, minRemaining)
 	e.mu.Unlock()
@@ -283,21 +301,7 @@ func (e *materialEligibility) waitForActiveProof(ctx context.Context, maxWait ti
 // A late success from that proof cannot reopen the gate. cause is why, as
 // the caller knows it.
 func (e *materialEligibility) Invalidate(cause admissionCloseCause) {
-	if e == nil {
-		return
-	}
-	e.mu.Lock()
-	e.epoch++
-	e.closeAdmission()
-	cancel := e.cancel
-	onInvalidated := e.onInvalidated
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if onInvalidated != nil {
-		onInvalidated(cause)
-	}
+	e.invalidateWithVerdict(cause, true)
 }
 
 // Reprove performs one full proof outside the request path. A proof may renew
@@ -439,13 +443,15 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case proved:
-		e.provedAt, e.answered, e.refusal, e.superseded = started, false, "", nil
+		e.provedAt, e.answered, e.negativeVerdict, e.refusal, e.superseded, e.managementClose, e.membershipClose = started, false, false, "", nil, "", ""
 		if started.After(e.contactAt) {
 			e.contactAt = started
 		}
 		e.admitUntil(attemptDeadline)
 	case keepEarlier:
-		e.answered = e.answered || !noAnswer
+		if !noAnswer {
+			e.answered, e.negativeVerdict = true, true
+		}
 		ready = false
 	case renewAttempt:
 		// Not a successful proof: provedAt stays, so a write gate stops
@@ -458,6 +464,9 @@ func (e *materialEligibility) Reprove(ctx context.Context) (bool, error) {
 	default:
 		if e.epoch == epoch {
 			e.closeAdmission()
+		}
+		if !noAnswer && !refused && ctx.Err() == nil && !e.stopped {
+			e.negativeVerdict = true
 		}
 		if refused {
 			e.refusal = refusalMemberRevoked
@@ -525,6 +534,7 @@ func (e *materialEligibility) Run(ctx context.Context) {
 	ticker := time.NewTicker(e.interval)
 	defer ticker.Stop()
 	for {
+		beforeLeader, _ := e.watchLeader()
 		ready, err := e.Reprove(ctx)
 		if ready && err == nil {
 			// A slow success can leave an old tick pending. Rest only inside
@@ -546,10 +556,8 @@ func (e *materialEligibility) Run(ctx context.Context) {
 		if !e.Eligible() {
 			ticker.Reset(e.interval)
 		}
-		select {
-		case <-ctx.Done():
+		if !e.waitRetry(ctx, ticker.C, beforeLeader) {
 			return
-		case <-ticker.C:
 		}
 	}
 }

@@ -30,7 +30,7 @@ import (
 // pass brings the bytes to the rest. The error names each member that did
 // not count and why.
 func holdMaterialOnMajority(ctx context.Context, dataDir string, st *store.Store, bundle *enrollmentBundle, digest, path string, size int64, log *slog.Logger) error {
-	self, localKey, expected, members, err := materialSenderMembers(ctx, st, bundle)
+	self, localKey, expected, grant, err := materialSenderMembers(ctx, st, bundle)
 	if err != nil {
 		return err
 	}
@@ -38,23 +38,24 @@ func holdMaterialOnMajority(ctx context.Context, dataDir string, st *store.Store
 	if err != nil {
 		return fmt.Errorf("keep the file in this member's material copies: %w", err)
 	}
-	need := len(members)/2 + 1
-	held := 1
-	if held >= need {
+	single, gateErr := grant.MaterialCountingGate()
+	if gateErr != nil {
+		return gateErr
+	}
+	if single {
 		return nil
 	}
+	peers, need := store.MaterialMajority(grant, self)
+	confirmed := 0
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type answer struct {
 		member uint64
 		err    error
 	}
-	answers := make(chan answer, len(members))
+	answers := make(chan answer, len(peers))
 	asked := 0
-	for _, member := range members {
-		if member.ID == self {
-			continue
-		}
+	for _, member := range peers {
 		asked++
 		go func() {
 			answers <- answer{member.ID, copyMaterialToMember(ctx, st, bundle, expected, localKey, member, source, digest, size)}
@@ -64,7 +65,7 @@ func holdMaterialOnMajority(ctx context.Context, dataDir string, st *store.Store
 	for ; asked > 0; asked-- {
 		a := <-answers
 		if a.err == nil {
-			if held++; held >= need {
+			if confirmed++; confirmed >= need {
 				return nil
 			}
 			continue
@@ -77,7 +78,30 @@ func holdMaterialOnMajority(ctx context.Context, dataDir string, st *store.Store
 		}
 		refused = append(refused, fmt.Sprintf("%d: %v", a.member, a.err))
 	}
-	return fmt.Errorf("%d of %d members hold the file, %d needed: %s", held, len(members), need, strings.Join(refused, "; "))
+	selfCounts := true
+	counted := grant.Counted()
+	voters := 0
+	selfIsVoter := false
+	for _, m := range counted {
+		if m.Role == "voter" {
+			voters++
+			if m.ID == self {
+				selfIsVoter = true
+			}
+		}
+	}
+	if voters >= 3 {
+		selfCounts = selfIsVoter
+	}
+	held, needTotal, denom := confirmed, need, voters
+	if voters < 3 {
+		denom = len(counted)
+	}
+	if selfCounts {
+		held++
+		needTotal++
+	}
+	return fmt.Errorf("%d of %d members hold the file, %d needed: %s", held, denom, needTotal, strings.Join(refused, "; "))
 }
 
 // copyMaterialToMember has member hold the size bytes of digest that are at
@@ -239,19 +263,35 @@ func (e *materialNotHeldError) Error() string {
 func (e *materialNotHeldError) Unwrap() error { return errMaterialNotHeld }
 
 // copyMaterialFile copies the canonical copy at source to path, which its
-// caller owns: a copy, not a link, so nothing written at path can change the
-// canonical bytes.
+// caller owns: an atomic copy through a temp file beside path, not a link, so
+// no concurrent reader sees a partial file and nothing written at path can
+// change the canonical bytes.
 func copyMaterialFile(source, path string) error {
 	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(dir, ".material-fetch-*")
 	if err != nil {
 		return err
 	}
+	tmpName := out.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Chmod(0o640); err != nil {
 		_ = out.Close()
 		return err
 	}
@@ -259,5 +299,12 @@ func copyMaterialFile(source, path string) error {
 		_ = out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }

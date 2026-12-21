@@ -70,7 +70,7 @@ func materializeDeployRequestWithBase(engine string, req *dto.DeployRequest, sel
 		}
 	}
 	out, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
+		Engine: engine, Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, TemplateArgs: templateArgs, ExtraArgs: extra, Cards: cards,
 		EngineVersion: engineVersion, Base: quickBase,
 	})
 	if err != nil {
@@ -128,7 +128,7 @@ func effectiveRequestCommand(req *dto.DeployRequest, selection templateSelection
 // dictionary cannot decode is rejected; making a curated recipe fail at deploy
 // time would only move that report to the worst possible moment.
 func validateRequestedLaunchConfig(engine string, req *dto.DeployRequest, extra []string) error {
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, ExtraArgs: extra})
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,20 @@ func ValidateEditedLaunchConfig(engine string, req *dto.DeployRequest, extra []s
 	if err != nil {
 		return err
 	}
-	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, ExtraArgs: extra})
+	// removed holds only keys cleared from before; keys owned by a composite
+	// flag in extra_args were already validated against before in the primary
+	// Materialize call so a single-edit migration from quick_params to
+	// extra_args does not trip an unset conflict on Base=nil.
+	if shared, err := deploy.SharedFlagParamKeys(engine, extra); err == nil && len(shared) > 0 && len(removed) > 0 {
+		filtered := make([]string, 0, len(removed))
+		for _, key := range removed {
+			if !slices.Contains(shared, key) {
+				filtered = append(filtered, key)
+			}
+		}
+		removed = filtered
+	}
+	stated, err := deploy.Materialize(deploy.MaterializeInput{Engine: engine, Raw: edited, Unset: removed, NoInherit: req.QuickParamsNoInherit, ExtraArgs: extra})
 	if err != nil {
 		return err
 	}
@@ -309,7 +322,7 @@ func DeployTargetCards(node *store.Node, placement any) []deploy.CardFacts {
 	owned := node.OwnedGPUs()
 	cards := make([]deploy.CardFacts, 0, len(owned))
 	for _, gpu := range owned {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			cards = append(cards, deploy.CardFacts{Name: gpu.Name, MemoryTotalBytes: gpu.MemoryTotal})
 		}
 	}

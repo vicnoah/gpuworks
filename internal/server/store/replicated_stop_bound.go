@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -128,7 +130,8 @@ func lostOnTheWay(err error) bool {
 	var network net.Error
 	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network)
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.As(err, &network)
 }
 
 // reportStop logs, once the Store closes after a stop, how many calls the
@@ -167,7 +170,7 @@ func (s *Store) BoundForStop(deadline, end time.Time) {
 		return
 	}
 	s.writerGuard.stopped.begun.Store(true)
-	pools, _ := rawPools(s.db, s.schedulingDB)
+	pools, _ := rawPools(s.db, s.readDB, s.schedulingDB)
 	for _, pool := range pools {
 		cluster.BoundConnectsForStop(pool, deadline, end)
 	}
@@ -188,6 +191,10 @@ type stopClassifiedTx struct {
 	write bool
 	// class is the class of the context the transaction began with.
 	class stopCallClass
+	// releaseConn returns a bounded-acquisition *sql.Conn to its pool once
+	// the transaction completes (Commit or Rollback).
+	releaseConn func()
+	releaseOnce sync.Once
 }
 
 // stopBoundTxPool is what a replicated pool's transaction is: a plain, a
@@ -199,7 +206,38 @@ type stopBoundTxPool interface {
 }
 
 func (t *stopClassifiedTx) Commit() error {
-	return t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, t.class, "COMMIT")
+	if t.releaseConn != nil {
+		defer t.releaseOnce.Do(t.releaseConn)
+	}
+	return clusterAnswer(t.phase(phaseCommit), t.guard.classify(t.stopBoundTxPool.Commit(), t.write, true, t.class, "COMMIT"))
+}
+
+func (t *stopClassifiedTx) Rollback() error {
+	if t.releaseConn != nil {
+		defer t.releaseOnce.Do(t.releaseConn)
+	}
+	return t.stopBoundTxPool.Rollback()
+}
+
+// ExecContext and QueryContext are statements inside the transaction: its
+// COMMIT was not sent, so a lost connection there committed nothing.
+func (t *stopClassifiedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	result, err := t.stopBoundTxPool.ExecContext(ctx, query, args...)
+	return result, clusterAnswer(t.phase(phaseStatement), err)
+}
+
+func (t *stopClassifiedTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, err := t.stopBoundTxPool.QueryContext(ctx, query, args...)
+	return rows, clusterAnswer(t.phase(phaseStatement), err)
+}
+
+// phase is the phase of a statement of the transaction: every statement of a
+// read-only one is a read.
+func (t *stopClassifiedTx) phase(write statementPhase) statementPhase {
+	if !t.write {
+		return phaseRead
+	}
+	return write
 }
 
 func (g *writerGuard) logger() *slog.Logger {

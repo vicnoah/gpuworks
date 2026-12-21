@@ -56,15 +56,17 @@ func (a *App) activateClosedBusiness(ctx context.Context) (resultErr error) {
 	if !eligibility.Eligible() || ctx.Err() != nil {
 		return errors.New("closed member eligibility changed before route transfer")
 	}
-	g.phaseMu.Lock()
-	if g.stopping {
+	if staged.enrollment != nil {
+		g.phaseMu.Lock()
+		if g.stopping {
+			g.phaseMu.Unlock()
+			return errors.New("business activation was withdrawn")
+		}
+		err = a.enrollment.adoptPreparedHandler(staged.enrollment)
 		g.phaseMu.Unlock()
-		return errors.New("business activation was withdrawn")
-	}
-	err = a.enrollment.adoptPreparedHandler(staged.enrollment)
-	g.phaseMu.Unlock()
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	if err := a.store.OpenBusinessWrites(); err != nil {
 		return err
@@ -98,6 +100,7 @@ func (a *App) activateClosedBusiness(ctx context.Context) (resultErr error) {
 func (a *App) runClosedBusiness(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var launchNormWait launchConfigClusterWait
 	for ctx.Err() == nil {
 		owner := a.currentClosedBusiness()
 		eligibility := a.currentClosedMaterialEligibility()
@@ -119,7 +122,15 @@ func (a *App) runClosedBusiness(ctx context.Context) {
 		case owner == nil && ready:
 			err := a.activateClosedBusiness(ctx)
 			if err != nil && ctx.Err() == nil {
-				a.log.Warn("closed member business activation deferred", "err", err)
+				if errors.Is(err, errLaunchConfigNormalizationRequired) {
+					if a.tryLeaderPreBusinessLaunchConfigNormalization(ctx, &launchNormWait) {
+						if retryErr := a.activateClosedBusiness(ctx); retryErr != nil && ctx.Err() == nil {
+							a.log.Warn("closed member business activation deferred", "err", retryErr)
+						}
+					}
+				} else {
+					a.log.Warn("closed member business activation deferred", "err", err)
+				}
 			}
 		}
 		select {

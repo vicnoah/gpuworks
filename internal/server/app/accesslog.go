@@ -3,7 +3,9 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,10 +20,20 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
+	"gpuworks.ai/gpuworks/internal/server/rpccontext"
 	"gpuworks.ai/gpuworks/internal/server/serverconfig"
 )
 
 const maxAccessLogBody = 64 << 10
+
+// statusClientClosed is the status the access log records for a request
+// whose client went away before anything was answered.
+const statusClientClosed = 499
+
+// slowHTTPRequestThreshold is the non-streaming request duration above which
+// access logging emits an additional Warn record outside the Info bucket
+// (GWKS-927). Tests may shorten it.
+var slowHTTPRequestThreshold = rpccontext.AdmissionWaitBudget
 
 var accessLogSensitiveFields = map[string]struct{}{
 	"authorization": {}, "cookie": {}, "credentials": {}, "env": {},
@@ -63,8 +75,22 @@ func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust,
 			if stream {
 				message = "http stream closed"
 			}
+			status := rw.statusCode()
+			clientClosed := errors.Is(r.Context().Err(), context.Canceled) && !rw.readEnded
+			if clientClosed && !rw.written {
+				// Nothing was answered: the client went away first. 499 is
+				// the status logs conventionally give such a request.
+				status = statusClientClosed
+			}
+			elapsed := time.Since(started)
 			attrs := []any{"request_id", requestID, "method", r.Method, "path", r.URL.Path,
-				"status", rw.statusCode(), "bytes", rw.bytes, "duration_ms", time.Since(started).Seconds() * 1000}
+				"status", status, "bytes", rw.bytes, "duration_ms", elapsed.Seconds() * 1000}
+			if clientClosed {
+				// The request's own context was canceled: its failure, if
+				// any, is neither a refusal nor an unknown outcome (ADR
+				// 0147 decision 3 B).
+				attrs = append(attrs, "outcome", "client_closed")
+			}
 			if params != "" {
 				attrs = append(attrs, "params", params)
 			}
@@ -82,6 +108,12 @@ func serverAccessLog(log *slog.Logger, dataDir string, proxies *auth.ProxyTrust,
 				}
 			}
 			log.Info(message, attrs...)
+			if !stream && !isInferenceRequest(r) && !rw.hijacked && !isStreamingResponse(rw.Header()) && elapsed > slowHTTPRequestThreshold {
+				// Non-streaming requests held past W get their own Warn kind so
+				// ordinary Info "http request" log throttling never hides them
+				// during a stall or failover (GWKS-927).
+				log.Warn("slow http request", attrs...)
+			}
 		}()
 		next.ServeHTTP(rw, r)
 	})
@@ -269,6 +301,19 @@ func isStorageFileTransfer(r *http.Request) bool {
 		(strings.HasSuffix(p, "/files/upload") || strings.HasSuffix(p, "/files/download"))
 }
 
+// isStreamingResponse reports response shapes whose duration is legitimately
+// unbounded (SSE responses initiated without an Accept: text/event-stream
+// request header, or attachment downloads).
+func isStreamingResponse(h http.Header) bool {
+	if mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type")); err == nil && strings.EqualFold(mediaType, "text/event-stream") {
+		return true
+	}
+	if disp, _, err := mime.ParseMediaType(h.Get("Content-Disposition")); err == nil && strings.EqualFold(disp, "attachment") {
+		return true
+	}
+	return false
+}
+
 type accessResponseWriter struct {
 	http.ResponseWriter
 	status  int
@@ -285,6 +330,12 @@ type accessResponseWriter struct {
 	// (api.noteCredential).
 	credential string
 	signIn     bool
+	// readEnded marks a request whose body the server stopped reading
+	// itself (api.noteServerEndedRead): net/http canceled its context with
+	// that read, and the client did not go away.
+	readEnded bool
+	// hijacked marks a connection handed off via http.Hijacker (e.g. WebSocket).
+	hijacked bool
 }
 
 // NoteCredential records the credential the request used; signIn marks a
@@ -299,6 +350,10 @@ func (w *accessResponseWriter) NoteEvaluationOutcome(ok, skipped bool) {
 
 // ServerDataDir is the data directory of the server answering.
 func (w *accessResponseWriter) ServerDataDir() string { return w.dataDir }
+
+// NoteServerEndedRead records that the server ended the request body's
+// read itself.
+func (w *accessResponseWriter) NoteServerEndedRead() { w.readEnded = true }
 
 // NoteProductError records the product error the response carries.
 func (w *accessResponseWriter) NoteProductError(code string, params map[string]any) {
@@ -343,7 +398,11 @@ func (w *accessResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("http hijacking is not supported")
 	}
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return conn, rw, err
 }
 
 func (w *accessResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

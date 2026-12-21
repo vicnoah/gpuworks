@@ -158,7 +158,7 @@ func TestMaterialSelfCheckKeepsTheSourceOpenWhenNoMemberConfirms(t *testing.T) {
 func TestMaterialProbeTakesASkippedMemberAsPending(t *testing.T) {
 	f := newRestartMaterialFixture(t, "")
 	skipManifest(t, f, 0)
-	err := probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, f.members)
+	err := probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
 	if err == nil || materialReplicationFailureInvalidates(err) {
 		t.Fatalf("probe of a skipped member: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestMaterialProbeTakesASkippedMemberAsPending(t *testing.T) {
 	f = newRestartMaterialFixture(t, "")
 	skipManifest(t, f, 0)
 	recordReceipt(t, f, f.receivers[0].memberID)
-	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, f.members)
+	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
 	if err == nil || materialReplicationFailureInvalidates(err) {
 		t.Fatalf("probe of a member that lost an acknowledged manifest: %v, want pending", err)
 	}
@@ -178,7 +178,7 @@ func TestMaterialProbeTakesASkippedMemberAsPending(t *testing.T) {
 	// Any other refusal of the probe is still a verdict that names the action.
 	f = newRestartMaterialFixture(t, "")
 	loseAgentBytes(t, f, 0)
-	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, f.members)
+	err = probePublishedMaterialManifest(t.Context(), f.st, f.bundle, f.members[0].ID, f.members[0].KeyFingerprint, f.expected, testGrantFromMembers(f.members))
 	var refusal *materialMemberRefusal
 	if err == nil || !materialReplicationFailureInvalidates(err) || !errors.As(err, &refusal) || refusal.member != f.receivers[0].memberID || refusal.action != materialActionVerify || refusal.digest != f.pointer.Digest {
 		t.Fatalf("probe of a member that lost received bytes: %v (refusal %+v)", err, refusal)
@@ -290,7 +290,10 @@ func TestMaterialInstallationRefusalIsPendingOnlyWhenThisPassPushed(t *testing.T
 		{"", true, false},
 	} {
 		refused := fmt.Errorf("member 7: %w", &materialReceiverStatus{status: 409, text: "refused", code: tc.code})
-		got := pushedMaterialRefusal(member, 3, digest, tc.pushed, refused)
+		got, ok := pushedMaterialRefusal(member, 3, digest, tc.pushed, refused)
+		if ok != tc.wantPending {
+			t.Fatalf("code %q pushed=%v: ok=%v, want %v (%v)", tc.code, tc.pushed, ok, tc.wantPending, got)
+		}
 		var pending *materialMemberPending
 		if isPending := errors.As(got, &pending); isPending != tc.wantPending {
 			t.Fatalf("code %q pushed=%v: pending=%v, want %v (%v)", tc.code, tc.pushed, isPending, tc.wantPending, got)

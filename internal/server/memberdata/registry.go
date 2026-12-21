@@ -270,8 +270,6 @@ var registry = []Path{
 		Reason: "uploaded model logos (ADR 0095)"},
 	{Name: "ssh-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
 		Reason: "the SSH host keys installs and recovery trust on first use (ADR 0095)"},
-	{Name: "compshare-hostkeys.json", Kind: KindMaterial, Class: ClassSSHHostKeys, Backup: BackupUnderData,
-		Reason: "the SSH host keys CompShare installs trust on first use: a trust record a new leader must not rebuild silently (ADR 0120 decision 7)"},
 	{Name: "dl/", Kind: KindMaterial, Class: ClassAgentOverride, Backup: BackupUnderData,
 		Reason: "agent binaries an operator put in place of the embedded ones (ADR 0095)"},
 	{Name: "batch-files/", Flat: true, Kind: KindMaterial, Class: ClassBatchFile, Backup: BackupUnderData,
@@ -288,6 +286,8 @@ var registry = []Path{
 		Reason: "metric samples stay on the member that received them; queries ask every member (ADR 0120 decision 4)"},
 	{Name: "ux.db", Kind: KindMemberLocalFanOut,
 		Reason: "request records stay on the member that received them; pages ask every member (ADR 0120 decision 4)"},
+	{Name: "obs-replicas/", Kind: KindMemberLocalFanOut,
+		Reason: "per-origin shadow replicas of peer members' metrics.db, logs.db and ux.db (restored from cluster backups or replicated from peers); obsfan reads them only when the origin is not answering as a live member (ADR 0155)"},
 
 	// This member only.
 	{Name: "gpuworks.db", Kind: KindMemberLocalByDesign,
@@ -312,6 +312,16 @@ var registry = []Path{
 		Reason: "a restored member keeps scheduling closed until the old member is isolated"},
 	{Name: "server.lock", Kind: KindMemberLocalByDesign,
 		Reason: "the lock of the server process serving this data directory"},
+	{Name: "admin-session.sock", Kind: KindMemberLocalByDesign,
+		Reason: "local root Unix socket for issuing short-lived admin sessions while business is closed (ADR 0109 decision 19)"},
+	{Name: "cluster-peer-origins.json", Kind: KindMemberLocalByDesign,
+		Reason: "local cache of active cluster peers' HTTPS enrollment origins so a restarted member can refresh a stale transport policy before replicated SQL opens"},
+	{Name: "baseline-exports/", Kind: KindMemberLocalByDesign,
+		Reason: "per-admission temporary baseline export session files removed on expiry and server startup (ADR 0137 decision 19)"},
+	{Name: "gpuworks.db.join.old/", Kind: KindMemberLocalByDesign,
+		Reason: "temporary backup of previous join identity during crash-safe identity rotation (ADR 0137 decision 19)"},
+	{Name: "gpuworks.db.join.staging/", Kind: KindMemberLocalByDesign,
+		Reason: "staged replacement join identity during crash-safe identity rotation (ADR 0137 decision 19)"},
 	{Name: ".gpuworks-pending-install.json", Kind: KindMemberLocalByDesign,
 		Reason: "the installer's state for this host's installation"},
 	{Name: "logs/", Kind: KindMemberLocalByDesign,
@@ -322,6 +332,12 @@ var registry = []Path{
 		Reason: "the public entry point is configured per host, by that host's connector service (ADR 0120 decision 7.5)"},
 	{Name: "initial-credentials", Kind: KindMemberLocalByDesign,
 		Reason: "the first administrator's password as the installation on this host printed it; it means nothing on another host (ADR 0120 decision 7.5)"},
+	{Name: "material-quarantine/", Kind: KindMemberLocalByDesign,
+		Reason: "mismatched data-tier consumer files moved aside before completion installs verified bytes from the canonical copy or a holder (ADR 0148 decision 8); bounded per member and never replicated"},
+	{Name: "compshare-hostkeys.json", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file before GWKS-832: trusted pins now live in the replicated provider_ssh_host_keys table keyed by instance id; kept read-only for import and read-time promotion (ADR 0120 decision 9)"},
+	{Name: "compshare-hostkeys.json.imported", Kind: KindMemberLocalByDesign,
+		Reason: "legacy CompShare SSH host-key file renamed aside after all entries were imported into the replicated provider_ssh_host_keys table (ADR 0120 decision 9, ADR 0148 decision 1)"},
 
 	// Trust roots this member rebuilds from the replicated database
 	// (ADR 0148 decision 3).

@@ -79,25 +79,23 @@ func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reaso
 		return placement{}, reason, false
 	}
 	if reason := partitionStartupRefusal(req, pool, tp, evaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
-		if evaluation.GPUMemoryBytesPerDevice > req.PerGPULimitBytes {
-			return placement{}, reason, false
-		}
 		return placed, reason, false
 	}
-	need := admitNeed(req, tp, evaluation.GPUMemoryBytesPerDevice)
-	if fits(req, pool, placed.group, need) {
+	cReq := candidateRequest(req, evaluation.GPUMemoryBytesPerDevice)
+	need := admitNeed(cReq, tp, evaluation.GPUMemoryBytesPerDevice)
+	if fits(cReq, pool, placed.group, need) {
 		return placement{group: placed.group, conn: placed.conn, topoScore: placed.topoScore, prefer: evaluation.Preference,
-			need: reportNeed(req, tp, evaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(req, pool, placed.group, need)}, Reason{}, true
+			need: reportNeed(cReq, tp, evaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(cReq, pool, placed.group, need)}, Reason{}, true
 	}
 
-	memoryPool := usableGPUs(pool, req, need)
+	memoryPool := usableGPUs(pool, cReq, need)
 	if len(memoryPool) < tp {
-		if reason, blocked := sleepResidueBlock(req, pool, tp, need); blocked {
+		if reason, blocked := sleepResidueBlock(cReq, pool, tp, need); blocked {
 			return placement{group: placed.group}, reason, false
 		}
 		// The rejection names the group that came closest, the one its
 		// figures describe, not the best-connected group tried first.
-		return placement{group: roomiestGroup(req, pool, tp)}, reasonMemoryShortfall(req, pool, tp, need, evaluation.GPUMemoryBytesPerDevice == 0), false
+		return placement{group: roomiestGroup(cReq, pool, tp)}, reasonMemoryShortfall(cReq, pool, tp, need, evaluation.GPUMemoryBytesPerDevice == 0), false
 	}
 	retry, retryEvaluation, reason, ok := pick(req, node, memoryPool, tp)
 	if !ok {
@@ -106,12 +104,26 @@ func admit(req Request, node NodeSnapshot, pool []GPU, tp int) (placement, Reaso
 	if reason := partitionStartupRefusal(req, memoryPool, tp, retryEvaluation.GPUMemoryBytesPerDevice); reason.Code != "" {
 		return retry, reason, false
 	}
-	retryNeed := admitNeed(req, tp, retryEvaluation.GPUMemoryBytesPerDevice)
-	if !fits(req, memoryPool, retry.group, retryNeed) {
-		return placement{group: retry.group}, reasonMemoryShortfall(req, memoryPool, tp, retryNeed, retryEvaluation.GPUMemoryBytesPerDevice == 0), false
+	retryReq := candidateRequest(req, retryEvaluation.GPUMemoryBytesPerDevice)
+	retryNeed := admitNeed(retryReq, tp, retryEvaluation.GPUMemoryBytesPerDevice)
+	if !fits(retryReq, memoryPool, retry.group, retryNeed) {
+		return placement{group: retry.group}, reasonMemoryShortfall(retryReq, memoryPool, tp, retryNeed, retryEvaluation.GPUMemoryBytesPerDevice == 0), false
 	}
 	return placement{group: retry.group, conn: retry.conn, topoScore: retry.topoScore, prefer: retryEvaluation.Preference,
-		need: reportNeed(req, tp, retryEvaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(req, memoryPool, retry.group, retryNeed)}, Reason{}, true
+		need: reportNeed(retryReq, tp, retryEvaluation.GPUMemoryBytesPerDevice), claim: sharedClaim(retryReq, memoryPool, retry.group, retryNeed)}, Reason{}, true
+}
+
+// candidateRequest returns the request under which one candidate's memory
+// requirement is admitted and explained. When ContractUsesFullCard is set and
+// the placement contract declares a per-device memory requirement, whole-GPU
+// admission compares against the full card rather than the engine profile's
+// placeholder default utilization.
+func candidateRequest(req Request, contract int64) Request {
+	if contract > 0 && req.ContractUsesFullCard && req.PerGPULimitBytes == 0 {
+		req.GPUMemUtil = 1
+		req.fullCardContract = true
+	}
+	return req
 }
 
 func partitionStartupRefusal(req Request, pool []GPU, tp int, contract int64) Reason {
@@ -126,7 +138,12 @@ func partitionStartupRefusal(req Request, pool []GPU, tp int, contract int64) Re
 	if contract > 0 || req.DGPUStartupBudgetBytes <= 0 {
 		return Reason{}
 	}
-	required := perGPUNeed(req, tp)
+	shards := max(req.Parallel.Assigned(tp).World(), 1)
+	perGPUWeight := req.WeightBytes / int64(shards)
+	if req.DGPUStartupOffloadBytes > 0 {
+		perGPUWeight = max(perGPUWeight-req.DGPUStartupOffloadBytes, 0)
+	}
+	required := perGPUWeight + serverestimate.RequiredPerGPUBytes(0, req.MMEncoderBytes, reserveFor(req), shards)
 	if required <= req.DGPUStartupBudgetBytes {
 		return Reason{}
 	}
